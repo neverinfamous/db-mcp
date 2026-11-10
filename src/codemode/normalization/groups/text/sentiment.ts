@@ -40,11 +40,44 @@ export function normalizeTextSentiment(
         (trimmed.startsWith("[") && trimmed.endsWith("]"))
       );
     };
+    const splitSentDots = (s: string): string[] => {
+      const parts: string[] = [];
+      let current = "";
+      let inQuote: string | null = null;
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i] ?? "";
+        if (inQuote !== null) {
+          current += ch;
+          if (inQuote === "[") {
+            if (ch === "]") inQuote = null;
+          } else if (ch === inQuote) {
+            if (s[i + 1] === inQuote) {
+              current += s[i + 1] ?? "";
+              i++;
+            } else {
+              inQuote = null;
+            }
+          }
+        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+          inQuote = ch;
+          current += ch;
+        } else if (ch === ".") {
+          parts.push(current.trim());
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      parts.push(current.trim());
+      return parts;
+    };
     const isQualifiedTableCol = (s: string): boolean => {
       const trimmed = s.trim();
       if (!trimmed.includes(".")) return false;
-      const unquoted = stripSentQuotes(trimmed);
-      const parts = unquoted.split(".");
+      let parts = splitSentDots(trimmed);
+      if (parts.length === 1 && stripSentQuotes(trimmed) !== trimmed) {
+        parts = splitSentDots(stripSentQuotes(trimmed));
+      }
       if (parts.length === 2) {
         const p0 = parts[0] ?? "";
         const p1 = parts[1] ?? "";
@@ -54,12 +87,8 @@ export function normalizeTextSentiment(
           !["main", "temp"].includes(stripSentQuotes(p0).toLowerCase())
         );
       }
-      if (parts.length === 3) {
-        return (
-          isSentIdentPart(parts[0] ?? "") &&
-          isSentIdentPart(parts[1] ?? "") &&
-          isSentIdentPart(parts[2] ?? "")
-        );
+      if (parts.length >= 3) {
+        return parts.every((p) => isSentIdentPart(p));
       }
       return false;
     };
@@ -73,7 +102,7 @@ export function normalizeTextSentiment(
         args[1] === 1n ||
         args[1] === 0n ||
         (typeof args[1] === "string" &&
-          /^(?:true|false|1|0)$/i.test(stripSentQuotes(args[1])) &&
+          /^(?:true|false|1|0|yes|no|on|off)$/i.test(stripSentQuotes(args[1])) &&
           (args.length === 2 || /\s/.test(args[0].trim()))))
     ) {
       const result: Record<string, unknown> = {
@@ -210,19 +239,26 @@ export function normalizeTextSentiment(
         isQualifiedTableCol(args[0]) &&
         (typeof args[1] !== "string" ||
           isWhereStr(args[1]) ||
-          /^(?:true|false|-?\d+)$/i.test(stripSentQuotes(args[1])));
+          /^(?:true|false|yes|no|on|off|-?\d+)$/i.test(stripSentQuotes(args[1])));
+      const isSwappedSchema =
+        typeof args[1] === "string" &&
+        ((["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+          !["main", "temp"].includes(cleanSchemaStr(args[0]))) ||
+          (!isSchemaIdentifier(args[0]) && isSchemaIdentifier(args[1])));
       const hasLeadingSchema =
         !isQualifiedSingleArgTableCol &&
         args.length >= 3 &&
-        isSchemaIdentifier(args[0]) &&
+        typeof args[1] === "string" &&
+        (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
         typeof args[2] === "string" &&
-        !/^(?:true|false|-?\d+)$/i.test(stripSentQuotes(args[2])) &&
+        !/^(?:true|false|yes|no|on|off|-?\d+)$/i.test(stripSentQuotes(args[2])) &&
         !isWhereStr(args[2]);
       const hasSchemaTableOptionsOnly =
         !isQualifiedSingleArgTableCol &&
         !hasLeadingSchema &&
         args.length === 3 &&
-        isSchemaIdentifier(args[0]) &&
+        typeof args[1] === "string" &&
+        (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
         isRecord(args[2]) &&
         !isSetOrMap(args[2]) &&
         !("text" in args[2]) &&
@@ -237,14 +273,14 @@ export function normalizeTextSentiment(
           }
         : hasLeadingSchema
           ? {
-              schema: args[0],
-              table: args[1],
+              schema: isSwappedSchema ? args[1] : args[0],
+              table: isSwappedSchema ? args[0] : args[1],
               column: args[2],
             }
           : hasSchemaTableOptionsOnly
             ? {
-                schema: args[0],
-                table: args[1],
+                schema: isSwappedSchema ? args[1] : args[0],
+                table: isSwappedSchema ? args[0] : args[1],
               }
             : {
                 table: args[0],
@@ -286,7 +322,7 @@ export function normalizeTextSentiment(
             arg === 1n ||
             arg === 0n ||
             (typeof arg === "string" &&
-              /^(?:true|false)$/i.test(stripSentQuotes(arg)))) &&
+              /^(?:true|false|yes|no|on|off)$/i.test(stripSentQuotes(arg)))) &&
           result["returnWords"] === undefined
         ) {
           result["returnWords"] = arg;

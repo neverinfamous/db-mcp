@@ -11,9 +11,22 @@ export const stripSurroundingQuotes = (s: string): string =>
     .replace(/^["'`]+|["'`]+$/g, "")
     .trim();
 
+export const unwrapSingleScalar = (val: unknown): unknown => {
+  if (Array.isArray(val) && val.length === 1) return val[0];
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 1) return arr[0];
+  }
+  return val;
+};
+
 export const coerceEnumValues =
   (allowed: readonly string[]) =>
-  (val: unknown): unknown => {
+  (rawVal: unknown): unknown => {
+    const val = unwrapSingleScalar(rawVal);
     if (val === null) return undefined;
     if (typeof val === "string") {
       const lower = stripSurroundingQuotes(val).toLowerCase();
@@ -22,7 +35,8 @@ export const coerceEnumValues =
     return val;
   };
 
-export const coerceNumber = (val: unknown): unknown => {
+export const coerceNumber = (rawVal: unknown): unknown => {
+  const val = unwrapSingleScalar(rawVal);
   if (val === null) return undefined;
   if (typeof val === "number") {
     if (!Number.isFinite(val)) return String(val);
@@ -48,7 +62,8 @@ export const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
-export const coerceBoolean = (val: unknown): unknown => {
+export const coerceBoolean = (rawVal: unknown): unknown => {
+  const val = unwrapSingleScalar(rawVal);
   if (val === null) return undefined;
   if (typeof val === "number") {
     if (val === 1) return true;
@@ -61,13 +76,16 @@ export const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
     const lower = stripSurroundingQuotes(val).toLowerCase();
     if (lower === "") return undefined;
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on")
+      return true;
+    if (lower === "false" || lower === "0" || lower === "no" || lower === "off")
+      return false;
   }
   return val;
 };
 
-export const coerceColumnSize = (val: unknown): unknown => {
+export const coerceColumnSize = (rawVal: unknown): unknown => {
+  const val = unwrapSingleScalar(rawVal);
   if (val === null) return undefined;
   if (typeof val === "boolean") {
     return val ? 1 : 0;
@@ -75,8 +93,8 @@ export const coerceColumnSize = (val: unknown): unknown => {
   if (typeof val === "string") {
     const lower = stripSurroundingQuotes(val).toLowerCase();
     if (lower === "") return undefined;
-    if (lower === "true") return 1;
-    if (lower === "false") return 0;
+    if (lower === "true" || lower === "yes" || lower === "on") return 1;
+    if (lower === "false" || lower === "no" || lower === "off") return 0;
   }
   return coerceNumber(val);
 };

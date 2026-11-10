@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { unwrapTextTupleOrMapParams } from "../../tools/text/helpers.js";
 import {
   coerceBoolean,
   coerceNumber,
@@ -50,7 +51,8 @@ const SENTIMENT_OPTIONAL_NULLABLE_KEYS = new Set([
   "alias",
 ]);
 
-export const resolveSentimentAliases = (val: unknown): unknown => {
+export const resolveSentimentAliases = (rawVal: unknown): unknown => {
+  const val = unwrapTextTupleOrMapParams(rawVal, "sentiment");
   if (isRecord(val)) {
     const res: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val)) {
@@ -60,17 +62,24 @@ export const resolveSentimentAliases = (val: unknown): unknown => {
       }
       res[camelKey] = v;
     }
-    const rawSchema = pickAliasValue(
-      res["schema"],
-      res["database"],
-      res["db"],
-      res["alias"],
+    if (res["text"] !== undefined) {
+      res["text"] = unwrapSingleColumnValue(res["text"]);
+    }
+    const rawSchema = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["schema"],
+        res["database"],
+        res["db"],
+        res["alias"],
+      ),
     );
-    const rawTable = pickAliasValue(
-      res["table"],
-      res["tableName"],
-      res["name"],
-      res["tbl"],
+    const rawTable = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["table"],
+        res["tableName"],
+        res["name"],
+        res["tbl"],
+      ),
     );
     const rawColumn = unwrapSingleColumnValue(
       pickAliasValue(

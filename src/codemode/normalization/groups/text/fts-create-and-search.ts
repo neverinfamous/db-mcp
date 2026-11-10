@@ -94,6 +94,13 @@ export function normalizeTextFtsCreateAndSearch(
         "content_table" in args[2] ||
         "source" in args[2] ||
         "content" in args[2]);
+    const isSwappedSchema =
+      args.length >= 3 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      ((["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        !["main", "temp"].includes(cleanSchemaStr(args[0]))) ||
+        (!isSchemaIdentifier(args[0]) && isSchemaIdentifier(args[1])));
     const hasLeadingSchema =
       args.length >= 3 &&
       typeof args[0] === "string" &&
@@ -101,10 +108,12 @@ export function normalizeTextFtsCreateAndSearch(
       (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
         hasThirdSourceTableOpt ||
         (args.length === 3 &&
-          isRecord(args[2]) &&
+          (isRecord(args[2]) ||
+            isSetOrArray(args[2]) ||
+            (typeof args[2] === "string" && args[2].includes(","))) &&
           ["main", "temp"].includes(cleanSchemaStr(args[1]))) ||
         (args.length >= 4 &&
-          isSchemaIdentifier(args[0]) &&
+          (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
           typeof args[2] === "string" &&
           !isFtsOptionKeyword(args[2]) &&
           !args[2].includes(",") &&
@@ -150,10 +159,13 @@ export function normalizeTextFtsCreateAndSearch(
             secondArg.includes(",") ||
             /^\s*\[\s*["']/.test(secondArg) ||
             isThirdArgOptionOrObjWithoutCols)));
+    const schemaTablePrefix = isSwappedSchema
+      ? ["tableName", "schema"]
+      : ["schema", "tableName"];
     const dynamicMapping: string[] = hasLeadingSchema
       ? isStandalonePositional
-        ? ["schema", "tableName", "columns"]
-        : ["schema", "tableName", "sourceTable", "columns"]
+        ? [...schemaTablePrefix, "columns"]
+        : [...schemaTablePrefix, "sourceTable", "columns"]
       : isStandalonePositional
         ? ["tableName", "columns"]
         : ["tableName", "sourceTable", "columns"];
@@ -174,8 +186,7 @@ export function normalizeTextFtsCreateAndSearch(
         typeof arg === "string" ? stripFtsQuotes(arg).toLowerCase() : "";
       if (
         (typeof arg === "boolean" ||
-          trimmedStr === "true" ||
-          trimmedStr === "false") &&
+          /^(?:true|false|yes|no|on|off)$/i.test(trimmedStr)) &&
         !dynamicMapping.includes("createTriggers")
       ) {
         dynamicMapping.push("createTriggers");

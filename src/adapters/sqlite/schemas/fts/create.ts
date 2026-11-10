@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { unwrapTextTupleOrMapParams } from "../../tools/text/helpers.js";
 import {
   coerceBoolean,
   coerceColumnSize,
@@ -9,6 +10,7 @@ import {
   pickFtsAlias,
   splitTopLevelCommaList,
   stripSurroundingQuotes,
+  unwrapSingleScalar,
 } from "./helpers-and-outputs.js";
 
 export const FTS_CREATE_OPTIONAL_NULLABLE_KEYS = new Set([
@@ -40,7 +42,8 @@ export const FTS_CREATE_OPTIONAL_NULLABLE_KEYS = new Set([
   "alias",
 ]);
 
-export const resolveFtsCreateAliases = (val: unknown): unknown => {
+export const resolveFtsCreateAliases = (rawVal: unknown): unknown => {
+  const val = unwrapTextTupleOrMapParams(rawVal, "ftsCreate");
   if (isRecord(val)) {
     const normalized: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(val)) {
@@ -54,24 +57,30 @@ export const resolveFtsCreateAliases = (val: unknown): unknown => {
         normalized[camelKey] = value;
       }
     }
-    const table = pickFtsAlias(
-      normalized["tableName"],
-      normalized["ftsTable"],
-      normalized["table"],
-      normalized["name"],
-      normalized["tbl"],
+    const table = unwrapSingleScalar(
+      pickFtsAlias(
+        normalized["tableName"],
+        normalized["ftsTable"],
+        normalized["table"],
+        normalized["name"],
+        normalized["tbl"],
+      ),
     );
-    const source = pickFtsAlias(
-      normalized["sourceTable"],
-      normalized["contentTable"],
-      normalized["source"],
-      normalized["content"],
+    const source = unwrapSingleScalar(
+      pickFtsAlias(
+        normalized["sourceTable"],
+        normalized["contentTable"],
+        normalized["source"],
+        normalized["content"],
+      ),
     );
-    const schema = pickFtsAlias(
-      normalized["schema"],
-      normalized["database"],
-      normalized["db"],
-      normalized["alias"],
+    const schema = unwrapSingleScalar(
+      pickFtsAlias(
+        normalized["schema"],
+        normalized["database"],
+        normalized["db"],
+        normalized["alias"],
+      ),
     );
     const rawColumns = pickFtsAlias(
       normalized["columns"],
@@ -87,7 +96,17 @@ export const resolveFtsCreateAliases = (val: unknown): unknown => {
       Object.prototype.toString.call(rawColumns) === "[object Set]"
         ? Array.from(rawColumns as Iterable<unknown>)
         : rawColumns;
-    if (typeof rawColumns === "string") {
+    if (Array.isArray(columns)) {
+      columns = columns.flatMap((item: unknown) => {
+        if (typeof item === "string" && item.includes(",")) {
+          const parts = splitTopLevelCommaList(item).filter(
+            (s) => s.length > 0,
+          );
+          if (parts.length > 1) return parts;
+        }
+        return [item];
+      });
+    } else if (typeof rawColumns === "string") {
       const trimmed = rawColumns.trim();
       if (trimmed === "") {
         columns = [];

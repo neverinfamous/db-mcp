@@ -12,8 +12,11 @@ import {
 } from "../primitives.js";
 import { normalizeArrayParamMapping } from "../array-mapping/index.js";
 import { normalizeStringParamMapping } from "../single-param-mapping.js";
+import { normalizeTextSentiment } from "../groups/text/sentiment.js";
 import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
 import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
+
+const SENTIMENT_METHODS = new Set(["sentiment", "textSentiment", "analyzeSentiment"]);
 
 const isBlankOrQuotedBlankStr = (v: unknown): boolean =>
   typeof v === "string" && v.trim().replace(/^["'`[]|["'`\]]$/g, "").trim() === "";
@@ -83,7 +86,7 @@ export function normalizeSingleArg(
       ((groupName === "json" ||
         (groupName === "text" &&
           (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(Array.from(arg as Iterable<unknown>))))) &&
-        Array.isArray(paramMapping)) ||
+        (Array.isArray(paramMapping) || SENTIMENT_METHODS.has(methodName))) ||
       (groupName === "stats" &&
         (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(Array.from(arg as Iterable<unknown>))) &&
         (!ORDER_BY_SET_METHODS.has(methodName) || isNonOrderByTuple(Array.from(arg as Iterable<unknown>)))) ||
@@ -103,41 +106,22 @@ export function normalizeSingleArg(
     }
   }
   if (arg === null || isBinaryOrDateValue(arg)) {
-    if (
-      arg !== null &&
-      (arg instanceof Set ||
-        Object.prototype.toString.call(arg) === "[object Set]")
-    ) {
+    if (arg !== null && (arg instanceof Set || Object.prototype.toString.call(arg) === "[object Set]")) {
       if (
-        methodName === "indexAudit" ||
-        methodName === "audit" ||
-        scopedKey === "introspection.indexAudit" ||
-        scopedKey === "introspection.audit" ||
-        scopedKey === "introspection.indexes" ||
-        methodName === "queryPlan" ||
-        methodName === "plan" ||
-        methodName === "explain" ||
-        scopedKey === "introspection.queryPlan" ||
-        scopedKey === "introspection.plan" ||
-        scopedKey === "introspection.explain"
+        ["indexAudit", "audit", "queryPlan", "plan", "explain"].includes(methodName) ||
+        [
+          "introspection.indexAudit", "introspection.audit", "introspection.indexes",
+          "introspection.queryPlan", "introspection.plan", "introspection.explain",
+        ].includes(scopedKey ?? "")
       ) {
         return normalizeSingleArg(
-          Array.from(arg as Iterable<unknown>),
-          methodName,
-          scopedKey,
-          groupName,
-          paramMapping,
-          preserveFilter,
-          isListTables,
-          isListViews,
-          isListVirtualTables,
+          Array.from(arg as Iterable<unknown>), methodName, scopedKey, groupName,
+          paramMapping, preserveFilter, isListTables, isListViews, isListVirtualTables,
         );
       }
       if (
         methodName === "constraintAnalysis" ||
-        (methodName === "constraints" &&
-          groupName !== "schema" &&
-          groupName !== "core") ||
+        (methodName === "constraints" && groupName !== "schema" && groupName !== "core") ||
         scopedKey === "introspection.constraintAnalysis" ||
         scopedKey === "introspection.constraints"
       ) {
@@ -153,21 +137,14 @@ export function normalizeSingleArg(
         applyMethodAliasDefaults(methodName, singleRes);
         return singleRes;
       }
-      if (
-        groupName === "geo" &&
-        (methodName === "distance" ||
-          methodName === "dist" ||
-          methodName === "geoDistance")
-      ) {
+      if (groupName === "geo" && ["distance", "dist", "geoDistance"].includes(methodName)) {
         return { points: arg };
       }
     }
     if (
       arg !== null &&
       groupName === "geo" &&
-      (methodName === "distance" ||
-        methodName === "dist" ||
-        methodName === "geoDistance") &&
+      ["distance", "dist", "geoDistance"].includes(methodName) &&
       ArrayBuffer.isView(arg) &&
       !(arg instanceof DataView) &&
       !(arg instanceof Uint8Array) &&
@@ -187,10 +164,8 @@ export function normalizeSingleArg(
     }
     if (
       arg === null &&
-      (methodName === "activeLocks" ||
-        methodName === "locks" ||
-        scopedKey === "monitoring.activeLocks" ||
-        scopedKey === "monitoring.locks")
+      (methodName === "activeLocks" || methodName === "locks" ||
+        scopedKey === "monitoring.activeLocks" || scopedKey === "monitoring.locks")
     ) {
       return {};
     }
@@ -292,6 +267,17 @@ export function normalizeSingleArg(
       return { columns: arg };
     }
     if (typeof paramMapping === "string") {
+      if (Array.isArray(arg) && SENTIMENT_METHODS.has(methodName)) {
+        if (arg.length === 0) return {};
+        if (arg.length === 1) {
+          return normalizeSingleArg(
+            arg[0], methodName, scopedKey, groupName, paramMapping,
+            preserveFilter, isListTables, isListViews, isListVirtualTables,
+          );
+        }
+        const sentRes = normalizeTextSentiment(arg, methodName, scopedKey, preserveFilter);
+        if (sentRes !== undefined) return sentRes;
+      }
       if (
         Array.isArray(arg) &&
         (methodName === "detachDatabase" ||

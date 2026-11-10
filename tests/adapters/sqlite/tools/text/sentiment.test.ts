@@ -731,6 +731,113 @@ describe("Text Sentiment Tool", () => {
       });
       expect(fieldsUint8Fts?.["success"]).toBe(true);
 
+      // Single-arg tuple/Set/Map & 1-element array/Set unwrapping for sentiment
+      const tupleSent = await textApi["sentiment"]?.([
+        "feedback",
+        "msg",
+        { limit: 2 },
+      ]);
+      expect(tupleSent?.["success"]).toBe(true);
+      expect(tupleSent?.["rowCount"]).toBe(2);
+
+      const setTupleSent = await textApi["sentiment"]?.(
+        new Set(["feedback", "msg"]),
+      );
+      expect(setTupleSent?.["success"]).toBe(true);
+      expect(setTupleSent?.["rowCount"]).toBe(3);
+
+      const mapSent = await textApi["sentiment"]?.(
+        new Map<string, unknown>([
+          ["table", "feedback"],
+          ["column", "msg"],
+          ["returnWords", "yes"],
+          ["limit", [1]],
+        ]),
+      );
+      expect(mapSent?.["success"]).toBe(true);
+      expect(mapSent?.["rowCount"]).toBe(1);
+
+      const propTupleSent = await textApi["sentiment"]?.({
+        table: ["feedback", "msg"],
+        returnWords: ["on"],
+        limit: new Set([2]),
+      });
+      expect(propTupleSent?.["success"]).toBe(true);
+      expect(propTupleSent?.["rowCount"]).toBe(2);
+
+      // Dotted table + dotted column swapped schema & multi-dot qualified table.col
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.sent_tbl" (id INTEGER PRIMARY KEY, "my.col" TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.sent_tbl" VALUES (1, 'Great amazing product')`,
+      );
+
+      const swappedDottedSent = await textApi["sentiment"]?.(
+        "dot.sent_tbl",
+        "main",
+        "my.col",
+      );
+      expect(swappedDottedSent?.["success"]).toBe(true);
+      expect(swappedDottedSent?.["rowCount"]).toBe(1);
+
+      const swappedDottedOptsSent = await textApi["sentiment"]?.(
+        "dot.sent_tbl",
+        "main",
+        { column: "my.col" },
+      );
+      expect(swappedDottedOptsSent?.["success"]).toBe(true);
+      expect(swappedDottedOptsSent?.["rowCount"]).toBe(1);
+
+      const multiDotQualSent = await textApi["sentiment"]?.(
+        "dot.sent_tbl.my.col",
+        "yes",
+      );
+      expect(multiDotQualSent?.["success"]).toBe(true);
+      expect(multiDotQualSent?.["rowCount"]).toBe(1);
+
+      const quotedDotQualSent = await textApi["sentiment"]?.(
+        '"dot.sent_tbl"."my.col"',
+        true,
+      );
+      expect(quotedDotQualSent?.["success"]).toBe(true);
+      expect(quotedDotQualSent?.["rowCount"]).toBe(1);
+
+      // ftsCreate swapped schema with dotted table & tuple/Set/Map unwrapping
+      const swappedDottedExtFts = await textApi["ftsCreate"]?.(
+        "dot.fts_adv",
+        "main",
+        "feedback",
+        ["msg"],
+      );
+      expect(swappedDottedExtFts?.["success"]).toBe(true);
+
+      const swappedDottedStandaloneFts = await textApi["ftsCreate"]?.(
+        "dot.fts_standalone",
+        "main",
+        ["msg"],
+      );
+      expect(swappedDottedStandaloneFts?.["success"]).toBe(true);
+
+      const tupleFts = await textApi["ftsCreate"]?.([
+        "fts_tuple_standalone",
+        ["title", "body"],
+      ]);
+      expect(tupleFts?.["success"]).toBe(true);
+
+      const setTupleFts = await textApi["ftsCreate"]?.(
+        new Set(["fts_set_standalone", ["title, body"]]),
+      );
+      expect(setTupleFts?.["success"]).toBe(true);
+
+      const propTupleFts = await textApi["ftsCreate"]?.({
+        tableName: ["main", "fts_prop_tuple"],
+        columns: new Set(["title, body"]),
+        createTriggers: ["yes"],
+        columnsize: ["on"],
+      });
+      expect(propTupleFts?.["success"]).toBe(true);
+
       await adapter.executeScript(`DETACH DATABASE aux_sent`);
     });
   });

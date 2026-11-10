@@ -1,5 +1,4 @@
 import {
-  validateTableExists,
   validateColumnExists,
   preprocessSentimentParams,
   getTableColumnSet,
@@ -8,7 +7,7 @@ import {
   extractRowId,
   buildRegexSelectSql,
   buildRegexWhereClause,
-  buildAttachedCandidateTable,
+  resolveTextValidateTableExists,
 } from "./helpers.js";
 /**
  * Text Sentiment Analysis Tool
@@ -26,11 +25,7 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import {
-  parseTableReference,
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { TextSentimentOutputSchema } from "../../schemas/text.js";
 import { TextSentimentSchema } from "../../schemas/text.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -210,74 +205,13 @@ export function createTextSentimentTool(
         }
 
         // Table mode
-        let tableCheck: { schema: string; table: string };
-        try {
-          tableCheck = await validateTableExists(adapter, rawTable);
-        } catch (err: unknown) {
-          let parsedTbl = parseTableReference(rawTable);
-          if (
-            parsedTbl.schema === undefined &&
-            rawTable.includes(".") &&
-            unquoteIdentifier(rawTable) !== rawTable
-          ) {
-            parsedTbl = parseTableReference(unquoteIdentifier(rawTable));
-          }
-          if (parsedTbl.schema === undefined && rawColumn.includes(".")) {
-            let parsedCol = parseTableReference(rawColumn);
-            if (
-              parsedCol.schema === undefined &&
-              unquoteIdentifier(rawColumn) !== rawColumn
-            ) {
-              parsedCol = parseTableReference(unquoteIdentifier(rawColumn));
-            }
-            if (parsedCol.schema !== undefined && parsedCol.table !== "") {
-              const candidateTable = buildAttachedCandidateTable(
-                rawTable,
-                parsedCol.schema,
-              );
-              tableCheck = await validateTableExists(adapter, candidateTable);
-              rawTable = candidateTable;
-              rawColumn = parsedCol.table;
-            } else {
-              throw err;
-            }
-          } else if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
-            const dbList = await adapter.executeReadQuery(
-              "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-              [parsedTbl.table],
-            );
-            if ((dbList.rows ?? []).length > 0) {
-              const swappedTable = buildAttachedCandidateTable(
-                parsedTbl.table,
-                parsedTbl.schema,
-              );
-              tableCheck = await validateTableExists(adapter, swappedTable);
-              rawTable = swappedTable;
-            } else {
-              const cleanColSchema = unquoteIdentifier(rawColumn);
-              const dbListCol = await adapter.executeReadQuery(
-                "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-                [cleanColSchema],
-              );
-              if (
-                (dbListCol.rows ?? []).length > 0 ||
-                ["main", "temp"].includes(cleanColSchema.toLowerCase())
-              ) {
-                const candidateTable = buildAttachedCandidateTable(
-                  cleanColSchema,
-                  parsedTbl.schema,
-                );
-                tableCheck = await validateTableExists(adapter, candidateTable);
-                rawTable = candidateTable;
-                rawColumn = parsedTbl.table;
-              } else {
-                throw err;
-              }
-            }
-          } else {
-            throw err;
-          }
-        }
+        const resolvedTarget = { table: rawTable, column: rawColumn };
+        const tableCheck = await resolveTextValidateTableExists(
+          adapter,
+          resolvedTarget,
+        );
+        rawTable = resolvedTarget.table;
+        rawColumn = resolvedTarget.column;
         const resolvedCol = await validateColumnExists(adapter, rawTable, rawColumn);
 
         const table = formatRegexTable(rawTable, tableCheck);

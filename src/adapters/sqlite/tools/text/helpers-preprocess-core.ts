@@ -222,13 +222,13 @@ export function unwrapTextTupleOrMapParams(
   } else if (isSetInstance(params)) {
     tupleArr = Array.from(params);
   } else if (isRecord(params)) {
-    const tblKey = ["table", "tableName", "table_name", "tbl"].find((k) => k in params);
+    const tblKey = ["table", "tableName", "table_name", "ftsTable", "fts_table", "tbl", ...(methodName === "sentiment" ? ["text"] : [])].find((k) => k in params);
     if (tblKey !== undefined) {
       const tblVal = params[tblKey];
       const rest = Object.fromEntries(Object.entries(params).filter(([k]) => k !== tblKey));
       const hasRest = Object.keys(rest).length > 0;
       const arr = Array.isArray(tblVal) ? tblVal : isSetInstance(tblVal) ? Array.from(tblVal) : undefined;
-      if (arr !== undefined && (arr.length > 1 || !hasRest)) {
+      if (arr !== undefined && (arr.length > 1 || (!hasRest && tblKey !== "text"))) {
         tupleArr = arr;
         if (hasRest) extraProps = rest;
       } else if (isMapVal(tblVal)) {
@@ -243,14 +243,14 @@ export function unwrapTextTupleOrMapParams(
   if (tupleArr.length === 0) return mergeExtra({});
   if (tupleArr.length === 1) {
     const single = tupleArr[0];
-    if (isMapVal(single)) {
-      return mergeExtra(Object.fromEntries(single.entries()));
-    }
+    if (isMapVal(single)) return mergeExtra(Object.fromEntries(single.entries()));
     if (Array.isArray(single) || isSetInstance(single)) {
       return mergeExtra(unwrapTextTupleOrMapParams(single, methodName));
     }
     if (isRecord(single)) return mergeExtra(single);
-    return mergeExtra({ table: single });
+    return mergeExtra(
+      methodName === "sentiment" ? { text: single } : methodName === "ftsCreate" ? { tableName: single } : { table: single },
+    );
   }
   return mergeExtra(
     normalizeParams(
@@ -313,7 +313,7 @@ export function preprocessTextToolParams(
   if (aliasMap !== CONCAT_PARAM_ALIASES) {
     unwrapSingleStringEntry(normalized, "column", "columnName");
   }
-  for (const k of ["schema", "mode", "algorithm", "pattern", "customPattern", "customFlags", "flags", "search"]) {
+  for (const k of ["schema", "mode", "algorithm", "pattern", "customPattern", "customFlags", "flags", "search", "text"]) {
     unwrapSingleStringEntry(normalized, k);
   }
 
