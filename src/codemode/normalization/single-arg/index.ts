@@ -77,6 +77,8 @@ export function normalizeSingleArg(
     arg !== null &&
     (arg instanceof Set || Object.prototype.toString.call(arg) === "[object Set]") &&
     (groupName === "admin" || groupName === "schema" ||
+      (groupName === "transactions" &&
+        !["execute", "exec", "transactionExecute"].includes(methodName)) ||
       (groupName === "monitoring" &&
         (methodName !== "pragmaCompileOptions" && methodName !== "compileOptions"
           ? true
@@ -164,8 +166,16 @@ export function normalizeSingleArg(
     }
     if (
       arg === null &&
-      (methodName === "activeLocks" || methodName === "locks" ||
-        scopedKey === "monitoring.activeLocks" || scopedKey === "monitoring.locks")
+      (methodName === "activeLocks" ||
+        methodName === "locks" ||
+        scopedKey === "monitoring.activeLocks" ||
+        scopedKey === "monitoring.locks" ||
+        methodName === "status" ||
+        methodName === "state" ||
+        methodName === "transactionStatus" ||
+        scopedKey === "transactions.status" ||
+        scopedKey === "transactions.state" ||
+        scopedKey === "transactions.transactionStatus")
     ) {
       return {};
     }
@@ -329,6 +339,7 @@ export function normalizeSingleArg(
           methodName === "load" ||
           scopedKey === "geo.spatialiteLoad" ||
           scopedKey === "geo.load" ||
+          groupName === "transactions" ||
           (groupName === "monitoring" &&
             (methodName !== "pragmaCompileOptions" &&
             methodName !== "compileOptions"
@@ -344,7 +355,10 @@ export function normalizeSingleArg(
         const filtered = arg.some((a) => a !== null && a !== undefined)
           ? arg.filter((a) => a !== null && a !== undefined)
           : arg;
-        if (filtered.length >= 2 && groupName === "monitoring") {
+        if (
+          filtered.length >= 2 &&
+          (groupName === "monitoring" || groupName === "transactions")
+        ) {
           return normalizeStringParamMapping(
             paramMapping,
             filtered,
@@ -445,7 +459,13 @@ export function normalizeSingleArg(
       (methodName === "activeLocks" ||
         methodName === "locks" ||
         scopedKey === "monitoring.activeLocks" ||
-        scopedKey === "monitoring.locks")
+        scopedKey === "monitoring.locks" ||
+        methodName === "status" ||
+        methodName === "state" ||
+        methodName === "transactionStatus" ||
+        scopedKey === "transactions.status" ||
+        scopedKey === "transactions.state" ||
+        scopedKey === "transactions.transactionStatus")
     ) {
       if (arg.length === 0) return {};
       if (

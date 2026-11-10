@@ -75,6 +75,49 @@ export function normalizeParams(
 
   // Multi-arg: use positional parameter mapping
   if (paramMapping === undefined) {
+    const isZeroArgMethod =
+      methodName === "activeLocks" ||
+      methodName === "locks" ||
+      scopedKey === "monitoring.activeLocks" ||
+      scopedKey === "monitoring.locks" ||
+      methodName === "status" ||
+      methodName === "state" ||
+      methodName === "transactionStatus" ||
+      scopedKey === "transactions.status" ||
+      scopedKey === "transactions.state" ||
+      scopedKey === "transactions.transactionStatus";
+    if (
+      isZeroArgMethod &&
+      args.every(
+        (a) =>
+          a === undefined ||
+          a === null ||
+          isRecord(a) ||
+          a instanceof Map ||
+          Object.prototype.toString.call(a) === "[object Map]" ||
+          ((Array.isArray(a) ||
+            a instanceof Set ||
+            Object.prototype.toString.call(a) === "[object Set]") &&
+            Array.from(a as Iterable<unknown>).length === 0),
+      )
+    ) {
+      const merged: Record<string, unknown> = {};
+      for (const a of args) {
+        const rec =
+          a instanceof Map ||
+          Object.prototype.toString.call(a) === "[object Map]"
+            ? Object.fromEntries(a as Iterable<[PropertyKey, unknown]>)
+            : isRecord(a)
+              ? a
+              : undefined;
+        if (rec !== undefined) {
+          for (const [k, v] of Object.entries(rec)) {
+            if (v !== undefined) merged[k] = v;
+          }
+        }
+      }
+      return merged;
+    }
     throw new ValidationError(
       `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
     );

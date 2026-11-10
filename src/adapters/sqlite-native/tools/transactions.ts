@@ -11,6 +11,7 @@ import {
     formatHandlerError,
 } from "../../../utils/errors/index.js";
 import { unquoteIdentifier } from "../../../utils/identifiers.js";
+import { isRecord } from "../../../utils/type-guards.js";
 import {
     TransactionBeginOutputSchema,
     TransactionCommitOutputSchema,
@@ -23,47 +24,120 @@ import {
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 import { createExecuteInTransactionTool } from "./transaction-execute.js";
 
+const isMapInstance = (val: unknown): val is Iterable<[PropertyKey, unknown]> =>
+  val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
+
+const isSetInstance = (val: unknown): val is Iterable<unknown> =>
+  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
+
+const BEGIN_ALIAS_KEYS = [
+  "type", "transactionMode", "transaction_mode", "lockMode", "lock_mode",
+  "isolation", "isolationLevel", "isolation_level",
+] as const;
+const BEGIN_MODE_KEYS = ["mode", ...BEGIN_ALIAS_KEYS] as const;
+
+const hasNonEmptyBeginString = (v: unknown): boolean =>
+  typeof v === "string" && unquoteIdentifier(v.trim()).trim().length > 0;
+
+const unwrapSingleBeginModeValue = (val: unknown): unknown => {
+  if (isMapInstance(val)) return unwrapSingleBeginModeValue(Object.fromEntries(val));
+  if (
+    isRecord(val) &&
+    Object.keys(val).every((k) => (BEGIN_MODE_KEYS as readonly string[]).includes(k))
+  ) {
+    for (const k of BEGIN_MODE_KEYS) {
+      const innerVal = unwrapSingleBeginModeValue(val[k]);
+      if (hasNonEmptyBeginString(innerVal)) return innerVal;
+    }
+    for (const k of BEGIN_MODE_KEYS) {
+      const innerVal = unwrapSingleBeginModeValue(val[k]);
+      if (typeof innerVal === "string") return innerVal;
+    }
+    for (const k of BEGIN_MODE_KEYS) {
+      const innerVal = unwrapSingleBeginModeValue(val[k]);
+      if (innerVal !== undefined && innerVal !== null) return innerVal;
+    }
+    return undefined;
+  }
+  const items = Array.isArray(val)
+    ? (val as unknown[])
+    : isSetInstance(val)
+      ? Array.from(val)
+      : undefined;
+  if (items !== undefined) {
+    if (items.length === 0) return undefined;
+    if (items.length === 1) {
+      return items[0] === null ? undefined : unwrapSingleBeginModeValue(items[0]);
+    }
+    const unwrappedItems = items.map((item) => unwrapSingleBeginModeValue(item));
+    return (
+      unwrappedItems.find((item): item is string => hasNonEmptyBeginString(item)) ??
+      unwrappedItems.find((item): item is string => typeof item === "string") ??
+      unwrappedItems.find((item) => item !== undefined && item !== null)
+    );
+  }
+  return val;
+};
+
+const unwrapBeginCollectionInput = (rawVal: unknown): unknown => {
+  if (rawVal === undefined || rawVal === null) return {};
+  if (isMapInstance(rawVal)) return Object.fromEntries(rawVal);
+  const topList = isSetInstance(rawVal)
+    ? Array.from(rawVal)
+    : Array.isArray(rawVal)
+      ? (rawVal as unknown[])
+      : undefined;
+  if (topList !== undefined) {
+    if (topList.length === 0) return {};
+    if (topList.length === 1) {
+      const first = topList[0];
+      if (first === undefined || first === null) return {};
+      if (isMapInstance(first)) return Object.fromEntries(first);
+      return isRecord(first) ? first : { mode: first };
+    }
+    const merged: Record<string, unknown> = {};
+    for (const item of topList) {
+      const unwrappedItem = isMapInstance(item) ? Object.fromEntries(item) : item;
+      if (isRecord(unwrappedItem)) {
+        for (const [k, v] of Object.entries(unwrappedItem)) {
+          if (v !== undefined) merged[k] = v;
+        }
+      } else if (
+        typeof unwrappedItem === "string" &&
+        (merged["mode"] === undefined || !hasNonEmptyBeginString(merged["mode"]))
+      ) {
+        merged["mode"] = unwrappedItem;
+      }
+    }
+    return merged;
+  }
+  return rawVal;
+};
+
 // Schemas
 const BeginTransactionSchema = z.preprocess(
   (val) => {
-    if (typeof val === "object" && val !== null && !Array.isArray(val)) {
-      const obj = { ...(val as Record<string, unknown>) };
-      const hasNonEmptyString = (v: unknown): boolean =>
-        typeof v === "string" && unquoteIdentifier(v.trim()).trim().length > 0;
-      if (obj["mode"] === undefined || !hasNonEmptyString(obj["mode"])) {
-        const aliasKeys = [
-          "type",
-          "transactionMode",
-          "transaction_mode",
-          "lockMode",
-          "lock_mode",
-          "isolation",
-          "isolationLevel",
-          "isolation_level",
-        ];
-        const nonEmptyAlias = aliasKeys.find((k) => hasNonEmptyString(obj[k]));
+    const unwrapped = unwrapBeginCollectionInput(val);
+    if (isRecord(unwrapped)) {
+      const obj: Record<string, unknown> = { ...unwrapped };
+      for (const k of BEGIN_MODE_KEYS) {
+        if (k in obj) obj[k] = unwrapSingleBeginModeValue(obj[k]);
+      }
+      if (obj["mode"] === undefined || !hasNonEmptyBeginString(obj["mode"])) {
+        const nonEmptyAlias = BEGIN_ALIAS_KEYS.find((k) => hasNonEmptyBeginString(obj[k]));
         if (nonEmptyAlias !== undefined) {
           obj["mode"] = obj[nonEmptyAlias];
         } else if (obj["mode"] === undefined || obj["mode"] === null) {
-          const definedAlias = aliasKeys.find(
+          const definedAlias = BEGIN_ALIAS_KEYS.find(
             (k) => obj[k] !== undefined && obj[k] !== null,
           );
-          if (definedAlias !== undefined) {
-            obj["mode"] = obj[definedAlias];
-          }
+          if (definedAlias !== undefined) obj["mode"] = obj[definedAlias];
         }
       }
-      delete obj["type"];
-      delete obj["transactionMode"];
-      delete obj["transaction_mode"];
-      delete obj["lockMode"];
-      delete obj["lock_mode"];
-      delete obj["isolation"];
-      delete obj["isolationLevel"];
-      delete obj["isolation_level"];
+      for (const k of BEGIN_ALIAS_KEYS) Reflect.deleteProperty(obj, k);
       return obj;
     }
-    return val;
+    return unwrapped;
   },
   z
     .object({
@@ -75,16 +149,36 @@ const BeginTransactionSchema = z.preprocess(
               : typeof val === "string"
                 ? unquoteIdentifier(val.trim()).trim().toLowerCase()
                 : val,
-          z
-            .enum(["deferred", "immediate", "exclusive"])
-            .optional()
-            .default("deferred"),
+          z.enum(["deferred", "immediate", "exclusive"]).optional().default("deferred"),
         )
         .describe(
           "Transaction mode: deferred waits for first write, immediate acquires lock immediately, exclusive blocks all access",
         ),
     })
     .strict(),
+);
+
+const StatusTransactionSchema = z.preprocess(
+  (val) => {
+    if (val === undefined) return {};
+    if (isMapInstance(val)) return Object.fromEntries(val);
+    const listVal = isSetInstance(val)
+      ? Array.from(val)
+      : Array.isArray(val)
+        ? (val as unknown[])
+        : undefined;
+    if (listVal !== undefined) {
+      if (listVal.length === 0) return {};
+      if (listVal.length === 1) {
+        const first = listVal[0];
+        if (first === undefined || first === null) return {};
+        if (isMapInstance(first)) return Object.fromEntries(first);
+        if (isRecord(first)) return first;
+      }
+    }
+    return val;
+  },
+  z.object({}).strict(),
 );
 
 const SavepointSchema = z.preprocess(
@@ -194,15 +288,13 @@ function createTransactionStatusTool(
       "Check whether a transaction is currently active. " +
       "Returns status and a boolean flag. Read-only — does not alter transaction state.",
     group: "transactions",
-    inputSchema: z.object({}).strict(),
+    inputSchema: StatusTransactionSchema,
     outputSchema: TransactionStatusOutputSchema,
     annotations: readOnly("Transaction Status"),
     requiredScopes: ["read"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        z.object({})
-          .strict()
-          .parse(params === undefined ? {} : params);
+        StatusTransactionSchema.parse(params);
         const db = adapter.getDatabase();
         const active = db.inTransaction;
 

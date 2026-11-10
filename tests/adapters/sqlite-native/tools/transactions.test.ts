@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { getTransactionTools } from "../../../../src/adapters/sqlite-native/tools/transactions.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import type {
   RequestContext,
   ToolDefinition,
@@ -139,6 +140,32 @@ describe("Transaction Tools", () => {
         code: "VALIDATION_ERROR",
         category: "validation",
       });
+
+      const api = createSqliteApi(tools);
+      const tx = api.createSandboxBindings()["transactions"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      for (const [call, expectedMode] of [
+        [() => tx["begin"]?.(new Map([["mode", "immediate"]])), "immediate"],
+        [() => tx["begin"]?.(new Set(["exclusive"])), "exclusive"],
+        [() => tx["begin"]?.(["immediate"]), "immediate"],
+        [() => tx["begin"]?.(["", "exclusive"]), "exclusive"],
+        [() => tx["begin"]?.([null, "immediate"]), "immediate"],
+        [() => tx["begin"]?.([]), "deferred"],
+        [() => tx["begin"]?.(new Set()), "deferred"],
+        [() => tx["begin"]?.({ mode: ["immediate"] }), "immediate"],
+        [() => tx["begin"]?.({ type: new Set(["exclusive"]) }), "exclusive"],
+        [() => tx["begin"]?.({ mode: { lockMode: "immediate" } }), "immediate"],
+        [() => tx["begin"]?.(null, "immediate"), "immediate"],
+        [() => tx["begin"]?.("", "exclusive"), "exclusive"],
+        [() => tx["begin"]?.({ mode: "" }, "immediate"), "immediate"],
+        [() => tx["start"]?.({ mode: "exclusive" }, { mode: "" }), "exclusive"],
+      ] as const) {
+        const res = await call();
+        expect(res).toMatchObject({ success: true, mode: expectedMode });
+        adapter.rollbackTransaction();
+      }
     });
   });
 
@@ -167,6 +194,31 @@ describe("Transaction Tools", () => {
       });
 
       await getRollbackTool().handler({}, mockContext);
+
+      const api = createSqliteApi(tools);
+      const tx = api.createSandboxBindings()["transactions"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      for (const call of [
+        () => tx["status"]?.(),
+        () => tx["status"]?.(null),
+        () => tx["status"]?.({}),
+        () => tx["status"]?.(new Map()),
+        () => tx["status"]?.(new Set()),
+        () => tx["status"]?.([]),
+        () => tx["status"]?.([{}]),
+        () => tx["status"]?.(null, {}),
+        () => tx["state"]?.(null),
+        () => tx["transactionStatus"]?.([]),
+      ]) {
+        const res = await call();
+        expect(res).toMatchObject({
+          success: true,
+          status: "none",
+          active: false,
+        });
+      }
     });
 
     it("should reject null or unexpected keys", async () => {

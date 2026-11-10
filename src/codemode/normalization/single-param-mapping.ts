@@ -223,7 +223,13 @@ export function normalizeStringParamMapping(
       methodName === "pragmaCompileOptions" ||
       methodName === "compileOptions" ||
       scopedKey === "monitoring.pragmaCompileOptions" ||
-      scopedKey === "monitoring.compileOptions") &&
+      scopedKey === "monitoring.compileOptions" ||
+      methodName === "begin" ||
+      methodName === "start" ||
+      methodName === "transactionBegin" ||
+      scopedKey === "transactions.begin" ||
+      scopedKey === "transactions.start" ||
+      scopedKey === "transactions.transactionBegin") &&
     args.length >= 2
   ) {
     const mArgs = args.map((a): unknown => {
@@ -286,36 +292,48 @@ export function normalizeStringParamMapping(
     } else if (isRecord(mArgs[0])) {
       const arg0 = mArgs[0];
       const candidateKeys =
-        paramMapping === "filter"
+        paramMapping === "mode"
           ? [
-              "filter",
-              "pattern",
-              "search",
-              "query",
-              "option",
-              "name",
-              "like",
-              "filterPattern",
-              "filter_pattern",
-              "compileOption",
-              "compile_option",
-              "optionName",
-              "option_name",
+              "mode",
+              "type",
+              "transactionMode",
+              "transaction_mode",
+              "lockMode",
+              "lock_mode",
+              "isolation",
+              "isolationLevel",
+              "isolation_level",
             ]
-          : [
-              "database",
-              "schema",
-              "alias",
-              "db",
-              "name",
-              "target",
-              "databaseName",
-              "database_name",
-              "dbName",
-              "db_name",
-              "schemaName",
-              "schema_name",
-            ];
+          : paramMapping === "filter"
+            ? [
+                "filter",
+                "pattern",
+                "search",
+                "query",
+                "option",
+                "name",
+                "like",
+                "filterPattern",
+                "filter_pattern",
+                "compileOption",
+                "compile_option",
+                "optionName",
+                "option_name",
+              ]
+            : [
+                "database",
+                "schema",
+                "alias",
+                "db",
+                "name",
+                "target",
+                "databaseName",
+                "database_name",
+                "dbName",
+                "db_name",
+                "schemaName",
+                "schema_name",
+              ];
       const hasValidKey = candidateKeys.some(
         (k) => typeof arg0[k] === "string" && !isBlankSingleString(arg0[k]),
       );
