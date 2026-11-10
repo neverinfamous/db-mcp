@@ -199,6 +199,26 @@ export function applyMethodAliasDefaults(
   methodName: string,
   target: Record<string, unknown>,
 ): void {
+  const isOrderDirString = (v: unknown): boolean =>
+    typeof v === "string" &&
+    /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
+      v
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim(),
+    );
+  if (
+    (methodName === "lead" ||
+      methodName === "windowLead" ||
+      methodName === "lag" ||
+      methodName === "windowLag" ||
+      methodName === "lagLead" ||
+      methodName === "windowLagLead") &&
+    isOrderDirString(target["direction"])
+  ) {
+    target["orderDirection"] ??= target["direction"];
+    delete target["direction"];
+  }
   const hasDirectionKey =
     target["direction"] !== undefined ||
     target["operation"] !== undefined ||
@@ -207,11 +227,7 @@ export function applyMethodAliasDefaults(
     target["function"] !== undefined ||
     target["func"] !== undefined ||
     target["mode"] !== undefined ||
-    (target["dir"] !== undefined &&
-      !(
-        typeof target["dir"] === "string" &&
-        /^(asc|desc)$/i.test(target["dir"].trim())
-      ));
+    (target["dir"] !== undefined && !isOrderDirString(target["dir"]));
   const hasRankTypeKey =
     target["rankType"] !== undefined ||
     target["type"] !== undefined ||

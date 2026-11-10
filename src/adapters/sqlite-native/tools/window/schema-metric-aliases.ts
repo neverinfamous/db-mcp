@@ -6,7 +6,7 @@ import {
   normalizeWindowClauseList,
   parseSelectColumnsString,
   resolveRowNumberAliases,
-  unwrapSingleStringTarget,
+  unwrapTableAndSchemaTargets,
 } from "./schema-common-aliases.js";
 
 export const resolveLagLeadAliases = (raw: unknown): unknown => {
@@ -25,6 +25,18 @@ export const resolveLagLeadAliases = (raw: unknown): unknown => {
   if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
   if (obj["orderColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["orderColumn"];
   if (obj["sortColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortColumn"];
+  const isOrderDir = (v: unknown): boolean =>
+    typeof v === "string" &&
+    /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
+      v
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim(),
+    );
+  if (isOrderDir(obj["direction"])) {
+    obj["orderDirection"] ??= obj["direction"];
+    Reflect.deleteProperty(obj, "direction");
+  }
   if (obj["operation"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["operation"];
   if (obj["type"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["type"];
   if (obj["method"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["method"];
@@ -33,12 +45,7 @@ export const resolveLagLeadAliases = (raw: unknown): unknown => {
   if (obj["mode"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["mode"];
   if (
     obj["dir"] !== undefined &&
-    !(
-      typeof obj["dir"] === "string" &&
-      /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
-        obj["dir"].trim(),
-      )
-    ) &&
+    !isOrderDir(obj["dir"]) &&
     obj["direction"] === undefined
   ) {
     obj["direction"] = obj["dir"];
@@ -93,18 +100,12 @@ export const resolveLagLeadAliases = (raw: unknown): unknown => {
       Reflect.deleteProperty(obj, "conditions");
     }
   }
-  obj["table"] = unwrapSingleStringTarget(obj["table"]);
-  obj["column"] = unwrapSingleStringTarget(obj["column"]);
+  unwrapTableAndSchemaTargets(obj);
   obj["orderBy"] = normalizeWindowClauseList(obj["orderBy"]);
   const orderDir =
     obj["orderDirection"] ??
     obj["sortOrder"] ??
-    (typeof obj["dir"] === "string" &&
-    /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
-      obj["dir"].trim(),
-    )
-      ? obj["dir"]
-      : undefined);
+    (isOrderDir(obj["dir"]) ? obj["dir"] : undefined);
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], orderDir);
   obj["partitionBy"] = normalizeWindowClauseList(obj["partitionBy"]);
   if (
@@ -189,8 +190,7 @@ export const resolveRunningTotalAliases = (raw: unknown): unknown => {
       Reflect.deleteProperty(obj, "conditions");
     }
   }
-  obj["table"] = unwrapSingleStringTarget(obj["table"]);
-  obj["column"] = unwrapSingleStringTarget(obj["column"]);
+  unwrapTableAndSchemaTargets(obj);
   obj["orderBy"] = normalizeWindowClauseList(obj["orderBy"]);
   const dir =
     obj["direction"] ??
@@ -198,7 +198,10 @@ export const resolveRunningTotalAliases = (raw: unknown): unknown => {
     obj["sortOrder"] ??
     (typeof obj["dir"] === "string" &&
     /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
-      obj["dir"].trim(),
+      obj["dir"]
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim(),
     )
       ? obj["dir"]
       : undefined);

@@ -41,16 +41,51 @@ export function isWindowStringArray(v: unknown): boolean {
 }
 
 export function isWindowDirectionOnly(v: unknown): boolean {
-  return typeof v === "string" && /^(?:asc|desc)$/i.test(v.trim());
+  if (typeof v !== "string") return false;
+  const clean = v
+    .trim()
+    .replace(/^["'`]|["'`]$/g, "")
+    .trim();
+  return /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
+    clean,
+  );
 }
 
 export function isWindowDirectionWithNulls(v: unknown): boolean {
-  return (
-    typeof v === "string" &&
-    /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
-      v.trim(),
-    )
-  );
+  return isWindowDirectionOnly(v);
+}
+
+export function canAppendWindowOrderDirection(
+  orderArg: unknown,
+  dirArg: unknown,
+): boolean {
+  if (!isWindowDirectionOnly(dirArg)) return false;
+  if (!hasWindowOrderModifier(orderArg)) return true;
+  if (typeof orderArg !== "string" || typeof dirArg !== "string") return false;
+  const cleanDir = dirArg
+    .trim()
+    .replace(/^["'`]|["'`]$/g, "")
+    .trim();
+  const maskedOrder = orderArg
+    .trim()
+    .replace(
+      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+      "col",
+    );
+  if (maskedOrder.includes(",")) return false;
+  if (
+    /\S+\s+(?:asc|desc)\s*$/i.test(maskedOrder) &&
+    /^nulls\s+(?:first|last)$/i.test(cleanDir)
+  ) {
+    return true;
+  }
+  if (
+    /\S+\s+nulls\s+(?:first|last)\s*$/i.test(maskedOrder) &&
+    /^(?:asc|desc)$/i.test(cleanDir)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function hasWindowOrderModifier(v: unknown): boolean {

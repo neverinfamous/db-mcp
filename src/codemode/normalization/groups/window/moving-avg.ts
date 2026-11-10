@@ -6,6 +6,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import { isBinaryOrDateValue } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
 import {
+  canAppendWindowOrderDirection,
   hasWindowOrderModifier,
   isWindowDirectionOnly,
   isWindowNumericArg,
@@ -445,8 +446,7 @@ export function normalizeWindowMovingAvg(
       ) {
         dynamicMapping.push("conditions");
       } else if (
-        isWindowDirectionOnly(arg) &&
-        !hasWindowOrderModifier(orderArg) &&
+        canAppendWindowOrderDirection(orderArg, arg) &&
         !dynamicMapping.includes("direction")
       ) {
         dynamicMapping.push("direction");

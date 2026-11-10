@@ -6,6 +6,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import { isBinaryOrDateValue } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
 import {
+  canAppendWindowOrderDirection,
   hasWindowOrderByProp,
   hasWindowOrderModifier,
   isWindowDirectionWithNulls,
@@ -434,8 +435,7 @@ export function normalizeWindowNtile(
       ) {
         dynamicMapping.push("conditions");
       } else if (
-        isWindowDirectionWithNulls(arg) &&
-        !hasWindowOrderModifier(orderArg) &&
+        canAppendWindowOrderDirection(orderArg, arg) &&
         !dynamicMapping.includes("direction")
       ) {
         dynamicMapping.push("direction");

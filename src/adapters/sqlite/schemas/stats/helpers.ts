@@ -8,9 +8,43 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 
+export const unwrapTableAndSchemaTargets = (
+  obj: Record<string, unknown>,
+): void => {
+  const unpackedTbl =
+    obj["table"] instanceof Set ||
+    Object.prototype.toString.call(obj["table"]) === "[object Set]"
+      ? Array.from(obj["table"] as Iterable<unknown>)
+      : obj["table"];
+  if (
+    obj["schema"] === undefined &&
+    obj["database"] === undefined &&
+    obj["db"] === undefined &&
+    obj["alias"] === undefined &&
+    Array.isArray(unpackedTbl) &&
+    unpackedTbl.length === 2 &&
+    typeof unpackedTbl[0] === "string" &&
+    typeof unpackedTbl[1] === "string"
+  ) {
+    const t0 = unpackedTbl[0].trim();
+    const t1 = unpackedTbl[1].trim();
+    const u0 = unquoteIdentifier(t0).trim().toLowerCase();
+    const u1 = unquoteIdentifier(t1).trim().toLowerCase();
+    if (["main", "temp"].includes(u1) && !["main", "temp"].includes(u0)) {
+      obj["schema"] = t1;
+      obj["table"] = t0;
+    } else {
+      obj["schema"] = t0;
+      obj["table"] = t1;
+    }
+  }
+  for (const k of ["table", "column", "schema", "database", "db", "alias"]) {
+    if (obj[k] !== undefined) obj[k] = unwrapSingleStringTarget(obj[k]);
+  }
+};
+
 export const applySchemaQualification = (obj: Record<string, unknown>): void => {
-  obj["table"] = unwrapSingleStringTarget(obj["table"]);
-  obj["column"] = unwrapSingleStringTarget(obj["column"]);
+  unwrapTableAndSchemaTargets(obj);
   const schemaCandidate = unwrapSingleStringTarget(
     obj["schema"] ?? obj["database"] ?? obj["db"] ?? obj["alias"],
   );
@@ -106,11 +140,16 @@ export const coerceExpectedMean = (val: unknown): unknown => {
 };
 
 export const appendOrderDirection = (orderBy: unknown, dir: unknown): unknown => {
+  if (typeof orderBy !== "string" || typeof dir !== "string") {
+    return orderBy;
+  }
+  const cleanDir = dir
+    .trim()
+    .replace(/^["'`]|["'`]$/g, "")
+    .trim();
   if (
-    typeof orderBy !== "string" ||
-    typeof dir !== "string" ||
     !/^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
-      dir.trim(),
+      cleanDir,
     )
   ) {
     return orderBy;
@@ -123,11 +162,17 @@ export const appendOrderDirection = (orderBy: unknown, dir: unknown): unknown =>
   );
   if (
     maskedOrder.includes(",") ||
-    /\S+\s+(?:asc|desc)(?:\s+nulls\s+(?:first|last))?\s*$/i.test(maskedOrder)
+    /\S+\s+(?:asc|desc)\s+nulls\s+(?:first|last)\s*$/i.test(maskedOrder)
   ) {
     return orderBy;
   }
-  const upperDir = dir.trim().replace(/\s+/g, " ").toUpperCase();
+  const upperDir = cleanDir.replace(/\s+/g, " ").toUpperCase();
+  if (/\S+\s+(?:asc|desc)\s*$/i.test(maskedOrder)) {
+    if (/^NULLS\s+(?:FIRST|LAST)$/i.test(upperDir)) {
+      return `${trimmedOrder} ${upperDir}`;
+    }
+    return orderBy;
+  }
   if (/\S+\s+nulls\s+(?:first|last)\s*$/i.test(maskedOrder)) {
     if (/^(?:asc|desc)$/i.test(upperDir)) {
       return trimmedOrder.replace(

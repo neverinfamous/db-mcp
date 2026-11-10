@@ -149,10 +149,14 @@ export function normalizeSingleArg(
         return { checks: arg };
       }
       if (COLUMNS_ARRAY_METHODS.has(methodName)) {
-        return { columns: arg };
+        const singleRes: Record<string, unknown> = { columns: arg };
+        applyMethodAliasDefaults(methodName, singleRes);
+        return singleRes;
       }
       if (ORDER_BY_SET_METHODS.has(methodName)) {
-        return { orderBy: arg };
+        const singleRes: Record<string, unknown> = { orderBy: arg };
+        applyMethodAliasDefaults(methodName, singleRes);
+        return singleRes;
       }
       if (
         groupName === "geo" &&
@@ -432,6 +436,7 @@ export function normalizeSingleArg(
         groupName,
       );
       if (adminRes !== undefined) {
+        applyMethodAliasDefaults(methodName, adminRes);
         return adminRes;
       }
       const schemaTextStatsRes = normalizeSingleArgSchemaTextStats(
@@ -444,6 +449,7 @@ export function normalizeSingleArg(
         isListVirtualTables,
       );
       if (schemaTextStatsRes !== undefined) {
+        applyMethodAliasDefaults(methodName, schemaTextStatsRes);
         return schemaTextStatsRes;
       }
       const singleRes: Record<string, unknown> = { [paramMapping[0]]: arg };
