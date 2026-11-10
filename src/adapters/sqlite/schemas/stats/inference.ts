@@ -138,8 +138,8 @@ export const CorrelationSchema = z.object({
 });
 
 export const OutlierSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
-  column: z.string().trim().min(1).describe("Numeric column to analyze"),
+  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
+  column: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Numeric column to analyze"),
   method: z.preprocess(
     coerceOutlierMethod,
     z.enum(["iqr", "zscore"]).optional().default("iqr").describe("Outlier detection method: 'iqr' or 'zscore'"),
@@ -161,7 +161,7 @@ export const OutlierSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
+    .preprocess(nullToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
   limit: z.preprocess(coerceOptionalNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of outlier records to retrieve from the database")),
   maxOutliers: z.preprocess(
@@ -179,9 +179,9 @@ export const OutlierSchema = z.object({
 });
 
 export const RegressionSchema = z.object({
-  table: z.string().trim().min(1).describe("Table name"),
-  xColumn: z.string().trim().min(1).describe("Independent variable column"),
-  yColumn: z.string().trim().min(1).describe("Dependent variable column"),
+  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
+  xColumn: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Independent variable column"),
+  yColumn: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Dependent variable column"),
   degree: z.preprocess(
     coerceDegree,
     z.number().int().min(1).max(3).optional().default(1).describe("Polynomial degree (1=linear)"),
@@ -193,7 +193,7 @@ export const RegressionSchema = z.object({
     )
     .describe("Optional WHERE conditions"),
   whereClause: z
-    .preprocess((v) => (v === null ? undefined : v), z.string().optional())
+    .preprocess(nullToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
 

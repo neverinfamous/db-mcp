@@ -58,7 +58,19 @@ export const coerceDefaultValue = (val: unknown): unknown => {
   return val;
 };
 
-export const coerceNumber = (val: unknown): unknown => {
+const unwrapSingleScalar = (val: unknown): unknown => {
+  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
+    const arr = Array.from(val as Iterable<unknown>);
+    return arr.length === 1 ? arr[0] : val;
+  }
+  if (Array.isArray(val) && val.length === 1) {
+    return val[0];
+  }
+  return val;
+};
+
+export const coerceNumber = (rawVal: unknown): unknown => {
+  const val = unwrapSingleScalar(rawVal);
   if (val === null) return undefined;
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
@@ -137,7 +149,8 @@ const OUTLIER_METHOD_MAP: Record<string, string> = {
   z_score: "zscore",
 };
 
-export const coerceOutlierMethod = (val: unknown): unknown => {
+export const coerceOutlierMethod = (rawVal: unknown): unknown => {
+  const val = unwrapSingleScalar(rawVal);
   if (val === null) return undefined;
   if (typeof val === "string") {
     const normalized = val
@@ -162,7 +175,8 @@ const DEGREE_MAP: Record<string, number> = {
   poly3: 3,
 };
 
-export const coerceDegree = (val: unknown): unknown => {
+export const coerceDegree = (rawVal: unknown): unknown => {
+  const val = unwrapSingleScalar(rawVal);
   if (typeof val === "string") {
     const normalized = val
       .trim()

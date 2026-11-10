@@ -65,8 +65,13 @@ export function normalizeSingleArg(
   ) {
     arg = Object.fromEntries(arg as Iterable<[unknown, unknown]>);
   }
-  const isNonStringTuple = (items: unknown[]): boolean =>
-    items.length === 0 || !items.every((item) => typeof item === "string");
+  const isNonColumnsTuple = (items: unknown[]): boolean =>
+    items.length === 0 ||
+    !items.every((item) => typeof item === "string") ||
+    ((methodName === "statsRegression" ||
+      methodName === "regression" ||
+      methodName === "regress") &&
+      items.length >= 3);
   if (
     arg !== null &&
     (arg instanceof Set || Object.prototype.toString.call(arg) === "[object Set]") &&
@@ -79,7 +84,7 @@ export function normalizeSingleArg(
             ))) ||
       (groupName === "json" && Array.isArray(paramMapping)) ||
       (groupName === "stats" &&
-        (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonStringTuple(Array.from(arg as Iterable<unknown>))) &&
+        (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(Array.from(arg as Iterable<unknown>))) &&
         !ORDER_BY_SET_METHODS.has(methodName)) ||
       (groupName === "geo" && !["distance", "dist", "geoDistance"].includes(methodName)) ||
       CSV_ADMIN_METHODS.has(methodName))
@@ -383,8 +388,7 @@ export function normalizeSingleArg(
           groupName === "json" ||
           (groupName === "stats" &&
             (!COLUMNS_ARRAY_METHODS.has(methodName) ||
-              arg.length === 0 ||
-              !arg.every((item) => typeof item === "string")) &&
+              isNonColumnsTuple(arg)) &&
             !ORDER_BY_SET_METHODS.has(methodName)))
       ) {
         if (arg.length === 0) return {};

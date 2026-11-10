@@ -7,11 +7,13 @@ import {
   extractBareColumnName,
   splitDottedTableColumn,
   resolveDottedTableAndColumn,
+  unwrapStatsTupleOrMapParams,
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { resolveAliasesMoved } from "../../../types.js";
 import {
   parseTableReference,
+  quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../../utils/index.js";
 import { ValidationError } from "../../../../../utils/errors/index.js";
@@ -55,40 +57,26 @@ export function splitCommaColumns(trimmed: string): string[] | null {
 }
 
 export function parseRegressionColumns(rawCols: unknown): string[] | null {
-  if (
-    rawCols instanceof Set ||
-    Object.prototype.toString.call(rawCols) === "[object Set]"
-  ) {
+  if (rawCols instanceof Set || Object.prototype.toString.call(rawCols) === "[object Set]") {
     const arr = Array.from(rawCols as Iterable<unknown>);
     return arr.every((c): c is string => typeof c === "string") ? arr : null;
   }
   if (Array.isArray(rawCols)) {
-    return rawCols.every((c): c is string => typeof c === "string")
-      ? rawCols
-      : null;
+    return rawCols.every((c): c is string => typeof c === "string") ? rawCols : null;
   }
   if (typeof rawCols === "string") {
     const trimmed = rawCols.trim();
     if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
       try {
         const parsed: unknown = JSON.parse(trimmed);
-        if (
-          Array.isArray(parsed) &&
-          parsed.every((c): c is string => typeof c === "string")
-        ) {
+        if (Array.isArray(parsed) && parsed.every((c): c is string => typeof c === "string")) {
           return parsed;
         }
       } catch {
         /* fall through */
       }
     }
-    if (
-      trimmed.includes(",") &&
-      (trimmed.length > 0 ||
-        (!trimmed.startsWith('"') &&
-          !trimmed.startsWith("'") &&
-          !trimmed.startsWith("`")))
-    ) {
+    if (trimmed.includes(",") && (trimmed.length > 0 || !/^["'`]/.test(trimmed))) {
       return splitCommaColumns(trimmed);
     }
   }
@@ -104,112 +92,45 @@ export async function resolveRegressionInputAndColumns(
   xColumnName: string;
   yColumnName: string;
 }> {
-  let rawParams = params;
-  if (
-    typeof rawParams === "object" &&
-    rawParams !== null &&
-    !Array.isArray(rawParams)
-  ) {
-    const rec = rawParams as Record<string, unknown>;
-    if (
-      (rec["columns"] !== undefined && rec["columns"] !== null) ||
-      (rec["cols"] !== undefined && rec["cols"] !== null)
-    ) {
+  const rawParams = unwrapStatsTupleOrMapParams(params, "statsRegression");
+  const isUnsetStr = (v: unknown): boolean =>
+    v === undefined ||
+    v === null ||
+    (typeof v === "string" && unquoteIdentifier(v.trim()).trim() === "");
+  let aliasedParams = resolveAliasesMoved(rawParams, {
+    tableName: "table", name: "table", tbl: "table",
+    xColumnName: "xColumn", x: "xColumn", column1: "xColumn", col1: "xColumn",
+    columnName1: "xColumn", field1: "xColumn", columnX: "xColumn", colX: "xColumn",
+    column1Name: "xColumn", targetColumn1: "xColumn",
+    yColumnName: "yColumn", y: "yColumn", column2: "yColumn", col2: "yColumn",
+    columnName2: "yColumn", field2: "yColumn", columnY: "yColumn", colY: "yColumn",
+    column2Name: "yColumn", targetColumn2: "yColumn",
+    order: "degree", polynomialDegree: "degree", polyDegree: "degree", type: "degree",
+  });
+  if (typeof aliasedParams === "object" && aliasedParams !== null && !Array.isArray(aliasedParams)) {
+    const rec = aliasedParams as Record<string, unknown>;
+    if ((rec["columns"] !== undefined && rec["columns"] !== null) || (rec["cols"] !== undefined && rec["cols"] !== null)) {
       const parsedCols = parseRegressionColumns(rec["columns"] ?? rec["cols"]);
-      const hasXCol =
-        typeof (
-          rec["xColumn"] ??
-          rec["x"] ??
-          rec["xColumnName"] ??
-          rec["column1"] ??
-          rec["col1"] ??
-          rec["columnName1"] ??
-          rec["field1"] ??
-          rec["columnX"] ??
-          rec["colX"] ??
-          rec["column1Name"] ??
-          rec["targetColumn1"]
-        ) === "string";
-      const hasYCol =
-        typeof (
-          rec["yColumn"] ??
-          rec["y"] ??
-          rec["yColumnName"] ??
-          rec["column2"] ??
-          rec["col2"] ??
-          rec["columnName2"] ??
-          rec["field2"] ??
-          rec["columnY"] ??
-          rec["colY"] ??
-          rec["column2Name"] ??
-          rec["targetColumn2"]
-        ) === "string";
+      const hasTbl = typeof rec["table"] === "string" && !isUnsetStr(rec["table"]);
+      const hasXCol = typeof rec["xColumn"] === "string" && !isUnsetStr(rec["xColumn"]);
+      const hasYCol = typeof rec["yColumn"] === "string" && !isUnsetStr(rec["yColumn"]);
       if (parsedCols !== null && parsedCols.length === 2) {
-        rawParams = {
-          ...rec,
-          xColumn:
-            hasXCol &&
-            typeof rec["xColumn"] === "string" &&
-            rec["xColumn"].trim() !== ""
-              ? rec["xColumn"]
-              : parsedCols[0],
-          yColumn:
-            hasYCol &&
-            typeof rec["yColumn"] === "string" &&
-            rec["yColumn"].trim() !== ""
-              ? rec["yColumn"]
-              : parsedCols[1],
-        };
+        if (!hasXCol) rec["xColumn"] = parsedCols[0];
+        if (!hasYCol) rec["yColumn"] = parsedCols[1];
+      } else if (!hasTbl && !hasXCol && !hasYCol && parsedCols !== null && parsedCols.length === 3) {
+        rec["table"] = parsedCols[0];
+        rec["xColumn"] = parsedCols[1];
+        rec["yColumn"] = parsedCols[2];
       } else if (!hasXCol || !hasYCol) {
-        throw new ValidationError(
-          "'columns' must contain exactly 2 column names for regression",
-          "VALIDATION_ERROR",
-        );
+        throw new ValidationError("'columns' must contain exactly 2 column names for regression", "VALIDATION_ERROR");
       }
     }
   }
-  let aliasedParams = resolveAliasesMoved(rawParams, {
-    tableName: "table",
-    name: "table",
-    tbl: "table",
-    xColumnName: "xColumn",
-    x: "xColumn",
-    column1: "xColumn",
-    col1: "xColumn",
-    columnName1: "xColumn",
-    field1: "xColumn",
-    columnX: "xColumn",
-    colX: "xColumn",
-    column1Name: "xColumn",
-    targetColumn1: "xColumn",
-    yColumnName: "yColumn",
-    y: "yColumn",
-    column2: "yColumn",
-    col2: "yColumn",
-    columnName2: "yColumn",
-    field2: "yColumn",
-    columnY: "yColumn",
-    colY: "yColumn",
-    column2Name: "yColumn",
-    targetColumn2: "yColumn",
-    order: "degree",
-    polynomialDegree: "degree",
-    polyDegree: "degree",
-    type: "degree",
-  });
   aliasedParams = resolveStatWhereAliases(aliasedParams);
   let unsplitTableCandidate: string | undefined;
-  if (
-    typeof aliasedParams === "object" &&
-    aliasedParams !== null &&
-    !Array.isArray(aliasedParams)
-  ) {
+  if (typeof aliasedParams === "object" && aliasedParams !== null && !Array.isArray(aliasedParams)) {
     const rec = aliasedParams as Record<string, unknown>;
-    if (
-      typeof rec["table"] === "string" &&
-      rec["xColumn"] === undefined &&
-      rec["yColumn"] === undefined
-    ) {
+    if (typeof rec["table"] === "string" && isUnsetStr(rec["xColumn"]) && isUnsetStr(rec["yColumn"])) {
       const parsedFromTable = parseRegressionColumns(rec["table"]);
       if (parsedFromTable !== null && parsedFromTable.length === 2) {
         unsplitTableCandidate = rec["table"];
@@ -218,67 +139,75 @@ export async function resolveRegressionInputAndColumns(
         rec["yColumn"] = parsedFromTable[1];
       }
     }
-    const hasTable =
-      typeof rec["table"] === "string" && rec["table"].trim() !== "";
+    const schemaHint = rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
+    const cleanSchemaHint =
+      typeof schemaHint === "string" && schemaHint.trim() !== ""
+        ? unquoteIdentifier(schemaHint.trim()).trim()
+        : "";
+    const resolveWithHint = async (rawRef: string): Promise<{ table: string; column: string } | null> =>
+      (cleanSchemaHint !== ""
+        ? await resolveDottedTableAndColumn(adapter, `${cleanSchemaHint}.${unquoteIdentifier(rawRef)}`)
+        : null) ??
+      (await resolveDottedTableAndColumn(adapter, rawRef)) ??
+      splitDottedTableColumn(rawRef) ??
+      splitDottedTableColumn(unquoteIdentifier(rawRef));
+    const hasTable = typeof rec["table"] === "string" && !isUnsetStr(rec["table"]);
     if (!hasTable) {
       if (typeof rec["xColumn"] === "string" && rec["xColumn"].includes(".")) {
-        const split =
-          (await resolveDottedTableAndColumn(adapter, rec["xColumn"])) ??
-          splitDottedTableColumn(rec["xColumn"]) ??
-          splitDottedTableColumn(unquoteIdentifier(rec["xColumn"]));
-        if (split) {
+        const split = await resolveWithHint(rec["xColumn"]);
+        if (split !== null) {
           rec["table"] = split.table;
           rec["xColumn"] = split.column;
         }
-      } else if (
-        typeof rec["yColumn"] === "string" &&
-        rec["yColumn"].includes(".")
-      ) {
-        const split =
-          (await resolveDottedTableAndColumn(adapter, rec["yColumn"])) ??
-          splitDottedTableColumn(rec["yColumn"]) ??
-          splitDottedTableColumn(unquoteIdentifier(rec["yColumn"]));
-        if (split) {
+      } else if (typeof rec["yColumn"] === "string" && rec["yColumn"].includes(".")) {
+        const split = await resolveWithHint(rec["yColumn"]);
+        if (split !== null) {
           rec["table"] = split.table;
           rec["yColumn"] = split.column;
         }
       }
-    } else if (
-      typeof rec["table"] === "string" &&
-      rec["xColumn"] === undefined &&
-      typeof rec["yColumn"] === "string"
-    ) {
-      const split =
-        (await resolveDottedTableAndColumn(adapter, rec["table"])) ??
-        splitDottedTableColumn(rec["table"]) ??
-        splitDottedTableColumn(unquoteIdentifier(rec["table"]));
+    } else if (typeof rec["table"] === "string" && isUnsetStr(rec["xColumn"]) && typeof rec["yColumn"] === "string" && !isUnsetStr(rec["yColumn"])) {
+      const split = await resolveWithHint(rec["table"]);
       if (split !== null) {
         unsplitTableCandidate = rec["table"];
         rec["table"] = split.table;
         rec["xColumn"] = split.column;
       }
-    } else if (
-      typeof rec["table"] === "string" &&
-      typeof rec["xColumn"] === "string" &&
-      rec["yColumn"] === undefined
-    ) {
-      const split =
-        (await resolveDottedTableAndColumn(adapter, rec["table"])) ??
-        splitDottedTableColumn(rec["table"]) ??
-        splitDottedTableColumn(unquoteIdentifier(rec["table"]));
-      if (
-        split !== null &&
-        !["main", "temp"].includes(
-          split.table
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim()
-            .toLowerCase(),
-        )
-      ) {
-        unsplitTableCandidate = rec["table"];
-        rec["table"] = split.table;
-        rec["yColumn"] = rec["xColumn"];
-        rec["xColumn"] = split.column;
+    } else if (typeof rec["table"] === "string" && typeof rec["xColumn"] === "string" && !isUnsetStr(rec["xColumn"]) && isUnsetStr(rec["yColumn"])) {
+      const resolvedTblSplit = await resolveDottedTableAndColumn(adapter, rec["table"]);
+      const resolvedXSplit =
+        resolvedTblSplit === null && rec["xColumn"].includes(".")
+          ? await resolveDottedTableAndColumn(adapter, rec["xColumn"])
+          : null;
+      const isMainOrTemp = (s: string): boolean =>
+        ["main", "temp"].includes(s.replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase());
+      const isSchemaPrefixFor = async (prefix: string, tbl: string): Promise<boolean> => {
+        try {
+          await validateTableExists(adapter, `${prefix}.${tbl}`);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      if (resolvedXSplit !== null && !isMainOrTemp(rec["table"]) && !(await isSchemaPrefixFor(rec["table"], resolvedXSplit.table))) {
+        rec["yColumn"] = resolvedXSplit.column;
+        rec["xColumn"] = rec["table"];
+        rec["table"] = resolvedXSplit.table;
+      } else {
+        const split = resolvedTblSplit ?? splitDottedTableColumn(rec["table"]) ?? splitDottedTableColumn(unquoteIdentifier(rec["table"]));
+        if (split !== null && !isMainOrTemp(split.table)) {
+          unsplitTableCandidate = rec["table"];
+          rec["table"] = split.table;
+          rec["yColumn"] = rec["xColumn"];
+          rec["xColumn"] = split.column;
+        } else if (split === null && rec["xColumn"].includes(".") && !isMainOrTemp(rec["table"])) {
+          const splitX = splitDottedTableColumn(rec["xColumn"]) ?? splitDottedTableColumn(unquoteIdentifier(rec["xColumn"]));
+          if (splitX !== null && !(await isSchemaPrefixFor(rec["table"], splitX.table))) {
+            rec["yColumn"] = splitX.column;
+            rec["xColumn"] = rec["table"];
+            rec["table"] = splitX.table;
+          }
+        }
       }
     }
   }
@@ -313,114 +242,152 @@ export async function resolveRegressionInputAndColumns(
         });
       }
     }
-    let recovered:
-      | Awaited<ReturnType<typeof validateTableExists>>
-      | undefined;
-    if (!input.table.includes(".") && input.xColumn.includes(".")) {
+    const tryValidate = async (
+      cand: string,
+    ): Promise<{ schema: string; table: string } | undefined> => {
+      try {
+        return await validateTableExists(adapter, cand);
+      } catch {
+        return undefined;
+      }
+    };
+    const fmtRef = (s: string): string =>
+      s.includes(".") && !/^["'`[].*["'`\]]$/.test(s.trim())
+        ? quoteSingleIdentifier(unquoteIdentifier(s))
+        : s;
+    let recovered: Awaited<ReturnType<typeof validateTableExists>> | undefined;
+    const recoverDottedCol = async (
+      colKey: "xColumn" | "yColumn",
+    ): Promise<{ table: string; column: string } | null> => {
+      const colVal = input[colKey];
+      const resSchemaCol = await resolveDottedTableAndColumn(
+        adapter,
+        `${unquoteIdentifier(input.table)}.${unquoteIdentifier(colVal)}`,
+      );
+      if (resSchemaCol !== null) {
+        recovered = await tryValidate(resSchemaCol.table);
+        if (recovered !== undefined) {
+          input.table = resSchemaCol.table;
+          input[colKey] = resSchemaCol.column;
+          return null;
+        }
+      }
       const splitCol =
-        (await resolveDottedTableAndColumn(
-          adapter,
-          `${unquoteIdentifier(input.table)}.${unquoteIdentifier(input.xColumn)}`,
-        )) ??
-        (await resolveDottedTableAndColumn(adapter, input.xColumn)) ??
-        splitDottedTableColumn(input.xColumn) ??
-        splitDottedTableColumn(unquoteIdentifier(input.xColumn));
+        (await resolveDottedTableAndColumn(adapter, colVal)) ??
+        splitDottedTableColumn(colVal) ??
+        splitDottedTableColumn(unquoteIdentifier(colVal));
       if (splitCol !== null) {
+        const colTblRef = fmtRef(splitCol.table);
         for (const candidate of [
-          splitCol.table,
-          `${input.table}.${splitCol.table}`,
-          `${splitCol.table}.${input.table}`,
+          `${input.table}.${colTblRef}`,
+          `${colTblRef}.${input.table}`,
         ]) {
-          try {
-            recovered = await validateTableExists(adapter, candidate);
+          recovered = await tryValidate(candidate);
+          if (recovered !== undefined) {
             input.table = candidate;
-            input.xColumn = splitCol.column;
-            break;
-          } catch {
-            // ignore
+            input[colKey] = splitCol.column;
+            return null;
           }
+        }
+      }
+      return splitCol;
+    };
+    if (!input.table.includes(".") && input.xColumn.includes(".")) {
+      await recoverDottedCol("xColumn");
+    }
+    if (!recovered && !input.table.includes(".") && input.yColumn.includes(".")) {
+      const splitCol = await recoverDottedCol("yColumn");
+      if (splitCol !== null) {
+        const combinedXCol = `${input.table}.${input.xColumn}`;
+        try {
+          await validateColumnsExist(adapter, splitCol.table, [combinedXCol]);
+          recovered = await tryValidate(splitCol.table);
+          if (recovered !== undefined) {
+            input.table = splitCol.table;
+            input.xColumn = combinedXCol;
+            input.yColumn = splitCol.column;
+          }
+        } catch {
+          // ignore
         }
       }
     }
     if (!recovered && input.table.includes(".")) {
+      if (!input.xColumn.includes(".")) {
+        const res1 = await resolveDottedTableAndColumn(
+          adapter,
+          `${unquoteIdentifier(input.xColumn)}.${unquoteIdentifier(input.table)}`,
+        );
+        if (res1 !== null) {
+          recovered = await tryValidate(res1.table);
+          if (recovered !== undefined) {
+            input.table = res1.table;
+            input.xColumn = res1.column;
+          }
+        }
+      }
+      if (!recovered && !input.yColumn.includes(".")) {
+        const res2 = await resolveDottedTableAndColumn(
+          adapter,
+          `${unquoteIdentifier(input.yColumn)}.${unquoteIdentifier(input.table)}`,
+        );
+        if (res2 !== null) {
+          recovered = await tryValidate(res2.table);
+          if (recovered !== undefined) {
+            input.table = res2.table;
+            input.yColumn = input.xColumn;
+            input.xColumn = res2.column;
+          }
+        }
+      }
       const splitSwapped =
         splitDottedTableColumn(input.table) ??
         splitDottedTableColumn(unquoteIdentifier(input.table));
       const dotIdx = input.table.indexOf(".");
-      const partA =
-        splitSwapped !== null
-          ? splitSwapped.table
-          : input.table.slice(0, dotIdx);
-      const partB =
-        splitSwapped !== null
-          ? splitSwapped.column
-          : input.table.slice(dotIdx + 1);
-      try {
-        recovered = await validateTableExists(adapter, `${partB}.${partA}`);
-        input.table = `${partB}.${partA}`;
-      } catch {
-        if (!input.xColumn.includes(".")) {
-          try {
-            recovered = await validateTableExists(
-              adapter,
-              `${input.xColumn}.${partA}`,
-            );
-            input.table = `${input.xColumn}.${partA}`;
-            input.xColumn = partB;
-          } catch {
-            if (!input.yColumn.includes(".")) {
-              try {
-                recovered = await validateTableExists(
-                  adapter,
-                  `${input.yColumn}.${partA}`,
-                );
-                input.table = `${input.yColumn}.${partA}`;
-                input.yColumn = input.xColumn;
-                input.xColumn = partB;
-              } catch {
-                // ignore
-              }
-            }
-          }
+      const partA = splitSwapped?.table ?? input.table.slice(0, dotIdx);
+      const partB = splitSwapped?.column ?? input.table.slice(dotIdx + 1);
+      if (!recovered) {
+        const swappedTbl = `${fmtRef(partB)}.${fmtRef(partA)}`;
+        recovered = await tryValidate(swappedTbl);
+        if (recovered !== undefined) input.table = swappedTbl;
+      }
+      if (!recovered && !input.xColumn.includes(".")) {
+        const cand = `${input.xColumn}.${fmtRef(partA)}`;
+        recovered = await tryValidate(cand);
+        if (recovered !== undefined) {
+          input.table = cand;
+          input.xColumn = partB;
         }
-        if (!recovered) {
-          const parsedTbl = parseTableReference(input.table);
-          const combinedCandidates = [
-            ...(!input.xColumn.includes(".")
-              ? [
-                  `${unquoteIdentifier(input.xColumn)}.${unquoteIdentifier(input.table)}`,
-                ]
-              : []),
-            `${input.table}.${input.xColumn}`,
-            ...(parsedTbl.schema !== undefined && parsedTbl.schema !== ""
-              ? [
-                  `${parsedTbl.schema}.${parsedTbl.table}.${unquoteIdentifier(input.xColumn)}`,
-                ]
-              : []),
-          ];
-          for (const cand of combinedCandidates) {
-            const resolvedCombined = await resolveDottedTableAndColumn(
-              adapter,
-              cand,
-            );
-            if (resolvedCombined !== null) {
-              try {
-                const candCheck = await validateTableExists(
-                  adapter,
-                  resolvedCombined.table,
-                );
-                await validateColumnExists(
-                  adapter,
-                  resolvedCombined.table,
-                  resolvedCombined.column,
-                );
-                recovered = candCheck;
-                input.table = resolvedCombined.table;
-                input.xColumn = resolvedCombined.column;
-                break;
-              } catch {
-                // ignore
-              }
+      }
+      if (!recovered && !input.yColumn.includes(".")) {
+        const cand = `${input.yColumn}.${fmtRef(partA)}`;
+        recovered = await tryValidate(cand);
+        if (recovered !== undefined) {
+          input.table = cand;
+          input.yColumn = input.xColumn;
+          input.xColumn = partB;
+        }
+      }
+      if (!recovered) {
+        const parsedTbl = parseTableReference(input.table);
+        const combinedCandidates = [
+          `${input.table}.${input.xColumn}`,
+          ...(parsedTbl.schema !== undefined && parsedTbl.schema !== ""
+            ? [`${parsedTbl.schema}.${parsedTbl.table}.${unquoteIdentifier(input.xColumn)}`]
+            : []),
+        ];
+        for (const cand of combinedCandidates) {
+          const resolvedCombined = await resolveDottedTableAndColumn(adapter, cand);
+          if (resolvedCombined !== null) {
+            try {
+              const candCheck = await validateTableExists(adapter, resolvedCombined.table);
+              await validateColumnExists(adapter, resolvedCombined.table, resolvedCombined.column);
+              recovered = candCheck;
+              input.table = resolvedCombined.table;
+              input.xColumn = resolvedCombined.column;
+              break;
+            } catch {
+              // ignore
             }
           }
         }

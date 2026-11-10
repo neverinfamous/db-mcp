@@ -478,5 +478,12 @@ describe("Statistics Outliers & Regression Edge Cases", () => {
       "invalid_degree",
     )) as { success: boolean; code: string };
     expect(invalidDegree4Arg.code).toBe("VALIDATION_ERROR");
+
+    expect(((await statsApi["outliers"]?.(new Set(["measurements", "pressure"]))) as { outlierCount: number }).outlierCount).toBe(1);
+    expect(((await statsApi["outliers"]?.(new Map<string, unknown>([["table", new Set(["measurements"])], ["column", ["pressure"]], ["method", ["iqr"]]]))) as { outlierCount: number }).outlierCount).toBe(1);
+    expect(((await statsApi["regression"]?.(new Set(["measurements", "temperature", "humidity"]))) as { rSquared: number }).rSquared).toBeCloseTo(1, 4);
+    expect(((await statsApi["regression"]?.("temperature", "measurements.humidity")) as { rSquared: number }).rSquared).toBeCloseTo(1, 4);
+    expect(((await statsApi["regression"]?.("my.col", "dot.table.y")) as { rSquared: number }).rSquared).toBeCloseTo(1, 4);
+    expect(((await statsApi["regression"]?.("dot.table.my.col", "y", "main")) as { rSquared: number }).rSquared).toBeCloseTo(1, 4);
   });
 });

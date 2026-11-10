@@ -5,6 +5,7 @@ import {
   resolveStatWhereAliases,
   splitDottedTableColumn,
   resolveDottedTableAndColumn,
+  unwrapStatsTupleOrMapParams,
 } from "../helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import {
@@ -139,7 +140,8 @@ export async function resolveOutlierInputAndTarget(
   hasExplicitLimit: boolean;
   hasExplicitMaxOutliers: boolean;
 }> {
-  let aliasedParams = resolveAliasesMoved(params, {
+  const rawInputParams = unwrapStatsTupleOrMapParams(params, "statsOutliers");
+  let aliasedParams = resolveAliasesMoved(rawInputParams, {
     tableName: "table",
     name: "table",
     tbl: "table",
@@ -155,6 +157,34 @@ export async function resolveOutlierInputAndTarget(
     top: "maxOutliers",
     count: "maxOutliers",
   });
+  if (
+    typeof aliasedParams === "object" &&
+    aliasedParams !== null &&
+    !Array.isArray(aliasedParams)
+  ) {
+    const preRec = aliasedParams as Record<string, unknown>;
+    const isSetVal = (v: unknown): v is Iterable<unknown> =>
+      v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+    const unpackedTbl = isSetVal(preRec["table"])
+      ? Array.from(preRec["table"])
+      : preRec["table"];
+    if (
+      preRec["column"] === undefined &&
+      Array.isArray(unpackedTbl) &&
+      unpackedTbl.length === 2 &&
+      typeof unpackedTbl[0] === "string" &&
+      typeof unpackedTbl[1] === "string"
+    ) {
+      const t0 = unpackedTbl[0].trim();
+      const t1 = unpackedTbl[1].trim();
+      const u0 = unquoteIdentifier(t0).trim().toLowerCase();
+      const u1 = unquoteIdentifier(t1).trim().toLowerCase();
+      preRec["table"] =
+        ["main", "temp"].includes(u1) && !["main", "temp"].includes(u0)
+          ? `${t1}.${t0}`
+          : `${t0}.${t1}`;
+    }
+  }
   aliasedParams = resolveStatWhereAliases(aliasedParams);
   let unsplitTableCandidate: string | undefined;
   if (
@@ -236,48 +266,34 @@ export async function resolveOutlierInputAndTarget(
       "",
     ].includes(rawObj["method"].trim().toLowerCase())
   ) {
-    const cleanSchema = rawObj["table"]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim();
-    const rawTbl = rawObj["column"].trim();
-    const combinedTbl =
-      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTbl) ||
-      /^["'`[].*["'`\]]$/.test(rawTbl)
-        ? `${cleanSchema}.${rawTbl}`
-        : `"${cleanSchema}"."${rawTbl.replace(/"/g, '""')}"`;
+    const fmtRef = (s: string): string => {
+      const u = unquoteIdentifier(s.trim());
+      return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(u) ? u : quoteSingleIdentifier(u);
+    };
+    const combinedTbl = `${fmtRef(rawObj["table"])}.${fmtRef(rawObj["column"])}`;
+    const swappedTbl = `${fmtRef(rawObj["column"])}.${fmtRef(rawObj["table"])}`;
+    let validAsIs = false;
     try {
       await validateTableExists(adapter, rawObj["table"]);
+      await validateColumnExists(adapter, rawObj["table"], rawObj["column"]);
+      validAsIs = true;
     } catch {
-      try {
-        await validateTableExists(adapter, combinedTbl);
-        aliasedParams = {
-          ...rawObj,
-          table: combinedTbl,
-          column: rawObj["method"],
-          method: undefined,
-        };
-      } catch {
-        const cleanCol = rawObj["column"]
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim();
-        const rawTable = rawObj["table"].trim();
-        const swappedTbl =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable) ||
-          /^["'`[].*["'`\]]$/.test(rawTable)
-            ? `${cleanCol}.${rawTable}`
-            : `"${cleanCol}"."${rawTable.replace(/"/g, '""')}"`;
+      /* ignore */
+    }
+    if (!validAsIs) {
+      for (const candTbl of [combinedTbl, swappedTbl]) {
         try {
-          await validateTableExists(adapter, swappedTbl);
+          await validateTableExists(adapter, candTbl);
+          await validateColumnExists(adapter, candTbl, rawObj["method"]);
           aliasedParams = {
             ...rawObj,
-            table: swappedTbl,
+            table: candTbl,
             column: rawObj["method"],
             method: undefined,
           };
+          break;
         } catch {
-          // Keep original params if combined table does not exist
+          // try next candidate
         }
       }
     }
@@ -344,6 +360,10 @@ export async function resolveOutlierInputAndTarget(
         }
       }
     }
+    const fmtRef = (s: string): string => {
+      const u = unquoteIdentifier(s.trim());
+      return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(u) ? u : quoteSingleIdentifier(u);
+    };
     if (!recovered && input.table.includes(".")) {
       const splitSwapped =
         splitDottedTableColumn(input.table) ??
@@ -357,17 +377,16 @@ export async function resolveOutlierInputAndTarget(
         splitSwapped !== null
           ? splitSwapped.column
           : input.table.slice(dotIdx + 1);
+      const swappedTbl = `${fmtRef(partB)}.${fmtRef(partA)}`;
       try {
-        recovered = await validateTableExists(adapter, `${partB}.${partA}`);
-        input.table = `${partB}.${partA}`;
+        recovered = await validateTableExists(adapter, swappedTbl);
+        input.table = swappedTbl;
       } catch {
         if (!input.column.includes(".")) {
+          const colPrefixedTbl = `${fmtRef(input.column)}.${fmtRef(partA)}`;
           try {
-            recovered = await validateTableExists(
-              adapter,
-              `${input.column}.${partA}`,
-            );
-            input.table = `${input.column}.${partA}`;
+            recovered = await validateTableExists(adapter, colPrefixedTbl);
+            input.table = colPrefixedTbl;
             input.column = partB;
           } catch {
             // ignore
