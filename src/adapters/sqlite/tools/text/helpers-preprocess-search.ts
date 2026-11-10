@@ -13,6 +13,7 @@ import {
   VALIDATE_PARAM_ALIASES,
   SENTIMENT_PARAM_ALIASES,
   splitUnquotedDots,
+  unwrapTextTupleOrMapParams,
   preprocessTextToolParams,
 } from "./helpers-preprocess-core.js";
 
@@ -20,7 +21,8 @@ import {
  * Preprocess parameters for sqlite_fuzzy_match.
  */
 export function preprocessFuzzyParams(params: unknown): unknown {
-  const result = preprocessTextToolParams(params, FUZZY_PARAM_ALIASES);
+  const unwrapped = unwrapTextTupleOrMapParams(params, "fuzzyMatch");
+  const result = preprocessTextToolParams(unwrapped, FUZZY_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
     const rawTblTrimmed = result["table"].trim();
     let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
@@ -39,15 +41,16 @@ export function preprocessFuzzyParams(params: unknown): unknown {
         !["main", "temp"].includes(
           unquoteIdentifier(dotParts[0]).toLowerCase(),
         )) ||
-      (dotParts.length === 3 &&
-        dotParts[0] !== undefined &&
-        dotParts[1] !== undefined &&
-        dotParts[2] !== undefined);
+      (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
     if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
       const resolvedTable =
-        dotParts.length === 2 ? dotParts[0] : `${dotParts[0]}.${dotParts[1]}`;
+        dotParts.length === 2
+          ? dotParts[0]
+          : dotParts.slice(0, -1).join(".");
       const resolvedCol =
-        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+        dotParts.length === 2
+          ? dotParts[1]
+          : (dotParts[dotParts.length - 1] ?? "");
       if (result["column"] === undefined || result["column"] === null) {
         result["table"] = resolvedTable;
         result["column"] = resolvedCol;
@@ -59,13 +62,21 @@ export function preprocessFuzzyParams(params: unknown): unknown {
         result["table"] = resolvedTable;
         result["column"] = resolvedCol;
       } else if (
-        dotParts.length === 3 &&
         typeof result["column"] === "string" &&
         (typeof result["search"] === "number" ||
           typeof result["search"] === "bigint") &&
         (result["maxDistance"] === undefined || result["maxDistance"] === null)
       ) {
         result["maxDistance"] = result["search"];
+        result["search"] = result["column"];
+        result["table"] = resolvedTable;
+        result["column"] = resolvedCol;
+      } else if (
+        typeof result["column"] === "string" &&
+        typeof result["search"] === "boolean" &&
+        (result["tokenize"] === undefined || result["tokenize"] === null)
+      ) {
+        result["tokenize"] = result["search"];
         result["search"] = result["column"];
         result["table"] = resolvedTable;
         result["column"] = resolvedCol;
@@ -79,14 +90,15 @@ export function preprocessFuzzyParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_phonetic_match.
  */
 export function preprocessPhoneticParams(params: unknown): unknown {
-  const result = preprocessTextToolParams(params, PHONETIC_PARAM_ALIASES);
+  const unwrapped = unwrapTextTupleOrMapParams(params, "phoneticMatch");
+  const result = preprocessTextToolParams(unwrapped, PHONETIC_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
     const rawTblTrimmed = result["table"].trim();
     let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
-    if (
+    const wasOuterQuoted =
       dotParts.length === 1 &&
-      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
-    ) {
+      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed;
+    if (wasOuterQuoted) {
       dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
         (p) => p !== "",
       );
@@ -98,15 +110,16 @@ export function preprocessPhoneticParams(params: unknown): unknown {
         !["main", "temp"].includes(
           unquoteIdentifier(dotParts[0]).toLowerCase(),
         )) ||
-      (dotParts.length === 3 &&
-        dotParts[0] !== undefined &&
-        dotParts[1] !== undefined &&
-        dotParts[2] !== undefined);
+      (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
     if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
       const resolvedTable =
-        dotParts.length === 2 ? dotParts[0] : `${dotParts[0]}.${dotParts[1]}`;
+        dotParts.length === 2
+          ? dotParts[0]
+          : dotParts.slice(0, -1).join(".");
       const resolvedCol =
-        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+        dotParts.length === 2
+          ? dotParts[1]
+          : (dotParts[dotParts.length - 1] ?? "");
       if (result["column"] === undefined || result["column"] === null) {
         result["table"] = resolvedTable;
         result["column"] = resolvedCol;
@@ -118,7 +131,27 @@ export function preprocessPhoneticParams(params: unknown): unknown {
         result["table"] = resolvedTable;
         result["column"] = resolvedCol;
       } else if (
-        dotParts.length === 3 &&
+        typeof result["column"] === "string" &&
+        (typeof result["search"] === "number" ||
+          typeof result["search"] === "bigint") &&
+        (result["limit"] === undefined || result["limit"] === null)
+      ) {
+        result["limit"] = result["search"];
+        result["search"] = result["column"];
+        result["table"] = resolvedTable;
+        result["column"] = resolvedCol;
+      } else if (
+        typeof result["column"] === "string" &&
+        typeof result["search"] === "boolean" &&
+        (result["includeRowData"] === undefined ||
+          result["includeRowData"] === null)
+      ) {
+        result["includeRowData"] = result["search"];
+        result["search"] = result["column"];
+        result["table"] = resolvedTable;
+        result["column"] = resolvedCol;
+      } else if (
+        (dotParts.length >= 3 || !wasOuterQuoted) &&
         typeof result["column"] === "string" &&
         typeof result["search"] === "string" &&
         /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i.test(
@@ -140,7 +173,10 @@ export function preprocessPhoneticParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_text_normalize.
  */
 export function preprocessNormalizeParams(params: unknown): unknown {
-  const result = preprocessTextToolParams(params, NORMALIZE_PARAM_ALIASES);
+  const result = preprocessTextToolParams(
+    unwrapTextTupleOrMapParams(params, "normalize"),
+    NORMALIZE_PARAM_ALIASES,
+  );
   if (
     isRecord(result) &&
     (result["mode"] === undefined ||
@@ -187,7 +223,10 @@ export function preprocessNormalizeParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_text_validate.
  */
 export function preprocessValidateParams(params: unknown): unknown {
-  const result = preprocessTextToolParams(params, VALIDATE_PARAM_ALIASES);
+  const result = preprocessTextToolParams(
+    unwrapTextTupleOrMapParams(params, "validate"),
+    VALIDATE_PARAM_ALIASES,
+  );
   if (
     isRecord(result) &&
     (result["pattern"] === undefined ||
@@ -280,5 +319,8 @@ export function preprocessValidateParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_text_sentiment.
  */
 export function preprocessSentimentParams(params: unknown): unknown {
-  return preprocessTextToolParams(params, SENTIMENT_PARAM_ALIASES);
+  return preprocessTextToolParams(
+    unwrapTextTupleOrMapParams(params, "sentiment"),
+    SENTIMENT_PARAM_ALIASES,
+  );
 }

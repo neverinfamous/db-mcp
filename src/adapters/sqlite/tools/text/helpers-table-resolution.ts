@@ -12,11 +12,12 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { VALID_PHONETIC_ALGORITHMS } from "./helpers-preprocess-core.js";
 import {
-  validateTableExists,
-  getTableColumnSet,
-} from "./helpers-columns.js";
+  VALID_PHONETIC_ALGORITHMS,
+  splitUnquotedDots,
+  unwrapTextTupleOrMapParams,
+} from "./helpers-preprocess-core.js";
+import { validateTableExists, getTableColumnSet } from "./helpers-columns.js";
 
 export function buildAttachedCandidateTable(
   schemaCandidate: string,
@@ -32,33 +33,87 @@ export function buildAttachedCandidateTable(
     : `${quoteSingleIdentifier(sTrimmed)}.${quoteSingleIdentifier(tTrimmed)}`;
 }
 
+async function hasDatabaseSchema(
+  adapter: SqliteAdapter,
+  schemaName: string,
+): Promise<boolean> {
+  const res = await adapter.executeReadQuery(
+    "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+    [schemaName],
+  );
+  return (res.rows ?? []).length > 0;
+}
+
+interface ResolvedDottedTableCol {
+  tableCheck: { schema: string; table: string };
+  candidateTable: string;
+  column: string;
+}
+
+async function tryResolveSchemaAndDottedTableCol(
+  adapter: SqliteAdapter,
+  schemaCandidate: string,
+  dottedRef: string,
+): Promise<ResolvedDottedTableCol | undefined> {
+  const checkTableAndCol = async (
+    tbl: string,
+    col: string,
+  ): Promise<ResolvedDottedTableCol> => {
+    const candidateTable = buildAttachedCandidateTable(schemaCandidate, tbl);
+    const tableCheck = await validateTableExists(adapter, candidateTable);
+    return { tableCheck, candidateTable, column: col };
+  };
+  try {
+    const trimmed = dottedRef.trim();
+    const unquoted = unquoteIdentifier(trimmed);
+    let parsed = parseTableReference(trimmed);
+    if (parsed.schema === undefined && unquoted !== trimmed) {
+      parsed = parseTableReference(unquoted);
+    }
+    if (parsed.schema !== undefined && parsed.table !== "") {
+      return await checkTableAndCol(parsed.schema, parsed.table);
+    }
+  } catch {
+    try {
+      const parts = splitUnquotedDots(unquoteIdentifier(dottedRef.trim())).filter(
+        (p) => p !== "",
+      );
+      const tablePart = parts.slice(0, -1).join(".");
+      const colPart = parts[parts.length - 1] ?? "";
+      if (parts.length >= 2 && tablePart !== "" && colPart !== "") {
+        return await checkTableAndCol(tablePart, colPart);
+      }
+    } catch {
+      // Fall through
+    }
+  }
+  return undefined;
+}
+
 export interface ShiftedSearchFallback {
   candidate: string;
-  field:
-    | "maxDistance"
-    | "tokenize"
-    | "limit"
-    | "includeRowData"
-    | "algorithm";
+  field: "maxDistance" | "tokenize" | "limit" | "includeRowData" | "algorithm";
   secondNumber?: number | undefined;
   thirdNumber?: number | undefined;
 }
 
-function isPrimitiveSearchCandidate(
-  v: unknown,
-): v is string | number | bigint | boolean {
-  return (
-    typeof v === "string" ||
-    typeof v === "number" ||
-    typeof v === "bigint" ||
-    typeof v === "boolean"
-  );
-}
+const PHONETIC_ALGO_KEYS = [
+  "algorithm",
+  "algo",
+  "method",
+  "phoneticAlgorithm",
+  "type",
+  "mode",
+] as const;
 
 export function extractShiftedSearchFallback(
-  params: unknown,
+  rawParams: unknown,
   toolKind: "fuzzy" | "phonetic",
 ): ShiftedSearchFallback | undefined {
+  const params = unwrapTextTupleOrMapParams(
+    rawParams,
+    toolKind === "fuzzy" ? "fuzzyMatch" : "phoneticMatch",
+  );
   if (!isRecord(params)) return undefined;
   const hasRawWhereString =
     (typeof params["whereClause"] === "string" ||
@@ -67,6 +122,12 @@ export function extractShiftedSearchFallback(
     params["condition"] === undefined &&
     params["filter"] === undefined;
   const keys = Object.keys(params);
+  const canUseCandidate = (v: unknown): v is string | number | bigint | boolean =>
+    (typeof v === "string" ||
+      typeof v === "number" ||
+      typeof v === "bigint" ||
+      typeof v === "boolean") &&
+    (!hasRawWhereString || typeof v === "string");
   const parseNumOpt = (v: unknown): number | undefined => {
     if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
     if (typeof v === "bigint") return Number(v);
@@ -82,21 +143,14 @@ export function extractShiftedSearchFallback(
     const distIdx = keys.indexOf("maxDistance");
     const tokIdx = keys.indexOf("tokenize");
     if (
-      isPrimitiveSearchCandidate(rawTok) &&
-      (!hasRawWhereString || typeof rawTok === "string") &&
+      canUseCandidate(rawTok) &&
       params["limit"] === undefined &&
       params["offset"] === undefined &&
       (distIdx === -1 || (tokIdx !== -1 && tokIdx < distIdx))
     ) {
-      return {
-        candidate: String(rawTok),
-        field: "tokenize",
-      };
+      return { candidate: String(rawTok), field: "tokenize" };
     }
-    if (
-      isPrimitiveSearchCandidate(rawDist) &&
-      (!hasRawWhereString || typeof rawDist === "string")
-    ) {
+    if (canUseCandidate(rawDist)) {
       const parsedLim = parseNumOpt(params["limit"]);
       const parsedOff = parseNumOpt(params["offset"]);
       return {
@@ -119,24 +173,10 @@ export function extractShiftedSearchFallback(
     const limIdx = keys.indexOf("limit");
     const incIdx = keys.indexOf("includeRowData");
     const algoIdx = keys.findIndex((k) =>
-      [
-        "algorithm",
-        "algo",
-        "method",
-        "phoneticAlgorithm",
-        "type",
-        "mode",
-      ].includes(k),
+      (PHONETIC_ALGO_KEYS as readonly string[]).includes(k),
     );
-    const candidates: {
-      idx: number;
-      fb: ShiftedSearchFallback;
-    }[] = [];
-    if (
-      limIdx !== -1 &&
-      isPrimitiveSearchCandidate(rawLim) &&
-      (!hasRawWhereString || typeof rawLim === "string")
-    ) {
+    const candidates: { idx: number; fb: ShiftedSearchFallback }[] = [];
+    if (limIdx !== -1 && canUseCandidate(rawLim)) {
       const parsedOff = parseNumOpt(params["offset"]);
       candidates.push({
         idx: limIdx,
@@ -151,16 +191,12 @@ export function extractShiftedSearchFallback(
     }
     if (
       incIdx !== -1 &&
-      isPrimitiveSearchCandidate(rawInc) &&
-      (!hasRawWhereString || typeof rawInc === "string") &&
+      canUseCandidate(rawInc) &&
       params["offset"] === undefined
     ) {
       candidates.push({
         idx: incIdx,
-        fb: {
-          candidate: String(rawInc),
-          field: "includeRowData",
-        },
+        fb: { candidate: String(rawInc), field: "includeRowData" },
       });
     }
     if (algoIdx !== -1 && typeof rawAlgo === "string") {
@@ -176,10 +212,7 @@ export function extractShiftedSearchFallback(
       ) {
         candidates.push({
           idx: algoIdx,
-          fb: {
-            candidate: rawAlgo,
-            field: "algorithm",
-          },
+          fb: { candidate: rawAlgo, field: "algorithm" },
         });
       }
     }
@@ -197,51 +230,52 @@ export function parseSearchInputWithFallback<T>(
   try {
     return { input: schema.parse(preprocessed) };
   } catch (err: unknown) {
+    const inRange = (n: number | undefined, min: number, max: number): boolean =>
+      n === undefined || (Number.isInteger(n) && n >= min && n <= max);
     if (
       err instanceof Error &&
-      shiftedFallback?.field === "maxDistance" &&
+      shiftedFallback !== undefined &&
       shiftedFallback.candidate.length <= 1000 &&
-      (shiftedFallback.secondNumber === undefined ||
-        (Number.isInteger(shiftedFallback.secondNumber) &&
-          shiftedFallback.secondNumber >= 0 &&
-          shiftedFallback.secondNumber <= 100)) &&
-      (shiftedFallback.thirdNumber === undefined ||
-        (Number.isInteger(shiftedFallback.thirdNumber) &&
-          shiftedFallback.thirdNumber >= 1 &&
-          shiftedFallback.thirdNumber <= 1000)) &&
       isRecord(preprocessed)
     ) {
-      return {
-        input: schema.parse({
-          ...preprocessed,
-          maxDistance: 3,
-          limit: 10,
-          offset: undefined,
-        }),
-        deferredError: err,
-      };
-    }
-    if (
-      err instanceof Error &&
-      shiftedFallback?.field === "limit" &&
-      shiftedFallback.candidate.length <= 1000 &&
-      (shiftedFallback.secondNumber === undefined ||
-        (Number.isInteger(shiftedFallback.secondNumber) &&
-          shiftedFallback.secondNumber >= 1 &&
-          shiftedFallback.secondNumber <= 1000)) &&
-      isRecord(preprocessed)
-    ) {
-      return {
-        input: schema.parse({
-          ...preprocessed,
-          limit: 100,
-          offset: undefined,
-        }),
-        deferredError: err,
-      };
+      if (
+        shiftedFallback.field === "maxDistance" &&
+        inRange(shiftedFallback.secondNumber, 0, 100) &&
+        inRange(shiftedFallback.thirdNumber, 1, 1000)
+      ) {
+        return {
+          input: schema.parse({
+            ...preprocessed,
+            maxDistance: 3,
+            limit: 10,
+            offset: undefined,
+          }),
+          deferredError: err,
+        };
+      }
+      if (
+        shiftedFallback.field === "limit" &&
+        inRange(shiftedFallback.secondNumber, 1, 1000)
+      ) {
+        return {
+          input: schema.parse({
+            ...preprocessed,
+            limit: 100,
+            offset: undefined,
+          }),
+          deferredError: err,
+        };
+      }
     }
     throw err;
   }
+}
+
+function formatTableCheckRef(tableCheck: { schema: string; table: string }): string {
+  return tableCheck.schema !== "" &&
+    !["main", "temp"].includes(tableCheck.schema.toLowerCase())
+    ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
+    : quoteSingleIdentifier(tableCheck.table);
 }
 
 export async function resolveSearchTableExists(
@@ -267,10 +301,18 @@ export async function resolveSearchTableExists(
     schema: string;
     table: string;
   }): { schema: string; table: string } => {
-    if (deferredError !== undefined && !didShift) {
-      throw deferredError;
-    }
+    if (deferredError !== undefined && !didShift) throw deferredError;
     return check;
+  };
+  const normalizePhoneticAlgo = (): void => {
+    if (
+      input.algorithm !== undefined &&
+      !VALID_PHONETIC_ALGORITHMS.includes(
+        input.algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
+      )
+    ) {
+      input.algorithm = "soundex";
+    }
   };
   const applyShiftedFourArg = (resolvedTable: string): void => {
     didShift = true;
@@ -292,32 +334,35 @@ export async function resolveSearchTableExists(
       } else {
         input.algorithm = "soundex";
       }
-      if (
-        input.algorithm !== undefined &&
-        !VALID_PHONETIC_ALGORITHMS.includes(
-          input.algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
-        )
-      ) {
-        input.algorithm = "soundex";
-      }
+      normalizePhoneticAlgo();
       return;
     }
     if (input.whereClause !== undefined && input.conditions === undefined) {
       input.search = input.whereClause;
       delete input.whereClause;
-      if (
-        input.algorithm !== undefined &&
-        !VALID_PHONETIC_ALGORITHMS.includes(
-          input.algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
-        )
-      ) {
-        input.algorithm = "soundex";
-      }
+      normalizePhoneticAlgo();
     }
   };
   const canShiftFourArg =
     (input.whereClause !== undefined && input.conditions === undefined) ||
     shiftedFallback !== undefined;
+  const trySwappedSchemaShift = async (
+    schemaRef: string,
+    tableRef: string,
+  ): Promise<{ schema: string; table: string } | undefined> => {
+    try {
+      const cleanSchema = unquoteIdentifier(schemaRef.trim());
+      if (await hasDatabaseSchema(adapter, cleanSchema)) {
+        const swappedTable = buildAttachedCandidateTable(cleanSchema, tableRef);
+        const swappedCheck = await validateTableExists(adapter, swappedTable);
+        applyShiftedFourArg(swappedTable);
+        return swappedCheck;
+      }
+    } catch {
+      // Fall through
+    }
+    return undefined;
+  };
 
   try {
     const tableCheck = await validateTableExists(adapter, input.table);
@@ -328,50 +373,31 @@ export async function resolveSearchTableExists(
       const existingCols = await getTableColumnSet(adapter, tableCheck);
       const cleanColSchema = unquoteIdentifier(input.column.trim());
       if (!existingCols.has(cleanColSchema.toLowerCase())) {
-        try {
-          const dbListCol = await adapter.executeReadQuery(
-            "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-            [cleanColSchema],
-          );
-          if ((dbListCol.rows ?? []).length > 0) {
-            const swappedTable = buildAttachedCandidateTable(
-              cleanColSchema,
-              input.table,
-            );
-            const swappedCheck = await validateTableExists(
-              adapter,
-              swappedTable,
-            );
-            applyShiftedFourArg(swappedTable);
-            return swappedCheck;
-          }
-        } catch {
-          // Keep original tableCheck
-        }
+        const swapped = await trySwappedSchemaShift(cleanColSchema, input.table);
+        if (swapped !== undefined) return swapped;
       }
     }
     return finishTableCheck(tableCheck);
   } catch (err: unknown) {
-    const parsedTbl = parseTableReference(input.table);
+    let parsedTbl = parseTableReference(input.table);
+    if (
+      parsedTbl.schema === undefined &&
+      input.table.includes(".") &&
+      unquoteIdentifier(input.table.trim()) !== input.table.trim()
+    ) {
+      parsedTbl = parseTableReference(unquoteIdentifier(input.table.trim()));
+    }
     if (parsedTbl.schema === undefined) {
       if (input.column.includes(".")) {
-        try {
-          const parsedCol = parseTableReference(input.column);
-          if (parsedCol.schema !== undefined && parsedCol.table !== "") {
-            const candidateTable = buildAttachedCandidateTable(
-              input.table,
-              parsedCol.schema,
-            );
-            const tableCheck = await validateTableExists(
-              adapter,
-              candidateTable,
-            );
-            input.table = candidateTable;
-            input.column = parsedCol.table;
-            return finishTableCheck(tableCheck);
-          }
-        } catch {
-          // Fall through
+        const resolved = await tryResolveSchemaAndDottedTableCol(
+          adapter,
+          input.table,
+          input.column,
+        );
+        if (resolved !== undefined) {
+          input.table = resolved.candidateTable;
+          input.column = resolved.column;
+          return finishTableCheck(resolved.tableCheck);
         }
       }
       if (canShiftFourArg) {
@@ -391,45 +417,20 @@ export async function resolveSearchTableExists(
             effectiveCol,
           );
           const tableCheck = await validateTableExists(adapter, candidateTable);
-          const resolvedRef = tableCheck.table.includes(".")
-            ? tableCheck.schema !== "" &&
-              !["main", "temp"].includes(tableCheck.schema.toLowerCase())
-              ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-              : quoteSingleIdentifier(tableCheck.table)
-            : candidateTable;
-          applyShiftedFourArg(resolvedRef);
+          applyShiftedFourArg(
+            tableCheck.table.includes(".")
+              ? formatTableCheckRef(tableCheck)
+              : candidateTable,
+          );
           return tableCheck;
         } catch {
-          try {
-            const cleanColSchema = unquoteIdentifier(effectiveCol.trim());
-            const dbListCol = await adapter.executeReadQuery(
-              "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-              [cleanColSchema],
-            );
-            if ((dbListCol.rows ?? []).length > 0) {
-              const swappedTable = buildAttachedCandidateTable(
-                cleanColSchema,
-                input.table,
-              );
-              const tableCheck = await validateTableExists(
-                adapter,
-                swappedTable,
-              );
-              applyShiftedFourArg(swappedTable);
-              return tableCheck;
-            }
-          } catch {
-            // Fall through
-          }
+          const swapped = await trySwappedSchemaShift(effectiveCol, input.table);
+          if (swapped !== undefined) return swapped;
         }
       }
     } else if (parsedTbl.schema !== "") {
       try {
-        const dbList = await adapter.executeReadQuery(
-          "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-          [parsedTbl.table],
-        );
-        if ((dbList.rows ?? []).length > 0) {
+        if (await hasDatabaseSchema(adapter, parsedTbl.table)) {
           const swappedTable = buildAttachedCandidateTable(
             parsedTbl.table,
             parsedTbl.schema,
@@ -443,19 +444,17 @@ export async function resolveSearchTableExists(
       }
       try {
         const cleanColSchema = unquoteIdentifier(input.column.trim());
-        const dbListCol = await adapter.executeReadQuery(
-          "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-          [cleanColSchema],
-        );
-        if ((dbListCol.rows ?? []).length > 0) {
-          const candidateTable = buildAttachedCandidateTable(
+        if (await hasDatabaseSchema(adapter, cleanColSchema)) {
+          const resolved = await tryResolveSchemaAndDottedTableCol(
+            adapter,
             cleanColSchema,
-            parsedTbl.schema,
+            input.table,
           );
-          const tableCheck = await validateTableExists(adapter, candidateTable);
-          input.table = candidateTable;
-          input.column = parsedTbl.table;
-          return finishTableCheck(tableCheck);
+          if (resolved !== undefined) {
+            input.table = resolved.candidateTable;
+            input.column = resolved.column;
+            return finishTableCheck(resolved.tableCheck);
+          }
         }
       } catch {
         // Fall through
@@ -465,13 +464,23 @@ export async function resolveSearchTableExists(
           const multiDotName = `${unquoteIdentifier(input.table.trim())}.${unquoteIdentifier(input.column.trim())}`;
           const multiDotTable = quoteSingleIdentifier(multiDotName);
           const tableCheck = await validateTableExists(adapter, multiDotTable);
-          const resolvedRef =
-            tableCheck.schema !== "" &&
-            !["main", "temp"].includes(tableCheck.schema.toLowerCase())
-              ? `${quoteSingleIdentifier(tableCheck.schema)}.${quoteSingleIdentifier(tableCheck.table)}`
-              : quoteSingleIdentifier(tableCheck.table);
-          applyShiftedFourArg(resolvedRef);
+          applyShiftedFourArg(formatTableCheckRef(tableCheck));
           return tableCheck;
+        } catch {
+          // Fall through
+        }
+      }
+      if (
+        input.algorithm !== undefined &&
+        /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i.test(input.search.trim())
+      ) {
+        try {
+          const tableCheck = await validateTableExists(adapter, parsedTbl.schema);
+          input.algorithm = input.search;
+          input.search = input.column;
+          input.table = parsedTbl.schema;
+          input.column = parsedTbl.table;
+          return finishTableCheck(tableCheck);
         } catch {
           // Fall through
         }
