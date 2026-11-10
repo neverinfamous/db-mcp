@@ -118,11 +118,16 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
                 k !== vectorAlias &&
                 k.toLowerCase() === state.rawVectorCol.toLowerCase(),
             ) ||
-            !Object.keys(firstRow).some(
-              (k) =>
-                k !== vectorAlias &&
-                k.toLowerCase() === state.rawIdCol.toLowerCase(),
-            );
+            ((!["rowid", "_rowid_", "oid"].includes(
+              state.rawIdCol.toLowerCase(),
+            ) ||
+              String(state.lookupId).toLowerCase() ===
+                state.rawIdCol.toLowerCase()) &&
+              !Object.keys(firstRow).some(
+                (k) =>
+                  k !== vectorAlias &&
+                  k.toLowerCase() === state.rawIdCol.toLowerCase(),
+              ));
           if (missingExpectedCols) {
             if (
               state.resolvedTable.schema === undefined &&

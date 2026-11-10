@@ -3900,6 +3900,120 @@ describe("Vector Tools", () => {
         expect(Array.isArray(searchTableWrappedTuple.rows[0]?.["vector"])).toBe(
           true,
         );
+
+        // Single-arg tuple/Set/1-element Set object unwrapping for get and delete
+        const getSingleTuple = (await api.vector["get"]?.([
+          "p4_custom_vecs",
+          "emb_data",
+          1,
+        ])) as { success: boolean; id: number; vector: number[] };
+        expect(getSingleTuple.success).toBe(true);
+        expect(getSingleTuple.id).toBe(1);
+
+        const getSingleSetTuple = (await api.vector["get"]?.(
+          new Set(["p4_custom_vecs", "emb_data", 1]),
+        )) as { success: boolean; id: number; vector: number[] };
+        expect(getSingleSetTuple.success).toBe(true);
+        expect(getSingleSetTuple.id).toBe(1);
+
+        const getSingleSetObj = (await api.vector["get"]?.(
+          new Set([
+            { table: "p4_custom_vecs", vectorColumn: "emb_data", id: 1 },
+          ]),
+        )) as { success: boolean; id: number; vector: number[] };
+        expect(getSingleSetObj.success).toBe(true);
+
+        const delSingleTuple = (await api.vector["delete"]?.([
+          "aux_vec_db.aux_vecs",
+          [101],
+        ])) as { success: boolean; deleted: number };
+        expect(delSingleTuple.success).toBe(true);
+        expect(delSingleTuple.deleted).toBe(1);
+
+        const delSingleSetTuple = (await api.vector["delete"]?.(
+          new Set(["aux_vec_db.aux_vecs", [102]]),
+        )) as { success: boolean; deleted: number };
+        expect(delSingleSetTuple.success).toBe(true);
+        expect(delSingleSetTuple.deleted).toBe(1);
+
+        const delSingleSetObj = (await api.vector["delete"]?.(
+          new Set([{ table: "aux_vec_db.aux_vecs", ids: [103] }]),
+        )) as { success: boolean; deleted: number };
+        expect(delSingleSetObj.success).toBe(true);
+        expect(delSingleSetObj.deleted).toBe(1);
+
+        // rowid lookup when lookupId string ("1") matches a column name in the table
+        await adapter.executeWriteQuery(
+          `CREATE TABLE rowid_col_shadow ("1" TEXT, vec TEXT)`,
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO rowid_col_shadow ("1", vec) VALUES ('val', '[0.5, 0.5]')`,
+        );
+        const rowidShadowGet = (await api.vector["get"]?.(
+          "rowid_col_shadow",
+          "rowid",
+          "vec",
+          "1",
+        )) as { success: boolean; vector: number[] };
+        expect(rowidShadowGet.success).toBe(true);
+        expect(rowidShadowGet.vector).toEqual([0.5, 0.5]);
+
+        // Attached DB schema-first and swapped get/delete with string IDs when table exists in both main and attached DB
+        await adapter.executeWriteQuery(
+          `CREATE TABLE main.shared_str_vecs (id TEXT PRIMARY KEY, slug TEXT, vector TEXT, features TEXT)`,
+        );
+        await adapter.executeWriteQuery(
+          `CREATE TABLE aux_vec_db.shared_str_vecs (id TEXT PRIMARY KEY, slug TEXT, vector TEXT, features TEXT)`,
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO main.shared_str_vecs VALUES ('s1', 'main_s1', '[1, 0]', '[10, 20]')`,
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO aux_vec_db.shared_str_vecs VALUES ('s1', 'aux_s1', '[0, 1]', '[30, 40]'), ('s2', 'aux_s2', '[0, 2]', '[50, 60]'), ('s3', 'aux_s3', '[0, 3]', '[70, 80]')`,
+        );
+
+        const getAttached4SchemaFirstStrId = (await api.vector["get"]?.(
+          "aux_vec_db",
+          "shared_str_vecs",
+          "s1",
+          "features",
+        )) as { success: boolean; vector: number[] };
+        expect(getAttached4SchemaFirstStrId.success).toBe(true);
+        expect(getAttached4SchemaFirstStrId.vector).toEqual([30, 40]);
+
+        const getAttached4SwappedStrId = (await api.vector["get"]?.(
+          "shared_str_vecs",
+          "aux_vec_db",
+          "s1",
+          "features",
+        )) as { success: boolean; vector: number[] };
+        expect(getAttached4SwappedStrId.success).toBe(true);
+        expect(getAttached4SwappedStrId.vector).toEqual([30, 40]);
+
+        const delAttachedSwappedStrId = (await api.vector["delete"]?.(
+          "shared_str_vecs",
+          "aux_vec_db",
+          "s1",
+        )) as { success: boolean; deleted: number };
+        expect(delAttachedSwappedStrId.success).toBe(true);
+        expect(delAttachedSwappedStrId.deleted).toBe(1);
+
+        const mainStillExists = await adapter.executeReadQuery(
+          `SELECT COUNT(*) AS cnt FROM main.shared_str_vecs WHERE id = 's1'`,
+        );
+        expect(mainStillExists.rows?.[0]?.["cnt"]).toBe(1);
+
+        const delAttachedSchemaFirstCustomColStrIds = (await api.vector[
+          "delete"
+        ]?.(
+          "aux_vec_db",
+          "shared_str_vecs",
+          "slug",
+          "aux_s2",
+          "aux_s3",
+        )) as { success: boolean; deleted: number };
+        expect(delAttachedSchemaFirstCustomColStrIds.success).toBe(true);
+        expect(delAttachedSchemaFirstCustomColStrIds.deleted).toBe(2);
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }

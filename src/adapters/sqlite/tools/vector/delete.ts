@@ -229,27 +229,95 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           };
         };
 
+        let activeIds = input.ids;
         let { expandedIds, unsafeIntStrings, sqlParams } =
-          buildExpandedDeleteParams(input.ids);
+          buildExpandedDeleteParams(activeIds);
+
+        let resolvedSchemaFromIds = false;
+        const tryResolveLeadingAttachedSchemaFromIds =
+          async (): Promise<boolean> => {
+            if (
+              resolvedSchemaFromIds ||
+              resolvedTable.schema !== undefined ||
+              rawIdCol.toLowerCase() !== "id" ||
+              activeIds.length < 2 ||
+              typeof activeIds[0] !== "string"
+            ) {
+              return false;
+            }
+            const firstIdRaw = unquoteIdentifier(activeIds[0].trim()).trim();
+            if (firstIdRaw === "") return false;
+            try {
+              const dbList = await adapter.executeReadQuery(
+                "PRAGMA database_list",
+              );
+              const dbNames = (dbList.rows ?? [])
+                .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
+                .filter(Boolean);
+              const findDb = (name: string): string | undefined =>
+                dbNames.find((n) => n.toLowerCase() === name.toLowerCase());
+
+              const dbFromTable = findDb(resolvedTable.table);
+              const dbFromFirstId = findDb(firstIdRaw);
+              let targetSchema: string | undefined;
+              let targetTable: string | undefined;
+              if (dbFromTable !== undefined) {
+                const check = await adapter.executeReadQuery(
+                  `PRAGMA ${quoteSingleIdentifier(dbFromTable)}.table_xinfo(${quoteSingleIdentifier(firstIdRaw)})`,
+                );
+                if (check.rows && check.rows.length > 0) {
+                  targetSchema = dbFromTable;
+                  targetTable = firstIdRaw;
+                }
+              }
+              if (targetSchema === undefined && dbFromFirstId !== undefined) {
+                const check = await adapter.executeReadQuery(
+                  `PRAGMA ${quoteSingleIdentifier(dbFromFirstId)}.table_xinfo(${quoteSingleIdentifier(resolvedTable.table)})`,
+                );
+                if (check.rows && check.rows.length > 0) {
+                  targetSchema = dbFromFirstId;
+                  targetTable = resolvedTable.table;
+                }
+              }
+              if (targetSchema === undefined || targetTable === undefined) {
+                return false;
+              }
+              resolvedSchemaFromIds = true;
+              resolvedTable = {
+                safeTable: `${quoteSingleIdentifier(targetSchema)}.${quoteSingleIdentifier(targetTable)}`,
+                schema: targetSchema,
+                table: targetTable,
+              };
+              table = resolvedTable.safeTable;
+              activeIds = activeIds.slice(1);
+              const rebuilt = buildExpandedDeleteParams(activeIds);
+              expandedIds = rebuilt.expandedIds;
+              unsafeIntStrings = rebuilt.unsafeIntStrings;
+              sqlParams = rebuilt.sqlParams;
+              return true;
+            } catch {
+              return false;
+            }
+          };
 
         let resolvedIdColFromIds = false;
         const tryResolveLeadingIdColFromIds = async (): Promise<boolean> => {
           if (
             resolvedIdColFromIds ||
             rawIdCol.toLowerCase() !== "id" ||
-            input.ids.length < 2
+            activeIds.length < 2
           ) {
             return false;
           }
-          const firstElem = input.ids[0];
-          const lastElem = input.ids[input.ids.length - 1];
+          const firstElem = activeIds[0];
+          const lastElem = activeIds[activeIds.length - 1];
           const isNonNumericStr = (v: unknown): v is string =>
             typeof v === "string" &&
             v.trim() !== "" &&
             !Number.isFinite(Number(v.trim()));
           if (
             !isNonNumericStr(firstElem) &&
-            !(input.ids.length === 2 && isNonNumericStr(lastElem))
+            !(activeIds.length === 2 && isNonNumericStr(lastElem))
           ) {
             return false;
           }
@@ -300,7 +368,8 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
                 resolvedIdColFromIds = true;
                 idColumn = matchedFirst.quoted;
                 rawIdCol = matchedFirst.raw;
-                const rebuilt = buildExpandedDeleteParams(input.ids.slice(1));
+                activeIds = activeIds.slice(1);
+                const rebuilt = buildExpandedDeleteParams(activeIds);
                 expandedIds = rebuilt.expandedIds;
                 unsafeIntStrings = rebuilt.unsafeIntStrings;
                 sqlParams = rebuilt.sqlParams;
@@ -308,15 +377,14 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
               }
             }
 
-            if (input.ids.length === 2 && isNonNumericStr(lastElem)) {
+            if (activeIds.length === 2 && isNonNumericStr(lastElem)) {
               const matchedLast = await matchCandidateCol(lastElem);
               if (matchedLast) {
                 resolvedIdColFromIds = true;
                 idColumn = matchedLast.quoted;
                 rawIdCol = matchedLast.raw;
-                const rebuilt = buildExpandedDeleteParams(
-                  input.ids.slice(0, 1),
-                );
+                activeIds = activeIds.slice(0, 1);
+                const rebuilt = buildExpandedDeleteParams(activeIds);
                 expandedIds = rebuilt.expandedIds;
                 unsafeIntStrings = rebuilt.unsafeIntStrings;
                 sqlParams = rebuilt.sqlParams;
@@ -330,6 +398,7 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           }
         };
 
+        await tryResolveLeadingAttachedSchemaFromIds();
         await tryResolveLeadingIdColFromIds();
 
         // Parameterized to prevent SQL injection, using json_each to bypass variables limit

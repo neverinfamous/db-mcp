@@ -166,13 +166,28 @@ export async function tryApplySwappedTarget(
   adapter: SqliteAdapter,
   state: VectorGetMutableState,
 ): Promise<boolean> {
-  const swapped = await tryResolveSwappedAttachedStoreTarget(
+  let swapped = await tryResolveSwappedAttachedStoreTarget(
     adapter,
     state.resolvedTable,
     state.rawIdCol,
     state.rawVectorCol,
   );
+  let swappedLookupWithVec = false;
+  if (!swapped && typeof state.lookupId === "string") {
+    swapped = await tryResolveSwappedAttachedStoreTarget(
+      adapter,
+      state.resolvedTable,
+      state.rawIdCol,
+      state.lookupId,
+    );
+    if (swapped) {
+      swappedLookupWithVec = true;
+    }
+  }
   if (!swapped) return false;
+  if (swappedLookupWithVec) {
+    state.lookupId = state.rawVectorCol;
+  }
   state.resolvedTable = swapped.resolvedTable;
   state.table = state.resolvedTable.safeTable;
   state.idColumn = swapped.idColumn;
@@ -220,11 +235,35 @@ export async function tryApplyCustomGetColumns(
       return false;
     }
     const cols = pragma.rows.map((r) => String(r["name"]));
+    let hasImplicitRowid = false;
+    if (
+      ["rowid", "_rowid_", "oid"].includes(state.rawIdCol.toLowerCase()) &&
+      !cols.some((c) => c.toLowerCase() === state.rawIdCol.toLowerCase())
+    ) {
+      try {
+        await adapter.executeReadQuery(
+          `SELECT rowid FROM ${state.table} LIMIT 0`,
+        );
+        hasImplicitRowid = true;
+      } catch {
+        hasImplicitRowid = false;
+      }
+    }
     const hasCol = (name: string): boolean =>
       cols.some((c) => c.toLowerCase() === name.toLowerCase());
+    const hasIdOrRowidCol = (name: string): boolean =>
+      hasCol(name) ||
+      (hasImplicitRowid &&
+        ["rowid", "_rowid_", "oid"].includes(name.toLowerCase()));
     const findCol = (name: string): string =>
       cols.find((c) => c.toLowerCase() === name.toLowerCase()) ?? name;
     const isPkCol = (name: string): boolean => {
+      if (
+        hasImplicitRowid &&
+        ["rowid", "_rowid_", "oid"].includes(name.toLowerCase())
+      ) {
+        return true;
+      }
       const row = pragma.rows?.find(
         (r) =>
           typeof r["name"] === "string" &&
@@ -244,7 +283,7 @@ export async function tryApplyCustomGetColumns(
       canRemapDefaultId &&
       hasCol(state.rawVectorCol) &&
       hasCol("vector") &&
-      (!hasCol(state.rawIdCol) ||
+      (!hasIdOrRowidCol(state.rawIdCol) ||
         state.rawVectorCol.toLowerCase() !== "vector")
     ) {
       state.triedDefaultIdRemap = true;
@@ -258,7 +297,7 @@ export async function tryApplyCustomGetColumns(
 
     if (typeof state.lookupId === "string") {
       if (
-        hasCol(state.rawIdCol) &&
+        hasIdOrRowidCol(state.rawIdCol) &&
         !hasCol(state.rawVectorCol) &&
         hasCol(state.lookupId) &&
         state.lookupId.toLowerCase() !== state.rawIdCol.toLowerCase()
@@ -280,7 +319,7 @@ export async function tryApplyCustomGetColumns(
         return true;
       }
       if (
-        !hasCol(state.rawIdCol) &&
+        !hasIdOrRowidCol(state.rawIdCol) &&
         hasCol(state.rawVectorCol) &&
         hasCol(state.lookupId) &&
         state.lookupId.toLowerCase() !== state.rawVectorCol.toLowerCase()

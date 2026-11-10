@@ -318,9 +318,24 @@ const VECTOR_SCOPE_FIELD_ALIASES: Record<string, string> = {
 };
 
 export const applyVectorTableScope = (val: unknown): unknown => {
+  const unpackSetOrArray = (v: unknown): unknown =>
+    v instanceof Set || Object.prototype.toString.call(v) === "[object Set]"
+      ? Array.from(v as Iterable<unknown>)
+      : v;
   let rootVal: unknown = isMapInstance(val)
     ? Object.fromEntries(val as Iterable<readonly [string, unknown]>)
-    : val;
+    : unpackSetOrArray(val);
+  if (
+    Array.isArray(rootVal) &&
+    rootVal.length === 1 &&
+    rootVal[0] !== null &&
+    typeof rootVal[0] === "object" &&
+    !Array.isArray(rootVal[0])
+  ) {
+    rootVal = isMapInstance(rootVal[0])
+      ? Object.fromEntries(rootVal[0] as Iterable<readonly [string, unknown]>)
+      : rootVal[0];
+  }
   if (typeof rootVal === "string" && rootVal.trim().startsWith("{") && rootVal.trim().endsWith("}")) {
     try {
       const parsedRoot: unknown = JSON.parse(rootVal.trim());
@@ -351,18 +366,9 @@ export const applyVectorTableScope = (val: unknown): unknown => {
       } catch { /* leave table string as-is */ }
     }
   }
-  const unpackSetOrArray = (v: unknown): unknown =>
-    v instanceof Set || Object.prototype.toString.call(v) === "[object Set]"
-      ? Array.from(v as Iterable<unknown>)
-      : v;
   const primaryTblKey = record["tableName"] !== undefined && record["table"] === undefined ? "tableName" : "table";
   const unpackedTbl = unpackSetOrArray(record[primaryTblKey]);
-  if (
-    Array.isArray(unpackedTbl) &&
-    unpackedTbl.length === 2 &&
-    typeof unpackedTbl[0] === "string" &&
-    typeof unpackedTbl[1] === "string"
-  ) {
+  if (Array.isArray(unpackedTbl) && unpackedTbl.length === 2 && typeof unpackedTbl[0] === "string" && typeof unpackedTbl[1] === "string") {
     if (primaryTblKey === "table" && record["vectorColumn"] === undefined && record["schema"] === undefined) {
       record["table"] = `${unpackedTbl[0].trim()}.${unpackedTbl[1].trim()}`;
     } else if (record["schema"] === undefined) {
@@ -372,18 +378,10 @@ export const applyVectorTableScope = (val: unknown): unknown => {
   }
   for (const k of ["schema", "table", "tableName", "vectorColumn", "idColumn", "idType"] as const) {
     const unpacked = unpackSetOrArray(record[k]);
-    if (Array.isArray(unpacked) && unpacked.length === 1 && typeof unpacked[0] === "string") {
-      record[k] = unpacked[0];
-    }
+    if (Array.isArray(unpacked) && unpacked.length === 1 && typeof unpacked[0] === "string") record[k] = unpacked[0];
   }
   const unpackedDims = unpackSetOrArray(record["dimensions"]);
-  if (
-    Array.isArray(unpackedDims) &&
-    unpackedDims.length === 1 &&
-    (typeof unpackedDims[0] === "number" ||
-      typeof unpackedDims[0] === "bigint" ||
-      typeof unpackedDims[0] === "string")
-  ) {
+  if (Array.isArray(unpackedDims) && unpackedDims.length === 1 && (typeof unpackedDims[0] === "number" || typeof unpackedDims[0] === "bigint" || typeof unpackedDims[0] === "string")) {
     record["dimensions"] = unpackedDims[0];
   }
   if (

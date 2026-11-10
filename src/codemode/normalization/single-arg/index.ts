@@ -35,6 +35,7 @@ const CSV_ADMIN_METHODS = new Set([
   "activeLocks", "locks", "verifyBackup", "verify", "checkBackup", "backup", "restore", "restoreBackup",
   "load", "spatialiteLoad", "spatialiteCreateTable", "createTable",
   "vectorCreateTable", "store", "vectorStore", "batchStore", "vectorBatchStore", "batchInsert", "search", "vectorSearch", "find",
+  "get", "vectorGet", "fetch", "delete", "vectorDelete", "remove", "vectorCount", "vectorStats", "vectorDimensions", "dimensions",
   "statsCorrelation", "correlation", "correlate", "corr",
 ]);
 const COLUMNS_ARRAY_METHODS = new Set([
@@ -96,6 +97,8 @@ export function normalizeSingleArg(
         (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(Array.from(arg as Iterable<unknown>))) &&
         (!ORDER_BY_SET_METHODS.has(methodName) || isNonOrderByTuple(Array.from(arg as Iterable<unknown>)))) ||
       (groupName === "geo" && !["distance", "dist", "geoDistance"].includes(methodName)) ||
+      (groupName === "vector" &&
+        !["normalize", "vectorNormalize", "distance", "vectorDistance", "similarity"].includes(methodName)) ||
       CSV_ADMIN_METHODS.has(methodName))
   ) {
     const setArr = Array.from(arg as Iterable<unknown>);
@@ -382,6 +385,8 @@ export function normalizeSingleArg(
           groupName === "schema" ||
           groupName === "geo" ||
           groupName === "json" ||
+          (groupName === "vector" &&
+            !["normalize", "vectorNormalize", "distance", "vectorDistance", "similarity"].includes(methodName)) ||
           (groupName === "text" &&
             (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(arg))) ||
           (groupName === "stats" &&
