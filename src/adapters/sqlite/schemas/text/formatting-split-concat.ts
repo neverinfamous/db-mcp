@@ -49,8 +49,20 @@ export const coerceBoolean = (val: unknown): unknown => {
       .replace(/^["'`]+|["'`]+$/g, "")
       .trim()
       .toLowerCase();
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
+    if (
+      lower === "true" ||
+      lower === "1" ||
+      lower === "yes" ||
+      lower === "on"
+    )
+      return true;
+    if (
+      lower === "false" ||
+      lower === "0" ||
+      lower === "no" ||
+      lower === "off"
+    )
+      return false;
     if (lower === "") return undefined;
   }
   return val;

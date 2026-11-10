@@ -108,7 +108,8 @@ export function preprocessRegexParams(
  * Preprocess parameters for sqlite_text_split.
  */
 export function preprocessSplitParams(params: unknown): unknown {
-  const result = preprocessTextToolParams(params, SPLIT_PARAM_ALIASES);
+  const unwrapped = unwrapTextTupleOrMapParams(params, "split");
+  const result = preprocessTextToolParams(unwrapped, SPLIT_PARAM_ALIASES);
   if (isRecord(result) && typeof result["table"] === "string") {
     const rawTblTrimmed = result["table"].trim();
     let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
@@ -156,6 +157,26 @@ export function preprocessSplitParams(params: unknown): unknown {
  * Preprocess parameters for sqlite_text_concat.
  */
 export function preprocessConcatParams(params: unknown): unknown {
+  const isDottedColumnsArrayOrSet = (v: unknown): boolean => {
+    const arr = Array.isArray(v)
+      ? v
+      : v instanceof Set || Object.prototype.toString.call(v) === "[object Set]"
+        ? Array.from(v as Iterable<unknown>)
+        : undefined;
+    return (
+      arr !== undefined &&
+      arr.length >= 1 &&
+      arr.every((x) => typeof x === "string") &&
+      typeof arr[0] === "string" &&
+      arr[0].includes(".")
+    );
+  };
+  if (isDottedColumnsArrayOrSet(params)) {
+    return preprocessTextToolParams(
+      { columns: Array.from(params as Iterable<unknown>) },
+      CONCAT_PARAM_ALIASES,
+    );
+  }
   if (isRecord(params)) {
     const hasCols = [
       "columns",
@@ -175,15 +196,11 @@ export function preprocessConcatParams(params: unknown): unknown {
         params["tableName"] ??
         params["table_name"] ??
         params["name"];
-      const isSetOrArr =
-        Array.isArray(rawTbl) ||
-        rawTbl instanceof Set ||
-        Object.prototype.toString.call(rawTbl) === "[object Set]";
       const isCommaOrJsonListStr =
         typeof rawTbl === "string" &&
         (rawTbl.includes(",") ||
           (rawTbl.trim().startsWith("[") && rawTbl.trim().endsWith("]")));
-      if (isSetOrArr || isCommaOrJsonListStr) {
+      if (isDottedColumnsArrayOrSet(rawTbl) || isCommaOrJsonListStr) {
         const clone: Record<string, unknown> = { ...params, columns: rawTbl };
         delete clone["table"];
         delete clone["tableName"];
@@ -193,7 +210,8 @@ export function preprocessConcatParams(params: unknown): unknown {
       }
     }
   }
-  return preprocessTextToolParams(params, CONCAT_PARAM_ALIASES);
+  const unwrapped = unwrapTextTupleOrMapParams(params, "concat");
+  return preprocessTextToolParams(unwrapped, CONCAT_PARAM_ALIASES);
 }
 
 /**

@@ -246,6 +246,43 @@ export async function resolveTextValidateTableExists(
       } catch {
         // Fall through
       }
+      if (typeof input.delimiter === "string") {
+        const cleanedDelim = input.delimiter
+          .trim()
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim();
+        const isNumStr = /^[+-]?\d+$/.test(cleanedDelim);
+        const isBoolStr = /^(?:true|false|1|0|yes|no|on|off)$/i.test(
+          cleanedDelim,
+        );
+        if (isNumStr || isBoolStr) {
+          try {
+            const tableCheck = await validateTableExists(
+              adapter,
+              parsedTbl.schema,
+            );
+            await validateColumnExists(
+              adapter,
+              parsedTbl.schema,
+              parsedTbl.table,
+            );
+            if (isNumStr && (input.limit === undefined || input.limit === 100)) {
+              const numVal = Number(cleanedDelim);
+              if (numVal >= 1 && numVal <= 10000) {
+                input.limit = numVal;
+              }
+            } else if (isBoolStr && !input.trim) {
+              input.trim = /^(?:true|1|yes|on)$/i.test(cleanedDelim);
+            }
+            input.delimiter = input.column;
+            input.table = parsedTbl.schema;
+            input.column = parsedTbl.table;
+            return tableCheck;
+          } catch {
+            // Fall through
+          }
+        }
+      }
       if (typeof input.pattern === "string" && input.flags === undefined) {
         const cleanedFlags = input.pattern
           .trim()

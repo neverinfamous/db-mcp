@@ -580,6 +580,125 @@ describe("Text Transform Tools", () => {
       };
       expect(cmConcatAuxNumSep.success).toBe(true);
       expect(cmConcatAuxNumSep.rows[0]?.value).toBe("Aux1a = btrue1c");
+
+      // Dotted table on attached DB with swapped ("dot.aux", "aux_db", ...), numeric/boolean string delimiters ("0", "100", "false"), "yes" trimParts, and tuple/Set/Map unwrapping
+      await adapter.executeWriteQuery(
+        'CREATE TABLE aux_db."dot.aux" (id INTEGER PRIMARY KEY, name TEXT, val TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO aux_db."dot.aux" VALUES (1, '  PartA  ', 'a0b100cfalseend')`,
+      );
+
+      const cmSplitSwappedDotAux = (await textApi["split"]?.(
+        '"dot.aux"',
+        "aux_db",
+        "val",
+        "0",
+      )) as {
+        success: boolean;
+        rows: { parts: string[] }[];
+      };
+      expect(cmSplitSwappedDotAux.success).toBe(true);
+      expect(cmSplitSwappedDotAux.rows[0]?.parts).toEqual([
+        "a",
+        "b1",
+        "",
+        "cfalseend",
+      ]);
+
+      const cmSplitDotAux100 = (await textApi["split"]?.(
+        '"dot.aux"',
+        "val",
+        "100",
+      )) as {
+        success: boolean;
+        rows: { parts: string[] }[];
+      };
+      expect(cmSplitDotAux100.success).toBe(true);
+      expect(cmSplitDotAux100.rows[0]?.parts).toEqual(["a0b", "cfalseend"]);
+
+      const cmSplitDotAuxFalse = (await textApi["split"]?.(
+        '"dot.aux"',
+        "val",
+        "false",
+      )) as {
+        success: boolean;
+        rows: { parts: string[] }[];
+      };
+      expect(cmSplitDotAuxFalse.success).toBe(true);
+      expect(cmSplitDotAuxFalse.rows[0]?.parts).toEqual(["a0b100c", "end"]);
+
+      const cmSplitPosYesTrim = (await textApi["split"]?.(
+        '"dot.aux"',
+        "aux_db",
+        "name",
+        "t",
+        "yes",
+      )) as {
+        success: boolean;
+        rows: { parts: string[] }[];
+      };
+      expect(cmSplitPosYesTrim.success).toBe(true);
+      expect(cmSplitPosYesTrim.rows[0]?.parts).toEqual(["Par", "A"]);
+
+      const cmSplitTupleInTable = (await textApi["split"]?.({
+        table: ['"dot.aux"', "val", "100"],
+      })) as {
+        success: boolean;
+        rows: { parts: string[] }[];
+      };
+      expect(cmSplitTupleInTable.success).toBe(true);
+      expect(cmSplitTupleInTable.rows[0]?.parts).toEqual(["a0b", "cfalseend"]);
+
+      const cmSplitObjYesTrimParts = (await textApi["split"]?.({
+        table: '"dot.aux"',
+        column: "name",
+        delimiter: "t",
+        trimParts: "yes",
+      })) as {
+        success: boolean;
+        rows: { parts: string[] }[];
+      };
+      expect(cmSplitObjYesTrimParts.success).toBe(true);
+      expect(cmSplitObjYesTrimParts.rows[0]?.parts).toEqual(["Par", "A"]);
+
+      const cmConcatSwappedDotAux = (await textApi["concat"]?.(
+        '"dot.aux"',
+        "aux_db",
+        ["name", "val"],
+        "|",
+      )) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatSwappedDotAux.success).toBe(true);
+      expect(cmConcatSwappedDotAux.rows[0]?.value).toBe(
+        "  PartA  |a0b100cfalseend",
+      );
+
+      const cmConcatSingleTupleStrings = (await textApi["concat"]?.([
+        '"dot.aux"',
+        "name",
+        "val",
+      ])) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatSingleTupleStrings.success).toBe(true);
+      expect(cmConcatSingleTupleStrings.rows[0]?.value).toBe(
+        "  PartA  a0b100cfalseend",
+      );
+
+      const cmConcatTupleInTable = (await textApi["concat"]?.({
+        table: ['"dot.aux"', ["name", "val"], ":"],
+      })) as {
+        success: boolean;
+        rows: { value: string }[];
+      };
+      expect(cmConcatTupleInTable.success).toBe(true);
+      expect(cmConcatTupleInTable.rows[0]?.value).toBe(
+        "  PartA  :a0b100cfalseend",
+      );
     });
   });
 

@@ -16,11 +16,7 @@ import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
 import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
 
 const isBlankOrQuotedBlankStr = (v: unknown): boolean =>
-  typeof v === "string" &&
-  v
-    .trim()
-    .replace(/^["'`[]|["'`\]]$/g, "")
-    .trim() === "";
+  typeof v === "string" && v.trim().replace(/^["'`[]|["'`\]]$/g, "").trim() === "";
 
 const CSV_ADMIN_METHODS = new Set([
   "analyzeCsvSchema", "analyzeCsv", "csvSchema", "createCsvTable", "createCsv", "csvTable",
@@ -68,12 +64,8 @@ export function normalizeSingleArg(
   const isNonColumnsTuple = (items: unknown[]): boolean =>
     items.length === 0 ||
     !items.every((item) => typeof item === "string") ||
-    ((methodName === "statsRegression" ||
-      methodName === "regression" ||
-      methodName === "regress" ||
-      methodName === "statsHypothesis" ||
-      methodName === "hypothesis") &&
-      items.length >= 3);
+    (["concat", "textConcat"].includes(methodName) && items.length >= 2 && typeof items[0] === "string" && (!items[0].includes(".") || (items.length >= 3 && items.slice(1).every((it) => typeof it === "string" && !it.includes("."))))) ||
+    (["statsRegression", "regression", "regress", "statsHypothesis", "hypothesis"].includes(methodName) && items.length >= 3);
   const isNonOrderByTuple = (items: unknown[]): boolean =>
     items.length >= 2 &&
     (!items.every((item) => typeof item === "string") ||

@@ -84,7 +84,7 @@ export function resolveTextSplitMapping(
     const isBoolArg = (v: unknown): boolean =>
       typeof v === "boolean" ||
       (typeof v === "string" &&
-        ["true", "false"].includes(
+        ["true", "false", "yes", "no", "on", "off"].includes(
           v
             .trim()
             .replace(/^["'`]+|["'`]+$/g, "")
@@ -111,6 +111,13 @@ export function resolveTextSplitMapping(
       isRecord(v) &&
       !isBinaryOrDateValue(v) &&
       ("delimiter" in v || "delim" in v || "sep" in v || "separator" in v);
+    const hasSwappedSchemaFirstTwo =
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      ((!isSchemaIdentifier(args[0]) && isSchemaIdentifier(args[1])) ||
+        (!["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+          ["main", "temp"].includes(cleanSchemaStr(args[1]))));
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
       typeof args[0] === "string" &&
@@ -118,7 +125,9 @@ export function resolveTextSplitMapping(
       cleanSchemaStr(args[0]) !== cleanSchemaStr(args[1]) &&
       hasColumnOpt(args[2]) &&
       (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-        (isSchemaIdentifier(args[0]) && hasDelimOpt(args[2])));
+        ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
+        ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
+          hasDelimOpt(args[2])));
     const hasSchemaTableColOptionsOnly =
       args.length === 4 &&
       typeof args[0] === "string" &&
@@ -127,7 +136,9 @@ export function resolveTextSplitMapping(
       typeof args[2] === "string" &&
       hasDelimOpt(args[3]) &&
       (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-        (isSchemaIdentifier(args[0]) && isColIdentifier(args[2])));
+        ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
+        ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
+          isColIdentifier(args[2])));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       hasSchemaTableColOptionsOnly ||
@@ -139,10 +150,14 @@ export function resolveTextSplitMapping(
         typeof args[3] === "string" &&
         ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
           !["main", "temp"].includes(cleanSchemaStr(args[1]))) ||
-          (isSchemaIdentifier(args[0]) &&
+          (["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+            !["main", "temp"].includes(cleanSchemaStr(args[0]))) ||
+          ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             isColIdentifier(args[2]) &&
             !isWhereString(args[3]) &&
             ((!isBoolArg(args[3]) && !isNumericArg(args[3])) ||
+              hasSwappedSchemaFirstTwo ||
+              !isSchemaIdentifier(args[1]) ||
               args.length >= 5))));
     const firstArgDotParts = (() => {
       if (hasLeadingSchema) return [];
@@ -183,8 +198,12 @@ export function resolveTextSplitMapping(
       }
       return rawParts;
     })();
+    const isBuiltInTwoPartSchemaTable =
+      firstArgDotParts.length === 2 &&
+      ["main", "temp"].includes(cleanSchemaStr(firstArgDotParts[0] ?? ""));
     const hasTwoArgQualifiedCol =
       !hasLeadingSchema &&
+      !isBuiltInTwoPartSchemaTable &&
       args.length >= 2 &&
       firstArgDotParts.length >= 2 &&
       typeof args[1] === "string" &&
@@ -192,8 +211,8 @@ export function resolveTextSplitMapping(
         firstArgDotParts.length >= 3 ||
         typeof args[2] !== "string" ||
         isWhereString(args[2]) ||
-        isBoolArg(args[2]) ||
-        isNumericArg(args[2]));
+        (!isColIdentifier(args[1]) &&
+          (isBoolArg(args[2]) || isNumericArg(args[2]))));
     const startIdx = hasSchemaTableOptionsOnly
       ? 2
       : hasSchemaTableColOptionsOnly
@@ -205,12 +224,15 @@ export function resolveTextSplitMapping(
             : 3;
 
     if (hasLeadingSchema || hasTwoArgQualifiedCol || args.length > 3) {
+      const schemaTablePair = hasSwappedSchemaFirstTwo
+        ? ["table", "schema"]
+        : ["schema", "table"];
       const dynamicMapping: string[] = hasSchemaTableOptionsOnly
-        ? ["schema", "table"]
+        ? [...schemaTablePair]
         : hasSchemaTableColOptionsOnly
-          ? ["schema", "table", "column"]
+          ? [...schemaTablePair, "column"]
           : hasLeadingSchema
-            ? ["schema", "table", "column", "delimiter"]
+            ? [...schemaTablePair, "column", "delimiter"]
             : hasTwoArgQualifiedCol
               ? ["column", "delimiter"]
               : ["table", "column", "delimiter"];

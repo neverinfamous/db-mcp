@@ -92,13 +92,20 @@ export function resolveTextConcatMapping(
       }
       return false;
     };
+    const hasSwappedSchemaFirstTwo =
+      args.length >= 2 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      ((!isSchemaIdentifier(args[0]) && isSchemaIdentifier(args[1])) ||
+        (!["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+          ["main", "temp"].includes(cleanSchemaStr(args[1]))));
     const hasSchemaTableOptionsOnly =
       args.length === 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       cleanSchemaStr(args[0]) !== cleanSchemaStr(args[1]) &&
       hasColumnsOpt(args[2]) &&
-      isSchemaIdentifier(args[0]);
+      (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1]));
     const hasLeadingSchema =
       hasSchemaTableOptionsOnly ||
       (args.length >= 3 &&
@@ -107,8 +114,10 @@ export function resolveTextConcatMapping(
         cleanSchemaStr(args[0]) !== cleanSchemaStr(args[1]) &&
         !args[1].includes(",") &&
         !args[1].trim().startsWith("[") &&
-        ((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
-          !["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+        ((((["main", "temp"].includes(cleanSchemaStr(args[0])) &&
+          !["main", "temp"].includes(cleanSchemaStr(args[1]))) ||
+          (["main", "temp"].includes(cleanSchemaStr(args[1])) &&
+            !["main", "temp"].includes(cleanSchemaStr(args[0])))) &&
           (Array.isArray(args[2]) ||
             isSetVal(args[2]) ||
             (typeof args[2] === "string" &&
@@ -118,7 +127,7 @@ export function resolveTextConcatMapping(
             (args.length >= 4 &&
               isColIdentifier(args[2]) &&
               isColIdentifier(args[3])))) ||
-          (isSchemaIdentifier(args[0]) &&
+          ((isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
             (isStringArrayOrSet(args[2]) ||
               (!["main", "temp"].includes(cleanSchemaStr(args[1])) &&
                 typeof args[2] === "string" &&
@@ -282,10 +291,13 @@ export function resolveTextConcatMapping(
             ? 1
             : 2;
     if (hasLeadingSchema || hasLeadingColumnsOnly || args.length >= 3) {
+      const schemaTablePair = hasSwappedSchemaFirstTwo
+        ? ["table", "schema"]
+        : ["schema", "table"];
       const dynamicMapping: string[] = hasSchemaTableOptionsOnly
-        ? ["schema", "table"]
+        ? [...schemaTablePair]
         : hasLeadingSchema
-          ? ["schema", "table", "columns"]
+          ? [...schemaTablePair, "columns"]
           : hasColumnsThenSchemaTable
             ? ["columns", "schema", "table"]
             : hasColumnsThenTable
