@@ -113,10 +113,17 @@ export const isVectorLikeValue = (v: unknown): boolean =>
 
 export const coerceNumberArray = (val: unknown): unknown => {
   if (Array.isArray(val)) {
+    if (val.length === 1 && isVectorLikeValue(val[0])) {
+      return coerceNumberArray(val[0]);
+    }
     return (val as unknown[]).map(toNum);
   }
   if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
-    return Array.from(val as Iterable<unknown>, toNum);
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 1 && isVectorLikeValue(arr[0])) {
+      return coerceNumberArray(arr[0]);
+    }
+    return arr.map(toNum);
   }
   if (typeof val === "string") {
     try {

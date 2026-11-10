@@ -488,6 +488,90 @@ describe("Vector Tools", () => {
       )) as { success: boolean; distance: number; metric: string };
       expect(cmMiddleOptsVecs.success).toBe(true);
       expect(cmMiddleOptsVecs.distance).toBe(5);
+
+      const cmSingleArg3Elem = (await api.vector["distance"]?.([
+        [3, 0],
+        [0, 4],
+        "euclidean",
+      ])) as { success: boolean; distance: number; metric: string };
+      expect(cmSingleArg3Elem.success).toBe(true);
+      expect(cmSingleArg3Elem.metric).toBe("euclidean");
+      expect(cmSingleArg3Elem.distance).toBe(5);
+
+      const cmSingleArg3ElemMetricFirst = (await api.vector["distance"]?.([
+        "euclidean",
+        [3, 0],
+        [0, 4],
+      ])) as { success: boolean; distance: number; metric: string };
+      expect(cmSingleArg3ElemMetricFirst.success).toBe(true);
+      expect(cmSingleArg3ElemMetricFirst.metric).toBe("euclidean");
+      expect(cmSingleArg3ElemMetricFirst.distance).toBe(5);
+
+      const cmSingleArgPairAndMetric = (await api.vector["distance"]?.([
+        [
+          [3, 0],
+          [0, 4],
+        ],
+        "euclidean",
+      ])) as { success: boolean; distance: number; metric: string };
+      expect(cmSingleArgPairAndMetric.success).toBe(true);
+      expect(cmSingleArgPairAndMetric.metric).toBe("euclidean");
+      expect(cmSingleArgPairAndMetric.distance).toBe(5);
+
+      const cmSingleArgOptsArr = (await api.vector["distance"]?.([
+        { vector1: [3, 0], vector2: [0, 4], metric: "euclidean" },
+      ])) as { success: boolean; distance: number; metric: string };
+      expect(cmSingleArgOptsArr.success).toBe(true);
+      expect(cmSingleArgOptsArr.metric).toBe("euclidean");
+      expect(cmSingleArgOptsArr.distance).toBe(5);
+
+      const cmSingleArgOptsSet = (await api.vector["distance"]?.(
+        new Set([{ vector1: [3, 0], vector2: [0, 4], metric: "euclidean" }]),
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmSingleArgOptsSet.success).toBe(true);
+      expect(cmSingleArgOptsSet.metric).toBe("euclidean");
+      expect(cmSingleArgOptsSet.distance).toBe(5);
+
+      const cmSingleArg3ElemSet = (await api.vector["distance"]?.(
+        new Set([[3, 0], [0, 4], "euclidean"]),
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmSingleArg3ElemSet.success).toBe(true);
+      expect(cmSingleArg3ElemSet.metric).toBe("euclidean");
+      expect(cmSingleArg3ElemSet.distance).toBe(5);
+
+      const cmWrappedVecArr = (await api.vector["distance"]?.(
+        [[3, 0]],
+        [[0, 4]],
+        ["euclidean"],
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmWrappedVecArr.success).toBe(true);
+      expect(cmWrappedVecArr.metric).toBe("euclidean");
+      expect(cmWrappedVecArr.distance).toBe(5);
+
+      const cmMetricSetFirst = (await api.vector["distance"]?.(
+        new Set(["l2_distance"]),
+        [3, 0],
+        [0, 4],
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmMetricSetFirst.success).toBe(true);
+      expect(cmMetricSetFirst.metric).toBe("euclidean");
+      expect(cmMetricSetFirst.distance).toBe(5);
+
+      const cmNullPlaceholders = (await api.vector["distance"]?.(
+        [[3, 0], [0, 4]],
+        null,
+        "euclidean",
+      )) as { success: boolean; distance: number; metric: string };
+      expect(cmNullPlaceholders.success).toBe(true);
+      expect(cmNullPlaceholders.metric).toBe("euclidean");
+      expect(cmNullPlaceholders.distance).toBe(5);
+
+      const cmNormWrappedOpts = (await api.vector["normalize"]?.([
+        { vector: [3, 4] },
+      ])) as { success: boolean; normalized: number[] };
+      expect(cmNormWrappedOpts.success).toBe(true);
+      expect(cmNormWrappedOpts.normalized[0]).toBeCloseTo(0.6, 5);
+      expect(cmNormWrappedOpts.normalized[1]).toBeCloseTo(0.8, 5);
     });
   });
 });

@@ -252,7 +252,9 @@ export function normalizeVectorDimensionsAndNormalize(
     methodName === "vectorDistance" ||
     scopedKey === "vector.vectorDistance"
   ) {
-    const definedArgs = args.filter((a) => a !== undefined);
+    const nonNullArgs = args.filter((a) => a !== undefined && a !== null);
+    const definedArgs =
+      nonNullArgs.length > 0 ? nonNullArgs : args.filter((a) => a !== undefined);
     if (definedArgs.length === 0) {
       return {};
     }

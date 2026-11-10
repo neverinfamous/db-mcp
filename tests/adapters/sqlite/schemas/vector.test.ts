@@ -396,6 +396,15 @@ describe("Vector Schemas Coercion", () => {
         vector2: { vector: [0, 4] },
       }).success,
     ).toBe(false);
+
+    // Tuple of wrapped vectors preserving embedded metric
+    const distTupleWrappedMetric = VectorDistanceSchema.parse([
+      { vector: [3, 0], metric: "l2_distance" },
+      { vector: [0, 4] },
+    ]);
+    expect(distTupleWrappedMetric.vector1).toEqual([3, 0]);
+    expect(distTupleWrappedMetric.vector2).toEqual([0, 4]);
+    expect(distTupleWrappedMetric.metric).toBe("euclidean");
   });
 });
 
