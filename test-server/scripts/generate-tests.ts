@@ -11,7 +11,7 @@ const TEST_DIR = path.resolve('./test-server');
 const DIRECTORY_CONFIGS: Record<TestDirectory, DirectoryConfig> = {
   "test-advanced": {
     titleType: "Advanced Stress Testing",
-    executionMode: "Execute ALL tests below using ONLY code mode (`sqlite_execute_code`). These are second-pass stress tests — basic checklists must pass first. Do not skip tests. Return an aggregated `failures` array.",
+    executionMode: "Execute ALL tests below using ONLY code mode (`sqlite_execute_code`) with strict schema adherence (no usability fuzzing). These are second-pass stress tests — basic checklists must pass first. Do not skip tests. Return an aggregated `failures` array.",
     coverageMatrixHeaders: ["Tool", "Code Mode (Happy Path)", "Code Mode (Domain Error/Zod Error)"],
     commitScope: "advanced",
     useCodeModeNamespace: true,
