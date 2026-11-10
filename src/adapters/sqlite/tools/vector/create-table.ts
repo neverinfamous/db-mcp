@@ -5,6 +5,7 @@
  */
 
 import { CreateTableOutputSchema } from "../../schemas/schema.js";
+import { databaseNotFoundError } from "../schema/system-filters.js";
 import { validateDimensions } from "./dimensions.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -86,30 +87,34 @@ export function createVectorCreateTableTool(
           parsed.schema.toLowerCase() !== "main" &&
           parsed.schema.toLowerCase() !== "temp"
         ) {
+          let dbNames = ["main", "temp"];
           try {
             const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
-            const dbNames = (dbsResult.rows ?? [])
+            const fetchedNames = (dbsResult.rows ?? [])
               .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
               .filter(Boolean);
-            const matchedDb = dbNames.find(
-              (n) => n.toLowerCase() === parsed.schema?.toLowerCase(),
-            );
-            if (matchedDb) {
-              parsed = { schema: matchedDb, table: parsed.table };
-            } else {
-              const swappedDb = hasExplicitSchemaParam
-                ? dbNames.find(
-                    (n) => n.toLowerCase() === parsed.table.toLowerCase(),
-                  )
-                : undefined;
-              if (swappedDb) {
-                parsed = { schema: swappedDb, table: parsed.schema };
-              } else if (!hasExplicitSchemaParam) {
-                parsed = { table: rawUnquotedTable };
+            for (const name of fetchedNames) {
+              if (!dbNames.some((n) => n.toLowerCase() === name.toLowerCase())) {
+                dbNames.push(name);
               }
             }
           } catch {
-            if (!hasExplicitSchemaParam) {
+            dbNames = ["main", "temp"];
+          }
+          const matchedDb = dbNames.find(
+            (n) => n.toLowerCase() === parsed.schema?.toLowerCase(),
+          );
+          if (matchedDb) {
+            parsed = { schema: matchedDb, table: parsed.table };
+          } else {
+            const swappedDb = dbNames.find(
+              (n) => n.toLowerCase() === parsed.table.toLowerCase(),
+            );
+            if (swappedDb && hasExplicitSchemaParam) {
+              parsed = { schema: swappedDb, table: parsed.schema };
+            } else if (hasExplicitSchemaParam) {
+              throw databaseNotFoundError(parsed.schema);
+            } else {
               parsed = { table: rawUnquotedTable };
             }
           }

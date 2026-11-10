@@ -96,4 +96,67 @@ describe("Vector Storage Tools (createTable & store)", () => {
     expect(ctDottedRes.sql).toContain('"prefixed_col" TEXT');
     expect(ctDottedRes.sql).toContain('"literal.dot.col" ANY');
   });
+
+  it("supports single-arg Array/Set tuples, 1-element field unwrapping, quoted numeric IDs on STRICT INTEGER PKs, and DATABASE_NOT_FOUND on unknown explicit schema", async () => {
+    const ctTupleRes = (await api.vector["createTable"]?.([
+      "adv_vec_tuple_tbl",
+      2,
+      "int",
+      "tag TEXT, count INTEGER",
+    ])) as { success: boolean; sql?: string };
+    expect(ctTupleRes.success).toBe(true);
+    expect(ctTupleRes.sql).toContain("id INTEGER PRIMARY KEY");
+
+    const ctSetRes = (await api.vector["createTable"]?.(
+      new Set(["adv_vec_set_tbl", 3]),
+    )) as { success: boolean };
+    expect(ctSetRes.success).toBe(true);
+
+    const ctSingleElemFieldsRes = (await api.vector["createTable"]?.({
+      tableName: ["adv_vec_single_elem"],
+      dimensions: [3],
+      idType: ["TEXT"],
+    })) as { success: boolean; sql?: string };
+    expect(ctSingleElemFieldsRes.success).toBe(true);
+    expect(ctSingleElemFieldsRes.sql).toContain("id TEXT PRIMARY KEY");
+
+    const storeTupleRes = (await api.vector["store"]?.([
+      "adv_vec_tuple_tbl",
+      20,
+      [0.1, 0.2],
+      { tag: "tuple" },
+    ])) as { success: boolean; id?: number };
+    expect(storeTupleRes.success).toBe(true);
+    expect(storeTupleRes.id).toBe(20);
+
+    const storeSetRes = (await api.vector["store"]?.(
+      new Set(["adv_vec_tuple_tbl", 21, [0.3, 0.4]]),
+    )) as { success: boolean; id?: number };
+    expect(storeSetRes.success).toBe(true);
+    expect(storeSetRes.id).toBe(21);
+
+    const storeSingleElemIdRes = (await api.vector["store"]?.({
+      table: "adv_vec_tuple_tbl",
+      id: [22],
+      vector: [0.5, 0.6],
+    })) as { success: boolean; id?: number };
+    expect(storeSingleElemIdRes.success).toBe(true);
+    expect(storeSingleElemIdRes.id).toBe(22);
+
+    const storeQuotedIntIdRes = (await api.vector["store"]?.(
+      "adv_vec_tuple_tbl",
+      "'44'",
+      [0.7, 0.8],
+      { tag: "quoted_int" },
+    )) as { success: boolean };
+    expect(storeQuotedIntIdRes.success).toBe(true);
+
+    const unknownSchemaRes = (await api.vector["createTable"]?.({
+      schema: "nonexistent_db_alias",
+      tableName: "some_vec_tbl",
+      dimensions: 3,
+    })) as { success: boolean; code?: string };
+    expect(unknownSchemaRes.success).toBe(false);
+    expect(unknownSchemaRes.code).toBe("DATABASE_NOT_FOUND");
+  });
 });

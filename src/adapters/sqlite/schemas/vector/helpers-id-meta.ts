@@ -17,7 +17,20 @@ import {
 const MIN_SQLITE_INT64 = -9223372036854775808n;
 const MAX_SQLITE_INT64 = 9223372036854775807n;
 
+const isCollectionOrTypedId = (v: unknown): boolean =>
+  Array.isArray(v) ||
+  v instanceof Set ||
+  Object.prototype.toString.call(v) === "[object Set]" ||
+  isUint8IdView(v) ||
+  isNumericTypedArray(v) ||
+  isBigIntTypedArray(v);
+
 export const coerceVectorId = (val: unknown): unknown => {
+  if (isCollectionOrTypedId(val)) {
+    const flattened: unknown[] = [];
+    flattenDeleteIdItem(val, flattened);
+    return flattened.length === 1 ? flattened[0] : val;
+  }
   if (typeof val === "number" && Object.is(val, -0)) return 0;
   if (typeof val === "bigint") {
     if (val < MIN_SQLITE_INT64 || val > MAX_SQLITE_INT64) return val;
@@ -84,21 +97,7 @@ const flattenDeleteIdItem = (item: unknown, out: unknown[]): void => {
   out.push(coerceVectorId(item));
 };
 
-export const coerceGetVectorId = (val: unknown): unknown => {
-  if (
-    Array.isArray(val) ||
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]" ||
-    isUint8IdView(val) ||
-    isNumericTypedArray(val) ||
-    isBigIntTypedArray(val)
-  ) {
-    const flattened: unknown[] = [];
-    flattenDeleteIdItem(val, flattened);
-    return flattened.length === 1 ? flattened[0] : val;
-  }
-  return coerceVectorId(val);
-};
+export const coerceGetVectorId = coerceVectorId;
 
 export const coerceDeleteIds = (val: unknown): unknown => {
   if (Array.isArray(val)) {
@@ -371,11 +370,21 @@ export const applyVectorTableScope = (val: unknown): unknown => {
       record[primaryTblKey] = unpackedTbl[1];
     }
   }
-  for (const k of ["schema", "table", "tableName", "vectorColumn", "idColumn"] as const) {
+  for (const k of ["schema", "table", "tableName", "vectorColumn", "idColumn", "idType"] as const) {
     const unpacked = unpackSetOrArray(record[k]);
     if (Array.isArray(unpacked) && unpacked.length === 1 && typeof unpacked[0] === "string") {
       record[k] = unpacked[0];
     }
+  }
+  const unpackedDims = unpackSetOrArray(record["dimensions"]);
+  if (
+    Array.isArray(unpackedDims) &&
+    unpackedDims.length === 1 &&
+    (typeof unpackedDims[0] === "number" ||
+      typeof unpackedDims[0] === "bigint" ||
+      typeof unpackedDims[0] === "string")
+  ) {
+    record["dimensions"] = unpackedDims[0];
   }
   if (
     (record["table"] === undefined || record["table"] === null) &&

@@ -3,6 +3,8 @@
  */
 
 import { z } from "zod";
+import { normalizeParams } from "../../../../codemode/normalization/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliases } from "../../types.js";
 import {
   coerceNumber,
@@ -14,6 +16,51 @@ import {
   coerceVectorId,
   coerceVectorMetadata,
 } from "./helpers-id-meta.js";
+
+function unwrapVectorTupleOrMapParams(
+  val: unknown,
+  methodName: "createTable" | "store",
+  primaryKey: "tableName" | "table",
+): unknown {
+  const isSetVal = (v: unknown): v is Iterable<unknown> =>
+    v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+  const isMapVal = (v: unknown): v is Map<unknown, unknown> =>
+    v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
+  if (isMapVal(val)) {
+    return Object.fromEntries(val.entries());
+  }
+  let tupleArr: unknown[] | undefined;
+  if (Array.isArray(val)) {
+    tupleArr = val;
+  } else if (isSetVal(val)) {
+    tupleArr = Array.from(val);
+  } else if (
+    isRecord(val) &&
+    Object.keys(val).length === 1 &&
+    primaryKey in val
+  ) {
+    const inner = val[primaryKey];
+    if (Array.isArray(inner)) {
+      tupleArr = inner;
+    } else if (isSetVal(inner)) {
+      tupleArr = Array.from(inner);
+    } else if (isMapVal(inner)) {
+      return Object.fromEntries(inner.entries());
+    }
+  }
+  if (tupleArr === undefined) return val;
+  if (tupleArr.length === 0) return {};
+  if (tupleArr.length === 1) {
+    const single = tupleArr[0];
+    if (isMapVal(single)) return Object.fromEntries(single.entries());
+    if (Array.isArray(single) || isSetVal(single)) {
+      return unwrapVectorTupleOrMapParams(single, methodName, primaryKey);
+    }
+    if (isRecord(single)) return single;
+    return { [primaryKey]: single };
+  }
+  return normalizeParams(methodName, tupleArr, "vector");
+}
 
 const VECTOR_STORE_ALIASES: Record<string, string> = {
   tableName: "table",
@@ -53,7 +100,16 @@ const VECTOR_STORE_ALIASES: Record<string, string> = {
 export const VectorStoreSchema = z.preprocess(
   (val) =>
     resolveAliases(
-      applyVectorTableScope(resolveAliases(val, VECTOR_STORE_ALIASES)),
+      applyVectorTableScope(
+        resolveAliases(
+          unwrapVectorTupleOrMapParams(
+            resolveAliases(val, VECTOR_STORE_ALIASES),
+            "store",
+            "table",
+          ),
+          VECTOR_STORE_ALIASES,
+        ),
+      ),
       VECTOR_STORE_ALIASES,
     ),
   z.object({
@@ -280,7 +336,16 @@ const VECTOR_CREATE_TABLE_ALIASES: Record<string, string> = {
 export const VectorCreateTableSchema = z.preprocess(
   (val) =>
     resolveAliases(
-      applyVectorTableScope(resolveAliases(val, VECTOR_CREATE_TABLE_ALIASES)),
+      applyVectorTableScope(
+        resolveAliases(
+          unwrapVectorTupleOrMapParams(
+            resolveAliases(val, VECTOR_CREATE_TABLE_ALIASES),
+            "createTable",
+            "tableName",
+          ),
+          VECTOR_CREATE_TABLE_ALIASES,
+        ),
+      ),
       VECTOR_CREATE_TABLE_ALIASES,
     ),
   z.object({

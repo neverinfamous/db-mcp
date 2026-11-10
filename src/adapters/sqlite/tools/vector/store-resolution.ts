@@ -14,6 +14,7 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
+import { stripOuterQuotes } from "../../schemas/vector/helpers-coercion.js";
 
 const PK_ID_SUFFIXES = [
   ".id",
@@ -273,22 +274,25 @@ export function normalizeVectorStoreId(
   if (isTextCol && typeof rawId === "number") {
     return { bindId: String(rawId), useIntCast: false };
   }
-  if (!isTextCol && typeof rawId === "string" && /^-?\d+$/.test(rawId)) {
-    try {
-      const b = BigInt(rawId);
-      if (b >= -9223372036854775808n && b <= 9223372036854775807n) {
-        if (
-          b < BigInt(Number.MIN_SAFE_INTEGER) ||
-          b > BigInt(Number.MAX_SAFE_INTEGER)
-        ) {
-          return { bindId: rawId, useIntCast: true };
+  if (!isTextCol && typeof rawId === "string") {
+    const cleanedId = stripOuterQuotes(rawId);
+    if (/^[+-]?\d+$/.test(cleanedId)) {
+      try {
+        const b = BigInt(cleanedId);
+        if (b >= -9223372036854775808n && b <= 9223372036854775807n) {
+          if (
+            b < BigInt(Number.MIN_SAFE_INTEGER) ||
+            b > BigInt(Number.MAX_SAFE_INTEGER)
+          ) {
+            return { bindId: b.toString(), useIntCast: true };
+          }
+          if (isIntCol) {
+            return { bindId: Number(b), useIntCast: false };
+          }
         }
-        if (isIntCol) {
-          return { bindId: Number(rawId), useIntCast: false };
-        }
+      } catch {
+        // Not a valid BigInt — bind as-is
       }
-    } catch {
-      // Not a valid BigInt — bind as-is
     }
   }
   return { bindId: rawId, useIntCast: false };
