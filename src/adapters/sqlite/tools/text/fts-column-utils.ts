@@ -15,6 +15,7 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
 import { validateIdentifierReference } from "../column-validation.js";
+import { splitUnquotedDots } from "../../schemas/fts/helpers-and-outputs.js";
 import { resolveBareColumnName } from "./helpers.js";
 
 /**
@@ -129,6 +130,14 @@ export async function handleFtsQueryError(
         "FTS_UNSUPPORTED_QUERY",
       );
     }
+    const dotParts = splitUnquotedDots(tableName.trim());
+    const hasSchemaPrefix = dotParts.length === 2 && dotParts[0] !== "" && dotParts[1] !== "";
+    const schemaPrefix = hasSchemaPrefix
+      ? `${quoteSingleIdentifier(unquoteIdentifier(dotParts[0] ?? "main"))}.`
+      : "";
+    const ftsBaseName = hasSchemaPrefix
+      ? unquoteIdentifier(dotParts[1] ?? tableName.trim())
+      : unquoteIdentifier(tableName.trim());
     // Check if an external content table is missing a column referenced by FTS5 (SQLite aliases the content table as 'T')
     const extColMatch = /(?:no such column:\s*T\.([^\r\n]+?)(?:$|\r?\n|\s+-\s+)|Column 'T\.([^']+)'(?:\s+not found)?)/i.exec(
       err.message,
@@ -139,8 +148,8 @@ export async function handleFtsQueryError(
       let sqlText = createSql ?? "";
       if (!sqlText) {
         const createSqlRes = await adapter.executeReadQuery(
-          `SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)`,
-          [unquoteIdentifier(tableName.trim())],
+          `SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)`,
+          [ftsBaseName],
         );
         const rawSql = createSqlRes.rows?.[0]?.["sql"];
         sqlText = typeof rawSql === "string" ? rawSql : "";
@@ -183,8 +192,8 @@ export async function handleFtsQueryError(
       let sqlText = createSql ?? "";
       if (!sqlText) {
         const createSqlRes = await adapter.executeReadQuery(
-          `SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)`,
-          [unquoteIdentifier(tableName.trim())],
+          `SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)`,
+          [ftsBaseName],
         );
         const rawSql = createSqlRes.rows?.[0]?.["sql"];
         sqlText = typeof rawSql === "string" ? rawSql : "";
@@ -198,7 +207,7 @@ export async function handleFtsQueryError(
           if (err.message.includes("SQL logic error")) {
             try {
               const srcColsRes = await adapter.executeReadQuery(
-                `PRAGMA table_info(${quoteSingleIdentifier(sourceTable)})`,
+                `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(sourceTable)})`,
                 [],
               );
               const srcCols = (srcColsRes.rows ?? []).map((r) =>
@@ -206,9 +215,8 @@ export async function handleFtsQueryError(
               );
               if (srcCols.length > 0) {
                 const srcColSet = new Set(srcCols);
-                const ftsBaseName = unquoteIdentifier(tableName.trim());
                 const ftsColsRes = await adapter.executeReadQuery(
-                  `PRAGMA table_info(${quoteSingleIdentifier(ftsBaseName)})`,
+                  `PRAGMA ${schemaPrefix}table_info(${quoteSingleIdentifier(ftsBaseName)})`,
                   [],
                 );
                 const ftsCols = (ftsColsRes.rows ?? []).map((r) =>

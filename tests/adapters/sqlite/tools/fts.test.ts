@@ -1985,6 +1985,117 @@ describe("FTS Tools", () => {
           ],
         ),
       ).toContain("**SQLite**");
+
+      // 6. Part 9 hardening: tuple/Map/Set/1-element unwrapping, positional yes/no/on/off & 1/0 booleans, and leading options/null/undefined schema placeholders
+      const searchTuple = await textApi["ftsSearch"]?.(["articles_fts", "SQLite"]);
+      expect(searchTuple?.["success"]).toBe(true);
+      expect(searchTuple?.["rowCount"]).toBe(2);
+
+      const searchSetTuple = await textApi["ftsSearch"]?.(
+        new Set(["articles_fts", "SQLite"]),
+      );
+      expect(searchSetTuple?.["success"]).toBe(true);
+      expect(searchSetTuple?.["rowCount"]).toBe(2);
+
+      const searchMap = await textApi["ftsSearch"]?.(
+        new Map<string, unknown>([
+          ["table", "articles_fts"],
+          ["query", "SQLite"],
+          ["columns", ["title, body"]],
+        ]),
+      );
+      expect(searchMap?.["success"]).toBe(true);
+      expect(searchMap?.["rowCount"]).toBe(2);
+
+      const searchScalarWrapped = await textApi["ftsSearch"]?.({
+        table: ["articles_fts"],
+        query: new Set(["SQLite"]),
+        schema: ["main"],
+        columns: new Set(["title, body"]),
+        highlight: ["yes"],
+        includeFacets: new Set(["on"]),
+        includeRowData: ["no"],
+      });
+      expect(searchScalarWrapped?.["success"]).toBe(true);
+      expect(searchScalarWrapped?.["rowCount"]).toBe(2);
+      expect(searchScalarWrapped?.["facets"]).toBeDefined();
+
+      const searchPosBoolStrings = await textApi["ftsSearch"]?.(
+        "articles_fts",
+        "SQLite",
+        ["title"],
+        5n,
+        "yes",
+        "on",
+        "no",
+      );
+      expect(searchPosBoolStrings?.["success"]).toBe(true);
+      expect(searchPosBoolStrings?.["rowCount"]).toBe(1);
+      expect(searchPosBoolStrings?.["facets"]).toBeDefined();
+      expect(
+        (searchPosBoolStrings?.["results"] as Record<string, unknown>[])[0]?.[
+          "row"
+        ],
+      ).toBeUndefined();
+
+      const searchPosNumericBools = await textApi["ftsSearch"]?.(
+        "articles_fts",
+        "SQLite",
+        5,
+        0,
+        1,
+        1,
+        0,
+      );
+      expect(searchPosNumericBools?.["success"]).toBe(true);
+      expect(searchPosNumericBools?.["facets"]).toBeDefined();
+
+      const searchLeadingOpts = await textApi["ftsSearch"]?.(
+        { table: "articles_fts", limit: 5 },
+        "SQLite",
+      );
+      expect(searchLeadingOpts?.["success"]).toBe(true);
+      expect(searchLeadingOpts?.["rowCount"]).toBe(2);
+
+      const searchLeadingSchemaOpts = await textApi["ftsSearch"]?.(
+        { schema: "main" },
+        "articles_fts",
+        "SQLite",
+      );
+      expect(searchLeadingSchemaOpts?.["success"]).toBe(true);
+      expect(searchLeadingSchemaOpts?.["rowCount"]).toBe(2);
+
+      const searchNullSchemaPlaceholder = await textApi["ftsSearch"]?.(
+        undefined,
+        "articles_fts",
+        "SQLite",
+      );
+      expect(searchNullSchemaPlaceholder?.["success"]).toBe(true);
+      expect(searchNullSchemaPlaceholder?.["rowCount"]).toBe(2);
+
+      const rebuildTuple = await textApi["ftsRebuild"]?.([
+        "main",
+        "articles_fts",
+      ]);
+      expect(rebuildTuple?.["success"]).toBe(true);
+
+      const rebuildScalarWrapped = await textApi["ftsRebuild"]?.({
+        table: new Set(["articles_fts"]),
+        schema: ["main"],
+      });
+      expect(rebuildScalarWrapped?.["success"]).toBe(true);
+
+      const rebuildLeadingOpts = await textApi["ftsRebuild"]?.(
+        { schema: "main" },
+        "articles_fts",
+      );
+      expect(rebuildLeadingOpts?.["success"]).toBe(true);
+
+      const rebuildNullSchema = await textApi["ftsRebuild"]?.(
+        null,
+        "articles_fts",
+      );
+      expect(rebuildNullSchema?.["success"]).toBe(true);
     });
   });
 });

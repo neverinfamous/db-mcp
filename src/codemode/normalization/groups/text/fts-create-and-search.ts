@@ -7,13 +7,35 @@
 import { isRecord } from "../../../../utils/type-guards.js";
 import type { PositionalNormalizationState } from "../../types.js";
 
+const FTS_TABLE_KEYS = ["table", "tableName", "table_name", "ftsTable", "fts_table", "name", "tbl"];
+const FTS_SCHEMA_KEYS = ["schema", "database", "db", "alias"];
+const FTS_QUERY_KEYS = ["query", "search", "searchTerm", "search_term", "term", "q", "text", "match"];
+const FTS_COL_KEYS = ["columns", "cols", "column", "col", "field", "columnNames", "column_names"];
+const hasAnyKey = (obj: Record<string, unknown>, keys: readonly string[]): boolean =>
+  keys.some((k) => k in obj);
+const toCamelRecord = (
+  obj: Record<string, unknown>,
+  extra?: Record<string, unknown>,
+): Record<string, unknown> => {
+  const result: Record<string, unknown> = { ...(extra ?? {}) };
+  for (const [k, v] of Object.entries(obj)) {
+    const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+      letter.toUpperCase(),
+    );
+    if (result[camelKey] === undefined) {
+      result[camelKey] = v;
+    }
+  }
+  return result;
+};
+
 export function normalizeTextFtsCreateAndSearch(
   state: PositionalNormalizationState,
   methodName: string,
   scopedKey: string | undefined,
   groupName?: string,
 ): Record<string, unknown> | undefined {
-  const { args } = state;
+  let { args } = state;
   let { effectiveParamMapping } = state;
 
   if (
@@ -30,30 +52,10 @@ export function normalizeTextFtsCreateAndSearch(
       args.length === 2 &&
       typeof args[0] === "string" &&
       isRecord(args[1]) &&
-      ("tableName" in args[1] ||
-        "table_name" in args[1] ||
-        "ftsTable" in args[1] ||
-        "fts_table" in args[1] ||
-        "table" in args[1] ||
-        "name" in args[1] ||
-        "tbl" in args[1]) &&
-      !(
-        "schema" in args[1] ||
-        "database" in args[1] ||
-        "db" in args[1] ||
-        "alias" in args[1]
-      )
+      hasAnyKey(args[1], FTS_TABLE_KEYS) &&
+      !hasAnyKey(args[1], FTS_SCHEMA_KEYS)
     ) {
-      const result: Record<string, unknown> = {
-        schema: args[0],
-      };
-      for (const [k, v] of Object.entries(args[1])) {
-        const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
-          letter.toUpperCase(),
-        );
-        result[camelKey] = v;
-      }
-      return result;
+      return toCamelRecord(args[1], { schema: args[0] });
     }
     const cleanSchemaStr = (s: string): string =>
       s
@@ -252,17 +254,21 @@ export function normalizeTextFtsCreateAndSearch(
     }
     effectiveParamMapping = dynamicMapping;
   }
-  if (
+  const isFtsRebuild =
     methodName === "ftsRebuild" ||
     scopedKey === "text.ftsRebuild" ||
     methodName === "rebuildFts" ||
     scopedKey === "text.rebuildFts" ||
     (groupName === "text" && methodName === "rebuild") ||
-    scopedKey === "text.rebuild" ||
+    scopedKey === "text.rebuild";
+  const isFtsSearch =
     methodName === "ftsSearch" ||
     scopedKey === "text.ftsSearch" ||
     methodName === "searchFts" ||
-    scopedKey === "text.searchFts" ||
+    scopedKey === "text.searchFts";
+  const isSharedFtsOp =
+    isFtsRebuild ||
+    isFtsSearch ||
     methodName === "ftsMatchInfo" ||
     scopedKey === "text.ftsMatchInfo" ||
     methodName === "matchInfo" ||
@@ -276,44 +282,57 @@ export function normalizeTextFtsCreateAndSearch(
     methodName === "ftsHighlight" ||
     scopedKey === "text.ftsHighlight" ||
     (groupName === "text" && methodName === "highlight") ||
-    scopedKey === "text.highlight"
-  ) {
+    scopedKey === "text.highlight";
+
+  if (isSharedFtsOp) {
+    if (
+      args.length >= 2 &&
+      (args[0] === undefined || args[0] === null) &&
+      typeof args[1] === "string"
+    ) {
+      args = args.slice(1);
+    }
     if (
       args.length === 2 &&
       typeof args[0] === "string" &&
       isRecord(args[1]) &&
-      ("table" in args[1] ||
-        "tableName" in args[1] ||
-        "table_name" in args[1] ||
-        "ftsTable" in args[1] ||
-        "fts_table" in args[1] ||
-        "name" in args[1] ||
-        "tbl" in args[1]) &&
-      !(
-        "schema" in args[1] ||
-        "database" in args[1] ||
-        "db" in args[1] ||
-        "alias" in args[1]
-      )
+      hasAnyKey(args[1], FTS_TABLE_KEYS) &&
+      !hasAnyKey(args[1], FTS_SCHEMA_KEYS)
     ) {
-      const result: Record<string, unknown> = {
-        schema: args[0],
-      };
-      for (const [k, v] of Object.entries(args[1])) {
-        const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
-          letter.toUpperCase(),
-        );
-        result[camelKey] = v;
-      }
-      return result;
+      return toCamelRecord(args[1], { schema: args[0] });
+    }
+    if (
+      isFtsRebuild &&
+      args.length === 2 &&
+      isRecord(args[0]) &&
+      typeof args[1] === "string"
+    ) {
+      const hasTable = hasAnyKey(args[0], FTS_TABLE_KEYS);
+      return toCamelRecord(
+        args[0],
+        hasTable && !hasAnyKey(args[0], FTS_SCHEMA_KEYS)
+          ? { schema: args[1] }
+          : { table: args[1] },
+      );
     }
   }
-  if (
-    methodName === "ftsSearch" ||
-    scopedKey === "text.ftsSearch" ||
-    methodName === "searchFts" ||
-    scopedKey === "text.searchFts"
-  ) {
+  if (isFtsSearch) {
+    if (args.length >= 2 && isRecord(args[0]) && typeof args[1] === "string") {
+      if (
+        args.length === 2 &&
+        hasAnyKey(args[0], FTS_TABLE_KEYS) &&
+        !hasAnyKey(args[0], FTS_QUERY_KEYS)
+      ) {
+        return toCamelRecord(args[0], { query: args[1] });
+      }
+      if (
+        args.length === 3 &&
+        typeof args[2] === "string" &&
+        !hasAnyKey(args[0], FTS_TABLE_KEYS)
+      ) {
+        return toCamelRecord(args[0], { table: args[1], query: args[2] });
+      }
+    }
     if (args.length >= 3) {
       const firstStr = typeof args[0] === "string" ? args[0].trim() : "";
       const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
@@ -327,20 +346,8 @@ export function normalizeTextFtsCreateAndSearch(
       const thirdIsQueryOptionsObj =
         args.length === 3 &&
         isRecord(args[2]) &&
-        ("query" in args[2] ||
-          "search" in args[2] ||
-          "searchTerm" in args[2] ||
-          "search_term" in args[2] ||
-          "term" in args[2] ||
-          "q" in args[2] ||
-          "text" in args[2] ||
-          "match" in args[2]) &&
-        !(
-          "schema" in args[2] ||
-          "database" in args[2] ||
-          "db" in args[2] ||
-          "alias" in args[2]
-        );
+        hasAnyKey(args[2], FTS_QUERY_KEYS) &&
+        !hasAnyKey(args[2], FTS_SCHEMA_KEYS);
       if (
         firstStr.length > 0 &&
         secondStr.length > 0 &&
@@ -355,6 +362,9 @@ export function normalizeTextFtsCreateAndSearch(
         const fourthArg = args[3];
         const fourthStr =
           typeof fourthArg === "string" ? fourthArg.trim() : "";
+        const unquotedFourth = fourthStr
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim();
         const isFourthColumnsArg =
           args.length >= 4 &&
           (Array.isArray(fourthArg) ||
@@ -362,25 +372,14 @@ export function normalizeTextFtsCreateAndSearch(
             Object.prototype.toString.call(fourthArg) === "[object Set]" ||
             (typeof fourthArg === "string" &&
               fourthStr.length > 0 &&
-              !/^(?:true|false)$/i.test(fourthStr) &&
-              !/^[+-]?\d+$/.test(fourthStr) &&
+              !/^(?:true|false|yes|no|on|off)$/i.test(unquotedFourth) &&
+              !/^[+-]?\d+$/.test(unquotedFourth) &&
               !/^eyJ[A-Za-z0-9+/=_-]+$/.test(fourthStr)));
         const isFourthOptionsWithCol =
           args.length === 4 &&
           isRecord(fourthArg) &&
-          !(
-            "schema" in fourthArg ||
-            "database" in fourthArg ||
-            "db" in fourthArg ||
-            "alias" in fourthArg
-          ) &&
-          ("columns" in fourthArg ||
-            "cols" in fourthArg ||
-            "column" in fourthArg ||
-            "col" in fourthArg ||
-            "field" in fourthArg ||
-            "columnNames" in fourthArg ||
-            "column_names" in fourthArg);
+          !hasAnyKey(fourthArg, FTS_SCHEMA_KEYS) &&
+          hasAnyKey(fourthArg, FTS_COL_KEYS);
         const isSwappedKnownSchema =
           ["main", "temp"].includes(cleanSecond) &&
           !["main", "temp"].includes(cleanFirst);
@@ -418,7 +417,8 @@ export function normalizeTextFtsCreateAndSearch(
             .replace(/^["'`]+|["'`]+$/g, "")
             .trim();
           const isBoolStr =
-            typeof arg === "string" && /^(?:true|false)$/i.test(unquotedStr);
+            typeof arg === "string" &&
+            /^(?:true|false|yes|no|on|off)$/i.test(unquotedStr);
           const isNumericStr =
             typeof arg === "string" && /^[+-]?\d+$/.test(unquotedStr);
           const isSetOrArrayArg =
@@ -437,6 +437,20 @@ export function normalizeTextFtsCreateAndSearch(
               dynamicMapping.push("limit");
             } else if (!dynamicMapping.includes("offset")) {
               dynamicMapping.push("offset");
+            } else if (
+              arg === 0 ||
+              arg === 1 ||
+              arg === 0n ||
+              arg === 1n ||
+              unquotedStr === "0" ||
+              unquotedStr === "1"
+            ) {
+              const nextBool = boolKeys.find(
+                (k) => !dynamicMapping.includes(k),
+              );
+              if (nextBool !== undefined) {
+                dynamicMapping.push(nextBool);
+              }
             } else {
               const fallback = restKeys.find(
                 (k) => !dynamicMapping.includes(k),
