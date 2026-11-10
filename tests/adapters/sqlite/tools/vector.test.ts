@@ -3839,6 +3839,67 @@ describe("Vector Tools", () => {
         )) as { success: boolean; count: number };
         expect(cntUnqualPosQualOpt.success).toBe(true);
         expect(cntUnqualPosQualOpt.count).toBe(2);
+
+        // Single-arg tuple/Set/Map and Set-tuple item unwrapping for batchStore and search
+        const bsSingleTuple = (await api.vector["batchStore"]?.([
+          "aux_vec_db.aux_vecs",
+          [
+            new Set([101, [1, 0, 0]]),
+            new Map<string, unknown>([
+              ["id", 102],
+              ["vector", [0, 1, 0]],
+            ]),
+          ],
+        ])) as { success: boolean; stored: number };
+        expect(bsSingleTuple.success).toBe(true);
+        expect(bsSingleTuple.stored).toBe(2);
+
+        const bsSingleSet = (await api.vector["batchStore"]?.(
+          new Set(["aux_vec_db.aux_vecs", new Set([103, [0, 0, 1]])]),
+        )) as { success: boolean; stored: number };
+        expect(bsSingleSet.success).toBe(true);
+        expect(bsSingleSet.stored).toBe(1);
+
+        const bsTableTupleWithSibling = (await api.vector["batchStore"]?.({
+          table: ["p4_custom_vecs", "id", "emb_data"],
+          items: [{ id: 104, vector: [0.5, 0.5, 0], metadata: { category: "catC" } }],
+        })) as { success: boolean; stored: number };
+        expect(bsTableTupleWithSibling.success).toBe(true);
+        expect(bsTableTupleWithSibling.stored).toBe(1);
+
+        const searchSingleTuple = (await api.vector["search"]?.([
+          "aux_vec_db.aux_vecs",
+          [1, 0, 0],
+          "yes",
+        ])) as {
+          success: boolean;
+          count: number;
+          rows: Record<string, unknown>[];
+        };
+        expect(searchSingleTuple.success).toBe(true);
+        expect(Array.isArray(searchSingleTuple.rows[0]?.["vector"])).toBe(true);
+
+        const searchSingleSet = (await api.vector["search"]?.(
+          new Set(["aux_vec_db.aux_vecs", [1, 0, 0]]),
+        )) as { success: boolean; count: number };
+        expect(searchSingleSet.success).toBe(true);
+        expect(searchSingleSet.count).toBeGreaterThan(0);
+
+        const searchTableWrappedTuple = (await api.vector["search"]?.({
+          table: ["aux_vec_db.aux_vecs", [1, 0, 0]],
+          metric: new Set(["cosine"]),
+          limit: [2],
+          includeVector: [1],
+        })) as {
+          success: boolean;
+          count: number;
+          rows: Record<string, unknown>[];
+        };
+        expect(searchTableWrappedTuple.success).toBe(true);
+        expect(searchTableWrappedTuple.count).toBe(2);
+        expect(Array.isArray(searchTableWrappedTuple.rows[0]?.["vector"])).toBe(
+          true,
+        );
       } finally {
         await api.admin["detach"]?.("aux_vec_db");
       }

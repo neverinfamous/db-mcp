@@ -243,6 +243,35 @@ export function normalizeVectorBatchStore(
         effectiveParamMapping = ["table", resolveColParam(args[1], args[2])];
       }
     } else if (
+      args.length === 4 &&
+      typeof args[0] === "string" &&
+      typeof args[1] === "string" &&
+      typeof args[2] === "string" &&
+      isRecord(args[3]) &&
+      !isBatchItemsCollection(args[3])
+    ) {
+      if (isSqliteSchemaName(args[0]) && !isSqliteSchemaName(args[1])) {
+        effectiveParamMapping = [
+          "schema",
+          "table",
+          resolveColParam(args[2], args[3]),
+        ];
+      } else if (isSqliteSchemaName(args[1]) && !isSqliteSchemaName(args[0])) {
+        effectiveParamMapping = [
+          "table",
+          "schema",
+          resolveColParam(args[2], args[3]),
+        ];
+      } else {
+        const swappedCols =
+          isVecCol(args[1]) || (!isIdCol(args[1]) && isIdCol(args[2]));
+        effectiveParamMapping = [
+          "table",
+          swappedCols ? "vectorColumn" : "idColumn",
+          swappedCols ? "idColumn" : "vectorColumn",
+        ];
+      }
+    } else if (
       args.length >= 2 &&
       args.length <= 3 &&
       isBatchItemsCollection(args[1])

@@ -18,6 +18,7 @@ import {
   coerceVectorMetadata,
   toSafeIdNum,
 } from "./helpers-id-meta.js";
+import { unwrapVectorTupleOrMapParams } from "./create-and-store.js";
 
 const BATCH_ITEM_ALIASES: Record<string, string> = {
   rowId: "id",
@@ -50,6 +51,19 @@ const coerceBatchStoreItem = (item: unknown): unknown => {
     } catch {
       /* ignore */
     }
+  }
+  if (
+    candidate instanceof Set ||
+    Object.prototype.toString.call(candidate) === "[object Set]"
+  ) {
+    candidate = Array.from(candidate as Iterable<unknown>);
+  } else if (
+    candidate instanceof Map ||
+    Object.prototype.toString.call(candidate) === "[object Map]"
+  ) {
+    candidate = Object.fromEntries(
+      (candidate as Map<unknown, unknown>).entries(),
+    );
   }
   if (
     Array.isArray(candidate) &&
@@ -142,7 +156,7 @@ export const coerceBatchStoreItems = (val: unknown): unknown => {
     val instanceof Set ||
     Object.prototype.toString.call(val) === "[object Set]"
   ) {
-    return Array.from(val as Iterable<unknown>);
+    return coerceBatchStoreItems(Array.from(val as Iterable<unknown>));
   }
   if (
     val instanceof Map ||
@@ -185,41 +199,53 @@ export const coerceBatchStoreItems = (val: unknown): unknown => {
   return coerceArray(target);
 };
 
+const VECTOR_BATCH_STORE_ALIASES: Record<string, string> = {
+  tableName: "table",
+  table_name: "table",
+  name: "table",
+  tbl: "table",
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+  idCol: "idColumn",
+  id_col: "idColumn",
+  id_column: "idColumn",
+  pk: "idColumn",
+  primaryKey: "idColumn",
+  primary_key: "idColumn",
+  vectorCol: "vectorColumn",
+  vector_column: "vectorColumn",
+  vecCol: "vectorColumn",
+  vec_col: "vectorColumn",
+  embeddingColumn: "vectorColumn",
+  embedding_column: "vectorColumn",
+  embeddingCol: "vectorColumn",
+  embedding_col: "vectorColumn",
+  vecColumn: "vectorColumn",
+  vec_column: "vectorColumn",
+  column: "vectorColumn",
+  col: "vectorColumn",
+  rows: "items",
+  vectors: "items",
+  data: "items",
+  records: "items",
+  entries: "items",
+  batch: "items",
+};
+
 export const normalizeBatchStoreInput = (val: unknown): unknown => {
-  const scoped = applyVectorTableScope(
-    resolveAliases(val, {
-      tableName: "table",
-      table_name: "table",
-      name: "table",
-      tbl: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-      idCol: "idColumn",
-      id_col: "idColumn",
-      id_column: "idColumn",
-      pk: "idColumn",
-      primaryKey: "idColumn",
-      primary_key: "idColumn",
-      vectorCol: "vectorColumn",
-      vector_column: "vectorColumn",
-      vecCol: "vectorColumn",
-      vec_col: "vectorColumn",
-      embeddingColumn: "vectorColumn",
-      embedding_column: "vectorColumn",
-      embeddingCol: "vectorColumn",
-      embedding_col: "vectorColumn",
-      vecColumn: "vectorColumn",
-      vec_column: "vectorColumn",
-      column: "vectorColumn",
-      col: "vectorColumn",
-      rows: "items",
-      vectors: "items",
-      data: "items",
-      records: "items",
-      entries: "items",
-      batch: "items",
-    }),
+  const scoped = resolveAliases(
+    applyVectorTableScope(
+      resolveAliases(
+        unwrapVectorTupleOrMapParams(
+          resolveAliases(val, VECTOR_BATCH_STORE_ALIASES),
+          "batchStore",
+          "table",
+        ),
+        VECTOR_BATCH_STORE_ALIASES,
+      ),
+    ),
+    VECTOR_BATCH_STORE_ALIASES,
   );
   if (!isPlainItemObject(scoped)) {
     return scoped;
@@ -242,6 +268,20 @@ export const normalizeBatchStoreInput = (val: unknown): unknown => {
         singleItem["metadata"] = itemCandidate["metadata"];
       }
       obj["items"] = [singleItem];
+    } else {
+      const reservedTopKeys = new Set([
+        "table",
+        "idColumn",
+        "vectorColumn",
+        "schema",
+      ]);
+      const dictCandidate = Object.fromEntries(
+        Object.entries(obj).filter(([k]) => !reservedTopKeys.has(k)),
+      );
+      const expanded = expandDictionaryItemObject(dictCandidate);
+      if (expanded !== null) {
+        obj["items"] = expanded;
+      }
     }
   }
   return obj;

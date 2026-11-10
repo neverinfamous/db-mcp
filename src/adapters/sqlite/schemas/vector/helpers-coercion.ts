@@ -244,6 +244,16 @@ export const coerceArray = (val: unknown): unknown => {
 
 export const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (
+    Array.isArray(val) ||
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]" ||
+    isNumericTypedArray(val) ||
+    isBigIntTypedArray(val)
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 1) return coerceNumber(arr[0]);
+  }
   if (typeof val === "bigint") {
     if (
       val >= BigInt(Number.MIN_SAFE_INTEGER) &&
@@ -266,10 +276,29 @@ export const coerceNumber = (val: unknown): unknown => {
 };
 
 export const coerceBoolean = (val: unknown): unknown => {
+  if (
+    Array.isArray(val) ||
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 1) return coerceBoolean(arr[0]);
+  }
+  if (val === 1 || val === 1n) return true;
+  if (val === 0 || val === 0n) return false;
   if (typeof val === "string") {
     const lower = stripOuterQuotes(val).toLowerCase();
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") {
+      return true;
+    }
+    if (
+      lower === "false" ||
+      lower === "0" ||
+      lower === "no" ||
+      lower === "off"
+    ) {
+      return false;
+    }
   }
   return val;
 };

@@ -16,6 +16,7 @@ import {
   normalizeVectorMetric,
   normalizeVectorWhereFields,
 } from "./helpers-id-meta.js";
+import { unwrapVectorTupleOrMapParams } from "./create-and-store.js";
 
 const VECTOR_SEARCH_ALIASES: Record<string, string> = {
   tableName: "table",
@@ -87,7 +88,16 @@ export const VectorSearchSchema = z.preprocess(
   (val) =>
     normalizeVectorWhereFields(
       resolveAliases(
-        applyVectorTableScope(resolveAliases(val, VECTOR_SEARCH_ALIASES)),
+        applyVectorTableScope(
+          resolveAliases(
+            unwrapVectorTupleOrMapParams(
+              resolveAliases(val, VECTOR_SEARCH_ALIASES),
+              "search",
+              "table",
+            ),
+            VECTOR_SEARCH_ALIASES,
+          ),
+        ),
         VECTOR_SEARCH_ALIASES,
       ),
     ),

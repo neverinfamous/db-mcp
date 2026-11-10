@@ -34,7 +34,7 @@ const CSV_ADMIN_METHODS = new Set([
   "detectSchemaRisks", "schemaRisks", "risks", "statsDetectSchemaRisks",
   "activeLocks", "locks", "verifyBackup", "verify", "checkBackup", "backup", "restore", "restoreBackup",
   "load", "spatialiteLoad", "spatialiteCreateTable", "createTable",
-  "vectorCreateTable", "store", "vectorStore",
+  "vectorCreateTable", "store", "vectorStore", "batchStore", "vectorBatchStore", "batchInsert", "search", "vectorSearch", "find",
   "statsCorrelation", "correlation", "correlate", "corr",
 ]);
 const COLUMNS_ARRAY_METHODS = new Set([

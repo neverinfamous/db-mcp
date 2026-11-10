@@ -473,6 +473,8 @@ const DOT_METRIC_ALIASES = new Set([
 
 export const normalizeVectorMetric = (val: unknown): unknown => {
   if (val === null) return undefined;
+  const unpacked = val instanceof Set || Object.prototype.toString.call(val) === "[object Set]" ? Array.from(val as Iterable<unknown>) : val;
+  if (Array.isArray(unpacked) && unpacked.length === 1) return normalizeVectorMetric(unpacked[0]);
   if (typeof val === "string") {
     let unquoted = stripOuterQuotes(val);
     while (

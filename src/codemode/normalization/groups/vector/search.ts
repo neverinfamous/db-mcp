@@ -204,7 +204,12 @@ export function normalizeVectorSearch(
           const trimmed = arg.trim();
           const unquotedLower = unquoteTailStr(trimmed).toLowerCase();
           if (
-            (unquotedLower === "true" || unquotedLower === "false") &&
+            (unquotedLower === "true" ||
+              unquotedLower === "false" ||
+              unquotedLower === "yes" ||
+              unquotedLower === "no" ||
+              unquotedLower === "on" ||
+              unquotedLower === "off") &&
             !mapping.includes("includeVector")
           ) {
             mapping.push("includeVector");
