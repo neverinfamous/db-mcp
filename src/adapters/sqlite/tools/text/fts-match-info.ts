@@ -174,14 +174,10 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
             resolved,
           );
         } catch (err: unknown) {
-          if (
-            input.schema !== undefined &&
-            isPlainRecord(effectiveParams) &&
-            effectiveParams["format"] === undefined
-          ) {
-            let unshiftedRes:
-              | Awaited<ReturnType<typeof resolveFtsTableOrQualifiedColumn>>
-              | undefined;
+          let unshiftedRes:
+            | Awaited<ReturnType<typeof resolveFtsTableOrQualifiedColumn>>
+            | undefined;
+          if (input.schema !== undefined && isPlainRecord(effectiveParams)) {
             try {
               unshiftedRes = await resolveFtsTableOrQualifiedColumn(
                 adapter,
@@ -190,8 +186,10 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
                 false,
               );
             } catch {
-              throw err;
+              unshiftedRes = undefined;
             }
+          }
+          if (unshiftedRes !== undefined && isPlainRecord(effectiveParams)) {
             const thirdArgStr = input.query;
             const pragmaS = unshiftedRes.resolved.schema
               ? `${quoteSingleIdentifier(unshiftedRes.resolved.schema)}.`
@@ -222,12 +220,17 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
                 isThirdCol = false;
               }
             }
+            const shouldTreatThirdAsCol =
+              isThirdCol ||
+              (effectiveParams["format"] !== undefined &&
+                input.columns === undefined &&
+                !/^(?:bm25|rank|summary|raw)$/i.test(thirdArgStr.trim()));
             const unshiftedPayload: Record<string, unknown> = {
               ...effectiveParams,
               schema: unshiftedRes.resolved.schema,
               table: unshiftedRes.resolved.table,
               query: input.table,
-              ...(isThirdCol
+              ...(shouldTreatThirdAsCol
                 ? {
                     columns:
                       unshiftedRes.derivedColumn !== undefined

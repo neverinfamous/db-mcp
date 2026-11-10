@@ -7,6 +7,16 @@
 import { isRecord } from "../../../../utils/type-guards.js";
 import type { PositionalNormalizationState } from "../../types.js";
 
+const FTS_SCHEMA_KEYS = ["schema", "database", "db", "alias"];
+const FTS_QUERY_KEYS = ["query", "search", "searchTerm", "search_term", "term", "q", "text", "match"];
+const FTS_STOP_SEL_KEYS = ["stopSel", "stop_sel", "stopMarker", "endSel", "closeTag", "stopTag"];
+const FTS_COL_KEYS = [
+  "column", "columns", "col", "cols", "field", "fields",
+  "columnName", "column_name", "columnNames", "column_names",
+];
+const hasAnyKey = (obj: Record<string, unknown>, keys: readonly string[]): boolean =>
+  keys.some((k) => k in obj);
+
 export function normalizeTextFtsMatchAndHeadline(
   state: PositionalNormalizationState,
   methodName: string,
@@ -38,20 +48,8 @@ export function normalizeTextFtsMatchAndHeadline(
       const thirdIsQueryOptionsObj =
         args.length === 3 &&
         isRecord(args[2]) &&
-        ("query" in args[2] ||
-          "search" in args[2] ||
-          "searchTerm" in args[2] ||
-          "search_term" in args[2] ||
-          "term" in args[2] ||
-          "q" in args[2] ||
-          "text" in args[2] ||
-          "match" in args[2]) &&
-        !(
-          "schema" in args[2] ||
-          "database" in args[2] ||
-          "db" in args[2] ||
-          "alias" in args[2]
-        );
+        hasAnyKey(args[2], FTS_QUERY_KEYS) &&
+        !hasAnyKey(args[2], FTS_SCHEMA_KEYS);
       if (
         firstStr.length > 0 &&
         secondStr.length > 0 &&
@@ -66,7 +64,7 @@ export function normalizeTextFtsMatchAndHeadline(
         const isThirdWeightOrBoolOrNum =
           thirdStr.startsWith("[") ||
           (thirdStr.includes(",") && /^[+-]?\d/.test(thirdStr)) ||
-          /^(?:true|false)$/i.test(cleanThird) ||
+          /^(?:true|false|yes|no|on|off)$/i.test(cleanThird) ||
           /^[+-]?\d+$/.test(cleanThird);
         const fourthArg = args[3];
         const isFirstSimpleIdent = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanFirst);
@@ -78,24 +76,22 @@ export function normalizeTextFtsMatchAndHeadline(
           (isFirstSimpleIdent || isSecondSimpleIdent) &&
           !isThirdWeightOrBoolOrNum &&
           (!(args.length === 4 && isRecord(fourthArg)) ||
-            !(
-              "schema" in fourthArg ||
-              "database" in fourthArg ||
-              "db" in fourthArg ||
-              "alias" in fourthArg
-            ));
+            !hasAnyKey(fourthArg, FTS_SCHEMA_KEYS));
         const isSwappedKnownSchema =
           ["main", "temp"].includes(cleanSecond) &&
           !["main", "temp"].includes(cleanFirst);
         const fourthTrimmed =
           typeof fourthArg === "string" ? fourthArg.trim() : "";
+        const unquotedFourth = fourthTrimmed
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim();
         const isFourthFormatOrPlainStr =
           typeof fourthArg === "string" &&
           fourthTrimmed.length > 0 &&
           !fourthTrimmed.startsWith("[") &&
           !(fourthTrimmed.includes(",") && /^[+-]?\d/.test(fourthTrimmed)) &&
-          !/^(?:true|false)$/i.test(fourthTrimmed) &&
-          !/^[+-]?\d+$/.test(fourthTrimmed);
+          !/^(?:true|false|yes|no|on|off)$/i.test(unquotedFourth) &&
+          !/^[+-]?\d+$/.test(unquotedFourth);
         const hasLeadingSchema =
           (["main", "temp"].includes(cleanFirst) ||
             isSwappedKnownSchema ||
@@ -134,7 +130,8 @@ export function normalizeTextFtsMatchAndHeadline(
             (trimmedStr.startsWith("[") ||
               (trimmedStr.includes(",") && /^[+-]?\d/.test(trimmedStr)));
           const isBoolStr =
-            typeof arg === "string" && /^(?:true|false)$/i.test(unquotedStr);
+            typeof arg === "string" &&
+            /^(?:true|false|yes|no|on|off)$/i.test(unquotedStr);
           const isNumericStr =
             typeof arg === "string" && /^[+-]?\d+$/.test(unquotedStr);
           const isTypedNumericArray =
@@ -204,6 +201,16 @@ export function normalizeTextFtsMatchAndHeadline(
               dynamicMapping.push("limit");
             } else if (!dynamicMapping.includes("offset")) {
               dynamicMapping.push("offset");
+            } else if (
+              (arg === 0 ||
+                arg === 1 ||
+                arg === 0n ||
+                arg === 1n ||
+                unquotedStr === "0" ||
+                unquotedStr === "1") &&
+              !dynamicMapping.includes("includeRowData")
+            ) {
+              dynamicMapping.push("includeRowData");
             } else {
               const fallback = restKeys.find(
                 (k) => !dynamicMapping.includes(k),
@@ -247,20 +254,8 @@ export function normalizeTextFtsMatchAndHeadline(
       const thirdIsQueryOptionsObj =
         args.length === 3 &&
         isRecord(args[2]) &&
-        ("query" in args[2] ||
-          "search" in args[2] ||
-          "searchTerm" in args[2] ||
-          "search_term" in args[2] ||
-          "term" in args[2] ||
-          "q" in args[2] ||
-          "text" in args[2] ||
-          "match" in args[2]) &&
-        !(
-          "schema" in args[2] ||
-          "database" in args[2] ||
-          "db" in args[2] ||
-          "alias" in args[2]
-        );
+        hasAnyKey(args[2], FTS_QUERY_KEYS) &&
+        !hasAnyKey(args[2], FTS_SCHEMA_KEYS);
       if (
         firstStr.length > 0 &&
         secondStr.length > 0 &&
@@ -320,28 +315,9 @@ export function normalizeTextFtsMatchAndHeadline(
           args.length === 4 &&
           !isHeadlineMarker(thirdStr) &&
           isRecord(fourthArg) &&
-          !(
-            "schema" in fourthArg ||
-            "database" in fourthArg ||
-            "db" in fourthArg ||
-            "alias" in fourthArg ||
-            "stopSel" in fourthArg ||
-            "stop_sel" in fourthArg ||
-            "stopMarker" in fourthArg ||
-            "endSel" in fourthArg ||
-            "closeTag" in fourthArg ||
-            "stopTag" in fourthArg
-          ) &&
-          ("column" in fourthArg ||
-            "columns" in fourthArg ||
-            "col" in fourthArg ||
-            "cols" in fourthArg ||
-            "field" in fourthArg ||
-            "fields" in fourthArg ||
-            "columnName" in fourthArg ||
-            "column_name" in fourthArg ||
-            "columnNames" in fourthArg ||
-            "column_names" in fourthArg);
+          !hasAnyKey(fourthArg, FTS_SCHEMA_KEYS) &&
+          !hasAnyKey(fourthArg, FTS_STOP_SEL_KEYS) &&
+          hasAnyKey(fourthArg, FTS_COL_KEYS);
         const cleanSixth = sixthStr.replace(/^["'`]+|["'`]+$/g, "").trim();
         const hasFourTrailingStrings =
           args.length >= 6 &&
@@ -349,7 +325,7 @@ export function normalizeTextFtsMatchAndHeadline(
           typeof fifthArg === "string" &&
           typeof sixthArg === "string" &&
           !isHeadlineMarker(fourthStr, fifthStr) &&
-          !/^(?:true|false)$/i.test(cleanSixth) &&
+          !/^(?:true|false|yes|no|on|off)$/i.test(cleanSixth) &&
           !/^[+-]?\d+$/.test(cleanSixth);
         const hasShiftedMarkers =
           args.length >= 5 &&
@@ -408,7 +384,8 @@ export function normalizeTextFtsMatchAndHeadline(
             .replace(/^["'`]+|["'`]+$/g, "")
             .trim();
           const isBoolStr =
-            typeof arg === "string" && /^(?:true|false)$/i.test(unquotedStr);
+            typeof arg === "string" &&
+            /^(?:true|false|yes|no|on|off)$/i.test(unquotedStr);
           const isNumericStr =
             typeof arg === "string" && /^[+-]?\d+$/.test(unquotedStr);
           const isSetOrArrayArg =
@@ -441,6 +418,16 @@ export function normalizeTextFtsMatchAndHeadline(
               dynamicMapping.push("limit");
             } else if (!dynamicMapping.includes("offset")) {
               dynamicMapping.push("offset");
+            } else if (
+              (arg === 0 ||
+                arg === 1 ||
+                arg === 0n ||
+                arg === 1n ||
+                unquotedStr === "0" ||
+                unquotedStr === "1") &&
+              !dynamicMapping.includes("includeRowData")
+            ) {
+              dynamicMapping.push("includeRowData");
             } else if (!dynamicMapping.includes("snippetWords")) {
               dynamicMapping.push("snippetWords");
             } else {

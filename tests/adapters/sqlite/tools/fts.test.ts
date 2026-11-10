@@ -2096,6 +2096,158 @@ describe("FTS Tools", () => {
         "articles_fts",
       );
       expect(rebuildNullSchema?.["success"]).toBe(true);
+
+      // 7. Part 10 hardening: ftsMatchInfo and ftsHeadline tuple/Map/Set/1-element unwrapping, leading options, yes/no/on/off & 1/0 booleans, and 4-arg (table, query, column, format)
+      const matchTuple = await textApi["ftsMatchInfo"]?.([
+        "articles_fts",
+        "SQLite",
+        "rank",
+      ]);
+      expect(matchTuple?.["success"]).toBe(true);
+      expect(matchTuple?.["rowCount"]).toBe(2);
+
+      const matchMap = await textApi["ftsMatchInfo"]?.(
+        new Map<string, unknown>([
+          ["table", ["articles_fts"]],
+          ["query", new Set(["SQLite"])],
+          ["format", ["rank"]],
+          ["includeRowData", ["no"]],
+        ]),
+      );
+      expect(matchMap?.["success"]).toBe(true);
+      expect(
+        (matchMap?.["results"] as Record<string, unknown>[])[0]?.["title"],
+      ).toBeUndefined();
+
+      const matchLeadingOpts = await textApi["ftsMatchInfo"]?.(
+        { table: "articles_fts", format: "rank" },
+        "SQLite",
+      );
+      expect(matchLeadingOpts?.["success"]).toBe(true);
+      expect(matchLeadingOpts?.["rowCount"]).toBe(2);
+
+      const matchLeadingSchemaOpts = await textApi["ftsMatchInfo"]?.(
+        { schema: "main", format: "rank" },
+        "articles_fts",
+        "SQLite",
+      );
+      expect(matchLeadingSchemaOpts?.["success"]).toBe(true);
+      expect(matchLeadingSchemaOpts?.["rowCount"]).toBe(2);
+
+      const match4ArgColFormat = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "Guide",
+        "title",
+        "rank",
+      );
+      expect(match4ArgColFormat?.["success"]).toBe(true);
+      expect(match4ArgColFormat?.["rowCount"]).toBe(1);
+      expect(
+        (match4ArgColFormat?.["results"] as Record<string, unknown>[])[0]?.[
+          "rank"
+        ],
+      ).toBeDefined();
+
+      const matchPosBoolAndNumBool = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "SQLite",
+        5,
+        0,
+        0,
+      );
+      expect(matchPosBoolAndNumBool?.["success"]).toBe(true);
+      expect(
+        (matchPosBoolAndNumBool?.["results"] as Record<string, unknown>[])[0]?.[
+          "title"
+        ],
+      ).toBeUndefined();
+
+      const matchPosNoStr = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "SQLite",
+        "no",
+      );
+      expect(matchPosNoStr?.["success"]).toBe(true);
+      expect(
+        (matchPosNoStr?.["results"] as Record<string, unknown>[])[0]?.["title"],
+      ).toBeUndefined();
+
+      const headlineTuple = await tools.get("sqlite_fts_headline")?.([
+        "articles_fts",
+        "SQLite",
+        "title",
+      ]);
+      expect((headlineTuple as Record<string, unknown>)?.["success"]).toBe(
+        true,
+      );
+
+      const headlineMap = await tools.get("sqlite_fts_headline")?.(
+        new Map<string, unknown>([
+          ["table", ["articles_fts"]],
+          ["query", new Set(["SQLite"])],
+          ["startSel", ["[["]],
+          ["stopSel", new Set(["]]"])],
+          ["includeRowData", ["yes"]],
+        ]),
+      );
+      expect((headlineMap as Record<string, unknown>)?.["success"]).toBe(true);
+      expect(
+        String(
+          (
+            (headlineMap as Record<string, unknown>)?.["results"] as Record<
+              string,
+              unknown
+            >[]
+          )[0]?.["headline"],
+        ),
+      ).toContain("[[SQLite]]");
+
+      const headlineLeadingOpts = await textApi["ftsHeadline"]?.(
+        { table: "articles_fts", startSel: "[[", stopSel: "]]" },
+        "SQLite",
+      );
+      expect(headlineLeadingOpts?.["success"]).toBe(true);
+      expect(
+        String(
+          (headlineLeadingOpts?.["results"] as Record<string, unknown>[])[0]?.[
+            "headline"
+          ],
+        ),
+      ).toContain("[[SQLite]]");
+
+      const headlineLeadingSchemaOpts = await textApi["ftsHeadline"]?.(
+        { schema: "main", startSel: "[[", stopSel: "]]" },
+        "articles_fts",
+        "SQLite",
+      );
+      expect(headlineLeadingSchemaOpts?.["success"]).toBe(true);
+
+      const headlinePosBoolStr = await textApi["ftsHeadline"]?.(
+        "articles_fts",
+        "SQLite",
+        "title",
+        "yes",
+      );
+      expect(headlinePosBoolStr?.["success"]).toBe(true);
+      expect(
+        (headlinePosBoolStr?.["results"] as Record<string, unknown>[])[0]?.[
+          "title"
+        ],
+      ).toBeDefined();
+
+      const headlinePosNumBool = await textApi["ftsHeadline"]?.(
+        "articles_fts",
+        "SQLite",
+        5,
+        0,
+        1,
+      );
+      expect(headlinePosNumBool?.["success"]).toBe(true);
+      expect(
+        (headlinePosNumBool?.["results"] as Record<string, unknown>[])[0]?.[
+          "title"
+        ],
+      ).toBeDefined();
     });
   });
 });

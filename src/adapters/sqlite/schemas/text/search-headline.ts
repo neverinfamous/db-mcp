@@ -4,11 +4,13 @@
 
 import { z } from "zod";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { unwrapTextTupleOrMapParams } from "../../tools/text/helpers.js";
 import {
   coerceBoolean,
   coerceNumber,
   deriveTableFromQualifiedColumn,
   pickAliasValue,
+  unwrapSingleElement,
 } from "./search-helpers.js";
 
 const FTS_HEADLINE_OPTIONAL_NULLABLE_KEYS = new Set([
@@ -62,7 +64,8 @@ const FTS_HEADLINE_OPTIONAL_NULLABLE_KEYS = new Set([
   "fullRow",
 ]);
 
-export const resolveTableAlias = (val: unknown): unknown => {
+export const resolveTableAlias = (rawVal: unknown): unknown => {
+  const val = unwrapTextTupleOrMapParams(rawVal, "ftsHeadline");
   if (isRecord(val)) {
     const normalized: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(val)) {
@@ -76,26 +79,26 @@ export const resolveTableAlias = (val: unknown): unknown => {
         normalized[camelKey] = value;
       }
     }
-    const curTable = normalized["table"];
-    const table =
-      (typeof curTable === "string" && curTable.trim() === ""
-        ? undefined
-        : curTable) ??
-      normalized["tableName"] ??
-      normalized["ftsTable"] ??
-      normalized["name"] ??
-      normalized["tbl"];
-    const curQuery = normalized["query"];
-    const query =
-      (typeof curQuery === "string" && curQuery.trim() === ""
-        ? undefined
-        : curQuery) ??
-      normalized["search"] ??
-      normalized["searchTerm"] ??
-      normalized["term"] ??
-      normalized["q"] ??
-      normalized["text"] ??
-      normalized["match"];
+    const table = unwrapSingleElement(
+      pickAliasValue(
+        normalized["table"],
+        normalized["tableName"],
+        normalized["ftsTable"],
+        normalized["name"],
+        normalized["tbl"],
+      ),
+    );
+    const query = unwrapSingleElement(
+      pickAliasValue(
+        normalized["query"],
+        normalized["search"],
+        normalized["searchTerm"],
+        normalized["term"],
+        normalized["q"],
+        normalized["text"],
+        normalized["match"],
+      ),
+    );
     const unwrapSingleColumnValue = (rawVal: unknown): unknown => {
       const unwrapped =
         rawVal instanceof Set ||
@@ -150,17 +153,19 @@ export const resolveTableAlias = (val: unknown): unknown => {
       effectiveTable = derived.table;
       column = derived.column;
     }
-    const startSel =
+    const startSel = unwrapSingleElement(
       normalized["startSel"] ??
-      normalized["startMarker"] ??
-      normalized["openTag"] ??
-      normalized["startTag"];
-    const stopSel =
+        normalized["startMarker"] ??
+        normalized["openTag"] ??
+        normalized["startTag"],
+    );
+    const stopSel = unwrapSingleElement(
       normalized["stopSel"] ??
-      normalized["stopMarker"] ??
-      normalized["endSel"] ??
-      normalized["closeTag"] ??
-      normalized["stopTag"];
+        normalized["stopMarker"] ??
+        normalized["endSel"] ??
+        normalized["closeTag"] ??
+        normalized["stopTag"],
+    );
     const snippetWords =
       normalized["snippetWords"] ??
       normalized["maxWords"] ??
@@ -180,14 +185,22 @@ export const resolveTableAlias = (val: unknown): unknown => {
       normalized["maxRows"] ??
       normalized["topK"];
     const offset = normalized["offset"] ?? normalized["skip"];
-    const schema = pickAliasValue(
-      normalized["schema"],
-      normalized["db"],
-      normalized["database"],
-      normalized["alias"],
+    const schema = unwrapSingleElement(
+      pickAliasValue(
+        normalized["schema"],
+        normalized["db"],
+        normalized["database"],
+        normalized["alias"],
+      ),
     );
 
     const res: Record<string, unknown> = { ...normalized };
+    if (res["tableName"] !== undefined) {
+      res["tableName"] = unwrapSingleElement(res["tableName"]);
+    }
+    if (res["ftsTable"] !== undefined) {
+      res["ftsTable"] = unwrapSingleElement(res["ftsTable"]);
+    }
     if (effectiveTable !== undefined) res["table"] = effectiveTable;
     if (query !== undefined) res["query"] = query;
     if (column !== undefined) res["column"] = column;

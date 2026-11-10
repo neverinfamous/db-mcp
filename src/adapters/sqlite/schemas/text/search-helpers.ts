@@ -7,7 +7,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
 export const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
 
-const unwrapSingleElement = (val: unknown): unknown => {
+export const unwrapSingleElement = (val: unknown): unknown => {
   if (
     val instanceof Set ||
     Object.prototype.toString.call(val) === "[object Set]"

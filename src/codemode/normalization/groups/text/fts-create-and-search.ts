@@ -11,6 +11,7 @@ const FTS_TABLE_KEYS = ["table", "tableName", "table_name", "ftsTable", "fts_tab
 const FTS_SCHEMA_KEYS = ["schema", "database", "db", "alias"];
 const FTS_QUERY_KEYS = ["query", "search", "searchTerm", "search_term", "term", "q", "text", "match"];
 const FTS_COL_KEYS = ["columns", "cols", "column", "col", "field", "columnNames", "column_names"];
+const FTS_SOURCE_KEYS = ["sourceTable", "source_table", "contentTable", "content_table", "source", "content"];
 const hasAnyKey = (obj: Record<string, unknown>, keys: readonly string[]): boolean =>
   keys.some((k) => k in obj);
 const toCamelRecord = (
@@ -84,18 +85,8 @@ export function normalizeTextFtsCreateAndSearch(
     const hasThirdSourceTableOpt =
       args.length === 3 &&
       isRecord(args[2]) &&
-      !(
-        "schema" in args[2] ||
-        "database" in args[2] ||
-        "db" in args[2] ||
-        "alias" in args[2]
-      ) &&
-      ("sourceTable" in args[2] ||
-        "source_table" in args[2] ||
-        "contentTable" in args[2] ||
-        "content_table" in args[2] ||
-        "source" in args[2] ||
-        "content" in args[2]);
+      !hasAnyKey(args[2], FTS_SCHEMA_KEYS) &&
+      hasAnyKey(args[2], FTS_SOURCE_KEYS);
     const isSwappedSchema =
       args.length >= 3 &&
       typeof args[0] === "string" &&
@@ -126,28 +117,12 @@ export function normalizeTextFtsCreateAndSearch(
                 typeof item === "string" && !/^\d+$/.test(item.trim()),
             )) ||
             (typeof args[3] === "string" && !isFtsOptionKeyword(args[3])) ||
-            (isRecord(args[3]) &&
-              ("columns" in args[3] ||
-                "cols" in args[3] ||
-                "columnNames" in args[3] ||
-                "column_names" in args[3] ||
-                "column" in args[3] ||
-                "col" in args[3] ||
-                "field" in args[3])))));
+            (isRecord(args[3]) && hasAnyKey(args[3], FTS_COL_KEYS)))));
     const schemaOffset = hasLeadingSchema ? 1 : 0;
     const secondArg = args[1 + schemaOffset];
     const thirdArg = args[2 + schemaOffset];
     const isThirdArgOptionOrObjWithoutCols =
-      (isRecord(thirdArg) &&
-        !(
-          "columns" in thirdArg ||
-          "cols" in thirdArg ||
-          "columnNames" in thirdArg ||
-          "column_names" in thirdArg ||
-          "column" in thirdArg ||
-          "col" in thirdArg ||
-          "field" in thirdArg
-        )) ||
+      (isRecord(thirdArg) && !hasAnyKey(thirdArg, FTS_COL_KEYS)) ||
       typeof thirdArg === "boolean" ||
       typeof thirdArg === "number" ||
       typeof thirdArg === "bigint" ||
@@ -315,15 +290,25 @@ export function normalizeTextFtsCreateAndSearch(
           : { table: args[1] },
       );
     }
-  }
-  if (isFtsSearch) {
-    if (args.length >= 2 && isRecord(args[0]) && typeof args[1] === "string") {
+    if (
+      !isFtsRebuild &&
+      args.length >= 2 &&
+      isRecord(args[0]) &&
+      typeof args[1] === "string"
+    ) {
       if (
         args.length === 2 &&
         hasAnyKey(args[0], FTS_TABLE_KEYS) &&
         !hasAnyKey(args[0], FTS_QUERY_KEYS)
       ) {
         return toCamelRecord(args[0], { query: args[1] });
+      }
+      if (
+        args.length === 2 &&
+        hasAnyKey(args[0], FTS_QUERY_KEYS) &&
+        !hasAnyKey(args[0], FTS_TABLE_KEYS)
+      ) {
+        return toCamelRecord(args[0], { table: args[1] });
       }
       if (
         args.length === 3 &&
@@ -333,6 +318,8 @@ export function normalizeTextFtsCreateAndSearch(
         return toCamelRecord(args[0], { table: args[1], query: args[2] });
       }
     }
+  }
+  if (isFtsSearch) {
     if (args.length >= 3) {
       const firstStr = typeof args[0] === "string" ? args[0].trim() : "";
       const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
