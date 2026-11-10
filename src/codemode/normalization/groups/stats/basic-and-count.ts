@@ -394,7 +394,9 @@ export function normalizeStatsBasicAndCount(
           (isColumnLike(arg) || isOneWithoutColumn) &&
           !dynamicMapping.includes("column")
         ) {
-          args[i] = unwrapSingleColCandidate(arg);
+          if (isStatsCount) {
+            args[i] = unwrapSingleColCandidate(arg);
+          }
           dynamicMapping.push("column");
         } else if (
           (isWhereCond(arg) || isUnsafeWhereString(arg)) &&

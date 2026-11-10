@@ -169,19 +169,29 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
               (await resolveDottedTableAndColumn(adapter, input.table)) ??
               splitDottedTableColumn(input.table) ??
               splitDottedTableColumn(unquoteIdentifier(input.table));
-            const recombinedSplit = await resolveDottedTableAndColumn(
-              adapter,
-              `${input.table}.${input.column}`,
-            );
+            const canRecombine =
+              input.testType === "ttest_one" ||
+              Boolean(input.column2) ||
+              Boolean(input.groupColumn);
+            const recombinedSplit = canRecombine
+              ? await resolveDottedTableAndColumn(
+                  adapter,
+                  `${input.table}.${input.column}`,
+                )
+              : null;
             let recombinedCheck:
               | Awaited<ReturnType<typeof validateTableExists>>
               | undefined;
             if (recombinedSplit !== null) {
               try {
-                recombinedCheck = await validateTableExists(
+                const candidateCheck = await validateTableExists(
                   adapter,
                   recombinedSplit.table,
                 );
+                await validateColumnsExist(adapter, recombinedSplit.table, [
+                  recombinedSplit.column,
+                ]);
+                recombinedCheck = candidateCheck;
                 input.table = recombinedSplit.table;
                 input.column = recombinedSplit.column;
               } catch {
