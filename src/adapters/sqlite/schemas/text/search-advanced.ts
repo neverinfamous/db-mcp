@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { unwrapTextTupleOrMapParams } from "../../tools/text/helpers.js";
 import {
   coerceBoolean,
   coerceNumber,
@@ -17,23 +18,28 @@ import {
   unwrapSingleColumnValue,
 } from "./search-helpers.js";
 
-export const resolveAdvancedSearchAliases = (val: unknown): unknown => {
+export const resolveAdvancedSearchAliases = (rawVal: unknown): unknown => {
+  const val = unwrapTextTupleOrMapParams(rawVal, "advancedSearch");
   if (isRecord(val)) {
     const res: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val)) {
       res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
-    const rawSchema = pickAliasValue(
-      res["schema"],
-      res["database"],
-      res["db"],
-      res["alias"],
+    const rawSchema = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["schema"],
+        res["database"],
+        res["db"],
+        res["alias"],
+      ),
     );
-    const rawTable = pickAliasValue(
-      res["table"],
-      res["tableName"],
-      res["name"],
-      res["tbl"],
+    const rawTable = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["table"],
+        res["tableName"],
+        res["name"],
+        res["tbl"],
+      ),
     );
     const rawColumn = unwrapSingleColumnValue(
       pickAliasValue(
@@ -50,14 +56,16 @@ export const resolveAdvancedSearchAliases = (val: unknown): unknown => {
     const derived = deriveTableFromQualifiedColumn(rawTable, rawColumn);
     const table = qualifyWithSchema(rawSchema, derived.table);
     const column = derived.column;
-    const searchTerm = pickAliasValue(
-      res["searchTerm"],
-      res["query"],
-      res["search"],
-      res["term"],
-      res["q"],
-      res["text"],
-      res["value"],
+    const searchTerm = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["searchTerm"],
+        res["query"],
+        res["search"],
+        res["term"],
+        res["q"],
+        res["text"],
+        res["value"],
+      ),
     );
     const techniques = pickAliasValue(
       res["techniques"],

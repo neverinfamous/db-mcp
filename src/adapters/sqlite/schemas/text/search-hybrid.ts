@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { unwrapTextTupleOrMapParams } from "../../tools/text/helpers.js";
 import {
   coerceNumber,
   coerceNumberArray,
@@ -21,31 +22,38 @@ import {
   unwrapSingleColumnValue,
 } from "./search-helpers.js";
 
-export const resolveHybridSearchAliases = (val: unknown): unknown => {
+export const resolveHybridSearchAliases = (rawVal: unknown): unknown => {
+  const val = unwrapTextTupleOrMapParams(rawVal, "hybridSearch");
   if (isRecord(val)) {
     const res: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val)) {
       res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
     }
-    const rawSchema = pickAliasValue(
-      res["schema"],
-      res["database"],
-      res["db"],
-      res["alias"],
+    const rawSchema = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["schema"],
+        res["database"],
+        res["db"],
+        res["alias"],
+      ),
     );
-    const rawTable = pickAliasValue(
-      res["table"],
-      res["tableName"],
-      res["name"],
-      res["tbl"],
+    const rawTable = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["table"],
+        res["tableName"],
+        res["name"],
+        res["tbl"],
+      ),
     );
-    const query = pickAliasValue(
-      res["query"],
-      res["searchTerm"],
-      res["search"],
-      res["text"],
-      res["term"],
-      res["q"],
+    const query = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["query"],
+        res["searchTerm"],
+        res["search"],
+        res["text"],
+        res["term"],
+        res["q"],
+      ),
     );
     let vectorColumn = unwrapSingleColumnValue(
       pickAliasValue(
@@ -95,10 +103,12 @@ export const resolveHybridSearchAliases = (val: unknown): unknown => {
     const derived = deriveTableFromQualifiedColumn(rawTable, vectorColumn);
     const table = qualifyWithSchema(rawSchema, derived.table);
     vectorColumn = derived.column;
-    const rawFtsTable = pickAliasValue(
-      res["ftsTable"],
-      res["fts"],
-      res["ftsIndex"],
+    const rawFtsTable = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["ftsTable"],
+        res["fts"],
+        res["ftsIndex"],
+      ),
     );
     const effectiveFtsSchema =
       typeof rawSchema === "string" && rawSchema.trim() !== ""
@@ -115,10 +125,12 @@ export const resolveHybridSearchAliases = (val: unknown): unknown => {
       res["vecWeight"],
       res["embeddingWeight"],
     );
-    const metric = pickAliasValue(
-      res["metric"],
-      res["distanceMetric"],
-      res["similarityMetric"],
+    const metric = unwrapSingleColumnValue(
+      pickAliasValue(
+        res["metric"],
+        res["distanceMetric"],
+        res["similarityMetric"],
+      ),
     );
     const limit = pickAliasValue(
       res["limit"],

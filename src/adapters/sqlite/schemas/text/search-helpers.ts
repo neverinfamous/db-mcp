@@ -7,7 +7,19 @@ import { isRecord } from "../../../../utils/type-guards.js";
 export const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
 
-export const coerceNumber = (val: unknown): unknown => {
+const unwrapSingleElement = (val: unknown): unknown => {
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    return arr.length === 1 ? arr[0] : val;
+  }
+  return Array.isArray(val) && val.length === 1 ? (val as unknown[])[0] : val;
+};
+
+export const coerceNumber = (rawVal: unknown): unknown => {
+  const val = unwrapSingleElement(rawVal);
   if (val === null) return undefined;
   if (typeof val === "number") {
     if (!Number.isFinite(val)) return String(val);
@@ -33,7 +45,8 @@ export const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
-export const coerceBoolean = (val: unknown): unknown => {
+export const coerceBoolean = (rawVal: unknown): unknown => {
+  const val = unwrapSingleElement(rawVal);
   if (val === null) return undefined;
   if (typeof val === "number") {
     if (val === 1) return true;
@@ -46,8 +59,10 @@ export const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
     const lower = val.trim().replace(/^["'`]+|["'`]+$/g, "").trim().toLowerCase();
     if (lower === "") return undefined;
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on")
+      return true;
+    if (lower === "false" || lower === "0" || lower === "no" || lower === "off")
+      return false;
   }
   return val;
 };
@@ -237,12 +252,35 @@ export const normalizeWherePolymorphism = (res: Record<string, unknown>): void =
         delete res["conditions"];
       }
     }
-  } else if (
-    res["whereClause"] !== undefined &&
-    (Array.isArray(res["whereClause"]) || isRecord(res["whereClause"]))
-  ) {
-    res["conditions"] = res["whereClause"];
-    delete res["whereClause"];
+  } else if (res["whereClause"] !== undefined) {
+    const wc = res["whereClause"];
+    if (
+      Array.isArray(wc) ||
+      isRecord(wc) ||
+      wc instanceof Set ||
+      Object.prototype.toString.call(wc) === "[object Set]" ||
+      wc instanceof Map ||
+      Object.prototype.toString.call(wc) === "[object Map]"
+    ) {
+      res["conditions"] = wc;
+      delete res["whereClause"];
+    } else if (typeof wc === "string" && res["conditions"] === undefined) {
+      const trimmedWhere = wc.trim();
+      if (
+        (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
+        (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
+      ) {
+        try {
+          const parsed = JSON.parse(trimmedWhere) as unknown;
+          if (Array.isArray(parsed) || isRecord(parsed)) {
+            res["conditions"] = parsed;
+            delete res["whereClause"];
+          }
+        } catch {
+          // Leave as SQL whereClause
+        }
+      }
+    }
   }
 };
 

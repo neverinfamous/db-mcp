@@ -18,6 +18,7 @@ import {
   formatRegexTable,
   getTableColumnSet,
   resolveBareColumnName,
+  unwrapTextTupleOrMapParams,
   VALID_SEARCH_TECHNIQUES,
   validateColumnExists,
   validateTableExists,
@@ -34,8 +35,9 @@ export interface ResolvedAdvancedSearchContext {
 
 export async function resolveAdvancedSearchContext(
   adapter: SqliteAdapter,
-  params: unknown,
+  rawParams: unknown,
 ): Promise<ResolvedAdvancedSearchContext> {
+  const params = unwrapTextTupleOrMapParams(rawParams, "advancedSearch");
   const rawTechniquesParam: unknown =
     typeof params === "object" && params !== null
       ? Reflect.get(params, "techniques")

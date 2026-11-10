@@ -19,6 +19,7 @@ import {
   formatRegexTable,
   getTableColumnSet,
   resolveBareColumnName,
+  unwrapTextTupleOrMapParams,
   VALID_HYBRID_METRICS,
   validateColumnExists,
   validateTableExists,
@@ -45,12 +46,18 @@ export interface ResolvedHybridSearchContext {
 
 export async function resolveHybridSearchContext(
   adapter: SqliteAdapter,
-  params: unknown,
+  rawParams: unknown,
 ): Promise<ResolvedHybridSearchContext> {
+  const wasPositionalVectorCol =
+    typeof rawParams === "object" &&
+    rawParams !== null &&
+    Reflect.get(rawParams, "_positionalVectorColumn") === true;
+  const params = unwrapTextTupleOrMapParams(rawParams, "hybridSearch");
   const isPositionalVectorCol =
-    typeof params === "object" &&
-    params !== null &&
-    Reflect.get(params, "_positionalVectorColumn") === true;
+    wasPositionalVectorCol ||
+    (typeof params === "object" &&
+      params !== null &&
+      Reflect.get(params, "_positionalVectorColumn") === true);
   const input = HybridSearchSchema.parse(params);
   if (!VALID_HYBRID_METRICS.includes(input.metric as (typeof VALID_HYBRID_METRICS)[number])) {
     throw new ValidationError(

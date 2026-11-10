@@ -269,6 +269,28 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
     expect(hybNegZero.success).toBe(true);
     expect(Object.is(hybNegZero.results[0]?.vectorSimilarity, -0)).toBe(false);
     expect(hybNegZero.results[0]?.vectorSimilarity).toBe(0);
+
+    const advMapAndYesFacets = (await tools.get("sqlite_advanced_search")?.(
+      new Map<string, unknown>([
+        ["table", new Set(["prod_items"])],
+        ["column", ["name"]],
+        ["searchTerm", new Set(["Laptop"])],
+        ["includeFacets", "yes"],
+        ["limit", new Set([5])],
+        ["whereClause", '{"id":1}'],
+      ]),
+    )) as { success: boolean; matchCount: number; facets?: Record<string, number> };
+    expect(advMapAndYesFacets.success).toBe(true);
+    expect(advMapAndYesFacets.matchCount).toBe(1);
+    expect(advMapAndYesFacets.facets?.["exact"]).toBe(1);
+
+    const hybTupleUnwrap = (await tools.get("sqlite_hybrid_search")?.({
+      table: ["prod_items", "embedding", [1.0, 0.0, 0.0]],
+      metric: new Set(["cosine"]),
+      whereClause: new Map([["id", 1]]),
+    })) as { success: boolean; matchCount: number };
+    expect(hybTupleUnwrap.success).toBe(true);
+    expect(hybTupleUnwrap.matchCount).toBe(1);
   });
 
   it("should reject sparse CSV queryVector and invalid metric with structured VALIDATION_ERROR", async () => {
