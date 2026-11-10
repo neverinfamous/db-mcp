@@ -270,6 +270,31 @@ describe("Transaction Tools", () => {
         message: "Transaction committed",
       });
 
+      const api = createSqliteApi(tools);
+      const tx = api.createSandboxBindings()["transactions"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      for (const call of [
+        () => tx["commit"]?.(),
+        () => tx["commit"]?.(null),
+        () => tx["commit"]?.({}),
+        () => tx["commit"]?.(new Map()),
+        () => tx["commit"]?.(new Set()),
+        () => tx["commit"]?.([]),
+        () => tx["commit"]?.([{}]),
+        () => tx["commit"]?.([null, {}]),
+        () => tx["commit"]?.(null, {}),
+        () => tx["transactionCommit"]?.([]),
+      ]) {
+        await getBeginTool().handler({}, mockContext);
+        const res = await call();
+        expect(res).toMatchObject({
+          success: true,
+          message: "Transaction committed",
+        });
+      }
+
       const nullRes = await getCommitTool().handler(null, mockContext);
       expect(nullRes).toMatchObject({
         success: false,
@@ -359,6 +384,32 @@ describe("Transaction Tools", () => {
         success: true,
         message: "Transaction rolled back",
       });
+
+      const api = createSqliteApi(tools);
+      const tx = api.createSandboxBindings()["transactions"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      for (const call of [
+        () => tx["rollback"]?.(),
+        () => tx["rollback"]?.(null),
+        () => tx["rollback"]?.({}),
+        () => tx["rollback"]?.(new Map()),
+        () => tx["rollback"]?.(new Set()),
+        () => tx["rollback"]?.([]),
+        () => tx["rollback"]?.([{}]),
+        () => tx["rollback"]?.([null, {}]),
+        () => tx["rollback"]?.(null, {}),
+        () => tx["abort"]?.(null),
+        () => tx["transactionRollback"]?.([]),
+      ]) {
+        await getBeginTool().handler({}, mockContext);
+        const res = await call();
+        expect(res).toMatchObject({
+          success: true,
+          message: "Transaction rolled back",
+        });
+      }
 
       const nullRes = await getRollbackTool().handler(null, mockContext);
       expect(nullRes).toMatchObject({

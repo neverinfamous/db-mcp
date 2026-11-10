@@ -165,6 +165,84 @@ export function isSetOrMap(val: unknown): boolean {
   return tag === "[object Set]" || tag === "[object Map]";
 }
 
+const ZERO_ARG_METHODS = new Set([
+  "activeLocks",
+  "locks",
+  "status",
+  "state",
+  "transactionStatus",
+  "commit",
+  "transactionCommit",
+  "abort",
+  "transactionRollback",
+]);
+
+const ZERO_ARG_SCOPED_KEYS = new Set([
+  "monitoring.activeLocks",
+  "monitoring.locks",
+  "transactions.status",
+  "transactions.state",
+  "transactions.transactionStatus",
+  "transactions.commit",
+  "transactions.transactionCommit",
+  "transactions.rollback",
+  "transactions.abort",
+  "transactions.transactionRollback",
+]);
+
+export function isZeroArgMethod(
+  methodName: string,
+  scopedKey?: string,
+  groupName?: string,
+): boolean {
+  if (
+    ZERO_ARG_METHODS.has(methodName) ||
+    (scopedKey !== undefined && ZERO_ARG_SCOPED_KEYS.has(scopedKey))
+  ) {
+    return groupName !== "migration";
+  }
+  if (methodName === "rollback") {
+    return groupName !== "migration" && scopedKey !== "migration.rollback";
+  }
+  return false;
+}
+
+export function mergeZeroArgOptions(
+  args: unknown[],
+): Record<string, unknown> | undefined {
+  if (
+    !args.every(
+      (a) =>
+        a === undefined ||
+        a === null ||
+        isRecord(a) ||
+        a instanceof Map ||
+        Object.prototype.toString.call(a) === "[object Map]" ||
+        ((Array.isArray(a) ||
+          a instanceof Set ||
+          Object.prototype.toString.call(a) === "[object Set]") &&
+          Array.from(a as Iterable<unknown>).length === 0),
+    )
+  ) {
+    return undefined;
+  }
+  const merged: Record<string, unknown> = {};
+  for (const a of args) {
+    const rec =
+      a instanceof Map || Object.prototype.toString.call(a) === "[object Map]"
+        ? Object.fromEntries(a as Iterable<[PropertyKey, unknown]>)
+        : isRecord(a)
+          ? a
+          : undefined;
+    if (rec !== undefined) {
+      for (const [k, v] of Object.entries(rec)) {
+        if (v !== undefined) merged[k] = v;
+      }
+    }
+  }
+  return merged;
+}
+
 export function isBinaryOrDateValue(val: unknown): boolean {
   if (val === null || typeof val !== "object") return false;
   if (

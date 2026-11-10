@@ -9,6 +9,8 @@ import {
   applyConditionPolymorphism,
   isBinaryOrDateValue,
   applyMethodAliasDefaults,
+  isZeroArgMethod,
+  mergeZeroArgOptions,
 } from "../primitives.js";
 import { normalizeArrayParamMapping } from "../array-mapping/index.js";
 import { normalizeStringParamMapping } from "../single-param-mapping.js";
@@ -164,19 +166,7 @@ export function normalizeSingleArg(
       applyMethodAliasDefaults(methodName, singleRes);
       return singleRes;
     }
-    if (
-      arg === null &&
-      (methodName === "activeLocks" ||
-        methodName === "locks" ||
-        scopedKey === "monitoring.activeLocks" ||
-        scopedKey === "monitoring.locks" ||
-        methodName === "status" ||
-        methodName === "state" ||
-        methodName === "transactionStatus" ||
-        scopedKey === "transactions.status" ||
-        scopedKey === "transactions.state" ||
-        scopedKey === "transactions.transactionStatus")
-    ) {
+    if (arg === null && isZeroArgMethod(methodName, scopedKey, groupName)) {
       return {};
     }
     throw new ValidationError(
@@ -454,19 +444,7 @@ export function normalizeSingleArg(
       return singleRes;
     }
 
-    if (
-      Array.isArray(arg) &&
-      (methodName === "activeLocks" ||
-        methodName === "locks" ||
-        scopedKey === "monitoring.activeLocks" ||
-        scopedKey === "monitoring.locks" ||
-        methodName === "status" ||
-        methodName === "state" ||
-        methodName === "transactionStatus" ||
-        scopedKey === "transactions.status" ||
-        scopedKey === "transactions.state" ||
-        scopedKey === "transactions.transactionStatus")
-    ) {
+    if (Array.isArray(arg) && isZeroArgMethod(methodName, scopedKey, groupName)) {
       if (arg.length === 0) return {};
       if (
         arg.length === 1 &&
@@ -476,6 +454,20 @@ export function normalizeSingleArg(
       ) {
         return normalizeSingleArg(
           arg[0] ?? {},
+          methodName,
+          scopedKey,
+          groupName,
+          paramMapping,
+          preserveFilter,
+          isListTables,
+          isListViews,
+          isListVirtualTables,
+        );
+      }
+      const merged = mergeZeroArgOptions(arg);
+      if (merged !== undefined) {
+        return normalizeSingleArg(
+          merged,
           methodName,
           scopedKey,
           groupName,

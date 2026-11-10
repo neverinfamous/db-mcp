@@ -12,6 +12,7 @@ import {
 } from "../../../utils/errors/index.js";
 import { unquoteIdentifier } from "../../../utils/identifiers.js";
 import { isRecord } from "../../../utils/type-guards.js";
+import { mergeZeroArgOptions } from "../../../codemode/normalization/primitives.js";
 import {
     TransactionBeginOutputSchema,
     TransactionCommitOutputSchema,
@@ -168,13 +169,8 @@ const StatusTransactionSchema = z.preprocess(
         ? (val as unknown[])
         : undefined;
     if (listVal !== undefined) {
-      if (listVal.length === 0) return {};
-      if (listVal.length === 1) {
-        const first = listVal[0];
-        if (first === undefined || first === null) return {};
-        if (isMapInstance(first)) return Object.fromEntries(first);
-        if (isRecord(first)) return first;
-      }
+      const merged = mergeZeroArgOptions(listVal);
+      if (merged !== undefined) return merged;
     }
     return val;
   },
@@ -324,15 +320,13 @@ function createCommitTransactionTool(
     description:
       "Commit the current transaction, making all changes permanent.",
     group: "transactions",
-    inputSchema: z.object({}).strict(),
+    inputSchema: StatusTransactionSchema,
     outputSchema: TransactionCommitOutputSchema,
     annotations: write("Commit Transaction"),
     requiredScopes: ["write"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        z.object({})
-          .strict()
-          .parse(params === undefined ? {} : params);
+        StatusTransactionSchema.parse(params);
         adapter.commitTransaction();
 
         return Promise.resolve({
@@ -357,14 +351,12 @@ function createRollbackTransactionTool(
     description: "Rollback the current transaction, discarding all changes.",
     group: "transactions",
     outputSchema: TransactionRollbackOutputSchema,
-    inputSchema: z.object({}).strict(),
+    inputSchema: StatusTransactionSchema,
     annotations: write("Rollback Transaction"),
     requiredScopes: ["write"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        z.object({})
-          .strict()
-          .parse(params === undefined ? {} : params);
+        StatusTransactionSchema.parse(params);
         adapter.rollbackTransaction();
 
         return Promise.resolve({
