@@ -192,6 +192,33 @@ export const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
       delete obj["conditions"];
     }
   }
+  const unpackedTbl =
+    obj["table"] instanceof Set ||
+    Object.prototype.toString.call(obj["table"]) === "[object Set]"
+      ? Array.from(obj["table"] as Iterable<unknown>)
+      : obj["table"];
+  if (
+    obj["schema"] === undefined &&
+    obj["database"] === undefined &&
+    obj["db"] === undefined &&
+    obj["alias"] === undefined &&
+    Array.isArray(unpackedTbl) &&
+    unpackedTbl.length === 2 &&
+    typeof unpackedTbl[0] === "string" &&
+    typeof unpackedTbl[1] === "string"
+  ) {
+    const t0 = unpackedTbl[0].trim();
+    const t1 = unpackedTbl[1].trim();
+    const u0 = unquoteIdentifier(t0).trim().toLowerCase();
+    const u1 = unquoteIdentifier(t1).trim().toLowerCase();
+    if (["main", "temp"].includes(u1) && !["main", "temp"].includes(u0)) {
+      obj["schema"] = t1;
+      obj["table"] = t0;
+    } else {
+      obj["schema"] = t0;
+      obj["table"] = t1;
+    }
+  }
   for (const k of ["table", "column", "schema", "database", "db", "alias"]) {
     if (obj[k] !== undefined) obj[k] = unwrapSingleStringTarget(obj[k]);
   }

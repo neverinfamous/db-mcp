@@ -230,7 +230,8 @@ const TEST_TYPE_MAP: Record<string, string> = {
   "chi2": "chi_square",
 };
 
-const coerceTestType = (val: unknown): unknown => {
+const coerceTestType = (rawVal: unknown): unknown => {
+  const val = unwrapSingleValue(rawVal);
   if (typeof val === "string") {
     const normalized = val
       .trim()
@@ -294,6 +295,36 @@ const resolveHypothesisAliases = (raw: unknown): unknown => {
       delete obj["conditions"];
     }
   }
+  const unpackedTbl =
+    obj["table"] instanceof Set ||
+    Object.prototype.toString.call(obj["table"]) === "[object Set]"
+      ? Array.from(obj["table"] as Iterable<unknown>)
+      : obj["table"];
+  if (
+    obj["schema"] === undefined &&
+    obj["database"] === undefined &&
+    obj["db"] === undefined &&
+    obj["alias"] === undefined &&
+    Array.isArray(unpackedTbl) &&
+    unpackedTbl.length === 2 &&
+    typeof unpackedTbl[0] === "string" &&
+    typeof unpackedTbl[1] === "string"
+  ) {
+    const t0 = unpackedTbl[0].trim();
+    const t1 = unpackedTbl[1].trim();
+    const u0 = unquoteIdentifier(t0).trim().toLowerCase();
+    const u1 = unquoteIdentifier(t1).trim().toLowerCase();
+    if (["main", "temp"].includes(u1) && !["main", "temp"].includes(u0)) {
+      obj["schema"] = t1;
+      obj["table"] = t0;
+    } else {
+      obj["schema"] = t0;
+      obj["table"] = t1;
+    }
+  }
+  for (const k of ["table", "testType", "column", "column2", "groupColumn", "schema", "database", "db", "alias"]) {
+    if (obj[k] !== undefined) obj[k] = unwrapSingleValue(obj[k]);
+  }
   if (obj["cols"] !== undefined && obj["columns"] === undefined) {
     obj["columns"] = obj["cols"];
   }
@@ -308,13 +339,36 @@ const resolveHypothesisAliases = (raw: unknown): unknown => {
     typeof obj["columns"] === "string"
       ? parseSelectColumnsString(obj["columns"])
       : obj["columns"];
+  const isMissingTbl =
+    obj["table"] === undefined ||
+    (typeof obj["table"] === "string" && obj["table"].trim() === "");
   if (Array.isArray(parsedCols) && parsedCols.length >= 1) {
-    if (obj["column"] === undefined) obj["column"] = parsedCols[0];
-    if (parsedCols.length >= 2) {
+    if (isMissingTbl && parsedCols.length === 3 && parsedCols.every((c) => typeof c === "string")) {
+      obj["table"] = parsedCols[0];
+      if (obj["column"] === undefined) obj["column"] = parsedCols[1];
       if (coercedType === "chi_square") {
-        if (obj["groupColumn"] === undefined) obj["groupColumn"] = parsedCols[1];
+        if (obj["groupColumn"] === undefined) obj["groupColumn"] = parsedCols[2];
       } else {
-        if (obj["column2"] === undefined) obj["column2"] = parsedCols[1];
+        if (obj["column2"] === undefined) obj["column2"] = parsedCols[2];
+      }
+    } else if (
+      isMissingTbl &&
+      parsedCols.length === 2 &&
+      coercedType === "ttest_one" &&
+      typeof parsedCols[0] === "string" &&
+      !parsedCols[0].includes(".") &&
+      typeof parsedCols[1] === "string"
+    ) {
+      obj["table"] = parsedCols[0];
+      if (obj["column"] === undefined) obj["column"] = parsedCols[1];
+    } else {
+      if (obj["column"] === undefined) obj["column"] = parsedCols[0];
+      if (parsedCols.length >= 2) {
+        if (coercedType === "chi_square") {
+          if (obj["groupColumn"] === undefined) obj["groupColumn"] = parsedCols[1];
+        } else {
+          if (obj["column2"] === undefined) obj["column2"] = parsedCols[1];
+        }
       }
     }
   }

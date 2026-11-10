@@ -6,6 +6,8 @@ import {
   buildStatWhereClause,
   resolveStatWhereAliases,
   splitDottedTableColumn,
+  resolveDottedTableAndColumn,
+  unwrapStatsTupleOrMapParams,
 } from "../helpers.js";
 import { runOneSampleTTest } from "./hypothesis-ttest-one.js";
 import { runTwoSampleTTest } from "./hypothesis-ttest-two.js";
@@ -28,7 +30,7 @@ import {
   HypothesisSchema,
   StatsHypothesisOutputSchema,
 } from "../../../schemas/stats.js";
-import { resolveAliases } from "../../../types.js";
+import { resolveAliasesMoved } from "../../../types.js";
 
 /**
  * Hypothesis testing (t-test, chi-square)
@@ -45,7 +47,11 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Hypothesis Testing"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = resolveAliases(params, {
+        const rawInputParams = unwrapStatsTupleOrMapParams(
+          params,
+          "statsHypothesis",
+        );
+        let aliasedParams = resolveAliasesMoved(rawInputParams, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -81,15 +87,20 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           !Array.isArray(aliasedParams)
         ) {
           const rec = aliasedParams as Record<string, unknown>;
-          const splitWithOuterUnwrap = (
+          const splitWithOuterUnwrap = async (
             val: string,
-          ): { table: string; column: string } | null => {
+          ): Promise<{ table: string; column: string } | null> => {
+            const dbResolved = await resolveDottedTableAndColumn(adapter, val);
+            if (dbResolved !== null) return dbResolved;
             const direct =
               splitDottedTableColumn(val) ??
               splitDottedTableColumn(unquoteIdentifier(val));
             if (
               direct !== null &&
-              /^["'`[].*["'`\]]$/.test(direct.column.trim())
+              /^["'`[].*["'`\]]$/.test(direct.column.trim()) &&
+              ["main", "temp"].includes(
+                unquoteIdentifier(direct.table.trim()).toLowerCase(),
+              )
             ) {
               const inner = splitDottedTableColumn(
                 unquoteIdentifier(direct.column),
@@ -109,7 +120,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             rec["columns"] === undefined &&
             rec["cols"] === undefined
           ) {
-            const split = splitWithOuterUnwrap(rec["table"]);
+            const split = await splitWithOuterUnwrap(rec["table"]);
             if (split !== null) {
               const rawSchema =
                 rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
@@ -124,7 +135,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
             typeof rec["column"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitWithOuterUnwrap(rec["column"]);
+            const split = await splitWithOuterUnwrap(rec["column"]);
             if (split !== null) {
               rec["table"] = split.table;
               rec["column"] = split.column;
@@ -155,9 +166,31 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           }
           if (input.table.includes(".")) {
             const splitSwapped =
+              (await resolveDottedTableAndColumn(adapter, input.table)) ??
               splitDottedTableColumn(input.table) ??
               splitDottedTableColumn(unquoteIdentifier(input.table));
-            if (splitSwapped) {
+            const recombinedSplit = await resolveDottedTableAndColumn(
+              adapter,
+              `${input.table}.${input.column}`,
+            );
+            let recombinedCheck:
+              | Awaited<ReturnType<typeof validateTableExists>>
+              | undefined;
+            if (recombinedSplit !== null) {
+              try {
+                recombinedCheck = await validateTableExists(
+                  adapter,
+                  recombinedSplit.table,
+                );
+                input.table = recombinedSplit.table;
+                input.column = recombinedSplit.column;
+              } catch {
+                // fall through
+              }
+            }
+            if (recombinedCheck !== undefined) {
+              tableCheck = recombinedCheck;
+            } else if (splitSwapped) {
               let recoveredCheck:
                 | Awaited<ReturnType<typeof validateTableExists>>
                 | undefined;

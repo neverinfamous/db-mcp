@@ -3,11 +3,14 @@ import {
   formatStatTable,
   buildStatWhereClause,
   splitDottedTableColumn,
+  resolveDottedTableAndColumn,
+  unwrapStatsTupleOrMapParams,
+  validateTableExists,
 } from "../helpers.js";
 import { pickSafeWindowAlias, getWindowColumnList } from "./helpers.js";
 import { resolveOrderOnlyWindowClauses } from "./resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import { resolveAliases } from "../../../types.js";
+import { resolveAliasesMoved } from "../../../types.js";
 import type { ToolDefinition } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
@@ -28,7 +31,11 @@ export function createWindowRowNumberTool(
     annotations: readOnly("Window Row Number"),
     handler: async (params: unknown) => {
       try {
-        const aliasedParams = resolveAliases(params, {
+        const rawParams = unwrapStatsTupleOrMapParams(
+          params,
+          "windowRowNumber",
+        );
+        const aliasedParams = resolveAliasesMoved(rawParams, {
           tableName: "table",
           name: "table",
           tbl: "table",
@@ -50,24 +57,73 @@ export function createWindowRowNumberTool(
         ) {
           const rec = aliasedParams as Record<string, unknown>;
           if (typeof rec["table"] === "string" && rec["orderBy"] === undefined) {
-            const split = splitDottedTableColumn(rec["table"]);
-            if (split !== null) {
+            const resolved =
+              (await resolveDottedTableAndColumn(adapter, rec["table"])) ??
+              splitDottedTableColumn(rec["table"]);
+            if (resolved !== null) {
               unsplitTableCandidate = rec["table"];
-              rec["table"] = split.table;
-              rec["orderBy"] = split.column;
+              rec["table"] = resolved.table;
+              rec["orderBy"] = resolved.column;
             }
           } else if (
             typeof rec["orderBy"] === "string" &&
             rec["table"] === undefined
           ) {
-            const split = splitDottedTableColumn(rec["orderBy"]);
-            if (split !== null) {
-              rec["table"] = split.table;
-              rec["orderBy"] = split.column;
+            const rawOrder = rec["orderBy"].trim();
+            const modMatch =
+              /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
+                rawOrder,
+              );
+            const modSuffix = modMatch?.[1];
+            const baseOrder = modMatch
+              ? rawOrder.slice(0, modMatch.index).trim()
+              : rawOrder;
+            const resolved = await resolveDottedTableAndColumn(
+              adapter,
+              baseOrder,
+            );
+            if (resolved !== null) {
+              rec["table"] = resolved.table;
+              rec["orderBy"] = modSuffix
+                ? `${resolved.column} ${modSuffix}`
+                : resolved.column;
+            } else {
+              const split = splitDottedTableColumn(rec["orderBy"]);
+              if (split !== null) {
+                rec["table"] = split.table;
+                rec["orderBy"] = split.column;
+              }
             }
           }
         }
         const input = WindowRowNumberSchema.parse(aliasedParams);
+        if (input.table.includes(".")) {
+          const exists = await validateTableExists(adapter, input.table).then(
+            () => true,
+            () => false,
+          );
+          if (!exists) {
+            const rawOrder = input.orderBy.trim();
+            const modMatch =
+              /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
+                rawOrder,
+              );
+            const modSuffix = modMatch?.[1];
+            const baseOrder = modMatch
+              ? rawOrder.slice(0, modMatch.index).trim()
+              : rawOrder;
+            const recomb = await resolveDottedTableAndColumn(
+              adapter,
+              `${input.table}.${baseOrder}`,
+            );
+            if (recomb !== null) {
+              input.table = recomb.table;
+              input.orderBy = modSuffix
+                ? `${recomb.column} ${modSuffix}`
+                : recomb.column;
+            }
+          }
+        }
         const queryParams: unknown[] = [];
 
         const { tableCheck, orderByExpr, partitionExpr } =
