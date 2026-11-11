@@ -160,7 +160,9 @@ export const MigrationStatusOutputSchema = z
 export const MigrationInitSchema = z.object({}).strict().default({});
 export type MigrationInitInput = z.infer<typeof MigrationInitSchema>;
 
-export const MigrationStatusSchema = z.object({}).strict().default({});
+// [INVARIANT]: Keep top-level schema as z.object(...) without trailing .default({})
+// so McpServer.normalizeObjectSchema() preserves additionalProperties: false in tools/list.
+export const MigrationStatusSchema = z.object({}).strict();
 export type MigrationStatusInput = z.infer<typeof MigrationStatusSchema>;
 
 export function isValidTimestampString(val: string): boolean {

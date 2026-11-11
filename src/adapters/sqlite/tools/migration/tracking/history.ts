@@ -31,7 +31,7 @@ export function createMigrationHistoryTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const queryParams: unknown[] = [];
-        const input = MigrationHistoryValidationSchema.parse(params);
+        const input = MigrationHistoryValidationSchema.parse(params ?? {});
         if (!(await isMigrationTableInitialized(adapter))) {
           return formatHandlerError(
             new ConfigurationError(

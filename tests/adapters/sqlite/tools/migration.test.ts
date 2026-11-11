@@ -6,6 +6,14 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  MigrationHistorySchema,
+  MigrationStatusSchema,
+} from "../../../../src/adapters/sqlite/schemas/migration.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -463,6 +471,100 @@ describe("Migration Tools", () => {
       expect(result.success).toBe(true);
       expect(result.records.length).toBe(2);
       expect(result.total).toBe(5);
+    });
+
+    it("should expose MCP JSON Schema properties in tools/list, handle undefined params, and remain idempotent after SDK pre-parse", async () => {
+      expect(MigrationHistorySchema._zod.def.type).toBe("object");
+      expect(MigrationStatusSchema._zod.def.type).toBe("object");
+
+      const historyJsonSchema = z.toJSONSchema(MigrationHistorySchema, {
+        io: "input",
+      });
+      expect(historyJsonSchema.type).toBe("object");
+      expect(historyJsonSchema.required).toBeUndefined();
+      expect(historyJsonSchema.additionalProperties).toBe(false);
+      expect(
+        historyJsonSchema.properties !== undefined &&
+          "status" in historyJsonSchema.properties &&
+          "sourceSystem" in historyJsonSchema.properties &&
+          "limit" in historyJsonSchema.properties &&
+          "offset" in historyJsonSchema.properties &&
+          "compact" in historyJsonSchema.properties,
+      ).toBe(true);
+
+      const mcpServer = new McpServer({ name: "test", version: "1.0.0" });
+      adapter.registerTools(mcpServer, {
+        raw: "migration,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["migration"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "test-client", version: "1.0.0" });
+      await mcpServer.connect(serverTransport);
+      await client.connect(clientTransport);
+
+      try {
+        const listed = await client.listTools();
+        const historyTool = listed.tools.find(
+          (t) => t.name === "sqlite_migration_history",
+        );
+        const statusTool = listed.tools.find(
+          (t) => t.name === "sqlite_migration_status",
+        );
+        expect(historyTool?.inputSchema.additionalProperties).toBe(false);
+        const historyProps = historyTool?.inputSchema.properties;
+        expect(historyProps).toBeDefined();
+        expect(
+          historyProps !== undefined &&
+            "status" in historyProps &&
+            "sourceSystem" in historyProps &&
+            "limit" in historyProps &&
+            "offset" in historyProps &&
+            "compact" in historyProps,
+        ).toBe(true);
+        expect(statusTool?.inputSchema.additionalProperties).toBe(false);
+      } finally {
+        await client.close();
+        await mcpServer.close();
+      }
+
+      await tools.get("sqlite_migration_init")?.({});
+      await tools.get("sqlite_migration_apply")?.({
+        version: "1.0.0",
+        migrationSql: "CREATE TABLE hist_undef (id INTEGER PRIMARY KEY)",
+        sourceSystem: "agent",
+      });
+
+      const undefRes = (await tools.get("sqlite_migration_history")?.(
+        undefined,
+      )) as {
+        success: boolean;
+        total: number;
+      };
+      expect(undefRes.success).toBe(true);
+      expect(undefRes.total).toBe(1);
+
+      const preParsed = MigrationHistorySchema.parse({
+        status: "applied",
+        sourceSystem: "agent",
+        limit: 10,
+        offset: 0,
+        compact: true,
+      });
+      const preParsedRes = (await tools.get("sqlite_migration_history")?.(
+        preParsed,
+      )) as {
+        success: boolean;
+        total: number;
+        records: Record<string, unknown>[];
+      };
+      expect(preParsedRes.success).toBe(true);
+      expect(preParsedRes.total).toBe(1);
+      expect(preParsedRes.records[0]).not.toHaveProperty("migrationHash");
+      expect(preParsedRes.records[0]).not.toHaveProperty("sourceSystem");
     });
   });
 

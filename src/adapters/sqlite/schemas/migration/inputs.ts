@@ -286,32 +286,40 @@ export function normalizeMigrationHistoryInput(val: unknown): unknown {
   return out;
 }
 
+// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({})
+// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
 export const MigrationHistorySchema = z
   .object({
-    status: z.preprocess(
-      coerceEnumValues(["applied", "recorded", "rolled_back", "failed"]),
-      z.enum(["applied", "recorded", "rolled_back", "failed"]).optional(),
-    ).describe("Filter by status"),
-    sourceSystem: z.string().max(50, "Source system filter must be 50 characters or less").optional().describe("Filter by source system"),
-    limit: z.preprocess(
-      coerceNumber,
-      z.number().int().min(1).max(1000).optional(),
-    ).describe("Maximum records to return (default: 50)"),
-    offset: z.preprocess(
-      coerceNumber,
-      z.number().int().min(0).optional(),
-    ).describe("Offset for pagination (default: 0)"),
-    compact: z.preprocess(
-      coerceBoolean,
-      z.boolean()
-        .optional()
-        .describe(
-          "Omit migrationHash and sourceSystem from records to reduce payload (default: false)",
-        ),
-    ),
+    status: z
+      .preprocess(
+        coerceEnumValues(["applied", "recorded", "rolled_back", "failed"]),
+        z.enum(["applied", "recorded", "rolled_back", "failed"]).optional(),
+      )
+      .describe("Filter by status"),
+    sourceSystem: z
+      .string()
+      .max(50, "Source system filter must be 50 characters or less")
+      .optional()
+      .describe("Filter by source system"),
+    limit: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(1000).optional(),
+      )
+      .describe("Maximum records to return (default: 50)"),
+    offset: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(0).optional(),
+      )
+      .describe("Offset for pagination (default: 0)"),
+    compact: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe(
+        "Omit migrationHash and sourceSystem from records to reduce payload (default: false)",
+      ),
   })
-  .strict()
-  .default({});
+  .strict();
 
 export const MigrationHistoryValidationSchema = z.preprocess(
   normalizeMigrationHistoryInput,
