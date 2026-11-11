@@ -358,6 +358,13 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
     code: "INVALID_DATABASE_FILE",
   },
   {
+    pattern: /\bview\b.*cannot reference objects in database/i,
+    suggestion:
+      "Views in any schema other than TEMP cannot reference tables or views in another database schema. Create a temporary view (temporary: true) for cross-schema queries.",
+    category: ErrorCategory.VALIDATION,
+    code: "SCHEMA_MISMATCH",
+  },
+  {
     pattern: /cannot reference objects in database/i,
     suggestion:
       "Triggers in any schema other than TEMP can only modify tables in the same schema. Triggers in the TEMP schema may modify tables in other schemas.",

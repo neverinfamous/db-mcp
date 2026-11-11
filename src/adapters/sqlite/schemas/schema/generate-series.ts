@@ -3,6 +3,7 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   isMapLike,
+  isNonPlainObject,
   isSetLike,
   mapToRecord,
   stripNullFields,
@@ -34,8 +35,15 @@ const coerceNumber = (val: unknown): unknown => {
   return val;
 };
 
+const coerceNullNumber = (val: unknown): unknown =>
+  val === null ? undefined : coerceNumber(val);
+
 const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v) && !isSetLike(v);
+  typeof v === "object" &&
+  v !== null &&
+  !Array.isArray(v) &&
+  !isSetLike(v) &&
+  !isNonPlainObject(v);
 
 export const unwrapGenerateSeriesParams = (val: unknown): unknown => {
   if (isMapLike(val)) {
@@ -121,152 +129,160 @@ const SERIES_NUMERIC_KEYS = [
   "count",
 ] as const;
 
-export const GenerateSeriesSchema = z.preprocess(
-  (val) => {
-    const unwrapped = unwrapGenerateSeriesParams(val);
-    const resolved = resolveAliasesMoved(unwrapped, {
-      from: "start",
-      end: "stop",
-      to: "stop",
-      increment: "step",
-      by: "step",
-      stepSize: "step",
-      maxResults: "limit",
-      maxRows: "limit",
-      max: "limit",
-      count: "limit",
-    });
-    if (
-      typeof resolved === "object" &&
-      resolved !== null &&
-      !Array.isArray(resolved)
-    ) {
-      const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, [
-        "from",
-        "stop",
-        "end",
-        "to",
-        "step",
-        "increment",
-        "by",
-        "stepSize",
-        "limit",
-        "maxResults",
-        "maxRows",
-        "max",
-        "count",
-      ]);
-      for (const k of SERIES_NUMERIC_KEYS) {
-        const kVal = isSetLike(rec[k]) ? Array.from(rec[k]) : rec[k];
-        if (Array.isArray(kVal) && kVal.length === 1) {
-          rec[k] = kVal[0];
-        }
+export const preprocessGenerateSeriesInput = (val: unknown): unknown => {
+  if (isNonPlainObject(val)) {
+    return Symbol.for("db-mcp.invalid-generate-series-input");
+  }
+  const unwrapped = unwrapGenerateSeriesParams(val);
+  if (isNonPlainObject(unwrapped)) {
+    return Symbol.for("db-mcp.invalid-generate-series-input");
+  }
+  const resolved = resolveAliasesMoved(unwrapped, {
+    from: "start",
+    end: "stop",
+    to: "stop",
+    increment: "step",
+    by: "step",
+    stepSize: "step",
+    step_size: "step",
+    maxResults: "limit",
+    max_results: "limit",
+    maxRows: "limit",
+    max_rows: "limit",
+    max: "limit",
+    count: "limit",
+  });
+  if (
+    typeof resolved === "object" &&
+    resolved !== null &&
+    !Array.isArray(resolved)
+  ) {
+    const rec: Record<string, unknown> = { ...resolved };
+    stripNullFields(rec, [
+      "start",
+      "from",
+      "stop",
+      "end",
+      "to",
+      "step",
+      "increment",
+      "by",
+      "stepSize",
+      "step_size",
+      "limit",
+      "maxResults",
+      "max_results",
+      "maxRows",
+      "max_rows",
+      "max",
+      "count",
+    ]);
+    for (const snakeKey of ["step_size", "max_results", "max_rows"]) {
+      if (snakeKey in rec) {
+        Reflect.deleteProperty(rec, snakeKey);
       }
-      return rec;
     }
-    return resolved;
-  },
-  z.object({
-    start: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .min(Number.MIN_SAFE_INTEGER)
-        .max(Number.MAX_SAFE_INTEGER)
-        .describe("Start value"),
-    ),
-    from: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .min(Number.MIN_SAFE_INTEGER)
-        .max(Number.MAX_SAFE_INTEGER)
-        .optional()
-        .describe("Alias for start"),
-    ),
-    stop: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .min(Number.MIN_SAFE_INTEGER)
-        .max(Number.MAX_SAFE_INTEGER)
-        .optional()
-        .default(4294967295)
-        .describe("Stop value (default: 4294967295)"),
-    ),
-    end: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .min(Number.MIN_SAFE_INTEGER)
-        .max(Number.MAX_SAFE_INTEGER)
-        .optional()
-        .describe("Alias for stop"),
-    ),
-    to: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .min(Number.MIN_SAFE_INTEGER)
-        .max(Number.MAX_SAFE_INTEGER)
-        .optional()
-        .describe("Alias for stop"),
-    ),
-    step: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .min(Number.MIN_SAFE_INTEGER)
-        .max(Number.MAX_SAFE_INTEGER)
-        .refine((val) => val !== 0, { message: "Step cannot be zero" })
-        .optional()
-        .default(1)
-        .describe("Step value"),
-    ),
-    increment: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .min(Number.MIN_SAFE_INTEGER)
-        .max(Number.MAX_SAFE_INTEGER)
-        .refine((val) => val !== 0, { message: "Step cannot be zero" })
-        .optional()
-        .describe("Alias for step"),
-    ),
-    limit: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(1000)
-        .optional()
-        .default(100)
-        .describe("Maximum number of values to return (default: 100, max: 1000)"),
-    ),
-    maxResults: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(1000)
-        .optional()
-        .describe("Alias for limit"),
-    ),
-    count: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(1000)
-        .optional()
-        .describe("Alias for limit"),
-    ),
-  }),
+    for (const k of SERIES_NUMERIC_KEYS) {
+      const kVal = isSetLike(rec[k]) ? Array.from(rec[k]) : rec[k];
+      if (Array.isArray(kVal) && kVal.length === 1) {
+        rec[k] = kVal[0];
+      }
+    }
+    return rec;
+  }
+  return resolved;
+};
+
+const seriesRangeOptionalField = z.preprocess(
+  coerceNullNumber,
+  z
+    .number()
+    .min(Number.MIN_SAFE_INTEGER)
+    .max(Number.MAX_SAFE_INTEGER)
+    .optional(),
 );
 
-export type GenerateSeriesInput = z.infer<typeof GenerateSeriesSchema>;
+const seriesStepOptionalField = z.preprocess(
+  coerceNullNumber,
+  z
+    .number()
+    .min(Number.MIN_SAFE_INTEGER)
+    .max(Number.MAX_SAFE_INTEGER)
+    .refine((val) => val !== 0, { message: "Step cannot be zero" })
+    .optional(),
+);
+
+const seriesLimitOptionalField = z.preprocess(
+  coerceNullNumber,
+  z.number().int().min(1).max(1000).optional(),
+);
+
+// [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
+// without top-level z.preprocess or field-level .default(...) so MCP tools/list
+// exposes all properties and additionalProperties: false without clobbering aliases.
+export const GenerateSeriesSchema = z
+  .object({
+    start: seriesRangeOptionalField.describe("Start value"),
+    from: seriesRangeOptionalField.describe("Alias for start"),
+    stop: seriesRangeOptionalField.describe("Stop value (default: 4294967295)"),
+    end: seriesRangeOptionalField.describe("Alias for stop"),
+    to: seriesRangeOptionalField.describe("Alias for stop"),
+    step: seriesStepOptionalField.describe("Step value (default: 1, must be non-zero)"),
+    increment: seriesStepOptionalField.describe("Alias for step"),
+    by: seriesStepOptionalField.describe("Alias for step"),
+    stepSize: seriesStepOptionalField.describe("Alias for step"),
+    limit: seriesLimitOptionalField.describe(
+      "Maximum number of values to return (default: 100, max: 1000)",
+    ),
+    maxResults: seriesLimitOptionalField.describe("Alias for limit"),
+    maxRows: seriesLimitOptionalField.describe("Alias for limit"),
+    max: seriesLimitOptionalField.describe("Alias for limit"),
+    count: seriesLimitOptionalField.describe("Alias for limit"),
+  })
+  .strict();
+
+export const GenerateSeriesValidationSchema = z.preprocess(
+  preprocessGenerateSeriesInput,
+  GenerateSeriesSchema.extend({
+    start: z
+      .preprocess(
+        coerceNumber,
+        z.number().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+      )
+      .describe("Start value"),
+    stop: z
+      .preprocess(
+        coerceNullNumber,
+        z
+          .number()
+          .min(Number.MIN_SAFE_INTEGER)
+          .max(Number.MAX_SAFE_INTEGER)
+          .optional()
+          .default(4294967295),
+      )
+      .describe("Stop value (default: 4294967295)"),
+    step: z
+      .preprocess(
+        coerceNullNumber,
+        z
+          .number()
+          .min(Number.MIN_SAFE_INTEGER)
+          .max(Number.MAX_SAFE_INTEGER)
+          .refine((val) => val !== 0, { message: "Step cannot be zero" })
+          .optional()
+          .default(1),
+      )
+      .describe("Step value"),
+    limit: z
+      .preprocess(
+        coerceNullNumber,
+        z.number().int().min(1).max(1000).optional().default(100),
+      )
+      .describe("Maximum number of values to return (default: 100, max: 1000)"),
+  }).strict(),
+);
+
+export type GenerateSeriesInput = z.infer<
+  typeof GenerateSeriesValidationSchema
+>;
 

@@ -16,6 +16,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import {
   GenerateSeriesSchema,
+  GenerateSeriesValidationSchema,
   GenerateSeriesOutputSchema,
 } from "../../schemas/schema.js";
 
@@ -48,7 +49,7 @@ export function createGenerateSeriesTool(
       let input;
 
       try {
-        input = GenerateSeriesSchema.parse(params);
+        input = GenerateSeriesValidationSchema.parse(params);
       } catch (error: unknown) {
         return Promise.resolve({
           ...formatHandlerError(error),
@@ -59,6 +60,32 @@ export function createGenerateSeriesTool(
 
       // Generate in JS - better-sqlite3 doesn't include SQLITE_ENABLE_SERIES
       const limit = Math.min(input.limit ?? 100, 1000);
+
+      // [INVARIANT] Use exact BigInt arithmetic when start, stop, and step are safe integers
+      // so 53-bit steps spanning negative-to-positive bounds never suffer IEEE-754 rounding in stepIndex * step.
+      if (
+        Number.isSafeInteger(input.start) &&
+        Number.isSafeInteger(input.stop) &&
+        Number.isSafeInteger(input.step)
+      ) {
+        const startBig = BigInt(input.start);
+        const stopBig = BigInt(input.stop);
+        const stepBig = BigInt(input.step);
+        const values: number[] = [];
+        for (let i = 0; i < limit; i++) {
+          const cur = startBig + BigInt(i) * stepBig;
+          if (stepBig > 0n ? cur > stopBig : cur < stopBig) {
+            break;
+          }
+          const num = Number(cur);
+          values.push(num === 0 ? 0 : num);
+        }
+        return Promise.resolve({
+          success: true,
+          count: values.length,
+          values,
+        });
+      }
 
       // Handle empty range and single-point range before precision checks
       if (

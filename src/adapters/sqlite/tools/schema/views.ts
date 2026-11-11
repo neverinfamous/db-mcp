@@ -28,6 +28,7 @@ import {
 import {
   CreateTableOutputSchema,
   CreateViewSchema,
+  CreateViewValidationSchema,
 } from "../../schemas/schema.js";
 import {
   isSpatialiteSystemView,
@@ -65,7 +66,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: idempotent("Create View"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = CreateViewSchema.parse(params);
+        const input = CreateViewValidationSchema.parse(params);
 
         try {
           validateTargetIdentifier(input.viewName, "View");
@@ -147,26 +148,6 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const unquotedRawTable = unquoteIdentifier(
-          parseTableReference(rawUnquotedView).table.trim(),
-        ).trim();
-
-        // Check for SpatiaLite system views or SQLite internal views
-        if (
-          isSpatialiteSystemView(actualViewName) ||
-          isSpatialiteSystemView(rawUnquotedView) ||
-          actualViewName.toLowerCase().startsWith("sqlite_") ||
-          rawUnquotedView.toLowerCase().startsWith("sqlite_") ||
-          unquotedRawTable.toLowerCase().startsWith("sqlite_")
-        ) {
-          return formatHandlerError(
-            new ValidationError(
-              `Cannot create or replace system view '${effectiveViewInput}'`,
-              "SYSTEM_VIEW_PROTECTED",
-            ),
-          );
-        }
-
         if (
           input.temporary &&
           schemaPrefix &&
@@ -186,6 +167,45 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           schemaPrefix = null;
           actualViewName = rawUnquotedView;
           viewName = quoteSingleIdentifier(rawUnquotedView);
+        }
+
+        if (
+          schemaPrefix &&
+          !dbNamesLower.includes(schemaPrefix.toLowerCase())
+        ) {
+          return formatHandlerError(
+            new ResourceNotFoundError(
+              `unknown database "${schemaPrefix}"`,
+              "DATABASE_NOT_FOUND",
+              {
+                resourceType: "database",
+                resourceName: schemaPrefix,
+                suggestion:
+                  "Database alias not found. Check if the database was attached.",
+              },
+            ),
+          );
+        }
+
+        const unquotedRawTable = unquoteIdentifier(
+          parseTableReference(rawUnquotedView).table.trim(),
+        ).trim();
+
+        // Check for SpatiaLite system views or SQLite internal views
+        if (
+          isSpatialiteSystemView(actualViewName) ||
+          isSpatialiteSystemView(rawUnquotedView) ||
+          isSpatialiteSystemView(unquotedRawTable) ||
+          actualViewName.toLowerCase().startsWith("sqlite_") ||
+          rawUnquotedView.toLowerCase().startsWith("sqlite_") ||
+          unquotedRawTable.toLowerCase().startsWith("sqlite_")
+        ) {
+          return formatHandlerError(
+            new ValidationError(
+              `Cannot create or replace system view '${effectiveViewInput}'`,
+              "SYSTEM_VIEW_PROTECTED",
+            ),
+          );
         }
 
         if (input.selectQuery.includes("\0")) {
@@ -227,24 +247,6 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
             new ValidationError(
               "Cannot use both 'replace' and 'ifNotExists' flags together",
               "VALIDATION_ERROR",
-            ),
-          );
-        }
-
-        if (
-          schemaPrefix &&
-          !dbNamesLower.includes(schemaPrefix.toLowerCase())
-        ) {
-          return formatHandlerError(
-            new ResourceNotFoundError(
-              `unknown database "${schemaPrefix}"`,
-              "DATABASE_NOT_FOUND",
-              {
-                resourceType: "database",
-                resourceName: schemaPrefix,
-                suggestion:
-                  "Database alias not found. Check if the database was attached.",
-              },
             ),
           );
         }

@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { coerceBoolean } from "./tables-preprocess.js";
+import {
+  coerceBoolean,
+  coerceNullBoolean,
+  nullToUndefined,
+} from "./tables-preprocess.js";
 import {
   preprocessCreateViewInput,
   preprocessDropViewInput,
@@ -38,43 +42,92 @@ export const DropViewOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const CreateViewSchema = z.preprocess(
-  preprocessCreateViewInput,
-  z.object({
-    viewName: z.string().describe("Name of the view"),
-    view: z.string().optional().describe("Alias for viewName"),
-    name: z.string().optional().describe("Alias for viewName"),
-    tableName: z.string().optional().describe("Alias for viewName"),
-    table: z.string().optional().describe("Alias for viewName"),
+// [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
+// without top-level z.preprocess or field-level .default(...) so MCP tools/list
+// exposes all properties and additionalProperties: false without clobbering aliases.
+export const CreateViewSchema = z
+  .object({
+    viewName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Name of the view"),
+    view: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for viewName"),
+    name: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for viewName"),
+    tableName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for viewName"),
+    table: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for viewName"),
+    tbl: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for viewName"),
     schema: z
-      .string()
-      .optional()
+      .preprocess(nullToUndefined, z.string().optional())
       .describe(
         "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
       ),
-    database: z.string().optional().describe("Alias for schema"),
-    db: z.string().optional().describe("Alias for schema"),
-    alias: z.string().optional().describe("Alias for schema"),
-    selectQuery: z.string().describe("SELECT query for view definition"),
-    query: z.string().optional().describe("Alias for selectQuery"),
-    sql: z.string().optional().describe("Alias for selectQuery"),
-    select: z.string().optional().describe("Alias for selectQuery"),
+    database: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    db: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    alias: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    selectQuery: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("SELECT query for view definition"),
+    query: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for selectQuery"),
+    sql: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for selectQuery"),
+    select: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for selectQuery"),
     replace: z
-      .preprocess(coerceBoolean, z.boolean().optional().default(false))
-      .describe("Whether to replace the view if it already exists"),
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe(
+        "Whether to replace the view if it already exists (default: false)",
+      ),
     orReplace: z
-      .preprocess(coerceBoolean, z.boolean().optional())
+      .preprocess(coerceNullBoolean, z.boolean().optional())
       .describe("Alias for replace"),
     ifNotExists: z
-      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe(
+        "Whether to use IF NOT EXISTS when creating the view (default: false)",
+      ),
+    temporary: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Whether to create a temporary view (default: false)"),
+    temp: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Alias for temporary"),
+  })
+  .strict();
+
+export const CreateViewValidationSchema = z.preprocess(
+  preprocessCreateViewInput,
+  CreateViewSchema.extend({
+    viewName: z.string().describe("Name of the view"),
+    selectQuery: z.string().describe("SELECT query for view definition"),
+    replace: z
+      .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
+      .describe("Whether to replace the view if it already exists"),
+    ifNotExists: z
+      .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
       .describe("Whether to use IF NOT EXISTS when creating the view"),
     temporary: z
-      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
       .describe("Whether to create a temporary view"),
-    temp: z
-      .preprocess(coerceBoolean, z.boolean().optional())
-      .describe("Alias for temporary"),
-  }),
+  }).strict(),
 );
 
 const coerceDecimalNumber = (val: unknown): unknown => {
@@ -189,6 +242,6 @@ export const DropViewSchema = z.preprocess(
   }),
 );
 
-export type CreateViewInput = z.infer<typeof CreateViewSchema>;
+export type CreateViewInput = z.infer<typeof CreateViewValidationSchema>;
 export type ListViewsInput = z.infer<typeof ListViewsSchema>;
 export type DropViewInput = z.infer<typeof DropViewSchema>;

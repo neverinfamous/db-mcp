@@ -2,6 +2,7 @@ import { resolveAliasesMoved } from "../../types.js";
 import {
   cleanSchemaStr,
   isMapLike,
+  isNonPlainObject,
   isSetLike,
   mapToRecord,
   stripNullFields,
@@ -17,7 +18,11 @@ export {
 } from "./views-list-preprocess.js";
 
 const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v) && !isSetLike(v);
+  typeof v === "object" &&
+  v !== null &&
+  !Array.isArray(v) &&
+  !isSetLike(v) &&
+  !isNonPlainObject(v);
 
 const looksLikeViewQuery = (v: unknown): boolean =>
   typeof v === "string" &&
@@ -149,7 +154,13 @@ export const unwrapCreateViewParams = (val: unknown): unknown => {
 };
 
 export const preprocessCreateViewInput = (val: unknown): unknown => {
+  if (isNonPlainObject(val)) {
+    return Symbol.for("db-mcp.invalid-create-view-input");
+  }
   const unwrapped = unwrapCreateViewParams(val);
+  if (isNonPlainObject(unwrapped)) {
+    return Symbol.for("db-mcp.invalid-create-view-input");
+  }
   const resolved = resolveAliasesMoved(unwrapped, {
     view: "viewName",
     view_name: "viewName",
@@ -177,24 +188,42 @@ export const preprocessCreateViewInput = (val: unknown): unknown => {
   ) {
     const rec: Record<string, unknown> = { ...resolved };
     stripNullFields(rec, [
+      "viewName",
+      "view_name",
       "view",
       "name",
       "tableName",
+      "table_name",
       "table",
       "tbl",
       "schema",
       "database",
       "db",
       "alias",
+      "selectQuery",
+      "select_query",
       "query",
       "sql",
       "select",
       "replace",
       "orReplace",
+      "or_replace",
       "ifNotExists",
+      "if_not_exists",
       "temporary",
       "temp",
     ]);
+    for (const snakeAlias of [
+      "view_name",
+      "table_name",
+      "select_query",
+      "or_replace",
+      "if_not_exists",
+    ]) {
+      if (snakeAlias in rec) {
+        Reflect.deleteProperty(rec, snakeAlias);
+      }
+    }
     const unpackedView = isSetLike(rec["viewName"])
       ? Array.from(rec["viewName"])
       : rec["viewName"];
@@ -221,6 +250,7 @@ export const preprocessCreateViewInput = (val: unknown): unknown => {
       "name",
       "tableName",
       "table",
+      "tbl",
       "schema",
       "database",
       "db",
@@ -241,9 +271,16 @@ export const preprocessCreateViewInput = (val: unknown): unknown => {
       }
     }
     if (typeof rec["viewName"] === "string" && rec["viewName"].trim() !== "") {
-      for (const k of ["view", "name", "tableName", "table"]) {
+      for (const k of ["view", "name", "tableName", "table", "tbl"]) {
         if (typeof rec[k] === "string" && rec[k].trim() === "") {
-          rec[k] = undefined;
+          Reflect.deleteProperty(rec, k);
+        }
+      }
+    }
+    if (typeof rec["schema"] === "string" && rec["schema"].trim() !== "") {
+      for (const k of ["database", "db", "alias"]) {
+        if (typeof rec[k] === "string" && rec[k].trim() === "") {
+          Reflect.deleteProperty(rec, k);
         }
       }
     }
@@ -253,7 +290,7 @@ export const preprocessCreateViewInput = (val: unknown): unknown => {
     ) {
       for (const k of ["query", "sql", "select"]) {
         if (typeof rec[k] === "string" && rec[k].trim() === "") {
-          rec[k] = undefined;
+          Reflect.deleteProperty(rec, k);
         }
       }
     }
