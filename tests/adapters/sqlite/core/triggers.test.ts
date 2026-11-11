@@ -526,7 +526,7 @@ describe("Core Tools - Triggers", () => {
         body: "SELECT 1;",
       })) as { success: boolean; code: string };
       expect(shadowRes.success).toBe(false);
-      expect(shadowRes.code).toBe("SQLITE_LIMITATION");
+      expect(shadowRes.code).toBe("SHADOW_TABLE_PROTECTED");
 
       const reservedRes = (await tools.get("sqlite_create_trigger")?.({
         name: "sqlite_reserved_trig",

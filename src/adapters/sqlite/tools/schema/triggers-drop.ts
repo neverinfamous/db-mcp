@@ -10,6 +10,7 @@ import type {
 import { destructive } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 import {
+  collectShadowTablesInSchema,
   isEntirelyQuotedIdentifier,
   databaseNotFoundError,
   isSpatialiteSystemTable,
@@ -24,6 +25,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import {
   DropTriggerSchema,
+  DropTriggerValidationSchema,
   DropTriggerOutputSchema,
 } from "../../schemas/schema.js";
 import { rowString } from "../../../../utils/row-accessors.js";
@@ -43,7 +45,7 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DropTriggerSchema.parse(params);
+        input = DropTriggerValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -306,6 +308,24 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
           return formatHandlerError(
             new ValidationError(`Cannot drop system trigger '${input.name}'`, "SYSTEM_TRIGGER_PROTECTED"),
           );
+        }
+        if (resolvedSchema !== null && resolvedSchema !== "") {
+          const shadowTablesLower = await collectShadowTablesInSchema(
+            adapter,
+            resolvedSchema,
+          );
+          if (shadowTablesLower.has(targetTblName.toLowerCase())) {
+            return formatHandlerError(
+              new ValidationError(
+                `Cannot drop trigger '${input.name}' on virtual-table shadow table '${targetTblName}'`,
+                "SHADOW_TABLE_PROTECTED",
+                {
+                  suggestion:
+                    "This trigger belongs to an internal shadow table owned by a virtual table (e.g., FTS5 '_data'/'_idx'/'_config'/'_docsize' or R-Tree '_node'/'_parent'/'_rowid') and cannot be dropped directly.",
+                },
+              ),
+            );
+          }
         }
       }
 

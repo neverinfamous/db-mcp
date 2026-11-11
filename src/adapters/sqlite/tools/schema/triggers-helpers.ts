@@ -329,7 +329,14 @@ export async function validateTriggerTargetType(
     throw new ValidationError("Cannot create triggers on virtual tables", "SQLITE_LIMITATION");
   }
   if (targetType === "shadow") {
-    throw new ValidationError("Cannot create triggers on virtual table shadow tables", "SQLITE_LIMITATION");
+    throw new ValidationError(
+      "Cannot create triggers on virtual-table shadow tables",
+      "SHADOW_TABLE_PROTECTED",
+      {
+        suggestion:
+          "This is an internal shadow table owned by a virtual table (e.g., FTS5 '_data'/'_idx'/'_config'/'_docsize' or R-Tree '_node'/'_parent'/'_rowid'). Create triggers on regular base tables or views instead.",
+      },
+    );
   }
   return { targetType, isWithoutRowid };
 }
@@ -350,11 +357,12 @@ export async function resolveCreateTriggerExplicitSchema(
         adapter,
         input.whenClause,
       );
-      input = {
+      const nextInput: CreateTriggerInput = {
         ...input,
         schema: candidateSchema,
-        whenClause: undefined,
       };
+      Reflect.deleteProperty(nextInput, "whenClause");
+      input = nextInput;
     } catch {
       // Not a known database schema; keep as whenClause
     }

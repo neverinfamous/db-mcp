@@ -56,8 +56,8 @@ export function isSpatialiteSystemView(name: string): boolean {
 }
 
 const SPATIALITE_SYSTEM_TRIGGER_PREFIXES = [
-  "ggi_", "ggu_", "gid_", "gii_", "giu_", "tmd_", "tmi_", "tmu_", "gcau_",
-  "gcfi_", "gcs_", "gctm_", "geometry_columns_", "vtgc_", "vtgcau_", "vtgcfi_",
+  "ggd_", "ggi_", "ggs_", "ggu_", "gid_", "gii_", "giu_", "tmd_", "tmi_", "tmu_", "gcau_",
+  "gcfi_", "gcs_", "gctm_", "geometry_columns_", "iso_metadata_", "vtgc_", "vtgcau_", "vtgcfi_",
   "vtgcs_", "vwgc_", "vwgcau_", "vwgcfi_", "vwgcs_",
 ];
 

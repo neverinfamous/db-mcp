@@ -7,8 +7,11 @@ import {
   stripNullFields,
 } from "./tables-preprocess.js";
 import {
+  unwrapCreateTriggerParams,
+  unwrapDropObjectParams,
   unwrapListByTableParams,
   unwrapManageTableFields,
+  unwrapManageTargetFields,
 } from "./tables-manage-preprocess.js";
 
 const stripBlankAliases = (
@@ -200,4 +203,229 @@ export const coerceTriggerColumns = (val: unknown): unknown => {
     return [val];
   }
   return val;
+};
+
+export const coerceNullTriggerColumns = (val: unknown): unknown =>
+  val === null ? undefined : coerceTriggerColumns(val);
+
+export const normalizeTriggerTiming = (val: unknown): unknown =>
+  typeof val === "string"
+    ? val
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toUpperCase()
+        .replace(/[\s_-]+/g, " ")
+    : val;
+
+export const normalizeNullTriggerTiming = (val: unknown): unknown =>
+  val === null ? undefined : normalizeTriggerTiming(val);
+
+export const normalizeTriggerEvent = (val: unknown): unknown =>
+  typeof val === "string"
+    ? val
+        .trim()
+        .replace(/^["'`[]|["'`\]]$/g, "")
+        .trim()
+        .toUpperCase()
+    : val;
+
+export const normalizeNullTriggerEvent = (val: unknown): unknown =>
+  val === null ? undefined : normalizeTriggerEvent(val);
+
+const CREATE_TRIGGER_ALIAS_MAP: Record<string, string> = {
+  triggerName: "name",
+  trigger_name: "name",
+  trigger: "name",
+  tableName: "table",
+  table_name: "table",
+  tbl: "table",
+  updateColumns: "columns",
+  update_columns: "columns",
+  cols: "columns",
+  col: "columns",
+  column: "columns",
+  when: "whenClause",
+  when_clause: "whenClause",
+  where: "whenClause",
+  whereClause: "whenClause",
+  where_clause: "whenClause",
+  condition: "whenClause",
+  action: "body",
+  sql: "body",
+  statement: "body",
+  statements: "body",
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+  for_each_row: "forEachRow",
+  if_not_exists: "ifNotExists",
+  temp: "temporary",
+};
+
+export const preprocessCreateTriggerInput = (val: unknown): unknown => {
+  if (isNonPlainObject(val)) {
+    return Symbol.for("db-mcp.invalid-create-trigger-input");
+  }
+  const unwrapped = unwrapCreateTriggerParams(val);
+  if (isNonPlainObject(unwrapped)) {
+    return Symbol.for("db-mcp.invalid-create-trigger-input");
+  }
+  const resolved = resolveAliasesMoved(unwrapped, CREATE_TRIGGER_ALIAS_MAP);
+  if (
+    typeof resolved === "object" &&
+    resolved !== null &&
+    !Array.isArray(resolved)
+  ) {
+    const rec: Record<string, unknown> = { ...resolved };
+    stripNullFields(rec, [
+      "name",
+      "table",
+      "schema",
+      "timing",
+      "event",
+      "body",
+      "columns",
+      "whenClause",
+      "forEachRow",
+      "ifNotExists",
+      "temporary",
+      ...Object.keys(CREATE_TRIGGER_ALIAS_MAP),
+    ]);
+    for (const snakeAlias of [
+      "trigger_name",
+      "table_name",
+      "update_columns",
+      "when_clause",
+      "where_clause",
+      "for_each_row",
+      "if_not_exists",
+    ]) {
+      if (snakeAlias in rec) {
+        Reflect.deleteProperty(rec, snakeAlias);
+      }
+    }
+    unwrapManageTargetFields(rec, "name", [
+      "name",
+      "triggerName",
+      "trigger",
+      "schema",
+      "database",
+      "db",
+      "alias",
+      "timing",
+      "event",
+      "body",
+      "action",
+      "sql",
+      "statement",
+      "statements",
+      "whenClause",
+      "when",
+      "where",
+      "whereClause",
+      "condition",
+      "forEachRow",
+      "ifNotExists",
+      "temporary",
+      "temp",
+    ]);
+    unwrapManageTableFields(rec, ["table", "tableName", "tbl"]);
+    stripBlankAliases(rec, "table", ["tableName", "tbl"]);
+    stripBlankAliases(rec, "name", ["triggerName", "trigger"]);
+    stripBlankAliases(rec, "schema", ["database", "db", "alias"]);
+    stripBlankAliases(rec, "whenClause", [
+      "when",
+      "where",
+      "whereClause",
+      "condition",
+    ]);
+    stripBlankAliases(rec, "body", [
+      "action",
+      "sql",
+      "statement",
+      "statements",
+    ]);
+    const rawCols = rec["columns"];
+    const hasNonEmptyCols =
+      (Array.isArray(rawCols) && rawCols.length > 0) ||
+      (typeof rawCols === "string" && rawCols.trim() !== "");
+    if (hasNonEmptyCols) {
+      for (const k of ["updateColumns", "cols", "column", "col"]) {
+        const aliasVal = rec[k];
+        if (
+          (Array.isArray(aliasVal) && aliasVal.length === 0) ||
+          (typeof aliasVal === "string" && aliasVal.trim() === "")
+        ) {
+          Reflect.deleteProperty(rec, k);
+        }
+      }
+    }
+    return rec;
+  }
+  return resolved;
+};
+
+const DROP_TRIGGER_ALIAS_MAP: Record<string, string> = {
+  triggerName: "name",
+  trigger_name: "name",
+  trigger: "name",
+  target: "name",
+  if_exists: "ifExists",
+  ignoreMissing: "ifExists",
+  ignore_missing: "ifExists",
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+};
+
+export const preprocessDropTriggerInput = (val: unknown): unknown => {
+  if (isNonPlainObject(val)) {
+    return Symbol.for("db-mcp.invalid-drop-trigger-input");
+  }
+  const unwrapped = unwrapDropObjectParams(val, "name", [
+    "name",
+    "triggerName",
+    "trigger_name",
+    "trigger",
+    "target",
+  ]);
+  if (isNonPlainObject(unwrapped)) {
+    return Symbol.for("db-mcp.invalid-drop-trigger-input");
+  }
+  const resolved = resolveAliasesMoved(unwrapped, DROP_TRIGGER_ALIAS_MAP);
+  if (
+    typeof resolved === "object" &&
+    resolved !== null &&
+    !Array.isArray(resolved)
+  ) {
+    const rec: Record<string, unknown> = { ...resolved };
+    stripNullFields(rec, [
+      "name",
+      "schema",
+      "ifExists",
+      ...Object.keys(DROP_TRIGGER_ALIAS_MAP),
+    ]);
+    for (const snakeAlias of ["trigger_name", "if_exists", "ignore_missing"]) {
+      if (snakeAlias in rec) {
+        Reflect.deleteProperty(rec, snakeAlias);
+      }
+    }
+    unwrapManageTargetFields(rec, "name", [
+      "name",
+      "triggerName",
+      "trigger",
+      "target",
+      "schema",
+      "database",
+      "db",
+      "alias",
+      "ifExists",
+      "ignoreMissing",
+    ]);
+    stripBlankAliases(rec, "name", ["triggerName", "trigger", "target"]);
+    stripBlankAliases(rec, "schema", ["database", "db", "alias"]);
+    return rec;
+  }
+  return resolved;
 };

@@ -10,6 +10,7 @@ import type {
 import { write } from "../../../../utils/annotations.js";
 import { quoteIdentifier, quoteSingleIdentifier, parseTableReference } from "../../../../utils/index.js";
 import {
+  collectShadowTablesInSchema,
   isEntirelyQuotedIdentifier,
   isSpatialiteSystemTable,
   isSpatialiteSystemTrigger,
@@ -25,6 +26,7 @@ import { validateColumnsExist } from "../column-validation.js";
 import { validateTriggerPseudoRowReferences } from "./trigger-reference-validation.js";
 import {
   CreateTriggerSchema,
+  CreateTriggerValidationSchema,
   CreateTriggerOutputSchema,
   splitTopLevelCommaColumns,
 } from "../../schemas/schema.js";
@@ -55,7 +57,7 @@ export function createCreateTriggerTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = CreateTriggerSchema.parse(params);
+        input = CreateTriggerValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -212,6 +214,28 @@ export function createCreateTriggerTool(
       if (actualTableName.toLowerCase().startsWith("sqlite_") || isSpatialiteSystemTable(actualTableName)) {
         return {
           ...formatHandlerError(new ValidationError(`Cannot create trigger on system table '${input.table}'`, "SYSTEM_TABLE_PROTECTED")),
+          sql: "",
+        };
+      }
+
+      const targetTableSchema =
+        resolvedTable.schema !== "" ? resolvedTable.schema : "main";
+      const shadowTablesLower = await collectShadowTablesInSchema(
+        adapter,
+        targetTableSchema,
+      );
+      if (shadowTablesLower.has(actualTableName.toLowerCase())) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              `Cannot create trigger on virtual-table shadow table '${input.table}'`,
+              "SHADOW_TABLE_PROTECTED",
+              {
+                suggestion:
+                  "This is an internal shadow table owned by a virtual table (e.g., FTS5 '_data'/'_idx'/'_config'/'_docsize' or R-Tree '_node'/'_parent'/'_rowid'). Create triggers on regular base tables or views instead.",
+              },
+            ),
+          ),
           sql: "",
         };
       }
