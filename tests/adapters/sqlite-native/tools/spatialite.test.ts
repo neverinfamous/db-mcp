@@ -14,6 +14,7 @@ import {
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   GeometryTransformSchema,
+  SpatialImportSchema,
   SpatialIndexSchema,
 } from "../../../../src/adapters/sqlite-native/tools/spatialite/schemas.js";
 
@@ -894,6 +895,143 @@ describe("SpatiaLite Tools", () => {
         },
         expect.any(Object),
       );
+    });
+
+    it("should expose string|object GeoJSON data in MCP JSON Schema and preserve omitted geometryColumn and raw GeoJSON object properties across MCP SDK pre-parse", async () => {
+      expect(SpatialImportSchema._zod.def.type).toBe("object");
+      const jsonSchema = z.toJSONSchema(SpatialImportSchema, {
+        io: "input",
+      });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.required).toEqual(["tableName", "format", "data"]);
+      expect(
+        jsonSchema.properties !== undefined &&
+          "tableName" in jsonSchema.properties &&
+          "format" in jsonSchema.properties &&
+          "data" in jsonSchema.properties &&
+          "geometryColumn" in jsonSchema.properties &&
+          "srid" in jsonSchema.properties &&
+          "additionalData" in jsonSchema.properties,
+      ).toBe(true);
+      const dataProp = jsonSchema.properties?.["data"];
+      expect(
+        typeof dataProp === "object" &&
+          dataProp !== null &&
+          "anyOf" in dataProp &&
+          Array.isArray(dataProp.anyOf) &&
+          dataProp.anyOf.length === 2,
+      ).toBe(true);
+
+      const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
+        success: boolean;
+      };
+      if (!loadRes.success) return;
+
+      // Create a table literally named `geom` in `main` to verify that calling
+      // `tableName: "main"` with omitted `geometryColumn` does NOT shift into `main.geom`.
+      await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "geom",
+        geometryColumn: "geom",
+        geometryType: "POINT",
+        srid: 4326,
+      });
+
+      const preParsedMain = SpatialImportSchema.parse({
+        tableName: "main",
+        format: "wkt",
+        data: "POINT(-73.99 40.75)",
+      });
+      expect(preParsedMain.geometryColumn).toBeUndefined();
+      expect(preParsedMain.srid).toBeUndefined();
+
+      const mainErr = (await tools.get("sqlite_spatialite_import")?.(
+        preParsedMain,
+      )) as { success: boolean; code?: string; error?: string };
+      expect(mainErr.success).toBe(false);
+      expect(mainErr.code).toBe("TABLE_NOT_FOUND");
+      expect(mainErr.error).toContain("Table 'main' not found");
+
+      const geomCount = await adapter.executeReadQuery(
+        'SELECT COUNT(*) AS cnt FROM "geom"',
+      );
+      expect(geomCount.rows?.[0]?.["cnt"]).toBe(0);
+
+      const preParsedTempEmptyFc = SpatialImportSchema.parse({
+        tableName: "temp",
+        format: "geojson",
+        data: '{"type":"FeatureCollection","features":[]}',
+      });
+      const tempErr = (await tools.get("sqlite_spatialite_import")?.(
+        preParsedTempEmptyFc,
+      )) as { success: boolean; code?: string; error?: string };
+      expect(tempErr.success).toBe(false);
+      expect(tempErr.code).toBe("TABLE_NOT_FOUND");
+      expect(tempErr.error).toContain("Table 'temp' not found");
+
+      // Custom geometryColumn table + `<table>.<column>` shorthand with omitted geometryColumn
+      await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "imp_sdk_zones",
+        geometryColumn: "boundary",
+        geometryType: "POINT",
+        srid: 4326,
+        additionalColumns: [
+          { name: "raw_blob", type: "BLOB" },
+          { name: "score", type: "REAL" },
+        ],
+      });
+
+      const preParsedShorthand = SpatialImportSchema.parse({
+        tableName: "imp_sdk_zones.boundary",
+        format: "wkt",
+        data: "POINT(-73.99 40.75)",
+      });
+      const shorthandRes = (await tools.get("sqlite_spatialite_import")?.(
+        preParsedShorthand,
+      )) as { success: boolean; rowsAffected?: number };
+      expect(shorthandRes.success).toBe(true);
+      expect(shorthandRes.rowsAffected).toBe(1);
+
+      // Parsed GeoJSON Feature object preserves Uint8Array and NaN validation across SDK pre-parse
+      const preParsedFeature = SpatialImportSchema.parse({
+        tableName: "imp_sdk_zones",
+        geometryColumn: "boundary",
+        format: "geojson",
+        data: {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [-73.98, 40.76] },
+          properties: {
+            raw_blob: new Uint8Array([10, 20, 30]),
+            score: 9.5,
+          },
+        },
+      });
+      const featRes = (await tools.get("sqlite_spatialite_import")?.(
+        preParsedFeature,
+      )) as { success: boolean; rowsAffected?: number };
+      expect(featRes.success).toBe(true);
+      expect(featRes.rowsAffected).toBe(1);
+
+      const blobRow = await adapter.executeReadQuery(
+        "SELECT typeof(raw_blob) AS t, length(raw_blob) AS len FROM imp_sdk_zones WHERE score = 9.5",
+      );
+      expect(blobRow.rows?.[0]?.["t"]).toBe("blob");
+      expect(blobRow.rows?.[0]?.["len"]).toBe(3);
+
+      const preParsedNanFeature = SpatialImportSchema.parse({
+        tableName: "imp_sdk_zones",
+        geometryColumn: "boundary",
+        format: "geojson",
+        data: {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [-73.98, 40.76] },
+          properties: { score: Number.NaN },
+        },
+      });
+      const nanRes = (await tools.get("sqlite_spatialite_import")?.(
+        preParsedNanFeature,
+      )) as { success: boolean; code?: string };
+      expect(nanRes.success).toBe(false);
+      expect(nanRes.code).toBe("VALIDATION_ERROR");
     });
   });
 });

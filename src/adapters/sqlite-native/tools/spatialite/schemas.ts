@@ -335,36 +335,74 @@ const coerceAdditionalData = (val: unknown): unknown => {
   return val;
 };
 
-export const SpatialImportSchema = z.object({
-  tableName: z.preprocess(
-    coerceSingleString,
-    z.string().describe("Target table name"),
-  ),
-  format: z.preprocess(
-    coerceSingleString,
-    z.string().describe("Input format: wkt or geojson"),
-  ),
-  data: z.preprocess(
-    coerceGeometryData,
-    z.string().describe("Geometry data (WKT string or GeoJSON)"),
-  ),
-  geometryColumn: z.preprocess(
-    coerceOptionalString,
-    z
-      .string()
-      .optional()
-      .default("geom")
-      .describe("Name of the geometry column to insert into"),
-  ),
-  srid: z.preprocess(
-    coerceNumber,
-    z.number().int().min(-1).max(9999999).optional().default(4326).describe("SRID of input data"),
-  ),
-  additionalData: z.preprocess(
-    coerceAdditionalData,
-    z
-      .record(z.string(), z.unknown())
-      .optional()
-      .describe("Additional column values"),
-  ),
-});
+const unwrapSingleDataItem = (val: unknown): unknown => {
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    if (arr.length === 1) return unwrapSingleDataItem(arr[0]);
+    return val;
+  }
+  if (Array.isArray(val) && val.length === 1) {
+    return unwrapSingleDataItem(val[0]);
+  }
+  return val;
+};
+
+const PlainGeoJsonObjectSchema = z
+  .record(z.string(), z.unknown())
+  .refine(
+    (val) =>
+      Object.prototype.toString.call(val) === "[object Object]" &&
+      !Buffer.isBuffer(val) &&
+      !ArrayBuffer.isView(val),
+    { error: "Expected WKT/GeoJSON string or plain GeoJSON object" },
+  );
+
+export const SpatialImportSchema = z
+  .object({
+    tableName: z.preprocess(
+      coerceSingleString,
+      z.string().describe("Target table name"),
+    ),
+    format: z.preprocess(
+      coerceSingleString,
+      z.string().describe("Input format: wkt or geojson"),
+    ),
+    data: z.preprocess(
+      unwrapSingleDataItem,
+      z
+        .union([z.string(), PlainGeoJsonObjectSchema])
+        .describe(
+          "Geometry data (WKT string, GeoJSON string, or GeoJSON object)",
+        ),
+    ),
+    geometryColumn: z.preprocess(
+      coerceOptionalString,
+      z
+        .string()
+        .optional()
+        .meta({ default: "geom" })
+        .describe("Name of the geometry column to insert into"),
+    ),
+    srid: z.preprocess(
+      coerceNumber,
+      z
+        .number()
+        .int()
+        .min(-1)
+        .max(9999999)
+        .optional()
+        .meta({ default: 4326 })
+        .describe("SRID of input data"),
+    ),
+    additionalData: z.preprocess(
+      coerceAdditionalData,
+      z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe("Additional column values"),
+    ),
+  })
+  .loose();

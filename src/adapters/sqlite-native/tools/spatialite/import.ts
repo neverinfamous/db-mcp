@@ -19,10 +19,13 @@ import {
   type ResolvedSpatialTable,
 } from "./identifiers.js";
 import { VALID_WKT_TYPES } from "./import-helpers.js";
-import { executeGeoJsonImport } from "./import-geojson.js";
+import {
+  executeGeoJsonImport,
+  type SpatialImportInput,
+} from "./import-geojson.js";
 import { executeWktImport } from "./import-wkt.js";
 import { ensureSpatialite } from "./loader.js";
-import { coerceSingleString } from "./schema-coercers.js";
+import { coerceGeometryData, coerceSingleString } from "./schema-coercers.js";
 import { SpatialImportSchema, VALID_FORMATS } from "./schemas.js";
 import { deriveTableNameFromGeometryColumn } from "./table-helpers.js";
 
@@ -189,7 +192,21 @@ export function createSpatialImportTool(
             }
           }
         }
-        const input = SpatialImportSchema.parse(aliased);
+        const parsedInput = SpatialImportSchema.parse(aliased);
+        const coercedData =
+          typeof parsedInput.data === "string"
+            ? parsedInput.data
+            : coerceGeometryData(parsedInput.data);
+        const input: SpatialImportInput = {
+          tableName: parsedInput.tableName,
+          format: parsedInput.format,
+          data: typeof coercedData === "string" ? coercedData : "",
+          geometryColumn: parsedInput.geometryColumn ?? "geom",
+          srid: parsedInput.srid ?? 4326,
+          ...(parsedInput.additionalData !== undefined
+            ? { additionalData: parsedInput.additionalData }
+            : {}),
+        };
 
         ensureSpatialite(adapter);
 
