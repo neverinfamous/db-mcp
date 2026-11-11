@@ -172,7 +172,19 @@ const pragmaCompileOptionsObjectSchema = z
   })
   .strict();
 
-export const PragmaCompileOptionsSchema = z.preprocess(
+// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({}) or z.preprocess()
+// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
+export const PragmaCompileOptionsSchema = z
+  .object({
+    filter: pragmaCompileOptionsFilterField
+      .optional()
+      .describe(
+        "Optional filter pattern (case-insensitive substring or %/* wildcard match, max 100 chars, no null bytes) to limit returned options",
+      ),
+  })
+  .strict();
+
+export const PragmaCompileOptionsValidationSchema = z.preprocess(
   preprocessPragmaCompileOptionsParams,
   pragmaCompileOptionsObjectSchema,
 );
@@ -242,4 +254,7 @@ export const PragmaCompileOptionsOutputSchema = z
 
 export type PragmaCompileOptionsInput = z.infer<
   typeof PragmaCompileOptionsSchema
+>;
+export type PragmaCompileOptionsValidationInput = z.infer<
+  typeof PragmaCompileOptionsValidationSchema
 >;

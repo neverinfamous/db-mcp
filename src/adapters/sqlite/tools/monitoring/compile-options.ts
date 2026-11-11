@@ -5,6 +5,7 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { unquoteIdentifier } from "../../../../utils/index.js";
 import {
   PragmaCompileOptionsSchema,
+  PragmaCompileOptionsValidationSchema,
   PragmaCompileOptionsOutputSchema,
 } from "../../schemas/monitoring.js";
 
@@ -35,7 +36,7 @@ export function createPragmaCompileOptionsTool(
     annotations: readOnly("Compile Options"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const input = PragmaCompileOptionsSchema.parse(_params);
+        const input = PragmaCompileOptionsValidationSchema.parse(_params ?? {});
 
         const result = await adapter.executeReadQuery("PRAGMA compile_options");
         const rows = result.rows ?? [];
