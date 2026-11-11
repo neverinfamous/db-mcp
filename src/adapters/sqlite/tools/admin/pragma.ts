@@ -214,11 +214,34 @@ export function createPragmaTableInfoTool(
     requiredScopes: ["read"],
     annotations: readOnly("Table Info"),
     handler: async (_params: unknown, _context: RequestContext) => {
+      let resolvedTargetInput: string | undefined;
       try {
         const input = PragmaTableInfoSchema.parse(_params);
 
-        const { targetSchema, actualTarget, displayTarget } =
-          await resolveAdminTarget(adapter, input.table, input.schema);
+        const {
+          targetSchema,
+          actualTarget,
+          displayTarget,
+          resolvedTargetInput: resolvedInput,
+          dbNames,
+        } = await resolveAdminTarget(adapter, input.table, input.schema);
+        resolvedTargetInput = resolvedInput;
+
+        if (
+          targetSchema !== undefined &&
+          !dbNames.some((n) => n.toLowerCase() === targetSchema.toLowerCase())
+        ) {
+          throw new ResourceNotFoundError(
+            `Unknown database "${targetSchema}"`,
+            "DATABASE_NOT_FOUND",
+            {
+              resourceType: "database",
+              resourceName: targetSchema,
+              suggestion:
+                "Specify 'main', 'temp', or an attached database alias from sqlite_pragma_database_list.",
+            },
+          );
+        }
 
         let rows: Record<string, unknown>[] = [];
         const quotedTable = `'${actualTarget.replace(/'/g, "''")}'`;
@@ -317,7 +340,7 @@ export function createPragmaTableInfoTool(
         };
       } catch (error: unknown) {
         const response = formatHandlerError(error);
-        enrichAdminResourceError(response, _params);
+        enrichAdminResourceError(response, _params, resolvedTargetInput);
         return response;
       }
     },

@@ -1299,7 +1299,50 @@ describe("Admin Tools", () => {
       })) as { success: boolean; error: string; code?: string };
 
       expect(result.success).toBe(false);
+      expect(result.code).toBe("TABLE_NOT_FOUND");
       expect(result.error).toContain("not found or has no columns");
+    });
+
+    it("should return DATABASE_NOT_FOUND when schema does not exist", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE IF NOT EXISTS info_edge_test (id INTEGER PRIMARY KEY)",
+      );
+
+      const explicitSchemaRes = (await tools.get("sqlite_pragma_table_info")?.({
+        table: "info_edge_test",
+        schema: "no_such_db",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(explicitSchemaRes.success).toBe(false);
+      expect(explicitSchemaRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(explicitSchemaRes.details?.resourceType).toBe("database");
+      expect(explicitSchemaRes.details?.resourceName).toBe("no_such_db");
+
+      const prefixedTableRes = (await tools.get("sqlite_pragma_table_info")?.({
+        table: "no_such_db.info_edge_test",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(prefixedTableRes.success).toBe(false);
+      expect(prefixedTableRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(prefixedTableRes.details?.resourceName).toBe("no_such_db");
+
+      const swappedSchemaRes = (await tools.get("sqlite_pragma_table_info")?.({
+        table: "no_such_db",
+        schema: "info_edge_test",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(swappedSchemaRes.success).toBe(false);
+      expect(swappedSchemaRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(swappedSchemaRes.details?.resourceName).toBe("no_such_db");
     });
   });
 

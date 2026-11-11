@@ -284,7 +284,7 @@ describe("Virtual Table Tools", () => {
       expect(dotRes.success).toBe(true);
     });
 
-    it("should reject null bytes in table name and report target table on nonexistent schema", async () => {
+    it("should reject null bytes in table name and return structured DATABASE_NOT_FOUND and TABLE_NOT_FOUND errors", async () => {
       const nullByteRes = (await tools.get("sqlite_dbstat")?.({
         table: "items\x00evil",
       })) as {
@@ -294,18 +294,74 @@ describe("Virtual Table Tools", () => {
       expect(nullByteRes.success).toBe(false);
       expect(nullByteRes.code).toBe("INVALID_IDENTIFIER");
 
-      await expect(
-        tools.get("sqlite_dbstat")?.({
-          table: "nonexistent_schema.items",
-        }),
-      ).rejects.toThrow("Table 'nonexistent_schema.items' not found");
+      const badSchemaPrefixRes = (await tools.get("sqlite_dbstat")?.({
+        table: "nonexistent_schema.items",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(badSchemaPrefixRes.success).toBe(false);
+      expect(badSchemaPrefixRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(badSchemaPrefixRes.details?.resourceType).toBe("database");
+      expect(badSchemaPrefixRes.details?.resourceName).toBe(
+        "nonexistent_schema",
+      );
 
-      await expect(
-        tools.get("sqlite_dbstat")?.({
-          schema: "nonexistent_schema",
-          excludeSystemTables: false,
-        }),
-      ).rejects.toThrow("sqlite_master");
+      const badSchemaNoExcludeRes = (await tools.get("sqlite_dbstat")?.({
+        schema: "nonexistent_schema",
+        excludeSystemTables: false,
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(badSchemaNoExcludeRes.success).toBe(false);
+      expect(badSchemaNoExcludeRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(badSchemaNoExcludeRes.details?.resourceName).toBe(
+        "nonexistent_schema",
+      );
+
+      const badSchemaDefaultRes = (await tools.get("sqlite_dbstat")?.({
+        schema: "nonexistent_schema",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(badSchemaDefaultRes.success).toBe(false);
+      expect(badSchemaDefaultRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(badSchemaDefaultRes.details?.resourceName).toBe(
+        "nonexistent_schema",
+      );
+
+      const missingTableSumRes = (await tools.get("sqlite_dbstat")?.({
+        table: "missing_table_xyz",
+        summarize: true,
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(missingTableSumRes.success).toBe(false);
+      expect(missingTableSumRes.code).toBe("TABLE_NOT_FOUND");
+      expect(missingTableSumRes.details?.resourceName).toBe(
+        "missing_table_xyz",
+      );
+
+      const missingTableRawRes = (await tools.get("sqlite_dbstat")?.({
+        table: "missing_table_xyz",
+        summarize: false,
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(missingTableRawRes.success).toBe(false);
+      expect(missingTableRawRes.code).toBe("TABLE_NOT_FOUND");
+      expect(missingTableRawRes.details?.resourceName).toBe(
+        "missing_table_xyz",
+      );
     });
 
     it("should support leading-dot and temp dotted tables, case-insensitive main schema lookup, aliases, and reject hex limit or empty quoted schema", async () => {
@@ -490,12 +546,18 @@ describe("Virtual Table Tools", () => {
       expect(quotedWsSchemaPrefixRes.success).toBe(false);
       expect(quotedWsSchemaPrefixRes.code).toBe("INVALID_IDENTIFIER");
 
-      await expect(
-        tools.get("sqlite_dbstat")?.({
-          table: "no_such_db",
-          schema: "items",
-        }),
-      ).rejects.toThrow("Table 'no_such_db.items' not found");
+      const swappedBadDbRes = (await tools.get("sqlite_dbstat")?.({
+        table: "no_such_db",
+        schema: "items",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(swappedBadDbRes.success).toBe(false);
+      expect(swappedBadDbRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(swappedBadDbRes.details?.resourceType).toBe("database");
+      expect(swappedBadDbRes.details?.resourceName).toBe("no_such_db");
     });
   });
 

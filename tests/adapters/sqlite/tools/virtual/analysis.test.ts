@@ -67,11 +67,20 @@ describe("Analysis Tools", () => {
       expect(resultTable.estimatedPages).toBe(11); // 1050 / 100 ceil
       expect(resultTable.totalDatabasePages).toBe(5);
 
-      // Test fallback for missing table
-      await expect(tool.handler(
+      // Test fallback for missing table returns structured error
+      const missingRes = (await tool.handler(
         { table: "missing", limit: 10 },
         mockContext,
-      )).rejects.toThrow("Table 'missing' not found");
+      )) as {
+        success: boolean;
+        code?: string;
+        error?: string;
+        details?: { resourceName?: string };
+      };
+      expect(missingRes.success).toBe(false);
+      expect(missingRes.code).toBe("TABLE_NOT_FOUND");
+      expect(missingRes.error).toContain("Table 'missing' not found");
+      expect(missingRes.details?.resourceName).toBe("missing");
 
       // Test fallback without specific table
       const resultGeneral = (await tool.handler(
