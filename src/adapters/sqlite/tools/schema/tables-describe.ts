@@ -10,12 +10,11 @@ import {
   quoteSingleIdentifier,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 import {
   DescribeTableSchema,
+  DescribeTableValidationSchema,
   DescribeTableOutputSchema,
-  unwrapDescribeTableParams,
 } from "../../schemas/schema.js";
 import {
   resolveExplicitSchema,
@@ -37,12 +36,12 @@ import { extractGeneratedExpression } from "./tables-ddl-helpers.js";
 export interface EnrichedColumn {
   name: string;
   type: string;
-  nullable?: boolean | undefined;
-  primaryKey?: boolean | undefined;
+  nullable?: boolean;
+  primaryKey?: boolean;
   defaultValue?: unknown;
-  isGenerated?: boolean | undefined;
-  generatedExpression?: string | undefined;
-  generatedType?: "VIRTUAL" | "STORED" | undefined;
+  isGenerated?: boolean;
+  generatedExpression?: string;
+  generatedType?: "VIRTUAL" | "STORED";
 }
 
 async function checkTableOrViewInSchema(
@@ -148,8 +147,10 @@ async function enrichGeneratedColumns(
             type: rowString(row, "type"),
             nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
             primaryKey: row["pk"] === SQLITE_PRAGMA_IS_PK,
-            defaultValue: row["dflt_value"],
           };
+          if (row["dflt_value"] !== undefined) {
+            enriched.defaultValue = row["dflt_value"];
+          }
           enrichedColumns.push(enriched);
         }
         enriched.isGenerated = true;
@@ -179,16 +180,7 @@ export function createDescribeTableTool(adapter: SqliteAdapter): ToolDefinition 
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DescribeTableSchema.parse(
-          resolveAliases(unwrapDescribeTableParams(params), {
-            tableName: "table",
-            name: "table",
-            tbl: "table",
-            database: "schema",
-            db: "schema",
-            alias: "schema",
-          }),
-        );
+        input = DescribeTableValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), table: "", columns: [] };
       }
@@ -318,13 +310,16 @@ export function createDescribeTableTool(adapter: SqliteAdapter): ToolDefinition 
         const tableInfo = await adapter.describeTable(targetTableRef);
         const rawColumns = tableInfo.columns ?? [];
 
-        const enrichedColumns: EnrichedColumn[] = rawColumns.map((c) => ({
-          name: c.name,
-          type: c.type,
-          nullable: c.nullable,
-          primaryKey: c.primaryKey,
-          defaultValue: c.defaultValue,
-        }));
+        const enrichedColumns: EnrichedColumn[] = rawColumns.map((c) => {
+          const col: EnrichedColumn = {
+            name: c.name,
+            type: c.type,
+          };
+          if (c.nullable !== undefined) col.nullable = c.nullable;
+          if (c.primaryKey !== undefined) col.primaryKey = c.primaryKey;
+          if (c.defaultValue !== undefined) col.defaultValue = c.defaultValue;
+          return col;
+        });
 
         await enrichGeneratedColumns(adapter, parsed, enrichedColumns);
 

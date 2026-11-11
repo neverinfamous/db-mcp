@@ -82,77 +82,203 @@ export const DropTableOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const DescribeTableSchema = z.preprocess(
-  (val) => {
-    const unwrapped = unwrapDescribeTableParams(val);
-    const resolved = resolveAliasesMoved(unwrapped, {
-      tableName: "table",
-      name: "table",
-      tbl: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    });
-    if (
-      typeof resolved === "object" &&
-      resolved !== null &&
-      !Array.isArray(resolved)
-    ) {
-      const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, ["tableName", "name", "schema"]);
-      unwrapManageTableFields(rec, ["table", "tableName", "name", "schema"]);
-      stripBlankTableAliases(rec);
-      return rec;
+const DESCRIBE_TABLE_ALIAS_MAP: Record<string, string> = {
+  tableName: "table",
+  table_name: "table",
+  name: "table",
+  tbl: "table",
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+};
+
+export const preprocessDescribeTableInput = (val: unknown): unknown => {
+  if (isNonPlainObject(val)) {
+    return Symbol.for("db-mcp.invalid-describe-table-input");
+  }
+  const unwrapped = unwrapDescribeTableParams(val);
+  if (isNonPlainObject(unwrapped)) {
+    return Symbol.for("db-mcp.invalid-describe-table-input");
+  }
+  const resolved = resolveAliasesMoved(unwrapped, DESCRIBE_TABLE_ALIAS_MAP);
+  if (
+    typeof resolved === "object" &&
+    resolved !== null &&
+    !Array.isArray(resolved)
+  ) {
+    const rec: Record<string, unknown> = { ...resolved };
+    stripNullFields(rec, [
+      "table",
+      "schema",
+      ...Object.keys(DESCRIBE_TABLE_ALIAS_MAP),
+    ]);
+    if ("table_name" in rec) {
+      Reflect.deleteProperty(rec, "table_name");
     }
-    return resolved;
-  },
-  z.object({
-    table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to describe"),
-    tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
-    name: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
-    schema: z.string().optional().describe("Database schema name (default: main, or temp/attached alias)"),
-  }),
+    unwrapManageTableFields(rec, [
+      "table",
+      "tableName",
+      "name",
+      "tbl",
+      "schema",
+      "database",
+      "db",
+      "alias",
+    ]);
+    stripBlankTableAliases(rec);
+    return rec;
+  }
+  return resolved;
+};
+
+// [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
+// without top-level z.preprocess or field-level .default(...) so MCP tools/list
+// exposes all properties and additionalProperties: false without clobbering aliases.
+export const DescribeTableSchema = z
+  .object({
+    table: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Name of the table to describe"),
+    tableName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
+    name: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
+    tbl: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
+    schema: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Database schema name (default: main, or temp/attached alias)"),
+    database: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    db: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    alias: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+  })
+  .strict();
+
+export const DescribeTableValidationSchema = z.preprocess(
+  preprocessDescribeTableInput,
+  DescribeTableSchema.extend({
+    table: z
+      .string()
+      .min(1, "Table name cannot be empty")
+      .describe("Name of the table to describe"),
+  }).strict(),
 );
 
-export const DropTableSchema = z.preprocess(
-  (val) => {
-    const unwrapped = unwrapDropTableParams(val);
-    const resolved = resolveAliasesMoved(unwrapped, {
-      tableName: "table",
-      name: "table",
-      tbl: "table",
-      if_exists: "ifExists",
-      ignoreMissing: "ifExists",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    });
-    if (
-      typeof resolved === "object" &&
-      resolved !== null &&
-      !Array.isArray(resolved)
-    ) {
-      const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, ["tableName", "name", "ifExists", "schema"]);
-      unwrapManageTableFields(rec, [
-        "table",
-        "tableName",
-        "name",
-        "ifExists",
-        "schema",
-      ]);
-      stripBlankTableAliases(rec);
-      return rec;
+const DROP_TABLE_ALIAS_MAP: Record<string, string> = {
+  tableName: "table",
+  table_name: "table",
+  name: "table",
+  tbl: "table",
+  if_exists: "ifExists",
+  ignoreMissing: "ifExists",
+  ignore_missing: "ifExists",
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+};
+
+export const preprocessDropTableInput = (val: unknown): unknown => {
+  if (isNonPlainObject(val)) {
+    return Symbol.for("db-mcp.invalid-drop-table-input");
+  }
+  const unwrapped = unwrapDropTableParams(val);
+  if (isNonPlainObject(unwrapped)) {
+    return Symbol.for("db-mcp.invalid-drop-table-input");
+  }
+  const resolved = resolveAliasesMoved(unwrapped, DROP_TABLE_ALIAS_MAP);
+  if (
+    typeof resolved === "object" &&
+    resolved !== null &&
+    !Array.isArray(resolved)
+  ) {
+    const rec: Record<string, unknown> = { ...resolved };
+    stripNullFields(rec, [
+      "table",
+      "ifExists",
+      "schema",
+      ...Object.keys(DROP_TABLE_ALIAS_MAP),
+    ]);
+    for (const snakeAlias of ["table_name", "if_exists", "ignore_missing"]) {
+      if (snakeAlias in rec) {
+        Reflect.deleteProperty(rec, snakeAlias);
+      }
     }
-    return resolved;
-  },
-  z.object({
-    table: z.string().min(1, "Table name cannot be empty").describe("Name of the table to drop"),
-    tableName: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
-    name: z.string().min(1, "Table name cannot be empty").optional().describe("Alias for table"),
-    ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false).describe("Add IF EXISTS clause")),
-    schema: z.string().optional().describe("Database schema name (default: main, or temp/attached alias)"),
-  }),
+    unwrapManageTableFields(rec, [
+      "table",
+      "tableName",
+      "name",
+      "tbl",
+      "ifExists",
+      "ignoreMissing",
+      "schema",
+      "database",
+      "db",
+      "alias",
+    ]);
+    stripBlankTableAliases(rec);
+    return rec;
+  }
+  return resolved;
+};
+
+// [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
+// without top-level z.preprocess or field-level .default(...) so MCP tools/list
+// exposes all properties and additionalProperties: false without clobbering aliases.
+export const DropTableSchema = z
+  .object({
+    table: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Name of the table to drop"),
+    tableName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
+    name: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
+    tbl: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
+    ifExists: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Add IF EXISTS clause (default: false)"),
+    ignoreMissing: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Alias for ifExists"),
+    schema: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Database schema name (default: main, or temp/attached alias)"),
+    database: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    db: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    alias: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+  })
+  .strict();
+
+export const DropTableValidationSchema = z.preprocess(
+  preprocessDropTableInput,
+  DropTableSchema.extend({
+    table: z
+      .string()
+      .min(1, "Table name cannot be empty")
+      .describe("Name of the table to drop"),
+    ifExists: z
+      .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
+      .describe("Add IF EXISTS clause"),
+  }).strict(),
 );
 
 export const coerceDecimalNumber = (val: unknown): unknown => {
@@ -312,44 +438,22 @@ export const ListTablesSchema = z
     search: z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Optional search term or LIKE pattern to filter table names"),
-    pattern: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for search"),
-    filter: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for search"),
-    like: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for search"),
-    query: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for search"),
-    name: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for search"),
-    table: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for search"),
-    tableName: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for search"),
-    tbl: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for search"),
+    pattern: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for search"),
+    filter: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for search"),
+    like: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for search"),
+    query: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for search"),
+    name: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for search"),
+    table: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for search"),
+    tableName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for search"),
+    tbl: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for search"),
     schema: z
       .preprocess(nullToUndefined, z.string().optional())
       .describe(
         "Optional database schema name to filter tables (e.g., 'main', 'temp', or attached database alias)",
       ),
-    database: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for schema"),
-    db: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for schema"),
-    alias: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for schema"),
+    database: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+    db: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+    alias: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
   })
   .strict();
 
@@ -376,6 +480,6 @@ export const ListTablesValidationSchema = z.preprocess(
   }).strict(),
 );
 
-export type DescribeTableInput = z.infer<typeof DescribeTableSchema>;
-export type DropTableInput = z.infer<typeof DropTableSchema>;
+export type DescribeTableInput = z.infer<typeof DescribeTableValidationSchema>;
+export type DropTableInput = z.infer<typeof DropTableValidationSchema>;
 export type ListTablesInput = z.infer<typeof ListTablesValidationSchema>;

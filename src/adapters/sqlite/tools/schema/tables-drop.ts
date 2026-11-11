@@ -1,7 +1,7 @@
 import {
   DropTableSchema,
+  DropTableValidationSchema,
   DropTableOutputSchema,
-  unwrapDropTableParams,
 } from "../../schemas/schema.js";
 import { logger } from "../../../../utils/logger/index.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -9,9 +9,9 @@ import type { ToolDefinition, RequestContext } from "../../../../types/index.js"
 import { destructive } from "../../../../utils/annotations.js";
 import { parseTableReference, quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import {
   isSpatialiteSystemTable,
+  isSpatialiteSystemView,
   resolveExplicitSchema,
   getDatabaseSchemas,
   databaseNotFoundError,
@@ -37,18 +37,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DropTableSchema.parse(
-          resolveAliases(unwrapDropTableParams(params), {
-            tableName: "table",
-            name: "table",
-            tbl: "table",
-            if_exists: "ifExists",
-            ignoreMissing: "ifExists",
-            database: "schema",
-            db: "schema",
-            alias: "schema",
-          }),
-        );
+        input = DropTableValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -67,10 +56,10 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
-      const checkTableInSchema = async (
+      const checkObjectTypeInSchema = async (
         schemaName: string,
         tblName: string,
-      ): Promise<boolean> => {
+      ): Promise<"table" | "view" | null> => {
         const master =
           schemaName.toLowerCase() === "temp"
             ? "sqlite_temp_master"
@@ -79,16 +68,26 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
               : `${quoteSingleIdentifier(schemaName)}.sqlite_master`;
         try {
           const res = await adapter.executeQuery(
-            `SELECT 1 FROM ${master} WHERE type='table' AND name=? COLLATE NOCASE`,
+            `SELECT type FROM ${master} WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
             [tblName],
           );
-          return (res.rows?.length ?? 0) > 0;
+          const firstType = res.rows?.[0]?.["type"];
+          if (firstType === "table" || firstType === "view") {
+            return firstType;
+          }
+          return null;
         } catch {
-          return false;
+          return null;
         }
       };
 
-      let tableExists = false;
+      const checkObjectExistsInSchema = async (
+        schemaName: string,
+        tblName: string,
+      ): Promise<boolean> =>
+        (await checkObjectTypeInSchema(schemaName, tblName)) !== null;
+
+      let objectType: "table" | "view" | null = null;
       try {
         if (input.schema !== undefined) {
           let schemaArg: string;
@@ -98,7 +97,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
               input,
               parsed,
               rawUnquotedTable,
-              checkTableInSchema,
+              checkObjectExistsInSchema,
             ));
           const explicitSchema = await resolveExplicitSchema(
             adapter,
@@ -106,11 +105,11 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
           );
           if (parsed.schema !== undefined) {
             if (parsed.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
-              const literalExists = await checkTableInSchema(
+              const literalType = await checkObjectTypeInSchema(
                 explicitSchema,
                 rawUnquotedTable,
               );
-              if (!literalExists) {
+              if (literalType === null) {
                 const schemas = await getDatabaseSchemas(adapter);
                 if (
                   schemas.some(
@@ -123,32 +122,36 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
                 }
               }
               parsed = { schema: explicitSchema, table: rawUnquotedTable };
-              tableExists = literalExists;
+              objectType = literalType;
             } else {
-              const existsInSchema = await checkTableInSchema(
+              const typeInSchema = await checkObjectTypeInSchema(
                 explicitSchema,
                 parsed.table,
               );
-              if (existsInSchema) {
+              if (typeInSchema !== null) {
                 parsed = { schema: explicitSchema, table: parsed.table };
-                tableExists = true;
-              } else if (
-                await checkTableInSchema(explicitSchema, rawUnquotedTable)
-              ) {
-                parsed = { schema: explicitSchema, table: rawUnquotedTable };
-                tableExists = true;
+                objectType = typeInSchema;
               } else {
-                parsed = { schema: explicitSchema, table: parsed.table };
-                tableExists = false;
+                const literalType = await checkObjectTypeInSchema(
+                  explicitSchema,
+                  rawUnquotedTable,
+                );
+                if (literalType !== null) {
+                  parsed = { schema: explicitSchema, table: rawUnquotedTable };
+                  objectType = literalType;
+                } else {
+                  parsed = { schema: explicitSchema, table: parsed.table };
+                  objectType = null;
+                }
               }
             }
           } else {
             parsed = { schema: explicitSchema, table: parsed.table };
-            tableExists = await checkTableInSchema(
+            objectType = await checkObjectTypeInSchema(
               explicitSchema,
               parsed.table,
             );
-            if (!tableExists && isEntirelyQuotedIdentifier(input.table.trim())) {
+            if (objectType === null && isEntirelyQuotedIdentifier(input.table.trim())) {
               const innerParsed = parseTableReference(rawUnquotedTable);
               if (
                 innerParsed.schema !== undefined &&
@@ -160,7 +163,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
                   explicitSchema.toLowerCase()
                 ) {
                   parsed = { schema: explicitSchema, table: innerParsed.table };
-                  tableExists = await checkTableInSchema(
+                  objectType = await checkObjectTypeInSchema(
                     explicitSchema,
                     innerParsed.table,
                   );
@@ -191,12 +194,13 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
           const matchedSchema = schemas.find(
             (s) => s.toLowerCase() === dottedPrefix.toLowerCase(),
           );
-          if (
-            matchedSchema !== undefined &&
-            (await checkTableInSchema(matchedSchema, parsed.table))
-          ) {
+          const qualifiedType =
+            matchedSchema !== undefined
+              ? await checkObjectTypeInSchema(matchedSchema, parsed.table)
+              : null;
+          if (matchedSchema !== undefined && qualifiedType !== null) {
             parsed = { schema: matchedSchema, table: parsed.table };
-            tableExists = true;
+            objectType = qualifiedType;
           } else {
             const searchOrder = [
               "temp",
@@ -207,13 +211,17 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
               ),
             ];
             for (const s of searchOrder) {
-              if (await checkTableInSchema(s, rawUnquotedTable)) {
+              const literalType = await checkObjectTypeInSchema(
+                s,
+                rawUnquotedTable,
+              );
+              if (literalType !== null) {
                 parsed = { schema: s, table: rawUnquotedTable };
-                tableExists = true;
+                objectType = literalType;
                 break;
               }
             }
-            if (!tableExists && matchedSchema === undefined) {
+            if (objectType === null && matchedSchema === undefined) {
               // Unknown/unattached alias and no literal dotted table either:
               // ifExists only suppresses a missing table, never a missing
               // database, so report DATABASE_NOT_FOUND (matches drop_index /
@@ -222,7 +230,9 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         } else {
-          // Unqualified table name: check temp first (matches SQLite resolution order), then main, then attached databases
+          // [INVARIANT] Unqualified target checks temp first (SQLite namespace order),
+          // stopping at any matching table OR view so a temp view never falls through
+          // to destructively drop a shadowed main table of the same name.
           let schemas = ["main", "temp"];
           try {
             schemas = await getDatabaseSchemas(adapter);
@@ -237,13 +247,14 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
             ),
           ];
           for (const s of searchOrder) {
-            if (await checkTableInSchema(s, parsed.table)) {
+            const foundType = await checkObjectTypeInSchema(s, parsed.table);
+            if (foundType !== null) {
               parsed = { schema: s, table: parsed.table };
-              tableExists = true;
+              objectType = foundType;
               break;
             }
           }
-          if (!tableExists && isEntirelyQuotedIdentifier(input.table.trim())) {
+          if (objectType === null && isEntirelyQuotedIdentifier(input.table.trim())) {
             const innerParsed = parseTableReference(rawUnquotedTable);
             if (
               innerParsed.schema !== undefined &&
@@ -254,7 +265,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
                 (s) => s.toLowerCase() === innerParsed.schema?.toLowerCase(),
               );
               if (matchedInnerSchema !== undefined) {
-                const existsInner = await checkTableInSchema(
+                const innerType = await checkObjectTypeInSchema(
                   matchedInnerSchema,
                   innerParsed.table,
                 );
@@ -262,7 +273,7 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
                   schema: matchedInnerSchema,
                   table: innerParsed.table,
                 };
-                tableExists = existsInner;
+                objectType = innerType;
               }
             }
           }
@@ -273,8 +284,12 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
 
       const baseTableName = parsed.table;
 
-      // Protect SQLite internal and SpatiaLite system tables
-      if (isSpatialiteSystemTable(baseTableName) || baseTableName.toLowerCase().startsWith("sqlite_")) {
+      // Protect SQLite internal and SpatiaLite system tables/views
+      if (
+        isSpatialiteSystemTable(baseTableName) ||
+        isSpatialiteSystemView(baseTableName) ||
+        baseTableName.toLowerCase().startsWith("sqlite_")
+      ) {
         return formatHandlerError(
           new ValidationError(
             `Cannot drop system table '${input.table}'`,
@@ -283,7 +298,22 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
         );
       }
 
-      if (!tableExists) {
+      if (objectType === "view") {
+        return formatHandlerError(
+          new ResourceNotFoundError(
+            `use DROP VIEW to delete view '${input.table}'`,
+            "VIEW_ALREADY_EXISTS",
+            {
+              suggestion:
+                "Cannot drop a view with sqlite_drop_table. Use sqlite_drop_view instead.",
+              resourceType: "view",
+              resourceName: input.table,
+            },
+          ),
+        );
+      }
+
+      if (objectType === null) {
         if (input.ifExists) {
           return {
             success: true,
