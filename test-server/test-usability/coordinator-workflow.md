@@ -25,7 +25,7 @@ Read and execute the test: {test_file} (located in `test-server/test-usability/`
 
 Follow the rules in `coordinator-workflow.md`, subject to these strict overrides:
 
-1. **Code Mode Testing:** Test tools using Code Mode (`sqlite_execute_code`). DO NOT use `call_mcp_tool` directly or `run_command` to execute bash scripts as a substitute for MCP tools.
+1. **Code Mode Testing:** Test tools using Code Mode (`sqlite_execute_code`). DO NOT use `call_mcp_tool` directly or `run_command` to execute bash scripts as a substitute for MCP tools. Intentionally fuzz Code Mode calls (positional argument permutations, parameter aliases, type coercions, iterable/boxed wrappers, and qualified/dotted identifiers).
 
 2. **Environment Immutability:** DO NOT modify `mcp_config.json` manually to change ports or environment variables. You must test against the default environment provided.
 

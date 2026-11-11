@@ -25,7 +25,7 @@ Read and execute the test: {test_file} (located in `test-server/test-usability-d
 
 Follow the rules in `coordinator-workflow.md`, subject to these strict overrides:
 
-1. **Direct MCP Tool Testing:** Test tools using direct MCP tool calls (`call_mcp_tool`). DO NOT use `sqlite_execute_code` or `run_command` to execute bash scripts as a substitute for direct MCP tools.
+1. **Direct MCP Tool Testing:** Test tools using direct MCP tool calls (`call_mcp_tool`). DO NOT use `sqlite_execute_code` or `run_command` to execute bash scripts as a substitute for direct MCP tools. Intentionally fuzz JSON payloads (parameter aliases, type coercions, wrapper objects, and qualified/dotted identifiers).
 
 2. **Environment Immutability:** DO NOT modify `mcp_config.json` manually to change ports or environment variables. You must test against the default environment provided.
 
