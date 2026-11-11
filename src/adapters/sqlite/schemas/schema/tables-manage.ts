@@ -3,6 +3,10 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   coerceBoolean,
+  coerceNullBoolean,
+  isNonPlainObject,
+  isSetLike,
+  nullToUndefined,
   stripBlankTableAliases,
   stripNullFields,
   unwrapListTablesParams,
@@ -179,120 +183,199 @@ export const coerceDecimalNumber = (val: unknown): unknown => {
   return val;
 };
 
-export const ListTablesSchema = z.preprocess(
-  (val) => {
-    const unwrapped = unwrapListTablesParams(val);
-    const resolved = resolveAliasesMoved(unwrapped, {
-      pattern: "search",
-      filter: "search",
-      like: "search",
-      query: "search",
-      name: "search",
-      table: "search",
-      tableName: "search",
-      tbl: "search",
-      excludeSystem: "excludeSystemTables",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    });
-    if (
-      typeof resolved === "object" &&
-      resolved !== null &&
-      !Array.isArray(resolved)
-    ) {
-      const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, [
-        "excludeSystemTables",
-        "includeSystemTables",
-        "includeSystem",
-        "limit",
-        "offset",
-        "search",
-        "schema",
-      ]);
-      const isSetLike = (v: unknown): v is Iterable<unknown> =>
-        v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
-      const unpackedSearch = isSetLike(rec["search"])
-        ? Array.from(rec["search"])
-        : rec["search"];
-      if (
-        rec["schema"] === undefined &&
-        Array.isArray(unpackedSearch) &&
-        unpackedSearch.length === 2 &&
-        typeof unpackedSearch[0] === "string" &&
-        typeof unpackedSearch[1] === "string"
-      ) {
-        rec["schema"] = unpackedSearch[0];
-        rec["search"] = unpackedSearch[1];
+export const coerceNullDecimalNumber = (val: unknown): unknown =>
+  val === null ? undefined : coerceDecimalNumber(val);
+
+const LIST_TABLES_ALIAS_MAP: Record<string, string> = {
+  pattern: "search",
+  filter: "search",
+  like: "search",
+  query: "search",
+  name: "search",
+  table: "search",
+  tableName: "search",
+  table_name: "search",
+  tbl: "search",
+  excludeSystem: "excludeSystemTables",
+  exclude_system: "excludeSystemTables",
+  exclude_system_tables: "excludeSystemTables",
+  include_system_tables: "includeSystemTables",
+  include_system: "includeSystem",
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+};
+
+export const preprocessListTablesInput = (val: unknown): unknown => {
+  if (val === undefined || val === null) return {};
+  if (isNonPlainObject(val)) {
+    return Symbol.for("db-mcp.invalid-list-tables-input");
+  }
+  const unwrapped = unwrapListTablesParams(val);
+  if (isNonPlainObject(unwrapped)) {
+    return Symbol.for("db-mcp.invalid-list-tables-input");
+  }
+  const resolved = resolveAliasesMoved(unwrapped, LIST_TABLES_ALIAS_MAP);
+  if (
+    typeof resolved === "object" &&
+    resolved !== null &&
+    !Array.isArray(resolved)
+  ) {
+    const rec: Record<string, unknown> = { ...resolved };
+    stripNullFields(rec, [
+      "excludeSystemTables",
+      "includeSystemTables",
+      "includeSystem",
+      "limit",
+      "offset",
+      "search",
+      "schema",
+      ...Object.keys(LIST_TABLES_ALIAS_MAP),
+    ]);
+    for (const snakeAlias of [
+      "table_name",
+      "exclude_system",
+      "exclude_system_tables",
+      "include_system_tables",
+      "include_system",
+    ]) {
+      if (snakeAlias in rec) {
+        Reflect.deleteProperty(rec, snakeAlias);
       }
-      for (const k of ["schema", "search"] as const) {
-        const kVal = isSetLike(rec[k]) ? Array.from(rec[k]) : rec[k];
-        if (
-          Array.isArray(kVal) &&
-          kVal.length === 1 &&
-          typeof kVal[0] === "string"
-        ) {
-          rec[k] = kVal[0];
-        }
-      }
-      if (rec["excludeSystemTables"] === undefined) {
-        const inc = rec["includeSystemTables"] ?? rec["includeSystem"];
-        if (inc !== undefined) {
-          const coerced = coerceBoolean(inc);
-          rec["excludeSystemTables"] =
-            typeof coerced === "boolean" ? !coerced : coerced;
-        }
-      }
-      return rec;
     }
-    return resolved;
-  },
-  z.object({
-    excludeSystemTables: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .default(true)
-        .describe(
-          "Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)",
-        ),
-    ),
-    limit: z.preprocess(
-      coerceDecimalNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(1000)
-        .optional()
-        .default(100)
-        .describe("Maximum number of tables to return"),
-    ),
-    offset: z.preprocess(
-      coerceDecimalNumber,
-      z
-        .number()
-        .int()
-        .min(0)
-        .optional()
-        .default(0)
-        .describe("Offset for pagination"),
-    ),
+    const unpackedSearch = isSetLike(rec["search"])
+      ? Array.from(rec["search"])
+      : rec["search"];
+    if (
+      rec["schema"] === undefined &&
+      Array.isArray(unpackedSearch) &&
+      unpackedSearch.length === 2 &&
+      typeof unpackedSearch[0] === "string" &&
+      typeof unpackedSearch[1] === "string"
+    ) {
+      rec["schema"] = unpackedSearch[0];
+      rec["search"] = unpackedSearch[1];
+    }
+    for (const k of ["schema", "search"] as const) {
+      const kVal = isSetLike(rec[k]) ? Array.from(rec[k]) : rec[k];
+      if (
+        Array.isArray(kVal) &&
+        kVal.length === 1 &&
+        typeof kVal[0] === "string"
+      ) {
+        rec[k] = kVal[0];
+      }
+    }
+    if (rec["excludeSystemTables"] === undefined) {
+      const inc = rec["includeSystemTables"] ?? rec["includeSystem"];
+      if (inc !== undefined) {
+        const coerced = coerceBoolean(inc);
+        rec["excludeSystemTables"] =
+          typeof coerced === "boolean" ? !coerced : coerced;
+      }
+    }
+    return rec;
+  }
+  return resolved;
+};
+
+// [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
+// without field-level .default(...) so MCP tools/list exposes all properties
+// and additionalProperties: false without pre-parse default clobbering.
+export const ListTablesSchema = z
+  .object({
+    excludeSystemTables: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe(
+        "Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.) (default: true)",
+      ),
+    excludeSystem: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Alias for excludeSystemTables"),
+    includeSystemTables: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe(
+        "Include SpatiaLite system tables (inverted alias for excludeSystemTables)",
+      ),
+    includeSystem: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Inverted alias for excludeSystemTables"),
+    limit: z
+      .preprocess(
+        coerceNullDecimalNumber,
+        z.number().int().min(1).max(1000).optional(),
+      )
+      .describe("Maximum number of tables to return (default: 100)"),
+    offset: z
+      .preprocess(coerceNullDecimalNumber, z.number().int().min(0).optional())
+      .describe("Offset for pagination (default: 0)"),
     search: z
-      .string()
-      .optional()
-      .describe("Optional search term to filter table names"),
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Optional search term or LIKE pattern to filter table names"),
+    pattern: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for search"),
+    filter: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for search"),
+    like: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for search"),
+    query: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for search"),
+    name: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for search"),
+    table: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for search"),
+    tableName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for search"),
+    tbl: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for search"),
     schema: z
-      .string()
-      .optional()
+      .preprocess(nullToUndefined, z.string().optional())
       .describe(
         "Optional database schema name to filter tables (e.g., 'main', 'temp', or attached database alias)",
       ),
-  }),
+    database: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    db: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    alias: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+  })
+  .strict();
+
+export const ListTablesValidationSchema = z.preprocess(
+  preprocessListTablesInput,
+  ListTablesSchema.extend({
+    excludeSystemTables: z
+      .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
+      .describe(
+        "Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)",
+      ),
+    limit: z
+      .preprocess(
+        coerceNullDecimalNumber,
+        z.number().int().min(1).max(1000).optional().default(100),
+      )
+      .describe("Maximum number of tables to return"),
+    offset: z
+      .preprocess(
+        coerceNullDecimalNumber,
+        z.number().int().min(0).optional().default(0),
+      )
+      .describe("Offset for pagination"),
+  }).strict(),
 );
 
 export type DescribeTableInput = z.infer<typeof DescribeTableSchema>;
 export type DropTableInput = z.infer<typeof DropTableSchema>;
-export type ListTablesInput = z.infer<typeof ListTablesSchema>;
+export type ListTablesInput = z.infer<typeof ListTablesValidationSchema>;

@@ -19,12 +19,11 @@ import {
   ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import {
   CreateTableSchema,
+  CreateTableValidationSchema,
   CreateTableOutputSchema,
 } from "../../schemas/schema.js";
-import { unwrapCreateTableParams } from "../../schemas/schema/tables-preprocess.js";
 import {
   isSpatialiteSystemTable,
   resolveExplicitSchema,
@@ -54,17 +53,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = CreateTableSchema.parse(
-          resolveAliases(unwrapCreateTableParams(params), {
-            tableName: "table",
-            name: "table",
-            tbl: "table",
-            database: "schema",
-            db: "schema",
-            alias: "schema",
-            temp: "temporary",
-          }),
-        );
+        input = CreateTableValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }

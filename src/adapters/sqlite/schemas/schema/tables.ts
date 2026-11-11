@@ -1,6 +1,7 @@
 export {
   CreateTableOutputSchema,
   CreateTableSchema,
+  CreateTableValidationSchema,
   type CreateTableInput,
 } from "./tables-create.js";
 export {
@@ -10,6 +11,7 @@ export {
   DescribeTableSchema,
   DropTableSchema,
   ListTablesSchema,
+  ListTablesValidationSchema,
   unwrapDescribeTableParams,
   unwrapDropTableParams,
   unwrapListTablesParams,

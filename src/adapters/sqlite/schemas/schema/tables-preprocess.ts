@@ -1,4 +1,10 @@
 import { resolveAliasesMoved } from "../../types.js";
+import {
+  normalizeFkAction,
+  preprocessCreateColumn,
+} from "./tables-create-preprocess.js";
+
+export { normalizeFkAction, preprocessCreateColumn };
 
 export const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -28,13 +34,28 @@ export const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
+export const nullToUndefined = (val: unknown): unknown =>
+  val === null ? undefined : val;
+
+export const coerceNullBoolean = (val: unknown): unknown =>
+  val === null ? undefined : coerceBoolean(val);
+
+export const isNonPlainObject = (val: unknown): boolean =>
+  val instanceof Date ||
+  Object.prototype.toString.call(val) === "[object Date]" ||
+  val instanceof RegExp ||
+  Object.prototype.toString.call(val) === "[object RegExp]" ||
+  ArrayBuffer.isView(val) ||
+  val instanceof ArrayBuffer ||
+  Object.prototype.toString.call(val) === "[object ArrayBuffer]";
+
 export const stripNullFields = (
   rec: Record<string, unknown>,
   keys: readonly string[],
 ): void => {
   for (const k of keys) {
     if (rec[k] === null) {
-      rec[k] = undefined;
+      Reflect.deleteProperty(rec, k);
     }
   }
 };
@@ -43,68 +64,10 @@ export const stripBlankTableAliases = (rec: Record<string, unknown>): void => {
   if (typeof rec["table"] === "string" && rec["table"].trim() !== "") {
     for (const k of ["tableName", "name", "tbl"]) {
       if (typeof rec[k] === "string" && rec[k].trim() === "") {
-        rec[k] = undefined;
+        Reflect.deleteProperty(rec, k);
       }
     }
   }
-};
-
-export const preprocessCreateColumn = (val: unknown): unknown => {
-  const resolved = resolveAliasesMoved(val, {
-    col: "name",
-    column: "name",
-    columnName: "name",
-    column_name: "name",
-    dataType: "type",
-    columnType: "type",
-    data_type: "type",
-    column_type: "type",
-    pk: "primaryKey",
-    primary_key: "primaryKey",
-    autoincrement: "autoIncrement",
-    auto_increment: "autoIncrement",
-    default: "defaultValue",
-    default_value: "defaultValue",
-    as: "generatedAs",
-    generated_as: "generatedAs",
-    expression: "generatedAs",
-    generated_type: "generatedType",
-  });
-  if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
-  ) {
-    const rec: Record<string, unknown> = { ...resolved };
-    stripNullFields(rec, [
-      "nullable",
-      "primaryKey",
-      "autoIncrement",
-      "unique",
-      "check",
-      "generatedAs",
-      "generatedType",
-    ]);
-    if (rec["nullable"] === undefined) {
-      const notNullVal = rec["notNull"] ?? rec["not_null"];
-      const coerced = coerceBoolean(notNullVal);
-      if (typeof coerced === "boolean") {
-        rec["nullable"] = !coerced;
-      }
-    }
-    if (typeof rec["generatedType"] === "string") {
-      rec["generatedType"] = rec["generatedType"].trim().toUpperCase();
-    }
-    return rec;
-  }
-  return resolved;
-};
-
-export const normalizeFkAction = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    return val.trim().toUpperCase().replace(/[\s_-]+/g, " ");
-  }
-  return val;
 };
 
 export const isSetLike = (v: unknown): v is Iterable<unknown> =>
@@ -209,9 +172,16 @@ export const unwrapCreateTableParams = (val: unknown): unknown => {
 };
 
 export const preprocessCreateTableInput = (val: unknown): unknown => {
+  if (isNonPlainObject(val)) {
+    return Symbol.for("db-mcp.invalid-create-table-input");
+  }
   const unwrapped = unwrapCreateTableParams(val);
+  if (isNonPlainObject(unwrapped)) {
+    return Symbol.for("db-mcp.invalid-create-table-input");
+  }
   const resolved = resolveAliasesMoved(unwrapped, {
     tableName: "table",
+    table_name: "table",
     name: "table",
     tbl: "table",
     database: "schema",
@@ -232,16 +202,43 @@ export const preprocessCreateTableInput = (val: unknown): unknown => {
   ) {
     const rec: Record<string, unknown> = { ...resolved };
     stripNullFields(rec, [
+      "table",
       "tableName",
+      "table_name",
+      "name",
+      "tbl",
       "schema",
+      "database",
+      "db",
+      "alias",
       "temporary",
+      "temp",
       "foreignKeys",
+      "foreign_keys",
       "checkConstraints",
+      "check_constraints",
+      "checks",
       "primaryKey",
+      "primary_key",
       "ifNotExists",
+      "if_not_exists",
       "strict",
       "withoutRowid",
+      "without_rowid",
     ]);
+    for (const snakeAlias of [
+      "table_name",
+      "if_not_exists",
+      "without_rowid",
+      "primary_key",
+      "foreign_keys",
+      "check_constraints",
+      "checks",
+    ]) {
+      if (snakeAlias in rec) {
+        Reflect.deleteProperty(rec, snakeAlias);
+      }
+    }
     const unpackedTbl = isSetLike(rec["table"])
       ? Array.from(rec["table"])
       : rec["table"];

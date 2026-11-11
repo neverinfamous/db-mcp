@@ -2,9 +2,8 @@
  * Column DDL and Table Constraint Builders for Create Table
  */
 
-import type { z } from "zod";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import type { CreateTableSchema } from "../../schemas/schema.js";
+import type { CreateTableInput } from "../../schemas/schema.js";
 import {
   validateColumnType,
   parseTableReference,
@@ -28,7 +27,7 @@ import {
   unwrapOuterConstraintKeyword,
 } from "./tables-ddl-helpers.js";
 
-export type CreateTableInput = z.infer<typeof CreateTableSchema>;
+export type { CreateTableInput };
 
 async function formatColumnDefaultValue(
   adapter: SqliteAdapter,

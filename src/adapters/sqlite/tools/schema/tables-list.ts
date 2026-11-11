@@ -19,13 +19,12 @@ import {
   ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 import {
   ListTablesSchema,
+  ListTablesValidationSchema,
   ListTablesOutputSchema,
 } from "../../schemas/schema.js";
-import { unwrapListTablesParams } from "../../schemas/schema/tables-preprocess.js";
 import { collectVirtualAndShadowTables } from "../introspection/diagnostics/helpers.js";
 import { extractVirtualTableModule } from "../virtual/helpers.js";
 import {
@@ -52,22 +51,7 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = ListTablesSchema.parse(
-          resolveAliases(unwrapListTablesParams(params), {
-            pattern: "search",
-            filter: "search",
-            like: "search",
-            query: "search",
-            name: "search",
-            table: "search",
-            tableName: "search",
-            tbl: "search",
-            excludeSystem: "excludeSystemTables",
-            database: "schema",
-            db: "schema",
-            alias: "schema",
-          }),
-        );
+        input = ListTablesValidationSchema.parse(params);
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),
@@ -403,7 +387,7 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         tables: tables.map((t) => ({
           name: needsQuoting(t.name) ? quoteSingleIdentifier(t.name) : t.name,
           type: t.type,
-          rowCount: t.rowCount,
+          ...(t.rowCount !== undefined ? { rowCount: t.rowCount } : {}),
           columnCount: t.columns?.length ?? 0,
         })),
       };
