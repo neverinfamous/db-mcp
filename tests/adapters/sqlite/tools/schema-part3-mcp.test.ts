@@ -1,0 +1,667 @@
+/**
+ * Schema Part 3 MCP Contract & Schema Strictness Tests
+ *
+ * End-to-end MCP protocol (`McpServer` + `InMemoryTransport`) and regression
+ * tests for `sqlite_get_indexes` and `sqlite_create_index`:
+ * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, field descriptions)
+ * - Pre-parse alias idempotency (`tableName`, `name`, `tbl`, `database`, `db`, `alias`, `includeSystemIndexes`, `cols`, `column`, `whereClause`, `null` fallbacks)
+ * - Angle-bracket partial index `WHERE` clauses (`>`, `<`, `>=`, `<=`), expression indexes (`LOWER(...)`, `json_extract(...)`), composite `COLLATE`/`ASC`/`DESC`, literal dotted names, `STRICT`, `WITHOUT ROWID`, and `temp` schema
+ * - FTS5/R-Tree shadow table index filtering (`excludeSystemIndexes` vs `includeSystemIndexes`) and `SHADOW_TABLE_PROTECTED` creation guard
+ * - Structured `VALIDATION_ERROR` and domain errors (`INDEX_ALREADY_EXISTS`, `INDEX_EXISTS_ON_DIFFERENT_TABLE`, `CONSTRAINT_VIOLATION`, `RESERVED_NAME`, `SYSTEM_INDEX_PROTECTED`, `SYSTEM_TABLE_PROTECTED`, `NON_DETERMINISTIC_FUNCTION`, `INVALID_EXPRESSION`, `TABLE_NOT_FOUND`, `COLUMN_NOT_FOUND`, `DATABASE_NOT_FOUND`)
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  CreateIndexSchema,
+  CreateIndexValidationSchema,
+  GetIndexesSchema,
+  GetIndexesValidationSchema,
+} from "../../../../src/adapters/sqlite/schemas/schema.js";
+import { applyErrorPatch } from "../../../../src/server/patches.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../utils/test-adapter.js";
+import { isRecord } from "../../../../src/utils/type-guards.js";
+
+function extractToolPayload(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(callResult.structuredContent)) {
+    return callResult.structuredContent;
+  }
+  const content = Array.isArray(callResult.content) ? callResult.content : [];
+  const first: unknown = content[0];
+  if (isRecord(first) && typeof first["text"] === "string") {
+    const raw = first["text"];
+    const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+      raw,
+    );
+    const jsonText = match?.[1] ?? raw;
+    try {
+      const parsed: unknown = JSON.parse(jsonText);
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      return { rawText: raw };
+    }
+  }
+  return {};
+}
+
+describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => {
+  let adapter: TestAdapter;
+  let mcpServer: McpServer;
+  let client: Client;
+  let directTools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, email TEXT, status TEXT NOT NULL, amount REAL NOT NULL, score INTEGER NOT NULL, doc TEXT) STRICT",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO orders (id, email, status, amount, score, doc) VALUES (1, 'a@test.com', 'pending', 25.5, 50, '{\"type\":\"invoice\"}'), (2, 'b@test.com', 'pending', 80.0, 95, '{\"type\":\"receipt\"}')",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TABLE users_unique (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TABLE kv_without_rowid (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID",
+    );
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "dot.table" (id INTEGER PRIMARY KEY, "my.col" TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      "CREATE VIEW v_order_emails AS SELECT id, email FROM orders",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TABLE spatial_ref_sys (srid INTEGER PRIMARY KEY, auth_name TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_spatial_ref_sys_auth ON spatial_ref_sys(auth_name)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE docs_fts USING fts5(title, body)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_shadow_fts_content ON docs_fts_content(c0)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE bounds_rtree USING rtree(id, minX, maxX, minY, maxY)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_shadow_rtree_rowid ON bounds_rtree_rowid(nodeno)",
+    );
+
+    directTools = new Map();
+    const context = { scopes: ["read", "write", "admin"] };
+    for (const def of adapter.getToolDefinitions()) {
+      directTools.set(def.name, (p) => def.handler(p, context as never));
+    }
+
+    mcpServer = new McpServer({ name: "test-schema-part3", version: "1.0.0" });
+    applyErrorPatch(mcpServer);
+    adapter.registerTools(mcpServer, {
+      raw: "core,schema,-codemode",
+      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+      enabledGroups: new Set(["core", "schema"]),
+      excludedTools: new Set(),
+      includedTools: new Set(),
+    });
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await mcpServer.connect(serverTransport);
+    await client.connect(clientTransport);
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await mcpServer.close();
+    await adapter.disconnect();
+  });
+
+  it("should expose full MCP JSON Schema properties, descriptions, and additionalProperties: false", async () => {
+    expect(GetIndexesSchema._zod.def.type).toBe("object");
+    expect(CreateIndexSchema._zod.def.type).toBe("object");
+
+    const getJsonSchema = z.toJSONSchema(GetIndexesSchema, { io: "input" });
+    expect(getJsonSchema.type).toBe("object");
+    expect(getJsonSchema.additionalProperties).toBe(false);
+    expect(getJsonSchema.required).toBeUndefined();
+
+    const expectedGetProps = [
+      "alias",
+      "database",
+      "db",
+      "excludeSystem",
+      "excludeSystemIndexes",
+      "includeSystem",
+      "includeSystemIndexes",
+      "name",
+      "schema",
+      "table",
+      "tableName",
+      "tbl",
+    ];
+    expect(
+      getJsonSchema.properties !== undefined
+        ? Object.keys(getJsonSchema.properties).sort()
+        : [],
+    ).toEqual(expectedGetProps);
+
+    if (isRecord(getJsonSchema.properties)) {
+      for (const propVal of Object.values(getJsonSchema.properties)) {
+        expect(isRecord(propVal) && typeof propVal["description"]).toBe(
+          "string",
+        );
+      }
+    }
+
+    const createJsonSchema = z.toJSONSchema(CreateIndexSchema, { io: "input" });
+    expect(createJsonSchema.type).toBe("object");
+    expect(createJsonSchema.additionalProperties).toBe(false);
+    expect(createJsonSchema.required).toBeUndefined();
+
+    const expectedCreateProps = [
+      "alias",
+      "col",
+      "cols",
+      "column",
+      "columns",
+      "condition",
+      "conditions",
+      "database",
+      "db",
+      "filter",
+      "ifNotExists",
+      "index",
+      "indexName",
+      "name",
+      "schema",
+      "table",
+      "tableName",
+      "tbl",
+      "unique",
+      "where",
+      "whereClause",
+    ];
+    expect(
+      createJsonSchema.properties !== undefined
+        ? Object.keys(createJsonSchema.properties).sort()
+        : [],
+    ).toEqual(expectedCreateProps);
+
+    if (isRecord(createJsonSchema.properties)) {
+      for (const propVal of Object.values(createJsonSchema.properties)) {
+        expect(isRecord(propVal) && typeof propVal["description"]).toBe(
+          "string",
+        );
+      }
+      const colsSchema = createJsonSchema.properties["columns"];
+      expect(isRecord(colsSchema) && colsSchema["type"]).toBe("array");
+    }
+
+    const listResult = await client.listTools();
+    const getTool = listResult.tools.find(
+      (t) => t.name === "sqlite_get_indexes",
+    );
+    const createTool = listResult.tools.find(
+      (t) => t.name === "sqlite_create_index",
+    );
+    expect(getTool?.inputSchema.additionalProperties).toBe(false);
+    expect(
+      getTool?.inputSchema.properties !== undefined
+        ? Object.keys(getTool.inputSchema.properties).sort()
+        : [],
+    ).toEqual(expectedGetProps);
+    expect(createTool?.inputSchema.additionalProperties).toBe(false);
+    expect(
+      createTool?.inputSchema.properties !== undefined
+        ? Object.keys(createTool.inputSchema.properties).sort()
+        : [],
+    ).toEqual(expectedCreateProps);
+  });
+
+  it("should preserve alias resolution and inverted system flags across pre-parse + validation schemas", () => {
+    const getIncPre = GetIndexesSchema.parse({
+      includeSystemIndexes: true,
+      tableName: "orders",
+      database: "main",
+      table: null,
+      schema: null,
+      excludeSystemIndexes: null,
+    });
+    const getIncFinal = GetIndexesValidationSchema.parse(getIncPre);
+    expect(getIncFinal.excludeSystemIndexes).toBe(false);
+    expect(getIncFinal.table).toBe("orders");
+    expect(getIncFinal.schema).toBe("main");
+
+    const getExclPre = GetIndexesSchema.parse({ excludeSystem: false });
+    expect(GetIndexesValidationSchema.parse(getExclPre).excludeSystemIndexes).toBe(
+      false,
+    );
+    expect(
+      GetIndexesValidationSchema.parse(GetIndexesSchema.parse({})).excludeSystemIndexes,
+    ).toBe(true);
+
+    const createPre = CreateIndexSchema.parse({
+      name: "idx_orders_amt",
+      tableName: "orders",
+      cols: ["status", "amount DESC"],
+      whereClause: "amount > 0 AND score < 100",
+      ifNotExists: false,
+      unique: true,
+      indexName: null,
+      table: null,
+      columns: null,
+      condition: null,
+    });
+    const createFinal = CreateIndexValidationSchema.parse(createPre);
+    expect(createFinal.indexName).toBe("idx_orders_amt");
+    expect(createFinal.table).toBe("orders");
+    expect(createFinal.columns).toEqual(["status", "amount DESC"]);
+    expect(createFinal.condition).toBe("amount > 0 AND score < 100");
+    expect(createFinal.ifNotExists).toBe(false);
+    expect(createFinal.unique).toBe(true);
+  });
+
+  it("should filter FTS5, R-Tree shadow table, and SpatiaLite system indexes by default and expose them when requested over MCP", async () => {
+    const defaultRes = extractToolPayload(
+      await client.callTool({ name: "sqlite_get_indexes", arguments: {} }),
+    );
+    expect(defaultRes["success"]).toBe(true);
+    const defaultIndexes = Array.isArray(defaultRes["indexes"])
+      ? defaultRes["indexes"]
+      : [];
+    const defaultNames = defaultIndexes.map((i) =>
+      isRecord(i) ? i["name"] : undefined,
+    );
+    expect(defaultNames).toEqual(["sqlite_autoindex_users_unique_1"]);
+
+    for (const sysArgs of [
+      { excludeSystemIndexes: false },
+      { includeSystemIndexes: true },
+      { includeSystem: true },
+    ]) {
+      const allRes = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_get_indexes",
+          arguments: sysArgs,
+        }),
+      );
+      expect(allRes["success"]).toBe(true);
+      const allNames = (
+        Array.isArray(allRes["indexes"]) ? allRes["indexes"] : []
+      ).map((i) => (isRecord(i) ? i["name"] : undefined));
+      expect(allNames).toContain("sqlite_autoindex_users_unique_1");
+      expect(allNames).toContain("idx_spatial_ref_sys_auth");
+      expect(allNames).toContain("idx_shadow_fts_content");
+      expect(allNames).toContain("idx_shadow_rtree_rowid");
+    }
+
+    for (const emptyTarget of [
+      "kv_without_rowid",
+      '"dot.table"',
+      "v_order_emails",
+      "docs_fts",
+    ]) {
+      const scopedRes = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_get_indexes",
+          arguments: { table: emptyTarget },
+        }),
+      );
+      expect(scopedRes["success"]).toBe(true);
+      expect(scopedRes["count"]).toBe(0);
+    }
+  });
+
+  it("should create composite, partial (< and >), expression, dotted, and temp indexes and introspect them over MCP", async () => {
+    const partialRes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          name: "idx_orders_high_score",
+          tableName: "orders",
+          cols: ["status COLLATE NOCASE ASC", "amount DESC"],
+          whereClause: "amount > 10 AND score < 100",
+          unique: true,
+        },
+      }),
+    );
+    expect(partialRes["success"]).toBe(true);
+    expect(String(partialRes["sql"])).toContain(
+      'CREATE UNIQUE INDEX IF NOT EXISTS "idx_orders_high_score" ON "orders" ("status" COLLATE NOCASE ASC, "amount" DESC) WHERE amount > 10 AND score < 100',
+    );
+
+    const exprRes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "idx_orders_expr",
+          table: "orders",
+          columns: ["LOWER(email)", "json_extract(doc, '$.type')"],
+          where: "email IS NOT NULL",
+        },
+      }),
+    );
+    expect(exprRes["success"]).toBe(true);
+
+    const dotRes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: '"dot.idx"',
+          table: '"dot.table"',
+          columns: ['"my.col"'],
+        },
+      }),
+    );
+    expect(dotRes["success"]).toBe(true);
+
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TABLE temp_events (id INTEGER PRIMARY KEY, kind TEXT)",
+    );
+    const tempRes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "idx_temp_events_kind",
+          table: "temp_events",
+          columns: ["kind"],
+          schema: "temp",
+        },
+      }),
+    );
+    expect(tempRes["success"]).toBe(true);
+
+    const ordersIndexes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_get_indexes",
+        arguments: { table: "orders" },
+      }),
+    );
+    expect(ordersIndexes["count"]).toBe(2);
+    const idxList = Array.isArray(ordersIndexes["indexes"])
+      ? ordersIndexes["indexes"]
+      : [];
+    const highScoreEntry = idxList.find(
+      (i) => isRecord(i) && i["name"] === "idx_orders_high_score",
+    );
+    expect(
+      isRecord(highScoreEntry) &&
+        highScoreEntry["unique"] === true &&
+        highScoreEntry["partial"] === true,
+    ).toBe(true);
+
+    const tempList = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_get_indexes",
+        arguments: { schema: "temp" },
+      }),
+    );
+    expect(tempList["count"]).toBe(1);
+  });
+
+  it("should enforce idempotency, conflict errors, constraint violations, view/vtable/shadow/system guards, and strict validation errors", async () => {
+    await client.callTool({
+      name: "sqlite_create_index",
+      arguments: {
+        indexName: "idx_orders_score",
+        table: "orders",
+        columns: ["score"],
+      },
+    });
+
+    const idemRes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "idx_orders_score",
+          table: "orders",
+          columns: ["score"],
+          ifNotExists: true,
+        },
+      }),
+    );
+    expect(idemRes["success"]).toBe(true);
+    expect(String(idemRes["message"])).toContain("no changes made");
+
+    const dupErr = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "idx_orders_score",
+          table: "orders",
+          columns: ["score"],
+          ifNotExists: false,
+        },
+      }),
+    );
+    expect(dupErr["success"]).toBe(false);
+    expect(dupErr["code"]).toBe("INDEX_ALREADY_EXISTS");
+
+    const diffTblErr = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "idx_orders_score",
+          table: "users_unique",
+          columns: ["username"],
+          ifNotExists: true,
+        },
+      }),
+    );
+    expect(diffTblErr["success"]).toBe(false);
+    expect(diffTblErr["code"]).toBe("INDEX_EXISTS_ON_DIFFERENT_TABLE");
+
+    const uniqueConflict = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "idx_orders_status_uniq",
+          table: "orders",
+          columns: ["status"],
+          unique: true,
+        },
+      }),
+    );
+    expect(uniqueConflict["success"]).toBe(false);
+    expect(uniqueConflict["code"]).toBe("CONSTRAINT_VIOLATION");
+
+    const errorCases: {
+      tool: "sqlite_get_indexes" | "sqlite_create_index";
+      args: Record<string, unknown>;
+      expectedCode: string;
+    }[] = [
+      {
+        tool: "sqlite_create_index",
+        args: { indexName: "idx_v", table: "v_order_emails", columns: ["id"] },
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: { indexName: "idx_fts", table: "docs_fts", columns: ["title"] },
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "idx_fts_sh",
+          table: "docs_fts_data",
+          columns: ["id"],
+        },
+        expectedCode: "SHADOW_TABLE_PROTECTED",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "idx_rt_sh",
+          table: "bounds_rtree_node",
+          columns: ["nodeno"],
+        },
+        expectedCode: "SHADOW_TABLE_PROTECTED",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "sqlite_bad_idx",
+          table: "orders",
+          columns: ["status"],
+        },
+        expectedCode: "RESERVED_NAME",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "idx_spatial_ref_sys_x",
+          table: "orders",
+          columns: ["status"],
+        },
+        expectedCode: "SYSTEM_INDEX_PROTECTED",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "idx_sys_tbl",
+          table: "spatial_ref_sys",
+          columns: ["srid"],
+        },
+        expectedCode: "SYSTEM_TABLE_PROTECTED",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "idx_missing_tbl",
+          table: "missing_tbl_xyz",
+          columns: ["id"],
+        },
+        expectedCode: "TABLE_NOT_FOUND",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "idx_missing_col",
+          table: "orders",
+          columns: ["missing_col_xyz"],
+        },
+        expectedCode: "COLUMN_NOT_FOUND",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "idx_missing_db",
+          table: "orders",
+          columns: ["status"],
+          schema: "missing_db_xyz",
+        },
+        expectedCode: "DATABASE_NOT_FOUND",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "idx_unsafe_where",
+          table: "orders",
+          columns: ["status"],
+          where: "amount > 0; DROP TABLE orders",
+        },
+        expectedCode: "INVALID_EXPRESSION",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "idx_nondet",
+          table: "orders",
+          columns: ["datetime('now')"],
+        },
+        expectedCode: "NON_DETERMINISTIC_FUNCTION",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: { indexName: "idx_empty_cols", table: "orders", columns: [] },
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {},
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "idx_unk",
+          table: "orders",
+          columns: ["status"],
+          extraUnknownParam: true,
+        },
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_get_indexes",
+        args: { table: "missing_tbl_xyz" },
+        expectedCode: "TABLE_NOT_FOUND",
+      },
+      {
+        tool: "sqlite_get_indexes",
+        args: { schema: "missing_db_xyz" },
+        expectedCode: "DATABASE_NOT_FOUND",
+      },
+      {
+        tool: "sqlite_get_indexes",
+        args: { table: "orders", extraUnknownParam: true },
+        expectedCode: "VALIDATION_ERROR",
+      },
+    ];
+
+    for (const c of errorCases) {
+      const rawCall = await client.callTool({
+        name: c.tool,
+        arguments: c.args,
+      });
+      if (Object.keys(c.args).length === 0 && c.tool === "sqlite_create_index") {
+        expect(rawCall.isError).not.toBe(true);
+      }
+      const res = extractToolPayload(rawCall);
+      expect(res["success"], `${c.tool} ${JSON.stringify(c.args)}`).toBe(false);
+      expect(res["code"], `${c.tool} ${JSON.stringify(c.args)}`).toBe(
+        c.expectedCode,
+      );
+    }
+
+    for (const nonPlain of [
+      new Date(),
+      /pattern/,
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(4),
+    ]) {
+      const getNonPlain = await directTools.get("sqlite_get_indexes")?.(
+        nonPlain,
+      );
+      expect(isRecord(getNonPlain) && getNonPlain["success"]).toBe(false);
+      expect(isRecord(getNonPlain) && getNonPlain["code"]).toBe(
+        "VALIDATION_ERROR",
+      );
+
+      const createNonPlain = await directTools.get("sqlite_create_index")?.(
+        nonPlain,
+      );
+      expect(isRecord(createNonPlain) && createNonPlain["success"]).toBe(false);
+      expect(isRecord(createNonPlain) && createNonPlain["code"]).toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+  });
+});

@@ -10,11 +10,13 @@ import { formatHandlerError, ValidationError } from "../../../../utils/errors/in
 import { validateSafeExpression } from "../../../../utils/validate-json-path.js";
 import {
   CreateIndexSchema,
+  CreateIndexValidationSchema,
   CreateIndexOutputSchema,
 } from "../../schemas/schema.js";
 import {
   isSpatialiteSystemIndex,
   isSpatialiteSystemTable,
+  collectShadowTablesInSchema,
   validateTargetIdentifier,
   formatIndexColumn,
   getDatabaseSchemas,
@@ -43,7 +45,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = CreateIndexSchema.parse(params);
+        input = CreateIndexValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -104,6 +106,22 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
       ) {
         return formatHandlerError(
           new ValidationError(`Cannot create index on system table '${input.table}'`, "SYSTEM_TABLE_PROTECTED"),
+        );
+      }
+      const shadowTablesLower = await collectShadowTablesInSchema(
+        adapter,
+        targetSchema,
+      );
+      if (shadowTablesLower.has(actualTableName.toLowerCase())) {
+        return formatHandlerError(
+          new ValidationError(
+            `Cannot create index on virtual-table shadow table '${input.table}'`,
+            "SHADOW_TABLE_PROTECTED",
+            {
+              suggestion:
+                "This is an internal shadow table owned by a virtual table (e.g., FTS5 '_data'/'_idx'/'_config'/'_docsize' or R-Tree '_node'/'_parent'/'_rowid'). Create indexes on regular base tables instead.",
+            },
+          ),
         );
       }
       const parsedActualIdx = parseTableReference(actualIndexName);

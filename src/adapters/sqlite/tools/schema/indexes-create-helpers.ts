@@ -6,7 +6,7 @@ import type { z } from "zod";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 import { ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
-import { CreateIndexSchema } from "../../schemas/schema.js";
+import { CreateIndexValidationSchema } from "../../schemas/schema.js";
 import {
   isEntirelyQuotedIdentifier,
   validateTargetIdentifier,
@@ -17,10 +17,10 @@ import {
   resolveScopedTableRef,
 } from "./system-filters.js";
 
-export type CreateIndexInput = z.infer<typeof CreateIndexSchema>;
+export type CreateIndexInput = z.infer<typeof CreateIndexValidationSchema>;
 
 export function reparseSwappedColumns(rawCol: string): string[] {
-  const parsed = CreateIndexSchema.safeParse({ indexName: "idx", table: "tbl", columns: rawCol });
+  const parsed = CreateIndexValidationSchema.safeParse({ indexName: "idx", table: "tbl", columns: rawCol });
   return parsed.success ? parsed.data.columns : [rawCol];
 }
 

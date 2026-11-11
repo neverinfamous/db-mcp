@@ -6,6 +6,8 @@ import {
 } from "../../../../utils/identifiers.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { validateSafeExpression } from "../../../../utils/validate-json-path.js";
+import { extractVirtualTableModule } from "../virtual/helpers.js";
+import type { ReadAdapter } from "./schema-resolution.js";
 
 const SPATIALITE_SYSTEM_PREFIXES = [
   "geometry_columns", "spatial_ref_sys", "spatialite_history", "sql_statements_log",
@@ -347,6 +349,72 @@ export function formatIndexColumn(
     sql: `${working}${collateSuffix}${dirSuffix}`,
     exprSql: working,
   };
+}
+
+// [INVARIANT] Collect virtual-table shadow tables via both pragma_table_list
+// (Native + SQLite 3.37+) and sqlite_master virtual-table module inspection (WASM parity).
+export async function collectShadowTablesInSchema(
+  adapter: ReadAdapter,
+  schemaName: string,
+): Promise<Set<string>> {
+  const shadowTablesLower = new Set<string>();
+  try {
+    const shadowRes = await adapter.executeReadQuery(
+      `SELECT name FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND type = 'shadow'`,
+      [schemaName],
+    );
+    for (const row of shadowRes.rows ?? []) {
+      const name = row["name"];
+      if (typeof name === "string" && name !== "") {
+        shadowTablesLower.add(name.toLowerCase());
+      }
+    }
+  } catch {
+    // Fallback below when pragma_table_list is unavailable
+  }
+
+  try {
+    const masterTable =
+      schemaName.toLowerCase() === "temp"
+        ? "sqlite_temp_master"
+        : `${quoteSingleIdentifier(schemaName)}.sqlite_master`;
+    const sqlResult = await adapter.executeReadQuery(
+      `SELECT name, sql FROM ${masterTable} WHERE type = 'table'`,
+    );
+    for (const row of sqlResult.rows ?? []) {
+      const rawName = row["name"];
+      const rawSql = row["sql"];
+      if (typeof rawName !== "string" || typeof rawSql !== "string") continue;
+      const stripped = rawSql
+        .replace(/^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/))*\s*/, "")
+        .trim();
+      if (!/^CREATE\s+VIRTUAL\s+TABLE\b/i.test(stripped)) continue;
+      const baseLower = rawName.toLowerCase();
+      const moduleName = extractVirtualTableModule(rawSql).toLowerCase();
+      if (moduleName.startsWith("fts")) {
+        for (const suffix of [
+          "_data",
+          "_idx",
+          "_content",
+          "_docsize",
+          "_config",
+          "_segments",
+          "_segdir",
+          "_stat",
+        ]) {
+          shadowTablesLower.add(`${baseLower}${suffix}`);
+        }
+      } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
+        for (const suffix of ["_node", "_parent", "_rowid"]) {
+          shadowTablesLower.add(`${baseLower}${suffix}`);
+        }
+      }
+    }
+  } catch {
+    // Ignore errors on inaccessible schemas
+  }
+
+  return shadowTablesLower;
 }
 
 export * from "./schema-resolution.js";
