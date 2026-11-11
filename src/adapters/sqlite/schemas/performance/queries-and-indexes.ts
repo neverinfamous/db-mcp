@@ -131,9 +131,14 @@ export const coerceBoolean = (val: unknown): unknown => {
 // Performance Query & Index Inputs
 // =============================================================================
 
+// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({}) or z.preprocess()
+// so McpServer.normalizeObjectSchema() preserves properties and additionalProperties: false in tools/list.
+// Defaulting `query` to "" allows MCP callers to supply documented `sql`/`statement` aliases without failing pre-handler validation.
 export const ExplainQuerySchema = z
   .object({
-    query: z.string().describe("The SQL query to explain"),
+    query: z
+      .preprocess(nullToUndefined, z.string().default(""))
+      .describe("The SQL query to explain"),
     sql: z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for query"),
@@ -162,7 +167,9 @@ export type ExplainQueryInput = z.infer<typeof ExplainQuerySchema>;
 
 export const QueryCostSchema = z
   .object({
-    query: z.string().describe("The SQL query to estimate cost for"),
+    query: z
+      .preprocess(nullToUndefined, z.string().default(""))
+      .describe("The SQL query to estimate cost for"),
     sql: z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for query"),

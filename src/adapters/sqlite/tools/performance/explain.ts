@@ -45,7 +45,7 @@ function cleanAndNormalizeExplainSql(rawSql: string): string {
 }
 
 function normalizeExplainParams(params: unknown): unknown {
-  const mapped = mapStrictAliases(params, {
+  const mapped = mapStrictAliases(params === undefined ? {} : params, {
     q: "query",
     sqlQuery: "query",
     sql_query: "query",
