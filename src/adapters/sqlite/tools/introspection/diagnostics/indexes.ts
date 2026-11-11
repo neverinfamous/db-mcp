@@ -90,7 +90,9 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Index Audit"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const normalizedRaw = normalizeIndexAuditRawParams(params);
+        const normalizedRaw = normalizeIndexAuditRawParams(
+          params === undefined ? {} : params,
+        );
         const mappedParams = mapStrictAliases(normalizedRaw, {
           tableName: "table", table_name: "table", target: "table", name: "table", tbl: "table",
           database: "schema", db: "schema", alias: "schema",

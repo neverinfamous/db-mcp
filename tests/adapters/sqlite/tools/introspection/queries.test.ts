@@ -6,6 +6,11 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
+import {
+  IndexAuditSchema,
+  QueryPlanSchema,
+} from "../../../../../src/adapters/sqlite/schemas/introspection.js";
 import { createTestAdapter, type TestAdapter } from "../../../../utils/test-adapter.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 
@@ -291,6 +296,51 @@ describe("Introspection Query Tools", () => {
       expect(cmMulti.success).toBe(true);
       expect(cmMulti.summary.missingComposite).toBeGreaterThanOrEqual(2);
     });
+
+    it("should expose MCP JSON Schema properties, handle undefined params, and remain idempotent after SDK pre-parse", async () => {
+      expect(IndexAuditSchema._zod.def.type).toBe("object");
+      const jsonSchema = z.toJSONSchema(IndexAuditSchema, { io: "input" });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.required).toBeUndefined();
+      expect(jsonSchema.additionalProperties).toBe(false);
+      expect(
+        jsonSchema.properties !== undefined &&
+          "table" in jsonSchema.properties &&
+          "schema" in jsonSchema.properties &&
+          "excludeSystemTables" in jsonSchema.properties &&
+          "minSeverity" in jsonSchema.properties &&
+          "recommendComposite" in jsonSchema.properties &&
+          "queriesToAnalyze" in jsonSchema.properties,
+      ).toBe(true);
+
+      const undefRes = (await tools.get("sqlite_index_audit")?.(undefined)) as {
+        success: boolean;
+        totalIndexes?: number;
+      };
+      expect(undefRes.success).toBe(true);
+      expect(undefRes.totalIndexes).toBeDefined();
+
+      const preParsed = IndexAuditSchema.parse({
+        table: "employees",
+        schema: "main",
+        excludeSystemTables: true,
+        minSeverity: "warning",
+        recommendComposite: true,
+        queriesToAnalyze: [
+          {
+            sql: "SELECT * FROM employees WHERE dept_id = ?",
+            parameters: [1],
+          },
+        ],
+      });
+      const preParsedRes = (await tools.get("sqlite_index_audit")?.(preParsed)) as {
+        success: boolean;
+        summary?: { missingFk: number; missingComposite: number };
+      };
+      expect(preParsedRes.success).toBe(true);
+      expect(preParsedRes.summary?.missingFk).toBeGreaterThanOrEqual(1);
+      expect(preParsedRes.summary?.missingComposite).toBeGreaterThanOrEqual(1);
+    });
   });
 
   // ===========================================================================
@@ -491,6 +541,39 @@ describe("Introspection Query Tools", () => {
       expect(upperKeywordTableCoverPlan.plan[0]?.table).toBe("TABLE");
       expect(upperKeywordTableCoverPlan.plan[0]?.scanType).toBe("covering_index");
       expect(upperKeywordTableCoverPlan.analysis.coveringIndexes).toContain("idx space name");
+    });
+
+    it("should expose MCP JSON Schema properties, handle undefined params, and remain idempotent after SDK pre-parse", async () => {
+      expect(QueryPlanSchema._zod.def.type).toBe("object");
+      const jsonSchema = z.toJSONSchema(QueryPlanSchema, { io: "input" });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.additionalProperties).toBe(false);
+      expect(
+        jsonSchema.properties !== undefined &&
+          "sql" in jsonSchema.properties &&
+          "query" in jsonSchema.properties &&
+          "parameters" in jsonSchema.properties,
+      ).toBe(true);
+
+      const undefRes = (await tools.get("sqlite_query_plan")?.(undefined)) as {
+        success: boolean;
+        code?: string;
+        error?: string;
+      };
+      expect(undefRes.success).toBe(false);
+      expect(undefRes.code).toBe("VALIDATION_ERROR");
+      expect(undefRes.error).toContain("sql");
+
+      const preParsed = QueryPlanSchema.parse({
+        query: "SELECT * FROM employees WHERE id = :id",
+        parameters: { id: 1 },
+      });
+      const preParsedRes = (await tools.get("sqlite_query_plan")?.(preParsed)) as {
+        success: boolean;
+        analysis?: { indexScans: string[] };
+      };
+      expect(preParsedRes.success).toBe(true);
+      expect(preParsedRes.analysis?.indexScans).toContain("employees");
     });
   });
 });

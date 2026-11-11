@@ -54,7 +54,9 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Query Plan"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const mappedParams = mapStrictAliases(params, {
+        const mappedParams = mapStrictAliases(
+          params === undefined ? {} : params,
+          {
           statement: "sql",
           q: "sql",
           sqlQuery: "sql",

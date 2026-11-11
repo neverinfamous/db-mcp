@@ -228,6 +228,8 @@ const coerceQueriesToAnalyze = (val: unknown): unknown => {
   return val;
 };
 
+// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({})
+// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
 export const IndexAuditSchema = z
   .object({
     table: z
@@ -236,44 +238,41 @@ export const IndexAuditSchema = z
     schema: z
       .preprocess(coerceSingleString, z.string().optional())
       .describe("Optional database schema name (default: 'main')"),
-    excludeSystemTables: z.preprocess(
-      coerceBoolean,
-      z.boolean().optional().describe("Exclude SpatiaLite system tables from audit findings (default: true)"),
-    ),
-    minSeverity: z.preprocess(
-      coerceLowerEnum,
-      z.enum(["info", "warning", "error"]).optional().describe("Minimum severity to include in findings (default: all). Reduces payload for large databases."),
-    ),
-    recommendComposite: z.preprocess(
-      coerceBoolean,
-      z.boolean().optional().describe("Analyze queriesToAnalyze to recommend composite/partial indexes"),
-    ),
-    queriesToAnalyze: z.preprocess(
-      coerceQueriesToAnalyze,
-      z
-        .array(
-          z.union([
-            z.string(),
-            z
-              .object({
-                sql: z.string().describe("The SQL query string to analyze"),
-                parameters: z
-                  .preprocess(
-                    coerceBindParams,
-                    z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional(),
-                  )
-                  .describe("Optional parameters to bind to the query"),
-              })
-              .strict(),
-          ]),
-        )
-        .max(50, "Maximum 50 queries can be analyzed at once")
-        .optional()
-        .describe("Queries to analyze using EXPLAIN QUERY PLAN (used if recommendComposite is true, max 50). Can be string or {sql, parameters}."),
-    ),
+    excludeSystemTables: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Exclude SpatiaLite system tables from audit findings (default: true)"),
+    minSeverity: z
+      .preprocess(coerceLowerEnum, z.enum(["info", "warning", "error"]).optional())
+      .describe("Minimum severity to include in findings (default: all). Reduces payload for large databases."),
+    recommendComposite: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Analyze queriesToAnalyze to recommend composite/partial indexes"),
+    queriesToAnalyze: z
+      .preprocess(
+        coerceQueriesToAnalyze,
+        z
+          .array(
+            z.union([
+              z.string(),
+              z
+                .object({
+                  sql: z.string().describe("The SQL query string to analyze"),
+                  parameters: z
+                    .preprocess(
+                      coerceBindParams,
+                      z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional(),
+                    )
+                    .describe("Optional parameters to bind to the query"),
+                })
+                .strict(),
+            ]),
+          )
+          .max(50, "Maximum 50 queries can be analyzed at once")
+          .optional(),
+      )
+      .describe("Queries to analyze using EXPLAIN QUERY PLAN (used if recommendComposite is true, max 50). Can be string or {sql, parameters}."),
   })
-  .strict()
-  .default({});
+  .strict();
 
 export type IndexAuditInput = z.infer<typeof IndexAuditSchema>;
 
