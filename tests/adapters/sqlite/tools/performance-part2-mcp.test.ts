@@ -1,0 +1,454 @@
+/**
+ * Performance Part 2 MCP Contract & Schema Strictness Tests
+ *
+ * End-to-end MCP protocol (`McpServer` + `InMemoryTransport`) and regression
+ * tests for `sqlite_index_hit_rate` and `sqlite_detect_query_anomalies`:
+ * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, all properties listed)
+ * - MCP `tools/call` acceptance of `tableName`/`tbl`/`name`/dotted-column aliases
+ * - Strict rejection of unknown keys and missing/null table inputs
+ * - Exclusion of FTS5 shadow table indexes when `excludeSystemIndexes: true`
+ * - FTS5 text column and untyped pure-text VIEW column handling in anomaly detection
+ * - `<`, `>`, `<=`, `>=`, `<>` comparison operators in `conditions` and `whereClause`
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  IndexHitRateSchema,
+  DetectAnomaliesSchema,
+} from "../../../../src/adapters/sqlite/schemas/performance.js";
+import { applyErrorPatch } from "../../../../src/server/patches.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../utils/test-adapter.js";
+import { isRecord } from "../../../../src/utils/type-guards.js";
+
+function extractToolPayload(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(callResult.structuredContent)) {
+    return callResult.structuredContent;
+  }
+  const content = Array.isArray(callResult.content) ? callResult.content : [];
+  const first = content[0];
+  if (isRecord(first) && typeof first["text"] === "string") {
+    const raw = first["text"];
+    const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+      raw,
+    );
+    const jsonText = match?.[1] ?? raw;
+    try {
+      const parsed: unknown = JSON.parse(jsonText);
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      return { rawText: raw };
+    }
+  }
+  return {};
+}
+
+function extractErrorText(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): string {
+  const content = Array.isArray(callResult.content) ? callResult.content : [];
+  const first = content[0];
+  return isRecord(first) && typeof first["text"] === "string"
+    ? first["text"]
+    : "";
+}
+
+describe("Performance Tools Part 2 (Index Hit Rate & Detect Query Anomalies MCP Contract)", () => {
+  let adapter: TestAdapter;
+  let mcpServer: McpServer;
+  let client: Client;
+  let directTools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE sales (id INTEGER PRIMARY KEY, sku TEXT UNIQUE, product TEXT, price REAL, quantity INTEGER)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_sales_price ON sales(price)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO sales (id, sku, product, price, quantity) VALUES " +
+        "(1,'S1','A',10.0,5),(2,'S2','B',10.5,6),(3,'S3','C',9.8,5)," +
+        "(4,'S4','D',10.2,5),(5,'S5','E',10.1,6),(6,'S6','F',9.9,5)," +
+        "(7,'S7','G',10.0,5),(8,'S8','H',10.3,6),(9,'S9','I',9.7,5)," +
+        "(10,'S10','J',500.0,100)",
+    );
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE wor_metrics (code TEXT PRIMARY KEY, latency REAL) WITHOUT ROWID",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO wor_metrics VALUES ('m1', 12.5), ('m2', 13.0)",
+    );
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE audit_fts_logs (id INTEGER PRIMARY KEY, msg TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_audit_fts_msg ON audit_fts_logs(msg)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO audit_fts_logs VALUES (1, 'ok')",
+    );
+
+    await adapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE docs_fts USING fts5(title, body)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO docs_fts (title, body) VALUES ('sqlite guide', 'wal mode indexing'), ('query tuning', 'covering index stats')",
+    );
+
+    await adapter.executeWriteQuery("ANALYZE");
+
+    directTools = new Map();
+    const context = { scopes: ["read", "write", "admin"] };
+    for (const def of adapter.getToolDefinitions()) {
+      directTools.set(def.name, (p) => def.handler(p, context as never));
+    }
+
+    mcpServer = new McpServer({ name: "test-perf-part2", version: "1.0.0" });
+    applyErrorPatch(mcpServer);
+    adapter.registerTools(mcpServer, {
+      raw: "performance,-codemode",
+      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+      enabledGroups: new Set(["performance"]),
+      excludedTools: new Set(),
+      includedTools: new Set(),
+    });
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await mcpServer.connect(serverTransport);
+    await client.connect(clientTransport);
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await mcpServer.close();
+    await adapter.disconnect();
+  });
+
+  it("should expose full MCP JSON Schema properties and additionalProperties: false on both tools", async () => {
+    expect(IndexHitRateSchema._zod.def.type).toBe("object");
+    expect(DetectAnomaliesSchema._zod.def.type).toBe("object");
+
+    const hitRateJson = z.toJSONSchema(IndexHitRateSchema, { io: "input" });
+    expect(hitRateJson.type).toBe("object");
+    expect(hitRateJson.additionalProperties).toBe(false);
+    expect(hitRateJson.required).toBeUndefined();
+    const expectedHitRateProps = [
+      "alias",
+      "database",
+      "db",
+      "excludeSystem",
+      "excludeSystemIndexes",
+      "includeSystem",
+      "includeSystemIndexes",
+      "name",
+      "schema",
+      "table",
+      "tableName",
+      "tbl",
+    ];
+    expect(
+      hitRateJson.properties !== undefined
+        ? Object.keys(hitRateJson.properties).sort()
+        : [],
+    ).toEqual(expectedHitRateProps);
+
+    const anomaliesJson = z.toJSONSchema(DetectAnomaliesSchema, {
+      io: "input",
+    });
+    expect(anomaliesJson.type).toBe("object");
+    expect(anomaliesJson.additionalProperties).toBe(false);
+    expect(anomaliesJson.required).toBeUndefined();
+    const expectedAnomaliesProps = [
+      "alias",
+      "col",
+      "column",
+      "columnName",
+      "columns",
+      "condition",
+      "conditions",
+      "database",
+      "db",
+      "filter",
+      "limit",
+      "name",
+      "schema",
+      "table",
+      "tableName",
+      "tbl",
+      "threshold",
+      "where",
+      "whereClause",
+    ];
+    expect(
+      anomaliesJson.properties !== undefined
+        ? Object.keys(anomaliesJson.properties).sort()
+        : [],
+    ).toEqual(expectedAnomaliesProps);
+
+    const listed = await client.listTools();
+    const hitRateTool = listed.tools.find(
+      (t) => t.name === "sqlite_index_hit_rate",
+    );
+    expect(hitRateTool?.inputSchema.additionalProperties).toBe(false);
+    expect(hitRateTool?.inputSchema.required).toBeUndefined();
+    expect(
+      hitRateTool?.inputSchema.properties !== undefined
+        ? Object.keys(hitRateTool.inputSchema.properties).sort()
+        : [],
+    ).toEqual(expectedHitRateProps);
+
+    const anomaliesTool = listed.tools.find(
+      (t) => t.name === "sqlite_detect_query_anomalies",
+    );
+    expect(anomaliesTool?.inputSchema.additionalProperties).toBe(false);
+    expect(anomaliesTool?.inputSchema.required).toBeUndefined();
+    expect(
+      anomaliesTool?.inputSchema.properties !== undefined
+        ? Object.keys(anomaliesTool.inputSchema.properties).sort()
+        : [],
+    ).toEqual(expectedAnomaliesProps);
+  });
+
+  it("should exclude FTS5 shadow table indexes when excludeSystemIndexes is true while preserving WITHOUT ROWID and *_fts* user tables", async () => {
+    const rawAll = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_index_hit_rate",
+        arguments: {},
+      }),
+    );
+    expect(rawAll["success"]).toBe(true);
+    const rawRates = Array.isArray(rawAll["hitRates"])
+      ? (rawAll["hitRates"] as Record<string, unknown>[])
+      : [];
+    expect(
+      rawRates.some(
+        (r) =>
+          typeof r["table"] === "string" && r["table"].startsWith("docs_fts_"),
+      ),
+    ).toBe(true);
+
+    for (const args of [
+      { excludeSystemIndexes: true },
+      { excludeSystem: true },
+      { includeSystemIndexes: false },
+      { includeSystem: false },
+    ]) {
+      const filtered = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_index_hit_rate",
+          arguments: args,
+        }),
+      );
+      expect(filtered["success"]).toBe(true);
+      const rates = Array.isArray(filtered["hitRates"])
+        ? (filtered["hitRates"] as Record<string, unknown>[])
+        : [];
+      const indexNames = rates.map((r) => r["index"]);
+      const tableNames = rates.map((r) => r["table"]);
+
+      expect(indexNames).toContain("idx_sales_price");
+      expect(indexNames).toContain("idx_audit_fts_msg");
+      expect(tableNames).toContain("wor_metrics");
+      expect(
+        rates.some(
+          (r) =>
+            r["index"] === null ||
+            (typeof r["index"] === "string" &&
+              r["index"].startsWith("sqlite_autoindex_")) ||
+            (typeof r["table"] === "string" &&
+              r["table"].startsWith("docs_fts_")),
+        ),
+      ).toBe(false);
+    }
+  });
+
+  it("should accept table aliases over MCP tools/call and reject missing or unknown properties on both tools", async () => {
+    for (const args of [
+      { tableName: "sales", column: "price" },
+      { tbl: "sales", col: "price" },
+      { name: "sales", columnName: "price" },
+      { table: null, tableName: "sales", column: "price" },
+      { column: "sales.price" },
+      { columns: ["sales.price", "sales.quantity"] },
+    ]) {
+      const callRes = await client.callTool({
+        name: "sqlite_detect_query_anomalies",
+        arguments: args,
+      });
+      expect(callRes.isError).not.toBe(true);
+      const payload = extractToolPayload(callRes);
+      expect(payload["success"]).toBe(true);
+      expect(Number(payload["totalAnomalies"])).toBeGreaterThanOrEqual(1);
+    }
+
+    for (const badArgs of [{}, { table: null }]) {
+      const emptyCall = await client.callTool({
+        name: "sqlite_detect_query_anomalies",
+        arguments: badArgs,
+      });
+      const payload = extractToolPayload(emptyCall);
+      expect(payload["success"]).toBe(false);
+      expect(payload["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    const directNull = (await directTools.get("sqlite_detect_query_anomalies")?.({
+      table: null,
+    })) as { success: boolean; code?: string };
+    expect(directNull.success).toBe(false);
+    expect(directNull.code).toBe("VALIDATION_ERROR");
+
+    for (const [toolName, args] of [
+      ["sqlite_index_hit_rate", { table: "sales", unexpectedKey: true }],
+      [
+        "sqlite_detect_query_anomalies",
+        { table: "sales", unexpectedKey: true },
+      ],
+    ] as const) {
+      const mcpUnknown = await client.callTool({
+        name: toolName,
+        arguments: args,
+      });
+      expect(mcpUnknown.isError).toBe(true);
+      expect(extractErrorText(mcpUnknown)).toContain("unexpectedKey");
+
+      const directUnknown = (await directTools.get(toolName)?.(args)) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(directUnknown.success).toBe(false);
+      expect(directUnknown.code).toBe("VALIDATION_ERROR");
+    }
+  });
+
+  it("should support <, >, <=, >=, and <> comparison operators in conditions and whereClause over MCP", async () => {
+    const condRes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_query_anomalies",
+        arguments: {
+          table: "sales",
+          column: "price",
+          threshold: 1.5,
+          conditions: [
+            { column: "id", operator: ">=", value: 1 },
+            { column: "id", operator: "<=", value: 10 },
+            { column: "quantity", operator: "<>", value: 0 },
+            { column: "price", operator: ">", value: 0 },
+          ],
+        },
+      }),
+    );
+    expect(condRes["success"]).toBe(true);
+    expect(condRes["totalAnomalies"]).toBe(1);
+
+    const whereRes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_query_anomalies",
+        arguments: {
+          table: "sales",
+          column: "price",
+          threshold: 2.0,
+          whereClause: "price < 100 AND id > 0",
+        },
+      }),
+    );
+    expect(whereRes["success"]).toBe(true);
+    expect(whereRes["totalAnomalies"]).toBe(0);
+  });
+
+  it("should exclude FTS5 text columns and pure-text VIEW expression columns while preserving numeric UNINDEXED FTS5 and empty dynamic tables", async () => {
+    const ftsAuto = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_query_anomalies",
+        arguments: { table: "docs_fts" },
+      }),
+    );
+    expect(ftsAuto["success"]).toBe(true);
+    expect(ftsAuto["totalColumnsAnalyzed"]).toBe(0);
+    expect(ftsAuto["summary"]).toBe("No numeric columns found to analyze.");
+
+    const ftsExplicit = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_query_anomalies",
+        arguments: { table: "docs_fts", column: "title" },
+      }),
+    );
+    expect(ftsExplicit["success"]).toBe(false);
+    expect(ftsExplicit["code"]).toBe("VALIDATION_ERROR");
+
+    await adapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE docs_fts_num USING fts5(title, score UNINDEXED)",
+    );
+    for (let i = 1; i <= 10; i++) {
+      await adapter.executeWriteQuery(
+        `INSERT INTO docs_fts_num (title, score) VALUES ('doc_${String(i)}', 10)`,
+      );
+    }
+    await adapter.executeWriteQuery(
+      "INSERT INTO docs_fts_num (title, score) VALUES ('outlier_doc', 500)",
+    );
+
+    const ftsUnindexedAuto = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_query_anomalies",
+        arguments: { table: "docs_fts_num" },
+      }),
+    );
+    expect(ftsUnindexedAuto["success"]).toBe(true);
+    expect(ftsUnindexedAuto["totalColumnsAnalyzed"]).toBe(1);
+    expect(ftsUnindexedAuto["totalAnomalies"]).toBe(1);
+
+    await adapter.executeWriteQuery(
+      "CREATE VIEW v_sales_expr AS SELECT id, UPPER(product) AS upper_prod, price * 2 AS double_price FROM sales",
+    );
+    const viewAuto = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_query_anomalies",
+        arguments: { table: "v_sales_expr" },
+      }),
+    );
+    expect(viewAuto["success"]).toBe(true);
+    expect(viewAuto["totalColumnsAnalyzed"]).toBe(2);
+    expect(viewAuto["totalAnomalies"]).toBe(1);
+
+    const viewWildcard = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_query_anomalies",
+        arguments: { table: "v_sales_expr", column: "*" },
+      }),
+    );
+    expect(viewWildcard["success"]).toBe(true);
+    expect(viewWildcard["totalColumnsAnalyzed"]).toBe(2);
+
+    await adapter.executeWriteQuery("CREATE TABLE dyn_empty (val)");
+    const dynAuto = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_query_anomalies",
+        arguments: { table: "dyn_empty" },
+      }),
+    );
+    expect(dynAuto["success"]).toBe(true);
+    expect(dynAuto["totalColumnsAnalyzed"]).toBe(1);
+    expect(dynAuto["totalAnomalies"]).toBe(0);
+  });
+});

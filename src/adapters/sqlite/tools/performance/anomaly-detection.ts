@@ -23,6 +23,7 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   PerformanceDetectAnomaliesOutputSchema,
   DetectAnomaliesSchema,
+  DetectAnomaliesValidationSchema,
 } from "../../schemas/performance.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
@@ -58,7 +59,7 @@ export function createDetectQueryAnomaliesTool(
     annotations: readOnly("Detect Data Anomalies"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = DetectAnomaliesSchema.parse(
+        const input = DetectAnomaliesValidationSchema.parse(
           preprocessDetectAnomaliesInput(params),
         );
 

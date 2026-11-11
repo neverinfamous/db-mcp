@@ -23,6 +23,7 @@ import {
 import {
   PerformanceIndexHitRateOutputSchema,
   IndexHitRateSchema,
+  IndexHitRateValidationSchema,
 } from "../../schemas/performance.js";
 
 export function validateTableIdentifierSyntax(tableName: string): void {
@@ -221,7 +222,7 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Index Hit Rate"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = IndexHitRateSchema.parse(params ?? {});
+        const input = IndexHitRateValidationSchema.parse(params);
 
         const pickStrWithAlias = (
           primary: string | undefined,
@@ -254,7 +255,7 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
           input.excludeSystem ??
           (rawIncludeSys !== undefined ? !rawIncludeSys : false);
 
-        let validatedSchema: string | undefined;
+        let statSchema = "main";
         let extraWhere = "";
         const queryParams: unknown[] = [];
         let statTable = `${quoteSingleIdentifier("main")}.sqlite_stat1`;
@@ -265,9 +266,9 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
             targetSchema,
             targetTable,
           );
-          validatedSchema = resolved.validatedSchema;
+          statSchema = resolved.validatedSchema;
           targetTable = resolved.effectiveTable;
-          statTable = `${quoteSingleIdentifier(validatedSchema)}.sqlite_stat1`;
+          statTable = `${quoteSingleIdentifier(statSchema)}.sqlite_stat1`;
           if (resolved.matchedTable !== undefined) {
             extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
             queryParams.push(resolved.matchedTable);
@@ -276,9 +277,8 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
           validateTableIdentifierSyntax(targetTable);
           try {
             const resolved = await validateTableExists(adapter, targetTable);
-            const resolvedSchema =
-              resolved.schema !== "" ? resolved.schema : "main";
-            statTable = `${quoteSingleIdentifier(resolvedSchema)}.sqlite_stat1`;
+            statSchema = resolved.schema !== "" ? resolved.schema : "main";
+            statTable = `${quoteSingleIdentifier(statSchema)}.sqlite_stat1`;
             extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
             queryParams.push(resolved.table);
           } catch (err: unknown) {
@@ -291,7 +291,7 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
               matchedDb !== undefined &&
               !targetTable.trim().includes(".")
             ) {
-              validatedSchema = matchedDb;
+              statSchema = matchedDb;
               statTable = `${quoteSingleIdentifier(matchedDb)}.sqlite_stat1`;
               targetTable = undefined;
             } else if (
@@ -300,9 +300,8 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
               !rawCand.startsWith(".")
             ) {
               const resolved = await validateTableExists(adapter, rawCand);
-              const resolvedSchema =
-                resolved.schema !== "" ? resolved.schema : "main";
-              statTable = `${quoteSingleIdentifier(resolvedSchema)}.sqlite_stat1`;
+              statSchema = resolved.schema !== "" ? resolved.schema : "main";
+              statTable = `${quoteSingleIdentifier(statSchema)}.sqlite_stat1`;
               extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
               queryParams.push(resolved.table);
             } else {
@@ -318,6 +317,24 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
           // Attempt to read from sqlite_stat1 if ANALYZE has been run
           const result = await adapter.executeReadQuery(`SELECT tbl as table_name, idx as index_name, stat FROM ${statTable}${extraWhere}`, queryParams);
           const rawRows = result.rows ?? [];
+          // [INVARIANT] FTS5 and R-Tree WITHOUT ROWID backing tables appear in sqlite_stat1
+          // with idx = tbl rather than sqlite_autoindex_*; exclude pragma_table_list type='shadow'.
+          const shadowTables = new Set<string>();
+          if (excludeSystem && rawRows.length > 0) {
+            try {
+              const shadowRes = await adapter.executeReadQuery(
+                `SELECT name FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND type = 'shadow'`,
+                [statSchema],
+              );
+              for (const sr of shadowRes.rows ?? []) {
+                if (typeof sr["name"] === "string") {
+                  shadowTables.add(sr["name"].toLowerCase());
+                }
+              }
+            } catch {
+              // Ignore if pragma_table_list is unavailable
+            }
+          }
           const filteredRows = excludeSystem
             ? rawRows.filter((r: Record<string, unknown>) => {
                 const tblName =
@@ -328,7 +345,8 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
                 if (
                   idxName.toLowerCase().startsWith("sqlite_autoindex_") ||
                   isSpatialiteSystemIndex(idxName) ||
-                  isSpatialiteSystemTable(tblName)
+                  isSpatialiteSystemTable(tblName) ||
+                  shadowTables.has(tblName.toLowerCase())
                 ) {
                   return false;
                 }

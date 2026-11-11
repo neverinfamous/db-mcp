@@ -275,6 +275,19 @@ const unwrapIndexHitRateInput = (val: unknown): unknown => {
   }
   if (typeof val === "object") {
     const out: Record<string, unknown> = { ...(val as Record<string, unknown>) };
+    const snakeAliases: [string, string][] = [
+      ["table_name", "tableName"],
+      ["exclude_system_indexes", "excludeSystemIndexes"],
+      ["exclude_system", "excludeSystem"],
+      ["include_system_indexes", "includeSystemIndexes"],
+      ["include_system", "includeSystem"],
+    ];
+    for (const [snakeKey, camelKey] of snakeAliases) {
+      if (snakeKey in out) {
+        out[camelKey] ??= out[snakeKey];
+        Reflect.deleteProperty(out, snakeKey);
+      }
+    }
     const fieldKeys = [
       "table",
       "tableName",
@@ -299,7 +312,7 @@ const unwrapIndexHitRateInput = (val: unknown): unknown => {
       }
       if (Array.isArray(fv)) {
         if (fv.length === 0) {
-          out[k] = undefined;
+          Reflect.deleteProperty(out, k);
         } else if (fv.length === 1) {
           out[k] = fv[0];
         } else if (
@@ -324,32 +337,35 @@ const unwrapIndexHitRateInput = (val: unknown): unknown => {
   return val;
 };
 
-export const IndexHitRateSchema = z.preprocess(
+// [INVARIANT] Keep registration schema as top-level ZodObject (.strict()) so
+// MCP SDK tools/list exposes all properties and additionalProperties: false.
+export const IndexHitRateSchema = z
+  .object({
+    table: z.preprocess(nullToUndefined, z.string().optional()).describe("Optional table to filter by"),
+    tableName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
+    tbl: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
+    name: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
+    schema: z.preprocess(nullToUndefined, z.string().optional()).describe("Optional database schema (default: main)"),
+    database: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+    db: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+    alias: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+    excludeSystemIndexes: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Exclude internal SQLite, FTS, and SpatiaLite system indexes"),
+    excludeSystem: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Alias for excludeSystemIndexes"),
+    includeSystemIndexes: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Inverted alias for excludeSystemIndexes"),
+    includeSystem: z
+      .preprocess(coerceBoolean, z.boolean().optional())
+      .describe("Inverted alias for excludeSystemIndexes"),
+  })
+  .strict();
+export const IndexHitRateValidationSchema = z.preprocess(
   unwrapIndexHitRateInput,
-  z
-    .object({
-      table: z.preprocess(nullToUndefined, z.string().optional()).describe("Optional table to filter by"),
-      tableName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
-      tbl: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
-      name: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
-      schema: z.preprocess(nullToUndefined, z.string().optional()).describe("Optional database schema (default: main)"),
-      database: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
-      db: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
-      alias: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
-      excludeSystemIndexes: z
-        .preprocess(coerceBoolean, z.boolean().optional())
-        .describe("Exclude internal SQLite, FTS, and SpatiaLite system indexes"),
-      excludeSystem: z
-        .preprocess(coerceBoolean, z.boolean().optional())
-        .describe("Alias for excludeSystemIndexes"),
-      includeSystemIndexes: z
-        .preprocess(coerceBoolean, z.boolean().optional())
-        .describe("Inverted alias for excludeSystemIndexes"),
-      includeSystem: z
-        .preprocess(coerceBoolean, z.boolean().optional())
-        .describe("Inverted alias for excludeSystemIndexes"),
-    })
-    .default(() => ({})),
+  IndexHitRateSchema,
 );
 export type IndexHitRateInput = z.infer<typeof IndexHitRateSchema>;
 

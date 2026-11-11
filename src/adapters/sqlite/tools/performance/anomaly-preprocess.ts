@@ -366,6 +366,34 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
       }
     }
   }
+  // [INVARIANT] Strip consumed internal/Code Mode alias keys after mapping so
+  // DetectAnomaliesValidationSchema (.strict()) rejects genuinely unknown keys.
+  for (const internalAlias of [
+    "table_name",
+    "column_name",
+    "field",
+    "cols",
+    "columnNames",
+    "column_names",
+    "fields",
+    "selectColumns",
+    "select_columns",
+    "zScore",
+    "zscore",
+    "z_score",
+    "minZScore",
+    "min_z_score",
+    "maxResults",
+    "max_results",
+    "max",
+    "topK",
+    "top_k",
+    "maxAnomalies",
+    "max_anomalies",
+    "where_clause",
+  ]) {
+    Reflect.deleteProperty(normalized, internalAlias);
+  }
   return normalized;
 }
 

@@ -268,6 +268,10 @@ export async function resolveAnomalyTargetInput(
   return { effectiveTable, effectiveColumn, resolvedTarget };
 }
 
+export interface AnomalyTableInfo extends TableInfo {
+  isFtsTable?: boolean;
+}
+
 /**
  * Resolve schema-accurate TableInfo using pragma_table_xinfo(table, schema),
  * excluding FTS5 hidden virtual columns (hidden === 1) while keeping generated columns (hidden === 2, 3),
@@ -277,7 +281,7 @@ export async function resolveAnomalyTableInfo(
   adapter: SqliteAdapter,
   rawTableInput: string,
   resolvedTarget: { schema: string; table: string },
-): Promise<TableInfo> {
+): Promise<AnomalyTableInfo> {
   try {
     const xinfoRes = await adapter.executeReadQuery(
       `SELECT name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo(?, ?)`,
@@ -292,9 +296,13 @@ export async function resolveAnomalyTableInfo(
       const listRow = listRes.rows?.[0];
       const withoutRowid =
         Number(listRow?.["wr"] ?? 0) !== 0 ||
-        (typeof listRow?.["type"] === "string"
-          ? listRow["type"].toLowerCase()
-          : "") === "view";
+        (typeof listRow?.["type"] === "string" ? listRow["type"].toLowerCase() : "") === "view";
+      const isFtsTable = xinfoRows.some(
+        (r) =>
+          Number(r["hidden"] ?? 0) === 1 &&
+          typeof r["name"] === "string" &&
+          r["name"].toLowerCase() === resolvedTarget.table.toLowerCase(),
+      );
       const columns = xinfoRows
         .filter((r) => Number(r["hidden"] ?? 0) !== 1)
         .map((r) => ({
@@ -305,12 +313,7 @@ export async function resolveAnomalyTableInfo(
           pkIndex: Number(r["pk"] ?? 0),
           defaultValue: r["dflt_value"],
         }));
-      return {
-        name: resolvedTarget.table,
-        type: "table",
-        withoutRowid,
-        columns,
-      };
+      return { name: resolvedTarget.table, type: "table", withoutRowid, columns, isFtsTable };
     }
   } catch {
     // Fallback to adapter.describeTable below
@@ -318,14 +321,12 @@ export async function resolveAnomalyTableInfo(
   return adapter.describeTable(rawTableInput);
 }
 
-/**
- * Validate and resolve target columns and WHERE conditions for anomaly detection.
- */
+/** Validate and resolve target columns and WHERE conditions for anomaly detection. */
 export async function resolveAnomalyTargets(
   adapter: SqliteAdapter,
   rawTableInput: string,
   resolvedTableName: string,
-  tableInfo: TableInfo,
+  tableInfo: AnomalyTableInfo,
   columnInput: string | undefined,
   columnsInput: string[] | undefined,
   conditionsInput: WhereCondition[] | undefined,
@@ -334,21 +335,42 @@ export async function resolveAnomalyTargets(
   columnsToAnalyze: string[];
   normalizedConditions: WhereCondition[] | undefined;
 }> {
-  const hasLiteralStarCol = (tableInfo.columns ?? []).some(
-    (c) => c.name === "*",
-  );
+  const safeTargetTable =
+    resolvedSchema !== undefined && resolvedSchema !== null && resolvedSchema !== ""
+      ? `${quoteSingleIdentifier(resolvedSchema)}.${quoteSingleIdentifier(resolvedTableName)}`
+      : quoteSingleIdentifier(resolvedTableName);
+  const filterAutoNumericCols = async (): Promise<string[]> => {
+    const candidates = (tableInfo.columns ?? []).filter((c) => isNumericType((c.type ?? "").toLowerCase()));
+    const dynCols = candidates.filter((c) => ["", "any"].includes((c.type ?? "").trim().toLowerCase()));
+    if (dynCols.length === 0) return candidates.map((c) => c.name);
+    const excludedLower = new Set<string>();
+    try {
+      const exprs = dynCols
+        .map((c, i) => {
+          const qc = quoteSingleIdentifier(c.name);
+          return `SUM(CASE WHEN typeof(${qc}) IN ('integer', 'real') THEN 1 ELSE 0 END) as n_${String(i)}, SUM(CASE WHEN ${qc} IS NOT NULL AND typeof(${qc}) NOT IN ('integer', 'real') THEN 1 ELSE 0 END) as t_${String(i)}`;
+        })
+        .join(", ");
+      const row = (await adapter.executeReadQuery(`SELECT ${exprs} FROM ${safeTargetTable}`)).rows?.[0] ?? {};
+      for (const [i, c] of dynCols.entries()) {
+        const numCnt = Number(row[`n_${String(i)}`] ?? 0);
+        const txtCnt = Number(row[`t_${String(i)}`] ?? 0);
+        if (numCnt === 0 && (txtCnt > 0 || Boolean(tableInfo.isFtsTable && (c.type ?? "").trim() === ""))) {
+          excludedLower.add(c.name.toLowerCase());
+        }
+      }
+    } catch {
+      if (tableInfo.isFtsTable) dynCols.forEach((c) => excludedLower.add(c.name.toLowerCase()));
+    }
+    return candidates.filter((c) => !excludedLower.has(c.name.toLowerCase())).map((c) => c.name);
+  };
+  const hasLiteralStarCol = (tableInfo.columns ?? []).some((c) => c.name === "*");
   const isWildcardCol = (colRef: string): boolean => {
     if (hasLiteralStarCol) return false;
     const trimmed = colRef.trim();
     if (trimmed === "*") return true;
     if (/["'`\]]\s*$/.test(trimmed)) return false;
-    return (
-      extractBareColumnName(
-        trimmed,
-        resolvedTableName,
-        resolvedSchema ?? undefined,
-      ) === "*"
-    );
+    return extractBareColumnName(trimmed, resolvedTableName, resolvedSchema ?? undefined) === "*";
   };
   const appendTargetColumn = async (
     colRef: string,
@@ -357,13 +379,11 @@ export async function resolveAnomalyTargets(
   ): Promise<void> => {
     quoteTableColumn(colRef, resolvedTableName, resolvedSchema);
     if (isWildcardCol(colRef)) {
-      for (const c of tableInfo.columns ?? []) {
-        if (isNumericType((c.type ?? "").toLowerCase())) {
-          const lower = c.name.toLowerCase();
-          if (!seenLower.has(lower)) {
-            seenLower.add(lower);
-            targetList.push(c.name);
-          }
+      for (const name of await filterAutoNumericCols()) {
+        const lower = name.toLowerCase();
+        if (!seenLower.has(lower)) {
+          seenLower.add(lower);
+          targetList.push(name);
         }
       }
       return;
@@ -378,6 +398,21 @@ export async function resolveAnomalyTargets(
       (c) => c.name.toLowerCase() === resolvedCol.toLowerCase(),
     );
     const canonical = matched ? matched.name : resolvedCol;
+    if (tableInfo.isFtsTable && (matched?.type ?? "").trim() === "") {
+      const ftsNum = await adapter.executeReadQuery(
+        `SELECT 1 FROM ${safeTargetTable} WHERE typeof(${quoteSingleIdentifier(canonical)}) IN ('integer', 'real') LIMIT 1`,
+      );
+      if ((ftsNum.rows ?? []).length === 0) {
+        throw new ValidationError(
+          `Column '${colRef}' in table '${rawTableInput}' is not numeric (type: text). This operation requires a numeric column.`,
+          "VALIDATION_ERROR",
+          {
+            suggestion: "Use numeric columns (INTEGER, REAL, FLOAT, etc.) for statistical analysis.",
+            details: { resourceType: "column", resourceName: colRef, tableName: rawTableInput },
+          },
+        );
+      }
+    }
     const lower = canonical.toLowerCase();
     if (!seenLower.has(lower)) {
       seenLower.add(lower);
@@ -421,12 +456,7 @@ export async function resolveAnomalyTargets(
       }
     }
   } else {
-    columnsToAnalyze = [];
-    for (const c of tableInfo.columns ?? []) {
-      if (isNumericType((c.type ?? "").toLowerCase())) {
-        columnsToAnalyze.push(c.name);
-      }
-    }
+    columnsToAnalyze = await filterAutoNumericCols();
   }
 
   let normalizedConditions = conditionsInput;

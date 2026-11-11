@@ -263,40 +263,50 @@ export const DetectSchemaRisksSchema = z.preprocess(
 );
 export type DetectSchemaRisksInput = z.infer<typeof DetectSchemaRisksSchema>;
 
-export const DetectAnomaliesSchema = z.object({
+// [INVARIANT] Keep table optional on registration schema so MCP pre-handler
+// validation accepts tableName/tbl/name/dotted-column aliases; handler enforces
+// resolved table presence via DetectAnomaliesValidationSchema.
+export const DetectAnomaliesSchema = z
+  .object({
+    table: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Table name to analyze"),
+    tableName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
+    tbl: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
+    name: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
+    schema: z.preprocess(nullToUndefined, z.string().optional()).describe("Optional database schema (default: main)"),
+    database: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+    db: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+    alias: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+    column: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Single numeric column to analyze (alternative to columns)"),
+    columnName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for column"),
+    col: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for column"),
+    columns: z
+      .preprocess(nullToUndefined, z.array(z.string()).optional())
+      .describe("Numeric columns to analyze (default: all numeric columns)"),
+    threshold: z
+      .preprocess(coerceNumber, z.number().min(0.5).max(100).optional().default(2.0))
+      .describe("Z-score threshold for flagging anomalies (default: 2.0)"),
+    limit: z
+      .preprocess(coerceNumber, z.number().int().min(1).max(500).optional().default(50))
+      .describe("Maximum anomalies to return per column (default: 50)"),
+    conditions: z
+      .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+      .describe("Optional WHERE conditions"),
+    condition: z.unknown().optional().describe("Alias for conditions"),
+    filter: z.unknown().optional().describe("Alias for conditions"),
+    whereClause: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Deprecated: Use conditions instead"),
+    where: z.unknown().optional().describe("Alias for whereClause"),
+  })
+  .strict();
+export const DetectAnomaliesValidationSchema = DetectAnomaliesSchema.extend({
   table: z.string().describe("Table name to analyze"),
-  tableName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
-  tbl: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
-  name: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
-  schema: z.preprocess(nullToUndefined, z.string().optional()).describe("Optional database schema (default: main)"),
-  database: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
-  db: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
-  alias: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
-  column: z
-    .preprocess(nullToUndefined, z.string().optional())
-    .describe("Single numeric column to analyze (alternative to columns)"),
-  columnName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for column"),
-  col: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for column"),
-  columns: z
-    .preprocess(nullToUndefined, z.array(z.string()).optional())
-    .describe("Numeric columns to analyze (default: all numeric columns)"),
-  threshold: z
-    .preprocess(coerceNumber, z.number().min(0.5).max(100).optional().default(2.0))
-    .describe("Z-score threshold for flagging anomalies (default: 2.0)"),
-  limit: z
-    .preprocess(coerceNumber, z.number().int().min(1).max(500).optional().default(50))
-    .describe("Maximum anomalies to return per column (default: 50)"),
-  conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
-    .describe("Optional WHERE conditions"),
-  condition: z.unknown().optional().describe("Alias for conditions"),
-  filter: z.unknown().optional().describe("Alias for conditions"),
-  whereClause: z
-    .preprocess(nullToUndefined, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
-  where: z.unknown().optional().describe("Alias for whereClause"),
-});
-export type DetectAnomaliesInput = z.infer<typeof DetectAnomaliesSchema>;
+}).strict();
+export type DetectAnomaliesInput = z.infer<typeof DetectAnomaliesValidationSchema>;
 
 export const DetectBloatSchema = z.preprocess(
   unwrapRiskDetectorInput,
