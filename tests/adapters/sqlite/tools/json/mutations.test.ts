@@ -1121,6 +1121,58 @@ describe("JSON Mutation Tools", () => {
       expect(shiftedMergeInvalidStr.success).toBe(false);
       expect(shiftedMergeInvalidStr.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should preserve CHECK constraint errors on STRICT BLOB columns and omit stale lastInsertRowid on WITHOUT ROWID tables", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE strict_blob_events (
+          id INTEGER PRIMARY KEY,
+          priority INTEGER NOT NULL DEFAULT 1 CHECK (priority >= 1),
+          blob_doc BLOB NOT NULL
+        ) STRICT
+      `);
+
+      const checkFailRes = (await tools.get("sqlite_json_insert")?.({
+        table: "strict_blob_events",
+        column: "blob_doc",
+        data: { status: "failed" },
+        otherColumns: { priority: 0 },
+      })) as { success: boolean; code: string; error: string };
+
+      expect(checkFailRes.success).toBe(false);
+      expect(checkFailRes.code).toBe("CONSTRAINT_VIOLATION");
+      expect(checkFailRes.error).toMatch(/CHECK constraint failed/i);
+
+      const seededRow = (await tools.get("sqlite_json_insert")?.({
+        table: "documents",
+        column: "data",
+        data: { marker: "seed" },
+        otherColumns: { id: 777 },
+      })) as { success: boolean; lastInsertRowid?: number };
+      expect(seededRow.success).toBe(true);
+      expect(seededRow.lastInsertRowid).toBe(777);
+
+      await adapter.executeWriteQuery(`
+        CREATE TABLE tenant_configs_wr (
+          doc_key TEXT PRIMARY KEY,
+          config TEXT NOT NULL
+        ) STRICT, WITHOUT ROWID
+      `);
+
+      const wrRes = (await tools.get("sqlite_json_insert")?.({
+        table: "tenant_configs_wr",
+        column: "config",
+        data: { theme: "dark" },
+        otherColumns: { doc_key: "tenant:acme" },
+      })) as {
+        success: boolean;
+        rowsAffected: number;
+        lastInsertRowid?: number;
+      };
+
+      expect(wrRes.success).toBe(true);
+      expect(wrRes.rowsAffected).toBe(1);
+      expect(wrRes.lastInsertRowid).toBeUndefined();
+    });
   });
 });
 

@@ -214,9 +214,12 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const generatedCols = new Set<string>();
+        let isWithoutRowid = false;
+        let isStrictTextMainCol = false;
+        let isStrictBlobMainCol = false;
         try {
           const tableTypeInfo = await adapter.executeReadQuery(
-            "SELECT type, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+            "SELECT type, strict, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
             [resolvedTarget.table, resolvedTarget.schema],
           );
           const resolvedTableRow = tableTypeInfo.rows?.[0];
@@ -227,6 +230,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
               "VALIDATION_ERROR",
             );
           }
+          isWithoutRowid = Number(resolvedTableRow?.["wr"] ?? 0) === 1;
           const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
           const colXInfo = await adapter.executeReadQuery(
             "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)",
@@ -260,6 +264,11 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
                   "DATATYPE_MISMATCH",
                 );
               }
+              if (isStrict && colDeclaredType === "TEXT") {
+                isStrictTextMainCol = true;
+              } else if (isStrict && colDeclaredType === "BLOB") {
+                isStrictBlobMainCol = true;
+              }
             }
           }
         } catch (metaErr: unknown) {
@@ -282,7 +291,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
         }
         validateNoNullByteKeys(input.data);
         const valueJson = serializeJson(input.data);
-        const useJsonb = isJsonbSupported();
+        const useJsonb = isJsonbSupported() && !isStrictTextMainCol;
         let sql: string;
         let sqlTextFallback: string;
 
@@ -369,8 +378,12 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
           result = await adapter.executeWriteQuery(sql, queryParams);
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
+          // [INVARIANT]: STRICT BLOB columns cannot accept json() TEXT values, so retrying
+          // sqlTextFallback on a CHECK constraint violation would mask CONSTRAINT_VIOLATION
+          // behind a spurious DATATYPE_MISMATCH error.
           if (
             useJsonb &&
+            !isStrictBlobMainCol &&
             /cannot store BLOB value in TEXT column|CHECK constraint failed/i.test(msg)
           ) {
             result = await adapter.executeWriteQuery(sqlTextFallback, queryParams);
@@ -385,13 +398,17 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
           rowsAffected: result.rowsAffected,
         };
 
-        if (result.lastInsertId !== undefined) {
-          response["lastInsertRowid"] = Number(result.lastInsertId);
-        } else if ("lastInsertRowid" in result) {
-          const res: Record<string, unknown> =
-            typeof result === "object" && result !== null ? { ...result } : {};
-          if (res["lastInsertRowid"] !== undefined) {
-            response["lastInsertRowid"] = Number(res["lastInsertRowid"]);
+        // [INVARIANT]: SQLite does not update sqlite3_last_insert_rowid() for WITHOUT ROWID
+        // inserts, so reading lastInsertId would leak a stale rowid from an unrelated table.
+        if (!isWithoutRowid) {
+          if (result.lastInsertId !== undefined) {
+            response["lastInsertRowid"] = Number(result.lastInsertId);
+          } else if ("lastInsertRowid" in result) {
+            const res: Record<string, unknown> =
+              typeof result === "object" && result !== null ? { ...result } : {};
+            if (res["lastInsertRowid"] !== undefined) {
+              response["lastInsertRowid"] = Number(res["lastInsertRowid"]);
+            }
           }
         }
 
