@@ -113,11 +113,12 @@ export function createSpatialIndexTool(
           typeof aliased["geometryColumn"] === "string" &&
           aliased["geometryColumn"].trim() !== "";
         const input = SpatialIndexSchema.parse(aliased);
+        const actionInput = input.action ?? "create";
 
         ensureSpatialite(adapter);
 
         let rawTableInput = input.tableName;
-        let rawGeomColInput = input.geometryColumn;
+        let rawGeomColInput = input.geometryColumn ?? "geom";
         const shorthandSplit = await trySplitTableAndColumnShorthand(adapter, rawTableInput);
         if (
           shorthandSplit !== null &&
@@ -165,7 +166,7 @@ export function createSpatialIndexTool(
           );
         }
 
-        const normalizedAction = unquoteIdentifier(input.action.trim())
+        const normalizedAction = unquoteIdentifier(actionInput.trim())
           .trim()
           .toLowerCase();
 
@@ -174,7 +175,7 @@ export function createSpatialIndexTool(
           !VALID_INDEX_ACTIONS.some((action) => action === normalizedAction)
         ) {
           throw new ValidationError(
-            `Invalid action: '${input.action.substring(0, 50)}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
+            `Invalid action: '${actionInput.substring(0, 50)}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
             "VALIDATION_ERROR"
           );
         }
@@ -453,7 +454,7 @@ export function createSpatialIndexTool(
 
           default:
             throw new ValidationError(
-              `Invalid action: '${input.action.substring(0, 50)}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
+              `Invalid action: '${actionInput.substring(0, 50)}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
               "VALIDATION_ERROR"
             );
         }

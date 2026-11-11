@@ -6,11 +6,16 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { z } from "zod";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
+import {
+  GeometryTransformSchema,
+  SpatialIndexSchema,
+} from "../../../../src/adapters/sqlite-native/tools/spatialite/schemas.js";
 
 describe("SpatiaLite Tools", () => {
   let adapter: TestAdapter;
@@ -566,6 +571,46 @@ describe("SpatiaLite Tools", () => {
       expect(r5.success).toBe(false);
       expect(r5.code).toBe("TABLE_NOT_FOUND");
     });
+
+    it("should preserve omitted geometryColumn and loose schema fields across MCP SDK pre-parse", async () => {
+      const jsonSchema = z.toJSONSchema(SpatialIndexSchema, { io: "input" });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.required).toEqual(["tableName"]);
+
+      const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
+        success: boolean;
+      };
+      if (!loadRes.success) return;
+
+      await tools.get("sqlite_spatialite_create_table")?.({
+        tableName: "idx_custom_col",
+        geometryColumn: "boundary",
+        geometryType: "POLYGON",
+      });
+
+      const preParsedShorthand = SpatialIndexSchema.parse({
+        tableName: "idx_custom_col.boundary",
+        action: "check",
+      });
+      expect(preParsedShorthand.geometryColumn).toBeUndefined();
+
+      const checkRes = (await tools.get("sqlite_spatialite_index")?.(
+        preParsedShorthand,
+      )) as { success: boolean; indexed?: boolean };
+      expect(checkRes.success).toBe(true);
+      expect(checkRes.indexed).toBe(false);
+
+      const preParsedTempSchema = SpatialIndexSchema.parse({
+        tableName: "idx_custom_col",
+        geometryColumn: "boundary",
+        schema: "temp",
+      });
+      const schemaErrRes = (await tools.get("sqlite_spatialite_index")?.(
+        preParsedTempSchema,
+      )) as { success: boolean; code?: string };
+      expect(schemaErrRes.success).toBe(false);
+      expect(schemaErrRes.code).toBe("VALIDATION_ERROR");
+    });
   });
 
   describe("sqlite_spatialite_transform", () => {
@@ -612,6 +657,65 @@ describe("SpatiaLite Tools", () => {
       })) as { success: boolean; result?: string };
       expect(ewkt3d.success).toBe(true);
       expect(ewkt3d.result).toContain("POLYGON");
+    });
+
+    it("should emit full MCP JSON Schema properties and preserve EWKT SRID and simplifyTolerance across MCP SDK pre-parse", async () => {
+      expect(GeometryTransformSchema._zod.def.type).toBe("object");
+      const jsonSchema = z.toJSONSchema(GeometryTransformSchema, {
+        io: "input",
+      });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.required).toEqual(["operation", "geometry1"]);
+      expect(
+        jsonSchema.properties !== undefined &&
+          "operation" in jsonSchema.properties &&
+          "geometry1" in jsonSchema.properties &&
+          "geometry2" in jsonSchema.properties &&
+          "distance" in jsonSchema.properties &&
+          "srid" in jsonSchema.properties &&
+          "simplifyTolerance" in jsonSchema.properties,
+      ).toBe(true);
+
+      const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
+        success: boolean;
+      };
+      if (!loadRes.success) return;
+
+      const preParsedMismatch = GeometryTransformSchema.parse({
+        operation: "intersection",
+        geometry1: "SRID=3857;POLYGON((0 0, 0 10, 10 10, 10 0, 0 0))",
+        geometry2: "SRID=27700;POLYGON((0 0, 0 10, 10 10, 10 0, 0 0))",
+      });
+      expect(preParsedMismatch.srid).toBeUndefined();
+      const sridMismatch = (await tools.get("sqlite_spatialite_transform")?.(
+        preParsedMismatch,
+      )) as { success: boolean; code?: string; error?: string };
+      expect(sridMismatch.success).toBe(false);
+      expect(sridMismatch.code).toBe("VALIDATION_ERROR");
+      expect(sridMismatch.error).toContain("SRID mismatch");
+
+      const preParsedSimplify = GeometryTransformSchema.parse({
+        operation: "simplify",
+        geometry1: "LINESTRING(0 0, 1 0.1, 2 0)",
+        simplifyTolerance: 0.5,
+      });
+      expect(preParsedSimplify.distance).toBeUndefined();
+      const simplifyRes = (await tools.get("sqlite_spatialite_transform")?.(
+        preParsedSimplify,
+      )) as { success: boolean; result?: string };
+      expect(simplifyRes.success).toBe(true);
+      expect(simplifyRes.result).toBe("LINESTRING(0 0, 2 0)");
+
+      const preParsedToleranceAlias = GeometryTransformSchema.parse({
+        operation: "simplify",
+        geometry1: "LINESTRING(0 0, 1 0.1, 2 0)",
+        tolerance: 0.5,
+      });
+      const toleranceAliasRes = (await tools.get(
+        "sqlite_spatialite_transform",
+      )?.(preParsedToleranceAlias)) as { success: boolean; result?: string };
+      expect(toleranceAliasRes.success).toBe(true);
+      expect(toleranceAliasRes.result).toBe("LINESTRING(0 0, 2 0)");
     });
   });
 

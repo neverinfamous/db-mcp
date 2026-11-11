@@ -174,54 +174,33 @@ export const SpatialAnalysisSchema = z.object({
   ),
 });
 
-export const SpatialIndexSchema = z.object({
-  tableName: z.string().describe("Name of the spatial table"),
-  geometryColumn: z.preprocess(
-    coerceOptionalString,
-    z
-      .string()
-      .optional()
-      .default("geom")
-      .describe("Geometry column name"),
-  ),
-  action: z.preprocess(
-    coerceOptionalString,
-    z
-      .string()
-      .optional()
-      .default("create")
-      .describe("Action to perform: create, drop, check"),
-  ),
-});
+export const SpatialIndexSchema = z
+  .object({
+    tableName: z.string().describe("Name of the spatial table"),
+    geometryColumn: z.preprocess(
+      coerceOptionalString,
+      z
+        .string()
+        .optional()
+        .meta({ default: "geom" })
+        .describe("Geometry column name"),
+    ),
+    action: z.preprocess(
+      coerceOptionalString,
+      z
+        .string()
+        .optional()
+        .meta({ default: "create" })
+        .describe("Action to perform: create, drop, check"),
+    ),
+  })
+  .loose();
 
-export const GeometryTransformSchema = z.preprocess(
-  (raw: unknown): unknown => {
-    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
-      const record: Record<string, unknown> = { ...raw };
-      const hasDistance =
-        "distance" in record &&
-        record["distance"] !== undefined &&
-        record["distance"] !== null &&
-        !(
-          typeof record["distance"] === "string" &&
-          record["distance"].trim() === ""
-        );
-      if (!hasDistance) {
-        if ("tolerance" in record && record["tolerance"] !== undefined) {
-          record["distance"] = record["tolerance"];
-        } else if ("radius" in record && record["radius"] !== undefined) {
-          record["distance"] = record["radius"];
-        } else if ("width" in record && record["width"] !== undefined) {
-          record["distance"] = record["width"];
-        }
-      } else if (!("simplifyTolerance" in record) && "tolerance" in record) {
-        record["simplifyTolerance"] = record["tolerance"];
-      }
-      return record;
-    }
-    return raw;
-  },
-  z.object({
+// [INVARIANT]: Keep top-level schema as z.object(...) so McpServer.normalizeObjectSchema()
+// emits full JSON Schema properties in tools/list, and use .meta({ default }) instead of
+// .default() so SDK validateToolInput() does not overwrite omitted distance/srid before handler runs.
+export const GeometryTransformSchema = z
+  .object({
     operation: z
       .string()
       .describe(
@@ -232,7 +211,7 @@ export const GeometryTransformSchema = z.preprocess(
       z
         .string()
         .max(50000, "WKT geometry exceeds maximum length of 50,000 characters")
-        .describe("First geometry (WKT format)"),
+        .describe("First geometry (WKT, EWKT, or GeoJSON)"),
     ),
     geometry2: z.preprocess(
       (val: unknown): unknown => {
@@ -255,19 +234,28 @@ export const GeometryTransformSchema = z.preprocess(
         .string()
         .max(50000, "WKT geometry exceeds maximum length of 50,000 characters")
         .optional()
-        .describe("Second geometry for binary ops"),
+        .describe(
+          "Second geometry for binary operations (intersection, union, difference)",
+        ),
     ),
     distance: z.preprocess(
       coerceNumber,
       z
         .number()
         .optional()
-        .default(0.001)
+        .meta({ default: 0.001 })
         .describe("Distance for buffer or simplify tolerance"),
     ),
     srid: z.preprocess(
       coerceNumber,
-      z.number().int().min(-1).max(9999999).optional().default(4326).describe("SRID for result"),
+      z
+        .number()
+        .int()
+        .min(-1)
+        .max(9999999)
+        .optional()
+        .meta({ default: 4326 })
+        .describe("SRID for geometry (default: 4326)"),
     ),
     simplifyTolerance: z.preprocess(
       coerceNumber,
@@ -275,11 +263,11 @@ export const GeometryTransformSchema = z.preprocess(
         .number()
         .optional()
         .describe(
-          "For buffer operation: apply ST_Simplify to reduce vertices in output polygon. Recommended: 0.0001-0.001 for lat/lon",
+          "For buffer or simplify operations: ST_Simplify tolerance to reduce vertices (0 disables buffer auto-simplification)",
         ),
     ),
-  }),
-);
+  })
+  .loose();
 
 const coerceAdditionalData = (val: unknown): unknown => {
   if (val === null || val === undefined) return undefined;

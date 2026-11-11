@@ -126,7 +126,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
   return {
     name: "sqlite_spatialite_transform",
     description:
-      "Perform geometry operations: buffer, intersection, union, centroid, simplify.",
+      "Perform geometry operations: buffer, intersection, union, difference, centroid, envelope, simplify.",
     group: "geo",
     inputSchema: GeometryTransformSchema,
     outputSchema: SpatialiteTransformOutputSchema,
@@ -205,6 +205,8 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           rawDistVal !== null &&
           !(typeof rawDistVal === "string" && rawDistVal.trim() === "");
         const input = GeometryTransformSchema.parse(aliased);
+        const effectiveSrid = input.srid ?? 4326;
+        const effectiveDistance = input.distance ?? 0.001;
 
         ensureSpatialite(adapter);
 
@@ -235,14 +237,14 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
 
         const g1 = prepareGeometryInput(
           input.geometry1,
-          input.srid,
+          effectiveSrid,
           sridWasExplicit,
         );
         const g2 =
           input.geometry2 !== undefined
             ? prepareGeometryInput(
                 input.geometry2,
-                input.srid,
+                effectiveSrid,
                 sridWasExplicit,
               )
             : undefined;
@@ -276,13 +278,13 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
         const simplifyDist =
           !distanceWasExplicit && input.simplifyTolerance !== undefined
             ? input.simplifyTolerance
-            : input.distance;
+            : effectiveDistance;
 
         switch (normalizedOp) {
           case "buffer": {
-            if (input.distance > 1e6 || input.distance < -1e6) {
+            if (effectiveDistance > 1e6 || effectiveDistance < -1e6) {
               throw new ValidationError(
-                `Invalid distance: '${input.distance}'. Buffer distance must be between -1e6 and 1e6.`,
+                `Invalid distance: '${effectiveDistance}'. Buffer distance must be between -1e6 and 1e6.`,
                 "VALIDATION_ERROR"
               );
             }
@@ -290,7 +292,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
             // Auto-simplify buffer output with adaptive tolerance based on buffer distance
             // Tolerance scales with distance (1% of buffer distance) for effective vertex reduction
             // Use simplifyTolerance: 0 to disable, or specify custom tolerance
-            const defaultTolerance = Math.abs(input.distance) * 0.01;
+            const defaultTolerance = Math.abs(effectiveDistance) * 0.01;
             const tolerance = input.simplifyTolerance ?? defaultTolerance;
             bufferTolerance = tolerance;
 
@@ -306,7 +308,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
                 ? `Simplify(${bufferGeom}, ?)`
                 : bufferGeom;
             query = `SELECT AsText(${finalGeom}) as result`;
-            queryParams.push(g1.textParam, g1.sridParam, input.distance);
+            queryParams.push(g1.textParam, g1.sridParam, effectiveDistance);
             if (tolerance > 0) {
               queryParams.push(tolerance);
             }
@@ -454,7 +456,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           } else if (normalizedOp === "buffer" && bufferTolerance > 0) {
             const fallbackRes = await adapter.executeReadQuery(
               `SELECT AsText(SimplifyPreserveTopology(Buffer(${g1.sqlExpr}, ?), ?)) as result`,
-              [g1.textParam, g1.sridParam, input.distance, bufferTolerance],
+              [g1.textParam, g1.sridParam, effectiveDistance, bufferTolerance],
             );
             const fallbackWkt = rowStringOrNull(fallbackRes.rows?.[0], "result");
             if (fallbackWkt !== null && fallbackWkt !== undefined) {
