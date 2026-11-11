@@ -2,6 +2,8 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  isNonPlainObject,
+  nullToUndefined,
   stripBlankTableAliases,
   stripNullFields,
 } from "./tables-preprocess.js";
@@ -13,43 +15,108 @@ import {
 // List Constraints Schema
 // =============================================================================
 
-export const ListConstraintsSchema = z.preprocess(
-  (val) => {
-    const unwrapped = unwrapDescribeTableParams(val);
-    const resolved = resolveAliasesMoved(unwrapped, {
-      tableName: "table",
-      table_name: "table",
-      name: "table",
-      tbl: "table",
-      target: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    });
-    if (
-      typeof resolved === "object" &&
-      resolved !== null &&
-      !Array.isArray(resolved)
-    ) {
-      const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, ["tableName", "name", "schema"]);
-      unwrapManageTableFields(rec, ["table", "tableName", "name", "schema"]);
-      stripBlankTableAliases(rec);
-      return rec;
+const LIST_CONSTRAINTS_ALIAS_MAP: Record<string, string> = {
+  tableName: "table",
+  table_name: "table",
+  name: "table",
+  tbl: "table",
+  target: "table",
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+};
+
+export const preprocessListConstraintsInput = (val: unknown): unknown => {
+  if (isNonPlainObject(val)) {
+    return Symbol.for("db-mcp.invalid-list-constraints-input");
+  }
+  const unwrapped = unwrapDescribeTableParams(val);
+  if (isNonPlainObject(unwrapped)) {
+    return Symbol.for("db-mcp.invalid-list-constraints-input");
+  }
+  const resolved = resolveAliasesMoved(unwrapped, LIST_CONSTRAINTS_ALIAS_MAP);
+  if (
+    typeof resolved === "object" &&
+    resolved !== null &&
+    !Array.isArray(resolved)
+  ) {
+    const rec: Record<string, unknown> = { ...resolved };
+    stripNullFields(rec, [
+      "table",
+      "schema",
+      ...Object.keys(LIST_CONSTRAINTS_ALIAS_MAP),
+    ]);
+    if ("table_name" in rec) {
+      Reflect.deleteProperty(rec, "table_name");
     }
-    return resolved;
-  },
-  z.object({
-    table: z.string().describe("Table name to inspect constraints for"),
-    tableName: z.string().optional().describe("Alias for table"),
-    name: z.string().optional().describe("Alias for table"),
+    unwrapManageTableFields(rec, [
+      "table",
+      "tableName",
+      "name",
+      "tbl",
+      "target",
+      "schema",
+      "database",
+      "db",
+      "alias",
+    ]);
+    stripBlankTableAliases(rec);
+    if (
+      typeof rec["table"] === "string" &&
+      rec["table"].trim() !== "" &&
+      typeof rec["target"] === "string" &&
+      rec["target"].trim() === ""
+    ) {
+      Reflect.deleteProperty(rec, "target");
+    }
+    return rec;
+  }
+  return resolved;
+};
+
+// [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
+// without top-level z.preprocess or field-level .default(...) so MCP tools/list
+// exposes all properties and additionalProperties: false without clobbering aliases.
+export const ListConstraintsSchema = z
+  .object({
+    table: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Table name to inspect constraints for"),
+    tableName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
+    name: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
+    tbl: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
+    target: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
     schema: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Database schema name (default: main, or temp/attached alias)"),
+    database: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    db: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    alias: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+  })
+  .strict();
+
+export const ListConstraintsValidationSchema = z.preprocess(
+  preprocessListConstraintsInput,
+  ListConstraintsSchema.extend({
+    table: z
       .string()
-      .optional()
-      .describe(
-        "Database schema name (default: main, or temp/attached alias)",
-      ),
-  }),
+      .min(1, "Table name cannot be empty")
+      .describe("Table name to inspect constraints for"),
+  }).strict(),
 );
 
 const ForeignKeyEntrySchema = z.object({
@@ -79,5 +146,6 @@ export const ListConstraintsOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-
-export type ListConstraintsInput = z.infer<typeof ListConstraintsSchema>;
+export type ListConstraintsInput = z.infer<
+  typeof ListConstraintsValidationSchema
+>;

@@ -29,6 +29,7 @@ import {
 } from "./system-filters.js";
 import {
   ListConstraintsSchema,
+  ListConstraintsValidationSchema,
   ListConstraintsOutputSchema,
 } from "../../schemas/schema.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
@@ -54,7 +55,7 @@ export function createListConstraintsTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = ListConstraintsSchema.parse(params);
+        input = ListConstraintsValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

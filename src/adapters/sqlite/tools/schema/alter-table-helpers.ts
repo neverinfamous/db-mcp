@@ -16,10 +16,12 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import {
+  collectShadowTablesInSchema,
   databaseNotFoundError,
   dottedNameSuggestion,
   isEntirelyQuotedIdentifier,
   isSpatialiteSystemTable,
+  isSpatialiteSystemView,
   stripRedundantColumnQualifier,
   validateTargetIdentifier,
 } from "./system-filters.js";
@@ -266,16 +268,7 @@ export async function resolveAlterTableTarget(
   const baseTableName =
     entirelyQuoted || parsed.schema === "" ? rawUnquotedTable : parsed.table;
   let actualTableName = baseTableName;
-
-  if (
-    isSpatialiteSystemTable(baseTableName) ||
-    baseTableName.toLowerCase().startsWith("sqlite_")
-  ) {
-    throw new ValidationError(
-      `Cannot alter system table '${rawTableInput}'`,
-      "SYSTEM_TABLE_PROTECTED",
-    );
-  }
+  let effectiveCandidateTable = baseTableName;
 
   let resourceType = "table";
   let tableSql = "";
@@ -381,18 +374,35 @@ export async function resolveAlterTableTarget(
             `Conflicting schema definitions: '${rawSchemaInput}' vs '${parsedUnquoted.schema}'`,
           );
         }
+        effectiveCandidateTable = parsedUnquoted.table;
         await lookupInSchema(matchedQuotedDb, parsedUnquoted.table);
       }
     }
   }
 
+  // [INVARIANT] Report unattached schema prefixes as DATABASE_NOT_FOUND before
+  // checking SYSTEM_TABLE_PROTECTED (e.g. `ghost_db.spatial_ref_sys`).
+  if (!found && parsedSchema !== undefined && matchedDb === undefined) {
+    throw databaseNotFoundError(
+      parsedSchema,
+      dottedNameSuggestion(parsedSchema, baseTableName),
+    );
+  }
+
+  const targetCheckName = found ? actualTableName : effectiveCandidateTable;
+  const quotedCheckName = quoteSingleIdentifier(targetCheckName);
+  if (
+    isSpatialiteSystemTable(quotedCheckName) ||
+    isSpatialiteSystemView(quotedCheckName) ||
+    targetCheckName.toLowerCase().startsWith("sqlite_")
+  ) {
+    throw new ValidationError(
+      `Cannot alter system table '${rawTableInput}'`,
+      "SYSTEM_TABLE_PROTECTED",
+    );
+  }
+
   if (!found) {
-    if (parsedSchema !== undefined && matchedDb === undefined) {
-      throw databaseNotFoundError(
-        parsedSchema,
-        dottedNameSuggestion(parsedSchema, baseTableName),
-      );
-    }
     throw new ResourceNotFoundError(
       `Table or view '${rawTableInput}' does not exist`,
       "TABLE_NOT_FOUND",
@@ -402,16 +412,6 @@ export async function resolveAlterTableTarget(
         resourceType: "table",
         resourceName: rawTableInput,
       },
-    );
-  }
-
-  if (
-    isSpatialiteSystemTable(actualTableName) ||
-    actualTableName.toLowerCase().startsWith("sqlite_")
-  ) {
-    throw new ValidationError(
-      `Cannot alter system table '${rawTableInput}'`,
-      "SYSTEM_TABLE_PROTECTED",
     );
   }
 
@@ -434,6 +434,16 @@ export async function resolveAlterTableTarget(
     if (tlType === "shadow") isShadow = true;
   } catch {
     // Fallback if pragma_table_list is unavailable
+  }
+
+  if (!isShadow) {
+    const shadowTables = await collectShadowTablesInSchema(
+      adapter,
+      resolvedSchema ?? "main",
+    );
+    if (shadowTables.has(actualTableName.toLowerCase())) {
+      isShadow = true;
+    }
   }
 
   if (isShadow) {

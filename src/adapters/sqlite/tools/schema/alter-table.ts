@@ -32,10 +32,12 @@ import {
   dottedNameSuggestion,
   isEntirelyQuotedIdentifier,
   isSpatialiteSystemTable,
+  isSpatialiteSystemView,
   validateTargetIdentifier,
 } from "./system-filters.js";
 import {
   AlterTableSchema,
+  AlterTableValidationSchema,
   AlterTableOutputSchema,
 } from "../../schemas/schema.js";
 import { rowString } from "../../../../utils/row-accessors.js";
@@ -60,7 +62,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = AlterTableSchema.parse(params);
+        input = AlterTableValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -415,8 +417,10 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
               "new table name",
             );
 
+            const quotedNewTableCheck = quoteSingleIdentifier(newTableNameStr);
             if (
-              isSpatialiteSystemTable(newTableNameStr) ||
+              isSpatialiteSystemTable(quotedNewTableCheck) ||
+              isSpatialiteSystemView(quotedNewTableCheck) ||
               newTableNameStr.toLowerCase().startsWith("sqlite_")
             ) {
               throw new ValidationError(
