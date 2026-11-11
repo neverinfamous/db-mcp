@@ -276,12 +276,32 @@ export const WalSizeValidationSchema = z.preprocess(
   monitoringDatabaseObjectSchema,
 );
 
-export const MemoryUsageSchema = z.preprocess(
+export const MemoryUsageSchema = z
+  .object({
+    database: monitoringDatabaseField
+      .optional()
+      .describe(
+        "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'.",
+      ),
+  })
+  .strict();
+
+export const MemoryUsageValidationSchema = z.preprocess(
   preprocessMonitoringDatabaseParams,
   monitoringDatabaseObjectSchema,
 );
 
-export const DatabaseStatsSchema = z.preprocess(
+export const DatabaseStatsSchema = z
+  .object({
+    database: monitoringDatabaseField
+      .optional()
+      .describe(
+        "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'.",
+      ),
+  })
+  .strict();
+
+export const DatabaseStatsValidationSchema = z.preprocess(
   preprocessMonitoringDatabaseParams,
   monitoringDatabaseObjectSchema,
 );
@@ -293,4 +313,10 @@ export type ActiveLocksValidationInput = z.infer<
 export type WalSizeInput = z.infer<typeof WalSizeSchema>;
 export type WalSizeValidationInput = z.infer<typeof WalSizeValidationSchema>;
 export type MemoryUsageInput = z.infer<typeof MemoryUsageSchema>;
+export type MemoryUsageValidationInput = z.infer<
+  typeof MemoryUsageValidationSchema
+>;
 export type DatabaseStatsInput = z.infer<typeof DatabaseStatsSchema>;
+export type DatabaseStatsValidationInput = z.infer<
+  typeof DatabaseStatsValidationSchema
+>;

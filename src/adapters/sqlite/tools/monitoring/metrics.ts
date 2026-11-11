@@ -15,8 +15,10 @@ import {
   WalSizeValidationSchema,
   WalSizeOutputSchema,
   MemoryUsageSchema,
+  MemoryUsageValidationSchema,
   MemoryUsageOutputSchema,
   DatabaseStatsSchema,
+  DatabaseStatsValidationSchema,
   DatabaseStatsOutputSchema,
 } from "../../schemas/monitoring.js";
 import * as fs from "node:fs";
@@ -224,7 +226,7 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Memory Usage"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const parsed = MemoryUsageSchema.parse(_params);
+        const parsed = MemoryUsageValidationSchema.parse(_params ?? {});
         const resolvedDb = await resolveMonitoringDatabase(
           adapter,
           parsed.database,
@@ -314,7 +316,7 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
     annotations: readOnly("Database Stats"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const parsed = DatabaseStatsSchema.parse(_params);
+        const parsed = DatabaseStatsValidationSchema.parse(_params ?? {});
         const resolvedDb = await resolveMonitoringDatabase(
           adapter,
           parsed.database,
