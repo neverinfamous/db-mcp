@@ -81,6 +81,10 @@ mj.core.createEntry({
 ## Phase: geo
 - [ ] `test-usability-direct-geo-part1.md`
 - [ ] `test-usability-direct-geo-part2.md`
+- [ ] `test-usability-direct-geo-part3.md`
+- [ ] `test-usability-direct-geo-part4.md`
+- [ ] `test-usability-direct-geo-part5.md`
+- [ ] `test-usability-direct-geo-part6.md`
 
 ## Phase: introspection
 - [ ] `test-usability-direct-introspection-part1.md`

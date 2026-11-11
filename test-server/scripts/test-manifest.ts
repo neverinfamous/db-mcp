@@ -1903,6 +1903,45 @@ export const TEST_FILES: TestFileEntry[] = [
     "contentPartial": "test-usability-fuzzing.content.md"
   },
   {
+    "filename": "test-usability-geo-part3.md",
+    "directory": "test-usability",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_load",
+      "sqlite_spatialite_create_table"
+    ],
+    "contentPartial": "test-usability-fuzzing.content.md"
+  },
+  {
+    "filename": "test-usability-geo-part4.md",
+    "directory": "test-usability",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_query",
+      "sqlite_spatialite_analyze"
+    ],
+    "contentPartial": "test-usability-fuzzing.content.md"
+  },
+  {
+    "filename": "test-usability-geo-part5.md",
+    "directory": "test-usability",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_index",
+      "sqlite_spatialite_transform"
+    ],
+    "contentPartial": "test-usability-fuzzing.content.md"
+  },
+  {
+    "filename": "test-usability-geo-part6.md",
+    "directory": "test-usability",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_import"
+    ],
+    "contentPartial": "test-usability-fuzzing.content.md"
+  },
+  {
     "filename": "test-advanced-geo-part1.md",
     "directory": "test-advanced",
     "group": "geo",
@@ -1923,6 +1962,45 @@ export const TEST_FILES: TestFileEntry[] = [
     "contentPartial": "test-advanced.content.md"
   },
   {
+    "filename": "test-advanced-geo-part3.md",
+    "directory": "test-advanced",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_load",
+      "sqlite_spatialite_create_table"
+    ],
+    "contentPartial": "test-advanced.content.md"
+  },
+  {
+    "filename": "test-advanced-geo-part4.md",
+    "directory": "test-advanced",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_query",
+      "sqlite_spatialite_analyze"
+    ],
+    "contentPartial": "test-advanced.content.md"
+  },
+  {
+    "filename": "test-advanced-geo-part5.md",
+    "directory": "test-advanced",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_index",
+      "sqlite_spatialite_transform"
+    ],
+    "contentPartial": "test-advanced.content.md"
+  },
+  {
+    "filename": "test-advanced-geo-part6.md",
+    "directory": "test-advanced",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_import"
+    ],
+    "contentPartial": "test-advanced.content.md"
+  },
+  {
     "filename": "test-tool-groups-geo-part1.md",
     "directory": "test-tool-groups",
     "group": "geo",
@@ -1939,6 +2017,45 @@ export const TEST_FILES: TestFileEntry[] = [
     "tools": [
       "sqlite_geo_bounding_box",
       "sqlite_geo_cluster"
+    ],
+    "contentPartial": "test-tool-groups.content.md"
+  },
+  {
+    "filename": "test-tool-groups-geo-part3.md",
+    "directory": "test-tool-groups",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_load",
+      "sqlite_spatialite_create_table"
+    ],
+    "contentPartial": "test-tool-groups.content.md"
+  },
+  {
+    "filename": "test-tool-groups-geo-part4.md",
+    "directory": "test-tool-groups",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_query",
+      "sqlite_spatialite_analyze"
+    ],
+    "contentPartial": "test-tool-groups.content.md"
+  },
+  {
+    "filename": "test-tool-groups-geo-part5.md",
+    "directory": "test-tool-groups",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_index",
+      "sqlite_spatialite_transform"
+    ],
+    "contentPartial": "test-tool-groups.content.md"
+  },
+  {
+    "filename": "test-tool-groups-geo-part6.md",
+    "directory": "test-tool-groups",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_import"
     ],
     "contentPartial": "test-tool-groups.content.md"
   },
@@ -3252,6 +3369,45 @@ export const TEST_FILES: TestFileEntry[] = [
     "tools": [
       "sqlite_geo_bounding_box",
       "sqlite_geo_cluster"
+    ],
+    "contentPartial": "test-usability-direct.content.md"
+  },
+  {
+    "filename": "test-usability-direct-geo-part3.md",
+    "directory": "test-usability-direct",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_load",
+      "sqlite_spatialite_create_table"
+    ],
+    "contentPartial": "test-usability-direct.content.md"
+  },
+  {
+    "filename": "test-usability-direct-geo-part4.md",
+    "directory": "test-usability-direct",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_query",
+      "sqlite_spatialite_analyze"
+    ],
+    "contentPartial": "test-usability-direct.content.md"
+  },
+  {
+    "filename": "test-usability-direct-geo-part5.md",
+    "directory": "test-usability-direct",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_index",
+      "sqlite_spatialite_transform"
+    ],
+    "contentPartial": "test-usability-direct.content.md"
+  },
+  {
+    "filename": "test-usability-direct-geo-part6.md",
+    "directory": "test-usability-direct",
+    "group": "geo",
+    "tools": [
+      "sqlite_spatialite_import"
     ],
     "contentPartial": "test-usability-direct.content.md"
   },

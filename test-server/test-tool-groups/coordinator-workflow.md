@@ -81,6 +81,10 @@ mj.core.createEntry({
 ## Phase: geo
 - [ ] `test-tool-groups-geo-part1.md`
 - [ ] `test-tool-groups-geo-part2.md`
+- [ ] `test-tool-groups-geo-part3.md`
+- [ ] `test-tool-groups-geo-part4.md`
+- [ ] `test-tool-groups-geo-part5.md`
+- [ ] `test-tool-groups-geo-part6.md`
 
 ## Phase: introspection
 - [ ] `test-tool-groups-introspection-part1.md`

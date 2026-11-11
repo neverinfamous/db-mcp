@@ -61,9 +61,9 @@
 > [!IMPORTANT]
 > **Avoid Context Exhaustion:** To save context window tokens, the detailed rules for Code Mode execution, Structured Error Formatting, Dual-Schema verification, and Test Cleanup have been moved to the central READMEs.
 > 
-> You **MUST** adhere to the testing standards defined in the `README.md` file located in the same directory as this test.
+> You **MUST** adhere to the testing standards defined in the `../AGENT_README.md` file.
 > - Always return structured error responses (never raw MCP `-32602`).
-> - Always verify proper type coercions and structured domain errors.
+> - Always verify structured domain errors and schema contract compliance.
 > - Track progress in your own `task.md` scratchpad.
 
 | Tool | Fuzz Call | Hallucination Found | Fix Applied |
@@ -81,12 +81,15 @@
 - `sqlite_spatialite_create_table`
 
 
-## Hallucination & Usability Fuzzing
+## Hallucination & Usability Fuzzing (Direct MCP Tools)
 
-> **Instructions**: You must organically test the tool group using **ONLY direct MCP tool calls**, intentionally fuzzing the inputs. Do NOT use \sqlite_execute_code\.
-> 1. Provide edge cases, unexpected types, and boundary values.
-> 2. Ensure that the tool gracefully handles errors and returns structured domain errors, rather than crashing or returning raw \-32602\ or \FAILED_FILE_NOT_FOUND\ errors.
-> 3. If you find a hallucination or unhandled edge case, you must apply a permanent fix to the codebase to harden it against this scenario.
+> **Instructions**: You must organically test the tool group using **ONLY direct MCP tool calls (`call_mcp_tool`)**, intentionally fuzzing the JSON input payloads. Do NOT use `sqlite_execute_code`.
+> 
+> **CRITICAL FUZZING & HARDENING REQUIREMENTS**:
+> 1. **Parameter Alias & Hallucination Fuzzing**: Fuzz the direct MCP JSON payload with common LLM parameter name hallucinations and aliases (e.g., `tableName`/`tbl` vs `table`, `col`/`columnName`/`field` vs `column`, `where` vs `whereClause`, `sql` vs `query`, nested `options`/`params` wrappers).
+> 2. **Type Coercion & Payload Fuzzing**: Provide unexpected JSON types and boundary values directly in the MCP tool arguments (e.g., stringified numbers/booleans like `"10"` or `"true"`, stringified JSON arrays/objects, single values where arrays are expected or single-element arrays where scalars are expected, `null`, empty strings `""`, whitespace-only strings, and out-of-range numbers).
+> 3. **Identifier & Qualification Fuzzing**: Fuzz schema-qualified and table-qualified dotted identifiers (e.g., `"main.table"`, `"table.column"`, `"main.table.column"`, quoted identifiers, and tables/columns containing literal dots).
+> 4. **Structured Error & Regression Guarantee**: Ensure that the tool gracefully handles malformed or hallucinated inputs by either normalizing/coercing them via Zod preprocessors or returning a structured `{ success: false, error, code }` error response—never crashing or returning raw MCP `-32602` or `FAILED_FILE_NOT_FOUND` errors. When you apply a permanent fix to harden the codebase, you MUST run the corresponding unit test file (`pnpm vitest run tests/adapters/sqlite/tools/...`) to verify no existing unit tests regress.
 
 ## Tasks
 
@@ -117,5 +120,5 @@
 
 4. **Validate**: Run `pnpm run lint` and `pnpm run typecheck` to validate your changes. Do NOT run `pnpm run test`, `pnpm run check`, or `pnpm run build` as this takes too long. The main coordinator agent will run the test suite at the end.
 5. **Document**: Update `code-map.md` (if appropriate), and create a `memory-journal-mcp` entry detailing the changes and improvements made.
-6. **Commit**: Commit all changes locally using `bun ./.agents/scripts/commit.ts --msg "test(usability): ..." --impact 0.1 --confidence 1.0 --validation passed --journal --add .`. Do NOT push.
+6. **Commit**: Commit all changes locally using `pnpm tsx ./.agents/scripts/commit.ts --msg "test(usability): ..." --impact 0.1 --confidence 1.0 --validation passed --journal --add .`. Do NOT push.
 7. **Final summary**: Provide the final summary of testing and any issues fixed. You MUST explicitly state if you applied any fixes in your final message, and explicitly report if any tests were skipped due to infrastructure absence. FORMAT THIS STRING EXACTLY AS **`Y Prompt Fixes / Z Code Fixes / W Infrastructure Absent`** in bold at the very top of your final result summary. Also include the explicit status line `STATUS: SUCCESS`.

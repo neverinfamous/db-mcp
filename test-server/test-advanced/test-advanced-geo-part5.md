@@ -15,7 +15,7 @@
 
 **Step 1:** Read the server help content in `src/constants/server-instructions/markdown/gotchas.md` AND `src/constants/server-instructions/markdown/${config.groupName}.md`. Use `view_file`. This helps you understand behaviors, edge cases, and response structures.
 
-**Step 2:** Execute ALL tests below using ONLY code mode (`sqlite_execute_code`). These are second-pass stress tests — basic checklists must pass first. Do not skip tests. Return an aggregated `failures` array.
+**Step 2:** Execute ALL tests below using ONLY code mode (`sqlite_execute_code`) with strict schema adherence (no usability fuzzing). These are second-pass stress tests — basic checklists must pass first. Do not skip tests. Return an aggregated `failures` array.
 
 **Step 3:** Update `test-server/code-map.md` if appropriate. Create a `memory-journal-mcp` entry summarizing the changes.
 
@@ -61,9 +61,9 @@
 > [!IMPORTANT]
 > **Avoid Context Exhaustion:** To save context window tokens, the detailed rules for Code Mode execution, Structured Error Formatting, Dual-Schema verification, and Test Cleanup have been moved to the central READMEs.
 > 
-> You **MUST** adhere to the testing standards defined in the `README.md` file located in the same directory as this test.
+> You **MUST** adhere to the testing standards defined in the `../AGENT_README.md` file.
 > - Always return structured error responses (never raw MCP `-32602`).
-> - Always verify proper type coercions and structured domain errors.
+> - Always verify structured domain errors and schema contract compliance.
 > - Track progress in your own `task.md` scratchpad.
 
 | Tool | Code Mode (Happy Path) | Code Mode (Domain Error/Zod Error) |
@@ -84,9 +84,12 @@
 ## Advanced Stress Testing
 
 > **Instructions**: You must execute ALL tests using ONLY code mode (`sqlite_execute_code`).
-> 1. Provide complex edge cases relevant to the tools being tested (e.g., high concurrency, vector normalization boundaries, deeply nested JSON, malformed buffers, date edge cases, etc.).
-> 2. Ensure that the tool gracefully handles extreme inputs and complex logic, verifying that the SQLite engine behaviors map correctly through Code Mode.
-> 3. If you find an unhandled edge case or logic bug, you must apply a permanent fix to the codebase to harden it against this scenario.
+> 
+> **CRITICAL EXECUTION & BOUNDARY REQUIREMENTS**:
+> 1. **Strict Schema Adherence (No Usability Fuzzing)**: This suite is **NOT** open-ended fuzzing (`test-usability` and `test-usability-direct` cover fuzzing). You MUST strictly adhere to the documented Code Mode method signatures and tool schemas in `tool-reference.md` and `src/adapters/sqlite/schemas/`. Do **NOT** invent undocumented parameter aliases, arbitrary positional argument permutations, wrong parameter types (e.g., `Set`, `Map`, boxed primitives), or artificial multi-dot identifier collisions.
+> 2. **Data & Domain Stress Testing**: Provide realistic, complex data and execution scenarios using valid schema parameters (e.g., empty tables, `NULL`/`NaN`/`Infinity` values, Unicode/special characters in data, deeply nested valid JSON payloads, vector normalization boundaries, date edge cases, and multi-step Code Mode workflows).
+> 3. **Error Paths & Graceful Degradation**: Test expected negative domain scenarios using valid schema structures (e.g., non-existent tables/columns, constraint violations, invalid SQL syntax) and verify that the tool returns a structured `{ success: false, error, code }` response rather than an unhandled exception.
+> 4. **Bounded Code Fixes**: Only apply a code fix if a **schema-compliant** call fails, produces incorrect SQLite results, or throws an unhandled exception. Do **NOT** add speculative heuristic coercions for undocumented or malformed inputs. If you modify any handler or validation logic, you MUST run the corresponding unit test file (`pnpm vitest run tests/adapters/sqlite/tools/...`) to ensure no existing unit tests regress.
 
 ## Tasks
 
@@ -117,5 +120,5 @@
 
 4. **Validate**: Run `pnpm run lint` and `pnpm run typecheck` to validate your changes. Do NOT run `pnpm run test`, `pnpm run check`, or `pnpm run build` as this takes too long. The main coordinator agent will run the test suite at the end.
 5. **Document**: Update `code-map.md` (if appropriate), and create a `memory-journal-mcp` entry detailing the changes and improvements made.
-6. **Commit**: Commit all changes locally using `bun ./.agents/scripts/commit.ts --msg "test(advanced): ..." --impact 0.1 --confidence 1.0 --validation passed --journal --add .`. Do NOT push.
+6. **Commit**: Commit all changes locally using `pnpm tsx ./.agents/scripts/commit.ts --msg "test(advanced): ..." --impact 0.1 --confidence 1.0 --validation passed --journal --add .`. Do NOT push.
 7. **Final summary**: Provide the final summary of testing and any issues fixed. You MUST explicitly state if you applied any fixes in your final message, and explicitly report if any tests were skipped due to infrastructure absence. FORMAT THIS STRING EXACTLY AS **`Y Prompt Fixes / Z Code Fixes / W Infrastructure Absent`** in bold at the very top of your final result summary. Also include the explicit status line `STATUS: SUCCESS`.
