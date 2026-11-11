@@ -10,6 +10,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { z } from "zod";
 import {
   CascadeSimulatorSchema,
+  ConstraintAnalysisSchema,
   DependencyGraphSchema,
   SchemaSnapshotSchema,
   TopologicalSortSchema,
@@ -1232,6 +1233,42 @@ describe("Introspection Schema Tools", () => {
       };
       expect(wildcardTableRes.success).toBe(true);
       expect(wildcardTableRes.findings.length).toBeGreaterThan(0);
+    });
+
+    it("should expose MCP JSON Schema properties, handle undefined params, and skip missing_not_null on SET NULL FKs", async () => {
+      expect(ConstraintAnalysisSchema._zod.def.type).toBe("object");
+      const jsonSchema = z.toJSONSchema(ConstraintAnalysisSchema, {
+        io: "input",
+      });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.required).toBeUndefined();
+      expect(
+        jsonSchema.properties !== undefined &&
+          "table" in jsonSchema.properties &&
+          "checks" in jsonSchema.properties &&
+          "excludeSystemTables" in jsonSchema.properties,
+      ).toBe(true);
+
+      const undefRes = (await tools.get("sqlite_constraint_analysis")?.(
+        undefined,
+      )) as {
+        success: boolean;
+        findings?: { type: string; table: string; description: string }[];
+      };
+      expect(undefRes.success).toBe(true);
+      expect(undefRes.findings).toBeDefined();
+      // projects.lead_id has ON DELETE SET NULL so adding NOT NULL would break FK cascades
+      expect(
+        undefRes.findings?.some(
+          (f) => f.table === "projects" && f.type === "missing_not_null",
+        ),
+      ).toBe(false);
+      // employees.dept_id has ON DELETE CASCADE so missing_not_null still applies
+      expect(
+        undefRes.findings?.some(
+          (f) => f.table === "employees" && f.type === "missing_not_null",
+        ),
+      ).toBe(true);
     });
   });
 

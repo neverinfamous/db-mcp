@@ -135,7 +135,7 @@ export async function loadBatchedForeignKeys(
       `WITH user_tables AS (
          SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'
        )
-       SELECT t.name as tableName, f.id as fkId, f."table" as referencedTable, f."from" as fromCol, f.seq as seq 
+       SELECT t.name as tableName, f.id as fkId, f."table" as referencedTable, f."from" as fromCol, f.seq as seq, f.on_delete as onDelete, f.on_update as onUpdate 
        FROM user_tables t 
        JOIN pragma_foreign_key_list(t.name, 'main') f
        ORDER BY t.name, f.id, f.seq`,
@@ -150,6 +150,8 @@ export async function loadBatchedForeignKeys(
           table: row["referencedTable"],
           from: row["fromCol"],
           seq: Number(row["seq"] ?? 0),
+          on_delete: row["onDelete"],
+          on_update: row["onUpdate"],
         });
       }
     }

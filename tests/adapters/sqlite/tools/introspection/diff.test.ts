@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
+import { SchemaDiffSchema } from "../../../../../src/adapters/sqlite/schemas/introspection.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -410,6 +412,35 @@ describe("Introspection Tools - Schema Diff", () => {
       })) as { success: boolean; summary: { totalChanges: number } };
       expect(diffLvQuoted.success).toBe(true);
       expect(diffLvQuoted.summary.totalChanges).toBe(0);
+    });
+
+    it("should expose MCP JSON Schema properties and remain idempotent after SDK pre-parse", async () => {
+      expect(SchemaDiffSchema._zod.def.type).toBe("object");
+      const jsonSchema = z.toJSONSchema(SchemaDiffSchema, { io: "input" });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.required).toEqual(["baseline", "target"]);
+      expect(
+        jsonSchema.properties !== undefined &&
+          "baseline" in jsonSchema.properties &&
+          "target" in jsonSchema.properties &&
+          "sections" in jsonSchema.properties &&
+          "excludeSystemTables" in jsonSchema.properties,
+      ).toBe(true);
+
+      const snap = (await tools.get("sqlite_schema_snapshot")?.({})) as {
+        snapshot: Record<string, unknown>;
+      };
+      const preParsed = SchemaDiffSchema.parse({
+        baseline: snap.snapshot,
+        target: "current",
+      });
+      const res = (await tools.get("sqlite_schema_diff")?.(preParsed)) as {
+        success: boolean;
+        summary?: { totalChanges: number; severity: string };
+      };
+      expect(res.success).toBe(true);
+      expect(res.summary?.totalChanges).toBe(0);
+      expect(res.summary?.severity).toBe("none");
     });
   });
 });

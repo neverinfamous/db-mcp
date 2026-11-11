@@ -49,7 +49,7 @@ export function createConstraintAnalysisTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = ConstraintAnalysisSchema.parse(
-          mapStrictAliases(params, {
+          mapStrictAliases(params === undefined ? {} : params, {
             tableName: "table",
             table_name: "table",
             tbl: "table",
@@ -159,7 +159,8 @@ export function createConstraintAnalysisTool(
 
         const fkMap =
           checksToRun.includes("unindexed_fk") ||
-          checksToRun.includes("missing_fk")
+          checksToRun.includes("missing_fk") ||
+          checksToRun.includes("missing_not_null")
             ? await loadBatchedForeignKeys(adapter, tables)
             : new Map<string, Record<string, unknown>[]>();
 
@@ -196,14 +197,26 @@ export function createConstraintAnalysisTool(
           }
 
           // Check: Missing NOT NULL constraints
+          // [INVARIANT]: Columns participating in ON DELETE/UPDATE SET NULL foreign keys
+          // must remain nullable so cascading SET NULL actions do not fail at runtime.
           if (checksToRun.includes("missing_not_null")) {
+            const tableFks = fkMap.get(tableKey) ?? [];
+            const setNullFkCols = new Set<string>();
+            for (const fk of tableFks) {
+              const onDelete = rowString(fk, "on_delete").toUpperCase();
+              const onUpdate = rowString(fk, "on_update").toUpperCase();
+              if (onDelete === "SET NULL" || onUpdate === "SET NULL") {
+                setNullFkCols.add(rowString(fk, "from").toLowerCase());
+              }
+            }
+
             for (const col of columns) {
               if (col.generated) continue;
               const notNull = col.notnull === 1;
               const pk = col.pk !== 0;
               const colName = col.name;
 
-              if (!notNull && !pk) {
+              if (!notNull && !pk && !setNullFkCols.has(colName.toLowerCase())) {
                 if (colName.toLowerCase().endsWith("_id")) {
                   findings.push({
                     type: "missing_not_null",

@@ -74,45 +74,43 @@ const unwrapSingleTableInput = (val: unknown): unknown => {
   return val;
 };
 
-export const ConstraintAnalysisSchema = z.preprocess(
-  (val) => val ?? {},
-  z
-    .object({
-      table: z
-        .preprocess(
-          unwrapSingleTableInput,
-          z.string().trim().min(1, "Table name cannot be empty").optional(),
-        )
-        .describe("Analyze constraints for a specific table only"),
-      checks: z
-        .preprocess(
-          normalizeSections,
-          z
-            .array(
-              z.enum([
-                "missing_pk",
-                "missing_not_null",
-                "unindexed_fk",
-                "missing_fk",
-              ]),
-            )
-            .optional(),
-        )
-        .optional()
-        .describe("Specific checks to run (default: all)"),
-      excludeSystemTables: z.preprocess(
-        coerceBoolean,
+// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({})
+// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
+export const ConstraintAnalysisSchema = z
+  .object({
+    table: z
+      .preprocess(
+        unwrapSingleTableInput,
+        z.string().trim().min(1, "Table name cannot be empty").optional(),
+      )
+      .describe("Analyze constraints for a specific table only"),
+    checks: z
+      .preprocess(
+        normalizeSections,
         z
-          .boolean()
-          .optional()
-          .describe(
-            "Exclude SpatiaLite system tables from constraint analysis (default: true)",
-          ),
-      ),
-    })
-    .strict()
-    .default({}),
-);
+          .array(
+            z.enum([
+              "missing_pk",
+              "missing_not_null",
+              "unindexed_fk",
+              "missing_fk",
+            ]),
+          )
+          .optional(),
+      )
+      .optional()
+      .describe("Specific checks to run (default: all)"),
+    excludeSystemTables: z.preprocess(
+      coerceBoolean,
+      z
+        .boolean()
+        .optional()
+        .describe(
+          "Exclude SpatiaLite system tables from constraint analysis (default: true)",
+        ),
+    ),
+  })
+  .strict();
 
 export type ConstraintAnalysisInput = z.infer<typeof ConstraintAnalysisSchema>;
 
