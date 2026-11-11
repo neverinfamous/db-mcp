@@ -339,7 +339,7 @@ export function createSchemaSnapshotTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = SchemaSnapshotSchema.parse(
-          mapStrictAliases(params, {
+          mapStrictAliases(params === undefined ? {} : params, {
             section: "sections",
             excludeSystem: "excludeSystemTables",
             exclude_system: "excludeSystemTables",

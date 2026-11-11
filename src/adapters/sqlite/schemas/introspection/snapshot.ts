@@ -425,6 +425,8 @@ export const normalizeSections = (val: unknown): unknown => {
   return val;
 };
 
+// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default(...)
+// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
 export const SchemaSnapshotSchema = z
   .object({
     sections: z
@@ -439,7 +441,6 @@ export const SchemaSnapshotSchema = z
       z
         .boolean()
         .optional()
-        .default(false)
         .describe(
           "Omit column details from tables section for reduced payload (default: false)",
         ),
@@ -454,7 +455,6 @@ export const SchemaSnapshotSchema = z
         ),
     ),
   })
-  .strict()
-  .default({ compact: false });
+  .strict();
 
 export type SchemaSnapshotInput = z.infer<typeof SchemaSnapshotSchema>;

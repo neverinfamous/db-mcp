@@ -23,6 +23,8 @@ export interface ForeignKeyInfo {
   toTable: string;
   fromColumn: string;
   toColumn: string | null;
+  fromColumns?: string[] | undefined;
+  toColumns?: (string | null)[] | undefined;
   onDelete: string;
   onUpdate: string;
 }
@@ -165,6 +167,8 @@ export async function buildForeignKeyGraph(
         toTable,
         fromColumn: fromCol,
         toColumn: toCol,
+        fromColumns: [fromCol],
+        toColumns: [toCol],
         onDelete: onDelete || "NO ACTION",
         onUpdate: onUpdate || "NO ACTION",
       });
@@ -172,6 +176,8 @@ export async function buildForeignKeyGraph(
       existing.fromColumn += `, ${fromCol}`;
       if (existing.toColumn && toCol) existing.toColumn += `, ${toCol}`;
       else if (!existing.toColumn && toCol) existing.toColumn = toCol;
+      existing.fromColumns?.push(fromCol);
+      existing.toColumns?.push(toCol);
     }
   };
 

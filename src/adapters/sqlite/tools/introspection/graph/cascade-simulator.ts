@@ -11,6 +11,8 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+import { rowNumber, rowString } from "../../../../../utils/row-accessors.js";
 import {
   CascadeSimulatorOutputSchema,
   CascadeSimulatorSchema,
@@ -38,7 +40,7 @@ export function createCascadeSimulatorTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = CascadeSimulatorSchema.parse(
-          mapStrictAliases(params, {
+          mapStrictAliases(params === undefined ? {} : params, {
             tableName: "table",
             table_name: "table",
             tbl: "table",
@@ -107,9 +109,33 @@ export function createCascadeSimulatorTool(
 
         const affected: AffectedEntry[] = [];
         const visited = new Set<string>();
-        const queue: { table: string; path: string[]; depth: number }[] = [
-          { table: input.table, path: [input.table], depth: 0 },
-        ];
+        const queue: {
+          table: string;
+          path: string[];
+          depth: number;
+          updatedColumns?: Set<string> | undefined;
+        }[] = [{ table: input.table, path: [input.table], depth: 0 }];
+
+        const pkColsCache = new Map<string, string[]>();
+        const getPrimaryKeyColumns = async (
+          tableName: string,
+        ): Promise<string[]> => {
+          const cached = pkColsCache.get(tableName);
+          if (cached !== undefined) return cached;
+          try {
+            const info = await adapter.executeReadQuery(
+              `PRAGMA main.table_info(${quoteSingleIdentifier(tableName)})`,
+            );
+            const pks = (info.rows ?? [])
+              .filter((r) => rowNumber(r, "pk") > 0)
+              .map((r) => rowString(r, "name").toLowerCase());
+            pkColsCache.set(tableName, pks);
+            return pks;
+          } catch {
+            pkColsCache.set(tableName, []);
+            return [];
+          }
+        };
 
         let cascadeActions = 0;
         let blockingActions = 0;
@@ -124,6 +150,30 @@ export function createCascadeSimulatorTool(
           for (const fk of referencing) {
             // A self-referencing FK never blocks dropping its own table
             if (operation === "DROP" && fk.fromTable === current.table) continue;
+
+            // [INVARIANT]: On UPDATE cascades at depth >= 1, ON UPDATE CASCADE only mutates
+            // fk.fromColumns on the child table, so downstream FKs referencing other columns
+            // (such as the child table's separate primary key) do not fire.
+            if (
+              operation === "UPDATE" &&
+              current.updatedColumns !== undefined
+            ) {
+              const rawTargets = fk.toColumns ?? [fk.toColumn];
+              const targetCols: string[] = [];
+              for (const col of rawTargets) {
+                if (col !== null) {
+                  targetCols.push(col.toLowerCase());
+                } else {
+                  const pkCols = await getPrimaryKeyColumns(current.table);
+                  targetCols.push(...pkCols);
+                }
+              }
+              const overlaps = targetCols.some(
+                (c) => current.updatedColumns?.has(c) === true,
+              );
+              if (!overlaps) continue;
+            }
+
             const fkId = JSON.stringify([
               fk.fromTable,
               fk.fromColumn,
@@ -177,10 +227,21 @@ export function createCascadeSimulatorTool(
 
             // Continue BFS for CASCADE actions
             if (action.startsWith("CASCADE")) {
+              const nextUpdatedColumns =
+                operation === "UPDATE"
+                  ? new Set(
+                      (fk.fromColumns ?? [fk.fromColumn]).map((c) =>
+                        c.toLowerCase(),
+                      ),
+                    )
+                  : undefined;
               queue.push({
                 table: fk.fromTable,
                 path: entry.path,
                 depth,
+                ...(nextUpdatedColumns !== undefined
+                  ? { updatedColumns: nextUpdatedColumns }
+                  : {}),
               });
             }
           }

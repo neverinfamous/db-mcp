@@ -9,7 +9,9 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { z } from "zod";
 import {
+  CascadeSimulatorSchema,
   DependencyGraphSchema,
+  SchemaSnapshotSchema,
   TopologicalSortSchema,
 } from "../../../../../src/adapters/sqlite/schemas/introspection.js";
 import {
@@ -576,6 +578,101 @@ describe("Introspection Schema Tools", () => {
       expect(delRes.affectedTables[0]?.table).toBe("self_tree");
       expect(delRes.stats.cascadeActions).toBe(1);
     });
+
+    it("should propagate UPDATE cascades only across overlapping referenced columns and expose MCP JSON Schema", async () => {
+      expect(CascadeSimulatorSchema._zod.def.type).toBe("object");
+      const jsonSchema = z.toJSONSchema(CascadeSimulatorSchema, { io: "input" });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.required).toEqual(["table"]);
+      expect(
+        jsonSchema.properties !== undefined &&
+          "table" in jsonSchema.properties &&
+          "operation" in jsonSchema.properties &&
+          "compact" in jsonSchema.properties &&
+          "excludeSystemTables" in jsonSchema.properties &&
+          "includeEstimatedRows" in jsonSchema.properties,
+      ).toBe(true);
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE upd_orgs (
+          id INTEGER PRIMARY KEY,
+          org_code TEXT NOT NULL,
+          UNIQUE (id, org_code)
+        ) STRICT`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE upd_depts (
+          id INTEGER PRIMARY KEY,
+          org_id INTEGER NOT NULL,
+          org_code TEXT NOT NULL,
+          parent_dept_id INTEGER REFERENCES upd_depts(id) ON DELETE CASCADE,
+          FOREIGN KEY (org_id, org_code) REFERENCES upd_orgs(id, org_code)
+            ON DELETE CASCADE ON UPDATE CASCADE
+        ) STRICT`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE upd_teams (
+          id INTEGER PRIMARY KEY,
+          dept_id INTEGER NOT NULL REFERENCES upd_depts(id)
+            ON DELETE CASCADE ON UPDATE RESTRICT
+        ) STRICT`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE upd_org_mirrors (
+          org_id INTEGER PRIMARY KEY REFERENCES upd_orgs(id) ON UPDATE CASCADE
+        ) STRICT`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE upd_mirror_badges (
+          id INTEGER PRIMARY KEY,
+          mirror_org_id INTEGER NOT NULL REFERENCES upd_org_mirrors ON UPDATE RESTRICT
+        ) STRICT`,
+      );
+
+      // Updating upd_orgs cascades to upd_depts.(org_id, org_code), NOT upd_depts.id,
+      // so upd_teams (referencing upd_depts.id) and upd_depts self-FK must NOT fire;
+      // meanwhile upd_org_mirrors.org_id IS upd_org_mirrors's PK, so upd_mirror_badges MUST fire at depth 2.
+      const updRes = (await tools.get("sqlite_cascade_simulator")?.({
+        table: "upd_orgs",
+        operation: "UPDATE",
+      })) as {
+        success: boolean;
+        affectedTables: {
+          table: string;
+          action: string;
+          depth: number;
+          path?: string[];
+        }[];
+        stats: {
+          totalTablesAffected: number;
+          cascadeActions: number;
+          blockingActions: number;
+          maxDepth: number;
+        };
+      };
+
+      expect(updRes.success).toBe(true);
+      expect(
+        updRes.affectedTables.some((t) => t.table === "upd_teams"),
+      ).toBe(false);
+      expect(
+        updRes.affectedTables.filter((t) => t.table === "upd_depts"),
+      ).toHaveLength(1);
+      expect(
+        updRes.affectedTables.find((t) => t.table === "upd_mirror_badges"),
+      ).toMatchObject({
+        table: "upd_mirror_badges",
+        action: "BLOCKED (RESTRICT)",
+        depth: 2,
+        path: ["upd_orgs", "upd_org_mirrors", "upd_mirror_badges"],
+      });
+      expect(updRes.stats).toMatchObject({
+        totalTablesAffected: 3,
+        cascadeActions: 2,
+        blockingActions: 1,
+        maxDepth: 2,
+      });
+    });
   });
 
   // ===========================================================================
@@ -885,6 +982,30 @@ describe("Introspection Schema Tools", () => {
       expect(
         wildcardCascade.affectedTables.some((t) => t.table === "sqlite3_logs"),
       ).toBe(true);
+    });
+
+    it("should expose MCP JSON Schema properties and handle undefined params", async () => {
+      expect(SchemaSnapshotSchema._zod.def.type).toBe("object");
+      const jsonSchema = z.toJSONSchema(SchemaSnapshotSchema, { io: "input" });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.required).toBeUndefined();
+      expect(
+        jsonSchema.properties !== undefined &&
+          "sections" in jsonSchema.properties &&
+          "compact" in jsonSchema.properties &&
+          "excludeSystemTables" in jsonSchema.properties,
+      ).toBe(true);
+
+      const undefRes = (await tools.get("sqlite_schema_snapshot")?.(
+        undefined,
+      )) as {
+        success: boolean;
+        snapshot?: {
+          tables?: { name: string; columns?: unknown[] }[];
+        };
+      };
+      expect(undefRes.success).toBe(true);
+      expect(undefRes.snapshot?.tables?.[0]?.columns).toBeDefined();
     });
   });
 
