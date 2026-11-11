@@ -72,7 +72,7 @@ export function createStorageAnalysisTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = StorageAnalysisSchema.parse(
-          mapStrictAliases(params, {
+          mapStrictAliases(params === undefined ? {} : params, {
             includeDetails: "includeTableDetails",
             tableDetails: "includeTableDetails",
             details: "includeTableDetails",

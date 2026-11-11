@@ -38,6 +38,13 @@ function truncateStatementSurrogateSafe(str: string, maxLen: number): string {
   return `${str.slice(0, end)}...`;
 }
 
+function normalizeToStatementArray(
+  val: string | string[] | undefined,
+): string[] {
+  if (val === undefined) return [];
+  return typeof val === "string" ? [val] : val;
+}
+
 // =============================================================================
 // Tool Creator
 // =============================================================================
@@ -57,12 +64,24 @@ export function createMigrationRisksTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = MigrationRisksSchema.parse(
-          mapStrictAliases(params, {
+          mapStrictAliases(params === undefined ? {} : params, {
             query: "sql",
             queries: "statements",
             ddl: "statements",
           }),
         );
+
+        const statementsFromPrimary = normalizeToStatementArray(
+          input.statements,
+        );
+        const statementsFromSingle = normalizeToStatementArray(input.statement);
+        const statementsFromSql = normalizeToStatementArray(input.sql);
+        const statementsToAnalyze =
+          statementsFromPrimary.length > 0
+            ? statementsFromPrimary
+            : statementsFromSingle.length > 0
+              ? statementsFromSingle
+              : statementsFromSql;
 
         const risks: Risk[] = [];
         const riskOrder: Record<RiskLevel, number> = {
@@ -164,8 +183,8 @@ export function createMigrationRisksTool(
 
         let totalParsedStatements = 0;
 
-        for (let i = 0; i < input.statements.length; i++) {
-          const rawStmt = input.statements[i];
+        for (let i = 0; i < statementsToAnalyze.length; i++) {
+          const rawStmt = statementsToAnalyze[i];
           if (rawStmt === undefined || rawStmt.length === 0) continue;
 
           // Remove SQL comments (single-line and multi-line) from the beginning

@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
+import { StorageAnalysisSchema } from "../../../../../src/adapters/sqlite/schemas/introspection.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -213,6 +215,40 @@ describe("Storage Analysis Tool", () => {
       };
       expect(maxRowsRes.success).toBe(true);
       expect(maxRowsRes.tables).toHaveLength(1);
+    });
+
+    it("should expose MCP JSON Schema properties, handle undefined params, and remain idempotent after SDK pre-parse", async () => {
+      expect(StorageAnalysisSchema._zod.def.type).toBe("object");
+      const jsonSchema = z.toJSONSchema(StorageAnalysisSchema, { io: "input" });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.required).toBeUndefined();
+      expect(jsonSchema.additionalProperties).toBe(false);
+      expect(
+        jsonSchema.properties !== undefined &&
+          "includeTableDetails" in jsonSchema.properties &&
+          "excludeSystemTables" in jsonSchema.properties &&
+          "limit" in jsonSchema.properties,
+      ).toBe(true);
+
+      const undefRes = (await tools.get("sqlite_storage_analysis")?.(
+        undefined,
+      )) as {
+        success: boolean;
+        database?: { pageSize: number };
+      };
+      expect(undefRes.success).toBe(true);
+      expect(undefRes.database?.pageSize).toBeGreaterThan(0);
+
+      const preParsed = StorageAnalysisSchema.parse({
+        includeTableDetails: false,
+        excludeSystemTables: true,
+        limit: 5,
+      });
+      const preParsedRes = (await tools.get("sqlite_storage_analysis")?.(
+        preParsed,
+      )) as Record<string, unknown>;
+      expect(preParsedRes["success"]).toBe(true);
+      expect("tables" in preParsedRes).toBe(false);
     });
   });
 });

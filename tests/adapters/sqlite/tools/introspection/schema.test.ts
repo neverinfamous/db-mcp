@@ -12,6 +12,7 @@ import {
   CascadeSimulatorSchema,
   ConstraintAnalysisSchema,
   DependencyGraphSchema,
+  MigrationRisksSchema,
   SchemaSnapshotSchema,
   TopologicalSortSchema,
 } from "../../../../../src/adapters/sqlite/schemas/introspection.js";
@@ -1868,6 +1869,69 @@ describe("Introspection Schema Tools", () => {
       expect(r8).toBeDefined();
       const lastCode = r8?.statement.charCodeAt((r8.statement.length ?? 1) - 1) ?? 0;
       expect(lastCode < 0xd800 || lastCode > 0xdbff).toBe(true);
+    });
+
+    it("should expose MCP JSON Schema properties, handle undefined params, and remain idempotent after SDK pre-parse", async () => {
+      expect(MigrationRisksSchema._zod.def.type).toBe("object");
+      const jsonSchema = z.toJSONSchema(MigrationRisksSchema, { io: "input" });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.required).toBeUndefined();
+      expect(jsonSchema.additionalProperties).toBe(false);
+      expect(
+        jsonSchema.properties !== undefined &&
+          "statements" in jsonSchema.properties &&
+          "statement" in jsonSchema.properties &&
+          "sql" in jsonSchema.properties,
+      ).toBe(true);
+
+      const undefRes = (await tools.get("sqlite_migration_risks")?.(
+        undefined,
+      )) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(undefRes.success).toBe(false);
+      expect(undefRes.code).toBe("VALIDATION_ERROR");
+
+      const preParsedStatements = MigrationRisksSchema.parse({
+        statements: ["DROP TABLE departments"],
+      });
+      const stmtsRes = (await tools.get("sqlite_migration_risks")?.(
+        preParsedStatements,
+      )) as {
+        success: boolean;
+        summary: { totalStatements: number; highestRisk: string };
+      };
+      expect(stmtsRes.success).toBe(true);
+      expect(stmtsRes.summary.totalStatements).toBe(1);
+      expect(stmtsRes.summary.highestRisk).toBe("critical");
+
+      const preParsedSingle = MigrationRisksSchema.parse({
+        statement: "ALTER TABLE employees DROP COLUMN name",
+      });
+      const singleRes = (await tools.get("sqlite_migration_risks")?.(
+        preParsedSingle,
+      )) as {
+        success: boolean;
+        summary: { totalStatements: number; highestRisk: string };
+      };
+      expect(singleRes.success).toBe(true);
+      expect(singleRes.summary.totalStatements).toBe(1);
+      expect(singleRes.summary.highestRisk).toBe("high");
+
+      const preParsedSql = MigrationRisksSchema.parse({
+        sql: "BEGIN; VACUUM; COMMIT;",
+      });
+      const sqlRes = (await tools.get("sqlite_migration_risks")?.(
+        preParsedSql,
+      )) as {
+        success: boolean;
+        summary: { totalStatements: number; totalRisks: number; highestRisk: string };
+      };
+      expect(sqlRes.success).toBe(true);
+      expect(sqlRes.summary.totalStatements).toBe(3);
+      expect(sqlRes.summary.totalRisks).toBe(3);
+      expect(sqlRes.summary.highestRisk).toBe("medium");
     });
   });
 
