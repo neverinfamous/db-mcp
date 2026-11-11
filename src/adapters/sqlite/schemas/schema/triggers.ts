@@ -3,98 +3,85 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   coerceBoolean,
-  stripBlankTableAliases,
+  coerceNullBoolean,
+  nullToUndefined,
   stripNullFields,
 } from "./tables-preprocess.js";
 import {
   unwrapCreateTriggerParams,
   unwrapDropObjectParams,
-  unwrapListByTableParams,
   unwrapManageTableFields,
   unwrapManageTargetFields,
 } from "./tables-manage-preprocess.js";
+import {
+  coerceTriggerColumns,
+  preprocessListTriggersInput,
+  splitTopLevelCommaColumns,
+} from "./triggers-preprocess.js";
+
+export { preprocessListTriggersInput, splitTopLevelCommaColumns };
 
 // =============================================================================
 // List Triggers Schema
 // =============================================================================
 
-export const ListTriggersSchema = z.preprocess(
-  (val) => {
-    const unwrapped = unwrapListByTableParams(val, "excludeSystemTriggers");
-    const resolved = resolveAliasesMoved(unwrapped, {
-      tableName: "table",
-      table_name: "table",
-      name: "table",
-      tbl: "table",
-      excludeSystem: "excludeSystemTriggers",
-      exclude_system: "excludeSystemTriggers",
-      exclude_system_triggers: "excludeSystemTriggers",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    });
-    if (
-      typeof resolved === "object" &&
-      resolved !== null &&
-      !Array.isArray(resolved)
-    ) {
-      const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, [
-        "table",
-        "tableName",
-        "name",
-        "tbl",
-        "schema",
-        "database",
-        "db",
-        "alias",
-        "excludeSystemTriggers",
-        "excludeSystem",
-        "includeSystemTriggers",
-        "includeSystem",
-        "include_system_triggers",
-        "include_system",
-      ]);
-      unwrapManageTableFields(rec, [
-        "table",
-        "tableName",
-        "name",
-        "tbl",
-        "schema",
-        "excludeSystemTriggers",
-      ]);
-      stripBlankTableAliases(rec);
-      if (rec["excludeSystemTriggers"] === undefined) {
-        const inc =
-          rec["includeSystemTriggers"] ??
-          rec["includeSystem"] ??
-          rec["include_system_triggers"] ??
-          rec["include_system"];
-        if (inc !== undefined) {
-          const coerced = coerceBoolean(inc);
-          rec["excludeSystemTriggers"] =
-            typeof coerced === "boolean" ? !coerced : coerced;
-        }
-      }
-      return rec;
-    }
-    return resolved;
-  },
-  z.object({
+// [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
+// without top-level z.preprocess or field-level .default(...) so MCP tools/list
+// exposes all properties and additionalProperties: false without clobbering aliases.
+export const ListTriggersSchema = z
+  .object({
     table: z
-      .string()
-      .optional()
-      .describe("Filter triggers by associated table name"),
-    tableName: z.string().optional().describe("Alias for table"),
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Filter triggers by associated table or view name"),
+    tableName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
+    name: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
+    tbl: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for table"),
     schema: z
-      .string()
-      .optional()
-      .describe("Database schema name (e.g., 'main', 'temp', or attached database)"),
-    excludeSystemTriggers: z.preprocess(
-      coerceBoolean,
-      z.boolean().optional().default(true)
-    ).describe("Exclude SpatiaLite system triggers (e.g., ggi_, tmd_)"),
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe(
+        "Filter triggers by database schema (e.g., 'main', 'temp', or attached database)",
+      ),
+    database: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    db: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    alias: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    excludeSystemTriggers: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe(
+        "Exclude SpatiaLite and internal MCP system triggers (default: true)",
+      ),
+    excludeSystem: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Alias for excludeSystemTriggers"),
+    includeSystemTriggers: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe(
+        "Include SpatiaLite and internal MCP system triggers (inverted alias for excludeSystemTriggers)",
+      ),
+    includeSystem: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Inverted alias for excludeSystemTriggers"),
   })
+  .strict();
+
+export const ListTriggersValidationSchema = z.preprocess(
+  preprocessListTriggersInput,
+  ListTriggersSchema.extend({
+    excludeSystemTriggers: z
+      .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
+      .describe("Exclude SpatiaLite and internal MCP system triggers"),
+  }).strict(),
 );
 
 const TriggerEntrySchema = z.object({
@@ -114,109 +101,8 @@ export const ListTriggersOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 // =============================================================================
-
-// =============================================================================
 // CREATE / DROP TRIGGER Schemas
 // =============================================================================
-
-export const splitTopLevelCommaColumns = (str: string): string[] => {
-  const parts: string[] = [];
-  let current = "";
-  let depth = 0;
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
-  let inBracket = false;
-
-  for (let i = 0; i < str.length; i++) {
-    const ch = str[i];
-    if (inSingle) {
-      current += ch;
-      if (ch === "'" && str[i + 1] === "'") {
-        current += "'";
-        i++;
-      } else if (ch === "'") {
-        inSingle = false;
-      }
-    } else if (inDouble) {
-      current += ch;
-      if (ch === '"' && str[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else if (ch === '"') {
-        inDouble = false;
-      }
-    } else if (inBacktick) {
-      current += ch;
-      if (ch === "`" && str[i + 1] === "`") {
-        current += "`";
-        i++;
-      } else if (ch === "`") {
-        inBacktick = false;
-      }
-    } else if (inBracket) {
-      current += ch;
-      if (ch === "]") {
-        inBracket = false;
-      }
-    } else if (ch === "'") {
-      inSingle = true;
-      current += ch;
-    } else if (ch === '"') {
-      inDouble = true;
-      current += ch;
-    } else if (ch === "`") {
-      inBacktick = true;
-      current += ch;
-    } else if (ch === "[") {
-      inBracket = true;
-      current += ch;
-    } else if (ch === "(") {
-      depth++;
-      current += ch;
-    } else if (ch === ")") {
-      if (depth > 0) depth--;
-      current += ch;
-    } else if (ch === "," && depth === 0) {
-      parts.push(current.trim());
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-  parts.push(current.trim());
-  return parts;
-};
-
-const coerceTriggerColumns = (val: unknown): unknown => {
-  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
-    return Array.from(val as Iterable<unknown>);
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed === "") {
-      return [];
-    }
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          return parsed;
-        }
-      } catch {
-        // Fall through for SQLite bracket-quoted identifiers like [col]
-      }
-    }
-    if (trimmed.includes(",")) {
-      const split = splitTopLevelCommaColumns(trimmed);
-      if (split.length > 1) {
-        return split;
-      }
-    }
-    return [val];
-  }
-  return val;
-};
 
 export const CreateTriggerSchema = z.preprocess(
   (val) => {
@@ -459,6 +345,7 @@ export const DropTriggerOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+export type ListTriggersInput = z.infer<typeof ListTriggersValidationSchema>;
 export type CreateTriggerInput = z.infer<typeof CreateTriggerSchema>;
 export type DropTriggerInput = z.infer<typeof DropTriggerSchema>;
 

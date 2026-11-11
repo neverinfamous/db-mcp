@@ -1,0 +1,552 @@
+/**
+ * Schema Part 4 MCP Contract & Schema Strictness Tests
+ *
+ * End-to-end MCP protocol (`McpServer` + `InMemoryTransport`) and regression
+ * tests for `sqlite_drop_index` and `sqlite_list_triggers`:
+ * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, field descriptions)
+ * - Pre-parse alias idempotency (`name`, `index`, `ignoreMissing`, `tableName`, `tbl`, `database`, `db`, `alias`, `excludeSystem`, `includeSystemTriggers`, `includeSystem`, `null` fallbacks)
+ * - `sqlite_drop_index` across regular, literal dotted, and `temp` indexes (`ifExists` / `ignoreMissing`), `RESERVED_NAME` (`sqlite_autoindex_*`), `SYSTEM_INDEX_PROTECTED` (SpatiaLite), `SHADOW_TABLE_PROTECTED` (FTS5/R-Tree shadow tables), `INDEX_NOT_FOUND`, and `DATABASE_NOT_FOUND`
+ * - `sqlite_list_triggers` across whole-DB, table/view-scoped, `BEFORE`/`AFTER`/`INSTEAD OF`, `UPDATE OF ...`, `TEMP` triggers, SpatiaLite & virtual-table shadow trigger filtering, `TABLE_NOT_FOUND`, and `DATABASE_NOT_FOUND`
+ * - Structured `VALIDATION_ERROR` on unknown keys, empty/whitespace identifiers, and non-plain objects (`Date`, `RegExp`, `Uint8Array`, `ArrayBuffer`)
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  DropIndexSchema,
+  DropIndexValidationSchema,
+  ListTriggersSchema,
+  ListTriggersValidationSchema,
+} from "../../../../src/adapters/sqlite/schemas/schema.js";
+import { applyErrorPatch } from "../../../../src/server/patches.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../utils/test-adapter.js";
+import { isRecord } from "../../../../src/utils/type-guards.js";
+
+function extractToolPayload(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(callResult.structuredContent)) {
+    return callResult.structuredContent;
+  }
+  const content = Array.isArray(callResult.content) ? callResult.content : [];
+  const first: unknown = content[0];
+  if (isRecord(first) && typeof first["text"] === "string") {
+    const raw = first["text"];
+    const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+      raw,
+    );
+    const jsonText = match?.[1] ?? raw;
+    try {
+      const parsed: unknown = JSON.parse(jsonText);
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      return { rawText: raw };
+    }
+  }
+  return {};
+}
+
+describe("Schema Tools Part 4 (Drop Index & List Triggers MCP Contract)", () => {
+  let adapter: TestAdapter;
+  let mcpServer: McpServer;
+  let client: Client;
+  let directTools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, sku TEXT UNIQUE NOT NULL, status TEXT NOT NULL, qty INTEGER NOT NULL) STRICT",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TABLE audit_log (id INTEGER PRIMARY KEY, note TEXT NOT NULL) STRICT",
+    );
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "dot.orders" (id INTEGER PRIMARY KEY, val TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      "CREATE VIEW v_orders AS SELECT id, sku, status, qty FROM orders",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TABLE spatial_ref_sys (srid INTEGER PRIMARY KEY, auth_name TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TABLE geometry_columns (f_table_name TEXT, srid INTEGER)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_spatial_ref_sys_auth ON spatial_ref_sys(auth_name)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_user_named_on_sys_tbl ON spatial_ref_sys(srid)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER ggi_orders_geom BEFORE INSERT ON orders BEGIN SELECT 1; END",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER geometry_columns_dim_ins BEFORE INSERT ON geometry_columns BEGIN SELECT 1; END",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE docs_fts USING fts5(title, body)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_shadow_fts_content ON docs_fts_content(c0)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER _mcp_internal_sync AFTER INSERT ON orders BEGIN SELECT 1; END",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE bounds_rtree USING rtree(id, minX, maxX, minY, maxY)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_shadow_rtree_rowid ON bounds_rtree_rowid(nodeno)",
+    );
+
+    directTools = new Map();
+    const context = { scopes: ["read", "write", "admin"] };
+    for (const def of adapter.getToolDefinitions()) {
+      directTools.set(def.name, (p) => def.handler(p, context as never));
+    }
+
+    mcpServer = new McpServer({ name: "test-schema-part4", version: "1.0.0" });
+    applyErrorPatch(mcpServer);
+    adapter.registerTools(mcpServer, {
+      raw: "core,schema,-codemode",
+      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+      enabledGroups: new Set(["core", "schema"]),
+      excludedTools: new Set(),
+      includedTools: new Set(),
+    });
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await mcpServer.connect(serverTransport);
+    await client.connect(clientTransport);
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await mcpServer.close();
+    await adapter.disconnect();
+  });
+
+  it("should expose full MCP JSON Schema properties, descriptions, and additionalProperties: false", async () => {
+    expect(DropIndexSchema._zod.def.type).toBe("object");
+    expect(ListTriggersSchema._zod.def.type).toBe("object");
+
+    const dropJsonSchema = z.toJSONSchema(DropIndexSchema, { io: "input" });
+    expect(dropJsonSchema.type).toBe("object");
+    expect(dropJsonSchema.additionalProperties).toBe(false);
+    expect(dropJsonSchema.required).toBeUndefined();
+
+    const expectedDropProps = [
+      "alias",
+      "database",
+      "db",
+      "ifExists",
+      "ignoreMissing",
+      "index",
+      "indexName",
+      "name",
+      "schema",
+    ];
+    expect(
+      dropJsonSchema.properties !== undefined
+        ? Object.keys(dropJsonSchema.properties).sort()
+        : [],
+    ).toEqual(expectedDropProps);
+
+    if (isRecord(dropJsonSchema.properties)) {
+      for (const propVal of Object.values(dropJsonSchema.properties)) {
+        expect(isRecord(propVal) && typeof propVal["description"]).toBe(
+          "string",
+        );
+      }
+    }
+
+    const listJsonSchema = z.toJSONSchema(ListTriggersSchema, { io: "input" });
+    expect(listJsonSchema.type).toBe("object");
+    expect(listJsonSchema.additionalProperties).toBe(false);
+    expect(listJsonSchema.required).toBeUndefined();
+
+    const expectedListProps = [
+      "alias",
+      "database",
+      "db",
+      "excludeSystem",
+      "excludeSystemTriggers",
+      "includeSystem",
+      "includeSystemTriggers",
+      "name",
+      "schema",
+      "table",
+      "tableName",
+      "tbl",
+    ];
+    expect(
+      listJsonSchema.properties !== undefined
+        ? Object.keys(listJsonSchema.properties).sort()
+        : [],
+    ).toEqual(expectedListProps);
+
+    if (isRecord(listJsonSchema.properties)) {
+      for (const propVal of Object.values(listJsonSchema.properties)) {
+        expect(isRecord(propVal) && typeof propVal["description"]).toBe(
+          "string",
+        );
+      }
+    }
+
+    const listResult = await client.listTools();
+    const dropTool = listResult.tools.find(
+      (t) => t.name === "sqlite_drop_index",
+    );
+    const listTool = listResult.tools.find(
+      (t) => t.name === "sqlite_list_triggers",
+    );
+    expect(dropTool?.inputSchema.additionalProperties).toBe(false);
+    expect(
+      dropTool?.inputSchema.properties !== undefined
+        ? Object.keys(dropTool.inputSchema.properties).sort()
+        : [],
+    ).toEqual(expectedDropProps);
+    expect(listTool?.inputSchema.additionalProperties).toBe(false);
+    expect(
+      listTool?.inputSchema.properties !== undefined
+        ? Object.keys(listTool.inputSchema.properties).sort()
+        : [],
+    ).toEqual(expectedListProps);
+  });
+
+  it("should preserve alias resolution and inverted system/ignoreMissing flags across pre-parse + validation schemas", () => {
+    const dropPre = DropIndexSchema.parse({
+      index: "idx_orders_status",
+      ignoreMissing: true,
+      database: "temp",
+      indexName: null,
+      ifExists: null,
+      schema: null,
+    });
+    const dropFinal = DropIndexValidationSchema.parse(dropPre);
+    expect(dropFinal.indexName).toBe("idx_orders_status");
+    expect(dropFinal.ifExists).toBe(true);
+    expect(dropFinal.schema).toBe("temp");
+
+    expect(
+      DropIndexValidationSchema.parse(
+        DropIndexSchema.parse({ name: "idx_x" }),
+      ).ifExists,
+    ).toBe(false);
+
+    const listIncPre = ListTriggersSchema.parse({
+      includeSystemTriggers: true,
+      tableName: "orders",
+      database: "main",
+      table: null,
+      schema: null,
+      excludeSystemTriggers: null,
+    });
+    const listIncFinal = ListTriggersValidationSchema.parse(listIncPre);
+    expect(listIncFinal.excludeSystemTriggers).toBe(false);
+    expect(listIncFinal.table).toBe("orders");
+    expect(listIncFinal.schema).toBe("main");
+
+    const listExclPre = ListTriggersSchema.parse({ excludeSystem: false });
+    expect(
+      ListTriggersValidationSchema.parse(listExclPre).excludeSystemTriggers,
+    ).toBe(false);
+    expect(
+      ListTriggersValidationSchema.parse(ListTriggersSchema.parse({}))
+        .excludeSystemTriggers,
+    ).toBe(true);
+  });
+
+  it("should drop regular, dotted, and temp indexes and handle ifExists / ignoreMissing over MCP", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_status ON orders(status)",
+    );
+    await adapter.executeWriteQuery(
+      'CREATE INDEX "dot.idx_val" ON "dot.orders"(val)',
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TABLE temp_sessions (id INTEGER PRIMARY KEY, token TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX temp.idx_temp_token ON temp_sessions(token)",
+    );
+
+    const dropReg = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_drop_index",
+        arguments: { indexName: "idx_orders_status", ifExists: false },
+      }),
+    );
+    expect(dropReg["success"]).toBe(true);
+    expect(String(dropReg["message"])).toContain("dropped successfully");
+
+    const dropMissingFail = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_drop_index",
+        arguments: { indexName: "idx_orders_status", ifExists: false },
+      }),
+    );
+    expect(dropMissingFail["success"]).toBe(false);
+    expect(dropMissingFail["code"]).toBe("INDEX_NOT_FOUND");
+
+    const dropMissingOk = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_drop_index",
+        arguments: { index: "idx_orders_status", ignoreMissing: true },
+      }),
+    );
+    expect(dropMissingOk["success"]).toBe(true);
+    expect(String(dropMissingOk["message"])).toContain("no changes made");
+
+    const dropDot = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_drop_index",
+        arguments: { name: '"dot.idx_val"' },
+      }),
+    );
+    expect(dropDot["success"]).toBe(true);
+
+    const dropTemp = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_drop_index",
+        arguments: { indexName: "idx_temp_token", database: "temp" },
+      }),
+    );
+    expect(dropTemp["success"]).toBe(true);
+  });
+
+  it("should list BEFORE/AFTER/INSTEAD OF/UPDATE OF/TEMP triggers and filter SpatiaLite & shadow triggers over MCP", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER tr_orders_bi BEFORE INSERT ON orders WHEN NEW.qty != 0 BEGIN INSERT INTO audit_log(note) VALUES ('bi:' || NEW.sku); END",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER tr_orders_au AFTER UPDATE OF status, qty ON orders WHEN NEW.status != OLD.status BEGIN INSERT INTO audit_log(note) VALUES ('au:' || NEW.status); END",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER tr_orders_ad AFTER DELETE ON orders BEGIN INSERT INTO audit_log(note) VALUES ('ad:' || OLD.sku); END",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER tr_v_orders_io INSTEAD OF INSERT ON v_orders BEGIN INSERT INTO orders(sku, status, qty) VALUES (NEW.sku, NEW.status, NEW.qty); END",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TABLE temp_items (id INTEGER PRIMARY KEY, code TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TRIGGER tr_temp_items_ai AFTER INSERT ON temp_items BEGIN SELECT NEW.code; END",
+    );
+
+    const defaultAll = extractToolPayload(
+      await client.callTool({ name: "sqlite_list_triggers", arguments: {} }),
+    );
+    expect(defaultAll["success"]).toBe(true);
+    const defaultTriggers = Array.isArray(defaultAll["triggers"])
+      ? defaultAll["triggers"]
+      : [];
+    const defaultNames = defaultTriggers.map((t) =>
+      isRecord(t) ? t["name"] : undefined,
+    );
+    expect(defaultNames).toEqual([
+      "tr_orders_ad",
+      "tr_orders_au",
+      "tr_orders_bi",
+      "tr_temp_items_ai",
+      "tr_v_orders_io",
+    ]);
+
+    for (const sysArgs of [
+      { excludeSystemTriggers: false },
+      { excludeSystem: false },
+      { includeSystemTriggers: true },
+      { includeSystem: true },
+    ]) {
+      const withSystem = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_list_triggers",
+          arguments: sysArgs,
+        }),
+      );
+      expect(withSystem["success"]).toBe(true);
+      const sysNames = (
+        Array.isArray(withSystem["triggers"]) ? withSystem["triggers"] : []
+      ).map((t) => (isRecord(t) ? t["name"] : undefined));
+      expect(sysNames).toContain("ggi_orders_geom");
+      expect(sysNames).toContain("geometry_columns_dim_ins");
+      expect(sysNames).toContain("_mcp_internal_sync");
+      expect(sysNames).toContain("tr_orders_bi");
+    }
+
+    const viewScoped = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { tableName: "v_orders" },
+      }),
+    );
+    expect(viewScoped["count"]).toBe(1);
+    const firstViewTrig = Array.isArray(viewScoped["triggers"])
+      ? viewScoped["triggers"][0]
+      : undefined;
+    expect(isRecord(firstViewTrig) && firstViewTrig["timing"]).toBe(
+      "INSTEAD OF",
+    );
+    expect(isRecord(firstViewTrig) && firstViewTrig["event"]).toBe("INSERT");
+
+    const tempScoped = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { database: "temp" },
+      }),
+    );
+    expect(tempScoped["count"]).toBe(1);
+  });
+
+  it("should enforce autoindex, SpatiaLite, shadow-table, missing-resource, and strict validation errors over MCP", async () => {
+    const errorCases: {
+      tool: "sqlite_drop_index" | "sqlite_list_triggers";
+      args: Record<string, unknown>;
+      expectedCode: string;
+    }[] = [
+      {
+        tool: "sqlite_drop_index",
+        args: { indexName: "sqlite_autoindex_orders_1", ifExists: true },
+        expectedCode: "RESERVED_NAME",
+      },
+      {
+        tool: "sqlite_drop_index",
+        args: { indexName: "idx_spatial_ref_sys_auth", ifExists: true },
+        expectedCode: "SYSTEM_INDEX_PROTECTED",
+      },
+      {
+        tool: "sqlite_drop_index",
+        args: { indexName: "idx_user_named_on_sys_tbl", ifExists: true },
+        expectedCode: "SYSTEM_INDEX_PROTECTED",
+      },
+      {
+        tool: "sqlite_drop_index",
+        args: { indexName: "idx_shadow_fts_content", ifExists: true },
+        expectedCode: "SHADOW_TABLE_PROTECTED",
+      },
+      {
+        tool: "sqlite_drop_index",
+        args: { indexName: "idx_shadow_rtree_rowid", ifExists: true },
+        expectedCode: "SHADOW_TABLE_PROTECTED",
+      },
+      {
+        tool: "sqlite_drop_index",
+        args: { indexName: "missing_idx_xyz" },
+        expectedCode: "INDEX_NOT_FOUND",
+      },
+      {
+        tool: "sqlite_drop_index",
+        args: {
+          indexName: "missing_idx_xyz",
+          schema: "missing_db_xyz",
+          ifExists: true,
+        },
+        expectedCode: "DATABASE_NOT_FOUND",
+      },
+      {
+        tool: "sqlite_drop_index",
+        args: { indexName: "missing_db_xyz.some_idx", ifExists: true },
+        expectedCode: "DATABASE_NOT_FOUND",
+      },
+      {
+        tool: "sqlite_drop_index",
+        args: {},
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_drop_index",
+        args: { indexName: "   " },
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_drop_index",
+        args: {
+          indexName: "missing_idx_xyz",
+          ifExists: true,
+          extraUnknownParam: true,
+        },
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_list_triggers",
+        args: { table: "missing_tbl_xyz" },
+        expectedCode: "TABLE_NOT_FOUND",
+      },
+      {
+        tool: "sqlite_list_triggers",
+        args: { schema: "missing_db_xyz" },
+        expectedCode: "DATABASE_NOT_FOUND",
+      },
+      {
+        tool: "sqlite_list_triggers",
+        args: { table: "missing_db_xyz.some_tbl" },
+        expectedCode: "DATABASE_NOT_FOUND",
+      },
+      {
+        tool: "sqlite_list_triggers",
+        args: { table: "   " },
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_list_triggers",
+        args: { table: "orders", extraUnknownParam: true },
+        expectedCode: "VALIDATION_ERROR",
+      },
+    ];
+
+    for (const c of errorCases) {
+      const rawCall = await client.callTool({
+        name: c.tool,
+        arguments: c.args,
+      });
+      if (Object.keys(c.args).length === 0 && c.tool === "sqlite_drop_index") {
+        expect(rawCall.isError).not.toBe(true);
+      }
+      const res = extractToolPayload(rawCall);
+      expect(res["success"], `${c.tool} ${JSON.stringify(c.args)}`).toBe(false);
+      expect(res["code"], `${c.tool} ${JSON.stringify(c.args)}`).toBe(
+        c.expectedCode,
+      );
+    }
+
+    for (const nonPlain of [
+      new Date(),
+      /pattern/,
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(4),
+    ]) {
+      const dropNonPlain = await directTools.get("sqlite_drop_index")?.(
+        nonPlain,
+      );
+      expect(isRecord(dropNonPlain) && dropNonPlain["success"]).toBe(false);
+      expect(isRecord(dropNonPlain) && dropNonPlain["code"]).toBe(
+        "VALIDATION_ERROR",
+      );
+
+      const listNonPlain = await directTools.get("sqlite_list_triggers")?.(
+        nonPlain,
+      );
+      expect(isRecord(listNonPlain) && listNonPlain["success"]).toBe(false);
+      expect(isRecord(listNonPlain) && listNonPlain["code"]).toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+  });
+});

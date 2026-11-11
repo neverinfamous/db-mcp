@@ -9,8 +9,10 @@ import {
   stripNullFields,
 } from "./tables-preprocess.js";
 import {
+  unwrapDropObjectParams,
   unwrapListByTableParams,
   unwrapManageTableFields,
+  unwrapManageTargetFields,
 } from "./tables-manage-preprocess.js";
 
 const splitTopLevelCommaColumns = (str: string): string[] => {
@@ -284,6 +286,67 @@ export const preprocessGetIndexesInput = (val: unknown): unknown => {
           typeof coerced === "boolean" ? !coerced : coerced;
       }
     }
+    return rec;
+  }
+  return resolved;
+};
+
+const DROP_INDEX_ALIAS_MAP: Record<string, string> = {
+  name: "indexName",
+  index: "indexName",
+  index_name: "indexName",
+  if_exists: "ifExists",
+  ignoreMissing: "ifExists",
+  ignore_missing: "ifExists",
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+};
+
+export const preprocessDropIndexInput = (val: unknown): unknown => {
+  if (isNonPlainObject(val)) {
+    return Symbol.for("db-mcp.invalid-drop-index-input");
+  }
+  const unwrapped = unwrapDropObjectParams(val, "indexName", [
+    "indexName",
+    "index_name",
+    "index",
+    "name",
+  ]);
+  if (isNonPlainObject(unwrapped)) {
+    return Symbol.for("db-mcp.invalid-drop-index-input");
+  }
+  const resolved = resolveAliasesMoved(unwrapped, DROP_INDEX_ALIAS_MAP);
+  if (
+    typeof resolved === "object" &&
+    resolved !== null &&
+    !Array.isArray(resolved)
+  ) {
+    const rec: Record<string, unknown> = { ...resolved };
+    stripNullFields(rec, [
+      "indexName",
+      "ifExists",
+      "schema",
+      ...Object.keys(DROP_INDEX_ALIAS_MAP),
+    ]);
+    for (const snakeAlias of ["index_name", "if_exists", "ignore_missing"]) {
+      if (snakeAlias in rec) {
+        Reflect.deleteProperty(rec, snakeAlias);
+      }
+    }
+    unwrapManageTargetFields(rec, "indexName", [
+      "indexName",
+      "name",
+      "index",
+      "schema",
+      "database",
+      "db",
+      "alias",
+      "ifExists",
+      "ignoreMissing",
+    ]);
+    stripBlankAliases(rec, "indexName", ["name", "index"]);
+    stripBlankAliases(rec, "schema", ["database", "db", "alias"]);
     return rec;
   }
   return resolved;

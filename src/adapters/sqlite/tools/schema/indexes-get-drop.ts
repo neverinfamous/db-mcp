@@ -9,6 +9,7 @@ import { quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from ".
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   DropIndexSchema,
+  DropIndexValidationSchema,
   DropIndexOutputSchema,
 } from "../../schemas/schema.js";
 import {
@@ -16,6 +17,7 @@ import {
   databaseNotFoundError,
   isSpatialiteSystemIndex,
   isSpatialiteSystemTable,
+  collectShadowTablesInSchema,
   validateTargetIdentifier,
   getDatabaseSchemas,
 } from "./system-filters.js";
@@ -38,7 +40,7 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DropIndexSchema.parse(params);
+        input = DropIndexValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -289,6 +291,25 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
           rowString(selectedRow, "tbl_name").toLowerCase().startsWith("sqlite_"))
       ) {
         return formatHandlerError(new ValidationError(`Cannot drop system index '${input.indexName}'`, "SYSTEM_INDEX_PROTECTED"));
+      }
+      if (indexExists && selectedRow && resolvedSchema !== null) {
+        const targetTable = rowString(selectedRow, "tbl_name");
+        const shadowTablesLower = await collectShadowTablesInSchema(
+          adapter,
+          resolvedSchema,
+        );
+        if (shadowTablesLower.has(targetTable.toLowerCase())) {
+          return formatHandlerError(
+            new ValidationError(
+              `Cannot drop index '${input.indexName}' on virtual-table shadow table '${targetTable}'`,
+              "SHADOW_TABLE_PROTECTED",
+              {
+                suggestion:
+                  "This index belongs to an internal shadow table owned by a virtual table (e.g., FTS5 '_data'/'_idx'/'_config'/'_docsize' or R-Tree '_node'/'_parent'/'_rowid') and cannot be dropped directly.",
+              },
+            ),
+          );
+        }
       }
 
       if (!indexExists) {

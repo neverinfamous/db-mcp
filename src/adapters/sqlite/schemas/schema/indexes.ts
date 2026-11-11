@@ -1,24 +1,22 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { resolveAliasesMoved } from "../../types.js";
 import {
-  coerceBoolean,
   coerceNullBoolean,
   nullToUndefined,
-  stripNullFields,
 } from "./tables-preprocess.js";
-import {
-  unwrapDropObjectParams,
-  unwrapManageTargetFields,
-} from "./tables-manage-preprocess.js";
 import {
   coerceColumns,
   coerceNullColumns,
   preprocessCreateIndexInput,
+  preprocessDropIndexInput,
   preprocessGetIndexesInput,
 } from "./indexes-preprocess.js";
 
-export { preprocessCreateIndexInput, preprocessGetIndexesInput };
+export {
+  preprocessCreateIndexInput,
+  preprocessDropIndexInput,
+  preprocessGetIndexesInput,
+};
 
 /**
  * Index entry for get_indexes
@@ -215,78 +213,53 @@ export const GetIndexesValidationSchema = z.preprocess(
   }).strict(),
 );
 
-export const DropIndexSchema = z.preprocess(
-  (val) => {
-    const unwrapped = unwrapDropObjectParams(val, "indexName", [
-      "indexName",
-      "index_name",
-      "index",
-      "name",
-    ]);
-    const resolved = resolveAliasesMoved(unwrapped, {
-      name: "indexName",
-      index: "indexName",
-      index_name: "indexName",
-      if_exists: "ifExists",
-      ignoreMissing: "ifExists",
-      ignore_missing: "ifExists",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    });
-    if (
-      typeof resolved === "object" &&
-      resolved !== null &&
-      !Array.isArray(resolved)
-    ) {
-      const rec: Record<string, unknown> = { ...resolved };
-      stripNullFields(rec, [
-        "name",
-        "index",
-        "index_name",
-        "schema",
-        "database",
-        "db",
-        "alias",
-        "ifExists",
-        "if_exists",
-        "ignoreMissing",
-        "ignore_missing",
-      ]);
-      unwrapManageTargetFields(rec, "indexName", [
-        "indexName",
-        "name",
-        "index",
-        "index_name",
-        "schema",
-        "ifExists",
-      ]);
-      if (
-        typeof rec["indexName"] === "string" &&
-        rec["indexName"].trim() !== ""
-      ) {
-        for (const k of ["name", "index", "index_name"]) {
-          if (typeof rec[k] === "string" && rec[k].trim() === "") {
-            rec[k] = undefined;
-          }
-        }
-      }
-      return rec;
-    }
-    return resolved;
-  },
-  z.object({
-    indexName: z.string().describe("Name of the index to drop"),
-    name: z.string().optional().describe("Alias for indexName"),
+// [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
+// without top-level z.preprocess or field-level .default(...) so MCP tools/list
+// exposes all properties and additionalProperties: false without clobbering aliases.
+export const DropIndexSchema = z
+  .object({
+    indexName: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Name of the index to drop"),
+    name: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for indexName"),
+    index: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for indexName"),
+    ifExists: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Add IF EXISTS clause (default: false)"),
+    ignoreMissing: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Alias for ifExists"),
     schema: z
-      .string()
-      .optional()
-      .describe("Optional database schema alias (e.g., 'main', 'temp', or attached database)"),
-    ifExists: z.preprocess(coerceBoolean, z.boolean().optional().default(false))
-      .describe("Add IF EXISTS clause"),
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe(
+        "Optional database schema alias (e.g., 'main', 'temp', or attached database)",
+      ),
+    database: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    db: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
+    alias: z
+      .preprocess(nullToUndefined, z.string().optional())
+      .describe("Alias for schema"),
   })
+  .strict();
+
+export const DropIndexValidationSchema = z.preprocess(
+  preprocessDropIndexInput,
+  DropIndexSchema.extend({
+    indexName: z.string().describe("Name of the index to drop"),
+    ifExists: z
+      .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
+      .describe("Add IF EXISTS clause"),
+  }).strict(),
 );
 
 export type CreateIndexInput = z.infer<typeof CreateIndexValidationSchema>;
 export type GetIndexesInput = z.infer<typeof GetIndexesValidationSchema>;
-export type DropIndexInput = z.infer<typeof DropIndexSchema>;
+export type DropIndexInput = z.infer<typeof DropIndexValidationSchema>;

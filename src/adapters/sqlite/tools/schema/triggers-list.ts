@@ -27,6 +27,7 @@ import {
 import { validateTableExists } from "../column-validation.js";
 import {
   ListTriggersSchema,
+  ListTriggersValidationSchema,
   ListTriggersOutputSchema,
 } from "../../schemas/schema.js";
 import { rowString } from "../../../../utils/row-accessors.js";
@@ -46,7 +47,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const queryParams: unknown[] = [];
-        let input = ListTriggersSchema.parse(params);
+        let input = ListTriggersValidationSchema.parse(params);
 
         let schemaPrefix: string | null = null;
         let actualTableName: string | undefined = input.table;
