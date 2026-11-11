@@ -75,7 +75,7 @@ ${config.schemaRef}
 > 
 > You **MUST** adhere to the testing standards defined in the \`../AGENT_README.md\` file.
 > - Always return structured error responses (never raw MCP \`-32602\`).
-> - Always verify proper type coercions and structured domain errors.
+> - Always verify structured domain errors and schema contract compliance.
 > - Track progress in your own \`task.md\` scratchpad.
 
 ${config.coverageMatrix}
