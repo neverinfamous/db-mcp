@@ -21,6 +21,7 @@ import {
 import {
   ListViewsOutputSchema,
   ListViewsSchema,
+  ListViewsValidationSchema,
 } from "../../schemas/schema.js";
 import { isSpatialiteSystemView } from "./system-filters.js";
 import {
@@ -42,7 +43,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("List Views"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = ListViewsSchema.parse(params);
+        const input = ListViewsValidationSchema.parse(params);
         if (input.pattern?.includes("\x00")) {
           return {
             ...formatHandlerError(

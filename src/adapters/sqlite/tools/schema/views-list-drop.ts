@@ -24,6 +24,7 @@ import {
 import {
   DropViewOutputSchema,
   DropViewSchema,
+  DropViewValidationSchema,
 } from "../../schemas/schema.js";
 import {
   isEntirelyQuotedIdentifier,
@@ -49,6 +50,23 @@ export {
   resolveViewTarget,
 };
 
+function tableCollisionError(
+  effectiveViewInput: string,
+): ReturnType<typeof formatHandlerError> {
+  return formatHandlerError(
+    new ResourceNotFoundError(
+      `use DROP TABLE to delete table '${effectiveViewInput}'`,
+      "TABLE_ALREADY_EXISTS",
+      {
+        suggestion:
+          "Cannot drop a table with sqlite_drop_view. Use sqlite_drop_table instead.",
+        resourceType: "table",
+        resourceName: effectiveViewInput,
+      },
+    ),
+  );
+}
+
 /**
  * Drop a view
  */
@@ -63,7 +81,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: destructive("Drop View"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = DropViewSchema.parse(params);
+        const input = DropViewValidationSchema.parse(params);
 
         try {
           validateTargetIdentifier(input.viewName, "View");
@@ -147,24 +165,20 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (
-          isSpatialiteSystemView(actualViewName) ||
-          isSpatialiteSystemView(rawUnquotedView) ||
-          actualViewName.toLowerCase().startsWith("sqlite_") ||
-          rawUnquotedView.toLowerCase().startsWith("sqlite_") ||
-          unquotedRawTable.toLowerCase().startsWith("sqlite_")
-        ) {
-          return formatHandlerError(
-            new ValidationError(
-              `Cannot drop system view '${effectiveViewInput}'`,
-              "SYSTEM_VIEW_PROTECTED",
-            ),
-          );
-        }
-
-        if (
           schemaPrefix &&
           !dbNamesLower.includes(schemaPrefix.toLowerCase())
         ) {
+          if (normalizedExplicitSchema === undefined) {
+            const literalTable = await resolveDottedViewInMaster(
+              adapter,
+              rawUnquotedView,
+              dbNames,
+              false,
+            );
+            if (literalTable !== null) {
+              return tableCollisionError(effectiveViewInput);
+            }
+          }
           // ifExists only suppresses a missing view, never a missing
           // database: an unknown/unattached alias is always DATABASE_NOT_FOUND
           // (literal dotted names were already resolved by resolveViewTarget).
@@ -178,6 +192,21 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
                 suggestion:
                   "Database alias not found. Check if the database was attached.",
               },
+            ),
+          );
+        }
+
+        if (
+          isSpatialiteSystemView(actualViewName) ||
+          isSpatialiteSystemView(rawUnquotedView) ||
+          actualViewName.toLowerCase().startsWith("sqlite_") ||
+          rawUnquotedView.toLowerCase().startsWith("sqlite_") ||
+          unquotedRawTable.toLowerCase().startsWith("sqlite_")
+        ) {
+          return formatHandlerError(
+            new ValidationError(
+              `Cannot drop system view '${effectiveViewInput}'`,
+              "SYSTEM_VIEW_PROTECTED",
             ),
           );
         }
@@ -250,6 +279,11 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
+        let outerQuotedSchemaTarget: {
+          matchedDb: string;
+          unquotedTable: string;
+        } | null = null;
+
         if (
           !viewExists &&
           isEntirelyQuotedIdentifier(effectiveViewInput.trim())
@@ -303,12 +337,65 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
                 resolvedSchema = matchedDb;
                 viewName = `${quoteSingleIdentifier(matchedDb)}.${quoteSingleIdentifier(unquotedTable)}`;
                 viewExists = true;
+              } else {
+                outerQuotedSchemaTarget = { matchedDb, unquotedTable };
               }
             }
           }
         }
 
         if (!viewExists) {
+          let tableExists = false;
+          if (schemaPrefix) {
+            const targetMaster = getMasterTableForSchema(schemaPrefix);
+            const tblRes = await adapter.executeQuery(
+              `SELECT 1 FROM ${targetMaster} WHERE type='table' AND name=? COLLATE NOCASE`,
+              [actualViewName],
+            );
+            tableExists = (tblRes.rows?.length ?? 0) > 0;
+            if (!tableExists && parsed.schema !== undefined) {
+              if (normalizedExplicitSchema !== undefined) {
+                const litTblRes = await adapter.executeQuery(
+                  `SELECT 1 FROM ${targetMaster} WHERE type='table' AND name=? COLLATE NOCASE`,
+                  [rawUnquotedView],
+                );
+                tableExists = (litTblRes.rows?.length ?? 0) > 0;
+              } else {
+                const litTbl = await resolveDottedViewInMaster(
+                  adapter,
+                  rawUnquotedView,
+                  dbNames,
+                  false,
+                );
+                tableExists = litTbl !== null;
+              }
+            }
+          } else {
+            const tblParams: unknown[] = [];
+            const tblUnion = dbNames
+              .map((dbName) => {
+                tblParams.push(actualViewName);
+                return `SELECT 1 FROM ${getMasterTableForSchema(dbName)} WHERE type='table' AND name=? COLLATE NOCASE`;
+              })
+              .join(" UNION ALL ");
+            const tblRes = await adapter.executeQuery(tblUnion, tblParams);
+            tableExists = (tblRes.rows?.length ?? 0) > 0;
+            if (!tableExists && outerQuotedSchemaTarget !== null) {
+              const targetMaster = getMasterTableForSchema(
+                outerQuotedSchemaTarget.matchedDb,
+              );
+              const qTblRes = await adapter.executeQuery(
+                `SELECT 1 FROM ${targetMaster} WHERE type='table' AND name=? COLLATE NOCASE`,
+                [outerQuotedSchemaTarget.unquotedTable],
+              );
+              tableExists = (qTblRes.rows?.length ?? 0) > 0;
+            }
+          }
+
+          if (tableExists) {
+            return tableCollisionError(effectiveViewInput);
+          }
+
           if (input.ifExists) {
             return {
               success: true,

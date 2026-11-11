@@ -3,13 +3,18 @@ import {
   cleanSchemaStr,
   coerceBoolean,
   isMapLike,
+  isNonPlainObject,
   isSetLike,
   mapToRecord,
   stripNullFields,
 } from "./tables-preprocess.js";
 
 const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v) && !isSetLike(v);
+  typeof v === "object" &&
+  v !== null &&
+  !Array.isArray(v) &&
+  !isSetLike(v) &&
+  !isNonPlainObject(v);
 
 export const unwrapListViewsParams = (val: unknown): unknown => {
   if (isMapLike(val)) {
@@ -36,6 +41,9 @@ export const unwrapListViewsParams = (val: unknown): unknown => {
     }
   }
   if (tupleArr !== undefined) {
+    if (tupleArr.some((el) => isNonPlainObject(el))) {
+      return Symbol.for("db-mcp.invalid-list-views-input");
+    }
     if (tupleArr.length === 0) return {};
     if (tupleArr.length === 1) {
       const single = tupleArr[0];
@@ -112,7 +120,14 @@ export const unwrapListViewsParams = (val: unknown): unknown => {
 };
 
 export const preprocessListViewsInput = (val: unknown): unknown => {
+  if (val === undefined || val === null) return {};
+  if (isNonPlainObject(val)) {
+    return Symbol.for("db-mcp.invalid-list-views-input");
+  }
   const unwrapped = unwrapListViewsParams(val);
+  if (isNonPlainObject(unwrapped)) {
+    return Symbol.for("db-mcp.invalid-list-views-input");
+  }
   const resolved = resolveAliasesMoved(unwrapped, {
     filter: "pattern",
     like: "pattern",
@@ -128,11 +143,15 @@ export const preprocessListViewsInput = (val: unknown): unknown => {
     tbl: "pattern",
     where: "pattern",
     whereClause: "pattern",
+    where_clause: "pattern",
     excludeSystem: "excludeSystemViews",
     exclude_system: "excludeSystemViews",
     exclude_system_views: "excludeSystemViews",
     excludeSystemTables: "excludeSystemViews",
     exclude_system_tables: "excludeSystemViews",
+    include_system_views: "includeSystemViews",
+    include_system: "includeSystem",
+    include_system_tables: "includeSystemTables",
     database: "schema",
     db: "schema",
     alias: "schema",
@@ -155,22 +174,47 @@ export const preprocessListViewsInput = (val: unknown): unknown => {
       "view_name",
       "table",
       "tableName",
+      "table_name",
       "tbl",
       "where",
       "whereClause",
+      "where_clause",
       "schema",
       "database",
       "db",
       "alias",
       "excludeSystemViews",
       "excludeSystem",
+      "exclude_system",
+      "exclude_system_views",
       "excludeSystemTables",
+      "exclude_system_tables",
       "includeSystemViews",
+      "include_system_views",
       "includeSystem",
+      "include_system",
       "includeSystemTables",
+      "include_system_tables",
       "limit",
       "offset",
     ]);
+    for (const extraAlias of [
+      "view_name",
+      "table_name",
+      "where",
+      "whereClause",
+      "where_clause",
+      "exclude_system",
+      "exclude_system_views",
+      "exclude_system_tables",
+      "include_system_views",
+      "include_system",
+      "include_system_tables",
+    ]) {
+      if (extraAlias in rec) {
+        Reflect.deleteProperty(rec, extraAlias);
+      }
+    }
     const unpackedPattern = isSetLike(rec["pattern"])
       ? Array.from(rec["pattern"])
       : rec["pattern"];
@@ -197,8 +241,15 @@ export const preprocessListViewsInput = (val: unknown): unknown => {
       "name",
       "view",
       "viewName",
+      "table",
+      "tableName",
+      "tbl",
       "excludeSystemViews",
       "excludeSystem",
+      "excludeSystemTables",
+      "includeSystemViews",
+      "includeSystem",
+      "includeSystemTables",
       "limit",
       "offset",
     ] as const) {
@@ -216,9 +267,19 @@ export const preprocessListViewsInput = (val: unknown): unknown => {
         "name",
         "view",
         "viewName",
+        "table",
+        "tableName",
+        "tbl",
       ]) {
         if (typeof rec[k] === "string" && rec[k].trim() === "") {
-          rec[k] = undefined;
+          Reflect.deleteProperty(rec, k);
+        }
+      }
+    }
+    if (typeof rec["schema"] === "string" && rec["schema"].trim() !== "") {
+      for (const k of ["database", "db", "alias"]) {
+        if (typeof rec[k] === "string" && rec[k].trim() === "") {
+          Reflect.deleteProperty(rec, k);
         }
       }
     }

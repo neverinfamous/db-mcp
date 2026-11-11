@@ -300,6 +300,12 @@ export const preprocessCreateViewInput = (val: unknown): unknown => {
 };
 
 export const preprocessDropViewInput = (val: unknown): unknown => {
+  if (
+    isNonPlainObject(val) ||
+    (Array.isArray(val) && val.some((el) => isNonPlainObject(el)))
+  ) {
+    return Symbol.for("db-mcp.invalid-drop-view-input");
+  }
   const unwrapped = unwrapDropObjectParams(val, "viewName", [
     "viewName",
     "view_name",
@@ -310,6 +316,9 @@ export const preprocessDropViewInput = (val: unknown): unknown => {
     "table",
     "tbl",
   ]);
+  if (isNonPlainObject(unwrapped)) {
+    return Symbol.for("db-mcp.invalid-drop-view-input");
+  }
   const resolved = resolveAliasesMoved(unwrapped, {
     view: "viewName",
     view_name: "viewName",
@@ -332,6 +341,35 @@ export const preprocessDropViewInput = (val: unknown): unknown => {
   ) {
     const rec: Record<string, unknown> = { ...resolved };
     stripNullFields(rec, [
+      "viewName",
+      "view_name",
+      "view",
+      "name",
+      "tableName",
+      "table_name",
+      "table",
+      "tbl",
+      "schema",
+      "database",
+      "db",
+      "alias",
+      "ifExists",
+      "if_exists",
+      "ignoreMissing",
+      "ignore_missing",
+    ]);
+    for (const snakeAlias of [
+      "view_name",
+      "table_name",
+      "if_exists",
+      "ignore_missing",
+    ]) {
+      if (snakeAlias in rec) {
+        Reflect.deleteProperty(rec, snakeAlias);
+      }
+    }
+    unwrapManageTargetFields(rec, "viewName", [
+      "viewName",
       "view",
       "name",
       "tableName",
@@ -344,23 +382,17 @@ export const preprocessDropViewInput = (val: unknown): unknown => {
       "ifExists",
       "ignoreMissing",
     ]);
-    unwrapManageTargetFields(rec, "viewName", [
-      "viewName",
-      "view",
-      "name",
-      "tableName",
-      "table",
-      "schema",
-      "database",
-      "db",
-      "alias",
-      "ifExists",
-      "ignoreMissing",
-    ]);
     if (typeof rec["viewName"] === "string" && rec["viewName"].trim() !== "") {
-      for (const k of ["view", "name", "tableName", "table"]) {
+      for (const k of ["view", "name", "tableName", "table", "tbl"]) {
         if (typeof rec[k] === "string" && rec[k].trim() === "") {
-          rec[k] = undefined;
+          Reflect.deleteProperty(rec, k);
+        }
+      }
+    }
+    if (typeof rec["schema"] === "string" && rec["schema"].trim() !== "") {
+      for (const k of ["database", "db", "alias"]) {
+        if (typeof rec[k] === "string" && rec[k].trim() === "") {
+          Reflect.deleteProperty(rec, k);
         }
       }
     }

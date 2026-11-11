@@ -41,11 +41,14 @@ export function isSpatialiteSystemTable(name: string): boolean {
 }
 
 const SPATIALITE_SYSTEM_VIEWS = [
-  "geom_cols_ref_sys", "spatial_ref_sys_all", "vector_layers", "vector_layers_auth",
-  "vector_layers_field_infos", "vector_layers_statistics", "views_geometry_columns", "virts_geometry_columns",
+  "geom_cols_ref_sys", "spatial_ref_sys_all", "spatial_ref_sys_aux",
+  "vector_layers", "vector_layers_auth", "vector_layers_field_infos",
+  "vector_layers_statistics", "views_geometry_columns", "virts_geometry_columns",
 ];
 
-const SPATIALITE_SYSTEM_VIEW_PREFIXES = ["v_spatial_"];
+const SPATIALITE_SYSTEM_VIEW_PREFIXES = [
+  "v_spatial_", "views_geometry_columns_", "virts_geometry_columns_", "vector_layers_",
+];
 
 export function isSpatialiteSystemView(name: string): boolean {
   const baseName = extractBaseIdentifier(name);

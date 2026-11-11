@@ -14,6 +14,7 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import {
+  isSpatialiteSystemTable,
   isSpatialiteSystemView,
   validateTargetIdentifier,
 } from "./system-filters.js";
@@ -213,7 +214,7 @@ export async function resolveViewTarget(
       try {
         const swappedMaster = getMasterTableForSchema(viewAsSchema);
         const swappedRes = await adapter.executeQuery(
-          `SELECT 1 FROM ${swappedMaster} WHERE ${typeClause} AND name=? COLLATE NOCASE`,
+          `SELECT 1 FROM ${swappedMaster} WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
           [normalizedExplicitSchema],
         );
         if ((swappedRes.rows?.length ?? 0) > 0) {
@@ -254,9 +255,9 @@ export async function resolveViewTarget(
       }
       const isKnownOrSystemObj = async (nameToFind: string): Promise<boolean> => {
         if (
-          options.viewOnly &&
-          (isSpatialiteSystemView(nameToFind) ||
-            nameToFind.toLowerCase().startsWith("sqlite_"))
+          isSpatialiteSystemView(nameToFind) ||
+          isSpatialiteSystemTable(nameToFind) ||
+          nameToFind.toLowerCase().startsWith("sqlite_")
         ) {
           return true;
         }
@@ -264,7 +265,7 @@ export async function resolveViewTarget(
           try {
             const master = getMasterTableForSchema(dbName);
             const res = await adapter.executeQuery(
-              `SELECT 1 FROM ${master} WHERE ${typeClause} AND name=? COLLATE NOCASE`,
+              `SELECT 1 FROM ${master} WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
               [nameToFind],
             );
             if ((res.rows?.length ?? 0) > 0) return true;
@@ -316,7 +317,7 @@ export async function resolveViewTarget(
           );
           try {
             const litCheck = await adapter.executeQuery(
-              `SELECT 1 FROM ${explicitMaster} WHERE ${typeClause} AND name=? COLLATE NOCASE`,
+              `SELECT 1 FROM ${explicitMaster} WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
               [rawUnquotedView],
             );
             literalExists = (litCheck.rows?.length ?? 0) > 0;
