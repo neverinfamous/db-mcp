@@ -136,6 +136,8 @@ const unwrapSingleStringOrSchemaTuple = (val: unknown): unknown => {
   return val;
 };
 
+// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({})
+// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
 export const DependencyGraphSchema = z
   .object({
     table: z
@@ -170,8 +172,7 @@ export const DependencyGraphSchema = z
         )
     ),
   })
-  .strict()
-  .default({});
+  .strict();
 
 export type DependencyGraphInput = z.infer<typeof DependencyGraphSchema>;
 
@@ -215,8 +216,7 @@ export const TopologicalSortSchema = z
         )
     ),
   })
-  .strict()
-  .default({});
+  .strict();
 
 export type TopologicalSortInput = z.infer<typeof TopologicalSortSchema>;
 

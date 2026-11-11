@@ -47,7 +47,7 @@ export function createDependencyGraphTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = DependencyGraphSchema.parse(
-          mapStrictAliases(params, {
+          mapStrictAliases(params === undefined ? {} : params, {
             tableName: "table",
             table_name: "table",
             tbl: "table",
@@ -214,7 +214,7 @@ export function createTopologicalSortTool(
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const input = TopologicalSortSchema.parse(
-          mapStrictAliases(params, {
+          mapStrictAliases(params === undefined ? {} : params, {
             excludeSystem: "excludeSystemTables",
             exclude_system: "excludeSystemTables",
             exclude_system_tables: "excludeSystemTables",

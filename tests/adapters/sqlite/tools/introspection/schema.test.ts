@@ -7,6 +7,11 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
+import {
+  DependencyGraphSchema,
+  TopologicalSortSchema,
+} from "../../../../../src/adapters/sqlite/schemas/introspection.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -234,6 +239,29 @@ describe("Introspection Schema Tools", () => {
       expect(tsNullIncludeRes.success).toBe(true);
       expect(tsNullIncludeRes.direction).toBe("create");
     });
+
+    it("should expose MCP JSON Schema properties and handle undefined params", async () => {
+      expect(DependencyGraphSchema._zod.def.type).toBe("object");
+      const jsonSchema = z.toJSONSchema(DependencyGraphSchema, { io: "input" });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.required).toBeUndefined();
+      expect(
+        jsonSchema.properties !== undefined &&
+          "table" in jsonSchema.properties &&
+          "includeRowCounts" in jsonSchema.properties &&
+          "nodesOnly" in jsonSchema.properties &&
+          "excludeSystemTables" in jsonSchema.properties,
+      ).toBe(true);
+
+      const undefRes = (await tools.get("sqlite_dependency_graph")?.(
+        undefined,
+      )) as {
+        success: boolean;
+        nodes?: { table: string; rowCount?: number }[];
+      };
+      expect(undefRes.success).toBe(true);
+      expect(undefRes.nodes?.length).toBeGreaterThanOrEqual(3);
+    });
   });
 
   // ===========================================================================
@@ -340,6 +368,27 @@ describe("Introspection Schema Tools", () => {
 
       const names = tsResult.order.map((o) => o.table);
       expect(names.indexOf("cyc_a")).toBeLessThan(names.indexOf("a_downstream"));
+    });
+
+    it("should expose MCP JSON Schema properties and handle undefined params", async () => {
+      expect(TopologicalSortSchema._zod.def.type).toBe("object");
+      const jsonSchema = z.toJSONSchema(TopologicalSortSchema, { io: "input" });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.required).toBeUndefined();
+      expect(
+        jsonSchema.properties !== undefined &&
+          "direction" in jsonSchema.properties &&
+          "excludeSystemTables" in jsonSchema.properties,
+      ).toBe(true);
+
+      const undefRes = (await tools.get("sqlite_topological_sort")?.(
+        undefined,
+      )) as {
+        success: boolean;
+        direction?: string;
+      };
+      expect(undefRes.success).toBe(true);
+      expect(undefRes.direction).toBe("create");
     });
   });
 
