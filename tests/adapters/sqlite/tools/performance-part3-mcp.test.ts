@@ -1,0 +1,421 @@
+/**
+ * Performance Part 3 MCP Contract & Schema Strictness Tests
+ *
+ * End-to-end MCP protocol (`McpServer` + `InMemoryTransport`) and regression
+ * tests for `sqlite_detect_bloat_risk` and `sqlite_detect_schema_risks`:
+ * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, all properties listed)
+ * - Pre-parse alias idempotency (`maxTables`, `maxResults`, `maxRows`, `includeZero`, `includeSystemTables`, `includeSystem`, `excludeSystem`, `null` fallbacks)
+ * - Strict rejection of unknown extra properties, out-of-range/non-int limits, invalid booleans, and non-plain objects (`Date`, `RegExp`, `Uint8Array`)
+ * - Ground-truth verification for `WITHOUT ROWID` + `UNIQUE` + explicit index `dbstat` sizes, `STRICT` vs untyped columns, high-risk (`>=60`) scoring, and FTS5/R-Tree/view exclusion
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  DetectBloatSchema,
+  DetectBloatValidationSchema,
+  DetectSchemaRisksSchema,
+  DetectSchemaRisksValidationSchema,
+} from "../../../../src/adapters/sqlite/schemas/performance.js";
+import { applyErrorPatch } from "../../../../src/server/patches.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../utils/test-adapter.js";
+import { isRecord } from "../../../../src/utils/type-guards.js";
+
+function extractToolPayload(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(callResult.structuredContent)) {
+    return callResult.structuredContent;
+  }
+  const content = Array.isArray(callResult.content) ? callResult.content : [];
+  const first: unknown = content[0];
+  if (isRecord(first) && typeof first["text"] === "string") {
+    const raw = first["text"];
+    const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+      raw,
+    );
+    const jsonText = match?.[1] ?? raw;
+    try {
+      const parsed: unknown = JSON.parse(jsonText);
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      return { rawText: raw };
+    }
+  }
+  return {};
+}
+
+describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP Contract)", () => {
+  let adapter: TestAdapter;
+  let mcpServer: McpServer;
+  let client: Client;
+  let directTools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    const wideCols = Array.from(
+      { length: 22 },
+      (_, idx) => `col_${String(idx + 1)} TEXT`,
+    ).join(", ");
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE parent_entities (id INTEGER PRIMARY KEY, code TEXT UNIQUE)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO parent_entities VALUES (1, 'P1'), (2, 'P2')",
+    );
+
+    await adapter.executeWriteQuery(
+      `CREATE TABLE wide_fk_orders (
+        id INTEGER PRIMARY KEY,
+        fk_notnull_setnull INTEGER NOT NULL REFERENCES parent_entities(id) ON DELETE SET NULL,
+        fk_nullable_setnull INTEGER REFERENCES parent_entities(id) ON DELETE SET NULL,
+        fk_cascade INTEGER REFERENCES parent_entities(id) ON DELETE CASCADE,
+        fk_indexed INTEGER REFERENCES parent_entities(id),
+        ${wideCols}
+      )`,
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_wide_fk_indexed ON wide_fk_orders(fk_indexed)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_wide_fk_dup ON wide_fk_orders(fk_indexed, id)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_wide_fk_partial ON wide_fk_orders(fk_cascade) WHERE fk_cascade IS NOT NULL",
+    );
+
+    await adapter.executeWriteQuery(
+      `CREATE TABLE high_risk_events (
+        ref_a INTEGER REFERENCES parent_entities(id),
+        ref_b INTEGER REFERENCES parent_entities(id),
+        ref_c INTEGER REFERENCES parent_entities(id),
+        payload TEXT
+      )`,
+    );
+    await adapter.executeWriteQuery(
+      `WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM seq WHERE x < 1100)
+       INSERT INTO high_risk_events (ref_a, ref_b, ref_c, payload)
+       SELECT 1, 1, 1, 'event_' || x FROM seq`,
+    );
+
+    await adapter.executeWriteQuery(
+      `CREATE TABLE wor_catalog (
+        tenant_id TEXT NOT NULL,
+        item_key TEXT NOT NULL,
+        sku TEXT UNIQUE,
+        note TEXT,
+        PRIMARY KEY (tenant_id, item_key)
+      ) WITHOUT ROWID`,
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_wor_catalog_note ON wor_catalog(note)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO wor_catalog VALUES ('t1', 'k1', 'SKU-1', 'alpha'), ('t1', 'k2', 'SKU-2', 'beta')",
+    );
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE strict_metrics (id INTEGER PRIMARY KEY, label TEXT NOT NULL, flex_val ANY) STRICT",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO strict_metrics VALUES (1, 'ok', 42)",
+    );
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE untyped_staging (id INTEGER PRIMARY KEY, raw_a, raw_b)",
+    );
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE spatial_ref_sys (srid INTEGER PRIMARY KEY, auth_name TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE docs_search_fts USING fts5(title, body)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO docs_search_fts VALUES ('hello', 'world')",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE geo_bounds_rtree USING rtree(id, minX, maxX, minY, maxY)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO geo_bounds_rtree VALUES (1, 0.0, 10.0, 0.0, 10.0)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE VIEW v_strict_metrics AS SELECT id, label FROM strict_metrics",
+    );
+
+    directTools = new Map();
+    const context = { scopes: ["read", "write", "admin"] };
+    for (const def of adapter.getToolDefinitions()) {
+      directTools.set(def.name, (p) => def.handler(p, context as never));
+    }
+
+    mcpServer = new McpServer({ name: "test-perf-part3", version: "1.0.0" });
+    applyErrorPatch(mcpServer);
+    adapter.registerTools(mcpServer, {
+      raw: "performance,-codemode",
+      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+      enabledGroups: new Set(["performance"]),
+      excludedTools: new Set(),
+      includedTools: new Set(),
+    });
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await mcpServer.connect(serverTransport);
+    await client.connect(clientTransport);
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await mcpServer.close();
+    await adapter.disconnect();
+  });
+
+  it("should expose full MCP JSON Schema properties and additionalProperties: false on both tools", async () => {
+    expect(DetectBloatSchema._zod.def.type).toBe("object");
+    expect(DetectSchemaRisksSchema._zod.def.type).toBe("object");
+
+    const expectedProps = [
+      "excludeSystem",
+      "excludeSystemTables",
+      "includeSystem",
+      "includeSystemTables",
+      "includeZero",
+      "includeZeroRisk",
+      "limit",
+      "maxResults",
+      "maxRows",
+      "maxTables",
+    ];
+
+    for (const schema of [DetectBloatSchema, DetectSchemaRisksSchema]) {
+      const jsonSchema = z.toJSONSchema(schema, { io: "input" });
+      expect(jsonSchema.type).toBe("object");
+      expect(jsonSchema.additionalProperties).toBe(false);
+      expect(jsonSchema.required).toBeUndefined();
+      expect(
+        jsonSchema.properties !== undefined
+          ? Object.keys(jsonSchema.properties).sort()
+          : [],
+      ).toEqual(expectedProps);
+    }
+
+    // Verify pre-parse idempotency so McpServer pre-parsing never clobbers aliases
+    const preParsedBloat = DetectBloatSchema.parse({
+      maxTables: 3,
+      includeZero: true,
+      includeSystemTables: true,
+    });
+    const finalBloat = DetectBloatValidationSchema.parse(preParsedBloat);
+    expect(finalBloat.limit).toBe(3);
+    expect(finalBloat.includeZeroRisk).toBe(true);
+    expect(finalBloat.includeSystemTables).toBe(true);
+
+    const preParsedRisks = DetectSchemaRisksSchema.parse({
+      maxRows: 2,
+      includeZero: true,
+      excludeSystem: false,
+    });
+    const finalRisks = DetectSchemaRisksValidationSchema.parse(preParsedRisks);
+    expect(finalRisks.limit).toBe(2);
+    expect(finalRisks.includeZeroRisk).toBe(true);
+    expect(finalRisks.excludeSystem).toBe(false);
+
+    const listed = await client.listTools();
+    for (const toolName of [
+      "sqlite_detect_bloat_risk",
+      "sqlite_detect_schema_risks",
+    ]) {
+      const tool = listed.tools.find((t) => t.name === toolName);
+      expect(tool).toBeDefined();
+      expect(tool?.inputSchema.additionalProperties).toBe(false);
+      expect(tool?.inputSchema.required).toBeUndefined();
+      expect(
+        tool?.inputSchema.properties !== undefined
+          ? Object.keys(tool.inputSchema.properties).sort()
+          : [],
+      ).toEqual(expectedProps);
+    }
+  });
+
+  it("should preserve parameter aliases and null fallbacks over live MCP tools/call without clobbering", async () => {
+    const bloatAliasRes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_bloat_risk",
+        arguments: {
+          limit: null,
+          maxTables: 2,
+          includeZeroRisk: null,
+          includeZero: true,
+          excludeSystemTables: null,
+          includeSystemTables: true,
+        },
+      }),
+    );
+    expect(bloatAliasRes["success"]).toBe(true);
+    expect(bloatAliasRes["totalAnalyzed"]).toBe(7);
+    const bloatTables = Array.isArray(bloatAliasRes["tables"])
+      ? bloatAliasRes["tables"]
+      : [];
+    expect(bloatTables.length).toBe(2);
+
+    const risksAliasRes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_schema_risks",
+        arguments: {
+          limit: null,
+          maxResults: 4,
+          includeZeroRisk: null,
+          includeZero: true,
+          excludeSystemTables: null,
+          includeSystem: true,
+        },
+      }),
+    );
+    expect(risksAliasRes["success"]).toBe(true);
+    expect(risksAliasRes["totalAnalyzed"]).toBe(7);
+    const riskTables = Array.isArray(risksAliasRes["tables"])
+      ? risksAliasRes["tables"]
+      : [];
+    expect(riskTables.length).toBe(4);
+    // Include zero-risk tables when includeZero: true is passed over MCP
+    expect(
+      riskTables.some((t) => isRecord(t) && t["riskScore"] === 0),
+    ).toBe(true);
+  });
+
+  it("should verify WITHOUT ROWID dbstat accounting, STRICT/untyped tables, high-risk scoring, and virtual/shadow/view exclusion over MCP", async () => {
+    const bloatRes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_bloat_risk",
+        arguments: { includeZeroRisk: true, limit: 50 },
+      }),
+    );
+    expect(bloatRes["success"]).toBe(true);
+    expect(bloatRes["totalAnalyzed"]).toBe(6);
+
+    const bloatTables = Array.isArray(bloatRes["tables"])
+      ? bloatRes["tables"].filter(isRecord)
+      : [];
+    const bloatNames = bloatTables.map((t) => t["name"]);
+    expect(bloatNames).toContain("wor_catalog");
+    expect(bloatNames).toContain("strict_metrics");
+    expect(bloatNames).toContain("untyped_staging");
+    expect(bloatNames).not.toContain("spatial_ref_sys");
+    expect(bloatNames).not.toContain("docs_search_fts");
+    expect(bloatNames).not.toContain("docs_search_fts_data");
+    expect(bloatNames).not.toContain("geo_bounds_rtree");
+    expect(bloatNames).not.toContain("geo_bounds_rtree_node");
+    expect(bloatNames).not.toContain("v_strict_metrics");
+
+    const worBloat = bloatTables.find((t) => t["name"] === "wor_catalog");
+    // 1 PK B-tree page + 1 UNIQUE autoindex page + 1 explicit index page = 3 pages (12288 bytes)
+    expect(worBloat?.["pageCount"]).toBe(3);
+    expect(worBloat?.["sizeBytes"]).toBe(12288);
+    expect(worBloat?.["rowCount"]).toBe(2);
+
+    const risksRes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_schema_risks",
+        arguments: { includeZeroRisk: true, limit: 50 },
+      }),
+    );
+    expect(risksRes["success"]).toBe(true);
+    expect(risksRes["totalAnalyzed"]).toBe(6);
+    expect(risksRes["highRiskCount"]).toBe(1);
+
+    const riskTables = Array.isArray(risksRes["tables"])
+      ? risksRes["tables"].filter(isRecord)
+      : [];
+    const highRisk = riskTables.find((t) => t["name"] === "high_risk_events");
+    expect(highRisk?.["riskScore"]).toBe(70);
+    expect(highRisk?.["riskLevel"]).toBe("high");
+    expect(highRisk?.["hasPrimaryKey"]).toBe(false);
+    expect(highRisk?.["foreignKeyCount"]).toBe(3);
+
+    const wideFk = riskTables.find((t) => t["name"] === "wide_fk_orders");
+    expect(wideFk?.["columnCount"]).toBe(27);
+    expect(wideFk?.["indexCount"]).toBe(3);
+    expect(wideFk?.["foreignKeyCount"]).toBe(4);
+    expect(wideFk?.["riskScore"]).toBe(38);
+    const unindexedFks = Array.isArray(wideFk?.["unindexedForeignKeys"])
+      ? wideFk["unindexedForeignKeys"]
+      : [];
+    expect(unindexedFks).toContain("fk_notnull_setnull");
+    expect(unindexedFks).toContain("fk_nullable_setnull");
+    expect(unindexedFks).toContain("fk_cascade");
+    expect(unindexedFks).not.toContain("fk_indexed");
+
+    const strictTbl = riskTables.find((t) => t["name"] === "strict_metrics");
+    expect(strictTbl?.["columnCount"]).toBe(3);
+    expect(strictTbl?.["hasPrimaryKey"]).toBe(true);
+    expect(strictTbl?.["riskScore"]).toBe(0);
+
+    const untypedTbl = riskTables.find((t) => t["name"] === "untyped_staging");
+    expect(untypedTbl?.["columnCount"]).toBe(3);
+    expect(untypedTbl?.["rowCount"]).toBe(0);
+    expect(untypedTbl?.["riskScore"]).toBe(0);
+  });
+
+  it("should return structured VALIDATION_ERROR on unknown keys, invalid bounds/types, and non-plain objects", async () => {
+    for (const toolName of [
+      "sqlite_detect_bloat_risk",
+      "sqlite_detect_schema_risks",
+    ]) {
+      for (const badArgs of [
+        { unknownExtraParam: 123 },
+        { table: "nonexistent_table" },
+        { database: "nonexistent_db" },
+        { limit: 0 },
+        { limit: 501 },
+        { limit: 2.5 },
+        { limit: "invalid" },
+        { includeZeroRisk: "not_a_bool" },
+      ]) {
+        const mcpRes = await client.callTool({
+          name: toolName,
+          arguments: badArgs,
+        });
+        expect(mcpRes.isError).toBe(true);
+        const payload = extractToolPayload(mcpRes);
+        expect(payload["success"]).toBe(false);
+        expect(payload["code"]).toBe("VALIDATION_ERROR");
+
+        const directRes = await directTools.get(toolName)?.(badArgs);
+        expect(isRecord(directRes) && directRes["success"]).toBe(false);
+        expect(isRecord(directRes) && directRes["code"]).toBe(
+          "VALIDATION_ERROR",
+        );
+      }
+
+      for (const nonPlain of [new Date(), /abc/, new Uint8Array([1, 2])]) {
+        const directNonPlain = await directTools.get(toolName)?.(nonPlain);
+        expect(isRecord(directNonPlain) && directNonPlain["success"]).toBe(
+          false,
+        );
+        expect(isRecord(directNonPlain) && directNonPlain["code"]).toBe(
+          "VALIDATION_ERROR",
+        );
+      }
+
+      const undefRes = await directTools.get(toolName)?.(undefined);
+      expect(isRecord(undefRes) && undefRes["success"]).toBe(true);
+    }
+  });
+});

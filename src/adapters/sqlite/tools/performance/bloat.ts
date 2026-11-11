@@ -10,6 +10,7 @@ import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   PerformanceDetectBloatOutputSchema,
   DetectBloatSchema,
+  DetectBloatValidationSchema,
 } from "../../schemas/performance.js";
 import {
   collectVirtualAndShadowTables,
@@ -67,7 +68,7 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
     annotations: readOnly("Detect Bloat Risk"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = DetectBloatSchema.parse(params ?? undefined);
+        const input = DetectBloatValidationSchema.parse(params);
         const { limit, includeZeroRisk } = input;
         const rawIncludeSys = input.includeSystemTables ?? input.includeSystem;
         const excludeSystem =

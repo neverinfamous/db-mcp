@@ -168,6 +168,15 @@ export const unwrapRiskDetectorInput = (val: unknown): unknown => {
     }
     return unwrapRiskDetectorInput(out);
   }
+  if (
+    val instanceof Date ||
+    Object.prototype.toString.call(val) === "[object Date]" ||
+    val instanceof RegExp ||
+    Object.prototype.toString.call(val) === "[object RegExp]" ||
+    ArrayBuffer.isView(val)
+  ) {
+    return Symbol.for("db-mcp.invalid-risk-input");
+  }
   if (typeof val === "object") {
     const raw = val as Record<string, unknown>;
     if (Object.keys(raw).length === 1 && typeof raw["limit"] === "string") {
@@ -240,28 +249,44 @@ const riskBoolFields = {
     .preprocess(coerceBoolean, z.boolean().optional())
     .describe("Inverted alias for excludeSystemTables"),
   includeZeroRisk: z
-    .preprocess(coerceBoolean, z.boolean().optional().default(false))
+    .preprocess(coerceBoolean, z.boolean().optional())
     .describe("Include tables with 0 risk score (default: false)"),
   includeZero: z
     .preprocess(coerceBoolean, z.boolean().optional())
     .describe("Alias for includeZeroRisk"),
 };
 
-export const DetectSchemaRisksSchema = z.preprocess(
+// [INVARIANT] Keep registration schemas as top-level ZodObject (.strict()) without
+// field-level .default(...) so MCP tools/list exposes all properties and
+// additionalProperties: false, and McpServer pre-parsing does not clobber aliases.
+export const DetectSchemaRisksSchema = z
+  .object({
+    limit: z
+      .preprocess(coerceNumber, z.number().int().min(1).max(500).optional())
+      .describe("Maximum tables to analyze (default: 50)"),
+    ...riskBoolFields,
+  })
+  .strict();
+
+export const DetectSchemaRisksValidationSchema = z.preprocess(
   unwrapRiskDetectorInput,
-  z
-    .object({
-      limit: z
-        .preprocess(
-          coerceNumber,
-          z.number().int().min(1).max(500).optional().default(50),
-        )
-        .describe("Maximum tables to analyze (default: 50)"),
-      ...riskBoolFields,
-    })
+  DetectSchemaRisksSchema.extend({
+    limit: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(500).optional().default(50),
+      )
+      .describe("Maximum tables to analyze (default: 50)"),
+    includeZeroRisk: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .describe("Include tables with 0 risk score (default: false)"),
+  })
+    .strict()
     .default(() => ({ limit: 50, includeZeroRisk: false })),
 );
-export type DetectSchemaRisksInput = z.infer<typeof DetectSchemaRisksSchema>;
+export type DetectSchemaRisksInput = z.infer<
+  typeof DetectSchemaRisksValidationSchema
+>;
 
 // [INVARIANT] Keep table optional on registration schema so MCP pre-handler
 // validation accepts tableName/tbl/name/dotted-column aliases; handler enforces
@@ -308,21 +333,32 @@ export const DetectAnomaliesValidationSchema = DetectAnomaliesSchema.extend({
 }).strict();
 export type DetectAnomaliesInput = z.infer<typeof DetectAnomaliesValidationSchema>;
 
-export const DetectBloatSchema = z.preprocess(
+export const DetectBloatSchema = z
+  .object({
+    limit: z
+      .preprocess(coerceNumber, z.number().int().min(1).max(500).optional())
+      .describe("Maximum tables to analyze (default: 25)"),
+    ...riskBoolFields,
+  })
+  .strict();
+
+export const DetectBloatValidationSchema = z.preprocess(
   unwrapRiskDetectorInput,
-  z
-    .object({
-      limit: z
-        .preprocess(
-          coerceNumber,
-          z.number().int().min(1).max(500).optional().default(25),
-        )
-        .describe("Maximum tables to analyze (default: 25)"),
-      ...riskBoolFields,
-    })
+  DetectBloatSchema.extend({
+    limit: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(500).optional().default(25),
+      )
+      .describe("Maximum tables to analyze (default: 25)"),
+    includeZeroRisk: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .describe("Include tables with 0 risk score (default: false)"),
+  })
+    .strict()
     .default(() => ({ limit: 25, includeZeroRisk: false })),
 );
-export type DetectBloatInput = z.infer<typeof DetectBloatSchema>;
+export type DetectBloatInput = z.infer<typeof DetectBloatValidationSchema>;
 
 // =============================================================================
 // Performance Detector Outputs

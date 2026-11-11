@@ -22,6 +22,7 @@ import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   PerformanceDetectSchemaRisksOutputSchema,
   DetectSchemaRisksSchema,
+  DetectSchemaRisksValidationSchema,
 } from "../../schemas/performance.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 import { riskFromScore } from "./anomaly-detection.js";
@@ -51,7 +52,7 @@ export function createDetectSchemaRisksTool(
     annotations: readOnly("Detect Schema Risks"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = DetectSchemaRisksSchema.parse(params ?? undefined);
+        const input = DetectSchemaRisksValidationSchema.parse(params);
         const { limit, includeZeroRisk } = input;
         const rawIncludeSys = input.includeSystemTables ?? input.includeSystem;
         const excludeSystem =
