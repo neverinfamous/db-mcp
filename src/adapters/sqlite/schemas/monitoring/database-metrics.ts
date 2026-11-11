@@ -1,0 +1,296 @@
+import { z } from "zod";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import { resolveAliasesMoved } from "../../types.js";
+
+export const nullToUndefined = (val: unknown): unknown =>
+  val === null ? undefined : val;
+
+export const isMapInstance = (
+  val: unknown,
+): val is Iterable<[PropertyKey, unknown]> =>
+  val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
+
+export const isSetInstance = (val: unknown): val is Iterable<unknown> =>
+  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
+
+export const isBlankMonitoringDbString = (val: unknown): boolean => {
+  if (typeof val !== "string") return false;
+  const trimmed = val.trim();
+  if (trimmed === "") return true;
+  return unquoteIdentifier(trimmed).trim() === "";
+};
+
+const preprocessActiveLocksParams = (val: unknown): unknown => {
+  if (val === undefined || val === null) return {};
+  if (isMapInstance(val)) {
+    return Object.fromEntries(val);
+  }
+  const listVal = isSetInstance(val)
+    ? Array.from(val)
+    : Array.isArray(val)
+      ? (val as unknown[])
+      : undefined;
+  if (listVal !== undefined) {
+    if (listVal.length === 0) return {};
+    if (listVal.length === 1) {
+      const first = listVal[0];
+      if (first === undefined || first === null) return {};
+      if (isMapInstance(first)) return Object.fromEntries(first);
+      if (isRecord(first)) return first;
+    }
+  }
+  return val;
+};
+
+// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({}) or z.preprocess()
+// so McpServer.normalizeObjectSchema() preserves properties and additionalProperties: false in tools/list.
+export const ActiveLocksSchema = z.object({}).strict();
+
+export const ActiveLocksValidationSchema = z.preprocess(
+  preprocessActiveLocksParams,
+  ActiveLocksSchema,
+);
+
+const monitoringDatabaseField = z
+  .string()
+  .trim()
+  .min(1, "Database name cannot be empty")
+  .max(100, "Database name exceeds maximum allowed length of 100 characters");
+
+const monitoringDatabaseAliases: Record<string, string> = {
+  schema: "database",
+  alias: "database",
+  db: "database",
+  name: "database",
+  target: "database",
+  databaseName: "database",
+  database_name: "database",
+  dbName: "database",
+  db_name: "database",
+  schemaName: "database",
+  schema_name: "database",
+};
+
+const MONITORING_DB_KEYS = [
+  "database",
+  "schema",
+  "alias",
+  "db",
+  "name",
+  "target",
+  "databaseName",
+  "database_name",
+  "dbName",
+  "db_name",
+  "schemaName",
+  "schema_name",
+] as const;
+
+const unwrapSingleMonitoringDbValue = (val: unknown): unknown => {
+  if (isMapInstance(val)) {
+    return unwrapSingleMonitoringDbValue(Object.fromEntries(val));
+  }
+  if (
+    isRecord(val) &&
+    Object.keys(val).every((k) =>
+      (MONITORING_DB_KEYS as readonly string[]).includes(k),
+    )
+  ) {
+    for (const k of MONITORING_DB_KEYS) {
+      const innerVal = unwrapSingleMonitoringDbValue(val[k]);
+      if (
+        typeof innerVal === "string" &&
+        !isBlankMonitoringDbString(innerVal)
+      ) {
+        return innerVal;
+      }
+    }
+    for (const k of MONITORING_DB_KEYS) {
+      const innerVal = unwrapSingleMonitoringDbValue(val[k]);
+      if (typeof innerVal === "string") return innerVal;
+    }
+    return undefined;
+  }
+  const items = Array.isArray(val)
+    ? (val as unknown[])
+    : isSetInstance(val)
+      ? Array.from(val)
+      : undefined;
+  if (items !== undefined) {
+    if (items.length === 0) return undefined;
+    if (items.length === 1) {
+      return items[0] === null
+        ? undefined
+        : unwrapSingleMonitoringDbValue(items[0]);
+    }
+    const unwrappedItems = items.map((item) =>
+      unwrapSingleMonitoringDbValue(item),
+    );
+    const nonBlankStr = unwrappedItems.find(
+      (item): item is string =>
+        typeof item === "string" && !isBlankMonitoringDbString(item),
+    );
+    if (nonBlankStr !== undefined) return nonBlankStr;
+    const firstStr = unwrappedItems.find(
+      (item): item is string => typeof item === "string",
+    );
+    if (firstStr !== undefined) return firstStr;
+  }
+  return val;
+};
+
+const unwrapMonitoringCollectionInput = (rawVal: unknown): unknown => {
+  if (rawVal === undefined || rawVal === null) return {};
+  if (isMapInstance(rawVal)) {
+    return Object.fromEntries(rawVal);
+  }
+  const topList = isSetInstance(rawVal)
+    ? Array.from(rawVal)
+    : Array.isArray(rawVal)
+      ? (rawVal as unknown[])
+      : undefined;
+  if (topList !== undefined) {
+    if (topList.length === 0) return {};
+    if (topList.length === 1) {
+      const first = topList[0];
+      if (first === undefined || first === null) return {};
+      if (isMapInstance(first)) return Object.fromEntries(first);
+      if (isRecord(first)) return first;
+      return { database: first };
+    }
+    const merged: Record<string, unknown> = {};
+    for (const item of topList) {
+      const unwrappedItem = isMapInstance(item)
+        ? Object.fromEntries(item)
+        : item;
+      if (isRecord(unwrappedItem)) {
+        for (const [k, v] of Object.entries(unwrappedItem)) {
+          if (v !== undefined) merged[k] = v;
+        }
+      } else if (
+        typeof unwrappedItem === "string" &&
+        (merged["database"] === undefined ||
+          isBlankMonitoringDbString(merged["database"]))
+      ) {
+        merged["database"] = unwrappedItem;
+      }
+    }
+    return merged;
+  }
+  if (isRecord(rawVal) && Object.keys(rawVal).length === 1) {
+    const singleKey = Object.keys(rawVal)[0];
+    if (
+      singleKey !== undefined &&
+      (MONITORING_DB_KEYS as readonly string[]).includes(singleKey)
+    ) {
+      const inner = rawVal[singleKey];
+      if (isMapInstance(inner)) {
+        return unwrapMonitoringCollectionInput(Object.fromEntries(inner));
+      }
+      if (
+        isRecord(inner) &&
+        Object.keys(inner).every((k) =>
+          (MONITORING_DB_KEYS as readonly string[]).includes(k),
+        )
+      ) {
+        return unwrapMonitoringCollectionInput(inner);
+      }
+      const innerList = isSetInstance(inner)
+        ? Array.from(inner)
+        : Array.isArray(inner)
+          ? (inner as unknown[])
+          : undefined;
+      if (innerList !== undefined) {
+        return unwrapMonitoringCollectionInput(innerList);
+      }
+    }
+  }
+  return rawVal;
+};
+
+const preprocessMonitoringDatabaseParams = (val: unknown): unknown => {
+  const raw = unwrapMonitoringCollectionInput(val);
+  if (!isRecord(raw)) return raw;
+  const copy: Record<string, unknown> = { ...raw };
+  for (const k of MONITORING_DB_KEYS) {
+    if (k in copy) {
+      copy[k] = unwrapSingleMonitoringDbValue(copy[k]);
+    }
+  }
+  const hasNonBlankDb = MONITORING_DB_KEYS.some(
+    (k) => typeof copy[k] === "string" && !isBlankMonitoringDbString(copy[k]),
+  );
+  if (hasNonBlankDb) {
+    for (const k of MONITORING_DB_KEYS) {
+      if (
+        copy[k] === null ||
+        copy[k] === undefined ||
+        isBlankMonitoringDbString(copy[k])
+      ) {
+        Reflect.deleteProperty(copy, k);
+      }
+    }
+  }
+  return resolveAliasesMoved(copy, monitoringDatabaseAliases);
+};
+
+const optionalDbField = z.preprocess(
+  nullToUndefined,
+  monitoringDatabaseField.optional(),
+);
+
+const monitoringDatabaseObjectSchema = z
+  .object({
+    database: optionalDbField.describe(
+      "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'.",
+    ),
+    schema: optionalDbField.describe("Alias for database"),
+    alias: optionalDbField.describe("Alias for database"),
+    db: optionalDbField.describe("Alias for database"),
+    name: optionalDbField.describe("Alias for database"),
+    target: optionalDbField.describe("Alias for database"),
+    databaseName: optionalDbField.describe("Alias for database"),
+    database_name: optionalDbField.describe("Alias for database"),
+    dbName: optionalDbField.describe("Alias for database"),
+    db_name: optionalDbField.describe("Alias for database"),
+    schemaName: optionalDbField.describe("Alias for database"),
+    schema_name: optionalDbField.describe("Alias for database"),
+  })
+  .strict();
+
+// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({}) or z.preprocess()
+// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
+export const WalSizeSchema = z
+  .object({
+    database: monitoringDatabaseField
+      .optional()
+      .describe(
+        "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'.",
+      ),
+  })
+  .strict();
+
+export const WalSizeValidationSchema = z.preprocess(
+  preprocessMonitoringDatabaseParams,
+  monitoringDatabaseObjectSchema,
+);
+
+export const MemoryUsageSchema = z.preprocess(
+  preprocessMonitoringDatabaseParams,
+  monitoringDatabaseObjectSchema,
+);
+
+export const DatabaseStatsSchema = z.preprocess(
+  preprocessMonitoringDatabaseParams,
+  monitoringDatabaseObjectSchema,
+);
+
+export type ActiveLocksInput = z.infer<typeof ActiveLocksSchema>;
+export type ActiveLocksValidationInput = z.infer<
+  typeof ActiveLocksValidationSchema
+>;
+export type WalSizeInput = z.infer<typeof WalSizeSchema>;
+export type WalSizeValidationInput = z.infer<typeof WalSizeValidationSchema>;
+export type MemoryUsageInput = z.infer<typeof MemoryUsageSchema>;
+export type DatabaseStatsInput = z.infer<typeof DatabaseStatsSchema>;

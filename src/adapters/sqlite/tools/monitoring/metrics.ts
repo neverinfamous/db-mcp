@@ -12,6 +12,7 @@ import {
 } from "../../../../utils/index.js";
 import {
   WalSizeSchema,
+  WalSizeValidationSchema,
   WalSizeOutputSchema,
   MemoryUsageSchema,
   MemoryUsageOutputSchema,
@@ -162,7 +163,7 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("WAL Size"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const parsed = WalSizeSchema.parse(_params);
+        const parsed = WalSizeValidationSchema.parse(_params ?? {});
         const resolvedDb = await resolveMonitoringDatabase(
           adapter,
           parsed.database,

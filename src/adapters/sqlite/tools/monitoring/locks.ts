@@ -2,7 +2,11 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { ActiveLocksSchema, ActiveLocksOutputSchema } from "../../schemas/monitoring.js";
+import {
+  ActiveLocksSchema,
+  ActiveLocksValidationSchema,
+  ActiveLocksOutputSchema,
+} from "../../schemas/monitoring.js";
 
 /**
  * Check active database locks
@@ -18,7 +22,7 @@ export function createActiveLocksTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Active Locks"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        ActiveLocksSchema.parse(_params ?? {});
+        ActiveLocksValidationSchema.parse(_params ?? {});
         let rows: Record<string, unknown>[] = [];
         try {
           const result = await adapter.executeReadQuery("PRAGMA lock_status");
@@ -51,15 +55,15 @@ export function createActiveLocksTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        let message: string | undefined = undefined;
-        if (n === 0) {
-          message = "PRAGMA lock_status returned no rows. This usually means SQLite was not compiled with the SQLITE_DEBUG flag, which is required for this PRAGMA to function.";
-        }
-
         return {
           success: true,
           locks,
-          message,
+          ...(n === 0
+            ? {
+                message:
+                  "PRAGMA lock_status returned no rows. This usually means SQLite was not compiled with the SQLITE_DEBUG flag, which is required for this PRAGMA to function.",
+              }
+            : {}),
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
