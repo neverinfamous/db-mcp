@@ -2,7 +2,7 @@
  * Vector Distance Input Normalization Helpers
  */
 
-import { resolveAliases } from "../../types.js";
+import { resolveAliasesMoved } from "../../types.js";
 import {
   coerceNumberArray,
   isDecimalNumberString,
@@ -196,19 +196,43 @@ export const fillSingleFallbackVectorKey = (
   }
 };
 
+export const mapToSafeDistanceRecord = (
+  mapVal: Iterable<[unknown, unknown]>,
+): Record<string, unknown> | undefined => {
+  const entries: [string, unknown][] = [];
+  for (const [k, val] of mapVal) {
+    if (typeof k !== "string" || k === "__proto__") {
+      return undefined;
+    }
+    entries.push([k, val]);
+  }
+  return Object.fromEntries(entries);
+};
+
 export const coerceDistanceOptionsRecord = (
   v: unknown,
 ): Record<string, unknown> | undefined => {
   let candidate: unknown = v;
   if (isMapInstance(v)) {
-    candidate = Object.fromEntries(v as Iterable<[unknown, unknown]>);
+    candidate = mapToSafeDistanceRecord(v as Iterable<[unknown, unknown]>);
+    if (candidate === undefined) {
+      return undefined;
+    }
   } else if (
     typeof v === "string" &&
     v.trim().startsWith("{") &&
     v.trim().endsWith("}")
   ) {
     try {
-      candidate = JSON.parse(v.trim());
+      const parsed: unknown = JSON.parse(v.trim());
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        Object.prototype.hasOwnProperty.call(parsed, "__proto__")
+      ) {
+        return undefined;
+      }
+      candidate = parsed;
     } catch {
       return undefined;
     }
@@ -224,10 +248,27 @@ export const coerceDistanceOptionsRecord = (
   ) {
     return undefined;
   }
-  const resolved = resolveAliases(
+  const proto: unknown = Object.getPrototypeOf(candidate);
+  if (
+    (proto !== Object.prototype && proto !== null) ||
+    Object.getOwnPropertySymbols(candidate).length > 0 ||
+    Object.prototype.hasOwnProperty.call(candidate, "__proto__")
+  ) {
+    return undefined;
+  }
+  const resolved = resolveAliasesMoved(
     candidate,
     VECTOR_DISTANCE_ALIASES,
   ) as Record<string, unknown>;
+  for (const [alias, canonical] of Object.entries(VECTOR_DISTANCE_ALIASES)) {
+    if (
+      alias !== canonical &&
+      alias in resolved &&
+      resolved[alias] === undefined
+    ) {
+      Reflect.deleteProperty(resolved, alias);
+    }
+  }
   fillSingleFallbackVectorKey(resolved);
   if (
     resolved["vector1"] !== undefined ||
@@ -245,7 +286,9 @@ export const mergeDistanceOptionsWithPositional = (
   optionsResolved: Record<string, unknown>,
   positionalArgs: unknown[],
 ): Record<string, unknown> => {
-  const merged: Record<string, unknown> = { ...optionsResolved };
+  const merged: Record<string, unknown> = Object.fromEntries(
+    Object.entries(optionsResolved),
+  );
   fillSingleFallbackVectorKey(merged);
   for (const rem of positionalArgs) {
     if (rem === undefined || rem === null) continue;
@@ -262,8 +305,10 @@ export const mergeDistanceOptionsWithPositional = (
       merged["vector1"] = rem;
     } else if (merged["vector2"] === undefined || merged["vector2"] === null) {
       merged["vector2"] = rem;
+    } else if (merged["metric"] === undefined || merged["metric"] === null) {
+      merged["metric"] = rem;
     } else {
-      merged["metric"] ??= rem;
+      merged["extraPositional"] = rem;
     }
   }
   return merged;

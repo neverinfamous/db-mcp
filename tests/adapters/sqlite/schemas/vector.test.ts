@@ -8,7 +8,7 @@ import {
   VectorDeleteValidationSchema,
   VectorCreateTableValidationSchema,
   VectorGetValidationSchema,
-  VectorDistanceSchema,
+  VectorDistanceValidationSchema,
   VectorNormalizeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
 
@@ -166,8 +166,8 @@ describe("Vector Schemas Coercion", () => {
     });
     expect(normResult.vector).toEqual([1, 2, 3]);
 
-    // VectorDistanceSchema: v1/v2, vec1/vec2, a/b, metric trimming
-    const distResult1 = VectorDistanceSchema.parse({
+    // VectorDistanceValidationSchema: v1/v2, vec1/vec2, a/b, metric trimming
+    const distResult1 = VectorDistanceValidationSchema.parse({
       v1: [1, 2],
       v2: [3, 4],
       metric: "  Euclidean  ",
@@ -176,7 +176,7 @@ describe("Vector Schemas Coercion", () => {
     expect(distResult1.vector2).toEqual([3, 4]);
     expect(distResult1.metric).toBe("euclidean");
 
-    const distResult2 = VectorDistanceSchema.parse({
+    const distResult2 = VectorDistanceValidationSchema.parse({
       a: ["1", "2"],
       b: "3, 4",
     });
@@ -184,7 +184,7 @@ describe("Vector Schemas Coercion", () => {
     expect(distResult2.vector2).toEqual([3, 4]);
     expect(distResult2.metric).toBe("cosine");
 
-    const distMapResult = VectorDistanceSchema.parse(
+    const distMapResult = VectorDistanceValidationSchema.parse(
       new Map<string, unknown>([
         ["v1", [0, 0]],
         ["v2", [3, 4]],
@@ -195,14 +195,14 @@ describe("Vector Schemas Coercion", () => {
     expect(distMapResult.vector2).toEqual([3, 4]);
     expect(distMapResult.metric).toBe("euclidean");
 
-    const distJsonObjResult = VectorDistanceSchema.parse(
+    const distJsonObjResult = VectorDistanceValidationSchema.parse(
       '{"left":[1,0],"right":[0,1],"type":"cos_sim"}',
     );
     expect(distJsonObjResult.vector1).toEqual([1, 0]);
     expect(distJsonObjResult.vector2).toEqual([0, 1]);
     expect(distJsonObjResult.metric).toBe("cosine");
 
-    const distWrappedResult = VectorDistanceSchema.parse({
+    const distWrappedResult = VectorDistanceValidationSchema.parse({
       vector1: { vector: [0, 0], dimensions: 2 },
       vector2: { normalized: [3, 4], originalMagnitude: 5 },
       metric: "scalar_product",
@@ -357,7 +357,7 @@ describe("Vector Schemas Coercion", () => {
       }).success,
     ).toBe(false);
 
-    // VectorDistanceSchema: wrapped document objects with metadata keys colliding with generic aliases (type, mode, source, items, values)
+    // VectorDistanceValidationSchema: wrapped document objects with metadata keys colliding with generic aliases (type, mode, source, items, values)
     const wrappedDoc1 = {
       id: 1,
       type: "article",
@@ -376,7 +376,7 @@ describe("Vector Schemas Coercion", () => {
       y: 20,
       vector: [0, 4],
     };
-    const distWrappedDocs = VectorDistanceSchema.parse({
+    const distWrappedDocs = VectorDistanceValidationSchema.parse({
       vector1: wrappedDoc1,
       vector2: wrappedDoc2,
     });
@@ -384,21 +384,21 @@ describe("Vector Schemas Coercion", () => {
     expect(distWrappedDocs.vector2).toEqual([0, 4]);
     expect(distWrappedDocs.metric).toBe("cosine");
 
-    const distWrappedValidGenericMetric = VectorDistanceSchema.parse({
+    const distWrappedValidGenericMetric = VectorDistanceValidationSchema.parse({
       vector1: { vector: [3, 0], type: "l2_distance" },
       vector2: { vector: [0, 4], mode: "draft" },
     });
     expect(distWrappedValidGenericMetric.metric).toBe("euclidean");
 
     expect(
-      VectorDistanceSchema.safeParse({
+      VectorDistanceValidationSchema.safeParse({
         vector1: { vector: [3, 0], metric: "invalid_metric" },
         vector2: { vector: [0, 4] },
       }).success,
     ).toBe(false);
 
     // Tuple of wrapped vectors preserving embedded metric
-    const distTupleWrappedMetric = VectorDistanceSchema.parse([
+    const distTupleWrappedMetric = VectorDistanceValidationSchema.parse([
       { vector: [3, 0], metric: "l2_distance" },
       { vector: [0, 4] },
     ]);
