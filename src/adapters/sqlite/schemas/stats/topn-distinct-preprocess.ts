@@ -286,7 +286,7 @@ function normalizeTwoElementTableField(preObj: Record<string, unknown>): void {
 
 function normalizeSingleColStatObject(
   raw: unknown,
-  methodName: "statsTopN" | "statsDistinct",
+  methodName: "statsTopN" | "statsDistinct" | "statsFrequency",
   snakeMap: Readonly<Record<string, string>>,
   aliasMap: Readonly<Record<string, string>>,
   nonScalarKeys: ReadonlySet<string>,
@@ -376,6 +376,16 @@ export function preprocessDistinctInput(raw: unknown): unknown {
   return normalizeSingleColStatObject(
     raw,
     "statsDistinct",
+    DISTINCT_SNAKE_ALIAS_MAP,
+    DISTINCT_ALIAS_MAP,
+    DISTINCT_NON_SCALAR_KEYS,
+  );
+}
+
+export function preprocessFrequencyInput(raw: unknown): unknown {
+  return normalizeSingleColStatObject(
+    raw,
+    "statsFrequency",
     DISTINCT_SNAKE_ALIAS_MAP,
     DISTINCT_ALIAS_MAP,
     DISTINCT_NON_SCALAR_KEYS,

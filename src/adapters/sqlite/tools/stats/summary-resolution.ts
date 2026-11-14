@@ -8,21 +8,21 @@ import {
   isNumericType,
   formatStatTable,
   extractBareColumnName,
-  resolveStatWhereAliases,
   splitDottedTableColumn,
   resolveDottedTableAndColumn,
-  unwrapStatsTupleOrMapParams,
 } from "./helpers.js";
+import {
+  fmtIdentifierPart,
+  resolveSummaryExplicitSchemaTarget,
+} from "./summary-target.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { resolveAliasesMoved } from "../../types.js";
 import {
   parseTableReference,
-  quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
-import { ValidationError } from "../../../../utils/errors/index.js";
 import {
   SummaryStatsSchema,
+  SummaryStatsValidationSchema,
   type SummaryStatsInput,
 } from "../../schemas/stats.js";
 
@@ -37,17 +37,11 @@ export interface ResolvedSummaryColumn {
 export interface ResolvedSummaryTarget {
   input: SummaryStatsInput;
   tableName: string;
+  outputTableName: string;
   table: string;
   tableCheck: { schema: string; table: string };
   isFtsTable: boolean;
   resolvedCols: ResolvedSummaryColumn[];
-}
-
-function fmtIdentifierPart(raw: string): string {
-  const clean = unquoteIdentifier(raw.trim());
-  return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(clean)
-    ? clean
-    : quoteSingleIdentifier(clean);
 }
 
 async function fetchSummaryTableColumns(
@@ -102,71 +96,27 @@ export async function resolveSummaryTargetAndColumns(
   adapter: SqliteAdapter,
   params: unknown,
 ): Promise<ResolvedSummaryTarget> {
-  const unwrappedParams = unwrapStatsTupleOrMapParams(params, "statsSummary");
-  let aliasedParams = resolveAliasesMoved(unwrappedParams, {
-    tableName: "table",
-    name: "table",
-    tbl: "table",
-    column: "columns",
-    columnName: "columns",
-    col: "columns",
-    cols: "columns",
-    columnNames: "columns",
-    fields: "columns",
-    field: "columns",
-    selectColumns: "columns",
-    selectColumn: "columns",
-    returnColumns: "columns",
-    select: "columns",
-  });
-  if (
-    typeof aliasedParams === "object" &&
-    aliasedParams !== null &&
-    !Array.isArray(aliasedParams)
-  ) {
-    const rec = aliasedParams as Record<string, unknown>;
-    const rawTable = rec["table"];
-    if (
-      (typeof rawTable !== "string" || rawTable.trim() === "") &&
-      rec["columns"] !== undefined &&
-      rec["columns"] !== null
-    ) {
-      const parsedCols = SummaryStatsSchema.shape.columns.safeParse(
-        rec["columns"],
-      );
-      if (parsedCols.success && parsedCols.data !== undefined && parsedCols.data.length > 0) {
-        const cols = [...parsedCols.data];
-        const lastCol = cols[cols.length - 1]?.trim() ?? "";
-        if (
-          cols.length >= 2 &&
-          rec["whereClause"] === undefined &&
-          rec["where"] === undefined &&
-          rec["conditions"] === undefined &&
-          rec["condition"] === undefined &&
-          rec["filter"] === undefined &&
-          !/^["'`[].*["'`\]]$/.test(lastCol) &&
-          /[=<>!;]|--|\/\*|\b(?:is|in|like|glob|between|and|or|not|null)\b/i.test(lastCol)
-        ) {
-          rec["whereClause"] = cols.pop();
-        }
-        rec["table"] = cols[0];
-        rec["columns"] = cols.length > 1 ? cols.slice(1) : undefined;
-      }
-    }
-  }
-  aliasedParams = resolveStatWhereAliases(aliasedParams);
-  const input = SummaryStatsSchema.parse(aliasedParams);
-
-  let tableName = input.table ?? input.tableName;
-  if (tableName === undefined || tableName === null) {
-    throw new ValidationError("table is required");
-  }
-
+  const input = SummaryStatsValidationSchema.parse(params);
+  let tableName = input.table;
   let effectiveColumns = input.columns;
   let tableCheck: { schema: string; table: string };
-  try {
-    tableCheck = await validateTableExists(adapter, tableName);
-  } catch (tableErr: unknown) {
+  let explicitOutputTableName: string | undefined;
+
+  if (input.schema !== undefined) {
+    const explicitRes = await resolveSummaryExplicitSchemaTarget(
+      adapter,
+      input.schema,
+      tableName,
+      effectiveColumns,
+    );
+    tableName = explicitRes.tableName;
+    explicitOutputTableName = explicitRes.outputTableName;
+    tableCheck = explicitRes.tableCheck;
+    effectiveColumns = explicitRes.effectiveColumns;
+  } else {
+    try {
+      tableCheck = await validateTableExists(adapter, tableName);
+    } catch (tableErr: unknown) {
     let recovered: { schema: string; table: string } | undefined;
     if (
       effectiveColumns === undefined &&
@@ -356,6 +306,7 @@ export async function resolveSummaryTargetAndColumns(
     }
     if (!recovered) throw tableErr;
     tableCheck = recovered;
+    }
   }
   let table = formatStatTable(tableName, tableCheck);
 
@@ -368,9 +319,10 @@ export async function resolveSummaryTargetAndColumns(
 
   const parsedInputTbl = parseTableReference(tableName);
   const hasExplicitSchemaPrefix =
-    parsedInputTbl.schema !== undefined &&
-    parsedInputTbl.schema !== "" &&
-    parsedInputTbl.schema.toLowerCase() === tableCheck.schema.toLowerCase();
+    input.schema !== undefined ||
+    (parsedInputTbl.schema !== undefined &&
+      parsedInputTbl.schema !== "" &&
+      parsedInputTbl.schema.toLowerCase() === tableCheck.schema.toLowerCase());
   if (
     !hasExplicitSchemaPrefix &&
     effectiveColumns !== undefined &&
@@ -484,6 +436,7 @@ export async function resolveSummaryTargetAndColumns(
   return {
     input,
     tableName,
+    outputTableName: explicitOutputTableName ?? tableName,
     table,
     tableCheck,
     isFtsTable,

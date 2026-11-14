@@ -1,6 +1,7 @@
-import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { unwrapSingleStatsValue } from "./basic-count-preprocess.js";
+import { preprocessSummaryInput } from "./summary-preprocess.js";
 import {
   coerceSelectColumns,
   DistinctPostPreprocessSchema,
@@ -8,28 +9,17 @@ import {
   DistinctValuesValidationSchema,
   preprocessDistinctInput,
   preprocessTopNInput,
+  SelectColsOptionalSchema,
   StatsDistinctOutputSchema,
   StatsTopNOutputSchema,
+  statsTableAliasFields,
+  statsWhereFields,
   TopNPostPreprocessSchema,
   TopNSchema,
   TopNValidationSchema,
   type DistinctValuesInput,
   type TopNInput,
 } from "./topn-and-distinct.js";
-
-const unwrapSingleValue = (v: unknown): unknown => {
-  if (
-    v instanceof Set ||
-    Object.prototype.toString.call(v) === "[object Set]"
-  ) {
-    const arr = Array.from(v as Iterable<unknown>);
-    return arr.length === 1 ? arr[0] : v;
-  }
-  if (Array.isArray(v) && v.length === 1) {
-    return v[0];
-  }
-  return v;
-};
 
 export {
   BasicStatsSchema,
@@ -53,10 +43,12 @@ export {
 } from "./groupby-and-histogram.js";
 
 export {
+  coerceSelectColumns,
   DistinctPostPreprocessSchema,
   DistinctValuesSchema,
   DistinctValuesValidationSchema,
   preprocessDistinctInput,
+  preprocessSummaryInput,
   preprocessTopNInput,
   StatsDistinctOutputSchema,
   StatsTopNOutputSchema,
@@ -92,37 +84,42 @@ export const StatsSummaryOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const nullOrBlankToUndefined = (v: unknown): unknown => {
-  const unwrapped = unwrapSingleValue(v);
-  return unwrapped === null ||
-    (typeof unwrapped === "string" &&
-      unwrapped
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim() === "")
-    ? undefined
-    : unwrapped;
-};
+// [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
+// without top-level z.preprocess, required fields, or field-level .default(...)
+// so MCP tools/list exposes all properties and additionalProperties: false
+// without rejecting or clobbering aliases during MCP SDK pre-handler parsing.
+export const SummaryStatsSchema = z
+  .object({
+    ...statsTableAliasFields,
+    columns: SelectColsOptionalSchema.describe(
+      "Columns to summarize (default: all numeric)",
+    ),
+    column: SelectColsOptionalSchema.describe("Alias for columns"),
+    columnName: SelectColsOptionalSchema.describe("Alias for columns"),
+    col: SelectColsOptionalSchema.describe("Alias for columns"),
+    cols: SelectColsOptionalSchema.describe("Alias for columns"),
+    columnNames: SelectColsOptionalSchema.describe("Alias for columns"),
+    fields: SelectColsOptionalSchema.describe("Alias for columns"),
+    field: SelectColsOptionalSchema.describe("Alias for columns"),
+    selectColumns: SelectColsOptionalSchema.describe("Alias for columns"),
+    selectColumn: SelectColsOptionalSchema.describe("Alias for columns"),
+    returnColumns: SelectColsOptionalSchema.describe("Alias for columns"),
+    select: SelectColsOptionalSchema.describe("Alias for columns"),
+    includeColumns: SelectColsOptionalSchema.describe("Alias for columns"),
+    ...statsWhereFields,
+  })
+  .strict();
 
-export const SummaryStatsSchema = z.object({
-  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
-  tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  columns: z
-    .preprocess(
-      coerceSelectColumns,
-      z.array(z.string().trim().min(1)).min(1).max(100).optional(),
-    )
-    .describe("Columns to summarize (default: all numeric)"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .preprocess(nullOrBlankToUndefined, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
-});
+export const SummaryPostPreprocessSchema = SummaryStatsSchema.extend({
+  table: z
+    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .describe("Table name"),
+}).strict();
 
-export type SummaryStatsInput = z.infer<typeof SummaryStatsSchema>;
+export const SummaryStatsValidationSchema = z.preprocess(
+  preprocessSummaryInput,
+  SummaryPostPreprocessSchema,
+);
+
+export type SummaryStatsInput = z.infer<typeof SummaryStatsValidationSchema>;
 

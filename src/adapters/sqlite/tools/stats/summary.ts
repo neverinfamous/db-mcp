@@ -40,8 +40,14 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           params,
         );
-        const { input, tableName, table, tableCheck, isFtsTable } =
-          resolvedTarget;
+        const {
+          input,
+          tableName,
+          outputTableName,
+          table,
+          tableCheck,
+          isFtsTable,
+        } = resolvedTarget;
         let { resolvedCols } = resolvedTarget;
 
         const { whereSql, whereParams: queryParams } = await buildStatWhereClause(
@@ -52,7 +58,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
         );
 
         if (resolvedCols.length === 0) {
-          return { success: true, table: tableName, summaries: [] };
+          return { success: true, table: outputTableName, summaries: [] };
         }
         if (resolvedCols.length > 100) {
           resolvedCols = resolvedCols.slice(0, 100);
@@ -176,7 +182,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        return { success: true, table: tableName, summaries };
+        return { success: true, table: outputTableName, summaries };
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

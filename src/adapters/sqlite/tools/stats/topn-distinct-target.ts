@@ -67,7 +67,7 @@ const isUnsetIdentStr = (v: unknown): boolean =>
 export async function prepareSingleColumnCandidateParams(
   adapter: SqliteAdapter,
   params: unknown,
-  methodName: "statsTopN" | "statsDistinct",
+  methodName: "statsTopN" | "statsDistinct" | "statsFrequency",
   preprocessFn: (raw: unknown) => unknown,
 ): Promise<{
   unwrappedRaw: unknown;

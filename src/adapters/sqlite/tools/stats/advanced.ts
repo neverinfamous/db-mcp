@@ -9,34 +9,28 @@ import {
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
-  unwrapStatsTupleOrMapParams,
 } from "./helpers.js";
-import {
-  preprocessSingleColumnStatParams,
-  resolveSingleColumnStatTarget,
-} from "./single-column-target.js";
 import {
   prepareSingleColumnCandidateParams,
   resolveValidatedSingleColumnTarget,
 } from "./topn-distinct-target.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { resolveAliasesMoved } from "../../types.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
-import {
-  formatHandlerError,
-  ValidationError,
-} from "../../../../utils/errors/index.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   DistinctPostPreprocessSchema,
   DistinctValuesSchema,
   DistinctValuesValidationSchema,
+  FrequencyPostPreprocessSchema,
   FrequencySchema,
+  FrequencyValidationSchema,
   preprocessDistinctInput,
+  preprocessFrequencyInput,
   StatsDistinctOutputSchema,
   StatsFrequencyOutputSchema,
 } from "../../schemas/stats.js";
@@ -150,55 +144,30 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Frequency"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const unwrappedParams = unwrapStatsTupleOrMapParams(
-          params,
-          "statsFrequency",
-        );
-        let aliasedParams = resolveAliasesMoved(unwrappedParams, {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          columnName: "column",
-          col: "column",
-          field: "column",
-          valueColumn: "column",
-          targetColumn: "column",
-          n: "limit",
-          top: "limit",
-          count: "limit",
-          max: "limit",
-          maxResults: "limit",
-          maxRows: "limit",
-        });
-        const pre = await preprocessSingleColumnStatParams(
+        const { unwrappedRaw, candidateParams, unsplitTableOrColumnInput } =
+          await prepareSingleColumnCandidateParams(
+            adapter,
+            params,
+            "statsFrequency",
+            preprocessFrequencyInput,
+          );
+        const input = FrequencyValidationSchema.parse(candidateParams);
+
+        const target = await resolveValidatedSingleColumnTarget(
           adapter,
-          aliasedParams,
-        );
-        aliasedParams = pre.aliasedParams;
-        const input = FrequencySchema.parse(aliasedParams);
-
-        let tableName = input.table;
-        let columnName = input.column;
-
-        if (tableName === undefined || tableName === null)
-          throw new ValidationError("table is required");
-        if (columnName === undefined || columnName === null)
-          throw new ValidationError("column is required");
-
-        const target = await resolveSingleColumnStatTarget(
-          adapter,
-          unwrappedParams,
-          aliasedParams,
-          tableName,
-          columnName,
-          pre.unsplitTableCandidate,
+          unwrappedRaw,
+          input,
+          input.table,
+          input.column,
+          input.schema,
+          unsplitTableOrColumnInput,
           "limit",
           (overrides) => {
-            FrequencySchema.parse(overrides);
+            FrequencyPostPreprocessSchema.parse(overrides);
           },
         );
-        tableName = target.tableName;
-        columnName = target.columnName;
+        const tableName = target.tableName;
+        const columnName = target.columnName;
         const tableCheck = target.tableCheck;
         const rawColName = await validateColumnExists(
           adapter,
@@ -239,7 +208,7 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           column: rawColName,
           distinctValues: distinctValues,
-          distribution: result.rows?.map((r) => ({
+          distribution: (result.rows ?? []).map((r) => ({
             value: formatCellValue(r["_mcp_val"]),
             frequency: Number(r["_mcp_freq"]),
           })),

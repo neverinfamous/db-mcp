@@ -51,7 +51,7 @@ export const StatsDistinctOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const statsTableAliasFields = {
+export const statsTableAliasFields = {
   table: z
     .preprocess(statsNullToUndefined, z.string().optional())
     .describe("Table name"),
@@ -80,7 +80,7 @@ const statsTableAliasFields = {
     .describe("Alias for schema"),
 };
 
-const statsSingleColumnAliasFields = {
+export const statsSingleColumnAliasFields = {
   column: z
     .preprocess(statsNullToUndefined, z.string().optional())
     .describe("Column name"),
@@ -101,7 +101,7 @@ const statsSingleColumnAliasFields = {
     .describe("Alias for column"),
 };
 
-const statsWhereFields = {
+export const statsWhereFields = {
   conditions: z
     .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
     .describe("Optional WHERE conditions"),
@@ -116,7 +116,7 @@ const statsWhereFields = {
     .describe("Alias for whereClause or conditions"),
 };
 
-const LimitIntOptionalSchema = z.preprocess(
+export const LimitIntOptionalSchema = z.preprocess(
   coerceStatsNumber,
   z.number().int().min(1).max(1000).optional(),
 );
@@ -126,7 +126,7 @@ const OrderDirOptionalSchema = z.preprocess(
   z.enum(["asc", "desc"]).optional(),
 );
 
-const SelectColsOptionalSchema = z.preprocess(
+export const SelectColsOptionalSchema = z.preprocess(
   coerceSelectColumns,
   z.array(z.string().trim().min(1)).min(1).max(100).optional(),
 );
