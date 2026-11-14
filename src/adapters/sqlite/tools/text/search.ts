@@ -15,6 +15,7 @@ import {
   parseSearchInputWithFallback,
   resolveSearchTableExists,
   resolvePhoneticAlgorithm,
+  resolveTextSchemaTarget,
 } from "./helpers.js";
 /**
  * Text Search and Analysis Tools
@@ -39,10 +40,22 @@ import {
   FuzzySearchOutputSchema,
   SoundexOutputSchema,
   FuzzyMatchSchema,
+  FuzzyMatchValidationSchema,
   PhoneticMatchSchema,
+  PhoneticMatchValidationSchema,
 } from "../../schemas/text.js";
 import { levenshtein, metaphone, soundex } from "./formatting.js";
 import { isJsonbSupported } from "../../json-utils.js";
+import { getSchemaTableHint } from "./search-query.js";
+
+function resolveSearchTarget(
+  adapter: SqliteAdapter,
+  input: Parameters<typeof resolveSearchTableExists>[1] & { schema?: string | undefined },
+  shiftedFallback?: Parameters<typeof resolveSearchTableExists>[2],
+  deferredError?: Error,
+): Promise<{ schema: string; table: string }> {
+  return resolveTextSchemaTarget(adapter, input.schema, () => resolveSearchTableExists(adapter, input, shiftedFallback, deferredError), getSchemaTableHint(input.table, input.schema));
+}
 
 function normalizeSearchCellValue(rawValue: unknown): string {
   let value = "";
@@ -96,18 +109,13 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const shiftedFallback = extractShiftedSearchFallback(params, "fuzzy");
         const { input, deferredError } = parseSearchInputWithFallback(
-          FuzzyMatchSchema,
+          FuzzyMatchValidationSchema,
           preprocessFuzzyParams(params),
           shiftedFallback,
         );
 
         // Validate table, column, and WHERE conditions before checking empty search
-        const tableCheck = await resolveSearchTableExists(
-          adapter,
-          input,
-          shiftedFallback,
-          deferredError,
-        );
+        const tableCheck = await resolveSearchTarget(adapter, input, shiftedFallback, deferredError);
         const resolvedCol = await validateColumnExists(
           adapter,
           input.table,
@@ -305,7 +313,7 @@ export function createPhoneticMatchTool(
           "phonetic",
         );
         const { input, deferredError } = parseSearchInputWithFallback(
-          PhoneticMatchSchema,
+          PhoneticMatchValidationSchema,
           preprocessPhoneticParams(params),
           shiftedFallback,
         );
@@ -326,12 +334,7 @@ export function createPhoneticMatchTool(
         }
 
         // Validate table, column, and WHERE conditions
-        const tableCheck = await resolveSearchTableExists(
-          adapter,
-          input,
-          input.table === tableBeforeAlgo ? shiftedFallback : undefined,
-          deferredError,
-        );
+        const tableCheck = await resolveSearchTarget(adapter, input, input.table === tableBeforeAlgo ? shiftedFallback : undefined, deferredError);
         algorithm = input.algorithm
           .trim()
           .replace(/^["'`]|["'`]$/g, "")

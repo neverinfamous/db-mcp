@@ -1,301 +1,243 @@
 /**
  * Fuzzy & Phonetic Match Input Schemas
+ *
+ * Implements the Dual-Schema pattern:
+ * - `*Schema` (pure strict ZodObject, all fields optional, no defaults) for MCP SDK
+ *   `tools/list` JSON Schema export and pre-handler validation.
+ * - `*ValidationSchema` (`z.preprocess(..., *PostPreprocessSchema)`) for handler
+ *   validation after alias normalization and defaults.
  */
 
 import { z } from "zod";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  preprocessFuzzyToolInput,
+  preprocessPhoneticToolInput,
+} from "./fuzzy-phonetic-preprocess.js";
 import {
   coerceBoolean,
   coerceNumber,
-  deriveTableFromQualifiedColumn,
-  normalizeWherePolymorphism,
   nullToUndefined,
-  pickAliasValue,
-  qualifyWithSchema,
-  unwrapSingleColumnValue,
 } from "./search-helpers.js";
 
-export const resolveFuzzyMatchAliases = (val: unknown): unknown => {
-  if (isRecord(val)) {
-    const res: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val)) {
-      res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
-    }
-    const rawSchema = pickAliasValue(
-      res["schema"],
-      res["database"],
-      res["db"],
-      res["alias"],
-    );
-    const rawTable = pickAliasValue(
-      res["table"],
-      res["tableName"],
-      res["name"],
-      res["tbl"],
-    );
-    const rawColumn = unwrapSingleColumnValue(
-      pickAliasValue(
-        res["column"],
-        res["columnName"],
-        res["col"],
-        res["field"],
-        res["columns"],
-        res["columnNames"],
-        res["cols"],
-        res["fields"],
-      ),
-    );
-    const derived = deriveTableFromQualifiedColumn(rawTable, rawColumn);
-    const table = qualifyWithSchema(rawSchema, derived.table);
-    const column = derived.column;
-    const search = pickAliasValue(
-      res["search"],
-      res["query"],
-      res["searchTerm"],
-      res["term"],
-      res["pattern"],
-      res["text"],
-      res["value"],
-    );
-    const maxDistance = pickAliasValue(
-      res["maxDistance"],
-      res["distance"],
-      res["maxDist"],
-      res["editDistance"],
-      res["threshold"],
-    );
-    const tokenize = pickAliasValue(
-      res["tokenize"],
-      res["tokenized"],
-      res["splitWords"],
-    );
-    const limit = pickAliasValue(
-      res["limit"],
-      res["maxResults"],
-      res["maxRows"],
-      res["topK"],
-    );
-    const offset = pickAliasValue(res["offset"], res["skip"]);
+/** Backward-compatible alias preprocessor export for fuzzy match callers. */
+export const resolveFuzzyMatchAliases = preprocessFuzzyToolInput;
 
-    if (table !== undefined) res["table"] = table;
-    if (column !== undefined) res["column"] = column;
-    if (search !== undefined) res["search"] = search;
-    if (maxDistance !== undefined) res["maxDistance"] = maxDistance;
-    if (tokenize !== undefined) res["tokenize"] = tokenize;
-    if (limit !== undefined) res["limit"] = limit;
-    if (offset !== undefined) res["offset"] = offset;
-    normalizeWherePolymorphism(res);
-    return res;
-  }
-  return val;
-};
+/** Backward-compatible alias preprocessor export for phonetic match callers. */
+export const resolvePhoneticMatchAliases = preprocessPhoneticToolInput;
 
-export const resolvePhoneticMatchAliases = (val: unknown): unknown => {
-  if (isRecord(val)) {
-    const res: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val)) {
-      res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
-    }
-    const rawSchema = pickAliasValue(
-      res["schema"],
-      res["database"],
-      res["db"],
-      res["alias"],
-    );
-    const rawTable = pickAliasValue(
-      res["table"],
-      res["tableName"],
-      res["name"],
-      res["tbl"],
-    );
-    const rawColumn = unwrapSingleColumnValue(
-      pickAliasValue(
-        res["column"],
-        res["columnName"],
-        res["col"],
-        res["field"],
-        res["columns"],
-        res["columnNames"],
-        res["cols"],
-        res["fields"],
-      ),
-    );
-    const derived = deriveTableFromQualifiedColumn(rawTable, rawColumn);
-    const table = qualifyWithSchema(rawSchema, derived.table);
-    const column = derived.column;
-    const search = pickAliasValue(
-      res["search"],
-      res["query"],
-      res["searchTerm"],
-      res["term"],
-      res["pattern"],
-      res["text"],
-      res["value"],
-    );
-    const algorithm = pickAliasValue(
-      res["algorithm"],
-      res["algo"],
-      res["phoneticAlgorithm"],
-      res["method"],
-      res["type"],
-      res["mode"],
-    );
-    const includeRowData = pickAliasValue(
-      res["includeRowData"],
-      res["includeRow"],
-      res["returnRowData"],
-      res["fullRow"],
-    );
-    const limit = pickAliasValue(
-      res["limit"],
-      res["maxResults"],
-      res["maxRows"],
-      res["topK"],
-    );
-    const offset = pickAliasValue(res["offset"], res["skip"]);
-
-    if (table !== undefined) res["table"] = table;
-    if (column !== undefined) res["column"] = column;
-    if (search !== undefined) res["search"] = search;
-    if (algorithm !== undefined) res["algorithm"] = algorithm;
-    if (includeRowData !== undefined) res["includeRowData"] = includeRowData;
-    if (limit !== undefined) res["limit"] = limit;
-    if (offset !== undefined) res["offset"] = offset;
-    normalizeWherePolymorphism(res);
-    return res;
-  }
-  return val;
-};
-
-export const FuzzyMatchSchema = z.preprocess(
-  resolveFuzzyMatchAliases,
-  z.object({
-    table: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    tableName: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for table"),
-    column: z
-      .string()
-      .min(1, "Column name is required")
-      .refine((c) => c.trim().length > 0, {
-        message: "Column name cannot be empty",
-      })
-      .describe("Column to search"),
-    columnName: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for column"),
-    search: z.string().max(1000, "Search string is too long").describe("Search string"),
-    maxDistance: z.preprocess(
-      coerceNumber,
-      z.number().int().min(0).max(100).optional().default(3).describe("Maximum Levenshtein distance"),
-    ),
-    tokenize: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .default(true)
-        .describe(
-          "Split column values into words and match against tokens (default: true). Set false to match entire column value.",
-        ),
-    ),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z
-          .array(WhereConditionSchema)
-          .min(1, "conditions cannot be empty when provided")
-          .optional(),
-      )
-      .describe("Optional WHERE conditions"),
-    whereClause: z
-      .preprocess(
-        nullToUndefined,
-        z
-          .string()
-          .refine((w) => w.trim().length > 0, {
-            message: "WHERE clause cannot be empty",
-          })
-          .optional(),
-      )
-      .describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(10)),
-    offset: z.preprocess(
-      coerceNumber,
-      z.number().int().min(0).optional().describe("Offset for pagination"),
-    ),
-  }),
+const SearchStringOptional = z.preprocess(nullToUndefined, z.string().optional());
+const SearchColumnListOptional = z.preprocess(
+  nullToUndefined,
+  z.union([z.string(), z.array(z.string())]).optional(),
+);
+const SearchBooleanOptional = z.preprocess(
+  coerceBoolean,
+  z.boolean().optional(),
+);
+const SearchLimitOptional = z.preprocess(
+  coerceNumber,
+  z.number().int().min(1).max(1000).optional(),
+);
+const SearchOffsetOptional = z.preprocess(
+  coerceNumber,
+  z.number().int().min(0).optional(),
+);
+const SearchConditionsOptional = z.preprocess(
+  normalizeConditions,
+  z
+    .array(WhereConditionSchema)
+    .min(1, "conditions cannot be empty when provided")
+    .optional(),
+);
+const FuzzyMaxDistanceOptional = z.preprocess(
+  coerceNumber,
+  z.number().int().min(0).max(100).optional(),
 );
 
-export const PhoneticMatchSchema = z.preprocess(
-  resolvePhoneticMatchAliases,
-  z.object({
-    table: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    tableName: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for table"),
-    column: z
-      .string()
-      .min(1, "Column name is required")
-      .refine((c) => c.trim().length > 0, {
-        message: "Column name cannot be empty",
-      })
-      .describe("Column to search"),
-    columnName: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for column"),
-    search: z.string().max(1000, "Search string is too long").describe("Search string"),
+const SearchToolRegistrationBaseFields = {
+  table: SearchStringOptional.describe("Table name"),
+  tableName: SearchStringOptional.describe("Legacy alias for table"),
+  name: SearchStringOptional.describe("Alias for table"),
+  tbl: SearchStringOptional.describe("Alias for table"),
+  column: SearchStringOptional.describe("Column to search"),
+  columnName: SearchStringOptional.describe("Legacy alias for column"),
+  col: SearchStringOptional.describe("Alias for column"),
+  field: SearchStringOptional.describe("Alias for column"),
+  columns: SearchColumnListOptional.describe("Alias for column"),
+  columnNames: SearchColumnListOptional.describe("Alias for column"),
+  cols: SearchColumnListOptional.describe("Alias for column"),
+  fields: SearchColumnListOptional.describe("Alias for column"),
+  schema: SearchStringOptional.describe(
+    "Optional database schema alias (e.g., 'main', 'temp', or attached database)",
+  ),
+  database: SearchStringOptional.describe("Alias for schema"),
+  db: SearchStringOptional.describe("Alias for schema"),
+  alias: SearchStringOptional.describe("Alias for schema"),
+  search: SearchStringOptional.describe("Search string (max 1000 characters)"),
+  query: SearchStringOptional.describe("Alias for search"),
+  searchTerm: SearchStringOptional.describe("Alias for search"),
+  term: SearchStringOptional.describe("Alias for search"),
+  pattern: SearchStringOptional.describe("Alias for search"),
+  text: SearchStringOptional.describe("Alias for search"),
+  value: SearchStringOptional.describe("Alias for search"),
+  conditions: SearchConditionsOptional.describe("Optional WHERE conditions"),
+  condition: z.unknown().optional().describe("Alias for conditions"),
+  filter: z.unknown().optional().describe("Alias for conditions"),
+  whereClause: SearchStringOptional.describe("Deprecated: Use conditions instead"),
+  where: z.unknown().optional().describe("Alias for whereClause or conditions"),
+  maxResults: SearchLimitOptional.describe("Alias for limit"),
+  maxRows: SearchLimitOptional.describe("Alias for limit"),
+  topK: SearchLimitOptional.describe("Alias for limit"),
+  offset: SearchOffsetOptional.describe("Offset for pagination"),
+  skip: SearchOffsetOptional.describe("Alias for offset"),
+};
+
+/**
+ * [BOUNDARY] MCP SDK registration schema for `sqlite_fuzzy_match`.
+ * Pure strict ZodObject without top-level `z.preprocess` or field defaults so
+ * `tools/list` emits complete JSON Schema and aliases pass pre-parse unmasked.
+ */
+export const FuzzyMatchSchema = z
+  .object({
+    ...SearchToolRegistrationBaseFields,
+    maxDistance: FuzzyMaxDistanceOptional.describe(
+      "Maximum Levenshtein distance (default: 3, range: 0-100)",
+    ),
+    distance: FuzzyMaxDistanceOptional.describe("Alias for maxDistance"),
+    maxDist: FuzzyMaxDistanceOptional.describe("Alias for maxDistance"),
+    editDistance: FuzzyMaxDistanceOptional.describe("Alias for maxDistance"),
+    threshold: FuzzyMaxDistanceOptional.describe("Alias for maxDistance"),
+    tokenize: SearchBooleanOptional.describe(
+      "Split column values into words and match against tokens (default: true). Set false to match entire column value.",
+    ),
+    tokenized: SearchBooleanOptional.describe("Alias for tokenize"),
+    splitWords: SearchBooleanOptional.describe("Alias for tokenize"),
+    limit: SearchLimitOptional.describe(
+      "Maximum number of matches to return (default: 10, max: 1000)",
+    ),
+  })
+  .strict();
+
+/**
+ * [BOUNDARY] MCP SDK registration schema for `sqlite_phonetic_match`.
+ * Pure strict ZodObject without top-level `z.preprocess` or field defaults so
+ * `tools/list` emits complete JSON Schema and aliases pass pre-parse unmasked.
+ */
+export const PhoneticMatchSchema = z
+  .object({
+    ...SearchToolRegistrationBaseFields,
+    algorithm: SearchStringOptional.describe(
+      "Phonetic algorithm: 'soundex' (default) or 'metaphone'",
+    ),
+    algo: SearchStringOptional.describe("Alias for algorithm"),
+    phoneticAlgorithm: SearchStringOptional.describe("Alias for algorithm"),
+    method: SearchStringOptional.describe("Alias for algorithm"),
+    type: SearchStringOptional.describe("Alias for algorithm"),
+    mode: SearchStringOptional.describe("Alias for algorithm"),
+    includeRowData: SearchBooleanOptional.describe(
+      "Include full row data in results (default: false)",
+    ),
+    includeRow: SearchBooleanOptional.describe("Alias for includeRowData"),
+    returnRowData: SearchBooleanOptional.describe("Alias for includeRowData"),
+    fullRow: SearchBooleanOptional.describe("Alias for includeRowData"),
+    limit: SearchLimitOptional.describe(
+      "Maximum number of matches to return (default: 100, max: 1000)",
+    ),
+  })
+  .strict();
+
+const SearchPostPreprocessBaseFields = {
+  table: z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  column: z
+    .string()
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("Column to search"),
+  schema: SearchStringOptional.describe("Optional database schema alias"),
+  search: z
+    .string()
+    .max(1000, "Search string is too long")
+    .describe("Search string"),
+  conditions: SearchConditionsOptional.describe("Optional WHERE conditions"),
+  whereClause: z
+    .preprocess(
+      nullToUndefined,
+      z
+        .string()
+        .refine((w) => w.trim().length > 0, {
+          message: "WHERE clause cannot be empty",
+        })
+        .optional(),
+    )
+    .describe("Deprecated: Use conditions instead"),
+  offset: SearchOffsetOptional.describe("Offset for pagination"),
+};
+
+/** Post-preprocess strict schema for `sqlite_fuzzy_match`. */
+export const FuzzyMatchPostPreprocessSchema = z
+  .object({
+    ...SearchPostPreprocessBaseFields,
+    maxDistance: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(0).max(100).optional().default(3),
+      )
+      .describe("Maximum Levenshtein distance"),
+    tokenize: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(true))
+      .describe(
+        "Split column values into words and match against tokens (default: true). Set false to match entire column value.",
+      ),
+    limit: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(1000).optional().default(10),
+      )
+      .describe("Maximum number of matches to return"),
+  })
+  .strict();
+
+/** Post-preprocess strict schema for `sqlite_phonetic_match`. */
+export const PhoneticMatchPostPreprocessSchema = z
+  .object({
+    ...SearchPostPreprocessBaseFields,
     algorithm: z
       .preprocess(nullToUndefined, z.string().optional().default("soundex"))
       .describe("Phonetic algorithm: 'soundex' or 'metaphone'"),
-    conditions: z
+    limit: z
       .preprocess(
-        normalizeConditions,
-        z
-          .array(WhereConditionSchema)
-          .min(1, "conditions cannot be empty when provided")
-          .optional(),
+        coerceNumber,
+        z.number().int().min(1).max(1000).optional().default(100),
       )
-      .describe("Optional WHERE conditions"),
-    whereClause: z
-      .preprocess(
-        nullToUndefined,
-        z
-          .string()
-          .refine((w) => w.trim().length > 0, {
-            message: "WHERE clause cannot be empty",
-          })
-          .optional(),
-      )
-      .describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
-    offset: z.preprocess(
-      coerceNumber,
-      z.number().int().min(0).optional().describe("Offset for pagination"),
-    ),
-    includeRowData: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .default(false)
-        .describe("Include full row data in results (default: false)"),
-    ),
-  }),
+      .describe("Maximum number of matches to return"),
+    includeRowData: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .describe("Include full row data in results (default: false)"),
+  })
+  .strict();
+
+/** Full handler validation schema for `sqlite_fuzzy_match`. */
+export const FuzzyMatchValidationSchema = z.preprocess(
+  preprocessFuzzyToolInput,
+  FuzzyMatchPostPreprocessSchema,
 );
 
-export type FuzzyMatchInput = z.infer<typeof FuzzyMatchSchema>;
-export type PhoneticMatchInput = z.infer<typeof PhoneticMatchSchema>;
+/** Full handler validation schema for `sqlite_phonetic_match`. */
+export const PhoneticMatchValidationSchema = z.preprocess(
+  preprocessPhoneticToolInput,
+  PhoneticMatchPostPreprocessSchema,
+);
+
+export type FuzzyMatchInput = z.infer<typeof FuzzyMatchPostPreprocessSchema>;
+export type PhoneticMatchInput = z.infer<
+  typeof PhoneticMatchPostPreprocessSchema
+>;
