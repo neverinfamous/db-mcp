@@ -155,13 +155,17 @@ export function normalizeStatsPercentile(
     }
 
     if (
-      args.length >= 4 &&
+      args.length >= 3 &&
       typeof args[0] === "string" &&
       typeof args[1] === "string" &&
       typeof args[2] === "string" &&
+      args[2].trim() !== "" &&
       !isPctArg(args[2]) &&
       !isWhereString(args[2]) &&
-      (isPctArg(args[3]) || isCondArg(args[3]) || isRecord(args[3]))
+      (args.length === 3 ||
+        isPctArg(args[3]) ||
+        isCondArg(args[3]) ||
+        isRecord(args[3]))
     ) {
       const rawArg0 = args[0].trim();
       const cleanArg0 = rawArg0

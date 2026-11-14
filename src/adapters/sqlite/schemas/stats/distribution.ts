@@ -9,6 +9,13 @@ export {
   preprocessHistogramInput,
   type HistogramInput,
 } from "./groupby-and-histogram.js";
+export {
+  PercentileSchema,
+  PercentileValidationSchema,
+  StatsPercentileOutputSchema,
+  preprocessPercentileInput,
+  type PercentileInput,
+} from "./percentile-and-correlation.js";
 
 const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
@@ -54,75 +61,6 @@ const coerceOptionalNumber = (rawVal: unknown): unknown => {
   return val === null ? undefined : coerceNumber(val);
 };
 
-const coercePercentiles = (val: unknown): unknown => {
-  if (typeof val === "number" && Number.isFinite(val)) {
-    return [val === 0 ? 0 : val];
-  }
-  if (typeof val === "bigint" && val >= MIN_SAFE_BIG && val <= MAX_SAFE_BIG) {
-    const num = Number(val);
-    return [num === 0 ? 0 : num];
-  }
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    return Array.from(val as Iterable<unknown>);
-  }
-  if (
-    (ArrayBuffer.isView(val) &&
-      !(val instanceof DataView) &&
-      Object.prototype.toString.call(val) !== "[object DataView]") ||
-    /^\[object (?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(
-      Object.prototype.toString.call(val),
-    )
-  ) {
-    if (val instanceof Uint8Array) {
-      const text = new TextDecoder().decode(val).trim();
-      if (text.startsWith("[") && text.endsWith("]")) {
-        try {
-          const parsed: unknown = JSON.parse(text);
-          if (Array.isArray(parsed)) return parsed;
-        } catch {
-          /* fall through to byte array */
-        }
-      }
-    }
-    return Array.from(val as ArrayLike<unknown>);
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed.startsWith("[") || trimmed.endsWith("]")) {
-      if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
-        return val;
-      }
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) return parsed;
-      } catch {
-        const inner = trimmed.slice(1, -1).trim();
-        if (inner === "") return [];
-        return inner
-          .split(",")
-          .map((s) => s.trim())
-          .filter((s) => s !== "");
-      }
-    }
-    if (trimmed.includes(",")) {
-      return trimmed
-        .split(",")
-        .map((s) => s.trim())
-        .filter((s) => s !== "");
-    }
-    const unquotedSingle = trimmed.replace(/^["'`]+|["'`]+$/g, "").trim();
-    if (unquotedSingle !== "" && !/^0[xbo]/i.test(unquotedSingle)) {
-      const num = Number(unquotedSingle);
-      if (Number.isFinite(num)) {
-        return [num === 0 ? 0 : num];
-      }
-    }
-  }
-  return val;
-};
 export const StatsFrequencyOutputSchema = z
   .object({
     success: z.boolean(),
@@ -139,27 +77,6 @@ export const StatsFrequencyOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const StatsPercentileOutputSchema = z
-  .object({
-    success: z.boolean(),
-    column: z.string().optional(),
-    count: z.number().optional(),
-    percentiles: z
-      .array(
-        z.object({
-          percentile: z.number(),
-          value: z.number().nullable(),
-        }),
-      )
-      .optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
-
-const nullToUndefined = (v: unknown): unknown => {
-  const unwrapped = unwrapSingleValue(v);
-  return unwrapped === null ? undefined : unwrapped;
-};
-
 const nullOrBlankToUndefined = (v: unknown): unknown => {
   const unwrapped = unwrapSingleValue(v);
   return unwrapped === null ||
@@ -171,31 +88,6 @@ const nullOrBlankToUndefined = (v: unknown): unknown => {
     ? undefined
     : unwrapped;
 };
-
-export const PercentileSchema = z.object({
-  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
-  tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Numeric column"),
-  columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
-  percentiles: z
-    .preprocess(
-      coercePercentiles,
-      z
-        .array(z.preprocess(coerceNumber, z.number().min(0).max(100)))
-        .min(1)
-        .max(100),
-    )
-    .describe("Percentiles to compute"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .preprocess(nullToUndefined, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
-});
 
 export const FrequencySchema = z.object({
   table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
@@ -213,8 +105,6 @@ export const FrequencySchema = z.object({
     .preprocess(nullOrBlankToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
-
-export type PercentileInput = z.infer<typeof PercentileSchema>;
 
 export type FrequencyInput = z.infer<typeof FrequencySchema>;
 

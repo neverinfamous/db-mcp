@@ -2,6 +2,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
 } from "./helpers.js";
+import { assertGroupByDynamicNumericColumn } from "./basic-count-target.js";
 import { resolveCorrelationInputAndColumns } from "./correlation-resolution.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -44,10 +45,10 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Correlation"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const { input, tableCheck, bareCol1, bareCol2 } =
+        const { input, effectiveTable, tableCheck, bareCol1, bareCol2 } =
           await resolveCorrelationInputAndColumns(adapter, params);
 
-        const table = formatStatTable(input.table, tableCheck);
+        const table = formatStatTable(effectiveTable, tableCheck);
         const col1 = quoteSingleIdentifier(bareCol1);
         const col2 = quoteSingleIdentifier(bareCol2);
 
@@ -56,7 +57,7 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         const { whereSql, whereParams: queryParams } =
           await buildStatWhereClause(
             adapter,
-            input.table,
+            effectiveTable,
             tableCheck.table,
             input,
           );
@@ -88,6 +89,30 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (!avgRow || Number(avgRow["n"]) < 2) {
           const sampleCount = avgRow ? Number(avgRow["n"]) : 0;
+          if (sampleCount === 0) {
+            await assertGroupByDynamicNumericColumn(
+              adapter,
+              effectiveTable,
+              tableCheck,
+              bareCol1,
+              input.column1,
+              table,
+              col1,
+              whereSql,
+              queryParams,
+            );
+            await assertGroupByDynamicNumericColumn(
+              adapter,
+              effectiveTable,
+              tableCheck,
+              bareCol2,
+              input.column2,
+              table,
+              col2,
+              whereSql,
+              queryParams,
+            );
+          }
           return {
             success: true,
             column1: bareCol1,
@@ -318,8 +343,8 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
           n,
           sampleSize: n,
           correlation: roundedCorrelation,
-          strength,
-          direction,
+          ...(strength !== undefined ? { strength } : {}),
+          ...(direction !== undefined ? { direction } : {}),
         };
       } catch (error: unknown) {
         return formatHandlerError(error);

@@ -16,19 +16,14 @@ import {
 } from "./helpers.js";
 import { parseSelectColumnsString } from "./sample.js";
 
-export const StatsCorrelationOutputSchema = z
-  .object({
-    success: z.boolean(),
-    column1: z.string().optional(),
-    column2: z.string().optional(),
-    n: z.number().optional(),
-    sampleSize: z.number().optional(),
-    correlation: z.number().nullable().optional(),
-    strength: z.string().optional(),
-    direction: z.string().optional(),
-    message: z.string().optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
+export {
+  CorrelationSchema,
+  CorrelationValidationSchema,
+  StatsCorrelationOutputSchema,
+  preprocessCorrelationInput,
+  preprocessCorrelationPreSplit,
+  type CorrelationInput,
+} from "./percentile-and-correlation.js";
 
 export const StatsRegressionOutputSchema = z
   .object({
@@ -108,34 +103,6 @@ const nullToUndefined = (v: unknown): unknown => {
   const unwrapped = unwrapSingleValue(v);
   return unwrapped === null ? undefined : unwrapped;
 };
-
-const nullOrBlankToUndefined = (v: unknown): unknown => {
-  const unwrapped = unwrapSingleValue(v);
-  return unwrapped === null ||
-    (typeof unwrapped === "string" &&
-      unwrapped
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim() === "")
-    ? undefined
-    : unwrapped;
-};
-
-export const CorrelationSchema = z.object({
-  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
-  tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column1: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("First numeric column"),
-  column2: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Second numeric column"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .preprocess(nullToUndefined, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
-});
 
 export const OutlierSchema = z.object({
   table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
@@ -435,7 +402,6 @@ export const HypothesisSchema = z.preprocess(
   }),
 );
 
-export type CorrelationInput = z.infer<typeof CorrelationSchema>;
 export type OutlierInput = z.infer<typeof OutlierSchema>;
 export type RegressionInput = z.infer<typeof RegressionSchema>;
 export type HypothesisInput = z.infer<typeof HypothesisSchema>;
