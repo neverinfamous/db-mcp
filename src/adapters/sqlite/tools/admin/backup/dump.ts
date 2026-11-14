@@ -6,7 +6,7 @@ import type { ToolDefinition, RequestContext } from "../../../../../types/index.
 import { adminFs } from "../../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, PermissionError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
 import { validateSameDirPath, assertSafeIoPath, quoteSingleIdentifier, unquoteIdentifier } from "../../../../../utils/index.js";
-import { SqlDumpSchema, SqlDumpOutputSchema } from "../../../schemas/admin.js";
+import { SqlDumpSchema, SqlDumpValidationSchema, SqlDumpOutputSchema } from "../../../schemas/admin.js";
 import { sendProgress, buildProgressContext } from "../../../../../utils/progress-utils.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
@@ -34,7 +34,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, context: RequestContext) => {
       let input;
       try {
-        input = SqlDumpSchema.parse(params);
+        input = SqlDumpValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

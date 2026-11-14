@@ -23,30 +23,18 @@ import {
   restorePathField,
   verifyPathField,
 } from "./restore-verify-preprocess.js";
+import {
+  adminOutputPathField,
+  preprocessSqlDumpInput,
+} from "./vacuum-into-dump-preprocess.js";
+import { vacuumSchemaField } from "./vacuum-preprocess.js";
 
 const ATTACH_PATH_ALIASES = ["filePath", "file_path", "path", "file", "targetPath", "target_path", "sourcePath", "source_path"] as const;
 const ATTACH_SCHEMA_ALIASES = ["schema", "database", "db", "name", "target"] as const;
-const DUMP_PATH_ALIASES = [
-  "output_path", "targetPath", "target_path", "backupPath", "backup_path",
-  "dumpPath", "dump_path", "sqlPath", "sql_path", "exportPath", "export_path",
-  "filePath", "file_path", "filepath", "path", "file", "destination", "dest",
-] as const;
-const DUMP_SCHEMA_ALIASES = ["database", "alias", "db"] as const;
 
 const isAttachPathLike = (s: string): boolean => {
   const u = String(unwrapPathQuotes(s));
   return s.trim() === "" || u === "" || u.toLowerCase() === ":memory:" || /[\\/.:]/.test(s);
-};
-
-const isDumpSchemaLike = (s: string): boolean => {
-  const u = String(unwrapPathQuotes(s));
-  return u.length > 0 && !u.includes("/") && !u.includes("\\") && !/\.(db|sqlite|sqlite3|sql)$/i.test(u);
-};
-
-const isDumpPathLike = (s: string, other?: string): boolean => {
-  const u = String(unwrapPathQuotes(s));
-  const uOther = other !== undefined ? String(unwrapPathQuotes(other)) : "";
-  return u.includes("/") || u.includes("\\") || /\.(db|sqlite|sqlite3|sql)$/i.test(u) || (other !== undefined && !uOther.includes(".") && u.includes("."));
 };
 
 const unwrapBackupSchemaInput = (val: unknown, primaryKey: string, secondaryKey?: string): unknown => {
@@ -92,20 +80,6 @@ const unwrapBackupSchemaInput = (val: unknown, primaryKey: string, secondaryKey?
           } else if (isRecord(listVal[0]) && typeof listVal[1] === "string") {
             const hasAlias = ["alias", ...ATTACH_SCHEMA_ALIASES].some((k) => isNonBlankAliasVal((listVal[0] as Record<string, unknown>)[k]));
             return hasAlias ? { ...listVal[0], filepath: listVal[1] } : { ...listVal[0], alias: listVal[1] };
-          }
-        }
-        if (primaryKey === "outputPath" && secondaryKey === "schema") {
-          if (typeof listVal[0] === "string" && typeof listVal[1] === "string") {
-            if (isDumpSchemaLike(listVal[0]) && isDumpPathLike(listVal[1], listVal[0])) {
-              return { schema: listVal[0], outputPath: listVal[1], ...(isRecord(listVal[2]) ? listVal[2] : {}) };
-            }
-          } else if (typeof listVal[0] === "string" && isRecord(listVal[1])) {
-            const hasSchema = ["schema", ...DUMP_SCHEMA_ALIASES].some((k) => isNonBlankAliasVal((listVal[1] as Record<string, unknown>)[k]));
-            const hasPath = ["outputPath", ...DUMP_PATH_ALIASES].some((k) => isNonBlankAliasVal((listVal[1] as Record<string, unknown>)[k]));
-            if (isDumpSchemaLike(listVal[0]) && !hasSchema && hasPath) return { schema: listVal[0], ...listVal[1] };
-          } else if (isRecord(listVal[0]) && typeof listVal[1] === "string") {
-            const hasSchema = ["schema", ...DUMP_SCHEMA_ALIASES].some((k) => isNonBlankAliasVal((listVal[0] as Record<string, unknown>)[k]));
-            return hasSchema || isDumpPathLike(listVal[1]) ? { ...listVal[0], outputPath: listVal[1] } : { ...listVal[0], schema: listVal[1] };
           }
         }
         return { [primaryKey]: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { [secondaryKey]: listVal[1] }) };
@@ -340,61 +314,56 @@ export const DetachDatabaseSchema = z.preprocess(
     .strict(),
 );
 
-const dumpPathField = z.preprocess(
-  unwrapPathQuotes,
-  z.string().trim().min(1, "Output path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters"),
-);
+const DUMP_SCHEMA_DESC =
+  "Specific schema to dump (e.g., 'main', 'temp', or an attached database name). Defaults to main.";
+const DUMP_PATH_DESC =
+  "Absolute path where the SQL text dump file will be written (e.g. '/path/to/dump.sql')";
 
-const dumpSchemaField = z.preprocess(
-  unwrapSingleCollectionItem,
-  z.string().trim().min(1, "Schema cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters"),
-);
+export const SqlDumpSchema = z
+  .object({
+    schema: OptionalAdminString.describe(DUMP_SCHEMA_DESC),
+    database: OptionalAdminString.describe("Alias for schema"),
+    alias: OptionalAdminString.describe("Alias for schema"),
+    db: OptionalAdminString.describe("Alias for schema"),
+    outputPath: OptionalAdminString.describe(DUMP_PATH_DESC),
+    targetPath: OptionalAdminString.describe("Alias for outputPath"),
+    backupPath: OptionalAdminString.describe("Alias for outputPath"),
+    dumpPath: OptionalAdminString.describe("Alias for outputPath"),
+    sqlPath: OptionalAdminString.describe("Alias for outputPath"),
+    exportPath: OptionalAdminString.describe("Alias for outputPath"),
+    filePath: OptionalAdminString.describe("Alias for outputPath"),
+    filepath: OptionalAdminString.describe("Alias for outputPath"),
+    path: OptionalAdminString.describe("Alias for outputPath"),
+    file: OptionalAdminString.describe("Alias for outputPath"),
+    destination: OptionalAdminString.describe("Alias for outputPath"),
+    dest: OptionalAdminString.describe("Alias for outputPath"),
+  })
+  .strict();
 
-export const SqlDumpSchema = z.preprocess(
-  (rawVal) => {
-    const unwrapped = unwrapBackupSchemaInput(rawVal, "outputPath", "schema");
-    const val =
-      isRecord(unwrapped) &&
-      typeof unwrapped["schema"] === "string" &&
-      !isNonBlankAliasVal(unwrapped["schema"]) &&
-      DUMP_SCHEMA_ALIASES.some((k) => isNonBlankAliasVal(unwrapped[k]))
-        ? { ...unwrapped, schema: "" }
-        : unwrapped;
-    const resolved = stripNullAliasFields(
-      resolveAliasesMoved(val, {
-        ...Object.fromEntries(DUMP_PATH_ALIASES.map((k) => [k, "outputPath"])),
-        ...Object.fromEntries(DUMP_SCHEMA_ALIASES.map((k) => [k, "schema"])),
-      }),
-      DUMP_PATH_ALIASES,
-      "outputPath",
-    );
-    if (!isRecord(resolved)) return resolved;
-    const copy = stripNullAliasFields(resolved, DUMP_SCHEMA_ALIASES, "schema");
-    if (isRecord(copy) && copy["schema"] === null) {
-      copy["schema"] = undefined;
-    }
-    return copy;
-  },
-  z
-    .object({
-      schema: dumpSchemaField.optional().describe("Specific schema to dump (e.g., 'main', 'temp', or an attached database name). Defaults to main."),
-      database: dumpSchemaField.optional().describe("Alias for schema"),
-      alias: dumpSchemaField.optional().describe("Alias for schema"),
-      db: dumpSchemaField.optional().describe("Alias for schema"),
-      outputPath: dumpPathField.describe("Absolute path where the SQL text dump file will be written (e.g. '/path/to/dump.sql')"),
-      targetPath: dumpPathField.optional().describe("Alias for outputPath"),
-      backupPath: dumpPathField.optional().describe("Alias for outputPath"),
-      dumpPath: dumpPathField.optional().describe("Alias for outputPath"),
-      sqlPath: dumpPathField.optional().describe("Alias for outputPath"),
-      exportPath: dumpPathField.optional().describe("Alias for outputPath"),
-      filePath: dumpPathField.optional().describe("Alias for outputPath"),
-      filepath: dumpPathField.optional().describe("Alias for outputPath"),
-      path: dumpPathField.optional().describe("Alias for outputPath"),
-      file: dumpPathField.optional().describe("Alias for outputPath"),
-      destination: dumpPathField.optional().describe("Alias for outputPath"),
-      dest: dumpPathField.optional().describe("Alias for outputPath"),
-    })
-    .strict(),
+export const SqlDumpPostPreprocessSchema = z
+  .object({
+    schema: vacuumSchemaField.optional().describe(DUMP_SCHEMA_DESC),
+    database: vacuumSchemaField.optional().describe("Alias for schema"),
+    alias: vacuumSchemaField.optional().describe("Alias for schema"),
+    db: vacuumSchemaField.optional().describe("Alias for schema"),
+    outputPath: adminOutputPathField.describe(DUMP_PATH_DESC),
+    targetPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    backupPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    dumpPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    sqlPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    exportPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    filePath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    filepath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    path: adminOutputPathField.optional().describe("Alias for outputPath"),
+    file: adminOutputPathField.optional().describe("Alias for outputPath"),
+    destination: adminOutputPathField.optional().describe("Alias for outputPath"),
+    dest: adminOutputPathField.optional().describe("Alias for outputPath"),
+  })
+  .strict();
+
+export const SqlDumpValidationSchema = z.preprocess(
+  preprocessSqlDumpInput,
+  SqlDumpPostPreprocessSchema,
 );
 
 export const BackupOutputSchema = z.object({
@@ -452,6 +421,7 @@ export const DetachDatabaseOutputSchema = z.object({
 }).extend(ErrorResponseFields.shape);
 
 export type BackupInput = z.infer<typeof BackupValidationSchema>;
+export type SqlDumpInput = z.infer<typeof SqlDumpValidationSchema>;
 export type RestoreInput = z.infer<typeof RestoreValidationSchema>;
 export type VerifyBackupInput = z.infer<typeof VerifyBackupValidationSchema>;
 export type AttachDatabaseInput = z.infer<typeof AttachDatabaseSchema>;

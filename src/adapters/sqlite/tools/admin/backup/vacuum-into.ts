@@ -18,6 +18,7 @@ import {
 } from "../../../../../utils/index.js";
 import {
   VacuumIntoCopySchema,
+  VacuumIntoCopyValidationSchema,
   VacuumIntoCopyOutputSchema,
 } from "../../../schemas/admin.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
@@ -72,7 +73,7 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = VacuumIntoCopySchema.parse(params);
+        input = VacuumIntoCopyValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

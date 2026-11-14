@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
@@ -18,6 +17,10 @@ import {
   OptionalOptimizeBoolean,
   preprocessOptimizeInput,
 } from "./integrity-optimize-preprocess.js";
+import {
+  adminOutputPathField,
+  preprocessVacuumIntoInput,
+} from "./vacuum-into-dump-preprocess.js";
 import {
   preprocessVacuumInput,
   VacuumAnalyzeField,
@@ -151,112 +154,50 @@ export const VacuumValidationSchema = z.preprocess(
   VacuumPostPreprocessSchema,
 );
 
-const unwrapPathQuotes = (rawVal: unknown): unknown => {
-  const val = unwrapSingleItem(rawVal);
-  if (typeof val !== "string") return val;
-  const trimmed = val.trim();
-  const q = trimmed.slice(0, 1);
-  const hasBalancedQuotes =
-    trimmed.length >= 2 && (q === '"' || q === "'" || q === "`") && trimmed.endsWith(q) && !trimmed.slice(1, -1).includes(q);
-  return hasBalancedQuotes ? trimmed.slice(1, -1).trim() : trimmed;
-};
+const VACUUM_INTO_SCHEMA_DESC =
+  "Specific schema to vacuum into (e.g., 'main' or an attached database name). Defaults to main.";
+const VACUUM_INTO_PATH_DESC =
+  "Path for the output database file. Creates a compacted copy of the database.";
 
-const vacuumPathField = z.preprocess(
-  unwrapPathQuotes,
-  z.string().trim().min(1, "Output path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters"),
-);
+export const VacuumIntoCopySchema = z
+  .object({
+    schema: OptionalAdminString.describe(VACUUM_INTO_SCHEMA_DESC),
+    database: OptionalAdminString.describe("Alias for schema"),
+    alias: OptionalAdminString.describe("Alias for schema"),
+    db: OptionalAdminString.describe("Alias for schema"),
+    outputPath: OptionalAdminString.describe(VACUUM_INTO_PATH_DESC),
+    targetPath: OptionalAdminString.describe("Alias for outputPath"),
+    backupPath: OptionalAdminString.describe("Alias for outputPath"),
+    filePath: OptionalAdminString.describe("Alias for outputPath"),
+    filepath: OptionalAdminString.describe("Alias for outputPath"),
+    path: OptionalAdminString.describe("Alias for outputPath"),
+    file: OptionalAdminString.describe("Alias for outputPath"),
+    destination: OptionalAdminString.describe("Alias for outputPath"),
+    dest: OptionalAdminString.describe("Alias for outputPath"),
+  })
+  .strict();
 
-const VACUUM_INTO_PATH_ALIASES = [
-  "output_path", "targetPath", "target_path", "backupPath", "backup_path",
-  "filePath", "file_path", "filepath", "path", "file", "destination", "dest",
-] as const;
-const VACUUM_SCHEMA_ALIASES = ["database", "alias", "db"] as const;
+export const VacuumIntoCopyPostPreprocessSchema = z
+  .object({
+    schema: vacuumSchemaField.optional().describe(VACUUM_INTO_SCHEMA_DESC),
+    database: vacuumSchemaField.optional().describe("Alias for schema"),
+    alias: vacuumSchemaField.optional().describe("Alias for schema"),
+    db: vacuumSchemaField.optional().describe("Alias for schema"),
+    outputPath: adminOutputPathField.describe(VACUUM_INTO_PATH_DESC),
+    targetPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    backupPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    filePath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    filepath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    path: adminOutputPathField.optional().describe("Alias for outputPath"),
+    file: adminOutputPathField.optional().describe("Alias for outputPath"),
+    destination: adminOutputPathField.optional().describe("Alias for outputPath"),
+    dest: adminOutputPathField.optional().describe("Alias for outputPath"),
+  })
+  .strict();
 
-const isNonBlankVacuumVal = (v: unknown): boolean => {
-  const u = unwrapPathQuotes(v);
-  return typeof u === "string" && unquoteIdentifier(u.trim()).trim().length > 0;
-};
-
-const unwrapVacuumIntoInput = (val: unknown): unknown => {
-  if (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]") {
-    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
-  }
-  const rawList =
-    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
-      ? Array.from(val as Iterable<unknown>)
-      : Array.isArray(val) ? (val as unknown[]) : undefined;
-  if (rawList === undefined) return val;
-  const listVal = rawList.some((x) => x !== null && x !== undefined) ? rawList.filter((x) => x !== null && x !== undefined) : rawList;
-  if (listVal.length === 1) return isRecord(listVal[0]) ? listVal[0] : { outputPath: listVal[0] };
-  if (listVal.length >= 2) {
-    const isSchemaLike = (s: string): boolean => {
-      const u = String(unwrapPathQuotes(s));
-      return u.length > 0 && !u.includes("/") && !u.includes("\\") && !/\.(db|sqlite|sqlite3|sql)$/i.test(u);
-    };
-    const isPathLike = (s: string, other?: string): boolean => {
-      const u = String(unwrapPathQuotes(s));
-      const uOther = other !== undefined ? String(unwrapPathQuotes(other)) : "";
-      return u.includes("/") || u.includes("\\") || /\.(db|sqlite|sqlite3|sql)$/i.test(u) || (other !== undefined && !uOther.includes(".") && u.includes("."));
-    };
-    if (typeof listVal[0] === "string" && typeof listVal[1] === "string" && isSchemaLike(listVal[0]) && isPathLike(listVal[1], listVal[0])) {
-      return { schema: listVal[0], outputPath: listVal[1], ...(isRecord(listVal[2]) ? listVal[2] : {}) };
-    }
-    if (typeof listVal[0] === "string" && isRecord(listVal[1])) {
-      const hasSchema = ["schema", ...VACUUM_SCHEMA_ALIASES].some((k) => isNonBlankVacuumVal((listVal[1] as Record<string, unknown>)[k]));
-      const hasPath = ["outputPath", ...VACUUM_INTO_PATH_ALIASES].some((k) => isNonBlankVacuumVal((listVal[1] as Record<string, unknown>)[k]));
-      if (isSchemaLike(listVal[0]) && !hasSchema && hasPath) return { schema: listVal[0], ...listVal[1] };
-    } else if (isRecord(listVal[0]) && typeof listVal[1] === "string") {
-      const hasSchema = ["schema", ...VACUUM_SCHEMA_ALIASES].some((k) => isNonBlankVacuumVal((listVal[0] as Record<string, unknown>)[k]));
-      return hasSchema || isPathLike(listVal[1]) ? { ...listVal[0], outputPath: listVal[1] } : { ...listVal[0], schema: listVal[1] };
-    }
-    return { outputPath: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { schema: listVal[1] }) };
-  }
-  return val;
-};
-
-export const VacuumIntoCopySchema = z.preprocess(
-  (rawVal) => {
-    const unwrapped = unwrapVacuumIntoInput(rawVal);
-    const val =
-      isRecord(unwrapped) && typeof unwrapped["schema"] === "string" && !isNonBlankVacuumVal(unwrapped["schema"]) && VACUUM_SCHEMA_ALIASES.some((k) => isNonBlankVacuumVal(unwrapped[k]))
-        ? { ...unwrapped, schema: "" }
-        : unwrapped;
-    const resolved = resolveAliasesMoved(val, {
-      ...Object.fromEntries(VACUUM_INTO_PATH_ALIASES.map((k) => [k, "outputPath"])),
-      ...Object.fromEntries(VACUUM_SCHEMA_ALIASES.map((k) => [k, "schema"])),
-    });
-    if (!isRecord(resolved)) return resolved;
-    const copy: Record<string, unknown> = { ...resolved };
-    if (copy["schema"] === null) copy["schema"] = undefined;
-    const hasValidOutputPath = typeof copy["outputPath"] === "string" && String(unwrapPathQuotes(copy["outputPath"])).length > 0;
-    for (const k of VACUUM_INTO_PATH_ALIASES) {
-      const v = copy[k];
-      if (v === null || v === undefined || (hasValidOutputPath && typeof v === "string" && String(unwrapPathQuotes(v)).length === 0)) Reflect.deleteProperty(copy, k);
-    }
-    const hasValidSchema = isNonBlankVacuumVal(copy["schema"]);
-    for (const k of VACUUM_SCHEMA_ALIASES) {
-      const v = copy[k];
-      if (v === null || v === undefined || (hasValidSchema && typeof v === "string" && !isNonBlankVacuumVal(v))) Reflect.deleteProperty(copy, k);
-    }
-    return copy;
-  },
-  z
-    .object({
-      schema: vacuumSchemaField.optional().describe("Specific schema to vacuum into (e.g., 'main' or an attached database name). Defaults to main."),
-      database: vacuumSchemaField.optional().describe("Alias for schema"),
-      alias: vacuumSchemaField.optional().describe("Alias for schema"),
-      db: vacuumSchemaField.optional().describe("Alias for schema"),
-      outputPath: vacuumPathField.describe("Path for the output database file. Creates a compacted copy of the database."),
-      targetPath: vacuumPathField.optional().describe("Alias for outputPath"),
-      backupPath: vacuumPathField.optional().describe("Alias for outputPath"),
-      filePath: vacuumPathField.optional().describe("Alias for outputPath"),
-      filepath: vacuumPathField.optional().describe("Alias for outputPath"),
-      path: vacuumPathField.optional().describe("Alias for outputPath"),
-      file: vacuumPathField.optional().describe("Alias for outputPath"),
-      destination: vacuumPathField.optional().describe("Alias for outputPath"),
-      dest: vacuumPathField.optional().describe("Alias for outputPath"),
-    })
-    .strict(),
+export const VacuumIntoCopyValidationSchema = z.preprocess(
+  preprocessVacuumIntoInput,
+  VacuumIntoCopyPostPreprocessSchema,
 );
 
 export const VacuumOutputSchema = z.object({
@@ -447,7 +388,7 @@ export const WalOutputSchema = z
 export type AnalyzeInput = z.infer<typeof AnalyzeValidationSchema>;
 export type OptimizeInput = z.infer<typeof OptimizeValidationSchema>;
 export type VacuumInput = z.infer<typeof VacuumValidationSchema>;
-export type VacuumIntoCopyInput = z.infer<typeof VacuumIntoCopySchema>;
+export type VacuumIntoCopyInput = z.infer<typeof VacuumIntoCopyValidationSchema>;
 export type ReindexInput = z.infer<typeof ReindexSchema>;
 export type WalInput = z.infer<typeof WalSchema>;
 
