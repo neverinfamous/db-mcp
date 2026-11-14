@@ -13,7 +13,10 @@ import {
   ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { isModuleAvailable, isCsvModuleAvailable } from "../analysis.js";
-import { AnalyzeCsvSchemaSchema } from "../../../schemas/virtual.js";
+import {
+  AnalyzeCsvSchemaSchema,
+  AnalyzeCsvSchemaValidationSchema,
+} from "../../../schemas/virtual.js";
 import { AnalyzeCsvSchemaOutputSchema } from "../../../schemas/virtual.js";
 import {
   validateSameDirPath,
@@ -57,7 +60,7 @@ export function createAnalyzeCsvSchemaTool(
       let tempName: string | undefined;
 
       try {
-        const input = AnalyzeCsvSchemaSchema.parse(params);
+        const input = AnalyzeCsvSchemaValidationSchema.parse(params);
 
         if (!path.isAbsolute(input.filePath) && !input.filePath.startsWith("file:")) {
           throw new ValidationError(

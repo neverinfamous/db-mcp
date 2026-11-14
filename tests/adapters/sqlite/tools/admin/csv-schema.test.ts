@@ -1,0 +1,665 @@
+/**
+ * Dual-schema, security hardening, MCP InMemoryTransport wire parity, and
+ * Native/WASM/Code Mode tests for `sqlite_create_csv_table` and
+ * `sqlite_analyze_csv_schema`.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import {
+  AnalyzeCsvSchemaPostPreprocessSchema,
+  AnalyzeCsvSchemaSchema,
+  AnalyzeCsvSchemaValidationSchema,
+  CreateCsvTablePostPreprocessSchema,
+  CreateCsvTableSchema,
+  CreateCsvTableValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/virtual.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+
+class CustomBox {
+  tableName = "users_csv";
+  filePath = "/data/users.csv";
+}
+
+function parseMcpText(result: unknown): Record<string, unknown> {
+  if (!isRecord(result) || !Array.isArray(result["content"])) {
+    throw new Error("Expected MCP callTool result with content array");
+  }
+  const first: unknown = result["content"][0];
+  const rawText =
+    isRecord(first) && typeof first["text"] === "string" ? first["text"] : "{}";
+  const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+    rawText,
+  );
+  const jsonText = match?.[1] ?? rawText;
+  const parsed: unknown = JSON.parse(jsonText);
+  if (!isRecord(parsed)) {
+    throw new Error("Expected JSON object in MCP tool response");
+  }
+  return parsed;
+}
+
+async function createMcpPair(
+  adapter: NativeSqliteAdapter | SqliteAdapter,
+  name: string,
+  allowedIoRoots?: string[],
+): Promise<{
+  mcpServer: McpServer;
+  client: Client;
+  close: () => Promise<void>;
+}> {
+  const mcpServer = new McpServer({ name, version: "1.0.0" });
+  applyErrorPatch(mcpServer);
+  const origGetAllowedIoRoots = adapter.getAllowedIoRoots.bind(adapter);
+  if (allowedIoRoots !== undefined) {
+    adapter.getAllowedIoRoots = () => allowedIoRoots;
+  }
+  adapter.registerTools(mcpServer, parseToolFilter("admin"));
+
+  const client = new Client({ name: `${name}-client`, version: "1.0.0" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await Promise.all([
+    mcpServer.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+
+  return {
+    mcpServer,
+    client,
+    close: async () => {
+      adapter.getAllowedIoRoots = origGetAllowedIoRoots;
+      await client.close().catch(() => undefined);
+      await mcpServer.close().catch(() => undefined);
+    },
+  };
+}
+
+function makeDirtyArray(values: unknown[]): unknown[] {
+  return Object.assign([...values], { extra: "dirty" });
+}
+
+function makeDirtySet(values: unknown[]): Set<unknown> {
+  return Object.assign(new Set(values), { extra: "dirty" });
+}
+
+function makeDirtyMap(entries: [unknown, unknown][]): Map<unknown, unknown> {
+  return Object.assign(new Map(entries), { extra: "dirty" });
+}
+
+function makeOwnProtoObject(
+  base: Record<string, unknown>,
+): Record<string, unknown> {
+  const obj: Record<string, unknown> = { ...base };
+  Object.defineProperty(obj, "__proto__", {
+    value: { polluted: true },
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+  return obj;
+}
+
+describe("CSV virtual table tools dual-schema contract & MCP integration", () => {
+  let tmpDir: string;
+  let dbPath: string;
+  let sampleCsvPath: string;
+  let sampleTsvPath: string;
+  let nativeAdapter: NativeSqliteAdapter;
+  let wasmAdapter: SqliteAdapter;
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-admin-part9-"));
+    dbPath = path.join(tmpDir, "csv-test.db");
+    sampleCsvPath = path.join(tmpDir, "users.csv");
+    sampleTsvPath = path.join(tmpDir, "users.tsv");
+
+    fs.writeFileSync(
+      sampleCsvPath,
+      ["id,name,score", "1,Alice,95.5", "2,Bob,88", "3,Charlie,72.25"].join(
+        "\n",
+      ),
+      "utf8",
+    );
+    fs.writeFileSync(
+      sampleTsvPath,
+      ["id\tlabel\tactive", "10\talpha\ttrue", "20\tbeta\tfalse"].join("\n"),
+      "utf8",
+    );
+
+    nativeAdapter = new NativeSqliteAdapter();
+    await nativeAdapter.connect({
+      type: "sqlite",
+      filePath: dbPath,
+      options: { csv: true },
+    });
+
+    wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+  });
+
+  afterEach(() => {
+    clearToolScopes();
+  });
+
+  afterAll(async () => {
+    await nativeAdapter.disconnect().catch(() => undefined);
+    await wasmAdapter.disconnect().catch(() => undefined);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("exports pure top-level strict ZodObjects with full JSON Schema types, bounds, and descriptions", () => {
+    expect(CreateCsvTableSchema).toBeInstanceOf(z.ZodObject);
+    expect(AnalyzeCsvSchemaSchema).toBeInstanceOf(z.ZodObject);
+    expect(CreateCsvTablePostPreprocessSchema).toBeInstanceOf(z.ZodObject);
+    expect(AnalyzeCsvSchemaPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
+
+    const createJson = z.toJSONSchema(CreateCsvTableSchema, {
+      io: "input",
+    }) as Record<string, unknown>;
+    expect(createJson["additionalProperties"]).toBe(false);
+    expect(createJson["required"]).toBeUndefined();
+    const createProps = createJson["properties"];
+    expect(isRecord(createProps)).toBe(true);
+    if (isRecord(createProps)) {
+      expect(Object.keys(createProps)).toEqual([
+        "tableName",
+        "table",
+        "tbl",
+        "name",
+        "vtable",
+        "virtualTable",
+        "target",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "filePath",
+        "filepath",
+        "path",
+        "file",
+        "header",
+        "hasHeader",
+        "delimiter",
+        "sep",
+        "separator",
+      ]);
+      for (const [key, prop] of Object.entries(createProps)) {
+        expect(isRecord(prop)).toBe(true);
+        if (isRecord(prop)) {
+          expect(typeof prop["description"]).toBe("string");
+          expect(String(prop["description"]).length).toBeGreaterThan(0);
+          expect(prop["type"]).toBe(
+            key === "header" || key === "hasHeader" ? "boolean" : "string",
+          );
+        }
+      }
+    }
+
+    const analyzeJson = z.toJSONSchema(AnalyzeCsvSchemaSchema, {
+      io: "input",
+    }) as Record<string, unknown>;
+    expect(analyzeJson["additionalProperties"]).toBe(false);
+    expect(analyzeJson["required"]).toBeUndefined();
+    const analyzeProps = analyzeJson["properties"];
+    expect(isRecord(analyzeProps)).toBe(true);
+    if (isRecord(analyzeProps)) {
+      expect(Object.keys(analyzeProps)).toEqual([
+        "filePath",
+        "filepath",
+        "path",
+        "file",
+        "header",
+        "hasHeader",
+        "sampleRows",
+        "sampleSize",
+        "limit",
+        "maxRows",
+        "delimiter",
+        "sep",
+        "separator",
+      ]);
+      for (const [key, prop] of Object.entries(analyzeProps)) {
+        expect(isRecord(prop)).toBe(true);
+        if (isRecord(prop)) {
+          expect(typeof prop["description"]).toBe("string");
+          expect(String(prop["description"]).length).toBeGreaterThan(0);
+          if (key === "header" || key === "hasHeader") {
+            expect(prop["type"]).toBe("boolean");
+          } else if (
+            key === "sampleRows" ||
+            key === "sampleSize" ||
+            key === "limit" ||
+            key === "maxRows"
+          ) {
+            expect(prop["type"]).toBe("integer");
+            expect(prop["minimum"]).toBe(1);
+            expect(prop["maximum"]).toBe(1000);
+          } else {
+            expect(prop["type"]).toBe("string");
+          }
+        }
+      }
+    }
+
+    // Registration schemas accept nullish optional fields cleanly without mutating defaults prematurely
+    expect(
+      CreateCsvTableSchema.parse({
+        tableName: null,
+        schema: null,
+        filePath: null,
+        header: null,
+        delimiter: null,
+      }),
+    ).toEqual({});
+    expect(
+      AnalyzeCsvSchemaSchema.parse({
+        filePath: null,
+        header: null,
+        sampleRows: null,
+        delimiter: null,
+      }),
+    ).toEqual({});
+    expect(
+      CreateCsvTableSchema.safeParse({ unknownParam: true }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeCsvSchemaSchema.safeParse({ unknownParam: true }).success,
+    ).toBe(false);
+  });
+
+  it("maintains pre-parse -> validation idempotency, alias resolution, tab delimiters, and container normalization", () => {
+    expect(
+      CreateCsvTableValidationSchema.parse(
+        CreateCsvTableSchema.parse({
+          tableName: null,
+          tbl: "users_csv",
+          filePath: null,
+          filepath: '"/data/users.csv"',
+          header: null,
+          hasHeader: false,
+          delimiter: null,
+          sep: '";"',
+          schema: null,
+          database: "temp",
+        }),
+      ),
+    ).toEqual({
+      tableName: "users_csv",
+      schema: "temp",
+      filePath: "/data/users.csv",
+      header: false,
+      delimiter: ";",
+    });
+
+    expect(
+      AnalyzeCsvSchemaValidationSchema.parse(
+        AnalyzeCsvSchemaSchema.parse({
+          filePath: null,
+          file: "/data/users.csv",
+          header: "no",
+          sampleRows: null,
+          limit: "25",
+          delimiter: "\\t",
+        }),
+      ),
+    ).toEqual({
+      filePath: "/data/users.csv",
+      header: false,
+      sampleRows: 25,
+      delimiter: "\t",
+    });
+
+    expect(
+      CreateCsvTableValidationSchema.parse({
+        tableName: "tsv_tbl",
+        filePath: "/data/users.tsv",
+        delimiter: "\t",
+      }),
+    ).toEqual({
+      tableName: "tsv_tbl",
+      filePath: "/data/users.tsv",
+      header: true,
+      delimiter: "\t",
+    });
+
+    expect(
+      CreateCsvTableValidationSchema.parse(
+        new Set(["/data/users.csv", "set_tbl", "off", ";", "temp"]),
+      ),
+    ).toEqual({
+      tableName: "set_tbl",
+      schema: "temp",
+      filePath: "/data/users.csv",
+      header: false,
+      delimiter: ";",
+    });
+
+    expect(
+      AnalyzeCsvSchemaValidationSchema.parse(["/data/users.csv", "yes", 2, ";"]),
+    ).toEqual({
+      filePath: "/data/users.csv",
+      header: true,
+      sampleRows: 2,
+      delimiter: ";",
+    });
+
+    expect(
+      CreateCsvTableValidationSchema.parse(
+        new Map<string, unknown>([
+          ["table_name", "map_tbl"],
+          ["file_path", "/data/users.csv"],
+          ["has_header", "off"],
+          ["separator", '","'],
+        ]),
+      ),
+    ).toEqual({
+      tableName: "map_tbl",
+      filePath: "/data/users.csv",
+      header: false,
+      delimiter: ",",
+    });
+  });
+
+  it("rejects non-plain objects, dirty containers, Symbol/__proto__, blank fields, and out-of-range bounds", () => {
+    const protoPayload = makeOwnProtoObject({
+      tableName: "users_csv",
+      filePath: "/data/users.csv",
+    });
+    const analyzeProto = makeOwnProtoObject({ filePath: "/data/users.csv" });
+    const inheritedCreate = Object.create({
+      tableName: "users_csv",
+      filePath: "/data/users.csv",
+    }) as unknown;
+    const inheritedAnalyze = Object.create({
+      filePath: "/data/users.csv",
+    }) as unknown;
+
+    const invalidCreate: unknown[] = [
+      undefined,
+      null,
+      42,
+      "users_csv",
+      true,
+      {},
+      [],
+      new Set(),
+      new Map(),
+      new Date(),
+      /csv/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      new CustomBox(),
+      inheritedCreate,
+      { tableName: "users_csv", filePath: "/data/users.csv", [Symbol("x")]: 1 },
+      protoPayload,
+      makeDirtyArray(["users_csv", "/data/users.csv"]),
+      makeDirtySet(["users_csv", "/data/users.csv"]),
+      makeDirtyMap([
+        ["tableName", "users_csv"],
+        ["filePath", "/data/users.csv"],
+      ]),
+      { tableName: "t", filePath: "/data/u.csv", unknownParam: true },
+      { tableName: "", filePath: "/data/u.csv" },
+      { tableName: "t", filePath: "" },
+      { tableName: "t", filePath: '""' },
+      { tableName: "t", filePath: "/data/u.csv", header: "" },
+      { tableName: "t", filePath: "/data/u.csv", header: "   " },
+      { tableName: "t", filePath: "/data/u.csv", delimiter: "" },
+      { tableName: "t", filePath: "/data/u.csv", delimiter: "   " },
+      { tableName: "t", filePath: "/data/u.csv", delimiter: " " },
+      { tableName: "t", filePath: "/data/u.csv", delimiter: "::" },
+      { tableName: "t", filePath: "/data/u.csv", delimiter: '"' },
+      { tableName: "t", filePath: "/data/u.csv", schema: "" },
+      { tableName: "t", filePath: "/data/u.csv", schema: "   " },
+      {
+        tableName: makeDirtyArray(["t"]),
+        filePath: "/data/u.csv",
+      },
+      {
+        tableName: "t",
+        filePath: { nested: "/data/u.csv" },
+      },
+      {
+        tableName: "t",
+        filePath: "/data/u.csv",
+        header: makeDirtySet([true]),
+      },
+    ];
+
+    for (const bad of invalidCreate) {
+      expect(CreateCsvTableValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+    }
+
+    const invalidAnalyze: unknown[] = [
+      undefined,
+      null,
+      42,
+      "/data/u.csv",
+      false,
+      {},
+      [],
+      new Set(),
+      new Map(),
+      new Date(),
+      /csv/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      new CustomBox(),
+      inheritedAnalyze,
+      { filePath: "/data/u.csv", [Symbol("x")]: 1 },
+      analyzeProto,
+      makeDirtyArray(["/data/u.csv"]),
+      makeDirtySet(["/data/u.csv"]),
+      makeDirtyMap([["filePath", "/data/u.csv"]]),
+      { filePath: "/data/u.csv", unknownParam: true },
+      { filePath: "" },
+      { filePath: '""' },
+      { filePath: "/data/u.csv", header: "" },
+      { filePath: "/data/u.csv", header: "invalid" },
+      { filePath: "/data/u.csv", delimiter: "" },
+      { filePath: "/data/u.csv", delimiter: " " },
+      { filePath: "/data/u.csv", delimiter: "::" },
+      { filePath: "/data/u.csv", delimiter: '"' },
+      { filePath: "/data/u.csv", sampleRows: "" },
+      { filePath: "/data/u.csv", sampleRows: "   " },
+      { filePath: "/data/u.csv", sampleRows: "0x10" },
+      { filePath: "/data/u.csv", sampleRows: 0 },
+      { filePath: "/data/u.csv", sampleRows: 1001 },
+      { filePath: "/data/u.csv", sampleRows: 1.5 },
+      { filePath: "/data/u.csv", sampleRows: true },
+      {
+        filePath: "/data/u.csv",
+        sampleRows: makeDirtyArray([10]),
+      },
+    ];
+
+    for (const bad of invalidAnalyze) {
+      expect(AnalyzeCsvSchemaValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("exposes full tools/list schemas and executes cleanly over MCP InMemoryTransport + Code Mode (Native & WASM)", async () => {
+    const nativeMcp = await createMcpPair(
+      nativeAdapter,
+      "test-csv-native",
+      [tmpDir],
+    );
+    try {
+      const { tools } = await nativeMcp.client.listTools();
+      const createTool = tools.find(
+        (t) => t.name === "sqlite_create_csv_table",
+      );
+      const analyzeTool = tools.find(
+        (t) => t.name === "sqlite_analyze_csv_schema",
+      );
+
+      expect(createTool).toBeDefined();
+      expect(analyzeTool).toBeDefined();
+      expect(createTool?.inputSchema.additionalProperties).toBe(false);
+      expect(analyzeTool?.inputSchema.additionalProperties).toBe(false);
+
+      const createProps = createTool?.inputSchema.properties;
+      expect(isRecord(createProps)).toBe(true);
+      if (isRecord(createProps)) {
+        expect(Object.keys(createProps)).toContain("tableName");
+        expect(Object.keys(createProps)).toContain("filePath");
+        expect(createProps["header"]).toMatchObject({ type: "boolean" });
+      }
+
+      const analyzeProps = analyzeTool?.inputSchema.properties;
+      expect(isRecord(analyzeProps)).toBe(true);
+      if (isRecord(analyzeProps)) {
+        expect(Object.keys(analyzeProps)).toContain("filePath");
+        expect(analyzeProps["sampleRows"]).toMatchObject({
+          type: "integer",
+          minimum: 1,
+          maximum: 1000,
+        });
+      }
+
+      // Missing required fields & invalid delimiter reach handler and return structured VALIDATION_ERROR
+      const emptyCreate = parseMcpText(
+        await nativeMcp.client.callTool({
+          name: "sqlite_create_csv_table",
+          arguments: {},
+        }),
+      );
+      expect(emptyCreate["success"]).toBe(false);
+      expect(emptyCreate["code"]).toBe("VALIDATION_ERROR");
+
+      const emptyAnalyze = parseMcpText(
+        await nativeMcp.client.callTool({
+          name: "sqlite_analyze_csv_schema",
+          arguments: {},
+        }),
+      );
+      expect(emptyAnalyze["success"]).toBe(false);
+      expect(emptyAnalyze["code"]).toBe("VALIDATION_ERROR");
+
+      const badDelim = parseMcpText(
+        await nativeMcp.client.callTool({
+          name: "sqlite_analyze_csv_schema",
+          arguments: { filePath: sampleCsvPath, delimiter: "::" },
+        }),
+      );
+      expect(badDelim["success"]).toBe(false);
+      expect(badDelim["code"]).toBe("VALIDATION_ERROR");
+
+      // Invalid sampleRows rejected cleanly by SDK + applyErrorPatch
+      const badSampleRows = await nativeMcp.client.callTool({
+        name: "sqlite_analyze_csv_schema",
+        arguments: { filePath: sampleCsvPath, sampleRows: 0 },
+      });
+      expect(badSampleRows.isError).toBe(true);
+
+      // Happy path analyze via MCP InMemoryTransport (with TSV + quoted path + aliases)
+      const analyzeOk = parseMcpText(
+        await nativeMcp.client.callTool({
+          name: "sqlite_analyze_csv_schema",
+          arguments: {
+            filepath: `"${sampleTsvPath}"`,
+            delimiter: "\t",
+            limit: 5,
+          },
+        }),
+      );
+      if (analyzeOk["success"] === true) {
+        expect(analyzeOk["rowCount"]).toBe(2);
+        expect(Array.isArray(analyzeOk["columns"])).toBe(true);
+
+        const createOk = parseMcpText(
+          await nativeMcp.client.callTool({
+            name: "sqlite_create_csv_table",
+            arguments: {
+              tbl: "mcp_tsv_users",
+              file: sampleTsvPath,
+              delimiter: "\\t",
+              schema: "temp",
+            },
+          }),
+        );
+        expect(createOk["success"]).toBe(true);
+        expect(createOk["columns"]).toEqual(["id", "label", "active"]);
+      } else {
+        expect(analyzeOk["code"]).toBe("EXTENSION_MISSING");
+      }
+
+      // Code Mode API parity on Native
+      const nativeApi = createSqliteApi(nativeAdapter.getToolDefinitions());
+      const codeModeEmpty = (await Reflect.apply(
+        nativeApi.admin.analyzeCsvSchema,
+        nativeApi.admin,
+        [{}],
+      )) as Record<string, unknown>;
+      expect(codeModeEmpty["success"]).toBe(false);
+      expect(codeModeEmpty["code"]).toBe("VALIDATION_ERROR");
+
+      const codeModeCsv = (await Reflect.apply(
+        nativeApi.admin.analyzeCsvSchema,
+        nativeApi.admin,
+        [sampleCsvPath, true, 10, ","],
+      )) as Record<string, unknown>;
+      if (analyzeOk["success"] === true) {
+        expect(codeModeCsv["success"]).toBe(true);
+        expect(codeModeCsv["rowCount"]).toBe(3);
+      } else {
+        expect(codeModeCsv["code"]).toBe("EXTENSION_MISSING");
+      }
+    } finally {
+      await nativeMcp.close();
+    }
+
+    // WASM graceful unavailability
+    const wasmMcp = await createMcpPair(wasmAdapter, "test-csv-wasm", [
+      tmpDir,
+    ]);
+    try {
+      const wasmCreate = parseMcpText(
+        await wasmMcp.client.callTool({
+          name: "sqlite_create_csv_table",
+          arguments: {
+            tableName: "wasm_csv",
+            filePath: sampleCsvPath,
+          },
+        }),
+      );
+      expect(wasmCreate["success"]).toBe(false);
+      expect(wasmCreate["code"]).toBe("EXTENSION_MISSING");
+
+      const wasmAnalyze = parseMcpText(
+        await wasmMcp.client.callTool({
+          name: "sqlite_analyze_csv_schema",
+          arguments: {
+            filePath: sampleCsvPath,
+          },
+        }),
+      );
+      expect(wasmAnalyze["success"]).toBe(false);
+      expect(wasmAnalyze["code"]).toBe("EXTENSION_MISSING");
+    } finally {
+      await wasmMcp.close();
+    }
+  });
+});

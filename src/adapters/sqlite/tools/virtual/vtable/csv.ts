@@ -22,7 +22,10 @@ import {
   ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { isModuleAvailable, isCsvModuleAvailable } from "../analysis.js";
-import { CreateCsvTableSchema } from "../../../schemas/virtual.js";
+import {
+  CreateCsvTableSchema,
+  CreateCsvTableValidationSchema,
+} from "../../../schemas/virtual.js";
 import { CreateCsvTableOutputSchema } from "../../../schemas/virtual.js";
 import { getAuthContext } from "../../../../../auth/auth-context.js";
 
@@ -58,7 +61,7 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const input = CreateCsvTableSchema.parse(params);
+        const input = CreateCsvTableValidationSchema.parse(params);
 
         const rawName = input.tableName.trim();
         if (rawName === "" || rawName === "." || rawName.endsWith(".")) {

@@ -1,0 +1,343 @@
+/**
+ * Shared CSV Virtual Table Schema Field Validators & Alias Definitions
+ *
+ * Isolates field-level Zod coercion, delimiter/tab preservation, and shared
+ * alias/blank-group pruning helpers for `csv-preprocess.ts` and `csv.ts`.
+ */
+
+import { z } from "zod";
+import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+} from "../../../../codemode/normalization/primitives.js";
+import {
+  ADMIN_SCH_KEYS,
+  copySafePlainRecord,
+  INVALID_ADMIN_INPUT,
+  isSetValue,
+  isUnknownArray,
+  unwrapAdminPathQuotes,
+  unwrapAdminScalarItem,
+  unwrapScalarFieldOrRejectObject,
+} from "../admin/backup-analyze-preprocess.js";
+import { coerceOptimizeBoolean } from "../admin/integrity-optimize-preprocess.js";
+import { listVtableValidatedSchemaField } from "./vtable-list-preprocess.js";
+
+export const CSV_TABLE_ALIAS_KEYS = [
+  "table_name",
+  "table",
+  "tbl",
+  "name",
+  "vtable",
+  "virtualTable",
+  "virtual_table",
+  "target",
+] as const;
+export const CSV_ALL_TABLE_KEYS = ["tableName", ...CSV_TABLE_ALIAS_KEYS] as const;
+
+export const CSV_PATH_ALIAS_KEYS = [
+  "file_path",
+  "filepath",
+  "path",
+  "file",
+] as const;
+export const CSV_ALL_PATH_KEYS = ["filePath", ...CSV_PATH_ALIAS_KEYS] as const;
+
+export const CSV_HEADER_ALIAS_KEYS = ["hasHeader", "has_header"] as const;
+export const CSV_ALL_HEADER_KEYS = ["header", ...CSV_HEADER_ALIAS_KEYS] as const;
+
+export const CSV_DELIMITER_ALIAS_KEYS = ["sep", "separator"] as const;
+export const CSV_ALL_DELIMITER_KEYS = [
+  "delimiter",
+  ...CSV_DELIMITER_ALIAS_KEYS,
+] as const;
+
+export const CSV_SAMPLE_ROWS_ALIAS_KEYS = [
+  "sample_rows",
+  "sampleSize",
+  "sample_size",
+  "limit",
+  "maxRows",
+  "max_rows",
+] as const;
+export const CSV_ALL_SAMPLE_ROWS_KEYS = [
+  "sampleRows",
+  ...CSV_SAMPLE_ROWS_ALIAS_KEYS,
+] as const;
+
+export const CSV_ALL_SCHEMA_KEYS = ["schema", ...ADMIN_SCH_KEYS] as const;
+
+/** Coerce `sampleRows` values while preserving blank strings and invalid types so schema bounds reject cleanly. */
+export const coerceCsvSampleRows = (rawVal: unknown): unknown => {
+  const unwrapped = unwrapScalarFieldOrRejectObject(rawVal, true);
+  if (unwrapped === undefined || unwrapped === null) {
+    return undefined;
+  }
+  if (typeof unwrapped === "symbol" || typeof unwrapped === "object") {
+    return INVALID_ADMIN_INPUT;
+  }
+  if (typeof unwrapped === "boolean") {
+    return unwrapped;
+  }
+  if (typeof unwrapped === "bigint") {
+    return Number(unwrapped);
+  }
+  if (typeof unwrapped === "number") {
+    return unwrapped;
+  }
+  if (typeof unwrapped === "string") {
+    const trimmed = unwrapped.trim();
+    if (trimmed === "") {
+      return "";
+    }
+    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      return Number.isNaN(parsed) ? trimmed : parsed;
+    }
+    return trimmed;
+  }
+  return unwrapped;
+};
+
+const csvSampleRowsBase = z
+  .number()
+  .int("sampleRows must be an integer")
+  .min(1, "sampleRows must be at least 1")
+  .max(1000, "sampleRows cannot exceed 1000");
+
+/** Optional integer field for `sqlite_analyze_csv_schema` MCP registration and handler validation. */
+export const OptionalCsvSampleRows = z.preprocess(
+  coerceCsvSampleRows,
+  csvSampleRowsBase.optional(),
+);
+
+export const csvTableNameField = z.preprocess(
+  (val) => unwrapScalarFieldOrRejectObject(val, false),
+  z
+    .string()
+    .trim()
+    .min(1, "Table name cannot be empty")
+    .max(100, "Table name exceeds maximum allowed length of 100 characters"),
+);
+
+export const csvFilePathField = z.preprocess(
+  (val) => unwrapScalarFieldOrRejectObject(val, true),
+  z
+    .string()
+    .trim()
+    .min(1, "File path cannot be empty")
+    .max(1024, "File path exceeds maximum allowed length of 1024 characters"),
+);
+
+export const csvSchemaField = listVtableValidatedSchemaField;
+
+const normalizeDelimiterValue = (rawVal: unknown): unknown => {
+  let val: unknown = rawVal;
+  if (typeof val === "object" && val !== null) {
+    if (
+      (isUnknownArray(val) || isSetValue(val)) &&
+      !hasExtraContainerProperties(val, isUnknownArray(val))
+    ) {
+      const items = isUnknownArray(val) ? val : Array.from(val);
+      if (
+        items.length !== 1 ||
+        (typeof items[0] === "object" && items[0] !== null)
+      ) {
+        return INVALID_ADMIN_INPUT;
+      }
+      val = items[0];
+    } else {
+      return INVALID_ADMIN_INPUT;
+    }
+  }
+  if (val === undefined || val === null) {
+    return undefined;
+  }
+  if (typeof val !== "string") {
+    return INVALID_ADMIN_INPUT;
+  }
+  if (
+    val === "\t" ||
+    val === "\\t" ||
+    val === '"\t"' ||
+    val === "'\t'" ||
+    val === "`\t`"
+  ) {
+    return "\t";
+  }
+  if (val.trim() === "") {
+    return val;
+  }
+  const unquoted = String(unwrapAdminPathQuotes(val.trim()));
+  if (unquoted === "\\t" || unquoted === "\t") {
+    return "\t";
+  }
+  return unquoted;
+};
+
+const csvDelimiterBase = z
+  .string()
+  .min(1, "Delimiter cannot be empty")
+  .max(1, "Delimiter must be a single character")
+  .refine((d) => d !== '"', "Delimiter cannot be a double-quote character")
+  .refine(
+    (d) => d === "\t" || d.trim().length > 0,
+    "Delimiter cannot be whitespace-only (except tab)",
+  );
+
+export const csvDelimiterField = z.preprocess(
+  normalizeDelimiterValue,
+  csvDelimiterBase.optional(),
+);
+
+const preprocessCsvHeader = (rawVal: unknown): unknown => {
+  const unwrapped = unwrapScalarFieldOrRejectObject(rawVal, false);
+  if (typeof unwrapped === "symbol") {
+    return unwrapped;
+  }
+  const coerced = coerceOptimizeBoolean(unwrapped);
+  if (typeof coerced === "object" && coerced !== null) {
+    return INVALID_ADMIN_INPUT;
+  }
+  return coerced;
+};
+
+export const OptionalCsvHeader = z.preprocess(
+  preprocessCsvHeader,
+  z.boolean().optional(),
+);
+
+export const CsvHeaderDefaultTrueField = z.preprocess(
+  preprocessCsvHeader,
+  z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe("First row contains column names (default: true)"),
+);
+
+export const CsvDelimiterDefaultCommaField = z.preprocess(
+  normalizeDelimiterValue,
+  csvDelimiterBase
+    .optional()
+    .default(",")
+    .describe("Column delimiter character (default: comma)"),
+);
+
+export const CsvSampleRowsDefault100Field = z.preprocess(
+  coerceCsvSampleRows,
+  csvSampleRowsBase
+    .optional()
+    .default(100)
+    .describe("Number of rows to sample for type inference (default: 100)"),
+);
+
+export type CsvArgItem =
+  | { kind: "nullish" }
+  | { kind: "scalar"; value: unknown }
+  | { kind: "record"; value: Record<string, unknown> }
+  | { kind: "invalid" };
+
+export const classifyCsvArgItem = (item: unknown): CsvArgItem => {
+  if (item === null || item === undefined) {
+    return { kind: "nullish" };
+  }
+  if (typeof item !== "object") {
+    return { kind: "scalar", value: item };
+  }
+  if (isUnknownArray(item) || isSetValue(item)) {
+    if (hasExtraContainerProperties(item, isUnknownArray(item))) {
+      return { kind: "invalid" };
+    }
+    const items = isUnknownArray(item) ? item : Array.from(item);
+    if (items.length === 1 && typeof items[0] !== "object") {
+      return { kind: "scalar", value: items[0] };
+    }
+    return { kind: "invalid" };
+  }
+  if (isPlainZeroArgObject(item)) {
+    const copied = copySafePlainRecord(item);
+    return typeof copied === "symbol"
+      ? { kind: "invalid" }
+      : { kind: "record", value: copied };
+  }
+  return { kind: "invalid" };
+};
+
+export const isBlankCsvFieldValue = (
+  val: unknown,
+  options: { preserveTab: boolean; treatQuotedEmptyAsBlank: boolean },
+): boolean => {
+  const unwrapped = unwrapAdminScalarItem(val);
+  if (typeof unwrapped !== "string") {
+    return false;
+  }
+  if (
+    options.preserveTab &&
+    (unwrapped === "\t" ||
+      unwrapped === "\\t" ||
+      unwrapped === '"\t"' ||
+      unwrapped === "'\t'" ||
+      unwrapped === "`\t`" ||
+      unwrapped === '"\\t"' ||
+      unwrapped === "'\\t'")
+  ) {
+    return false;
+  }
+  const trimmed = unwrapped.trim();
+  if (trimmed === "") {
+    return true;
+  }
+  return (
+    options.treatQuotedEmptyAsBlank &&
+    (trimmed === '""' || trimmed === "''" || trimmed === "``")
+  );
+};
+
+export const pruneBlankAliasesInPopulatedGroups = (
+  record: Record<string, unknown>,
+  groups: readonly {
+    keys: readonly string[];
+    preserveTab: boolean;
+    treatQuotedEmptyAsBlank: boolean;
+  }[],
+): void => {
+  for (const { keys, preserveTab, treatQuotedEmptyAsBlank } of groups) {
+    const hasPopulated = keys.some((k) => {
+      const val = record[k];
+      return (
+        val !== undefined &&
+        !isBlankCsvFieldValue(val, { preserveTab, treatQuotedEmptyAsBlank })
+      );
+    });
+    if (!hasPopulated) {
+      continue;
+    }
+    for (const k of keys) {
+      const val = record[k];
+      if (
+        val !== undefined &&
+        isBlankCsvFieldValue(val, { preserveTab, treatQuotedEmptyAsBlank })
+      ) {
+        Reflect.deleteProperty(record, k);
+      }
+    }
+  }
+};
+
+export const pruneBlankOptionalAliasesWhenCanonicalUnset = (
+  record: Record<string, unknown>,
+  canonicalKey: string,
+  aliasKeys: readonly string[],
+  options: { preserveTab: boolean; treatQuotedEmptyAsBlank: boolean },
+): void => {
+  if (record[canonicalKey] !== undefined) {
+    return;
+  }
+  for (const aliasKey of aliasKeys) {
+    const val = record[aliasKey];
+    if (val !== undefined && isBlankCsvFieldValue(val, options)) {
+      Reflect.deleteProperty(record, aliasKey);
+    }
+  }
+};
