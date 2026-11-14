@@ -1,11 +1,29 @@
 import { OptionalWhereConditionsSchema } from "./where.js";
 /**
- * Geospatial Tool Output Schemas (7 tools)
+ * Geospatial Tool Output and Input Schemas (7 tools)
  */
 
 import { z } from "zod";
 import { RowRecordSchema } from "./common.js";
+import { convenienceFilterFields } from "./core/convenience.js";
 import { ErrorFieldsMixin } from "./error-mixin.js";
+import {
+  coerceGeoReturnColumns,
+  splitQuotedCommaColumns,
+} from "./geo-coercion-helpers.js";
+import {
+  geoBoundsFields,
+  geoClusterSpecificFields,
+  geoLimitFields,
+  geoReturnColumnsFields,
+  geoTableAndCoordFields,
+} from "./geo-table-fields.js";
+import {
+  preprocessGeoBoundingBoxInput,
+  preprocessGeoClusterInput,
+} from "./geo-table-preprocess.js";
+
+export { splitQuotedCommaColumns };
 
 /**
  * sqlite_geo_distance output
@@ -178,72 +196,6 @@ const coerceUnit = (rawVal: unknown): unknown => {
   return val;
 };
 
-/**
- * Split a comma-separated column list while preserving commas inside
- * SQLite identifier quotes ("...", '...', `...`, [...]).
- */
-export function splitQuotedCommaColumns(input: string): string[] {
-  const parts: string[] = [];
-  let current = "";
-  let inQuote: '"' | "'" | "`" | "]" | null = null;
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i];
-    if (inQuote !== null) {
-      if (ch === inQuote) {
-        if (input[i + 1] === inQuote) {
-          current += ch + ch;
-          i++;
-          continue;
-        }
-        inQuote = null;
-      }
-      current += ch ?? "";
-    } else if (ch === '"' || ch === "'" || ch === "`") {
-      inQuote = ch;
-      current += ch;
-    } else if (ch === "[") {
-      inQuote = "]";
-      current += ch;
-    } else if (ch === ",") {
-      const trimmed = current.trim();
-      if (trimmed.length > 0) parts.push(trimmed);
-      current = "";
-    } else {
-      current += ch ?? "";
-    }
-  }
-  const finalTrimmed = current.trim();
-  if (finalTrimmed.length > 0) parts.push(finalTrimmed);
-  return parts;
-}
-
-/**
- * Coerce single or comma-separated string returnColumns into string[].
- */
-const coerceReturnColumns = (val: unknown): unknown => {
-  if (val === null || val === undefined) return undefined;
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    return Array.from(val as Iterable<unknown>);
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed === "") return [];
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed = JSON.parse(trimmed) as unknown;
-        if (Array.isArray(parsed)) return parsed;
-      } catch {
-        // Fall through to quote-aware comma-split
-      }
-    }
-    return splitQuotedCommaColumns(trimmed);
-  }
-  return val;
-};
-
 export const GeoDistanceSchema = z.object({
   lat1: z.preprocess(
     coerceNumber,
@@ -287,7 +239,7 @@ export const GeoNearbySchema = z.object({
   ),
   limit: z.preprocess(coerceOptionalNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
   returnColumns: z
-    .preprocess(coerceReturnColumns, z.array(z.string()).optional())
+    .preprocess(coerceGeoReturnColumns, z.array(z.string()).optional())
     .describe("Optional list of columns to return"),
   conditions: z.preprocess(coerceOptionalConditions, OptionalWhereConditionsSchema).describe("Optional WHERE conditions"),
   whereClause: z
@@ -296,40 +248,120 @@ export const GeoNearbySchema = z.object({
 });
 export type GeoNearbyInput = z.infer<typeof GeoNearbySchema>;
 
-export const GeoBoundingBoxSchema = z.object({
-  table: z.string().describe("Table name"),
-  latColumn: z.string().describe("Latitude column"),
-  lonColumn: z.string().describe("Longitude column"),
-  minLat: z.preprocess(coerceNumber, z.number().min(-90).max(90).describe("Minimum latitude (must be <= maxLat)")),
-  maxLat: z.preprocess(coerceNumber, z.number().min(-90).max(90).describe("Maximum latitude (must be >= minLat)")),
-  minLon: z.preprocess(coerceNumber, z.number().min(-180).max(180).describe("Minimum longitude (can be > maxLon to cross antimeridian)")),
-  maxLon: z.preprocess(coerceNumber, z.number().min(-180).max(180).describe("Maximum longitude")),
-  limit: z.preprocess(coerceOptionalNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
-  returnColumns: z
-    .preprocess(coerceReturnColumns, z.array(z.string()).optional())
-    .describe("Optional list of columns to return"),
-  conditions: z.preprocess(coerceOptionalConditions, OptionalWhereConditionsSchema).describe("Optional WHERE conditions"),
-  whereClause: z
-    .preprocess(coerceOptionalString, z.string().optional())
-    .describe("Optional SQL WHERE clause"),
-}).refine(data => data.minLat <= data.maxLat, {
-  message: "minLat must be less than or equal to maxLat",
-  path: ["minLat"],
-});
-export type GeoBoundingBoxInput = z.infer<typeof GeoBoundingBoxSchema>;
+// [INVARIANT] Dual-schema MCP registration: keep top-level .strict() ZodObjects
+// without top-level z.preprocess, .refine(), or field-level .default(...) so
+// tools/list preserves full JSON Schema metadata and additionalProperties: false.
 
-export const GeoClusterSchema = z.object({
-  table: z.string().describe("Table name"),
-  latColumn: z.string().describe("Latitude column"),
-  lonColumn: z.string().describe("Longitude column"),
-  gridSize: z.preprocess(
-    coerceOptionalNumber,
-    z.number().positive().max(360).optional().default(0.1).describe("Grid size in degrees"),
-  ),
-  conditions: z.preprocess(coerceOptionalConditions, OptionalWhereConditionsSchema).describe("Optional WHERE conditions"),
-  whereClause: z
-    .preprocess(coerceOptionalString, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceOptionalNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
-});
-export type GeoClusterInput = z.infer<typeof GeoClusterSchema>;
+/** MCP registration schema for `sqlite_geo_bounding_box`. */
+export const GeoBoundingBoxSchema = z
+  .object({
+    ...geoTableAndCoordFields,
+    ...geoBoundsFields,
+    ...geoLimitFields,
+    ...geoReturnColumnsFields,
+    ...convenienceFilterFields,
+  })
+  .strict();
+
+/** Canonical post-preprocessing schema for `sqlite_geo_bounding_box`. */
+export const GeoBoundingBoxPostPreprocessSchema = z
+  .object({
+    table: z.string().describe("Table name"),
+    latColumn: z.string().describe("Latitude column"),
+    lonColumn: z.string().describe("Longitude column"),
+    minLat: z
+      .number()
+      .min(-90)
+      .max(90)
+      .describe("Minimum latitude (must be <= maxLat)"),
+    maxLat: z
+      .number()
+      .min(-90)
+      .max(90)
+      .describe("Maximum latitude (must be >= minLat)"),
+    minLon: z
+      .number()
+      .min(-180)
+      .max(180)
+      .describe("Minimum longitude (can be > maxLon to cross antimeridian)"),
+    maxLon: z.number().min(-180).max(180).describe("Maximum longitude"),
+    limit: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .default(100)
+      .describe("Maximum number of results to return"),
+    returnColumns: z
+      .array(z.string())
+      .optional()
+      .describe("Optional list of columns to return"),
+    conditions: OptionalWhereConditionsSchema.describe(
+      "Optional WHERE conditions",
+    ),
+    whereClause: z.string().optional().describe("Optional SQL WHERE clause"),
+  })
+  .strict()
+  .refine((data) => data.minLat <= data.maxLat, {
+    message: "minLat must be less than or equal to maxLat",
+    path: ["minLat"],
+  });
+
+/** Handler-side validation schema for `sqlite_geo_bounding_box` with alias/container preprocessing. */
+export const GeoBoundingBoxValidationSchema = z.preprocess(
+  preprocessGeoBoundingBoxInput,
+  GeoBoundingBoxPostPreprocessSchema,
+);
+
+/** Validated `sqlite_geo_bounding_box` input shape. */
+export type GeoBoundingBoxInput = z.infer<
+  typeof GeoBoundingBoxPostPreprocessSchema
+>;
+
+/** MCP registration schema for `sqlite_geo_cluster`. */
+export const GeoClusterSchema = z
+  .object({
+    ...geoTableAndCoordFields,
+    ...geoClusterSpecificFields,
+    ...convenienceFilterFields,
+  })
+  .strict();
+
+/** Canonical post-preprocessing schema for `sqlite_geo_cluster`. */
+export const GeoClusterPostPreprocessSchema = z
+  .object({
+    table: z.string().describe("Table name"),
+    latColumn: z.string().describe("Latitude column"),
+    lonColumn: z.string().describe("Longitude column"),
+    gridSize: z
+      .number()
+      .positive()
+      .max(360)
+      .optional()
+      .default(0.1)
+      .describe("Grid size in degrees"),
+    conditions: OptionalWhereConditionsSchema.describe(
+      "Optional WHERE conditions",
+    ),
+    whereClause: z
+      .string()
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+    limit: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .default(100)
+      .describe("Maximum number of results to return"),
+  })
+  .strict();
+
+/** Handler-side validation schema for `sqlite_geo_cluster` with alias/container preprocessing. */
+export const GeoClusterValidationSchema = z.preprocess(
+  preprocessGeoClusterInput,
+  GeoClusterPostPreprocessSchema,
+);
+
+/** Validated `sqlite_geo_cluster` input shape. */
+export type GeoClusterInput = z.infer<typeof GeoClusterPostPreprocessSchema>;

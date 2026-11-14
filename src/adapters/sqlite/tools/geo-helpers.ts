@@ -6,7 +6,10 @@
  */
 
 import { resolveAliases } from "../types.js";
-import { splitQuotedCommaColumns } from "../schemas/geo.js";
+import {
+  splitQualifiedColumn,
+  splitQuotedCommaColumns,
+} from "../schemas/geo-coercion-helpers.js";
 import {
   parseTableReference,
   quoteSingleIdentifier,
@@ -136,34 +139,6 @@ function applySchemaPrefixToTable(rec: Record<string, unknown>, schemaVal: unkno
           : unquoteIdentifier(rawTable);
     rec["table"] = `${quoteSingleIdentifier(cleanSchema)}.${quoteSingleIdentifier(innerTable)}`;
   }
-}
-
-function splitQualifiedColumn(colStr: string): { derivedTable: string; derivedCol: string } | null {
-  const trimmed = colStr.trim();
-  let parsed1 = parseTableReference(trimmed);
-  if (parsed1.schema === undefined && trimmed.includes(".")) {
-    const unquoted = unquoteIdentifier(trimmed).trim();
-    if (unquoted !== trimmed && unquoted.includes(".")) {
-      parsed1 = parseTableReference(unquoted);
-    }
-  }
-  if (parsed1.schema !== undefined && parsed1.schema.trim() !== "" && parsed1.table.trim() !== "") {
-    let parsed2 = parseTableReference(parsed1.table.trim());
-    if (parsed2.schema === undefined && parsed1.table.includes(".")) {
-      const unquoted2 = unquoteIdentifier(parsed1.table.trim()).trim();
-      if (unquoted2 !== parsed1.table.trim() && unquoted2.includes(".")) {
-        parsed2 = parseTableReference(unquoted2);
-      }
-    }
-    if (parsed2.schema !== undefined && parsed2.schema.trim() !== "" && parsed2.table.trim() !== "") {
-      return {
-        derivedTable: `${quoteSingleIdentifier(parsed1.schema.trim())}.${quoteSingleIdentifier(parsed2.schema.trim())}`,
-        derivedCol: parsed2.table.trim(),
-      };
-    }
-    return { derivedTable: parsed1.schema.trim(), derivedCol: parsed1.table.trim() };
-  }
-  return null;
 }
 
 /**

@@ -15,7 +15,9 @@ import {
   GeoDistanceSchema,
   GeoNearbySchema,
   GeoBoundingBoxSchema,
+  GeoBoundingBoxValidationSchema,
   GeoClusterSchema,
+  GeoClusterValidationSchema,
   GeoDistanceOutputSchema,
   GeoWithinRadiusOutputSchema,
   GeoBoundingBoxOutputSchema,
@@ -290,8 +292,7 @@ function createGeoBoundingBoxTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Geo Bounding Box"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveGeoTableAliases(params);
-        const input = GeoBoundingBoxSchema.parse(aliasedParams);
+        const input = GeoBoundingBoxValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         const minLat = requireCoordinate(input.minLat, "minLat", -90, 90);
@@ -374,8 +375,7 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Geo Cluster"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveGeoTableAliases(params);
-        const input = GeoClusterSchema.parse(aliasedParams);
+        const input = GeoClusterValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         const condCols = input.conditions
