@@ -16,6 +16,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import {
   FtsSearchSchema,
+  FtsSearchValidationSchema,
   FtsSearchOutputSchema,
 } from "../../schemas/fts.js";
 import { sanitizeCleanRow, sanitizeFtsQuery } from "./helpers.js";
@@ -58,9 +59,9 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
       let rawTableName = "";
       let createSql = "";
       try {
-        let input: ReturnType<typeof FtsSearchSchema.parse>;
+        let input: ReturnType<typeof FtsSearchValidationSchema.parse>;
         try {
-          input = FtsSearchSchema.parse(params);
+          input = FtsSearchValidationSchema.parse(params ?? {});
         } catch (parseErr: unknown) {
           if (
             isPlainRecord(params) &&
@@ -81,7 +82,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
               query: params["columns"],
             };
             Reflect.deleteProperty(shifted, "columns");
-            input = FtsSearchSchema.parse(shifted);
+            input = FtsSearchValidationSchema.parse(shifted);
           } else {
             throw parseErr;
           }
@@ -109,7 +110,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           if (input.schema === undefined && rawColsParam !== undefined && rawColsParam.trim() !== "") {
             try {
               const shiftedRes = await resolveFtsTableOrQualifiedColumn(adapter, input.query, input.table, true);
-              const shiftedInput = FtsSearchSchema.parse({
+              const shiftedInput = FtsSearchValidationSchema.parse({
                 ...input,
                 schema: shiftedRes.resolved.schema,
                 table: shiftedRes.resolved.table,
@@ -272,7 +273,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
             success: true,
             rowCount: result.rows?.length ?? 0,
             results: result.rows,
-            nextCursor,
+            ...(nextCursor !== undefined ? { nextCursor } : {}),
             ...(emptyFacets ? { facets: emptyFacets } : {}),
           };
         }
@@ -342,7 +343,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           rowCount: result.rows?.length ?? 0,
           results: result.rows,
-          nextCursor,
+          ...(nextCursor !== undefined ? { nextCursor } : {}),
           ...(input.includeFacets ? { facets } : {}),
         };
       } catch (error: unknown) {

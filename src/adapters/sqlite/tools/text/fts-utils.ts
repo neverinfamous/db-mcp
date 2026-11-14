@@ -13,6 +13,11 @@ import {
   validateIdentifierReference,
   validateTableExists,
 } from "../column-validation.js";
+import { validateAdminSchemaIdentifier } from "../admin/helpers.js";
+import {
+  collectShadowTablesInSchema,
+  isSpatialiteSystemTable,
+} from "../schema/system-filters.js";
 
 export {
   isFtsAllColumnsWildcard,
@@ -115,6 +120,18 @@ export async function resolveFtsTableTarget(
           }
         }
       }
+      if (err instanceof ResourceNotFoundError && err.code === "TABLE_NOT_FOUND") {
+        const spatialParsed = parseTableReference(rawTable.trim());
+        const spatialCandidate = unquoteIdentifier(
+          spatialParsed.table !== "" ? spatialParsed.table : rawTable.trim(),
+        );
+        if (isSpatialiteSystemTable(spatialCandidate)) {
+          throw new ValidationError(
+            `Table name '${spatialCandidate}' is a protected SpatiaLite system table.`,
+            "SHADOW_TABLE_PROTECTED",
+          );
+        }
+      }
       throw err;
     }
   }
@@ -150,17 +167,20 @@ export async function resolveFtsTableTarget(
   }
 
   validateIdentifierReference(effectiveSchema);
+  validateAdminSchemaIdentifier(effectiveSchema);
   validateIdentifierReference(effectiveTable);
 
   const cleanTargetSchema = unquoteIdentifier(effectiveSchema.trim());
   const matchedSchema = findMatchingSchema(cleanTargetSchema);
   if (!matchedSchema) {
-    throw new ValidationError(
+    throw new ResourceNotFoundError(
       `Database schema '${cleanTargetSchema}' does not exist`,
-      "INVALID_SCHEMA",
+      "DATABASE_NOT_FOUND",
       {
         suggestion:
           "Run PRAGMA database_list to see attached database schemas.",
+        resourceType: "database",
+        resourceName: cleanTargetSchema,
       },
     );
   }
@@ -225,6 +245,12 @@ export async function resolveFtsTableTarget(
     "sqlite_temp_master",
     "sqlite_temp_schema",
   ].includes(fullUnquoted.toLowerCase());
+  if (isSpatialiteSystemTable(fullUnquoted)) {
+    throw new ValidationError(
+      `Table name '${fullUnquoted}' is a protected SpatiaLite system table.`,
+      "SHADOW_TABLE_PROTECTED",
+    );
+  }
   if (isSystemSchemaTable) {
     return {
       schema: matchedSchema,
@@ -249,6 +275,31 @@ export async function resolveFtsTableTarget(
  * Verify a table is actually an FTS5 virtual table
  * @throws ValidationError if it is not an FTS5 table
  */
+async function assertNotProtectedFtsTarget(
+  adapter: SqliteAdapter,
+  schemaName: string,
+  tableBaseName: string,
+  displayName: string,
+): Promise<void> {
+  if (isSpatialiteSystemTable(tableBaseName)) {
+    throw new ValidationError(
+      `Table name '${tableBaseName}' is a protected SpatiaLite system table.`,
+      "SHADOW_TABLE_PROTECTED",
+    );
+  }
+  const shadowTables = await collectShadowTablesInSchema(adapter, schemaName);
+  if (shadowTables.has(tableBaseName.toLowerCase())) {
+    throw new ValidationError(
+      `Cannot perform FTS operations on shadow table '${displayName}'`,
+      "SHADOW_TABLE_PROTECTED",
+      {
+        suggestion:
+          "Operate on the parent FTS5 virtual table instead of its internal shadow table.",
+      },
+    );
+  }
+}
+
 export async function verifyFts5Table(
   adapter: SqliteAdapter,
   tableName: string,
@@ -287,6 +338,12 @@ export async function verifyFts5Table(
   const rows = result.rows ?? [];
   const row = rows.find((r) => String(r["type"]).toLowerCase() === "table") ?? rows[0];
   if (!row) {
+    await assertNotProtectedFtsTarget(
+      adapter,
+      schema ?? "main",
+      tableBaseName,
+      tableName,
+    );
     const isSystemSchemaTable = [
       "sqlite_master",
       "sqlite_schema",
@@ -307,6 +364,17 @@ export async function verifyFts5Table(
   const rawSql = row["sql"];
   const rawCreateSql = typeof rawSql === "string" ? rawSql : "";
   const tableSql = rawCreateSql.toLowerCase();
+  const isFts5Table =
+    String(row["type"]).toLowerCase() === "table" &&
+    /create\s+virtual\s+table\s+(?:[\s\S]+?\s+)?using\s+fts5\b/.test(tableSql);
+  if (!isFts5Table) {
+    await assertNotProtectedFtsTarget(
+      adapter,
+      schema ?? "main",
+      tableBaseName,
+      tableName,
+    );
+  }
   if (
     String(row["type"]).toLowerCase() !== "table" ||
     !/create\s+virtual\s+table\s+(?:[\s\S]+?\s+)?using\s+fts5\b/.test(tableSql)

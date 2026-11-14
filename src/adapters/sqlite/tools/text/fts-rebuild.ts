@@ -9,6 +9,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import {
   FtsRebuildSchema,
+  FtsRebuildValidationSchema,
   FtsRebuildOutputSchema,
 } from "../../schemas/fts.js";
 import {
@@ -37,7 +38,7 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
       let rawTableName = "";
       let createSql = "";
       try {
-        const input = FtsRebuildSchema.parse(params);
+        const input = FtsRebuildValidationSchema.parse(params ?? {});
         rawTableName = input.table;
 
         // Upfront FTS5 availability check

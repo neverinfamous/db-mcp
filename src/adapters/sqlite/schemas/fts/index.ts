@@ -14,9 +14,19 @@ export {
 } from "./create.js";
 export {
   FtsSearchSchema,
+  FtsSearchPostPreprocessSchema,
+  FtsSearchValidationSchema,
   type FtsSearchInput,
+} from "./search.js";
+
+export {
   FtsRebuildSchema,
+  FtsRebuildPostPreprocessSchema,
+  FtsRebuildValidationSchema,
   type FtsRebuildInput,
+} from "./rebuild.js";
+
+export {
   FtsMatchInfoSchema,
   type FtsMatchInfoInput,
   FtsHeadlineSchema,
