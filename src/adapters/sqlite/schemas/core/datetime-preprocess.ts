@@ -328,8 +328,100 @@ export const coerceOptionalRegistrationSelectColumns = (
   return coerceSelectColumns(val);
 };
 
-const isNonNumericObject = (val: unknown): boolean =>
+export const isNonNumericObject = (val: unknown): boolean =>
   typeof val === "object" && val !== null;
+
+/**
+ * Unpack `[schema, table]` tuples, unwrap single-item string containers on `stringKeys`,
+ * infer omitted `table` from qualified columns on `inferKeys`, and fold `schema` into `table`.
+ */
+export const normalizeTableSchemaAndStringFields = (
+  safe: Record<string, unknown>,
+  stringKeys: readonly string[],
+  inferKeys: readonly string[],
+): boolean => {
+  if (isDisallowedValueObject(safe["table"])) {
+    return false;
+  }
+  const unpackedTable = coerceSetToArray(safe["table"]);
+  if (
+    safe["schema"] === undefined &&
+    Array.isArray(unpackedTable) &&
+    unpackedTable.length === 2 &&
+    typeof unpackedTable[0] === "string" &&
+    typeof unpackedTable[1] === "string"
+  ) {
+    safe["schema"] = unpackedTable[0];
+    safe["table"] = unpackedTable[1];
+  }
+
+  for (const key of stringKeys) {
+    if (key in safe) {
+      if (safe[key] === null || safe[key] === undefined) {
+        Reflect.deleteProperty(safe, key);
+        continue;
+      }
+      if (isDisallowedValueObject(safe[key])) {
+        return false;
+      }
+      if (!unwrapSingleStringIdentifiers(safe, [key])) {
+        return false;
+      }
+    }
+  }
+
+  if (inferKeys.length > 0) {
+    inferTableFromQualifiedColumns(safe, inferKeys);
+  }
+
+  if (typeof safe["schema"] === "string") {
+    if (typeof safe["table"] === "string" && safe["table"].trim() !== "") {
+      applySchemaToTable(safe);
+    }
+    Reflect.deleteProperty(safe, "schema");
+  }
+
+  return true;
+};
+
+/** Normalize shared `unit`, `limit`, `selectColumns`, and filter aliases on datetime payloads. */
+export const normalizeDatetimeTailFields = (
+  safe: Record<string, unknown>,
+): boolean => {
+  if ("unit" in safe) {
+    safe["unit"] = coerceDateUnit(safe["unit"]);
+  }
+
+  if ("limit" in safe) {
+    const rawLimit = safe["limit"];
+    if (rawLimit === null || rawLimit === undefined) {
+      Reflect.deleteProperty(safe, "limit");
+    } else if (
+      isDisallowedValueObject(rawLimit) ||
+      isNonNumericObject(rawLimit)
+    ) {
+      return false;
+    } else if (typeof rawLimit !== "string" || rawLimit.trim() !== "") {
+      safe["limit"] = coerceNumber(rawLimit);
+    }
+  }
+
+  if ("selectColumns" in safe) {
+    const rawSel = safe["selectColumns"];
+    if (rawSel === null || rawSel === undefined) {
+      Reflect.deleteProperty(safe, "selectColumns");
+    } else if (
+      isDisallowedValueObject(rawSel) ||
+      (isRecord(rawSel) && !Array.isArray(rawSel))
+    ) {
+      return false;
+    } else {
+      safe["selectColumns"] = coerceSelectColumns(rawSel);
+    }
+  }
+
+  return resolveFilterAliasesAndSyntax(safe);
+};
 
 /** Preprocess raw `sqlite_date_add` parameters for `DateAddPostPreprocessSchema`. */
 export const preprocessDateAddInput = (rawVal: unknown): unknown => {
@@ -360,43 +452,14 @@ export const preprocessDateAddInput = (rawVal: unknown): unknown => {
     }
   }
 
-  if (isDisallowedValueObject(safe["table"])) {
-    return INVALID_CORE_CONVENIENCE_INPUT;
-  }
-  const unpackedTable = coerceSetToArray(safe["table"]);
   if (
-    safe["schema"] === undefined &&
-    Array.isArray(unpackedTable) &&
-    unpackedTable.length === 2 &&
-    typeof unpackedTable[0] === "string" &&
-    typeof unpackedTable[1] === "string"
+    !normalizeTableSchemaAndStringFields(
+      safe,
+      ["table", "schema", "column", "unit"],
+      ["column"],
+    )
   ) {
-    safe["schema"] = unpackedTable[0];
-    safe["table"] = unpackedTable[1];
-  }
-
-  for (const key of ["table", "schema", "column", "unit"] as const) {
-    if (key in safe) {
-      if (safe[key] === null || safe[key] === undefined) {
-        Reflect.deleteProperty(safe, key);
-        continue;
-      }
-      if (isDisallowedValueObject(safe[key])) {
-        return INVALID_CORE_CONVENIENCE_INPUT;
-      }
-      if (!unwrapSingleStringIdentifiers(safe, [key])) {
-        return INVALID_CORE_CONVENIENCE_INPUT;
-      }
-    }
-  }
-
-  inferTableFromQualifiedColumns(safe, ["column"]);
-
-  if (typeof safe["schema"] === "string") {
-    if (typeof safe["table"] === "string" && safe["table"].trim() !== "") {
-      applySchemaToTable(safe);
-    }
-    Reflect.deleteProperty(safe, "schema");
+    return INVALID_CORE_CONVENIENCE_INPUT;
   }
 
   if ("amount" in safe) {
@@ -413,39 +476,7 @@ export const preprocessDateAddInput = (rawVal: unknown): unknown => {
     }
   }
 
-  if ("unit" in safe) {
-    safe["unit"] = coerceDateUnit(safe["unit"]);
-  }
-
-  if ("limit" in safe) {
-    const rawLimit = safe["limit"];
-    if (rawLimit === null || rawLimit === undefined) {
-      Reflect.deleteProperty(safe, "limit");
-    } else if (
-      isDisallowedValueObject(rawLimit) ||
-      isNonNumericObject(rawLimit)
-    ) {
-      return INVALID_CORE_CONVENIENCE_INPUT;
-    } else if (typeof rawLimit !== "string" || rawLimit.trim() !== "") {
-      safe["limit"] = coerceNumber(rawLimit);
-    }
-  }
-
-  if ("selectColumns" in safe) {
-    const rawSel = safe["selectColumns"];
-    if (rawSel === null || rawSel === undefined) {
-      Reflect.deleteProperty(safe, "selectColumns");
-    } else if (
-      isDisallowedValueObject(rawSel) ||
-      (isRecord(rawSel) && !Array.isArray(rawSel))
-    ) {
-      return INVALID_CORE_CONVENIENCE_INPUT;
-    } else {
-      safe["selectColumns"] = coerceSelectColumns(rawSel);
-    }
-  }
-
-  if (!resolveFilterAliasesAndSyntax(safe)) {
+  if (!normalizeDatetimeTailFields(safe)) {
     return INVALID_CORE_CONVENIENCE_INPUT;
   }
 

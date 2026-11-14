@@ -53,9 +53,13 @@ export {
   DateAddPostPreprocessSchema,
   DateAddSchema,
   DateAddValidationSchema,
+  DateDiffPostPreprocessSchema,
   DateDiffSchema,
+  DateDiffValidationSchema,
   preprocessDateAddInput,
+  preprocessDateDiffInput,
   type DateAddInput,
+  type DateDiffInput,
 } from "./datetime.js";
 export * from "./versioning.js";
 

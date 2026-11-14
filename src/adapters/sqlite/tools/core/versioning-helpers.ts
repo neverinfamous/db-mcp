@@ -15,6 +15,10 @@ import {
   type WhereCondition,
 } from "../../../../utils/where-clause.js";
 import { resolveAliases } from "../../types.js";
+import {
+  extractTopLevelPlainRecord,
+  isDisallowedValueObject,
+} from "../../schemas/core/convenience-preprocess.js";
 import { getDatabaseSchemas } from "../schema/system-filters.js";
 import {
   preprocessTableParams,
@@ -40,10 +44,14 @@ export async function preprocessVersioningParams(
   adapter: SqliteAdapter,
   params: unknown,
 ): Promise<unknown> {
-  let normalized = params;
-  if (typeof params === "object" && params !== null && !Array.isArray(params)) {
+  const safeParams = extractTopLevelPlainRecord(params);
+  if (typeof safeParams === "symbol") {
+    return params;
+  }
+  let normalized: unknown = safeParams;
+  {
     const rec = {
-      ...(resolveAliases(params, {
+      ...(resolveAliases(safeParams, {
         tableName: "table",
         table_name: "table",
         name: "table",
@@ -54,8 +62,9 @@ export async function preprocessVersioningParams(
       }) as Record<string, unknown>),
     };
     const unpackedTbl =
-      rec["table"] instanceof Set ||
-      Object.prototype.toString.call(rec["table"]) === "[object Set]"
+      !isDisallowedValueObject(rec["table"]) &&
+      (rec["table"] instanceof Set ||
+        Object.prototype.toString.call(rec["table"]) === "[object Set]")
         ? Array.from(rec["table"] as Iterable<unknown>)
         : rec["table"];
     if (

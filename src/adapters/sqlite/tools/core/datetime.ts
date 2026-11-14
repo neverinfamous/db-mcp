@@ -10,6 +10,7 @@ import {
   DateAddSchema,
   DateAddValidationSchema,
   DateDiffSchema,
+  DateDiffValidationSchema,
   DateMathOutputSchema,
 } from "../../schemas/core.js";
 import { validateConvenienceTableExists } from "./convenience-schemas.js";
@@ -138,7 +139,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DateDiffSchema.parse(
+        input = DateDiffValidationSchema.parse(
           await preprocessDateMathParams(adapter, params),
         );
       } catch (error: unknown) {

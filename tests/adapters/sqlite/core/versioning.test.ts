@@ -535,16 +535,16 @@ describe("Core Tools - Versioning", () => {
 
     it("should isolate triggers across schemas, prevent dotted-vs-underscored collisions, restore trigger on failed DROP COLUMN, and reject system tables", async () => {
       // 1. System tables must be rejected with CONFIG_ERROR even with ifExists: true
-      for (const sysTool of [
-        "sqlite_enable_versioning",
-        "sqlite_disable_versioning",
-        "sqlite_check_version",
-      ]) {
-        const res = (await tools.get(sysTool)?.({
-          table: "sqlite_master",
-          ifExists: true,
-          rowId: 1,
-        })) as { success: boolean; code?: string };
+      const sysParamsByTool: Record<string, Record<string, unknown>> = {
+        sqlite_enable_versioning: { table: "sqlite_master" },
+        sqlite_disable_versioning: { table: "sqlite_master", ifExists: true },
+        sqlite_check_version: { table: "sqlite_master", rowId: 1 },
+      };
+      for (const [sysTool, sysArgs] of Object.entries(sysParamsByTool)) {
+        const res = (await tools.get(sysTool)?.(sysArgs)) as {
+          success: boolean;
+          code?: string;
+        };
         expect(res.success).toBe(false);
         expect(res.code).toBe("CONFIG_ERROR");
       }

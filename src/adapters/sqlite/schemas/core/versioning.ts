@@ -16,45 +16,32 @@ import {
   coerceSetToArray,
   unwrapSingleStringIdentifiers,
 } from "./upsert-and-batch.js";
-import { preprocessFilterParams } from "./convenience.js";
+import {
+  convenienceTableFields,
+  preprocessFilterParams,
+} from "./convenience.js";
 import { inferTableFromQualifiedColumns } from "./datetime.js";
+import {
+  ENABLE_VERSIONING_ALIAS_MAP,
+  preprocessEnableVersioningInput,
+} from "./versioning-preprocess.js";
 
-export const EnableVersioningSchema = z.preprocess(
-  (val) => {
-    const resolved = resolveAliases(val, {
-      tableName: "table",
-      table_name: "table",
-      name: "table",
-      tbl: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    });
-    if (isRecord(resolved)) {
-      const target: Record<string, unknown> = { ...resolved };
-      const unpackedTable = coerceSetToArray(target["table"]);
-      if (
-        target["schema"] === undefined &&
-        Array.isArray(unpackedTable) &&
-        unpackedTable.length === 2 &&
-        typeof unpackedTable[0] === "string" &&
-        typeof unpackedTable[1] === "string"
-      ) {
-        target["schema"] = unpackedTable[0];
-        target["table"] = unpackedTable[1];
-      }
-      unwrapSingleStringIdentifiers(target, ["table", "tableName", "schema"]);
-      if (target["tableName"] !== undefined && typeof target["tableName"] !== "string") {
-        delete target["tableName"];
-      }
-      if (target["schema"] === null) delete target["schema"];
-      if (target["tableName"] === null) delete target["tableName"];
-      applySchemaToTable(target);
-      return target;
-    }
-    return resolved;
-  },
-  z.object({
+export { ENABLE_VERSIONING_ALIAS_MAP, preprocessEnableVersioningInput };
+
+// [INVARIANT] Dual-schema MCP registration: keep top-level .strict() ZodObjects
+// without top-level z.preprocess or field-level .default(...) so tools/list
+// preserves full JSON Schema metadata and additionalProperties: false.
+
+/** MCP registration schema for `sqlite_enable_versioning`. */
+export const EnableVersioningSchema = z
+  .object({
+    ...convenienceTableFields,
+  })
+  .strict();
+
+/** Canonical post-preprocessing schema for `sqlite_enable_versioning`. */
+export const EnableVersioningPostPreprocessSchema = z
+  .object({
     table: z
       .string()
       .min(1, "Table name is required")
@@ -62,9 +49,19 @@ export const EnableVersioningSchema = z.preprocess(
         message: "Table name cannot be empty",
       })
       .describe("Name of the table to enable versioning for"),
-    tableName: z.string().optional().describe("Alias for table"),
-  }),
+  })
+  .strict();
+
+/** Handler-side validation schema for `sqlite_enable_versioning` with alias/container preprocessing. */
+export const EnableVersioningValidationSchema = z.preprocess(
+  preprocessEnableVersioningInput,
+  EnableVersioningPostPreprocessSchema,
 );
+
+/** Validated `sqlite_enable_versioning` input shape. */
+export type EnableVersioningInput = z.infer<
+  typeof EnableVersioningPostPreprocessSchema
+>;
 
 export const EnableVersioningOutputSchema = z
   .object({
@@ -361,7 +358,6 @@ export const ConditionalUpdateOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export type EnableVersioningInput = z.infer<typeof EnableVersioningSchema>;
 export type DisableVersioningInput = z.infer<typeof DisableVersioningSchema>;
 export type CheckVersionInput = z.infer<typeof CheckVersionSchema>;
 export type ConditionalUpdateInput = z.infer<typeof ConditionalUpdateSchema>;

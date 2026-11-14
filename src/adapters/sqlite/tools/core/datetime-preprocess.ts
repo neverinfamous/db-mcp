@@ -157,23 +157,35 @@ export async function preprocessDateMathParams(
                   ? "field"
                   : typeof rec["column1"] === "string"
                     ? "column1"
-                    : typeof rec["col1"] === "string"
-                      ? "col1"
-                      : typeof rec["columnName1"] === "string"
-                        ? "columnName1"
-                        : typeof rec["endColumn"] === "string"
-                          ? "endColumn"
-                          : undefined;
+                    : typeof rec["column_1"] === "string"
+                      ? "column_1"
+                      : typeof rec["col1"] === "string"
+                        ? "col1"
+                        : typeof rec["col_1"] === "string"
+                          ? "col_1"
+                          : typeof rec["columnName1"] === "string"
+                            ? "columnName1"
+                            : typeof rec["column_name_1"] === "string"
+                              ? "column_name_1"
+                              : typeof rec["endColumn"] === "string"
+                                ? "endColumn"
+                                : undefined;
       const col2Key =
         typeof rec["column2"] === "string"
           ? "column2"
-          : typeof rec["col2"] === "string"
-            ? "col2"
-            : typeof rec["columnName2"] === "string"
-              ? "columnName2"
-              : typeof rec["startColumn"] === "string"
-                ? "startColumn"
-                : undefined;
+          : typeof rec["column_2"] === "string"
+            ? "column_2"
+            : typeof rec["col2"] === "string"
+              ? "col2"
+              : typeof rec["col_2"] === "string"
+                ? "col_2"
+                : typeof rec["columnName2"] === "string"
+                  ? "columnName2"
+                  : typeof rec["column_name_2"] === "string"
+                    ? "column_name_2"
+                    : typeof rec["startColumn"] === "string"
+                      ? "startColumn"
+                      : undefined;
       const rawColCandidate =
         col1Key !== undefined && typeof rec[col1Key] === "string"
           ? rec[col1Key]
@@ -279,8 +291,11 @@ export async function preprocessDateMathParams(
             if (directCheck !== null) {
               const isDiffOperand =
                 col1Key === "column1" ||
+                col1Key === "column_1" ||
                 col1Key === "col1" ||
+                col1Key === "col_1" ||
                 col1Key === "columnName1" ||
+                col1Key === "column_name_1" ||
                 col1Key === "endColumn" ||
                 col2Key !== undefined;
               const targetColKey = isDiffOperand ? "column1" : "column";
