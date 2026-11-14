@@ -7,7 +7,9 @@
 import {
   resolveVectorTableTarget,
   resolveVectorColumn,
+  resolveVectorDatabaseNotFound,
 } from "./table-resolution.js";
+import { buildExpandedDeleteParams } from "./delete-helpers.js";
 import { tryResolveSwappedAttachedStoreTarget } from "./store-resolution.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -19,13 +21,13 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
-  formatHandlerError,
-  ValidationError,
-  ResourceNotFoundError,
-} from "../../../../utils/errors/index.js";
-import {
+  extractExplicitVectorSchema,
+  unwrapVectorTupleOrMapParams,
+  VECTOR_DELETE_ALIASES,
   VectorDeleteSchema,
+  VectorDeleteValidationSchema,
   VectorDeleteOutputSchema,
 } from "../../schemas/vector.js";
 
@@ -42,8 +44,14 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["write"],
     annotations: destructive("Delete Vectors"),
     handler: async (params: unknown, _context: RequestContext) => {
+      let explicitSchema: string | undefined;
       try {
-        const input = VectorDeleteSchema.parse(params);
+        explicitSchema = extractExplicitVectorSchema(
+          params,
+          (p) => unwrapVectorTupleOrMapParams(p, "delete", "table"),
+          VECTOR_DELETE_ALIASES,
+        );
+        const input = VectorDeleteValidationSchema.parse(params);
 
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
         let resolvedTable = await resolveVectorTableTarget(adapter, input.table);
@@ -127,107 +135,6 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
             deleted: 0,
           };
         }
-
-        const buildExpandedDeleteParams = (
-          idsList: (string | number)[],
-        ): {
-          expandedIds: (string | number)[];
-          unsafeIntStrings: string[];
-          sqlParams: string[];
-        } => {
-          const expIds: (string | number)[] = [];
-          const unsafeInts: string[] = [];
-          const seenIds = new Set<string>();
-          const seenUnsafeInts = new Set<string>();
-          const minInt64 = -9223372036854775808n;
-          const maxInt64 = 9223372036854775807n;
-          for (const id of idsList) {
-            if (typeof id === "number" && !Number.isFinite(id)) {
-              throw new ValidationError(
-                "ids must contain only finite numbers or strings",
-                "VALIDATION_ERROR",
-              );
-            }
-            const key = `${typeof id}:${String(id)}`;
-            if (!seenIds.has(key)) {
-              seenIds.add(key);
-              expIds.push(id);
-            }
-            if (typeof id === "number") {
-              const strId = String(id);
-              const strKey = `string:${strId}`;
-              if (!seenIds.has(strKey)) {
-                seenIds.add(strKey);
-                expIds.push(strId);
-              }
-              if (Number.isInteger(id)) {
-                const floatStrId = `${String(id)}.0`;
-                const floatKey = `string:${floatStrId}`;
-                if (!seenIds.has(floatKey)) {
-                  seenIds.add(floatKey);
-                  expIds.push(floatStrId);
-                }
-              }
-            } else if (typeof id === "string") {
-              const trimmedId = id.trim();
-              if (
-                trimmedId !== "" &&
-                !/^0[xbo]/i.test(trimmedId) &&
-                Number.isFinite(Number(trimmedId))
-              ) {
-                const isIntegerLiteral = /^[+-]?\d+$/.test(trimmedId);
-                const numId = Number(trimmedId);
-                if (!isIntegerLiteral || Number.isSafeInteger(numId)) {
-                  const numKey = `number:${String(numId)}`;
-                  if (!seenIds.has(numKey)) {
-                    seenIds.add(numKey);
-                    expIds.push(numId);
-                  }
-                  const strId = String(numId);
-                  const strKey = `string:${strId}`;
-                  if (!seenIds.has(strKey)) {
-                    seenIds.add(strKey);
-                    expIds.push(strId);
-                  }
-                  if (Number.isInteger(numId)) {
-                    const floatStrId = `${strId}.0`;
-                    const floatKey = `string:${floatStrId}`;
-                    if (!seenIds.has(floatKey)) {
-                      seenIds.add(floatKey);
-                      expIds.push(floatStrId);
-                    }
-                  }
-                } else {
-                  try {
-                    const bigVal = BigInt(trimmedId);
-                    if (bigVal >= minInt64 && bigVal <= maxInt64) {
-                      const canonicalInt = bigVal.toString();
-                      const canonicalKey = `string:${canonicalInt}`;
-                      if (!seenIds.has(canonicalKey)) {
-                        seenIds.add(canonicalKey);
-                        expIds.push(canonicalInt);
-                      }
-                      if (!seenUnsafeInts.has(canonicalInt)) {
-                        seenUnsafeInts.add(canonicalInt);
-                        unsafeInts.push(canonicalInt);
-                      }
-                    }
-                  } catch {
-                    // Not a valid BigInt
-                  }
-                }
-              }
-            }
-          }
-          return {
-            expandedIds: expIds,
-            unsafeIntStrings: unsafeInts,
-            sqlParams:
-              unsafeInts.length > 0
-                ? [JSON.stringify(expIds), JSON.stringify(unsafeInts)]
-                : [JSON.stringify(expIds)],
-          };
-        };
 
         let activeIds = input.ids;
         let { expandedIds, unsafeIntStrings, sqlParams } =
@@ -467,7 +374,11 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           deleted: result.rowsAffected,
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        return await resolveVectorDatabaseNotFound(
+          adapter,
+          explicitSchema,
+          error,
+        );
       }
     },
   };

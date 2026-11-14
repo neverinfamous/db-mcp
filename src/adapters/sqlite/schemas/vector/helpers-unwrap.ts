@@ -11,7 +11,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
  */
 export function unwrapVectorTupleOrMapParams(
   val: unknown,
-  methodName: "createTable" | "store" | "batchStore" | "search",
+  methodName: "createTable" | "store" | "batchStore" | "search" | "get" | "delete",
   primaryKey: "tableName" | "table",
 ): unknown {
   const isSetVal = (v: unknown): v is Iterable<unknown> =>

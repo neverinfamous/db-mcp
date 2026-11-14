@@ -11,6 +11,7 @@ import {
 import {
   resolveVectorTableTarget,
   resolveVectorColumn,
+  resolveVectorDatabaseNotFound,
 } from "./storage.js";
 import {
   checkColumnsExist,
@@ -32,12 +33,15 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
-  formatHandlerError,
   ValidationError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import {
+  extractExplicitVectorSchema,
+  unwrapVectorTupleOrMapParams,
+  VECTOR_GET_ALIASES,
   VectorGetSchema,
+  VectorGetValidationSchema,
   VectorGetOutputSchema,
 } from "../../schemas/vector.js";
 
@@ -56,8 +60,14 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     annotations: readOnly("Get Vector"),
     handler: async (params: unknown, _context: RequestContext) => {
+      let explicitSchema: string | undefined;
       try {
-        const input = VectorGetSchema.parse(params);
+        explicitSchema = extractExplicitVectorSchema(
+          params,
+          (p) => unwrapVectorTupleOrMapParams(p, "get", "table"),
+          VECTOR_GET_ALIASES,
+        );
+        const input = VectorGetValidationSchema.parse(params);
 
         if (typeof input.id === "number" && !Number.isFinite(input.id)) {
           throw new ValidationError(
@@ -294,7 +304,11 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
           metadata,
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        return await resolveVectorDatabaseNotFound(
+          adapter,
+          explicitSchema,
+          error,
+        );
       }
     },
   };

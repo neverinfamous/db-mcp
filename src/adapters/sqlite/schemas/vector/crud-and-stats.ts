@@ -1,5 +1,6 @@
 /**
- * Vector Delete, Get, Count, Stats, and Dimensions Input Schemas
+ * Vector Count, Stats, and Dimensions Input Schemas
+ * (Get and Delete schemas re-exported from `./get-delete-schema.js`)
  */
 
 import { z } from "zod";
@@ -8,131 +9,10 @@ import { resolveAliases } from "../../types.js";
 import { coerceNumber } from "./helpers-coercion.js";
 import {
   applyVectorTableScope,
-  coerceDeleteIds,
-  coerceGetVectorId,
   normalizeVectorWhereFields,
 } from "./helpers-id-meta.js";
 
-const VECTOR_DELETE_ALIASES: Record<string, string> = {
-  tableName: "table",
-  table_name: "table",
-  name: "table",
-  tbl: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  idCol: "idColumn",
-  id_col: "idColumn",
-  id_column: "idColumn",
-  pk: "idColumn",
-  primaryKey: "idColumn",
-  primary_key: "idColumn",
-  id: "ids",
-  rowId: "ids",
-  row_id: "ids",
-  rowIds: "ids",
-  row_ids: "ids",
-  vectorId: "ids",
-  vector_id: "ids",
-  vectorIds: "ids",
-  vector_ids: "ids",
-  values: "ids",
-};
-
-export const VectorDeleteSchema = z.preprocess(
-  (val) =>
-    applyVectorTableScope(
-      resolveAliases(
-        applyVectorTableScope(resolveAliases(val, VECTOR_DELETE_ALIASES)),
-        VECTOR_DELETE_ALIASES,
-      ),
-    ),
-  z.object({
-    table: z.string().describe("Table name"),
-    idColumn: z.preprocess(
-      (val: unknown) => (val === null ? undefined : val),
-      z
-        .string()
-        .optional()
-        .default("id")
-        .describe("ID column name (default: 'id')"),
-    ),
-    ids: z.preprocess(
-      coerceDeleteIds,
-      z.array(z.union([z.string(), z.number()])).describe("IDs to delete"),
-    ),
-  }),
-);
-
-const VECTOR_GET_ALIASES: Record<string, string> = {
-  tableName: "table",
-  table_name: "table",
-  name: "table",
-  tbl: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  idCol: "idColumn",
-  id_col: "idColumn",
-  id_column: "idColumn",
-  pk: "idColumn",
-  primaryKey: "idColumn",
-  primary_key: "idColumn",
-  vectorCol: "vectorColumn",
-  vector_column: "vectorColumn",
-  vecCol: "vectorColumn",
-  vec_col: "vectorColumn",
-  embeddingColumn: "vectorColumn",
-  embedding_column: "vectorColumn",
-  embeddingCol: "vectorColumn",
-  embedding_col: "vectorColumn",
-  vecColumn: "vectorColumn",
-  vec_column: "vectorColumn",
-  column: "vectorColumn",
-  col: "vectorColumn",
-  ids: "id",
-  rowId: "id",
-  row_id: "id",
-  rowIds: "id",
-  row_ids: "id",
-  vectorId: "id",
-  vector_id: "id",
-  vectorIds: "id",
-  vector_ids: "id",
-};
-
-export const VectorGetSchema = z.preprocess(
-  (val) =>
-    applyVectorTableScope(
-      resolveAliases(
-        applyVectorTableScope(resolveAliases(val, VECTOR_GET_ALIASES)),
-        VECTOR_GET_ALIASES,
-      ),
-    ),
-  z.object({
-    table: z.string().describe("Table name"),
-    idColumn: z.preprocess(
-      (val: unknown) => (val === null ? undefined : val),
-      z
-        .string()
-        .optional()
-        .default("id")
-        .describe("ID column name (default: 'id')"),
-    ),
-    vectorColumn: z.preprocess(
-      (val: unknown) => (val === null ? undefined : val),
-      z
-        .string()
-        .optional()
-        .default("vector")
-        .describe("Vector column name (default: 'vector')"),
-    ),
-    id: z.preprocess(
-      coerceGetVectorId,
-      z.union([z.string(), z.number()]).describe("Row identifier"),
-    ),
-  }),
-);
+export * from "./get-delete-schema.js";
 
 const VECTOR_COUNT_ALIASES: Record<string, string> = {
   tableName: "table",
@@ -303,8 +183,6 @@ export const VectorDimensionsSchema = z.preprocess(
   }),
 );
 
-export type VectorDeleteInput = z.infer<typeof VectorDeleteSchema>;
-export type VectorGetInput = z.infer<typeof VectorGetSchema>;
 export type VectorCountInput = z.infer<typeof VectorCountSchema>;
 export type VectorStatsInput = z.infer<typeof VectorStatsSchema>;
 export type VectorDimensionsInput = z.infer<typeof VectorDimensionsSchema>;

@@ -5,9 +5,9 @@ import {
   VectorCountSchema,
   VectorStatsSchema,
   VectorDimensionsSchema,
-  VectorDeleteSchema,
+  VectorDeleteValidationSchema,
   VectorCreateTableValidationSchema,
-  VectorGetSchema,
+  VectorGetValidationSchema,
   VectorDistanceSchema,
   VectorNormalizeSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
@@ -65,7 +65,7 @@ describe("Vector Schemas Coercion", () => {
     expect(badParse.success).toBe(false);
     
     // Array coercion for ids
-    const deleteResult = VectorDeleteSchema.parse({
+    const deleteResult = VectorDeleteValidationSchema.parse({
       table: "t",
       idColumn: "id",
       ids: '["a", "b"]'
@@ -130,8 +130,8 @@ describe("Vector Schemas Coercion", () => {
     });
     expect(storeResult.table).toBe("alias_store");
 
-    // VectorGetSchema: tableName -> table, id_column -> idColumn, vector_column -> vectorColumn
-    const getResult = VectorGetSchema.parse({
+    // VectorGetValidationSchema: tableName -> table, id_column -> idColumn, vector_column -> vectorColumn
+    const getResult = VectorGetValidationSchema.parse({
       tableName: "alias_get",
       id_column: "row_id",
       vector_column: "emb",
@@ -142,8 +142,8 @@ describe("Vector Schemas Coercion", () => {
     expect(getResult.vectorColumn).toBe("emb");
     expect(getResult.id).toBe(42);
 
-    // VectorDeleteSchema: tableName -> table, id_column -> idColumn, id -> ids
-    const deleteResult1 = VectorDeleteSchema.parse({
+    // VectorDeleteValidationSchema: tableName -> table, id_column -> idColumn, id -> ids
+    const deleteResult1 = VectorDeleteValidationSchema.parse({
       tableName: "alias_del",
       id_column: "row_id",
       id: 99,
@@ -152,8 +152,8 @@ describe("Vector Schemas Coercion", () => {
     expect(deleteResult1.idColumn).toBe("row_id");
     expect(deleteResult1.ids).toEqual([99]);
 
-    // VectorDeleteSchema: single string id coercion
-    const deleteResult2 = VectorDeleteSchema.parse({
+    // VectorDeleteValidationSchema: single string id coercion
+    const deleteResult2 = VectorDeleteValidationSchema.parse({
       table: "t",
       idColumn: "id",
       ids: "single_id",
@@ -293,7 +293,7 @@ describe("Vector Schemas Coercion", () => {
     ).toBe(false);
 
     // vecCol, vec_col, embeddingCol, embedding_col, id_col aliases
-    const getVecCol = VectorGetSchema.parse({
+    const getVecCol = VectorGetValidationSchema.parse({
       tableName: "test_embeddings",
       id_col: "doc_id",
       vecCol: "embedding",
@@ -305,53 +305,53 @@ describe("Vector Schemas Coercion", () => {
     expect(getVecCol.vectorColumn).toBe("embedding");
     expect(getVecCol.id).toBe("1");
 
-    const getEmbCol = VectorGetSchema.parse({
+    const getEmbCol = VectorGetValidationSchema.parse({
       table: "test_embeddings",
       embedding_col: "emb_vec",
       id: 2,
     });
     expect(getEmbCol.vectorColumn).toBe("emb_vec");
 
-    const delIdCol = VectorDeleteSchema.parse({
+    const delIdCol = VectorDeleteValidationSchema.parse({
       table: "test_embeddings",
       id_col: "doc_id",
       ids: [1, 2],
     });
     expect(delIdCol.idColumn).toBe("doc_id");
 
-    // VectorGetSchema: single-element array/Set/Uint8Array/TypedArray coercion and ids/rowIds/vectorIds aliases
+    // VectorGetValidationSchema: single-element array/Set/Uint8Array/TypedArray coercion and ids/rowIds/vectorIds aliases
     expect(
-      VectorGetSchema.parse({
+      VectorGetValidationSchema.parse({
         table: "test_embeddings",
         ids: [42],
       }).id,
     ).toBe(42);
     expect(
-      VectorGetSchema.parse({
+      VectorGetValidationSchema.parse({
         table: "test_embeddings",
         rowIds: new Set(["doc_alpha"]),
       }).id,
     ).toBe("doc_alpha");
     expect(
-      VectorGetSchema.parse({
+      VectorGetValidationSchema.parse({
         table: "test_embeddings",
         vectorIds: new Uint8Array([9]),
       }).id,
     ).toBe(9);
     expect(
-      VectorGetSchema.parse({
+      VectorGetValidationSchema.parse({
         table: "test_embeddings",
         id: new Int32Array([15]),
       }).id,
     ).toBe(15);
     expect(
-      VectorGetSchema.safeParse({
+      VectorGetValidationSchema.safeParse({
         table: "test_embeddings",
         id: [],
       }).success,
     ).toBe(false);
     expect(
-      VectorGetSchema.safeParse({
+      VectorGetValidationSchema.safeParse({
         table: "test_embeddings",
         id: [1, 2],
       }).success,
