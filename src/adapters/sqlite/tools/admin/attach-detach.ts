@@ -24,9 +24,11 @@ import {
 } from "../../../../utils/errors/index.js";
 import {
   AttachDatabaseOutputSchema,
-  DetachDatabaseOutputSchema,
   AttachDatabaseSchema,
+  AttachDatabaseValidationSchema,
+  DetachDatabaseOutputSchema,
   DetachDatabaseSchema,
+  DetachDatabaseValidationSchema,
 } from "../../schemas/admin.js";
 import { enrichAdminResourceError } from "./helpers.js";
 
@@ -48,7 +50,7 @@ export function createAttachDatabaseTool(
     handler: async (_params: unknown, _context: RequestContext) => {
       let resolvedAlias: string | undefined;
       try {
-        const input = AttachDatabaseSchema.parse(_params);
+        const input = AttachDatabaseValidationSchema.parse(_params);
         resolvedAlias = input.alias;
 
         // Prevent attaching as 'main' or 'temp'
@@ -194,7 +196,7 @@ export function createDetachDatabaseTool(
     handler: async (_params: unknown, _context: RequestContext) => {
       let resolvedAlias: string | undefined;
       try {
-        const input = DetachDatabaseSchema.parse(_params);
+        const input = DetachDatabaseValidationSchema.parse(_params);
         resolvedAlias = input.alias;
 
         const aliasLower = input.alias.toLowerCase();

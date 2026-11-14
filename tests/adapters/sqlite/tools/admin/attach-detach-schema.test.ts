@@ -1,0 +1,767 @@
+/**
+ * Dual-Schema Registration, Security Hardening, MCP Wire Parity & Code Mode
+ * Tests for `sqlite_attach_database` and `sqlite_detach_database`.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import {
+  AttachDatabasePostPreprocessSchema,
+  AttachDatabaseSchema,
+  AttachDatabaseValidationSchema,
+  DetachDatabasePostPreprocessSchema,
+  DetachDatabaseSchema,
+  DetachDatabaseValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/admin.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+
+class CustomBox {
+  filepath = ":memory:";
+  alias = "custom_box";
+}
+
+function parseMcpText(result: unknown): Record<string, unknown> {
+  if (!isRecord(result) || !Array.isArray(result["content"])) {
+    throw new Error("Expected MCP callTool result with content array");
+  }
+  const first: unknown = result["content"][0];
+  const rawText =
+    isRecord(first) && typeof first["text"] === "string" ? first["text"] : "{}";
+  const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+    rawText,
+  );
+  const jsonText = match?.[1] ?? rawText;
+  const parsed: unknown = JSON.parse(jsonText);
+  if (!isRecord(parsed)) {
+    throw new Error("Expected JSON object in MCP tool response");
+  }
+  return parsed;
+}
+
+async function createMcpPair(
+  adapter: NativeSqliteAdapter | SqliteAdapter,
+  name: string,
+  allowedIoRoots?: string[],
+): Promise<{
+  mcpServer: McpServer;
+  client: Client;
+  close: () => Promise<void>;
+}> {
+  const mcpServer = new McpServer({ name, version: "1.0.0" });
+  applyErrorPatch(mcpServer);
+  const origGetAllowedIoRoots = adapter.getAllowedIoRoots.bind(adapter);
+  if (allowedIoRoots !== undefined) {
+    adapter.getAllowedIoRoots = () => allowedIoRoots;
+  }
+  adapter.registerTools(mcpServer, parseToolFilter("admin"));
+
+  const client = new Client({ name: `${name}-client`, version: "1.0.0" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await Promise.all([
+    mcpServer.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+
+  return {
+    mcpServer,
+    client,
+    close: async () => {
+      adapter.getAllowedIoRoots = origGetAllowedIoRoots;
+      await client.close().catch(() => undefined);
+      await mcpServer.close().catch(() => undefined);
+    },
+  };
+}
+
+function makeDirtyArray(values: unknown[]): unknown[] {
+  return Object.assign([...values], { extra: "dirty" });
+}
+
+function makeDirtySet(values: unknown[]): Set<unknown> {
+  return Object.assign(new Set(values), { extra: "dirty" });
+}
+
+function makeDirtyMap(entries: [unknown, unknown][]): Map<unknown, unknown> {
+  return Object.assign(new Map(entries), { extra: "dirty" });
+}
+
+function makeOwnProtoObject(
+  base: Record<string, unknown>,
+): Record<string, unknown> {
+  const obj: Record<string, unknown> = { ...base };
+  Object.defineProperty(obj, "__proto__", {
+    value: { polluted: true },
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+  return obj;
+}
+
+const EXPECTED_ATTACH_KEYS = [
+  "filepath",
+  "filePath",
+  "file_path",
+  "path",
+  "file",
+  "targetPath",
+  "target_path",
+  "sourcePath",
+  "source_path",
+  "alias",
+  "schema",
+  "database",
+  "db",
+  "name",
+  "target",
+];
+
+const EXPECTED_DETACH_KEYS = [
+  "alias",
+  "schema",
+  "database",
+  "db",
+  "name",
+  "target",
+];
+
+describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () => {
+  let tmpDir: string;
+  let rootAllowedDir: string;
+  let mainDbPath: string;
+  let auxDbPath: string;
+  let allowedRootDbPath: string;
+  let badCsvPath: string;
+  let corruptDbPath: string;
+  let nativeAdapter: NativeSqliteAdapter;
+  let wasmAdapter: SqliteAdapter;
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-admin-part11-"));
+    rootAllowedDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "db-mcp-admin-part11-root-"),
+    );
+    mainDbPath = path.join(tmpDir, "main-test.db");
+    auxDbPath = path.join(tmpDir, "aux-test.db");
+    allowedRootDbPath = path.join(rootAllowedDir, "root-aux.db");
+    badCsvPath = path.join(tmpDir, "not-a-db.csv");
+    corruptDbPath = path.join(tmpDir, "corrupt.db");
+
+    fs.writeFileSync(badCsvPath, "id,name\n1,test\n", "utf8");
+    fs.writeFileSync(
+      corruptDbPath,
+      "this is definitely not a valid sqlite database header",
+      "utf8",
+    );
+
+    const seedAux = new NativeSqliteAdapter();
+    await seedAux.connect({ type: "sqlite", filePath: auxDbPath });
+    await seedAux.executeWriteQuery(
+      "CREATE TABLE aux_items (id INTEGER PRIMARY KEY, label TEXT)",
+    );
+    await seedAux.executeWriteQuery(
+      "INSERT INTO aux_items (label) VALUES ('from-aux')",
+    );
+    await seedAux.disconnect();
+
+    const seedRoot = new NativeSqliteAdapter();
+    await seedRoot.connect({ type: "sqlite", filePath: allowedRootDbPath });
+    await seedRoot.executeWriteQuery(
+      "CREATE TABLE root_items (id INTEGER PRIMARY KEY, val TEXT)",
+    );
+    await seedRoot.disconnect();
+
+    nativeAdapter = new NativeSqliteAdapter();
+    await nativeAdapter.connect({ type: "sqlite", filePath: mainDbPath });
+
+    wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+  });
+
+  afterEach(() => {
+    clearToolScopes();
+  });
+
+  afterAll(async () => {
+    await nativeAdapter.disconnect().catch(() => undefined);
+    await wasmAdapter.disconnect().catch(() => undefined);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(rootAllowedDir, { recursive: true, force: true });
+  });
+
+  it("exports pure top-level strict ZodObjects and preserves full properties/descriptions in JSON Schema & MCP tools/list", async () => {
+    expect(AttachDatabaseSchema._zod.def.type).toBe("object");
+    expect(DetachDatabaseSchema._zod.def.type).toBe("object");
+    expect(AttachDatabasePostPreprocessSchema._zod.def.type).toBe("object");
+    expect(DetachDatabasePostPreprocessSchema._zod.def.type).toBe("object");
+
+    expect(AttachDatabaseSchema.parse({})).toEqual({});
+    expect(DetachDatabaseSchema.parse({})).toEqual({});
+    expect(() => AttachDatabaseValidationSchema.parse({})).toThrow();
+    expect(() => DetachDatabaseValidationSchema.parse({})).toThrow();
+
+    const attachJson = z.toJSONSchema(AttachDatabaseSchema, { io: "input" });
+    expect(attachJson.type).toBe("object");
+    expect(attachJson.additionalProperties).toBe(false);
+    expect(attachJson.required).toBeUndefined();
+    const attachProps = attachJson.properties as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(Object.keys(attachProps)).toEqual(EXPECTED_ATTACH_KEYS);
+    expect(attachProps["filepath"]?.["type"]).toBe("string");
+    expect(attachProps["filepath"]?.["description"]).toContain(
+      "Path to the database file to attach",
+    );
+    expect(attachProps["alias"]?.["type"]).toBe("string");
+    expect(attachProps["alias"]?.["description"]).toContain("Schema alias");
+
+    const detachJson = z.toJSONSchema(DetachDatabaseSchema, { io: "input" });
+    expect(detachJson.type).toBe("object");
+    expect(detachJson.additionalProperties).toBe(false);
+    expect(detachJson.required).toBeUndefined();
+    const detachProps = detachJson.properties as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(Object.keys(detachProps)).toEqual(EXPECTED_DETACH_KEYS);
+    expect(detachProps["alias"]?.["type"]).toBe("string");
+    expect(detachProps["alias"]?.["description"]).toContain("cannot");
+
+    // Pre-parse -> Validation idempotency preserves null-alias stripping & resolution
+    const preParsedAttach = AttachDatabaseSchema.parse({
+      filepath: null,
+      filePath: ":memory:",
+      schema: "idemp_mem",
+      alias: null,
+    });
+    expect(AttachDatabaseValidationSchema.parse(preParsedAttach)).toEqual({
+      filepath: ":memory:",
+      alias: "idemp_mem",
+    });
+
+    const preParsedDetach = DetachDatabaseSchema.parse({
+      alias: null,
+      database: "idemp_mem",
+    });
+    expect(DetachDatabaseValidationSchema.parse(preParsedDetach)).toEqual({
+      alias: "idemp_mem",
+    });
+
+    // Verify wire tools/list on both Native and WASM servers
+    for (const [label, targetAdapter] of [
+      ["native", nativeAdapter],
+      ["wasm", wasmAdapter],
+    ] as const) {
+      const pair = await createMcpPair(targetAdapter, `tools-list-${label}`);
+      try {
+        const { tools } = await pair.client.listTools();
+        const attachTool = tools.find(
+          (t) => t.name === "sqlite_attach_database",
+        );
+        const detachTool = tools.find(
+          (t) => t.name === "sqlite_detach_database",
+        );
+        expect(attachTool).toBeDefined();
+        expect(detachTool).toBeDefined();
+
+        expect(attachTool?.inputSchema.additionalProperties).toBe(false);
+        expect(attachTool?.inputSchema.required).toBeUndefined();
+        const wireAttachProps = attachTool?.inputSchema.properties as Record<
+          string,
+          Record<string, unknown>
+        >;
+        expect(Object.keys(wireAttachProps)).toEqual(EXPECTED_ATTACH_KEYS);
+        expect(wireAttachProps["filepath"]?.["type"]).toBe("string");
+        expect(wireAttachProps["filepath"]?.["description"]).toContain(
+          ":memory:",
+        );
+        expect(wireAttachProps["alias"]?.["type"]).toBe("string");
+
+        expect(detachTool?.inputSchema.additionalProperties).toBe(false);
+        expect(detachTool?.inputSchema.required).toBeUndefined();
+        const wireDetachProps = detachTool?.inputSchema.properties as Record<
+          string,
+          Record<string, unknown>
+        >;
+        expect(Object.keys(wireDetachProps)).toEqual(EXPECTED_DETACH_KEYS);
+        expect(wireDetachProps["alias"]?.["type"]).toBe("string");
+        expect(wireDetachProps["alias"]?.["description"]).toContain(
+          "database to detach",
+        );
+      } finally {
+        await pair.close();
+      }
+    }
+  });
+
+  it("hardens validation schemas against non-plain objects, dirty containers, prototype/symbol keys, and oversized tuples", () => {
+    const inheritedProto = Object.create({
+      filepath: ":memory:",
+      alias: "proto_db",
+    }) as Record<string, unknown>;
+    const parsedJsonProto = JSON.parse(
+      '{"filepath":":memory:","alias":"json_proto","__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    const badAttachInputs: unknown[] = [
+      null,
+      undefined,
+      {},
+      ":memory:",
+      123,
+      new Date(),
+      /regex/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(8),
+      new CustomBox(),
+      inheritedProto,
+      makeOwnProtoObject({ filepath: ":memory:", alias: "own_proto" }),
+      parsedJsonProto,
+      { filepath: ":memory:", alias: "sym_key", [Symbol("s")]: 1 },
+      makeDirtyArray([":memory:", "dirty_arr"]),
+      makeDirtySet([":memory:", "dirty_set"]),
+      makeDirtyMap([
+        ["filepath", ":memory:"],
+        ["alias", "dirty_map"],
+      ]),
+      [":memory:", "ok", "extra_scalar"],
+      [":memory:", "ok", new Date()],
+      [":memory:", "ok", { schema: "x" }, "fourth"],
+      [new Date(), "bad_date_item"],
+      { filepath: makeDirtyArray([":memory:"]), alias: "bad_field_arr" },
+      { filepath: { nested: ":memory:" }, alias: "bad_field_obj" },
+      { filepath: ":memory:", alias: makeDirtySet(["bad_alias_set"]) },
+      { filepath: ":memory:", alias: 42 },
+      { filepath: "   ", alias: "ws_path" },
+      { filepath: " '   ' ", alias: "quoted_ws_path" },
+      { filepath: "a".repeat(1025), alias: "too_long_path" },
+      { filepath: ":memory:", alias: "a".repeat(65) },
+      { filepath: ":memory:", alias: "123bad" },
+      { filepath: ":memory:", alias: "", unknownKey: true },
+    ];
+
+    for (const input of badAttachInputs) {
+      expect(() => AttachDatabaseValidationSchema.parse(input)).toThrow();
+    }
+
+    const badDetachInputs: unknown[] = [
+      null,
+      undefined,
+      {},
+      "only_string",
+      new Date(),
+      new CustomBox(),
+      inheritedProto,
+      makeOwnProtoObject({ alias: "own_proto" }),
+      JSON.parse('{"alias":"json_proto","__proto__":{"polluted":true}}'),
+      { alias: "sym_key", [Symbol("s")]: 1 },
+      makeDirtyArray(["dirty_arr"]),
+      makeDirtySet(["dirty_set"]),
+      makeDirtyMap([["alias", "dirty_map"]]),
+      ["a", "b", "c"],
+      [":memory:", "a", new Date()],
+      { alias: makeDirtyArray(["a"]) },
+      { alias: { nested: "a" } },
+      { alias: "" },
+      { alias: "123bad" },
+      { filepath: ":memory:" },
+      { alias: "ok", extraKey: 1 },
+    ];
+
+    for (const input of badDetachInputs) {
+      expect(() => DetachDatabaseValidationSchema.parse(input)).toThrow();
+    }
+
+    // Valid container & whitespace fallback edge cases remain supported
+    expect(
+      AttachDatabaseValidationSchema.parse(
+        new Map([
+          ["filepath", "':memory:'"],
+          ["schema", ' "map_mem" '],
+        ]),
+      ),
+    ).toEqual({ filepath: ":memory:", alias: "map_mem" });
+    expect(
+      AttachDatabaseValidationSchema.parse([
+        "  '   ' ",
+        null,
+        { filePath: ":memory:", alias: "ws_fallback" },
+      ]),
+    ).toEqual({ filepath: ":memory:", alias: "ws_fallback" });
+    expect(
+      AttachDatabaseValidationSchema.parse({
+        filepath: "   ",
+        filePath: ":memory:",
+        alias: "ws_direct_fallback",
+      }),
+    ).toEqual({ filepath: ":memory:", alias: "ws_direct_fallback" });
+    expect(
+      AttachDatabaseValidationSchema.parse([":memory:", "pos_1"]),
+    ).toEqual({ filepath: ":memory:", alias: "pos_1" });
+    expect(
+      AttachDatabaseValidationSchema.parse(["rev_1", ":memory:"]),
+    ).toEqual({ filepath: ":memory:", alias: "rev_1" });
+    expect(
+      DetachDatabaseValidationSchema.parse([":memory:", "[quoted_1]"]),
+    ).toEqual({ alias: "quoted_1" });
+    expect(
+      DetachDatabaseValidationSchema.parse({
+        filepath: ":memory:",
+        target: "[quoted_2]",
+      }),
+    ).toEqual({ alias: "quoted_2" });
+  });
+
+  it("handles happy paths, same-dir & ALLOWED_IO_ROOTS files, and structured errors over MCP InMemoryTransport (Native)", async () => {
+    const pair = await createMcpPair(nativeAdapter, "native-part11");
+    try {
+      // 1. Attach :memory: and "" temp DB
+      const memRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: ":memory:", alias: "wire_mem" },
+        }),
+      );
+      expect(memRes["success"]).toBe(true);
+      expect(memRes["alias"]).toBe("wire_mem");
+      expect(memRes["filepath"]).toBe(":memory:");
+
+      const tmpRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: "", alias: "wire_tmp" },
+        }),
+      );
+      expect(tmpRes["success"]).toBe(true);
+      expect(tmpRes["filepath"]).toBe("");
+
+      // Duplicate alias -> DATABASE_ALREADY_ATTACHED
+      const dupRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: ":memory:", alias: "wire_mem" },
+        }),
+      );
+      expect(dupRes["success"]).toBe(false);
+      expect(dupRes["code"]).toBe("DATABASE_ALREADY_ATTACHED");
+      expect((dupRes["details"] as Record<string, unknown>)["resourceName"]).toBe(
+        "wire_mem",
+      );
+
+      // Attach external .db file in same directory and query it
+      const auxRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: auxDbPath, alias: "wire_aux" },
+        }),
+      );
+      expect(auxRes["success"]).toBe(true);
+
+      const auxRows = await nativeAdapter.executeReadQuery(
+        "SELECT label FROM wire_aux.aux_items",
+      );
+      expect(auxRows.rows).toEqual([{ label: "from-aux" }]);
+
+      // Alias-only + null field & quoted value roundtrip
+      const aliasRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: {
+            filepath: null,
+            filePath: "':memory:'",
+            schema: ' "wire_q" ',
+          },
+        }),
+      );
+      expect(aliasRes["success"]).toBe(true);
+      expect(aliasRes["alias"]).toBe("wire_q");
+
+      // Detach all attached databases cleanly
+      for (const args of [
+        { alias: "wire_mem" },
+        { database: "wire_tmp" },
+        { alias: "wire_aux" },
+        { alias: "[wire_q]" },
+      ]) {
+        const detachRes = parseMcpText(
+          await pair.client.callTool({
+            name: "sqlite_detach_database",
+            arguments: args,
+          }),
+        );
+        expect(detachRes["success"]).toBe(true);
+      }
+
+      const dbList = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_pragma_database_list",
+          arguments: {},
+        }),
+      );
+      const dbNames = (
+        dbList["databases"] as Array<{ name: string }>
+      ).map((d) => d.name);
+      expect(dbNames).toEqual(["main"]);
+
+      // Structured validation & security/domain error checks (never raw unhandled exceptions)
+      const errorCases: Array<{
+        tool: "sqlite_attach_database" | "sqlite_detach_database";
+        args: Record<string, unknown>;
+        expectedCode: string;
+      }> = [
+        { tool: "sqlite_attach_database", args: {}, expectedCode: "VALIDATION_ERROR" },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":memory:", alias: "a", unknownProp: true },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":memory:", alias: "main" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":memory:", alias: "TEMP" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":memory:", alias: "123bad" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: "   ", alias: "ws_err" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: badCsvPath, alias: "bad_ext" },
+          expectedCode: "INVALID_DATABASE_FILE",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: corruptDbPath, alias: "bad_hdr" },
+          expectedCode: "INVALID_DATABASE_FILE",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: {
+            filepath: path.join(tmpDir, "missing-nonexistent.db"),
+            alias: "missing_f",
+          },
+          expectedCode: "FILE_NOT_FOUND",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: tmpDir, alias: "dir_err" },
+          expectedCode: "SECURITY_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: "../outside.db", alias: "trav_err" },
+          expectedCode: "SECURITY_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: "file:memdb1?mode=memory", alias: "uri_err" },
+          expectedCode: "SECURITY_ERROR",
+        },
+        { tool: "sqlite_detach_database", args: {}, expectedCode: "VALIDATION_ERROR" },
+        {
+          tool: "sqlite_detach_database",
+          args: { alias: "main" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_detach_database",
+          args: { alias: "temp" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_detach_database",
+          args: { alias: "123bad" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_detach_database",
+          args: { alias: "x", extraKey: 1 },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_detach_database",
+          args: { alias: "never_attached" },
+          expectedCode: "DATABASE_NOT_FOUND",
+        },
+      ];
+
+      for (const tc of errorCases) {
+        const res = parseMcpText(
+          await pair.client.callTool({ name: tc.tool, arguments: tc.args }),
+        );
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe(tc.expectedCode);
+      }
+    } finally {
+      await pair.close();
+    }
+
+    // Explicit ALLOWED_IO_ROOTS permits rootAllowedDir DB and rejects outside DB
+    const rootedPair = await createMcpPair(nativeAdapter, "native-rooted", [
+      rootAllowedDir,
+    ]);
+    try {
+      const okRoot = parseMcpText(
+        await rootedPair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: allowedRootDbPath, alias: "root_ok" },
+        }),
+      );
+      expect(okRoot["success"]).toBe(true);
+
+      const detRoot = parseMcpText(
+        await rootedPair.client.callTool({
+          name: "sqlite_detach_database",
+          arguments: { alias: "root_ok" },
+        }),
+      );
+      expect(detRoot["success"]).toBe(true);
+
+      const blockedOutside = parseMcpText(
+        await rootedPair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: auxDbPath, alias: "outside_err" },
+        }),
+      );
+      expect(blockedOutside["success"]).toBe(false);
+      expect(blockedOutside["code"]).toBe("SECURITY_ERROR");
+    } finally {
+      await rootedPair.close();
+    }
+  });
+
+  it("supports :memory:/unnamed attach & detach on WASM and returns wasmLimitation on external file paths", async () => {
+    const pair = await createMcpPair(wasmAdapter, "wasm-part11");
+    try {
+      const memRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: ":memory:", alias: "wasm_mem" },
+        }),
+      );
+      expect(memRes["success"]).toBe(true);
+
+      const detRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_detach_database",
+          arguments: { alias: "wasm_mem" },
+        }),
+      );
+      expect(detRes["success"]).toBe(true);
+
+      const extRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: auxDbPath, alias: "wasm_ext" },
+        }),
+      );
+      expect(extRes["success"]).toBe(false);
+      expect(extRes["wasmLimitation"]).toBe(true);
+      expect(typeof extRes["code"]).toBe("string");
+    } finally {
+      await pair.close();
+    }
+  });
+
+  it("maintains Code Mode api.admin attachDatabase/attach and detachDatabase/detach parity", async () => {
+    const api = createSqliteApi(nativeAdapter.getToolDefinitions());
+    const adminApi = api.admin as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const a1 = (await Reflect.apply(
+      adminApi["attachDatabase"] as (...args: unknown[]) => Promise<unknown>,
+      adminApi,
+      [":memory:", "cm_wire_1"],
+    )) as Record<string, unknown>;
+    expect(a1["success"]).toBe(true);
+
+    const a2 = (await Reflect.apply(
+      adminApi["attach"] as (...args: unknown[]) => Promise<unknown>,
+      adminApi,
+      ["cm_wire_2", ":memory:"],
+    )) as Record<string, unknown>;
+    expect(a2["success"]).toBe(true);
+
+    const a3 = (await Reflect.apply(
+      adminApi["attachDatabase"] as (...args: unknown[]) => Promise<unknown>,
+      adminApi,
+      [null, ":memory:", { alias: "cm_wire_3" }],
+    )) as Record<string, unknown>;
+    expect(a3["success"]).toBe(true);
+
+    const a4 = (await Reflect.apply(
+      adminApi["attachDatabase"] as (...args: unknown[]) => Promise<unknown>,
+      adminApi,
+      [{ filePath: ":memory:", schema: "cm_wire_4" }],
+    )) as Record<string, unknown>;
+    expect(a4["success"]).toBe(true);
+
+    for (const res of [
+      (await Reflect.apply(
+        adminApi["detachDatabase"] as (...args: unknown[]) => Promise<unknown>,
+        adminApi,
+        ["cm_wire_1"],
+      )) as Record<string, unknown>,
+      (await Reflect.apply(
+        adminApi["detach"] as (...args: unknown[]) => Promise<unknown>,
+        adminApi,
+        [":memory:", "cm_wire_2"],
+      )) as Record<string, unknown>,
+      (await Reflect.apply(
+        adminApi["detachDatabase"] as (...args: unknown[]) => Promise<unknown>,
+        adminApi,
+        [{ database: "cm_wire_3" }],
+      )) as Record<string, unknown>,
+      (await Reflect.apply(
+        adminApi["detach"] as (...args: unknown[]) => Promise<unknown>,
+        adminApi,
+        ["cm_wire_4"],
+      )) as Record<string, unknown>,
+    ]) {
+      expect(res["success"]).toBe(true);
+    }
+
+    const dbList = (await Reflect.apply(
+      adminApi["pragmaDatabaseList"] as (
+        ...args: unknown[]
+      ) => Promise<unknown>,
+      adminApi,
+      [],
+    )) as {
+      databases: Array<{ name: string }>;
+    };
+    expect(dbList.databases.map((d) => d.name)).toEqual(["main"]);
+  });
+});

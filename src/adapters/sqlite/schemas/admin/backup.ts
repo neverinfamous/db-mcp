@@ -1,21 +1,17 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { isRecord } from "../../../../utils/type-guards.js";
-import { resolveAliasesMoved } from "../../types.js";
+import {
+  attachedAliasFieldSchema,
+  attachPathFieldSchema,
+  preprocessAttachDatabaseInput,
+  preprocessDetachDatabaseInput,
+} from "./attach-detach-preprocess.js";
 import {
   backupPathField,
-  isNonBlankAdminVal as isNonBlankAliasVal,
   OptionalAdminString,
   preprocessBackupInput,
-  stripNullAliasFields,
-  unwrapAdminPathQuotes as unwrapPathQuotes,
-  unwrapAdminScalarItem as unwrapSingleCollectionItem,
 } from "./backup-analyze-preprocess.js";
-import {
-  coerceOptimizeBoolean,
-  OptionalOptimizeBoolean,
-} from "./integrity-optimize-preprocess.js";
+import { OptionalOptimizeBoolean } from "./integrity-optimize-preprocess.js";
 import {
   preprocessRestoreInput,
   preprocessVerifyBackupInput,
@@ -28,66 +24,6 @@ import {
   preprocessSqlDumpInput,
 } from "./vacuum-into-dump-preprocess.js";
 import { vacuumSchemaField } from "./vacuum-preprocess.js";
-
-const ATTACH_PATH_ALIASES = ["filePath", "file_path", "path", "file", "targetPath", "target_path", "sourcePath", "source_path"] as const;
-const ATTACH_SCHEMA_ALIASES = ["schema", "database", "db", "name", "target"] as const;
-
-const isAttachPathLike = (s: string): boolean => {
-  const u = String(unwrapPathQuotes(s));
-  return s.trim() === "" || u === "" || u.toLowerCase() === ":memory:" || /[\\/.:]/.test(s);
-};
-
-const unwrapBackupSchemaInput = (val: unknown, primaryKey: string, secondaryKey?: string): unknown => {
-  if (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]") {
-    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
-  }
-  const rawList =
-    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
-      ? Array.from(val as Iterable<unknown>)
-      : Array.isArray(val)
-        ? (val as unknown[])
-        : undefined;
-  if (rawList !== undefined) {
-    const listVal = rawList.some((x) => x !== null && x !== undefined)
-      ? rawList.filter((x) => x !== null && x !== undefined)
-      : rawList;
-    if (listVal.length === 1) return isRecord(listVal[0]) ? listVal[0] : { [primaryKey]: listVal[0] };
-    if (listVal.length >= 2) {
-      if (primaryKey === "alias" && secondaryKey === undefined) {
-        if (typeof listVal[0] === "string" && typeof listVal[1] === "string") {
-          const c0 = unquoteIdentifier(String(unwrapPathQuotes(listVal[0])).trim()).trim();
-          const c1 = unquoteIdentifier(String(unwrapPathQuotes(listVal[1])).trim()).trim();
-          return { alias: !/^[a-zA-Z_]\w*$/.test(c0) && /^[a-zA-Z_]\w*$/.test(c1) ? listVal[1] : listVal[0] };
-        }
-        return isRecord(listVal[0])
-          ? { ...listVal[0], ...(typeof listVal[1] === "string" && !["alias", ...ATTACH_SCHEMA_ALIASES].some((k) => isNonBlankAliasVal((listVal[0] as Record<string, unknown>)[k])) ? { alias: listVal[1] } : {}) }
-          : isRecord(listVal[1]) ? { alias: listVal[0], ...listVal[1] } : { alias: listVal[0] };
-      }
-      if (secondaryKey !== undefined) {
-        if (typeof coerceOptimizeBoolean(listVal[0]) === "boolean" && typeof listVal[1] === "string") {
-          return { [primaryKey]: listVal[1], [secondaryKey]: listVal[0] };
-        }
-        if (primaryKey === "filepath" && secondaryKey === "alias") {
-          if (typeof listVal[0] === "string" && typeof listVal[1] === "string") {
-            const c0 = unquoteIdentifier(String(unwrapPathQuotes(listVal[0])).trim()).trim();
-            if (/^[a-zA-Z_]\w*$/.test(c0) && isAttachPathLike(listVal[1])) {
-              return { alias: listVal[0], filepath: listVal[1], ...(isRecord(listVal[2]) ? listVal[2] : {}) };
-            }
-          } else if (typeof listVal[0] === "string" && isRecord(listVal[1])) {
-            const c0 = unquoteIdentifier(String(unwrapPathQuotes(listVal[0])).trim()).trim();
-            const hasAlias = ["alias", ...ATTACH_SCHEMA_ALIASES].some((k) => isNonBlankAliasVal((listVal[1] as Record<string, unknown>)[k]));
-            if (/^[a-zA-Z_]\w*$/.test(c0) && !hasAlias) return { alias: listVal[0], ...listVal[1] };
-          } else if (isRecord(listVal[0]) && typeof listVal[1] === "string") {
-            const hasAlias = ["alias", ...ATTACH_SCHEMA_ALIASES].some((k) => isNonBlankAliasVal((listVal[0] as Record<string, unknown>)[k]));
-            return hasAlias ? { ...listVal[0], filepath: listVal[1] } : { ...listVal[0], alias: listVal[1] };
-          }
-        }
-        return { [primaryKey]: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { [secondaryKey]: listVal[1] }) };
-      }
-    }
-  }
-  return val;
-};
 
 export const BackupSchema = z
   .object({
@@ -198,120 +134,83 @@ export const VerifyBackupValidationSchema = z.preprocess(
   VerifyBackupPostPreprocessSchema,
 );
 
-const attachPathFieldSchema = z.preprocess(
-  (rawVal) => {
-    const val = unwrapSingleCollectionItem(rawVal);
-    if (typeof val === "string") {
-      if (val === "") return "";
-      const trimmed = val.trim();
-      if (trimmed === "") return " ";
-      const unquoted = String(unwrapPathQuotes(trimmed));
-      if (unquoted === "" && (trimmed === '""' || trimmed === "''" || trimmed === "``")) return "";
-      if (unquoted === "") return " ";
-      if (unquoted.toLowerCase() === ":memory:") return ":memory:";
-      return unquoted;
-    }
-    return val;
-  },
-  z
-    .string()
-    .max(1024, "Path exceeds maximum allowed length of 1024 characters")
-    .refine(
-      (s) => s === "" || s.trim().length > 0,
-      "Database filepath cannot be whitespace-only (use '' for an unnamed temporary database or ':memory:' for in-memory)",
-    )
-    .transform((s) => s.trim()),
+const ATTACH_FILEPATH_DESC =
+  "Path to the database file to attach (use '' for unnamed temporary database, or ':memory:' for in-memory)";
+const ATTACH_ALIAS_DESC =
+  "Schema alias for the attached database (e.g., 'analytics')";
+const DETACH_ALIAS_DESC =
+  "Schema alias of the database to detach (cannot be 'main' or 'temp')";
+
+export const AttachDatabaseSchema = z
+  .object({
+    filepath: OptionalAdminString.describe(ATTACH_FILEPATH_DESC),
+    filePath: OptionalAdminString.describe("Alias for filepath"),
+    file_path: OptionalAdminString.describe("Alias for filepath"),
+    path: OptionalAdminString.describe("Alias for filepath"),
+    file: OptionalAdminString.describe("Alias for filepath"),
+    targetPath: OptionalAdminString.describe("Alias for filepath"),
+    target_path: OptionalAdminString.describe("Alias for filepath"),
+    sourcePath: OptionalAdminString.describe("Alias for filepath"),
+    source_path: OptionalAdminString.describe("Alias for filepath"),
+    alias: OptionalAdminString.describe(ATTACH_ALIAS_DESC),
+    schema: OptionalAdminString.describe("Alias for alias"),
+    database: OptionalAdminString.describe("Alias for alias"),
+    db: OptionalAdminString.describe("Alias for alias"),
+    name: OptionalAdminString.describe("Alias for alias"),
+    target: OptionalAdminString.describe("Alias for alias"),
+  })
+  .strict();
+
+export const AttachDatabasePostPreprocessSchema = z
+  .object({
+    filepath: attachPathFieldSchema.describe(ATTACH_FILEPATH_DESC),
+    filePath: attachPathFieldSchema.optional().describe("Alias for filepath"),
+    file_path: attachPathFieldSchema.optional().describe("Alias for filepath"),
+    path: attachPathFieldSchema.optional().describe("Alias for filepath"),
+    file: attachPathFieldSchema.optional().describe("Alias for filepath"),
+    targetPath: attachPathFieldSchema.optional().describe("Alias for filepath"),
+    target_path: attachPathFieldSchema.optional().describe("Alias for filepath"),
+    sourcePath: attachPathFieldSchema.optional().describe("Alias for filepath"),
+    source_path: attachPathFieldSchema.optional().describe("Alias for filepath"),
+    alias: attachedAliasFieldSchema.describe(ATTACH_ALIAS_DESC),
+    schema: attachedAliasFieldSchema.optional().describe("Alias for alias"),
+    database: attachedAliasFieldSchema.optional().describe("Alias for alias"),
+    db: attachedAliasFieldSchema.optional().describe("Alias for alias"),
+    name: attachedAliasFieldSchema.optional().describe("Alias for alias"),
+    target: attachedAliasFieldSchema.optional().describe("Alias for alias"),
+  })
+  .strict();
+
+export const AttachDatabaseValidationSchema = z.preprocess(
+  preprocessAttachDatabaseInput,
+  AttachDatabasePostPreprocessSchema,
 );
 
-const attachedAliasFieldSchema = z.preprocess(
-  (rawVal) => {
-    const val = unwrapSingleCollectionItem(rawVal);
-    return typeof val === "string" ? unquoteIdentifier(String(unwrapPathQuotes(val)).trim()).trim() : val;
-  },
-  z.string().trim().max(64, "Alias exceeds maximum allowed length of 64 characters").regex(/^[a-zA-Z_]\w*$/, "Alias must start with a letter or underscore and contain only alphanumeric characters"),
-);
+export const DetachDatabaseSchema = z
+  .object({
+    alias: OptionalAdminString.describe(DETACH_ALIAS_DESC),
+    schema: OptionalAdminString.describe("Alias for alias"),
+    database: OptionalAdminString.describe("Alias for alias"),
+    db: OptionalAdminString.describe("Alias for alias"),
+    name: OptionalAdminString.describe("Alias for alias"),
+    target: OptionalAdminString.describe("Alias for alias"),
+  })
+  .strict();
 
-const normalizeQuotedEmptyAlias = (val: unknown): unknown => {
-  if (!isRecord(val)) return val;
-  const copy: Record<string, unknown> = { ...val };
-  if (typeof copy["alias"] === "string" && !isNonBlankAliasVal(copy["alias"]) && ATTACH_SCHEMA_ALIASES.some((k) => isNonBlankAliasVal(copy[k]))) {
-    copy["alias"] = "";
-  }
-  const fp = copy["filepath"];
-  if (
-    typeof fp === "string" && fp.length > 0 && String(unwrapPathQuotes(fp)).length === 0 && !['""', "''", "``"].includes(fp.trim()) &&
-    ATTACH_PATH_ALIASES.some((k) => typeof copy[k] === "string" && (copy[k] === "" || String(unwrapPathQuotes(copy[k])).length > 0 || ['""', "''", "``"].includes(copy[k].trim())))
-  ) {
-    Reflect.deleteProperty(copy, "filepath");
-  }
-  return copy;
-};
+export const DetachDatabasePostPreprocessSchema = z
+  .object({
+    alias: attachedAliasFieldSchema.describe(DETACH_ALIAS_DESC),
+    schema: attachedAliasFieldSchema.optional().describe("Alias for alias"),
+    database: attachedAliasFieldSchema.optional().describe("Alias for alias"),
+    db: attachedAliasFieldSchema.optional().describe("Alias for alias"),
+    name: attachedAliasFieldSchema.optional().describe("Alias for alias"),
+    target: attachedAliasFieldSchema.optional().describe("Alias for alias"),
+  })
+  .strict();
 
-export const AttachDatabaseSchema = z.preprocess(
-  (val) => {
-    const resolved = stripNullAliasFields(
-      resolveAliasesMoved(
-        normalizeQuotedEmptyAlias(unwrapBackupSchemaInput(val, "filepath", "alias")),
-        {
-          ...Object.fromEntries(ATTACH_PATH_ALIASES.map((k) => [k, "filepath"])),
-          ...Object.fromEntries(ATTACH_SCHEMA_ALIASES.map((k) => [k, "alias"])),
-        },
-      ),
-      [...ATTACH_PATH_ALIASES],
-      "filepath",
-    );
-    return stripNullAliasFields(resolved, [...ATTACH_SCHEMA_ALIASES], "alias");
-  },
-  z
-    .object({
-      filepath: attachPathFieldSchema.describe("Path to the database file to attach (use '' for unnamed temporary database, or ':memory:' for in-memory)"),
-      filePath: attachPathFieldSchema.optional().describe("Alias for filepath"),
-      file_path: attachPathFieldSchema.optional().describe("Alias for filepath"),
-      path: attachPathFieldSchema.optional().describe("Alias for filepath"),
-      file: attachPathFieldSchema.optional().describe("Alias for filepath"),
-      targetPath: attachPathFieldSchema.optional().describe("Alias for filepath"),
-      target_path: attachPathFieldSchema.optional().describe("Alias for filepath"),
-      sourcePath: attachPathFieldSchema.optional().describe("Alias for filepath"),
-      source_path: attachPathFieldSchema.optional().describe("Alias for filepath"),
-      alias: attachedAliasFieldSchema.describe("Schema alias for the attached database (e.g., 'analytics')"),
-      schema: attachedAliasFieldSchema.optional().describe("Alias for alias"),
-      database: attachedAliasFieldSchema.optional().describe("Alias for alias"),
-      db: attachedAliasFieldSchema.optional().describe("Alias for alias"),
-      name: attachedAliasFieldSchema.optional().describe("Alias for alias"),
-      target: attachedAliasFieldSchema.optional().describe("Alias for alias"),
-    })
-    .strict(),
-);
-
-export const DetachDatabaseSchema = z.preprocess(
-  (val) => {
-    const resolved = stripNullAliasFields(
-      resolveAliasesMoved(
-        normalizeQuotedEmptyAlias(unwrapBackupSchemaInput(val, "alias")),
-        Object.fromEntries(ATTACH_SCHEMA_ALIASES.map((k) => [k, "alias"])),
-      ),
-      [...ATTACH_SCHEMA_ALIASES],
-      "alias",
-    );
-    if (!isRecord(resolved)) return resolved;
-    const copy: Record<string, unknown> = { ...resolved };
-    for (const k of ["filepath", ...ATTACH_PATH_ALIASES]) {
-      if (copy["alias"] !== undefined || copy[k] === null || copy[k] === undefined) {
-        Reflect.deleteProperty(copy, k);
-      }
-    }
-    return copy;
-  },
-  z
-    .object({
-      alias: attachedAliasFieldSchema.describe("Schema alias of the database to detach (cannot be 'main' or 'temp')"),
-      schema: attachedAliasFieldSchema.optional().describe("Alias for alias"),
-      database: attachedAliasFieldSchema.optional().describe("Alias for alias"),
-      db: attachedAliasFieldSchema.optional().describe("Alias for alias"),
-      name: attachedAliasFieldSchema.optional().describe("Alias for alias"),
-      target: attachedAliasFieldSchema.optional().describe("Alias for alias"),
-    })
-    .strict(),
+export const DetachDatabaseValidationSchema = z.preprocess(
+  preprocessDetachDatabaseInput,
+  DetachDatabasePostPreprocessSchema,
 );
 
 const DUMP_SCHEMA_DESC =
@@ -424,6 +323,6 @@ export type BackupInput = z.infer<typeof BackupValidationSchema>;
 export type SqlDumpInput = z.infer<typeof SqlDumpValidationSchema>;
 export type RestoreInput = z.infer<typeof RestoreValidationSchema>;
 export type VerifyBackupInput = z.infer<typeof VerifyBackupValidationSchema>;
-export type AttachDatabaseInput = z.infer<typeof AttachDatabaseSchema>;
-export type DetachDatabaseInput = z.infer<typeof DetachDatabaseSchema>;
+export type AttachDatabaseInput = z.infer<typeof AttachDatabaseValidationSchema>;
+export type DetachDatabaseInput = z.infer<typeof DetachDatabaseValidationSchema>;
 
