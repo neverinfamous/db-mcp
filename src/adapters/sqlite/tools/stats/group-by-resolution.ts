@@ -4,23 +4,30 @@ import {
   validateNumericColumn,
   extractBareColumnName,
   VALID_STAT_TYPES,
-  resolveStatWhereAliases,
-  unwrapStatsTupleOrMapParams,
   splitDottedTableColumn,
-  resolveDottedTableAndColumn,
 } from "./helpers.js";
+import {
+  resolveDottedWithOptionalSchema,
+  resolveExplicitStatsSchemaTarget,
+} from "./basic-count-target.js";
 import {
   recoverGroupByTableTarget,
   recoverGroupByColumns,
 } from "./group-by-recovery.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { resolveAliasesMoved } from "../../types.js";
 import { unquoteIdentifier } from "../../../../utils/index.js";
-import { ValidationError } from "../../../../utils/errors/index.js";
-import { GroupByStatsSchema } from "../../schemas/stats.js";
-import type { z } from "zod";
+import {
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  GroupByStatsValidationSchema,
+  preprocessGroupByStatsInput,
+  type GroupByStatsInput,
+} from "../../schemas/stats.js";
 
-export type GroupByStatsInput = z.infer<typeof GroupByStatsSchema>;
+export type { GroupByStatsInput };
 
 export async function resolveGroupByInputAndTarget(
   adapter: SqliteAdapter,
@@ -32,44 +39,11 @@ export async function resolveGroupByInputAndTarget(
   tableCheck: { schema: string; table: string };
   resolvedGroupByCol: string;
   resolvedValueCol: string;
+  requestedValueCol: string;
   effectiveOrderBy: GroupByStatsInput["orderBy"];
   effectiveOrderDirection: GroupByStatsInput["orderDirection"];
 }> {
-  const unwrappedParams = unwrapStatsTupleOrMapParams(params, "statsGroupBy");
-  let aliasedParams = resolveStatWhereAliases(
-    resolveAliasesMoved(unwrappedParams, {
-      tableName: "table",
-      name: "table",
-      tbl: "table",
-      columnName: "column",
-      col: "column",
-      field: "column",
-      targetColumn: "column",
-      valueColumn: "column",
-      groupByColumn: "groupBy",
-      groupColumn: "groupBy",
-      by: "groupBy",
-      group: "groupBy",
-      statistic: "stat",
-      agg: "stat",
-      aggregate: "stat",
-      aggregation: "stat",
-      fn: "stat",
-      func: "stat",
-      sort: "orderBy",
-      sortBy: "orderBy",
-      direction: "orderDirection",
-      order: "orderDirection",
-      sortOrder: "orderDirection",
-      dir: "orderDirection",
-      maxGroups: "limit",
-      maxResults: "limit",
-      maxRows: "limit",
-      max: "limit",
-      n: "limit",
-      top: "limit",
-    }),
-  );
+  const preNormalized = preprocessGroupByStatsInput(params);
   const isUnsetStr = (v: unknown): boolean =>
     v === undefined ||
     v === null ||
@@ -79,62 +53,56 @@ export async function resolveGroupByInputAndTarget(
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim() === "");
   let unsplitTableOrColumnInput: string | undefined;
-  if (
-    typeof aliasedParams === "object" &&
-    aliasedParams !== null &&
-    !Array.isArray(aliasedParams)
-  ) {
-    const rec = aliasedParams as Record<string, unknown>;
-    if (isUnsetStr(rec["table"]) && isUnsetStr(rec["tableName"])) {
-      const valColCand = rec["valueColumn"] ?? rec["column"];
-      const grpColCand = rec["groupBy"] ?? rec["groupByColumn"];
-      if (typeof valColCand === "string" && valColCand.includes(".")) {
-        const split =
-          (await resolveDottedTableAndColumn(adapter, valColCand)) ??
-          (typeof grpColCand === "string" && grpColCand.includes(".")
-            ? null
-            : (splitDottedTableColumn(valColCand) ??
-              splitDottedTableColumn(unquoteIdentifier(valColCand))));
-        if (split !== null) {
-          unsplitTableOrColumnInput = valColCand;
-          rec["table"] = split.table;
-          if (rec["valueColumn"] !== undefined) {
-            rec["valueColumn"] = split.column;
-          }
-          if (rec["column"] !== undefined) {
-            rec["column"] = split.column;
-          }
-        }
-      }
-      if (
-        isUnsetStr(rec["table"]) &&
-        typeof grpColCand === "string" &&
-        grpColCand.includes(".")
-      ) {
-        const split =
-          (await resolveDottedTableAndColumn(adapter, grpColCand)) ??
-          splitDottedTableColumn(grpColCand) ??
-          splitDottedTableColumn(unquoteIdentifier(grpColCand));
-        if (split !== null) {
-          unsplitTableOrColumnInput = grpColCand;
-          rec["table"] = split.table;
-          if (rec["groupBy"] !== undefined) {
-            rec["groupBy"] = split.column;
-          }
-          if (rec["groupByColumn"] !== undefined) {
-            rec["groupByColumn"] = split.column;
-          }
-        }
+  let candidateParams: unknown = preNormalized;
+  if (isRecord(preNormalized) && isUnsetStr(preNormalized["table"])) {
+    const rec: Record<string, unknown> = { ...preNormalized };
+    const schemaHint = rec["schema"];
+    const valColCand = rec["valueColumn"];
+    const grpColCand = rec["groupByColumn"];
+    if (typeof valColCand === "string" && valColCand.includes(".")) {
+      const split =
+        (await resolveDottedWithOptionalSchema(
+          adapter,
+          valColCand,
+          schemaHint,
+        )) ??
+        (typeof grpColCand === "string" && grpColCand.includes(".")
+          ? null
+          : (splitDottedTableColumn(valColCand) ??
+            splitDottedTableColumn(unquoteIdentifier(valColCand))));
+      if (split !== null) {
+        unsplitTableOrColumnInput = valColCand;
+        rec["table"] = split.table;
+        rec["valueColumn"] = split.column;
       }
     }
+    if (
+      isUnsetStr(rec["table"]) &&
+      typeof grpColCand === "string" &&
+      grpColCand.includes(".")
+    ) {
+      const split =
+        (await resolveDottedWithOptionalSchema(
+          adapter,
+          grpColCand,
+          schemaHint,
+        )) ??
+        splitDottedTableColumn(grpColCand) ??
+        splitDottedTableColumn(unquoteIdentifier(grpColCand));
+      if (split !== null) {
+        unsplitTableOrColumnInput = grpColCand;
+        rec["table"] = split.table;
+        rec["groupByColumn"] = split.column;
+      }
+    }
+    candidateParams = rec;
   }
-  aliasedParams = resolveStatWhereAliases(aliasedParams);
-  const input = GroupByStatsSchema.parse(aliasedParams);
+  const input = GroupByStatsValidationSchema.parse(candidateParams);
 
-  const tableName = input.table ?? input.tableName;
-  const rawValueCol = input.valueColumn ?? input.column;
-  const groupByCol = input.groupByColumn ?? input.groupBy;
-  const rawStat = input.stat ?? input.statistic ?? "count";
+  const tableName = input.table;
+  const rawValueCol = input.valueColumn;
+  const groupByCol = input.groupByColumn;
+  const rawStat = input.stat ?? "count";
   const rawStatTrimmed = rawStat
     .trim()
     .replace(/^["'`]+|["'`]+$/g, "")
@@ -169,29 +137,86 @@ export async function resolveGroupByInputAndTarget(
   let effectiveOrderBy = input.orderBy;
   let effectiveOrderDirection = input.orderDirection;
   let tableCheck: { schema: string; table: string };
-  try {
-    tableCheck = await validateTableExists(adapter, effectiveTable);
-  } catch (tableErr: unknown) {
-    const recoveredTarget = await recoverGroupByTableTarget(
-      adapter,
-      {
-        input,
-        validStatType,
-        unsplitTableOrColumnInput,
+  if (input.schema !== undefined) {
+    const needsColFromTable =
+      effectiveTable.includes(".") &&
+      ((effectiveGroupByCol === undefined && validStatType === "count") ||
+        ((effectiveRawValueCol === undefined ||
+          effectiveRawValueCol === "1" ||
+          effectiveRawValueCol === "*") &&
+          validStatType !== "count"));
+    try {
+      const explicitTarget = await resolveExplicitStatsSchemaTarget(
+        adapter,
+        input.schema,
         effectiveTable,
-        effectiveRawValueCol,
-        effectiveGroupByCol,
-        effectiveOrderBy,
-        effectiveOrderDirection,
-      },
-      tableErr,
-    );
-    tableCheck = recoveredTarget.tableCheck;
-    effectiveTable = recoveredTarget.effectiveTable;
-    effectiveRawValueCol = recoveredTarget.effectiveRawValueCol;
-    effectiveGroupByCol = recoveredTarget.effectiveGroupByCol;
-    effectiveOrderBy = recoveredTarget.effectiveOrderBy;
-    effectiveOrderDirection = recoveredTarget.effectiveOrderDirection;
+        needsColFromTable ? undefined : "*",
+      );
+      effectiveTable = explicitTarget.effectiveTable;
+      if (
+        explicitTarget.effectiveColumn !== undefined &&
+        explicitTarget.effectiveColumn !== "*"
+      ) {
+        if (effectiveGroupByCol === undefined && validStatType === "count") {
+          effectiveGroupByCol = explicitTarget.effectiveColumn;
+        } else if (
+          effectiveRawValueCol === undefined ||
+          (validStatType !== "count" &&
+            (effectiveRawValueCol === "1" || effectiveRawValueCol === "*"))
+        ) {
+          effectiveRawValueCol = explicitTarget.effectiveColumn;
+        }
+      }
+      tableCheck = explicitTarget.tableCheck;
+    } catch (schemaErr: unknown) {
+      if (
+        unsplitTableOrColumnInput !== undefined &&
+        schemaErr instanceof ResourceNotFoundError &&
+        schemaErr.code === "TABLE_NOT_FOUND"
+      ) {
+        let unsplitExists = false;
+        try {
+          await resolveExplicitStatsSchemaTarget(
+            adapter,
+            input.schema,
+            unsplitTableOrColumnInput,
+            "*",
+          );
+          unsplitExists = true;
+        } catch {
+          // ignore
+        }
+        if (unsplitExists) {
+          throw new ValidationError("table (or tableName) is required");
+        }
+      }
+      throw schemaErr;
+    }
+  } else {
+    try {
+      tableCheck = await validateTableExists(adapter, effectiveTable);
+    } catch (tableErr: unknown) {
+      const recoveredTarget = await recoverGroupByTableTarget(
+        adapter,
+        {
+          input,
+          validStatType,
+          unsplitTableOrColumnInput,
+          effectiveTable,
+          effectiveRawValueCol,
+          effectiveGroupByCol,
+          effectiveOrderBy,
+          effectiveOrderDirection,
+        },
+        tableErr,
+      );
+      tableCheck = recoveredTarget.tableCheck;
+      effectiveTable = recoveredTarget.effectiveTable;
+      effectiveRawValueCol = recoveredTarget.effectiveRawValueCol;
+      effectiveGroupByCol = recoveredTarget.effectiveGroupByCol;
+      effectiveOrderBy = recoveredTarget.effectiveOrderBy;
+      effectiveOrderDirection = recoveredTarget.effectiveOrderDirection;
+    }
   }
 
   if (
@@ -279,6 +304,7 @@ export async function resolveGroupByInputAndTarget(
     tableCheck,
     resolvedGroupByCol,
     resolvedValueCol,
+    requestedValueCol: valueCol,
     effectiveOrderBy,
     effectiveOrderDirection,
   };

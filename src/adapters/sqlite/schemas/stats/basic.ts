@@ -54,6 +54,14 @@ export {
   type StatsCountInput,
 } from "./basic-and-count.js";
 
+export {
+  GroupByStatsSchema,
+  GroupByStatsValidationSchema,
+  StatsGroupByOutputSchema,
+  preprocessGroupByStatsInput,
+  type GroupByStatsInput,
+} from "./groupby-and-histogram.js";
+
 const coerceEnumValues =
   (allowed: readonly string[]) =>
   (rawVal: unknown): unknown => {
@@ -173,15 +181,6 @@ const StatsRowRecordSchema = z.record(z.string(), z.unknown());
  */
 const ExactNumericSchema = z.union([z.number(), z.string()]);
 
-export const StatsGroupByOutputSchema = z
-  .object({
-    success: z.boolean(),
-    statistic: z.string().optional(),
-    rowCount: z.number().optional(),
-    results: z.array(StatsRowRecordSchema).optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
-
 export const StatsTopNOutputSchema = z
   .object({
     success: z.boolean(),
@@ -221,10 +220,6 @@ export const StatsSummaryOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const nullToUndefined = (v: unknown): unknown => {
-  const unwrapped = unwrapSingleValue(v);
-  return unwrapped === null ? undefined : unwrapped;
-};
 const nullOrBlankToUndefined = (v: unknown): unknown => {
   const unwrapped = unwrapSingleValue(v);
   return unwrapped === null ||
@@ -236,71 +231,6 @@ const nullOrBlankToUndefined = (v: unknown): unknown => {
     ? undefined
     : unwrapped;
 };
-
-export const GroupByStatsSchema = z.object({
-  table: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Table name"),
-  tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  valueColumn: z
-    .preprocess(
-      (rawVal) => {
-        const val = unwrapSingleValue(rawVal);
-        return val === null ||
-          (typeof val === "string" &&
-            val
-              .trim()
-              .replace(/^["'`[]|["'`\]]$/g, "")
-              .trim() === "")
-          ? undefined
-          : val === 1 || val === 1n
-            ? "1"
-            : val;
-      },
-      z.string().trim().min(1).optional(),
-    )
-    .describe("Column for statistical value"),
-  column: z
-    .preprocess(
-      (rawVal) => {
-        const val = unwrapSingleValue(rawVal);
-        return val === null ||
-          (typeof val === "string" &&
-            val
-              .trim()
-              .replace(/^["'`[]|["'`\]]$/g, "")
-              .trim() === "")
-          ? undefined
-          : val === 1 || val === 1n
-            ? "1"
-            : val;
-      },
-      z.string().trim().min(1).optional(),
-    )
-    .describe("Alias for valueColumn"),
-  groupByColumn: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Column to group by"),
-  groupBy: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for groupByColumn"),
-  stat: z
-    .preprocess(nullOrBlankToUndefined, z.string().optional())
-    .describe("Statistic type: 'sum', 'avg', 'min', 'max', or 'count' (default: 'count')"),
-  statistic: z.preprocess(nullOrBlankToUndefined, z.string().optional()).describe("Alias for stat"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .preprocess(nullToUndefined, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
-  orderBy: z.preprocess(
-    (v) => coerceEnumValues(["value", "group"])(nullToUndefined(v)),
-    z.enum(["value", "group"]).optional().default("group").describe("Sort by 'group' name or statistical 'value'"),
-  ),
-  orderDirection: z.preprocess(
-    (v) => coerceEnumValues(["asc", "desc"])(nullToUndefined(v)),
-    z.enum(["asc", "desc"]).optional().default("desc").describe("Order direction: 'asc' or 'desc'"),
-  ),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of groups to return")),
-});
 
 export const TopNSchema = z.object({
   table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
@@ -372,8 +302,6 @@ export const SummaryStatsSchema = z.object({
     .preprocess(nullOrBlankToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
-
-export type GroupByStatsInput = z.infer<typeof GroupByStatsSchema>;
 
 export type TopNInput = z.infer<typeof TopNSchema>;
 

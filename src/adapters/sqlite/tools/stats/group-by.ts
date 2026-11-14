@@ -3,6 +3,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
 } from "./helpers.js";
+import { assertGroupByDynamicNumericColumn } from "./basic-count-target.js";
 import { resolveGroupByInputAndTarget } from "./group-by-resolution.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -48,6 +49,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
           tableCheck,
           resolvedGroupByCol,
           resolvedValueCol,
+          requestedValueCol,
           effectiveOrderBy,
           effectiveOrderDirection,
         } = await resolveGroupByInputAndTarget(adapter, params);
@@ -230,6 +232,25 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
                   : formatCellValue(val),
             };
           }) ?? [];
+
+        if (
+          statType !== "count" &&
+          valueColumn !== "*" &&
+          valueColumn !== "1" &&
+          formattedResults.every((r) => r._mcp_stat_value === null)
+        ) {
+          await assertGroupByDynamicNumericColumn(
+            adapter,
+            effectiveTable,
+            tableCheck,
+            resolvedValueCol,
+            requestedValueCol,
+            table,
+            valueColumn,
+            whereClauseSql,
+            queryParams,
+          );
+        }
 
         return {
           success: true,

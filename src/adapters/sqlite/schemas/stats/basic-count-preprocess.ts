@@ -13,7 +13,7 @@ import { isArrayBuffer, isRecord } from "../../../../utils/type-guards.js";
 
 const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
-const INVALID_STATS_INPUT = Symbol.for("db-mcp.invalid-stats-input");
+export const INVALID_STATS_INPUT = Symbol.for("db-mcp.invalid-stats-input");
 
 const isSetValue = (v: unknown): v is Iterable<unknown> =>
   v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
@@ -96,7 +96,9 @@ export const coerceStatsBoolean = (rawVal: unknown): unknown => {
   return val;
 };
 
-function splitDottedRef(raw: string): { table: string; column: string } | null {
+export function splitDottedRef(
+  raw: string,
+): { table: string; column: string } | null {
   const trimmed = raw.trim();
   let quoteChar: string | null = null;
   let lastDotIdx = -1;
@@ -133,7 +135,10 @@ function splitDottedRef(raw: string): { table: string; column: string } | null {
   return { table: tablePart, column: columnPart };
 }
 
-function unwrapStatsContainer(params: unknown, methodName: string): unknown {
+export function unwrapStatsContainer(
+  params: unknown,
+  methodName: string,
+): unknown {
   if (isNonPlainStatsObject(params)) {
     return INVALID_STATS_INPUT;
   }

@@ -1,5 +1,5 @@
 /**
- * Target Schema & Dynamic Numeric Column Helpers for sqlite_stats_basic and sqlite_stats_count
+ * Target Schema & Dynamic Numeric Column Helpers for Stats Tools
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -186,4 +186,103 @@ export async function assertDynamicNumericColumn(
       },
     );
   }
+}
+
+/**
+ * Schema-aware dotted `table.column` resolver when `table` or `column` is omitted.
+ */
+export async function resolveDottedWithOptionalSchema(
+  adapter: SqliteAdapter,
+  dottedInput: string,
+  schemaHint: unknown,
+): Promise<{ table: string; column: string } | null> {
+  if (typeof schemaHint === "string") {
+    const cleanSchema = unquoteIdentifier(schemaHint.trim()).trim();
+    if (cleanSchema !== "" && !cleanSchema.includes(".")) {
+      const withSchema = await resolveDottedTableAndColumn(
+        adapter,
+        `${cleanSchema}.${unquoteIdentifier(dottedInput)}`,
+      );
+      if (withSchema !== null) {
+        const rawTbl = withSchema.table;
+        const lowerTbl = rawTbl.toLowerCase();
+        const barePrefix = `${cleanSchema.toLowerCase()}.`;
+        const quotedPrefix = `${quoteSingleIdentifier(cleanSchema).toLowerCase()}.`;
+        const tbl = lowerTbl.startsWith(barePrefix)
+          ? rawTbl.slice(barePrefix.length)
+          : lowerTbl.startsWith(quotedPrefix)
+            ? rawTbl.slice(quotedPrefix.length)
+            : rawTbl;
+        return { table: tbl, column: withSchema.column };
+      }
+    }
+  }
+  return resolveDottedTableAndColumn(adapter, dottedInput);
+}
+
+/**
+ * Dynamic numeric check for `sqlite_stats_group_by` when `stat !== "count"` and
+ * every returned group's `_mcp_stat_value` is `null` (or 0 groups matched).
+ * Skips scanning data when `pragma_table_xinfo` reports an explicit numeric type.
+ */
+export async function assertGroupByDynamicNumericColumn(
+  adapter: SqliteAdapter,
+  effectiveTable: string,
+  tableCheck: { schema: string; table: string },
+  resolvedCol: string,
+  requestedColumn: string,
+  safeTable: string,
+  quotedCol: string,
+  whereClauseSql: string,
+  whereParams: unknown[],
+): Promise<void> {
+  const pragmaQuery = tableCheck.schema
+    ? "SELECT name, type FROM pragma_table_xinfo(?, ?)"
+    : "SELECT name, type FROM pragma_table_xinfo(?)";
+  const pragmaParams: unknown[] = tableCheck.schema
+    ? [tableCheck.table, tableCheck.schema]
+    : [tableCheck.table];
+
+  let pragmaRows: Record<string, unknown>[];
+  try {
+    const pragmaRes = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+    pragmaRows = pragmaRes.rows ?? [];
+  } catch {
+    return;
+  }
+
+  const matchedRow = pragmaRows.find(
+    (r) =>
+      typeof r["name"] === "string" &&
+      r["name"].toLowerCase() === resolvedCol.toLowerCase(),
+  );
+  const declType =
+    typeof matchedRow?.["type"] === "string"
+      ? matchedRow["type"].trim().toLowerCase()
+      : "";
+  if (declType !== "" && declType !== "any") {
+    return;
+  }
+
+  let countSql = `SELECT COUNT(CASE WHEN typeof(${quotedCol}) IN ('integer', 'real') AND ${quotedCol} > -9e999 AND ${quotedCol} < 9e999 THEN 1 END) as cnt, COUNT(CASE WHEN typeof(${quotedCol}) IN ('text', 'blob') THEN 1 END) as nonnum_count FROM ${safeTable}`;
+  if (whereClauseSql !== "") {
+    countSql += ` WHERE ${whereClauseSql}`;
+  }
+  const countRes = await adapter.executeReadQuery(countSql, whereParams);
+  const cnt = Number(countRes.rows?.[0]?.["cnt"] ?? 0);
+  if (cnt > 0) {
+    return;
+  }
+  const nonnumCount = Number(countRes.rows?.[0]?.["nonnum_count"] ?? 0);
+  await assertDynamicNumericColumn(
+    adapter,
+    effectiveTable,
+    tableCheck,
+    resolvedCol,
+    requestedColumn,
+    safeTable,
+    quotedCol,
+    whereClauseSql,
+    nonnumCount,
+  );
 }

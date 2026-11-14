@@ -46,7 +46,7 @@ export function getStatsBasicConditionOptionKeys(
             "agg",
             "aggregate",
             "aggregation",
-            ...(["fn", "func"].filter((k) => {
+            ...(["fn", "func", "operation"].filter((k) => {
               const v: unknown = Reflect.get(arg, k);
               return (
                 typeof v === "string" &&

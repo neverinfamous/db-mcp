@@ -2,6 +2,14 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
+export {
+  HistogramSchema,
+  HistogramValidationSchema,
+  StatsHistogramOutputSchema,
+  preprocessHistogramInput,
+  type HistogramInput,
+} from "./groupby-and-histogram.js";
+
 const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -147,30 +155,6 @@ export const StatsPercentileOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const StatsHistogramOutputSchema = z
-  .object({
-    success: z.boolean(),
-    column: z.string().optional(),
-    range: z
-      .object({
-        min: z.number(),
-        max: z.number(),
-      })
-      .optional(),
-    bucketSize: z.number().optional(),
-    buckets: z
-      .array(
-        z.object({
-          bucket: z.number().optional(),
-          min: z.number(),
-          max: z.number(),
-          count: z.number(),
-        }),
-      )
-      .optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
-
 const nullToUndefined = (v: unknown): unknown => {
   const unwrapped = unwrapSingleValue(v);
   return unwrapped === null ? undefined : unwrapped;
@@ -187,26 +171,6 @@ const nullOrBlankToUndefined = (v: unknown): unknown => {
     ? undefined
     : unwrapped;
 };
-
-export const HistogramSchema = z.object({
-  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
-  tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Numeric column"),
-  columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
-  buckets: z.preprocess(
-    coerceOptionalNumber,
-    z.number().int().min(1).max(100).optional().default(10).describe("Number of buckets"),
-  ),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .preprocess(nullToUndefined, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
-});
 
 export const PercentileSchema = z.object({
   table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
@@ -249,8 +213,6 @@ export const FrequencySchema = z.object({
     .preprocess(nullOrBlankToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
-
-export type HistogramInput = z.infer<typeof HistogramSchema>;
 
 export type PercentileInput = z.infer<typeof PercentileSchema>;
 

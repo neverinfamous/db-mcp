@@ -4,10 +4,14 @@ import {
   validateTableExists,
   formatStatTable,
   buildStatWhereClause,
-  resolveStatWhereAliases,
   unwrapStatsTupleOrMapParams,
   resolveDottedTableAndColumn,
 } from "./helpers.js";
+import {
+  assertDynamicNumericColumn,
+  resolveDottedWithOptionalSchema,
+  resolveExplicitStatsSchemaTarget,
+} from "./basic-count-target.js";
 import { splitDottedTableColumn } from "./basic.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -22,12 +26,16 @@ import {
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
+  ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { resolveAliasesMoved } from "../../types.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import { unwrapSingleStatsValue } from "../../schemas/stats/basic-count-preprocess.js";
 import {
   StatsHistogramOutputSchema,
   HistogramSchema,
+  HistogramValidationSchema,
+  preprocessHistogramInput,
 } from "../../schemas/stats.js";
 import { rowNumber } from "../../../../utils/row-accessors.js";
 
@@ -45,30 +53,9 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Histogram"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const unwrappedParams = unwrapStatsTupleOrMapParams(
+        const unwrappedRaw = unwrapStatsTupleOrMapParams(
           params,
           "statsHistogram",
-        );
-        let aliasedParams = resolveStatWhereAliases(
-          resolveAliasesMoved(unwrappedParams, {
-            tableName: "table",
-            name: "table",
-            tbl: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            valueColumn: "column",
-            targetColumn: "column",
-            numBuckets: "buckets",
-            bins: "buckets",
-            nbins: "buckets",
-            bucketCount: "buckets",
-            binCount: "buckets",
-            tiles: "buckets",
-            groups: "buckets",
-            n: "buckets",
-            count: "buckets",
-          }),
         );
         const isUnsetStr = (v: unknown): boolean =>
           v === undefined ||
@@ -79,46 +66,133 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
               .replace(/^["'`[]|["'`\]]$/g, "")
               .trim() === "");
         let unsplitTableOrColumnInput: string | undefined;
-        if (
-          typeof aliasedParams === "object" &&
-          aliasedParams !== null &&
-          !Array.isArray(aliasedParams)
-        ) {
-          const rec = aliasedParams as Record<string, unknown>;
-          if (typeof rec["table"] === "string" && isUnsetStr(rec["column"])) {
-            const split =
-              (await resolveDottedTableAndColumn(adapter, rec["table"])) ??
-              splitDottedTableColumn(rec["table"]) ??
-              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
+        let candidateParams: unknown = params;
+
+        if (isRecord(unwrappedRaw)) {
+          const pickFirstNonBlank = (keys: readonly string[]): unknown => {
+            for (const k of keys) {
+              const val = unwrapSingleStatsValue(unwrappedRaw[k]);
+              if (!isUnsetStr(val)) return val;
+            }
+            return undefined;
+          };
+          const rawTable = pickFirstNonBlank([
+            "table",
+            "tableName",
+            "tbl",
+            "name",
+            "table_name",
+          ]);
+          const rawCol = pickFirstNonBlank([
+            "column",
+            "columnName",
+            "col",
+            "field",
+            "valueColumn",
+            "targetColumn",
+            "column_name",
+            "value_column",
+            "target_column",
+          ]);
+          const rawSchema = pickFirstNonBlank([
+            "schema",
+            "database",
+            "db",
+            "alias",
+          ]);
+          if (
+            typeof rawTable === "string" &&
+            rawCol === undefined &&
+            rawTable.includes(".")
+          ) {
+            unsplitTableOrColumnInput = rawTable;
+            const split = await resolveDottedWithOptionalSchema(
+              adapter,
+              rawTable,
+              rawSchema,
+            );
             if (split !== null) {
-              unsplitTableOrColumnInput = rec["table"];
-              rec["table"] = split.table;
-              rec["column"] = split.column;
+              const pre = preprocessHistogramInput(params);
+              if (isRecord(pre)) {
+                candidateParams = {
+                  ...pre,
+                  table: split.table,
+                  column: split.column,
+                };
+              }
             }
           } else if (
-            typeof rec["column"] === "string" &&
-            isUnsetStr(rec["table"])
+            typeof rawCol === "string" &&
+            rawTable === undefined &&
+            rawCol.includes(".")
           ) {
-            const split =
-              (await resolveDottedTableAndColumn(adapter, rec["column"])) ??
-              splitDottedTableColumn(rec["column"]) ??
-              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
+            unsplitTableOrColumnInput = rawCol;
+            const split = await resolveDottedWithOptionalSchema(
+              adapter,
+              rawCol,
+              rawSchema,
+            );
             if (split !== null) {
-              unsplitTableOrColumnInput = rec["column"];
-              rec["table"] = split.table;
-              rec["column"] = split.column;
+              const pre = preprocessHistogramInput(params);
+              if (isRecord(pre)) {
+                candidateParams = {
+                  ...pre,
+                  table: split.table,
+                  column: split.column,
+                };
+              }
             }
           }
         }
-        aliasedParams = resolveStatWhereAliases(aliasedParams);
-        const input = HistogramSchema.parse(aliasedParams);
+
+        const input = HistogramValidationSchema.parse(candidateParams);
 
         let effectiveTable = input.table;
         let effectiveColumn = input.column;
         let tableCheck: { schema: string; table: string };
-        try {
-          tableCheck = await validateTableExists(adapter, effectiveTable);
-        } catch (tableErr: unknown) {
+        if (input.schema !== undefined) {
+          try {
+            const explicitTarget = await resolveExplicitStatsSchemaTarget(
+              adapter,
+              input.schema,
+              effectiveTable,
+              effectiveColumn,
+            );
+            effectiveTable = explicitTarget.effectiveTable;
+            if (explicitTarget.effectiveColumn !== undefined) {
+              effectiveColumn = explicitTarget.effectiveColumn;
+            }
+            tableCheck = explicitTarget.tableCheck;
+          } catch (schemaErr: unknown) {
+            if (
+              unsplitTableOrColumnInput !== undefined &&
+              schemaErr instanceof ResourceNotFoundError &&
+              schemaErr.code === "TABLE_NOT_FOUND"
+            ) {
+              let unsplitExists = false;
+              try {
+                await resolveExplicitStatsSchemaTarget(
+                  adapter,
+                  input.schema,
+                  unsplitTableOrColumnInput,
+                  "*",
+                );
+                unsplitExists = true;
+              } catch {
+                // ignore
+              }
+              if (unsplitExists) {
+                throw new ValidationError(
+                  "column: Invalid input: expected string, received undefined",
+                );
+              }
+            }
+            throw schemaErr;
+          }
+        } else {
+          try {
+            tableCheck = await validateTableExists(adapter, effectiveTable);
+          } catch (tableErr: unknown) {
           if (unsplitTableOrColumnInput !== undefined) {
             let unsplitTableExists = false;
             try {
@@ -250,6 +324,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           }
           if (!recovered) throw tableErr;
           tableCheck = recovered;
+          }
         }
         const resolvedCol = await validateColumnExists(
           adapter,
@@ -272,7 +347,8 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         let minMaxSql = `SELECT 
           CAST(MIN(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) AS REAL) as min_val, 
           CAST(MAX(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) AS REAL) as max_val, 
-          COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as cnt 
+          COUNT(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) as cnt,
+          COUNT(CASE WHEN typeof(${column}) IN ('text', 'blob') THEN 1 END) as nonnum_count
         FROM ${table}`;
         if (whereClauseSql !== "") {
           minMaxSql += ` WHERE ${whereClauseSql}`;
@@ -284,9 +360,25 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
         );
         const rawMin = minMaxResult.rows?.[0]?.["min_val"];
         const rowCount = rowNumber(minMaxResult.rows?.[0], "cnt", 0);
+        const nonnumCount = rowNumber(
+          minMaxResult.rows?.[0],
+          "nonnum_count",
+          0,
+        );
 
-        // Empty table or no non-null values: return empty buckets
+        // Empty table or no non-null values: check dynamic non-numeric columns before returning empty buckets
         if (rowCount === 0 || rawMin === null || rawMin === undefined) {
+          await assertDynamicNumericColumn(
+            adapter,
+            effectiveTable,
+            tableCheck,
+            resolvedCol,
+            effectiveColumn,
+            table,
+            column,
+            whereClauseSql,
+            nonnumCount,
+          );
           return {
             success: true,
             column: resolvedCol,
