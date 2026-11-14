@@ -8,7 +8,7 @@
  * the runtime registration in tool-constants.ts.
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   scopeGrantsToolAccess,
   scopesGrantToolAccess,
@@ -16,7 +16,17 @@ import {
   getRequiredScopeForTool,
   getAccessibleToolGroups,
   getAccessibleTools,
+  registerToolScopes,
+  clearToolScopes,
 } from "../../../src/auth/scopes/enforcement.js";
+
+beforeEach(() => {
+  clearToolScopes();
+});
+
+afterEach(() => {
+  clearToolScopes();
+});
 
 // =============================================================================
 // scopeGrantsToolAccess
@@ -300,5 +310,49 @@ describe("ADMIN_TOOLS coverage", () => {
   it("should grant execute_code with write scope (codemode group)", () => {
     expect(scopeGrantsToolAccess("write", "execute_code")).toBe(true);
     expect(scopeGrantsToolAccess("write", "sqlite_execute_code")).toBe(true);
+  });
+});
+
+// =============================================================================
+// Dynamic toolScopeMap isolation & partial fallback
+// =============================================================================
+
+describe("dynamic registerToolScopes isolation & partial fallback", () => {
+  it("should match both bare and sqlite_-prefixed names when dynamically registered", () => {
+    registerToolScopes(
+      new Map([
+        ["server_info", ["read"]],
+        ["sqlite_create_table", ["write"]],
+      ]),
+    );
+
+    expect(scopeGrantsToolAccess("read", "server_info")).toBe(true);
+    expect(scopeGrantsToolAccess("read", "sqlite_server_info")).toBe(true);
+    expect(scopeGrantsToolAccess("write", "server_info")).toBe(true);
+    expect(scopeGrantsToolAccess("write", "create_table")).toBe(true);
+    expect(scopeGrantsToolAccess("write", "sqlite_create_table")).toBe(true);
+    expect(scopeGrantsToolAccess("read", "create_table")).toBe(false);
+  });
+
+  it("should fall back to static sets when toolScopeMap is only partially populated", () => {
+    registerToolScopes(new Map([["server_info", ["read"]]]));
+
+    expect(scopeGrantsToolAccess("write", "execute_code")).toBe(true);
+    expect(scopeGrantsToolAccess("write", "sqlite_execute_code")).toBe(true);
+    expect(scopeGrantsToolAccess("read", "query_plan")).toBe(true);
+    expect(scopeGrantsToolAccess("write", "write_query")).toBe(true);
+    expect(scopeGrantsToolAccess("write", "vacuum")).toBe(false);
+    expect(scopeGrantsToolAccess("write", "create_table")).toBe(false);
+    expect(scopeGrantsToolAccess("read", "unknown_tool")).toBe(false);
+    expect(scopeGrantsToolAccess("write", "unknown_tool")).toBe(false);
+  });
+
+  it("should restore static ADMIN_TOOLS enforcement after clearToolScopes()", () => {
+    registerToolScopes(new Map([["sqlite_create_table", ["write"]]]));
+    expect(scopeGrantsToolAccess("write", "create_table")).toBe(true);
+
+    clearToolScopes();
+    expect(scopeGrantsToolAccess("write", "create_table")).toBe(false);
+    expect(scopeGrantsToolAccess("write", "sqlite_create_table")).toBe(false);
   });
 });

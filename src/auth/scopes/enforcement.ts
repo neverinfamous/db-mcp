@@ -21,6 +21,13 @@ export function registerToolScopes(map: Map<string, string[]>): void {
 }
 
 /**
+ * Clear dynamically registered tool scopes
+ */
+export function clearToolScopes(): void {
+  toolScopeMap.clear();
+}
+
+/**
  * Check if a scope grants access to a specific tool
  */
 export function scopeGrantsToolAccess(
@@ -35,11 +42,14 @@ export function scopeGrantsToolAccess(
   // Use dynamic scopes if available
   if (toolScopeMap.size > 0) {
     let required = toolScopeMap.get(toolName);
-    if (!required && !toolName.startsWith("sqlite_")) {
-      required = toolScopeMap.get(`sqlite_${toolName}`);
+    if (required === undefined) {
+      const alternateName = toolName.startsWith("sqlite_")
+        ? toolName.slice(7)
+        : `sqlite_${toolName}`;
+      required = toolScopeMap.get(alternateName);
     }
-    
-    if (required) {
+
+    if (required !== undefined) {
       if (required.includes(scope)) {
         return true;
       }
@@ -49,11 +59,14 @@ export function scopeGrantsToolAccess(
       }
       return false;
     }
-    // Fail-closed: unknown tools require admin scope
+  }
+
+  // [INVARIANT] Static admin tools always deny read/write when not overridden dynamically
+  if (ADMIN_TOOLS.has(toolName)) {
     return false;
   }
 
-  // Fallback to legacy logic...
+  // Fallback to static scope sets for unregistered or partial toolScopeMap entries
   if (scope === "write") {
     return WRITE_TOOLS.has(toolName) || READ_ONLY_TOOLS.has(toolName);
   }

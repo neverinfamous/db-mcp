@@ -4,7 +4,7 @@
  * Tests for OAuth scope definitions, hierarchy, and enforcement utilities.
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   SCOPES,
   parseScopes,
@@ -21,8 +21,17 @@ import {
   scopesGrantToolAccess,
   getRequiredScopeForGroup,
   getAccessibleToolGroups,
+  clearToolScopes,
   TOOL_GROUP_SCOPES,
 } from "../scopes/index.js";
+
+beforeEach(() => {
+  clearToolScopes();
+});
+
+afterEach(() => {
+  clearToolScopes();
+});
 
 // =============================================================================
 // parseScopes
