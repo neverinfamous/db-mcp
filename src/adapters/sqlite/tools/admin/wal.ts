@@ -16,7 +16,23 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
-import { WalSchema, WalOutputSchema } from "../../schemas/admin.js";
+import {
+  WalOutputSchema,
+  WalSchema,
+  WalValidationSchema,
+} from "../../schemas/admin.js";
+import {
+  copySafePlainRecord,
+  isMapValue,
+  isSetValue,
+  isUnknownArray,
+} from "../../schemas/admin/backup-analyze-preprocess.js";
+import { extractSafeAdminRecord } from "../../schemas/admin/reindex-wal-preprocess.js";
+import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+} from "../../../../codemode/normalization/primitives.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 import {
   getAttachedDatabaseNames,
@@ -44,39 +60,45 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
       let resolvedSchema: string | undefined;
       try {
         const start = Date.now();
-        let normalizedParams: unknown =
-          params instanceof Map ||
-          Object.prototype.toString.call(params) === "[object Map]"
-            ? Object.fromEntries(params as Iterable<[PropertyKey, unknown]>)
-            : params;
+        let normalizedParams: unknown = params;
+        if (isMapValue(params)) {
+          normalizedParams = extractSafeAdminRecord(params);
+        } else if (
+          isRecord(params) &&
+          !Array.isArray(params) &&
+          !isSetValue(params)
+        ) {
+          normalizedParams = extractSafeAdminRecord(params);
+        }
         const unwrapSingleStr = (v: unknown): string | undefined => {
-          const item =
-            v instanceof Set ||
-            Object.prototype.toString.call(v) === "[object Set]"
-              ? (() => {
-                  const arr = Array.from(v as Iterable<unknown>);
-                  return arr.length === 1 ? arr[0] : v;
-                })()
-              : Array.isArray(v) && v.length === 1
-                ? (v as unknown[])[0]
-                : v;
+          let item: unknown = v;
+          if (isSetValue(v)) {
+            if (!hasExtraContainerProperties(v, false)) {
+              const arr = Array.from(v);
+              if (arr.length === 1) {
+                item = arr[0];
+              }
+            }
+          } else if (isUnknownArray(v)) {
+            if (!hasExtraContainerProperties(v, true) && v.length === 1) {
+              item = v[0];
+            }
+          }
           return typeof item === "string" && item.trim() !== ""
             ? item
             : undefined;
         };
         if (
-          typeof normalizedParams === "object" &&
-          normalizedParams !== null &&
-          !Array.isArray(normalizedParams) &&
-          !(normalizedParams instanceof Set) &&
-          Object.prototype.toString.call(normalizedParams) !== "[object Set]"
+          isPlainZeroArgObject(normalizedParams) &&
+          Object.getOwnPropertySymbols(normalizedParams).length === 0 &&
+          !Object.prototype.hasOwnProperty.call(normalizedParams, "__proto__")
         ) {
           const rawAction =
             ("action" in normalizedParams
-              ? unwrapSingleStr(normalizedParams.action)
+              ? unwrapSingleStr(normalizedParams["action"])
               : undefined) ??
             ("operation" in normalizedParams
-              ? unwrapSingleStr(normalizedParams.operation)
+              ? unwrapSingleStr(normalizedParams["operation"])
               : undefined);
           const hasNonEmptyStr = (obj: object, key: string): boolean => {
             if (!(key in obj)) return false;
@@ -86,8 +108,7 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
               ? true
               : typeof v !== "string" &&
                   !Array.isArray(v) &&
-                  !(v instanceof Set) &&
-                  Object.prototype.toString.call(v) !== "[object Set]" &&
+                  !isSetValue(v) &&
                   v !== undefined &&
                   v !== null;
           };
@@ -98,17 +119,17 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
             hasNonEmptyStr(normalizedParams, "alias");
           const modeVal =
             "checkpointMode" in normalizedParams
-              ? unwrapSingleStr(normalizedParams.checkpointMode)
+              ? unwrapSingleStr(normalizedParams["checkpointMode"])
               : undefined;
           const snakeModeVal =
             modeVal === undefined && "checkpoint_mode" in normalizedParams
-              ? unwrapSingleStr(normalizedParams.checkpoint_mode)
+              ? unwrapSingleStr(normalizedParams["checkpoint_mode"])
               : undefined;
           const rawMode =
             modeVal ??
             snakeModeVal ??
             ("mode" in normalizedParams
-              ? unwrapSingleStr(normalizedParams.mode)
+              ? unwrapSingleStr(normalizedParams["mode"])
               : undefined);
           if (
             rawAction !== undefined &&
@@ -127,21 +148,28 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
                 (n) => n.toLowerCase() === cleanCandidate.toLowerCase(),
               );
               if (matchedDb !== undefined) {
-                const clone: Record<string, unknown> = { ...normalizedParams };
-                if (modeVal !== undefined) {
-                  delete clone["checkpointMode"];
-                } else if (snakeModeVal !== undefined) {
-                  delete clone["checkpoint_mode"];
-                } else {
-                  delete clone["mode"];
+                const clone = copySafePlainRecord(normalizedParams);
+                if (isRecord(clone)) {
+                  if (modeVal !== undefined) {
+                    Reflect.deleteProperty(clone, "checkpointMode");
+                  } else if (snakeModeVal !== undefined) {
+                    Reflect.deleteProperty(clone, "checkpoint_mode");
+                  } else {
+                    Reflect.deleteProperty(clone, "mode");
+                  }
+                  Object.defineProperty(clone, "schema", {
+                    value: matchedDb,
+                    enumerable: true,
+                    writable: true,
+                    configurable: true,
+                  });
+                  normalizedParams = clone;
                 }
-                clone["schema"] = matchedDb;
-                normalizedParams = clone;
               }
             }
           }
         }
-        const input = WalSchema.parse(normalizedParams);
+        const input = WalValidationSchema.parse(normalizedParams);
 
         const cleanSchema =
           input.schema !== undefined

@@ -16,7 +16,11 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
-import { ReindexSchema, ReindexOutputSchema } from "../../schemas/admin.js";
+import {
+  ReindexOutputSchema,
+  ReindexSchema,
+  ReindexValidationSchema,
+} from "../../schemas/admin.js";
 import {
   enrichAdminResourceError,
   resolveAdminTarget,
@@ -36,7 +40,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let resolvedTargetInput: string | undefined;
       try {
-        const input = ReindexSchema.parse(params);
+        const input = ReindexValidationSchema.parse(params);
         resolvedTargetInput = input.target;
         const start = Date.now();
 
