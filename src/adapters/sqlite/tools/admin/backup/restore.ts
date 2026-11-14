@@ -14,7 +14,11 @@ import {
   sendProgress,
 } from "../../../../../utils/progress-utils.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
-import { RestoreOutputSchema, RestoreSchema } from "../../../schemas/admin.js";
+import {
+  RestoreOutputSchema,
+  RestoreSchema,
+  RestoreValidationSchema,
+} from "../../../schemas/admin.js";
 import {
   stripSqlCommentsAndLiterals,
   validateDdl,
@@ -52,7 +56,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
 
       try {
-        input = RestoreSchema.parse(params);
+        input = RestoreValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sourcePath: "" };
       }

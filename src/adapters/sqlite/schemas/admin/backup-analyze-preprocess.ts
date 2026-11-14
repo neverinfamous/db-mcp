@@ -29,12 +29,13 @@ export const OptionalAdminString = z.preprocess(
   z.string().optional(),
 );
 
-const isUnknownArray = (val: unknown): val is unknown[] => Array.isArray(val);
+export const isUnknownArray = (val: unknown): val is unknown[] =>
+  Array.isArray(val);
 
-const isSetValue = (val: unknown): val is object & Iterable<unknown> =>
+export const isSetValue = (val: unknown): val is object & Iterable<unknown> =>
   val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
 
-const isMapValue = (
+export const isMapValue = (
   val: unknown,
 ): val is object & Iterable<[unknown, unknown]> =>
   val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
@@ -74,7 +75,7 @@ export const unwrapAdminPathQuotes = (rawVal: unknown): unknown => {
 };
 
 /** Reject non-string / object field values inside scalar string Zod slots. */
-const unwrapScalarFieldOrRejectObject = (
+export const unwrapScalarFieldOrRejectObject = (
   rawVal: unknown,
   unwrapQuotes: boolean,
 ): unknown => {
@@ -239,7 +240,7 @@ export const copySafePlainRecord = (
   return copy;
 };
 
-const extractSafeMapRecord = (
+export const extractSafeMapRecord = (
   mapVal: object & Iterable<[unknown, unknown]>,
 ): Record<string, unknown> | symbol => {
   if (hasExtraContainerProperties(mapVal, false)) {

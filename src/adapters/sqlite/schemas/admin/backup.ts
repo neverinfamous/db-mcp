@@ -12,6 +12,17 @@ import {
   unwrapAdminPathQuotes as unwrapPathQuotes,
   unwrapAdminScalarItem as unwrapSingleCollectionItem,
 } from "./backup-analyze-preprocess.js";
+import {
+  coerceOptimizeBoolean,
+  OptionalOptimizeBoolean,
+} from "./integrity-optimize-preprocess.js";
+import {
+  preprocessRestoreInput,
+  preprocessVerifyBackupInput,
+  RestoreAllowTriggersField,
+  restorePathField,
+  verifyPathField,
+} from "./restore-verify-preprocess.js";
 
 const ATTACH_PATH_ALIASES = ["filePath", "file_path", "path", "file", "targetPath", "target_path", "sourcePath", "source_path"] as const;
 const ATTACH_SCHEMA_ALIASES = ["schema", "database", "db", "name", "target"] as const;
@@ -65,7 +76,7 @@ const unwrapBackupSchemaInput = (val: unknown, primaryKey: string, secondaryKey?
           : isRecord(listVal[1]) ? { alias: listVal[0], ...listVal[1] } : { alias: listVal[0] };
       }
       if (secondaryKey !== undefined) {
-        if (typeof coerceBoolean(listVal[0]) === "boolean" && typeof listVal[1] === "string") {
+        if (typeof coerceOptimizeBoolean(listVal[0]) === "boolean" && typeof listVal[1] === "string") {
           return { [primaryKey]: listVal[1], [secondaryKey]: listVal[0] };
         }
         if (primaryKey === "filepath" && secondaryKey === "alias") {
@@ -137,96 +148,80 @@ export const BackupValidationSchema = z.preprocess(
   BackupPostPreprocessSchema,
 );
 
-const coerceBoolean = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "string") {
-    const lower = String(unwrapPathQuotes(val)).trim().toLowerCase();
-    if (lower === "") return undefined;
-    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
-    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
-  }
-  if (typeof val === "number") return val === 1 ? true : val === 0 ? false : val;
-  if (typeof val === "bigint") return val === 1n ? true : val === 0n ? false : val;
-  return val;
-};
-
-const restorePathField = z.preprocess(
-  unwrapPathQuotes,
-  z.string().trim().min(1, "Source path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters"),
-);
-
-const RESTORE_PATH_ALIASES = [
-  "source_path", "backupPath", "backup_path", "targetPath", "target_path",
-  "outputPath", "output_path", "filePath", "file_path", "filepath",
-  "path", "file", "source", "from", "backup",
-] as const;
-
-export const RestoreSchema = z.preprocess(
-  (val) =>
-    stripNullAliasFields(
-      resolveAliasesMoved(
-        unwrapBackupSchemaInput(val, "sourcePath", "allowTriggers"),
-        { ...Object.fromEntries(RESTORE_PATH_ALIASES.map((k) => [k, "sourcePath"])), allow_triggers: "allowTriggers" },
-      ),
-      [...RESTORE_PATH_ALIASES, "allow_triggers"],
-      "sourcePath",
+export const RestoreSchema = z
+  .object({
+    sourcePath: OptionalAdminString.describe("Path to backup file to restore from"),
+    backupPath: OptionalAdminString.describe("Alias for sourcePath"),
+    targetPath: OptionalAdminString.describe("Alias for sourcePath"),
+    outputPath: OptionalAdminString.describe("Alias for sourcePath"),
+    filePath: OptionalAdminString.describe("Alias for sourcePath"),
+    filepath: OptionalAdminString.describe("Alias for sourcePath"),
+    path: OptionalAdminString.describe("Alias for sourcePath"),
+    file: OptionalAdminString.describe("Alias for sourcePath"),
+    source: OptionalAdminString.describe("Alias for sourcePath"),
+    from: OptionalAdminString.describe("Alias for sourcePath"),
+    backup: OptionalAdminString.describe("Alias for sourcePath"),
+    allowTriggers: OptionalOptimizeBoolean.describe(
+      "If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted.",
     ),
-  z
-    .object({
-      sourcePath: restorePathField.describe("Path to backup file to restore from"),
-      backupPath: restorePathField.optional().describe("Alias for sourcePath"),
-      targetPath: restorePathField.optional().describe("Alias for sourcePath"),
-      outputPath: restorePathField.optional().describe("Alias for sourcePath"),
-      filePath: restorePathField.optional().describe("Alias for sourcePath"),
-      filepath: restorePathField.optional().describe("Alias for sourcePath"),
-      path: restorePathField.optional().describe("Alias for sourcePath"),
-      file: restorePathField.optional().describe("Alias for sourcePath"),
-      source: restorePathField.optional().describe("Alias for sourcePath"),
-      from: restorePathField.optional().describe("Alias for sourcePath"),
-      backup: restorePathField.optional().describe("Alias for sourcePath"),
-      allowTriggers: z.preprocess(
-        coerceBoolean,
-        z.boolean().optional().default(false).describe("If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted."),
-      ),
-    })
-    .strict(),
+  })
+  .strict();
+
+export const RestorePostPreprocessSchema = z
+  .object({
+    sourcePath: restorePathField.describe("Path to backup file to restore from"),
+    backupPath: restorePathField.optional().describe("Alias for sourcePath"),
+    targetPath: restorePathField.optional().describe("Alias for sourcePath"),
+    outputPath: restorePathField.optional().describe("Alias for sourcePath"),
+    filePath: restorePathField.optional().describe("Alias for sourcePath"),
+    filepath: restorePathField.optional().describe("Alias for sourcePath"),
+    path: restorePathField.optional().describe("Alias for sourcePath"),
+    file: restorePathField.optional().describe("Alias for sourcePath"),
+    source: restorePathField.optional().describe("Alias for sourcePath"),
+    from: restorePathField.optional().describe("Alias for sourcePath"),
+    backup: restorePathField.optional().describe("Alias for sourcePath"),
+    allowTriggers: RestoreAllowTriggersField,
+  })
+  .strict();
+
+export const RestoreValidationSchema = z.preprocess(
+  preprocessRestoreInput,
+  RestorePostPreprocessSchema,
 );
 
-const verifyPathField = z.preprocess(
-  unwrapPathQuotes,
-  z.string().trim().min(1, "Backup path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters"),
-);
+export const VerifyBackupSchema = z
+  .object({
+    backupPath: OptionalAdminString.describe("Path to backup file to verify"),
+    sourcePath: OptionalAdminString.describe("Alias for backupPath"),
+    targetPath: OptionalAdminString.describe("Alias for backupPath"),
+    outputPath: OptionalAdminString.describe("Alias for backupPath"),
+    filePath: OptionalAdminString.describe("Alias for backupPath"),
+    filepath: OptionalAdminString.describe("Alias for backupPath"),
+    path: OptionalAdminString.describe("Alias for backupPath"),
+    file: OptionalAdminString.describe("Alias for backupPath"),
+    source: OptionalAdminString.describe("Alias for backupPath"),
+    backup: OptionalAdminString.describe("Alias for backupPath"),
+  })
+  .strict();
 
-const VERIFY_PATH_ALIASES = [
-  "backup_path", "sourcePath", "source_path", "targetPath", "target_path",
-  "outputPath", "output_path", "filePath", "file_path", "filepath",
-  "path", "file", "source", "backup",
-] as const;
+export const VerifyBackupPostPreprocessSchema = z
+  .object({
+    backupPath: verifyPathField.describe("Path to backup file to verify"),
+    sourcePath: verifyPathField.optional().describe("Alias for backupPath"),
+    targetPath: verifyPathField.optional().describe("Alias for backupPath"),
+    outputPath: verifyPathField.optional().describe("Alias for backupPath"),
+    filePath: verifyPathField.optional().describe("Alias for backupPath"),
+    filepath: verifyPathField.optional().describe("Alias for backupPath"),
+    path: verifyPathField.optional().describe("Alias for backupPath"),
+    file: verifyPathField.optional().describe("Alias for backupPath"),
+    source: verifyPathField.optional().describe("Alias for backupPath"),
+    backup: verifyPathField.optional().describe("Alias for backupPath"),
+  })
+  .strict();
 
-export const VerifyBackupSchema = z.preprocess(
-  (val) =>
-    stripNullAliasFields(
-      resolveAliasesMoved(
-        unwrapBackupSchemaInput(val, "backupPath"),
-        Object.fromEntries(VERIFY_PATH_ALIASES.map((k) => [k, "backupPath"])),
-      ),
-      VERIFY_PATH_ALIASES,
-      "backupPath",
-    ),
-  z
-    .object({
-      backupPath: verifyPathField.describe("Path to backup file to verify"),
-      sourcePath: verifyPathField.optional().describe("Alias for backupPath"),
-      targetPath: verifyPathField.optional().describe("Alias for backupPath"),
-      outputPath: verifyPathField.optional().describe("Alias for backupPath"),
-      filePath: verifyPathField.optional().describe("Alias for backupPath"),
-      filepath: verifyPathField.optional().describe("Alias for backupPath"),
-      path: verifyPathField.optional().describe("Alias for backupPath"),
-      file: verifyPathField.optional().describe("Alias for backupPath"),
-      source: verifyPathField.optional().describe("Alias for backupPath"),
-      backup: verifyPathField.optional().describe("Alias for backupPath"),
-    })
-    .strict(),
+export const VerifyBackupValidationSchema = z.preprocess(
+  preprocessVerifyBackupInput,
+  VerifyBackupPostPreprocessSchema,
 );
 
 const attachPathFieldSchema = z.preprocess(
@@ -457,8 +452,8 @@ export const DetachDatabaseOutputSchema = z.object({
 }).extend(ErrorResponseFields.shape);
 
 export type BackupInput = z.infer<typeof BackupValidationSchema>;
-export type RestoreInput = z.infer<typeof RestoreSchema>;
-export type VerifyBackupInput = z.infer<typeof VerifyBackupSchema>;
+export type RestoreInput = z.infer<typeof RestoreValidationSchema>;
+export type VerifyBackupInput = z.infer<typeof VerifyBackupValidationSchema>;
 export type AttachDatabaseInput = z.infer<typeof AttachDatabaseSchema>;
 export type DetachDatabaseInput = z.infer<typeof DetachDatabaseSchema>;
 

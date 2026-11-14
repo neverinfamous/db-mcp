@@ -1,0 +1,611 @@
+/**
+ * Restore & Verify Backup Dual-Schema & MCP Integration Tests
+ *
+ * Verifies:
+ * 1. `RestoreSchema` and `VerifyBackupSchema` are pure top-level `.strict()` `ZodObject`
+ *    registration schemas exporting full `tools/list` JSON Schema property descriptions.
+ * 2. `RestoreValidationSchema` and `VerifyBackupValidationSchema` handle aliases, quoted
+ *    paths/booleans, container unwrapping, blank boolean rejection, and non-plain/dirty guards.
+ * 3. End-to-end native `McpServer` + `InMemoryTransport` execution of `sqlite_verify_backup`
+ *    and `sqlite_restore` (including triggers, FTS5, `WITHOUT ROWID`, `sqlite_sequence`,
+ *    0-byte/corrupt files, active transactions, and Code Mode parity).
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  RestoreOutputSchema,
+  RestoreSchema,
+  RestoreValidationSchema,
+  VerifyBackupOutputSchema,
+  VerifyBackupSchema,
+  VerifyBackupValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/admin.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+
+function extractJsonRecord(
+  result: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(result.structuredContent)) {
+    return result.structuredContent;
+  }
+  const items = Array.isArray(result.content) ? result.content : [];
+  for (const item of items) {
+    if (
+      isRecord(item) &&
+      item["type"] === "text" &&
+      typeof item["text"] === "string"
+    ) {
+      const trimmed = item["text"].trim();
+      const jsonText = trimmed.startsWith("{")
+        ? trimmed
+        : (/<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+            trimmed,
+          )?.[1] ?? "");
+      if (jsonText.startsWith("{")) {
+        const parsed: unknown = JSON.parse(jsonText);
+        if (isRecord(parsed)) {
+          return parsed;
+        }
+      }
+    }
+  }
+  throw new Error(`Expected JSON payload, got: ${JSON.stringify(result)}`);
+}
+
+async function createConnectedMcp(
+  adapter: NativeSqliteAdapter,
+  allowedIoRoots?: string[],
+): Promise<{
+  server: McpServer;
+  client: Client;
+  close: () => Promise<void>;
+}> {
+  const server = new McpServer({
+    name: "test-restore-verify",
+    version: "1.0.0",
+  });
+  applyErrorPatch(server);
+  const origGetAllowedIoRoots = adapter.getAllowedIoRoots.bind(adapter);
+  if (allowedIoRoots !== undefined) {
+    adapter.getAllowedIoRoots = () => allowedIoRoots;
+  }
+  adapter.registerTools(server, parseToolFilter("admin"));
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name: "test-client", version: "1.0.0" });
+  await client.connect(clientTransport);
+  return {
+    server,
+    client,
+    close: async () => {
+      adapter.getAllowedIoRoots = origGetAllowedIoRoots;
+      await client.close();
+      await server.close();
+    },
+  };
+}
+
+describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
+  let tmpDir: string;
+  let mainDbPath: string;
+  let validBackupPath: string;
+  let emptyDbPath: string;
+  let corruptHeaderDbPath: string;
+  let corruptBtreeDbPath: string;
+  let dirAsDbPath: string;
+  let missingDbPath: string;
+  let adapter: NativeSqliteAdapter;
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-admin-part3-"));
+    mainDbPath = path.join(tmpDir, "main.db");
+    validBackupPath = path.join(tmpDir, "valid-backup.db");
+    emptyDbPath = path.join(tmpDir, "empty-0bytes.db");
+    corruptHeaderDbPath = path.join(tmpDir, "corrupt-header.db");
+    corruptBtreeDbPath = path.join(tmpDir, "corrupt-btree.db");
+    dirAsDbPath = path.join(tmpDir, "directory-as-file.db");
+    missingDbPath = path.join(tmpDir, "does-not-exist.db");
+
+    fs.writeFileSync(emptyDbPath, Buffer.alloc(0));
+    fs.writeFileSync(
+      corruptHeaderDbPath,
+      "not a valid sqlite database header 1234567890",
+    );
+    fs.mkdirSync(dirAsDbPath);
+
+    adapter = new NativeSqliteAdapter();
+    await adapter.connect({ type: "sqlite", filePath: mainDbPath });
+
+    const initStatements = [
+      `CREATE TABLE items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        price REAL NOT NULL
+      ) STRICT`,
+      `CREATE TABLE items_audit (
+        audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_name TEXT NOT NULL
+      )`,
+      `CREATE TABLE kv_store (
+        k TEXT PRIMARY KEY,
+        v TEXT NOT NULL
+      ) WITHOUT ROWID`,
+      `CREATE INDEX idx_items_name ON items(name)`,
+      `CREATE VIEW item_summary AS SELECT COUNT(*) AS cnt, COALESCE(SUM(price), 0) AS total FROM items`,
+      `CREATE TRIGGER trg_items_audit AFTER INSERT ON items BEGIN
+        INSERT INTO items_audit(item_name) VALUES (NEW.name);
+      END`,
+      `CREATE VIRTUAL TABLE docs_fts USING fts5(title, body)`,
+      `INSERT INTO items (name, price) VALUES ('Widget', 10.5), ('Gadget', 25.0)`,
+      `INSERT INTO kv_store (k, v) VALUES ('mode', 'strict')`,
+      `INSERT INTO docs_fts (title, body) VALUES ('Restore Guide', 'Native backup and verification')`,
+    ];
+    for (const stmt of initStatements) {
+      await adapter.rawQuery(stmt);
+    }
+  });
+
+  afterEach(() => {
+    clearToolScopes();
+  });
+
+  afterAll(async () => {
+    await adapter.disconnect();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("exports pure strict ZodObject registration schemas with complete MCP JSON Schema metadata", async () => {
+    expect(RestoreSchema).toBeInstanceOf(z.ZodObject);
+    expect(VerifyBackupSchema).toBeInstanceOf(z.ZodObject);
+
+    const restoreJson = z.toJSONSchema(RestoreSchema, { io: "input" });
+    expect(restoreJson["type"]).toBe("object");
+    expect(restoreJson["additionalProperties"]).toBe(false);
+    const restoreProps = restoreJson["properties"] as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(restoreProps["sourcePath"]).toMatchObject({
+      type: "string",
+      description: expect.stringContaining("restore"),
+    });
+    expect(restoreProps["allowTriggers"]).toMatchObject({
+      type: "boolean",
+      description: expect.stringContaining("triggers"),
+    });
+    for (const alias of [
+      "backupPath",
+      "targetPath",
+      "outputPath",
+      "filePath",
+      "filepath",
+      "path",
+      "file",
+      "source",
+      "from",
+      "backup",
+    ]) {
+      expect(restoreProps[alias]).toMatchObject({ type: "string" });
+    }
+
+    const verifyJson = z.toJSONSchema(VerifyBackupSchema, { io: "input" });
+    expect(verifyJson["type"]).toBe("object");
+    expect(verifyJson["additionalProperties"]).toBe(false);
+    const verifyProps = verifyJson["properties"] as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(verifyProps["backupPath"]).toMatchObject({
+      type: "string",
+      description: expect.stringContaining("verify"),
+    });
+    for (const alias of [
+      "sourcePath",
+      "targetPath",
+      "outputPath",
+      "filePath",
+      "filepath",
+      "path",
+      "file",
+      "source",
+      "backup",
+    ]) {
+      expect(verifyProps[alias]).toMatchObject({ type: "string" });
+    }
+
+    const mcp = await createConnectedMcp(adapter, [tmpDir]);
+    try {
+      const listed = await mcp.client.listTools();
+      const restoreTool = listed.tools.find((t) => t.name === "sqlite_restore");
+      const verifyTool = listed.tools.find(
+        (t) => t.name === "sqlite_verify_backup",
+      );
+      expect(restoreTool?.inputSchema.properties).toHaveProperty("sourcePath");
+      expect(restoreTool?.inputSchema.properties).toHaveProperty(
+        "allowTriggers",
+      );
+      expect(restoreTool?.inputSchema.additionalProperties).toBe(false);
+      expect(verifyTool?.inputSchema.properties).toHaveProperty("backupPath");
+      expect(verifyTool?.inputSchema.additionalProperties).toBe(false);
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("preserves aliases, idempotent registration->validation roundtrips, and rejects blank/non-plain/dirty inputs", () => {
+    expect(
+      RestoreValidationSchema.parse(
+        RestoreSchema.parse({
+          sourcePath: '  "/tmp/bak.db"  ',
+          allowTriggers: true,
+        }),
+      ),
+    ).toEqual({
+      sourcePath: "/tmp/bak.db",
+      allowTriggers: true,
+    });
+
+    expect(
+      RestoreValidationSchema.parse(
+        RestoreSchema.parse({
+          sourcePath: null,
+          targetPath: "/tmp/bak.db",
+          allowTriggers: null,
+        }),
+      ),
+    ).toEqual({
+      sourcePath: "/tmp/bak.db",
+      allowTriggers: false,
+    });
+
+    expect(
+      VerifyBackupValidationSchema.parse(
+        VerifyBackupSchema.parse({
+          backupPath: null,
+          outputPath: ' "/tmp/bak.db" ',
+        }),
+      ),
+    ).toEqual({
+      backupPath: "/tmp/bak.db",
+    });
+
+    expect(
+      RestoreValidationSchema.parse({
+        sourcePath: "",
+        backupPath: "/tmp/bak.db",
+        allow_triggers: '"yes"',
+      }),
+    ).toEqual({
+      sourcePath: "/tmp/bak.db",
+      allowTriggers: true,
+    });
+
+    expect(
+      RestoreSchema.safeParse({
+        sourcePath: "/tmp/bak.db",
+        allowTriggers: "",
+      }).success,
+    ).toBe(false);
+
+    const invalidRestoreCases: unknown[] = [
+      {},
+      { sourcePath: "" },
+      { sourcePath: "   " },
+      { sourcePath: null },
+      { sourcePath: "/tmp/bak.db", allowTriggers: "" },
+      { sourcePath: "/tmp/bak.db", allowTriggers: "   " },
+      { sourcePath: "/tmp/bak.db", allow_triggers: "" },
+      { sourcePath: "/tmp/bak.db", allowTriggers: "maybe" },
+      { sourcePath: "/tmp/bak.db", allowTriggers: 2 },
+      { sourcePath: "/tmp/bak.db", allowTriggers: {} },
+      { sourcePath: "/tmp/bak.db", allowTriggers: new Date() },
+      { sourcePath: "/tmp/bak.db", extraParam: true },
+      { sourcePath: { nested: "/tmp/bak.db" } },
+      { sourcePath: new Date() },
+      new Date(),
+      /regex/,
+      new Error("err"),
+      new URL("file:///tmp/bak.db"),
+      new Uint8Array([1, 2]),
+      Object.create({ sourcePath: "/tmp/bak.db" }),
+      [new Date()],
+      ["/tmp/bak.db", new Date()],
+      [{ sourcePath: "/tmp/bak.db" }, { allowTriggers: true }],
+      JSON.parse('{"sourcePath":"/tmp/bak.db","__proto__":{"polluted":true}}'),
+      { sourcePath: "/tmp/bak.db", [Symbol("sym")]: 1 },
+    ];
+
+    for (const bad of invalidRestoreCases) {
+      expect(RestoreValidationSchema.safeParse(bad).success).toBe(false);
+    }
+
+    const dirtyArray = Object.assign(["/tmp/bak.db"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["/tmp/bak.db"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["sourcePath", "/tmp/bak.db"]]), {
+      extra: 1,
+    });
+    expect(RestoreValidationSchema.safeParse(dirtyArray).success).toBe(false);
+    expect(RestoreValidationSchema.safeParse(dirtySet).success).toBe(false);
+    expect(RestoreValidationSchema.safeParse(dirtyMap).success).toBe(false);
+    expect(
+      RestoreValidationSchema.safeParse({ sourcePath: dirtyArray }).success,
+    ).toBe(false);
+
+    const invalidVerifyCases: unknown[] = [
+      {},
+      { backupPath: "" },
+      { backupPath: "   " },
+      { backupPath: null },
+      { backupPath: "/tmp/bak.db", extraParam: true },
+      { backupPath: { nested: "/tmp/bak.db" } },
+      { backupPath: new Date() },
+      new Date(),
+      ["/tmp/bak.db", "/tmp/other.db"],
+      dirtyArray,
+      dirtySet,
+      dirtyMap,
+      { backupPath: dirtyArray },
+      JSON.parse('{"backupPath":"/tmp/bak.db","__proto__":{"polluted":true}}'),
+      { backupPath: "/tmp/bak.db", [Symbol("sym")]: 1 },
+    ];
+
+    for (const bad of invalidVerifyCases) {
+      expect(VerifyBackupValidationSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it("verifies and restores databases over real MCP InMemoryTransport while guarding edge and error cases", async () => {
+    const mcp = await createConnectedMcp(adapter, [tmpDir]);
+    try {
+      const bakRes = extractJsonRecord(
+        await mcp.client.callTool({
+          name: "sqlite_backup",
+          arguments: { targetPath: validBackupPath },
+        }),
+      );
+      expect(bakRes["success"]).toBe(true);
+
+      const rawBak = fs.readFileSync(validBackupPath);
+      const corruptChunk = Buffer.from(rawBak.subarray(0, Math.min(rawBak.length, 32768)));
+      if (corruptChunk.length > 8192) {
+        corruptChunk.fill(0xff, 4200, 8192);
+      }
+      fs.writeFileSync(corruptBtreeDbPath, corruptChunk);
+
+      // Verify happy paths (primary, alias, null canonical + alias, quoted)
+      for (const args of [
+        { backupPath: validBackupPath },
+        { sourcePath: validBackupPath },
+        { backupPath: null, outputPath: `  "${validBackupPath}"  ` },
+      ]) {
+        const res = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_verify_backup",
+            arguments: args,
+          }),
+        );
+        expect(VerifyBackupOutputSchema.safeParse(res).success).toBe(true);
+        expect(res).toMatchObject({
+          success: true,
+          valid: true,
+          integrity: "ok",
+        });
+        expect(res["pageCount"]).toBeGreaterThan(0);
+        expect(res["pageSize"]).toBeGreaterThan(0);
+      }
+
+      // Verify error / invalid backup edge cases
+      const verifyEmpty = extractJsonRecord(
+        await mcp.client.callTool({
+          name: "sqlite_verify_backup",
+          arguments: { backupPath: emptyDbPath },
+        }),
+      );
+      expect(VerifyBackupOutputSchema.safeParse(verifyEmpty).success).toBe(true);
+      expect(verifyEmpty).toMatchObject({
+        success: true,
+        valid: false,
+        pageCount: 0,
+        pageSize: 0,
+        integrity: "errors_found",
+      });
+
+      for (const [args, expectedCode] of [
+        [{}, "VALIDATION_ERROR"],
+        [{ backupPath: "" }, "VALIDATION_ERROR"],
+        [{ backupPath: corruptHeaderDbPath }, "ATTACH_FAILED"],
+        [{ backupPath: corruptBtreeDbPath }, "ATTACH_FAILED"],
+        [{ backupPath: missingDbPath }, "FILE_NOT_FOUND"],
+        [{ backupPath: dirAsDbPath }, "FILE_NOT_FOUND"],
+        [{ backupPath: mainDbPath }, "INVALID_SOURCE"],
+        [{ backupPath: "../outside.db" }, "SECURITY_ERROR"],
+        [{ backupPath: `file:///${validBackupPath.replaceAll("\\", "/")}` }, "SECURITY_ERROR"],
+      ] as const) {
+        const errRes = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_verify_backup",
+            arguments: args,
+          }),
+        );
+        expect(VerifyBackupOutputSchema.safeParse(errRes).success).toBe(true);
+        expect(errRes["success"]).toBe(false);
+        expect(errRes["code"]).toBe(expectedCode);
+      }
+
+      // Restore error paths BEFORE mutating data (verify data remains intact!)
+      for (const [args, expectedCode] of [
+        [{}, "VALIDATION_ERROR"],
+        [{ sourcePath: "" }, "VALIDATION_ERROR"],
+        [{ sourcePath: corruptHeaderDbPath }, "ATTACH_FAILED"],
+        [{ sourcePath: corruptBtreeDbPath }, "ATTACH_FAILED"],
+        [{ sourcePath: missingDbPath }, "FILE_NOT_FOUND"],
+        [{ sourcePath: dirAsDbPath }, "FILE_NOT_FOUND"],
+        [{ sourcePath: mainDbPath }, "INVALID_SOURCE"],
+        [{ sourcePath: "../outside.db" }, "SECURITY_ERROR"],
+        [
+          { sourcePath: `file:///${validBackupPath.replaceAll("\\", "/")}` },
+          "SECURITY_ERROR",
+        ],
+        [{ sourcePath: validBackupPath, allowTriggers: "" }, "VALIDATION_ERROR"],
+        [
+          { sourcePath: validBackupPath, allowTriggers: "maybe" },
+          "VALIDATION_ERROR",
+        ],
+        [{ sourcePath: validBackupPath, extraKey: true }, "VALIDATION_ERROR"],
+      ] as const) {
+        const errRes = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_restore",
+            arguments: args,
+          }),
+        );
+        expect(RestoreOutputSchema.safeParse(errRes).success).toBe(true);
+        expect(errRes["success"]).toBe(false);
+        expect(errRes["code"]).toBe(expectedCode);
+      }
+
+      const emptyRestoreRes = extractJsonRecord(
+        await mcp.client.callTool({
+          name: "sqlite_restore",
+          arguments: { sourcePath: emptyDbPath },
+        }),
+      );
+      expect(RestoreOutputSchema.safeParse(emptyRestoreRes).success).toBe(true);
+      expect(emptyRestoreRes["success"]).toBe(false);
+
+      const intactItems = await adapter.executeReadQuery(
+        "SELECT name FROM items ORDER BY id",
+      );
+      expect(intactItems.rows?.map((r) => r["name"])).toEqual([
+        "Widget",
+        "Gadget",
+      ]);
+
+      // Active transaction guard: sqlite_restore must fail cleanly without modifying data
+      await adapter.rawQuery("BEGIN");
+      try {
+        const txErrRes = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_restore",
+            arguments: { sourcePath: validBackupPath },
+          }),
+        );
+        expect(RestoreOutputSchema.safeParse(txErrRes).success).toBe(true);
+        expect(txErrRes["success"]).toBe(false);
+        expect(txErrRes["code"]).toBe("TRANSACTION_CONFLICT");
+      } finally {
+        await adapter.rawQuery("ROLLBACK");
+      }
+
+      // Mutate database state then restore without triggers
+      for (const stmt of [
+        "DROP VIEW item_summary",
+        "DROP TRIGGER trg_items_audit",
+        "DELETE FROM items",
+        "DELETE FROM items_audit",
+        "INSERT INTO items (name, price) VALUES ('Mutated', 999)",
+      ]) {
+        await adapter.rawQuery(stmt);
+      }
+
+      const restoreDefault = extractJsonRecord(
+        await mcp.client.callTool({
+          name: "sqlite_restore",
+          arguments: { backupPath: validBackupPath },
+        }),
+      );
+      expect(RestoreOutputSchema.safeParse(restoreDefault).success).toBe(true);
+      expect(restoreDefault["success"]).toBe(true);
+
+      const restoredRows = await adapter.executeReadQuery(
+        "SELECT name, price FROM items ORDER BY id",
+      );
+      expect(restoredRows.rows).toEqual([
+        { name: "Widget", price: 10.5 },
+        { name: "Gadget", price: 25 },
+      ]);
+      const viewCheck = await adapter.executeReadQuery(
+        "SELECT cnt, total FROM item_summary",
+      );
+      expect(viewCheck.rows).toEqual([{ cnt: 2, total: 35.5 }]);
+      const kvCheck = await adapter.executeReadQuery(
+        "SELECT k, v FROM kv_store",
+      );
+      expect(kvCheck.rows).toEqual([{ k: "mode", v: "strict" }]);
+      const ftsCheck = await adapter.executeReadQuery(
+        "SELECT title FROM docs_fts WHERE docs_fts MATCH 'Native'",
+      );
+      expect(ftsCheck.rows).toEqual([{ title: "Restore Guide" }]);
+      const triggersAfterDefault = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger'",
+      );
+      expect(triggersAfterDefault.rows).toHaveLength(0);
+
+      // Restore WITH allowTriggers: true
+      const restoreWithTriggers = extractJsonRecord(
+        await mcp.client.callTool({
+          name: "sqlite_restore",
+          arguments: { sourcePath: validBackupPath, allowTriggers: true },
+        }),
+      );
+      expect(RestoreOutputSchema.safeParse(restoreWithTriggers).success).toBe(
+        true,
+      );
+      expect(restoreWithTriggers["success"]).toBe(true);
+
+      const triggersAfterAllow = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger'",
+      );
+      expect(triggersAfterAllow.rows?.map((r) => r["name"])).toEqual([
+        "trg_items_audit",
+      ]);
+
+      await adapter.rawQuery(
+        "INSERT INTO items (name, price) VALUES ('PostRestore', 5.0)",
+      );
+      const auditCheck = await adapter.executeReadQuery(
+        "SELECT item_name FROM items_audit",
+      );
+      expect(auditCheck.rows?.map((r) => r["item_name"])).toContain(
+        "PostRestore",
+      );
+
+      // Verify Code Mode parity through createSqliteApi sandbox bindings
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-cm-admin-part3",
+        scopes: ["read", "write", "admin"],
+      }).createSandboxBindings() as {
+        admin: {
+          verifyBackup: (
+            ...args: unknown[]
+          ) => Promise<Record<string, unknown>>;
+          restore: (...args: unknown[]) => Promise<Record<string, unknown>>;
+        };
+      };
+      const codeVerify = await api.admin.verifyBackup(validBackupPath);
+      expect(codeVerify).toMatchObject({
+        success: true,
+        valid: true,
+        integrity: "ok",
+      });
+      const codeRestore = await api.admin.restore(validBackupPath, true);
+      expect(codeRestore).toMatchObject({ success: true });
+    } finally {
+      await mcp.close();
+    }
+  });
+});

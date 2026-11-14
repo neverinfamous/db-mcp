@@ -25,6 +25,7 @@ import { rowNumber } from "../../../../utils/row-accessors.js";
 import {
   VerifyBackupOutputSchema,
   VerifyBackupSchema,
+  VerifyBackupValidationSchema,
 } from "../../schemas/admin.js";
 import {
   assertNoActiveTransaction,
@@ -45,7 +46,7 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = VerifyBackupSchema.parse(params);
+        input = VerifyBackupValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), backupPath: "" };
       }
