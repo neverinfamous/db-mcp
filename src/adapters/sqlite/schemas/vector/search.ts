@@ -3,7 +3,6 @@
  */
 
 import { z } from "zod";
-import { isPlainZeroArgObject } from "../../../../codemode/normalization/primitives.js";
 import { nullToUndefined } from "../text/search-helpers.js";
 import { OptionalWhereConditionsSchema, WhereConditionSchema } from "../where.js";
 import {
@@ -14,15 +13,9 @@ import {
 import {
   coerceReturnColumns,
   normalizeVectorMetric,
-  normalizeVectorWhereFields,
 } from "./helpers-id-meta.js";
-import {
-  hasInvalidVectorInputValue,
-  INVALID_VECTOR_INPUT,
-  preprocessStrictVectorParams,
-  VECTOR_BINARY_VALUE_KEYS,
-} from "./helpers-strict.js";
-import { unwrapVectorTupleOrMapParams } from "./helpers-unwrap.js";
+import { VECTOR_BINARY_VALUE_KEYS } from "./helpers-strict.js";
+import { preprocessStrictVectorWhereParams } from "./helpers-where.js";
 
 export const VECTOR_SEARCH_ALIASES: Record<string, string> = {
   tableName: "table",
@@ -359,101 +352,13 @@ export const VectorSearchPostPreprocessSchema = z
   })
   .strict();
 
-function stripInternalConditionMapMarker(val: unknown): unknown {
-  if (
-    typeof val !== "object" ||
-    val === null ||
-    Array.isArray(val) ||
-    !isPlainZeroArgObject(val) ||
-    !("conditions" in val) ||
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.prototype.hasOwnProperty.call(val, "__proto__") ||
-    Object.getOwnPropertyNames(val).includes("__proto__")
-  ) {
-    return val;
-  }
-  const cond: unknown = Reflect.get(val, "conditions");
-  if (!Array.isArray(cond)) {
-    return val;
-  }
-  const desc = Object.getOwnPropertyDescriptor(cond, "_rawConditionMap");
-  if (
-    desc === undefined ||
-    desc.enumerable ||
-    !desc.configurable ||
-    desc.writable ||
-    Object.getOwnPropertySymbols(cond).length > 0 ||
-    Object.prototype.hasOwnProperty.call(cond, "__proto__")
-  ) {
-    return val;
-  }
-  const ownNames = Object.getOwnPropertyNames(cond);
-  for (const key of ownNames) {
-    if (key === "length" || key === "_rawConditionMap") {
-      continue;
-    }
-    const idx = Number(key);
-    if (
-      !Number.isInteger(idx) ||
-      idx < 0 ||
-      idx >= cond.length ||
-      String(idx) !== key
-    ) {
-      return val;
-    }
-  }
-  if (hasInvalidVectorInputValue(desc.value)) {
-    return INVALID_VECTOR_INPUT;
-  }
-  return {
-    ...Object.fromEntries(Object.entries(val)),
-    conditions: Array.from(cond),
-  };
-}
-
 export const VectorSearchValidationSchema = z.preprocess(
-  (val) => {
-    const cleanVal = stripInternalConditionMapMarker(val);
-    if (cleanVal === INVALID_VECTOR_INPUT) {
-      return INVALID_VECTOR_INPUT;
-    }
-    return preprocessStrictVectorParams(cleanVal, {
+  (val) =>
+    preprocessStrictVectorWhereParams(val, {
       aliasMap: VECTOR_SEARCH_ALIASES,
-      unwrap: (input) => unwrapVectorTupleOrMapParams(input, "search", "table"),
+      methodName: "search",
       allowedBinaryKeys: SEARCH_ALLOWED_BINARY_KEYS,
-      postUnwrapNormalize: (record) => {
-        const normalized = normalizeVectorWhereFields(record);
-        if (!isPlainZeroArgObject(normalized)) {
-          return normalized;
-        }
-        const out = Object.fromEntries(Object.entries(normalized));
-        for (const whereKey of ["conditions", "whereClause"] as const) {
-          const rawWhere = out[whereKey];
-          if (typeof rawWhere === "string") {
-            const trimmed = rawWhere.trim();
-            if (
-              (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-              (trimmed.startsWith("[") && trimmed.endsWith("]"))
-            ) {
-              try {
-                const parsedWhere: unknown = JSON.parse(trimmed);
-                if (
-                  typeof parsedWhere === "object" &&
-                  parsedWhere !== null &&
-                  hasInvalidVectorInputValue(parsedWhere)
-                ) {
-                  return INVALID_VECTOR_INPUT;
-                }
-              } catch {
-                // Allow invalid JSON / SQL whereClause to proceed to Zod or SQL validation
-              }
-            }
-          }
-        }
-        return out;
-      },
-    });
-  },
+    }),
   VectorSearchPostPreprocessSchema,
 );
 

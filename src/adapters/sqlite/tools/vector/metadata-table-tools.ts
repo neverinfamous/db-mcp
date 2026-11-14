@@ -14,6 +14,7 @@ import {
 import {
   validateDimensions,
   resolveVectorConditions,
+  resolveVectorDatabaseNotFound,
   verifyVectorColumnsExist,
 } from "./storage.js";
 import { resolveVectorMetadataTarget } from "./metadata-target.js";
@@ -31,15 +32,18 @@ import {
   buildWhereClause,
   getWhereClause,
 } from "../../../../utils/where-clause.js";
+import { ValidationError } from "../../../../utils/errors/index.js";
 import {
-  formatHandlerError,
-  ValidationError,
-} from "../../../../utils/errors/index.js";
-import {
+  VECTOR_COUNT_ALIASES,
+  VECTOR_STATS_ALIASES,
   VectorCountSchema,
+  VectorCountValidationSchema,
   VectorCountOutputSchema,
   VectorStatsSchema,
+  VectorStatsValidationSchema,
   VectorStatsOutputSchema,
+  extractExplicitVectorSchema,
+  unwrapVectorTupleOrMapParams,
 } from "../../schemas/vector.js";
 
 /**
@@ -56,8 +60,14 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Count Vectors"),
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
+      let explicitSchema: string | undefined;
       try {
-        const input = VectorCountSchema.parse(params);
+        explicitSchema = extractExplicitVectorSchema(
+          params,
+          (p) => unwrapVectorTupleOrMapParams(p, "count", "table"),
+          VECTOR_COUNT_ALIASES,
+        );
+        const input = VectorCountValidationSchema.parse(params);
 
         // Validate and quote table and optional vectorColumn (supports literal dotted tables, quoted/qualified columns, and positional schema+table)
         const {
@@ -210,7 +220,11 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
           count,
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        return await resolveVectorDatabaseNotFound(
+          adapter,
+          explicitSchema,
+          error,
+        );
       }
     },
   };
@@ -229,8 +243,14 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     annotations: readOnly("Vector Stats"),
     handler: async (params: unknown, _context: RequestContext) => {
+      let explicitSchema: string | undefined;
       try {
-        const input = VectorStatsSchema.parse(params);
+        explicitSchema = extractExplicitVectorSchema(
+          params,
+          (p) => unwrapVectorTupleOrMapParams(p, "stats", "table"),
+          VECTOR_STATS_ALIASES,
+        );
+        const input = VectorStatsValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         // Validate and quote identifiers (supports literal dotted tables, quoted/qualified columns, and positional schema+table)
@@ -366,10 +386,16 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
+        const resolvedDimensions =
+          expectedDims ??
+          (uniformDims && inferredDims !== null ? inferredDims : undefined);
+
         return {
           success: true,
           sampleSize: validCount,
-          dimensions: expectedDims ?? (uniformDims ? inferredDims : undefined),
+          ...(resolvedDimensions !== undefined
+            ? { dimensions: resolvedDimensions }
+            : {}),
           magnitudeStats: {
             min: minMag,
             max: maxMag,
@@ -377,7 +403,11 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           },
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        return await resolveVectorDatabaseNotFound(
+          adapter,
+          explicitSchema,
+          error,
+        );
       }
     },
   };

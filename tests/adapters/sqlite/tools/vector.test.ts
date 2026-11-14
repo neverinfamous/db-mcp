@@ -1848,7 +1848,7 @@ describe("Vector Tools", () => {
         table: "vec_adv_p4",
       })) as { success: boolean; code?: string };
       expect(badSchemaCount.success).toBe(false);
-      expect(badSchemaCount.code).toBe("TABLE_NOT_FOUND");
+      expect(badSchemaCount.code).toBe("DATABASE_NOT_FOUND");
 
       const trailingSchemaStats = (await api.vector["stats"]?.("vec_adv_p4", {
         schema: "main",
@@ -2566,21 +2566,21 @@ describe("Vector Tools", () => {
         expect(statsSchemaFirstOpts.sampleSize).toBe(1);
         expect(statsSchemaFirstOpts.dimensions).toBe(3);
 
-        // Nonexistent schema returns TABLE_NOT_FOUND consistently across count, stats, and dimensions
+        // Nonexistent schema returns DATABASE_NOT_FOUND for count/stats (and TABLE_NOT_FOUND for dimensions)
         const countMissingSchema = (await api.vector["count"]?.({
           schema: "nonexistent_schema_xyz",
           table: "aux_vecs",
           vectorColumn: "vector",
         })) as { success: boolean; code: string };
         expect(countMissingSchema.success).toBe(false);
-        expect(countMissingSchema.code).toBe("TABLE_NOT_FOUND");
+        expect(countMissingSchema.code).toBe("DATABASE_NOT_FOUND");
 
         const statsMissingSchema = (await api.vector["stats"]?.({
           schema: "nonexistent_schema_xyz",
           table: "aux_vecs",
         })) as { success: boolean; code: string };
         expect(statsMissingSchema.success).toBe(false);
-        expect(statsMissingSchema.code).toBe("TABLE_NOT_FOUND");
+        expect(statsMissingSchema.code).toBe("DATABASE_NOT_FOUND");
 
         const dimsMissingSchema = (await api.vector["dimensions"]?.({
           schema: "nonexistent_schema_xyz",

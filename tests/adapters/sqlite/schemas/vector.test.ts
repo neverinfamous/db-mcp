@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   VectorStoreValidationSchema,
   VectorBatchStoreValidationSchema,
-  VectorCountSchema,
-  VectorStatsSchema,
+  VectorCountValidationSchema,
+  VectorStatsValidationSchema,
   VectorDimensionsSchema,
   VectorDeleteValidationSchema,
   VectorCreateTableValidationSchema,
@@ -75,21 +75,21 @@ describe("Vector Schemas Coercion", () => {
 
   it("should coerce numbers", () => {
     // Stringified number
-    const result = VectorCountSchema.parse({
+    const result = VectorCountValidationSchema.parse({
       table: "t",
       dimensions: "100",
     });
     expect(result.dimensions).toBe(100);
 
     // Empty string
-    const result2 = VectorCountSchema.parse({
+    const result2 = VectorCountValidationSchema.parse({
       table: "t",
       dimensions: " ",
     });
     expect(result2.dimensions).toBeUndefined();
 
     // Invalid number string
-    const badParse = VectorCountSchema.safeParse({
+    const badParse = VectorCountValidationSchema.safeParse({
       table: "t",
       dimensions: "not-a-number",
     });
@@ -212,7 +212,7 @@ describe("Vector Schemas Coercion", () => {
     expect(distWrappedResult.metric).toBe("dot");
 
     // VectorCountSchema: name -> table, embeddingColumn -> vectorColumn, dims -> dimensions
-    const countResult = VectorCountSchema.parse({
+    const countResult = VectorCountValidationSchema.parse({
       name: "alias_count",
       embeddingColumn: "emb",
       dims: "8",
@@ -224,13 +224,13 @@ describe("Vector Schemas Coercion", () => {
     expect(countResult.conditions).toHaveLength(1);
 
     // VectorStatsSchema: default vectorColumn ("vector") and aliases
-    const statsDefault = VectorStatsSchema.parse({
+    const statsDefault = VectorStatsValidationSchema.parse({
       table: "default_stats_tbl",
     });
     expect(statsDefault.vectorColumn).toBe("vector");
     expect(statsDefault.sampleSize).toBe(100);
 
-    const statsAliases = VectorStatsSchema.parse({
+    const statsAliases = VectorStatsValidationSchema.parse({
       name: "alias_stats",
       col: "embedding",
       limit: "25",
@@ -254,25 +254,25 @@ describe("Vector Schemas Coercion", () => {
 
     // VectorCountSchema and VectorStatsSchema: condition/filter/where aliases
     expect(
-      VectorCountSchema.parse({
+      VectorCountValidationSchema.parse({
         table: "t",
         where: "category = 'tech'",
       }).whereClause,
     ).toBe("category = 'tech'");
     expect(
-      VectorCountSchema.parse({
+      VectorCountValidationSchema.parse({
         table: "t",
         filter: { category: "tech" },
       }).conditions,
     ).toEqual([{ column: "category", operator: "=", value: "tech" }]);
     expect(
-      VectorStatsSchema.parse({
+      VectorStatsValidationSchema.parse({
         table: "t",
         condition: "id > 5",
       }).whereClause,
     ).toBe("id > 5");
     expect(
-      VectorStatsSchema.parse({
+      VectorStatsValidationSchema.parse({
         table: "t",
         where: { category: "science" },
       }).conditions,
