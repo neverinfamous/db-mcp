@@ -2,16 +2,21 @@ import { z } from "zod";
 import { WhereConditionSchema, normalizeConditions } from "../../../sqlite/schemas/where.js";
 import { coerceNumber } from "./helpers.js";
 import {
-  coerceRankType,
-  resolveRankAliases,
-} from "./schema-common-aliases.js";
-import {
   WindowRowNumberSchema,
   WindowRowNumberPostPreprocessSchema,
   WindowRowNumberValidationSchema,
 } from "../../../sqlite/schemas/stats/window-row-number.js";
 import {
-  resolveLagLeadAliases,
+  WindowRankSchema,
+  WindowRankPostPreprocessSchema,
+  WindowRankValidationSchema,
+} from "../../../sqlite/schemas/stats/window-rank.js";
+import {
+  WindowLagLeadSchema,
+  WindowLagLeadPostPreprocessSchema,
+  WindowLagLeadValidationSchema,
+} from "../../../sqlite/schemas/stats/window-lag-lead.js";
+import {
   resolveMovingAverageAliases,
   resolveNtileAliases,
   resolveRunningTotalAliases,
@@ -22,128 +27,13 @@ export {
   WindowRowNumberSchema as RowNumberSchema,
   WindowRowNumberPostPreprocessSchema as RowNumberPostPreprocessSchema,
   WindowRowNumberValidationSchema as RowNumberValidationSchema,
+  WindowRankSchema as RankSchema,
+  WindowRankPostPreprocessSchema as RankPostPreprocessSchema,
+  WindowRankValidationSchema as RankValidationSchema,
+  WindowLagLeadSchema as LagLeadSchema,
+  WindowLagLeadPostPreprocessSchema as LagLeadPostPreprocessSchema,
+  WindowLagLeadValidationSchema as LagLeadValidationSchema,
 };
-
-export const RankSchema = z.preprocess(
-  resolveRankAliases,
-  z.object({
-    table: z.string().trim().min(1).describe("Table name"),
-    orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines rank)"),
-    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z
-      .array(z.string().trim().min(1))
-      .min(1)
-      .optional()
-      .describe("Columns to include in result"),
-    rankType: z.preprocess(
-      coerceRankType,
-      z
-        .enum(["rank", "dense_rank", "percent_rank", "cume_dist"])
-        .optional()
-        .default("rank")
-        .describe("Rank function type"),
-    ),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z.array(WhereConditionSchema).optional(),
-      )
-      .describe("Optional WHERE clause conditions"),
-    whereClause: z
-      .string()
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(
-      coerceNumber,
-      z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
-    ),
-    offset: z.preprocess(
-      coerceNumber,
-      z.number().int().min(0).optional().describe("Number of rows to skip"),
-    ),
-  }),
-);
-
-export const LagLeadSchema = z.preprocess(
-  resolveLagLeadAliases,
-  z.object({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z.string().trim().min(1).describe("Column to get lag/lead value from"),
-    orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
-    direction: z.preprocess(
-      (val) =>
-        typeof val === "string"
-          ? val
-              .trim()
-              .replace(/^["'`]|["'`]$/g, "")
-              .trim()
-              .toLowerCase()
-          : val,
-      z.enum(["lag", "lead"]).optional().default("lag").describe("LAG (previous) or LEAD (next) row")
-    ),
-    offset: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(0)
-        .optional()
-        .default(1)
-        .describe("Number of rows to look back/ahead"),
-    ),
-    defaultValue: z.preprocess(
-      (val) => {
-        if (typeof val === "bigint") {
-          if (
-            val >= BigInt(Number.MIN_SAFE_INTEGER) &&
-            val <= BigInt(Number.MAX_SAFE_INTEGER)
-          ) {
-            return Number(val);
-          }
-          if (
-            val >= -9223372036854775808n &&
-            val <= 9223372036854775807n
-          ) {
-            return val.toString();
-          }
-          return val;
-        }
-        if (typeof val === "number" && Object.is(val, -0)) {
-          return 0;
-        }
-        return val;
-      },
-      z
-        .union([z.string(), z.number(), z.boolean(), z.null()])
-        .optional()
-        .describe("Default value if no row exists"),
-    ),
-    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z
-      .array(z.string().trim().min(1))
-      .min(1)
-      .optional()
-      .describe("Columns to include in result"),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z.array(WhereConditionSchema).optional(),
-      )
-      .describe("Optional WHERE clause conditions"),
-    whereClause: z
-      .string()
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(
-      coerceNumber,
-      z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
-    ),
-    pageOffset: z.preprocess(
-      coerceNumber,
-      z.number().int().min(0).optional().describe("Number of rows to skip for pagination"),
-    ),
-  }),
-);
 
 export const RunningTotalSchema = z.preprocess(
   resolveRunningTotalAliases,

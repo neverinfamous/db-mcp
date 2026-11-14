@@ -2,23 +2,34 @@ import {
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
-  splitDottedTableColumn,
 } from "../helpers.js";
+import {
+  resolveDottedWithOptionalSchema,
+  resolveExplicitStatsSchemaTarget,
+} from "../basic-count-target.js";
 import { pickSafeWindowAlias, getWindowColumnList } from "./helpers.js";
 import { resolveOrderOnlyWindowClauses } from "./resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import { resolveAliases } from "../../../types.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import {
-   quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../../utils/index.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
-import { WindowRankSchema } from "../../../schemas/stats/advanced.js";
+  formatHandlerError,
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../../../utils/errors/index.js";
+import { isRecord } from "../../../../../utils/type-guards.js";
+import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-preprocess.js";
+import { isUnsetIdent } from "../../../schemas/stats/percentile-corr-coercion.js";
+import {
+  WindowRankSchema,
+  WindowRankValidationSchema,
+  preprocessWindowRankPreSplit,
+  splitRowNumberDottedRef,
+} from "../../../schemas/stats/advanced.js";
 import { WindowRankOutputSchema } from "../../../schemas/native.js";
 
 export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
@@ -33,86 +44,110 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Window Rank"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveAliases(params, {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          order: "orderBy",
-          sort: "orderBy",
-          sortBy: "orderBy",
-          orderColumn: "orderBy",
-          sortColumn: "orderBy",
-          column: "orderBy",
-          col: "orderBy",
-          columnName: "orderBy",
-          field: "orderBy",
-          valueColumn: "orderBy",
-          targetColumn: "orderBy",
-          rankColumn: "orderBy",
-          type: "rankType",
-          method: "rankType",
-          function: "rankType",
-          rankFunction: "rankType",
-          func: "rankType",
-          mode: "rankType",
-          rank: "rankType",
-        });
+        const pre = preprocessWindowRankPreSplit(params);
+        if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
+          WindowRankValidationSchema.parse(params);
+          throw new ValidationError(
+            "Invalid windowRank parameters",
+            "VALIDATION_ERROR",
+          );
+        }
+
+        const rec: Record<string, unknown> = { ...pre };
         let unsplitTableCandidate: string | undefined;
-        if (
-          typeof aliasedParams === "object" &&
-          aliasedParams !== null &&
-          !Array.isArray(aliasedParams)
+
+        const splitOrderRefWithDb = async (
+          rawVal: string,
+        ): Promise<{ table: string; column: string } | null> => {
+          const trimmed = rawVal.trim();
+          const modMatch =
+            /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
+              trimmed,
+            );
+          const modSuffix = modMatch?.[1];
+          const baseRef = modMatch
+            ? trimmed.slice(0, modMatch.index).trim()
+            : trimmed;
+          const dbSplit = await resolveDottedWithOptionalSchema(
+            adapter,
+            baseRef,
+            rec["schema"],
+          );
+          if (dbSplit !== null) {
+            return {
+              table: dbSplit.table,
+              column: modSuffix
+                ? `${dbSplit.column} ${modSuffix}`
+                : dbSplit.column,
+            };
+          }
+          return splitRowNumberDottedRef(rawVal);
+        };
+
+        if (typeof rec["table"] === "string" && isUnsetIdent(rec["orderBy"])) {
+          const split = await splitOrderRefWithDb(rec["table"]);
+          if (split !== null) {
+            unsplitTableCandidate = rec["table"];
+            rec["table"] = split.table;
+            rec["orderBy"] = split.column;
+          }
+        } else if (
+          typeof rec["orderBy"] === "string" &&
+          !rec["orderBy"].includes(",") &&
+          isUnsetIdent(rec["table"])
         ) {
-          const rec = aliasedParams as Record<string, unknown>;
-          const splitWithOuterUnwrap = (
-            val: string,
-          ): { table: string; column: string } | null => {
-            const direct =
-              splitDottedTableColumn(val) ??
-              splitDottedTableColumn(unquoteIdentifier(val));
-            if (
-              direct !== null &&
-              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(direct.table.trim()) &&
-              /^["'`[].*["'`\]]$/.test(direct.column.trim())
-            ) {
-              const inner = splitDottedTableColumn(
-                unquoteIdentifier(direct.column),
-              );
-              if (inner !== null) {
-                return {
-                  table: `${direct.table}.${inner.table}`,
-                  column: inner.column,
-                };
-              }
-            }
-            return direct;
-          };
-          if (typeof rec["table"] === "string" && rec["orderBy"] === undefined) {
-            const split = splitWithOuterUnwrap(rec["table"]);
-            if (split !== null) {
-              const rawSchema =
-                rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
-              unsplitTableCandidate =
-                typeof rawSchema === "string" && rawSchema.trim() !== ""
-                  ? `${unquoteIdentifier(rawSchema.trim())}.${quoteSingleIdentifier(unquoteIdentifier(rec["table"]))}`
-                  : rec["table"];
-              rec["table"] = split.table;
-              rec["orderBy"] = split.column;
-            }
-          } else if (
-            typeof rec["orderBy"] === "string" &&
-            rec["table"] === undefined
-          ) {
-            const split = splitWithOuterUnwrap(rec["orderBy"]);
-            if (split !== null) {
-              rec["table"] = split.table;
-              rec["orderBy"] = split.column;
-            }
+          const split = await splitOrderRefWithDb(rec["orderBy"]);
+          if (split !== null) {
+            rec["table"] = split.table;
+            rec["orderBy"] = split.column;
           }
         }
-        const input = WindowRankSchema.parse(aliasedParams);
-        const queryParams: unknown[] = [];
 
+        const input = WindowRankValidationSchema.parse(rec);
+
+        if (input.schema !== undefined) {
+          try {
+            const explicitTarget = await resolveExplicitStatsSchemaTarget(
+              adapter,
+              input.schema,
+              input.table,
+              input.orderBy,
+            );
+            input.table = explicitTarget.effectiveTable;
+            if (explicitTarget.effectiveColumn !== undefined) {
+              input.orderBy = explicitTarget.effectiveColumn;
+            }
+            unsplitTableCandidate = undefined;
+          } catch (schemaErr: unknown) {
+            if (
+              unsplitTableCandidate !== undefined &&
+              schemaErr instanceof ResourceNotFoundError &&
+              schemaErr.code === "TABLE_NOT_FOUND"
+            ) {
+              let unsplitExists = false;
+              try {
+                await resolveExplicitStatsSchemaTarget(
+                  adapter,
+                  input.schema,
+                  unsplitTableCandidate,
+                  "*",
+                );
+                unsplitExists = true;
+              } catch {
+                // ignore
+              }
+              if (unsplitExists) {
+                throw new ValidationError(
+                  "orderBy: Invalid input: expected string, received undefined",
+                  "VALIDATION_ERROR",
+                );
+              }
+            }
+            throw schemaErr;
+          }
+        }
+
+        const queryParams: unknown[] = [];
         const { tableCheck, orderByExpr, partitionExpr } =
           await resolveOrderOnlyWindowClauses(
             adapter,

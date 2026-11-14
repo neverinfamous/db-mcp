@@ -7,7 +7,6 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
   appendOrderDirection,
   applySchemaQualification,
-  coerceDefaultValue,
   coerceNumber,
   normalizeWindowClauseList,
   unwrapTableAndSchemaTargets,
@@ -135,41 +134,15 @@ export const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
   return obj;
 };
 
-export const WindowLagLeadSchema = z.preprocess(
-  resolveWindowLagLeadAliases,
-  z.object({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z.string().trim().min(1).describe("Column to get lag/lead value from"),
-    orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
-    direction: z.preprocess(
-      (val) =>
-        typeof val === "string"
-          ? val
-              .trim()
-              .replace(/^["'`]|["'`]$/g, "")
-              .trim()
-              .toLowerCase()
-          : val,
-      z.enum(["lag", "lead"]).optional().default("lag").describe("LAG (previous) or LEAD (next) row"),
-    ),
-    offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().default(1).describe("Number of rows to look back/ahead")),
-    defaultValue: z.preprocess(
-      coerceDefaultValue,
-      z.union([z.string(), z.number(), z.boolean(), z.null()]).optional().describe("Default value if no row exists"),
-    ),
-    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result"),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z.array(WhereConditionSchema).optional(),
-      )
-      .describe("Optional WHERE clause conditions"),
-    whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
-    pageOffset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip for pagination")),
-  }),
-);
+export {
+  WindowLagLeadSchema,
+  WindowLagLeadPostPreprocessSchema,
+  WindowLagLeadValidationSchema,
+  preprocessWindowLagLeadInput,
+  preprocessWindowLagLeadPreSplit,
+  wasLagLeadSelectColumnsSingleString,
+  type WindowLagLeadInput,
+} from "./window-lag-lead.js";
 
 export const resolveNtileAliases = (raw: unknown): unknown => {
   if (typeof raw !== "object" || raw === null) return raw;
@@ -411,7 +384,6 @@ export const WindowMovingAvgSchema = z.preprocess(
   }),
 );
 
-export type WindowLagLeadInput = z.infer<typeof WindowLagLeadSchema>;
 export type WindowNtileInput = z.infer<typeof WindowNtileSchema>;
 export type WindowRunningTotalInput = z.infer<typeof WindowRunningTotalSchema>;
 export type WindowMovingAvgInput = z.infer<typeof WindowMovingAvgSchema>;

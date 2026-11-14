@@ -2,13 +2,10 @@
  * Window Ranking Schemas (RowNumber, Rank) and Helpers
  */
 
-import { z } from "zod";
-import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { unquoteIdentifier } from "../../../../utils/index.js";
 import {
   appendOrderDirection,
   applySchemaQualification,
-  coerceNumber,
   normalizeWindowClauseList,
   splitLastUnquotedDot,
   unwrapSingleStringTarget,
@@ -265,30 +262,15 @@ export const resolveWindowRankAliases = (raw: unknown): unknown => {
   return obj;
 };
 
-export const WindowRankSchema = z.preprocess(
-  resolveWindowRankAliases,
-  z.object({
-    table: z.string().trim().min(1).describe("Table name"),
-    orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines rank)"),
-    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result"),
-    rankType: z.preprocess(
-      coerceRankType,
-      z.enum(["rank", "dense_rank", "percent_rank", "cume_dist"]).optional().default("rank").describe("Rank function type"),
-    ),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z.array(WhereConditionSchema).optional(),
-      )
-      .describe("Optional WHERE clause conditions"),
-    whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
-    offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip")),
-  }),
-);
-
-export type WindowRankInput = z.infer<typeof WindowRankSchema>;
+export {
+  WindowRankSchema,
+  WindowRankPostPreprocessSchema,
+  WindowRankValidationSchema,
+  preprocessWindowRankInput,
+  preprocessWindowRankPreSplit,
+  coerceWindowRankType,
+  type WindowRankInput,
+} from "./window-rank.js";
 export {
   WindowRowNumberSchema,
   WindowRowNumberPostPreprocessSchema,
