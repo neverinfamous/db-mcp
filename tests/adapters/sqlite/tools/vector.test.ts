@@ -2587,7 +2587,7 @@ describe("Vector Tools", () => {
           table: "aux_vecs",
         })) as { success: boolean; code: string };
         expect(dimsMissingSchema.success).toBe(false);
-        expect(dimsMissingSchema.code).toBe("TABLE_NOT_FOUND");
+        expect(dimsMissingSchema.code).toBe("DATABASE_NOT_FOUND");
 
         // Nonexistent JSON-array-like column name on SQLITE_DQS still returns COLUMN_NOT_FOUND
         const countJsonColLiteral = (await api.vector["count"]?.({

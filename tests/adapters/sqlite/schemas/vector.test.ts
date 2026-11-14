@@ -4,12 +4,12 @@ import {
   VectorBatchStoreValidationSchema,
   VectorCountValidationSchema,
   VectorStatsValidationSchema,
-  VectorDimensionsSchema,
+  VectorDimensionsValidationSchema,
   VectorDeleteValidationSchema,
   VectorCreateTableValidationSchema,
   VectorGetValidationSchema,
   VectorDistanceSchema,
-  VectorNormalizeSchema,
+  VectorNormalizeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
 
 describe("Vector Schemas Coercion", () => {
@@ -160,8 +160,8 @@ describe("Vector Schemas Coercion", () => {
     });
     expect(deleteResult2.ids).toEqual(["single_id"]);
 
-    // VectorNormalizeSchema: vec -> vector
-    const normResult = VectorNormalizeSchema.parse({
+    // VectorNormalizeValidationSchema: vec -> vector
+    const normResult = VectorNormalizeValidationSchema.parse({
       vec: [1, 2, 3],
     });
     expect(normResult.vector).toEqual([1, 2, 3]);
@@ -239,13 +239,13 @@ describe("Vector Schemas Coercion", () => {
     expect(statsAliases.vectorColumn).toBe("embedding");
     expect(statsAliases.sampleSize).toBe(25);
 
-    // VectorDimensionsSchema: default vectorColumn ("vector") and aliases
-    const dimsDefault = VectorDimensionsSchema.parse({
+    // VectorDimensionsValidationSchema: default vectorColumn ("vector") and aliases
+    const dimsDefault = VectorDimensionsValidationSchema.parse({
       table: "default_dims_tbl",
     });
     expect(dimsDefault.vectorColumn).toBe("vector");
 
-    const dimsAliases = VectorDimensionsSchema.parse({
+    const dimsAliases = VectorDimensionsValidationSchema.parse({
       name: "alias_dims",
       embeddingColumn: "emb_col",
     });
@@ -278,18 +278,18 @@ describe("Vector Schemas Coercion", () => {
       }).conditions,
     ).toEqual([{ column: "category", operator: "=", value: "science" }]);
 
-    // VectorNormalizeSchema: embedding/values/data/input aliases and DataView/bracketed CSV coercion
-    expect(VectorNormalizeSchema.parse({ embedding: [3, 4] }).vector).toEqual([
+    // VectorNormalizeValidationSchema: embedding/values/data/input aliases and DataView/bracketed CSV coercion
+    expect(VectorNormalizeValidationSchema.parse({ embedding: [3, 4] }).vector).toEqual([
       3, 4,
     ]);
-    expect(VectorNormalizeSchema.parse({ values: "[3, 4,]" }).vector).toEqual([
+    expect(VectorNormalizeValidationSchema.parse({ values: "[3, 4,]" }).vector).toEqual([
       3, 4,
     ]);
     const f32 = new Float32Array([3, 4]);
     const dv = new DataView(f32.buffer);
-    expect(VectorNormalizeSchema.parse({ data: dv }).vector).toEqual([3, 4]);
+    expect(VectorNormalizeValidationSchema.parse({ data: dv }).vector).toEqual([3, 4]);
     expect(
-      VectorNormalizeSchema.safeParse({ input: "[3, 4" }).success,
+      VectorNormalizeValidationSchema.safeParse({ input: "[3, 4" }).success,
     ).toBe(false);
 
     // vecCol, vec_col, embeddingCol, embedding_col, id_col aliases

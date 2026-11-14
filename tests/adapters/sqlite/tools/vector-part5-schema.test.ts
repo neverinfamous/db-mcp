@@ -1,0 +1,716 @@
+/**
+ * Vector Part 5 (sqlite_vector_dimensions & sqlite_vector_normalize)
+ * Dual-Schema MCP Registration, Strict Rejection, Domain Edge Cases & Code Mode Regression Suite
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
+import {
+  VectorDimensionsSchema,
+  VectorDimensionsValidationSchema,
+  VectorNormalizeSchema,
+  VectorNormalizeValidationSchema,
+} from "../../../../src/adapters/sqlite/schemas/vector.js";
+import type { RequestContext } from "../../../../src/types/index.js";
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function assertNoUndefinedValues(value: unknown, path = "root"): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, idx) => {
+      assertNoUndefinedValues(item, `${path}[${idx}]`);
+    });
+    return;
+  }
+  if (typeof value === "object" && value !== null) {
+    for (const [key, val] of Object.entries(value)) {
+      if (val === undefined) {
+        throw new Error(`Unexpected undefined value at ${path}.${key}`);
+      }
+      assertNoUndefinedValues(val, `${path}.${key}`);
+    }
+  }
+}
+
+class CustomVectorInput {
+  table = "dim_vecs";
+  vector = [3, 4];
+}
+
+describe("Vector Part 5 Dual Schema, Strict Validation & Domain Audit", () => {
+  let adapter: NativeSqliteAdapter;
+  let mcpServer: McpServer;
+  let client: Client;
+  let directTools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  async function callDirect(
+    name: string,
+    params: unknown,
+  ): Promise<Record<string, unknown>> {
+    const fn = directTools.get(name);
+    if (!fn) {
+      throw new Error(`Direct tool '${name}' not registered`);
+    }
+    const raw = await fn(params);
+    return isPlainObject(raw) ? raw : {};
+  }
+
+  async function callMcp(
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<{
+    isError: boolean;
+    parsed: Record<string, unknown>;
+  }> {
+    const res = await client.callTool({ name, arguments: args });
+    if (isPlainObject(res.structuredContent)) {
+      return {
+        isError: res.isError === true,
+        parsed: res.structuredContent,
+      };
+    }
+    const first = Array.isArray(res.content) ? res.content[0] : undefined;
+    const text =
+      isPlainObject(first) && typeof first["text"] === "string"
+        ? first["text"]
+        : "{}";
+    const parsedRaw: unknown = JSON.parse(text);
+    return {
+      isError: res.isError === true,
+      parsed: isPlainObject(parsedRaw) ? parsedRaw : {},
+    };
+  }
+
+  beforeEach(async () => {
+    adapter = new NativeSqliteAdapter();
+    await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+
+    directTools = new Map();
+    const ctx: RequestContext = {
+      scopes: ["read", "write", "admin"],
+      timestamp: new Date(),
+      requestId: "vector-part5-test",
+    };
+    for (const def of adapter.getToolDefinitions()) {
+      directTools.set(def.name, (p: unknown) => def.handler(p, ctx));
+    }
+
+    mcpServer = new McpServer({ name: "test-vector-part5", version: "1.0.0" });
+    applyErrorPatch(mcpServer);
+    adapter.registerTools(mcpServer, {
+      raw: "vector,-codemode",
+      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+      enabledGroups: new Set(["vector"]),
+      excludedTools: new Set(),
+      includedTools: new Set(),
+    });
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await mcpServer.connect(serverTransport);
+    await client.connect(clientTransport);
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await mcpServer.close();
+    await adapter.disconnect();
+  });
+
+  it("exposes pure ZodObject .strict() schemas with documented aliases and no required array in tools/list", async () => {
+    expect(VectorDimensionsSchema._zod.def.type).toBe("object");
+    expect(VectorNormalizeSchema._zod.def.type).toBe("object");
+
+    const listed = await client.listTools();
+    const dimsTool = listed.tools.find(
+      (t) => t.name === "sqlite_vector_dimensions",
+    );
+    const normTool = listed.tools.find(
+      (t) => t.name === "sqlite_vector_normalize",
+    );
+
+    expect(dimsTool).toBeDefined();
+    expect(normTool).toBeDefined();
+
+    for (const tool of [dimsTool, normTool]) {
+      expect(tool?.inputSchema.type).toBe("object");
+      expect(tool?.inputSchema.additionalProperties).toBe(false);
+      expect(tool?.inputSchema.required).toBeUndefined();
+      const props = tool?.inputSchema.properties ?? {};
+      expect(Object.keys(props).length).toBeGreaterThan(0);
+      for (const [propName, propSchema] of Object.entries(props)) {
+        const desc =
+          isPlainObject(propSchema) && typeof propSchema["description"] === "string"
+            ? propSchema["description"]
+            : undefined;
+        expect(
+          typeof desc === "string" && desc.trim().length > 0,
+          `Missing description for property '${propName}' on '${tool?.name}'`,
+        ).toBe(true);
+      }
+    }
+
+    const dimsProps = Object.keys(dimsTool?.inputSchema.properties ?? {});
+    expect(dimsProps).toEqual(
+      expect.arrayContaining([
+        "table",
+        "tableName",
+        "table_name",
+        "name",
+        "tbl",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "vectorColumn",
+        "vectorCol",
+        "vector_column",
+        "vecCol",
+        "vec_col",
+        "embeddingColumn",
+        "embedding_column",
+        "embeddingCol",
+        "embedding_col",
+        "vecColumn",
+        "vec_column",
+        "column",
+        "col",
+      ]),
+    );
+    expect(dimsProps.length).toBe(22);
+
+    const normPropMap = normTool?.inputSchema.properties ?? {};
+    const normProps = Object.keys(normPropMap);
+    expect(normProps).toEqual(
+      expect.arrayContaining([
+        "vector",
+        "vec",
+        "v",
+        "embedding",
+        "values",
+        "data",
+        "input",
+        "normalized",
+        "original",
+      ]),
+    );
+    expect(normProps.length).toBe(9);
+    for (const propName of normProps) {
+      const schemaEntry = normPropMap[propName];
+      expect(isPlainObject(schemaEntry) ? schemaEntry["type"] : undefined).toBe(
+        "array",
+      );
+    }
+  });
+
+  it("executes sqlite_vector_dimensions over MCP with canonical fields, aliases, null optionals, temp schema, and edge cases", async () => {
+    await callDirect("sqlite_vector_create_table", {
+      tableName: "dim_vecs",
+      dimensions: 4,
+      idType: "INTEGER",
+    });
+    await callDirect("sqlite_vector_store", {
+      table: "dim_vecs",
+      id: 1,
+      vector: [1, 0, 0, 0],
+    });
+
+    // Temp schema table with custom vector column
+    await adapter.executeWriteQuery(
+      'CREATE TABLE temp.temp_dim_vecs (id INTEGER PRIMARY KEY, embedding TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO temp.temp_dim_vecs VALUES (1, '[0.2, 0.4, 0.8]')",
+    );
+
+    const canonical = await callMcp("sqlite_vector_dimensions", {
+      table: "dim_vecs",
+    });
+    expect(canonical.isError).toBe(false);
+    assertNoUndefinedValues(canonical.parsed);
+    expect(canonical.parsed).toEqual({ success: true, dimensions: 4 });
+
+    const aliasedTemp = await callMcp("sqlite_vector_dimensions", {
+      tableName: "temp_dim_vecs",
+      database: "temp",
+      vecCol: "embedding",
+    });
+    expect(aliasedTemp.isError).toBe(false);
+    expect(aliasedTemp.parsed).toEqual({ success: true, dimensions: 3 });
+
+    const aliasSetTwo = await callMcp("sqlite_vector_dimensions", {
+      tbl: "temp_dim_vecs",
+      db: "temp",
+      col: "embedding",
+    });
+    expect(aliasSetTwo.isError).toBe(false);
+    expect(aliasSetTwo.parsed).toEqual({ success: true, dimensions: 3 });
+
+    const nullOptionals = await callMcp("sqlite_vector_dimensions", {
+      table: "dim_vecs",
+      schema: null,
+      vectorColumn: null,
+    });
+    expect(nullOptionals.isError).toBe(false);
+    expect(nullOptionals.parsed).toEqual({ success: true, dimensions: 4 });
+
+    // Empty raw table without vectors or metadata dimensions
+    await adapter.executeWriteQuery(
+      "CREATE TABLE empty_raw_tbl (id INTEGER PRIMARY KEY, vector TEXT)",
+    );
+    const emptyRes = await callMcp("sqlite_vector_dimensions", {
+      table: "empty_raw_tbl",
+    });
+    expect(emptyRes.isError).toBe(false);
+    assertNoUndefinedValues(emptyRes.parsed);
+    expect(emptyRes.parsed["success"]).toBe(true);
+    expect(emptyRes.parsed["dimensions"]).toBeNull();
+    expect(typeof emptyRes.parsed["message"]).toBe("string");
+
+    // Empty table created via sqlite_vector_create_table (has no vectors yet)
+    await callDirect("sqlite_vector_create_table", {
+      tableName: "empty_vec_tbl",
+      dimensions: 5,
+    });
+    const emptyVecTableRes = await callMcp("sqlite_vector_dimensions", {
+      table: "empty_vec_tbl",
+    });
+    expect(emptyVecTableRes.isError).toBe(false);
+    assertNoUndefinedValues(emptyVecTableRes.parsed);
+    expect(emptyVecTableRes.parsed["success"]).toBe(true);
+
+    // Mixed dimensions table
+    await adapter.executeWriteQuery(
+      "CREATE TABLE mixed_dim_tbl (id INTEGER PRIMARY KEY, vector TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO mixed_dim_tbl VALUES (1, '[1, 2]'), (2, '[1, 2, 3]')",
+    );
+    const mixedRes = await callMcp("sqlite_vector_dimensions", {
+      table: "mixed_dim_tbl",
+    });
+    expect(mixedRes.isError).toBe(false);
+    assertNoUndefinedValues(mixedRes.parsed);
+    expect(mixedRes.parsed).toEqual({
+      success: true,
+      dimensions: null,
+      message: "Vectors found but they have mixed dimensions",
+    });
+
+    // Domain errors: nonexistent column, nonexistent table, dotted table vs unattached schema
+    const missingCol = await callMcp("sqlite_vector_dimensions", {
+      table: "dim_vecs",
+      vectorColumn: "missing_col",
+    });
+    expect(missingCol.parsed["success"]).toBe(false);
+    expect(missingCol.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+    const missingTbl = await callMcp("sqlite_vector_dimensions", {
+      table: "no_such_table",
+    });
+    expect(missingTbl.parsed["success"]).toBe(false);
+    expect(missingTbl.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const missingDotted = await callMcp("sqlite_vector_dimensions", {
+      table: "my.missing_tbl",
+    });
+    expect(missingDotted.parsed["success"]).toBe(false);
+    expect(missingDotted.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const missingDbCanonical = await callMcp("sqlite_vector_dimensions", {
+      table: "dim_vecs",
+      schema: "unattached_db",
+    });
+    expect(missingDbCanonical.parsed["success"]).toBe(false);
+    expect(missingDbCanonical.parsed["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const missingDbAlias = await callMcp("sqlite_vector_dimensions", {
+      table: "dim_vecs",
+      db: "unattached_db",
+    });
+    expect(missingDbAlias.parsed["success"]).toBe(false);
+    expect(missingDbAlias.parsed["code"]).toBe("DATABASE_NOT_FOUND");
+  });
+
+  it("executes sqlite_vector_normalize over MCP with all aliases, math edge cases, and coercion preservation", async () => {
+    const canonical = await callMcp("sqlite_vector_normalize", {
+      vector: [3, 4, 0, 0],
+    });
+    expect(canonical.parsed).toEqual({
+      success: true,
+      original: [3, 4, 0, 0],
+      normalized: [0.6, 0.8, 0, 0],
+      originalMagnitude: 5,
+    });
+    assertNoUndefinedValues(canonical.parsed);
+
+    const aliasNames = [
+      "vec",
+      "v",
+      "embedding",
+      "values",
+      "data",
+      "input",
+      "normalized",
+      "original",
+    ] as const;
+    for (const aliasKey of aliasNames) {
+      const res = await callMcp("sqlite_vector_normalize", {
+        [aliasKey]: [3, 4],
+      });
+      expect(res.isError).toBe(false);
+      expect(res.parsed["normalized"]).toEqual([0.6, 0.8]);
+      expect(res.parsed["originalMagnitude"]).toBe(5);
+    }
+
+    // Already normalized, negative coordinates, 1D vector
+    const unitRes = await callMcp("sqlite_vector_normalize", {
+      vector: [1, 0, 0],
+    });
+    expect(unitRes.isError).toBe(false);
+    expect(unitRes.parsed["normalized"]).toEqual([1, 0, 0]);
+    expect(unitRes.parsed["originalMagnitude"]).toBe(1);
+
+    const negRes = await callMcp("sqlite_vector_normalize", {
+      vector: [-3, -4],
+    });
+    expect(negRes.isError).toBe(false);
+    expect(negRes.parsed["normalized"]).toEqual([-0.6, -0.8]);
+    expect(negRes.parsed["originalMagnitude"]).toBe(5);
+
+    const oneDim = await callMcp("sqlite_vector_normalize", {
+      vector: [-5],
+    });
+    expect(oneDim.isError).toBe(false);
+    expect(oneDim.parsed["normalized"]).toEqual([-1]);
+    expect(oneDim.parsed["originalMagnitude"]).toBe(5);
+
+    // Zero vector & empty vector & overflow edge cases
+    const zeroVec = await callMcp("sqlite_vector_normalize", {
+      vector: [0, 0, 0],
+    });
+    expect(zeroVec.parsed["success"]).toBe(false);
+    expect(zeroVec.parsed["code"]).toBe("ZERO_VECTOR");
+
+    const emptyVec = await callMcp("sqlite_vector_normalize", {
+      vector: [],
+    });
+    expect(emptyVec.parsed["success"]).toBe(false);
+    expect(emptyVec.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    const overflowVec = await callMcp("sqlite_vector_normalize", {
+      vector: [1.5e308, 1.5e308],
+    });
+    expect(overflowVec.isError).toBe(false);
+    assertNoUndefinedValues(overflowVec.parsed);
+    const normArr = overflowVec.parsed["normalized"];
+    expect(Array.isArray(normArr)).toBe(true);
+    if (Array.isArray(normArr)) {
+      expect(Number(normArr[0])).toBeCloseTo(Math.SQRT1_2, 10);
+      expect(Number(normArr[1])).toBeCloseTo(Math.SQRT1_2, 10);
+    }
+    expect("originalMagnitude" in overflowVec.parsed).toBe(false);
+
+    // Non-finite numbers rejected cleanly
+    const nanDirect = await callDirect("sqlite_vector_normalize", {
+      vector: [Number.NaN, 1],
+    });
+    expect(nanDirect["success"]).toBe(false);
+    expect(nanDirect["code"]).toBe("VALIDATION_ERROR");
+
+    const infDirect = await callDirect("sqlite_vector_normalize", {
+      vector: [Number.POSITIVE_INFINITY, 0],
+    });
+    expect(infDirect["success"]).toBe(false);
+    expect(infDirect["code"]).toBe("VALIDATION_ERROR");
+
+    // Preserve TypedArray / DataView / Buffer / BigInt / Set / stringified vectors inside wrapper fields
+    const f32 = new Float32Array([3, 4]);
+    const dv = new DataView(f32.buffer);
+    const buf = Buffer.from(f32.buffer);
+    const u8Bytes = new Uint8Array(f32.buffer);
+    const u8Text = new TextEncoder().encode("[3, 4]");
+    const u8Clamped = new Uint8ClampedArray([3, 4]);
+    const i16 = new Int16Array([3, 4]);
+    const bi64 = new BigInt64Array([3n, 4n]);
+
+    for (const candidate of [
+      { vector: f32 },
+      { vec: dv },
+      { data: buf },
+      { values: u8Bytes },
+      { values: u8Text },
+      { v: u8Clamped },
+      { original: i16 },
+      { input: bi64 },
+      { vector: new Set([3, 4]) },
+      { vector: new Set([3]) },
+      { values: "[3, 4,]" },
+      { embedding: "[3, 4]" },
+      [{ vec: [3, 4] }],
+      new Map<string, unknown>([["embedding", [3, 4]]]),
+      '{"values": [3, 4]}',
+      { vector: new Map<string, unknown>([["vec", [3, 4]]]) },
+    ]) {
+      const parsed = VectorNormalizeValidationSchema.parse(candidate);
+      expect(parsed.vector.length).toBeGreaterThanOrEqual(1);
+    }
+    expect(VectorNormalizeValidationSchema.parse({ vector: new Set([3]) }).vector).toEqual([3]);
+  });
+
+  it("strictly rejects unknown keys, conflicting aliases, exotic objects, dirty containers, Symbols, __proto__, and top-level binary values", async () => {
+    // Unknown keys over MCP
+    const unknownDims = await callMcp("sqlite_vector_dimensions", {
+      table: "dim_vecs",
+      extraKey: true,
+    });
+    expect(unknownDims.isError).toBe(true);
+    expect(unknownDims.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    const unknownNorm = await callMcp("sqlite_vector_normalize", {
+      vector: [3, 4],
+      extraKey: true,
+    });
+    expect(unknownNorm.isError).toBe(true);
+    expect(unknownNorm.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    // Conflicting canonical + alias or multiple aliases
+    for (const conflictDims of [
+      { table: "a", tableName: "b" },
+      { table: "a", schema: "main", db: "temp" },
+      { table: "a", vectorColumn: "vector", vecCol: "emb" },
+      { table: "a", vecCol: "vector", col: "emb" },
+    ]) {
+      const res = await callMcp("sqlite_vector_dimensions", conflictDims);
+      expect(res.parsed["success"]).toBe(false);
+      expect(res.parsed["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    for (const conflictNorm of [
+      { vector: [3, 4], vec: [5, 6] },
+      { vec: [3, 4], values: [5, 6] },
+      { vector: null },
+      { vec: null },
+    ]) {
+      expect(VectorNormalizeValidationSchema.safeParse(conflictNorm).success).toBe(
+        false,
+      );
+      const directErr = await callDirect("sqlite_vector_normalize", conflictNorm);
+      expect(directErr["success"]).toBe(false);
+      expect(directErr["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Dirty containers, non-plain objects, Symbol keys, own __proto__, top-level binary
+    const dirtyArr = Object.assign([3, 4], { extra: 1 });
+    const dirtySet = Object.assign(new Set([3, 4]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["vector", [3, 4]]]), { extra: 1 });
+    const dirtyTyped = Object.assign(new Float32Array([3, 4]), { extra: 1 });
+    const f32 = new Float32Array([3, 4]);
+    const dv = new DataView(f32.buffer);
+    const dirtyDv = Object.assign(new DataView(f32.buffer), { extra: 1 });
+    const symKey = Symbol("x");
+    const protoObj = JSON.parse('{"__proto__":{"polluted":1},"vector":[3,4]}') as unknown;
+    const protoDims = JSON.parse('{"__proto__":{"polluted":1},"table":"dim_vecs"}') as unknown;
+
+    const invalidDimsInputs: unknown[] = [
+      new Date(),
+      /abc/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new CustomVectorInput(),
+      { table: new Date() },
+      { table: "dim_vecs", schema: new URL("https://example.com") },
+      { table: "dim_vecs", schema: 123 },
+      { [symKey]: 1, table: "dim_vecs" },
+      protoDims,
+      new Map<unknown, unknown>([[123, "dim_vecs"]]),
+      new Uint8Array([1, 2]),
+      { table: new Float32Array([1, 2]) },
+      { table: "dim_vecs", vectorColumn: dv },
+      dirtyMap,
+      dirtySet,
+    ];
+    for (const bad of invalidDimsInputs) {
+      expect(VectorDimensionsValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+      const res = await callDirect("sqlite_vector_dimensions", bad);
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    const invalidNormInputs: unknown[] = [
+      new Date(),
+      /abc/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new CustomVectorInput(),
+      { vector: new Date() },
+      { vector: /abc/ },
+      { vector: new Error("boom") },
+      { vector: new URL("https://example.com") },
+      { vector: new CustomVectorInput() },
+      { [symKey]: 1, vector: [3, 4] },
+      { vector: { [symKey]: 1, vec: [3, 4] } },
+      protoObj,
+      { vector: '{"__proto__":{"polluted":1},"vec":[3,4]}' },
+      new Map<unknown, unknown>([[123, [3, 4]]]),
+      new Map<unknown, unknown>([["__proto__", [3, 4]]]),
+      dirtyArr,
+      { vector: dirtyArr },
+      dirtySet,
+      { vector: dirtySet },
+      dirtyMap,
+      { vector: dirtyTyped },
+      { data: dirtyDv },
+      f32,
+      dv,
+      Buffer.from(f32.buffer),
+      new Uint8Array([3, 4]),
+      [3, 4],
+      [[3, 4]],
+      { vector: { vec: [3, 4] }, vec: [5, 6] },
+      { success: true, normalized: [0.6, 0.8], extra: 1 },
+      { vector: [3, 4], success: true },
+      { normalized: [3, 4], success: true },
+      { original: [3, 4], normalized: [0.6, 0.8] },
+    ];
+    for (const bad of invalidNormInputs) {
+      expect(VectorNormalizeValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+      const res = await callDirect("sqlite_vector_normalize", bad);
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+    }
+  });
+
+  it("supports Code Mode api.vector.dimensions and api.vector.normalize parity", async () => {
+    await callDirect("sqlite_vector_create_table", {
+      tableName: "cm_dim_vecs",
+      dimensions: 4,
+    });
+    await callDirect("sqlite_vector_store", {
+      table: "cm_dim_vecs",
+      id: 1,
+      vector: [1, 2, 3, 4],
+    });
+    await adapter.executeWriteQuery(
+      "CREATE TABLE temp.cm_temp_vecs (id INTEGER PRIMARY KEY, embedding TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO temp.cm_temp_vecs VALUES (1, '[1, 2, 3]')",
+    );
+
+    const api = createSqliteApi(adapter.getToolDefinitions());
+
+    const cmDimsDefault = await api.vector.dimensions("cm_dim_vecs");
+    expect(cmDimsDefault).toEqual({ success: true, dimensions: 4 });
+
+    const cmDimsTemp = await api.vector.dimensions(
+      "temp",
+      "cm_temp_vecs",
+      "embedding",
+    );
+    expect(cmDimsTemp).toEqual({ success: true, dimensions: 3 });
+
+    const cmDimsAlias = await api.vector.dimensions({
+      tableName: "cm_temp_vecs",
+      db: "temp",
+      vecCol: "embedding",
+    });
+    expect(cmDimsAlias).toEqual({ success: true, dimensions: 3 });
+
+    const cmDimsMissingCol = (await api.vector.dimensions(
+      "cm_dim_vecs",
+      "missing_col",
+    )) as Record<string, unknown>;
+    expect(cmDimsMissingCol["success"]).toBe(false);
+    expect(cmDimsMissingCol["code"]).toBe("COLUMN_NOT_FOUND");
+
+    const cmDimsMissingDb = (await api.vector.dimensions({
+      table: "cm_dim_vecs",
+      schema: "unattached_db",
+    })) as Record<string, unknown>;
+    expect(cmDimsMissingDb["success"]).toBe(false);
+    expect(cmDimsMissingDb["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const cmNormArr = await api.vector.normalize([3, 4]);
+    expect(cmNormArr).toEqual({
+      success: true,
+      original: [3, 4],
+      normalized: [0.6, 0.8],
+      originalMagnitude: 5,
+    });
+
+    const cmNormSpread = await api.vector.normalize(3, 4);
+    expect(cmNormSpread).toEqual({
+      success: true,
+      original: [3, 4],
+      normalized: [0.6, 0.8],
+      originalMagnitude: 5,
+    });
+
+    const cmNormQuoted = await api.vector.normalize('"3"', "'4'");
+    expect(cmNormQuoted).toEqual({
+      success: true,
+      original: [3, 4],
+      normalized: [0.6, 0.8],
+      originalMagnitude: 5,
+    });
+
+    const cmNormWrapped = await api.vector.normalize([{ vec: [3, 4] }]);
+    expect(cmNormWrapped).toEqual({
+      success: true,
+      original: [3, 4],
+      normalized: [0.6, 0.8],
+      originalMagnitude: 5,
+    });
+
+    const cmNormTyped = await api.vector.normalize(new Float32Array([3, 4]));
+    expect(cmNormTyped).toEqual({
+      success: true,
+      original: [3, 4],
+      normalized: [0.6, 0.8],
+      originalMagnitude: 5,
+    });
+
+    const cmNormSet = await api.vector.normalize({ vector: new Set([3]) });
+    expect(cmNormSet).toEqual({
+      success: true,
+      original: [3],
+      normalized: [1],
+      originalMagnitude: 3,
+    });
+
+    const cmNormChained = await api.vector.normalize(cmNormArr);
+    expect(cmNormChained).toEqual({
+      success: true,
+      original: [0.6, 0.8],
+      normalized: [0.6, 0.8],
+      originalMagnitude: 1,
+    });
+
+    const cmNormZero = (await api.vector.normalize([0, 0])) as Record<
+      string,
+      unknown
+    >;
+    expect(cmNormZero["success"]).toBe(false);
+    expect(cmNormZero["code"]).toBe("ZERO_VECTOR");
+
+    const cmNormEmpty = (await api.vector.normalize([])) as Record<
+      string,
+      unknown
+    >;
+    expect(cmNormEmpty["success"]).toBe(false);
+    expect(cmNormEmpty["code"]).toBe("VALIDATION_ERROR");
+  });
+});

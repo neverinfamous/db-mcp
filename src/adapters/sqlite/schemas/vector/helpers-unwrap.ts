@@ -19,7 +19,8 @@ export function unwrapVectorTupleOrMapParams(
     | "get"
     | "delete"
     | "count"
-    | "stats",
+    | "stats"
+    | "dimensions",
   primaryKey: "tableName" | "table",
 ): unknown {
   const isSetVal = (v: unknown): v is Iterable<unknown> =>

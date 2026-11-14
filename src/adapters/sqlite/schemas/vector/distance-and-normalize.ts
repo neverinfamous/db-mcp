@@ -259,87 +259,7 @@ const normalizeVectorDistanceInput = (val: unknown): unknown => {
   return obj;
 };
 
-const normalizeVectorNormalizeInput = (val: unknown): unknown => {
-  let rootVal: unknown = unwrapSingleWrappedRecordInput(val);
-  if (isMapInstance(rootVal)) {
-    rootVal = Object.fromEntries(
-      rootVal as Iterable<readonly [string, unknown]>,
-    );
-  } else if (
-    typeof rootVal === "string" &&
-    rootVal.trim().startsWith("{") &&
-    rootVal.trim().endsWith("}")
-  ) {
-    try {
-      const parsed: unknown = JSON.parse(rootVal.trim());
-      rootVal = parsed;
-    } catch {
-      return val;
-    }
-  }
-  if (
-    typeof rootVal === "object" &&
-    rootVal !== null &&
-    !Array.isArray(rootVal)
-  ) {
-    const rawRec = { ...(rootVal as Record<string, unknown>) };
-    const unwrappedVecField = unwrapSingleWrappedRecordInput(rawRec["vector"]);
-    if (isMapInstance(unwrappedVecField)) {
-      const innerMap = Object.fromEntries(
-        unwrappedVecField as Iterable<readonly [string, unknown]>,
-      );
-      delete rawRec["vector"];
-      Object.assign(rawRec, innerMap);
-    } else if (
-      typeof unwrappedVecField === "object" &&
-      unwrappedVecField !== null &&
-      !Array.isArray(unwrappedVecField) &&
-      !isVectorLikeValue(unwrappedVecField)
-    ) {
-      delete rawRec["vector"];
-      Object.assign(rawRec, unwrappedVecField as Record<string, unknown>);
-    } else if (
-      typeof unwrappedVecField === "string" &&
-      unwrappedVecField.trim().startsWith("{") &&
-      unwrappedVecField.trim().endsWith("}")
-    ) {
-      try {
-        const parsedInner: unknown = JSON.parse(unwrappedVecField.trim());
-        if (
-          typeof parsedInner === "object" &&
-          parsedInner !== null &&
-          !Array.isArray(parsedInner)
-        ) {
-          delete rawRec["vector"];
-          Object.assign(rawRec, parsedInner);
-        }
-      } catch {
-        // Keep raw string so Zod reports expected array
-      }
-    }
-    rootVal = rawRec;
-  }
-  return resolveAliases(rootVal, {
-    vec: "vector",
-    v: "vector",
-    embedding: "vector",
-    values: "vector",
-    data: "vector",
-    input: "vector",
-    normalized: "vector",
-    original: "vector",
-  });
-};
-
-export const VectorNormalizeSchema = z.preprocess(
-  normalizeVectorNormalizeInput,
-  z.object({
-    vector: z.preprocess(
-      coerceNumberArray,
-      z.array(z.number()).min(1).describe("Vector to normalize"),
-    ),
-  }),
-);
+export * from "./normalize-schema.js";
 
 export const VectorDistanceSchema = z.preprocess(
   normalizeVectorDistanceInput,
@@ -359,5 +279,4 @@ export const VectorDistanceSchema = z.preprocess(
   }),
 );
 
-export type VectorNormalizeInput = z.infer<typeof VectorNormalizeSchema>;
 export type VectorDistanceInput = z.infer<typeof VectorDistanceSchema>;

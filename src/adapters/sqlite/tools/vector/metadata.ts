@@ -30,9 +30,15 @@ import {
   VectorNormalizeOutputSchema,
   VectorDistanceOutputSchema,
   VectorNormalizeSchema,
+  VectorNormalizeValidationSchema,
   VectorDistanceSchema,
   VectorDimensionsSchema,
+  VectorDimensionsValidationSchema,
+  VECTOR_DIMENSIONS_ALIASES,
+  extractExplicitVectorSchema,
 } from "../../schemas/vector.js";
+import { unwrapVectorTupleOrMapParams } from "../../schemas/vector/helpers-unwrap.js";
+import { resolveVectorDatabaseNotFound } from "./table-resolution.js";
 
 export {
   createVectorCountTool,
@@ -54,8 +60,13 @@ export function createVectorDimensionsTool(
     requiredScopes: ["read"],
     annotations: readOnly("Vector Dimensions"),
     handler: async (params: unknown, _context: RequestContext) => {
+      const explicitSchema = extractExplicitVectorSchema(
+        params,
+        (input) => unwrapVectorTupleOrMapParams(input, "dimensions", "table"),
+        VECTOR_DIMENSIONS_ALIASES,
+      );
       try {
-        const input = VectorDimensionsSchema.parse(params);
+        const input = VectorDimensionsValidationSchema.parse(params);
 
         // Validate table and column exist before returning inferred dimensions (supports literal dotted tables, quoted/qualified columns, and positional schema+table)
         const {
@@ -121,7 +132,7 @@ export function createVectorDimensionsTool(
           dimensions: expectedDims,
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        return resolveVectorDatabaseNotFound(adapter, explicitSchema, error);
       }
     },
   };
@@ -141,7 +152,7 @@ export function createVectorNormalizeTool(): ToolDefinition {
     annotations: readOnly("Normalize Vector"),
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        const input = VectorNormalizeSchema.parse(params);
+        const input = VectorNormalizeValidationSchema.parse(params);
 
         if (input.vector.length === 0) {
           throw new ValidationError(
