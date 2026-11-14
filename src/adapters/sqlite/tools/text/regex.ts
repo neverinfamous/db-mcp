@@ -2,7 +2,6 @@ import type { WhereCondition } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
   resolveTextValidateTableExists,
-  preprocessRegexParams,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
@@ -26,14 +25,21 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
+  ResourceNotFoundError,
   TimeoutError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
+import {
+  getAttachedDatabaseNames,
+  validateAdminSchemaIdentifier,
+} from "../admin/helpers.js";
 import vm from "node:vm";
 import {
   RegexMatchOutputSchema,
   RegexExtractSchema,
+  RegexExtractValidationSchema,
   RegexMatchSchema,
+  RegexMatchValidationSchema,
 } from "../../schemas/text.js";
 
 export { createTextSplitTool } from "./split.js";
@@ -175,13 +181,66 @@ export function executeRegexSafely(
         /Invalid regular expression:\s*\/.*\/[a-z]*:\s*/is,
         "Invalid regular expression: ",
       );
+      const hasInlineFlag = /\(\?[imsux-]+[:)]/.test(pattern);
       throw new ValidationError(
         `Invalid regex pattern or flags: ${cleanErrorMsg}`,
         "INVALID_REGEX_PATTERN",
-        { suggestion: "Check your regex pattern and flags for syntax errors." },
+        {
+          suggestion: hasInlineFlag
+            ? "JavaScript RegExp does not support inline modifiers like (?i). Remove them and pass flags (e.g., flags: 'i') instead."
+            : "Check your regex pattern and flags for syntax errors.",
+        },
       );
     }
     throw err instanceof Error ? err : new Error(errorMsg);
+  }
+}
+
+async function resolveRegexTableTarget(
+  adapter: SqliteAdapter,
+  input: {
+    table: string;
+    column: string;
+    schema?: string | undefined;
+    pattern?: string | undefined;
+    flags?: string | undefined;
+    groupIndex?: number | undefined;
+    invertMatch?: boolean | undefined;
+    whereClause?: string | undefined;
+    limit?: number | undefined;
+  },
+): Promise<{ schema: string; table: string }> {
+  if (input.schema === undefined) {
+    return await resolveTextValidateTableExists(adapter, input);
+  }
+
+  const rawSchema = validateAdminSchemaIdentifier(input.schema);
+  const dbNames = await getAttachedDatabaseNames(adapter);
+  const matchedDb = dbNames.find(
+    (d) => d.toLowerCase() === rawSchema.toLowerCase(),
+  );
+  if (matchedDb !== undefined) {
+    return await resolveTextValidateTableExists(adapter, input);
+  }
+
+  try {
+    return await resolveTextValidateTableExists(adapter, input);
+  } catch (err: unknown) {
+    if (
+      err instanceof ResourceNotFoundError &&
+      err.code === "TABLE_NOT_FOUND"
+    ) {
+      throw new ResourceNotFoundError(
+        `Database schema '${rawSchema}' does not exist`,
+        "DATABASE_NOT_FOUND",
+        {
+          suggestion:
+            "Use 'main', 'temp', or an attached database alias from PRAGMA database_list.",
+          details: { resourceType: "database", resourceName: rawSchema },
+        },
+      );
+    }
+    throw err;
   }
 }
 
@@ -190,6 +249,7 @@ async function runChunkedRegexOperation(
   input: {
     table: string;
     column: string;
+    schema?: string | undefined;
     pattern: string;
     flags?: string | undefined;
     groupIndex?: number | undefined;
@@ -207,7 +267,7 @@ async function runChunkedRegexOperation(
   matches: Record<string, unknown>[];
 }> {
   const queryParams: unknown[] = [];
-  const tableCheck = await resolveTextValidateTableExists(adapter, input);
+  const tableCheck = await resolveRegexTableTarget(adapter, input);
   const resolvedCol = await validateColumnExists(
     adapter,
     input.table,
@@ -370,9 +430,7 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Regex Extract"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = RegexExtractSchema.parse(
-          preprocessRegexParams(params, "regexExtract"),
-        );
+        const input = RegexExtractValidationSchema.parse(params);
         return await runChunkedRegexOperation(adapter, input, "extract");
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -396,9 +454,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Regex Match"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = RegexMatchSchema.parse(
-          preprocessRegexParams(params, "regexMatch"),
-        );
+        const input = RegexMatchValidationSchema.parse(params);
         return await runChunkedRegexOperation(adapter, input, "match");
       } catch (error: unknown) {
         return formatHandlerError(error);
