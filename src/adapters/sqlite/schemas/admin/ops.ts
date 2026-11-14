@@ -3,13 +3,18 @@ import { ErrorResponseFields } from "../../../../utils/errors/error-response-fie
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
-const unwrapSingleItem = (val: unknown): unknown => {
-  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
-    const arr = Array.from(val as Iterable<unknown>);
-    return arr.length === 1 ? arr[0] : val;
-  }
-  return Array.isArray(val) && val.length === 1 ? (val as unknown[])[0] : val;
-};
+import {
+  ADMIN_SCH_KEYS,
+  ADMIN_TBL_ALIAS_MAP,
+  ADMIN_TBL_KEYS,
+  analyzeSchemaField,
+  analyzeTableField,
+  OptionalAdminString,
+  preprocessAnalyzeInput,
+  stripBlankAliasGroups,
+  stripNullOptionalFields,
+  unwrapAdminScalarItem as unwrapSingleItem,
+} from "./backup-analyze-preprocess.js";
 
 const coerceBoolean = (rawVal: unknown): unknown => {
   const val = unwrapSingleItem(rawVal);
@@ -25,83 +30,45 @@ const coerceBoolean = (rawVal: unknown): unknown => {
   return val;
 };
 
-const stripNullOptionalFields = (val: unknown, keys: readonly string[]): unknown => {
-  if (!isRecord(val)) return val;
-  const copy: Record<string, unknown> = { ...val };
-  for (const k of keys) {
-    if (copy[k] === null) copy[k] = undefined;
-  }
-  return copy;
-};
+export const AnalyzeSchema = z
+  .object({
+    table: OptionalAdminString.describe("Specific table or index to analyze (default: all)"),
+    tableName: OptionalAdminString.describe("Alias for table"),
+    tbl: OptionalAdminString.describe("Alias for table"),
+    target: OptionalAdminString.describe("Alias for table"),
+    index: OptionalAdminString.describe("Alias for table"),
+    indexName: OptionalAdminString.describe("Alias for table"),
+    name: OptionalAdminString.describe("Alias for table"),
+    schema: OptionalAdminString.describe(
+      "Specific schema to analyze within (e.g., 'main', 'temp', or an attached database name).",
+    ),
+    database: OptionalAdminString.describe("Alias for schema"),
+    db: OptionalAdminString.describe("Alias for schema"),
+    alias: OptionalAdminString.describe("Alias for schema"),
+  })
+  .strict();
 
-const stripBlankAliasGroups = (
-  val: unknown,
-  groups: readonly (readonly string[])[],
-  unrecognizedAliases: readonly string[] = [],
-): unknown => {
-  if (!isRecord(val)) return val;
-  const copy: Record<string, unknown> = { ...val };
-  for (const group of groups) {
-    const hasNonBlank = group.some((k) => {
-      const u = unwrapSingleItem(copy[k]);
-      return typeof u === "string" && u.trim() !== "";
-    });
-    if (hasNonBlank) {
-      for (const k of group) {
-        const u = unwrapSingleItem(copy[k]);
-        if (copy[k] === null || copy[k] === undefined || (typeof u === "string" && u.trim() === "")) {
-          Reflect.deleteProperty(copy, k);
-        }
-      }
-    }
-  }
-  for (const k of unrecognizedAliases) {
-    if (k in copy) Reflect.deleteProperty(copy, k);
-  }
-  return copy;
-};
+export const AnalyzePostPreprocessSchema = z
+  .object({
+    table: analyzeTableField.optional().describe("Specific table or index to analyze (default: all)"),
+    tableName: analyzeTableField.optional().describe("Alias for table"),
+    tbl: analyzeTableField.optional().describe("Alias for table"),
+    target: analyzeTableField.optional().describe("Alias for table"),
+    index: analyzeTableField.optional().describe("Alias for table"),
+    indexName: analyzeTableField.optional().describe("Alias for table"),
+    name: analyzeTableField.optional().describe("Alias for table"),
+    schema: analyzeSchemaField
+      .optional()
+      .describe("Specific schema to analyze within (e.g., 'main', 'temp', or an attached database name)."),
+    database: analyzeSchemaField.optional().describe("Alias for schema"),
+    db: analyzeSchemaField.optional().describe("Alias for schema"),
+    alias: analyzeSchemaField.optional().describe("Alias for schema"),
+  })
+  .strict();
 
-const analyzeTableField = z.preprocess(
-  unwrapSingleItem,
-  z.string().trim().min(1, "Table name cannot be empty").max(100, "Table name exceeds maximum allowed length of 100 characters"),
-);
-
-const analyzeSchemaField = z.preprocess(
-  unwrapSingleItem,
-  z.string().trim().min(1, "Schema cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters"),
-);
-
-const ADMIN_TBL_KEYS = ["table", "tableName", "table_name", "tbl", "target", "index", "indexName", "index_name", "name"] as const;
-const ADMIN_SCH_KEYS = ["schema", "database", "db", "alias"] as const;
-const ADMIN_TBL_ALIAS_MAP = {
-  tableName: "table", table_name: "table", tbl: "table", target: "table",
-  index: "table", indexName: "table", index_name: "table", name: "table",
-  database: "schema", db: "schema", alias: "schema",
-} as const;
-
-export const AnalyzeSchema = z.preprocess(
-  (val) => {
-    const pre = stripBlankAliasGroups(
-      stripNullOptionalFields(val ?? {}, [...ADMIN_TBL_KEYS, ...ADMIN_SCH_KEYS]),
-      [ADMIN_TBL_KEYS, ADMIN_SCH_KEYS],
-    );
-    return stripBlankAliasGroups(resolveAliasesMoved(pre, ADMIN_TBL_ALIAS_MAP), [], ["table_name", "index_name"]);
-  },
-  z
-    .object({
-      table: analyzeTableField.optional().describe("Specific table or index to analyze (default: all)"),
-      tableName: analyzeTableField.optional().describe("Alias for table"),
-      tbl: analyzeTableField.optional().describe("Alias for table"),
-      target: analyzeTableField.optional().describe("Alias for table"),
-      index: analyzeTableField.optional().describe("Alias for table"),
-      indexName: analyzeTableField.optional().describe("Alias for table"),
-      name: analyzeTableField.optional().describe("Alias for table"),
-      schema: analyzeSchemaField.optional().describe("Specific schema to analyze within (e.g., 'main', 'temp', or an attached database name)."),
-      database: analyzeSchemaField.optional().describe("Alias for schema"),
-      db: analyzeSchemaField.optional().describe("Alias for schema"),
-      alias: analyzeSchemaField.optional().describe("Alias for schema"),
-    })
-    .strict(),
+export const AnalyzeValidationSchema = z.preprocess(
+  preprocessAnalyzeInput,
+  AnalyzePostPreprocessSchema,
 );
 
 export const OptimizeSchema = z.preprocess(
@@ -474,7 +441,7 @@ export const WalOutputSchema = z
   })
   .extend(ErrorResponseFields.shape);
 
-export type AnalyzeInput = z.infer<typeof AnalyzeSchema>;
+export type AnalyzeInput = z.infer<typeof AnalyzeValidationSchema>;
 export type OptimizeInput = z.infer<typeof OptimizeSchema>;
 export type VacuumInput = z.infer<typeof VacuumSchema>;
 export type VacuumIntoCopyInput = z.infer<typeof VacuumIntoCopySchema>;

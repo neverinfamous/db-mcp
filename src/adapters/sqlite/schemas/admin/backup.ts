@@ -3,24 +3,15 @@ import { ErrorResponseFields } from "../../../../utils/errors/error-response-fie
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
-
-const unwrapSingleCollectionItem = (val: unknown): unknown => {
-  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
-    const arr = Array.from(val as Iterable<unknown>);
-    return arr.length === 1 ? arr[0] : val;
-  }
-  return Array.isArray(val) && val.length === 1 ? (val as unknown[])[0] : val;
-};
-
-const unwrapPathQuotes = (rawVal: unknown): unknown => {
-  const val = unwrapSingleCollectionItem(rawVal);
-  if (typeof val !== "string") return val;
-  const t = val.trim();
-  const q = t.slice(0, 1);
-  const hasBalancedQuotes =
-    t.length >= 2 && (q === '"' || q === "'" || q === "`") && t.endsWith(q) && !t.slice(1, -1).includes(q);
-  return hasBalancedQuotes ? t.slice(1, -1).trim() : t;
-};
+import {
+  backupPathField,
+  isNonBlankAdminVal as isNonBlankAliasVal,
+  OptionalAdminString,
+  preprocessBackupInput,
+  stripNullAliasFields,
+  unwrapAdminPathQuotes as unwrapPathQuotes,
+  unwrapAdminScalarItem as unwrapSingleCollectionItem,
+} from "./backup-analyze-preprocess.js";
 
 const ATTACH_PATH_ALIASES = ["filePath", "file_path", "path", "file", "targetPath", "target_path", "sourcePath", "source_path"] as const;
 const ATTACH_SCHEMA_ALIASES = ["schema", "database", "db", "name", "target"] as const;
@@ -30,11 +21,6 @@ const DUMP_PATH_ALIASES = [
   "filePath", "file_path", "filepath", "path", "file", "destination", "dest",
 ] as const;
 const DUMP_SCHEMA_ALIASES = ["database", "alias", "db"] as const;
-
-const isNonBlankAliasVal = (v: unknown): boolean => {
-  const u = unwrapPathQuotes(v);
-  return typeof u === "string" && unquoteIdentifier(u.trim()).trim().length > 0;
-};
 
 const isAttachPathLike = (s: string): boolean => {
   const u = String(unwrapPathQuotes(s));
@@ -118,51 +104,37 @@ const unwrapBackupSchemaInput = (val: unknown, primaryKey: string, secondaryKey?
   return val;
 };
 
-const stripNullAliasFields = (val: unknown, keys: readonly string[], canonicalKey?: string): unknown => {
-  if (!isRecord(val)) return val;
-  const hasValidCanonical =
-    canonicalKey !== undefined &&
-    (canonicalKey === "filepath"
-      ? typeof val[canonicalKey] === "string" && (val[canonicalKey] === "" || String(unwrapPathQuotes(val[canonicalKey])).length > 0)
-      : isNonBlankAliasVal(val[canonicalKey]));
-  const copy: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(val)) {
-    const isNullOrUndefined = v === null || v === undefined;
-    const isBlankWhenCanonicalPresent =
-      hasValidCanonical && typeof v === "string" && (canonicalKey === "filepath" ? String(unwrapPathQuotes(v)).length === 0 : !isNonBlankAliasVal(v));
-    if (!(keys.includes(k) && (isNullOrUndefined || isBlankWhenCanonicalPresent))) copy[k] = v;
-  }
-  return copy;
-};
+export const BackupSchema = z
+  .object({
+    targetPath: OptionalAdminString.describe("Path for backup file"),
+    backupPath: OptionalAdminString.describe("Alias for targetPath"),
+    outputPath: OptionalAdminString.describe("Alias for targetPath"),
+    filePath: OptionalAdminString.describe("Alias for targetPath"),
+    filepath: OptionalAdminString.describe("Alias for targetPath"),
+    path: OptionalAdminString.describe("Alias for targetPath"),
+    file: OptionalAdminString.describe("Alias for targetPath"),
+    destination: OptionalAdminString.describe("Alias for targetPath"),
+    dest: OptionalAdminString.describe("Alias for targetPath"),
+  })
+  .strict();
 
-const backupPathField = z.preprocess(
-  unwrapPathQuotes,
-  z.string().trim().min(1, "Target path cannot be empty").max(1024, "Path exceeds maximum allowed length of 1024 characters"),
-);
+export const BackupPostPreprocessSchema = z
+  .object({
+    targetPath: backupPathField.describe("Path for backup file"),
+    backupPath: backupPathField.optional().describe("Alias for targetPath"),
+    outputPath: backupPathField.optional().describe("Alias for targetPath"),
+    filePath: backupPathField.optional().describe("Alias for targetPath"),
+    filepath: backupPathField.optional().describe("Alias for targetPath"),
+    path: backupPathField.optional().describe("Alias for targetPath"),
+    file: backupPathField.optional().describe("Alias for targetPath"),
+    destination: backupPathField.optional().describe("Alias for targetPath"),
+    dest: backupPathField.optional().describe("Alias for targetPath"),
+  })
+  .strict();
 
-export const BackupSchema = z.preprocess(
-  (val) =>
-    stripNullAliasFields(
-      resolveAliasesMoved(unwrapBackupSchemaInput(val, "targetPath"), {
-        backupPath: "targetPath", outputPath: "targetPath", filePath: "targetPath", filepath: "targetPath",
-        path: "targetPath", file: "targetPath", destination: "targetPath", dest: "targetPath",
-      }),
-      ["backupPath", "outputPath", "filePath", "filepath", "path", "file", "destination", "dest"],
-      "targetPath",
-    ),
-  z
-    .object({
-      targetPath: backupPathField.describe("Path for backup file"),
-      backupPath: backupPathField.optional().describe("Alias for targetPath"),
-      outputPath: backupPathField.optional().describe("Alias for targetPath"),
-      filePath: backupPathField.optional().describe("Alias for targetPath"),
-      filepath: backupPathField.optional().describe("Alias for targetPath"),
-      path: backupPathField.optional().describe("Alias for targetPath"),
-      file: backupPathField.optional().describe("Alias for targetPath"),
-      destination: backupPathField.optional().describe("Alias for targetPath"),
-      dest: backupPathField.optional().describe("Alias for targetPath"),
-    })
-    .strict(),
+export const BackupValidationSchema = z.preprocess(
+  preprocessBackupInput,
+  BackupPostPreprocessSchema,
 );
 
 const coerceBoolean = (val: unknown): unknown => {
@@ -484,7 +456,7 @@ export const DetachDatabaseOutputSchema = z.object({
   alias: z.string().optional(),
 }).extend(ErrorResponseFields.shape);
 
-export type BackupInput = z.infer<typeof BackupSchema>;
+export type BackupInput = z.infer<typeof BackupValidationSchema>;
 export type RestoreInput = z.infer<typeof RestoreSchema>;
 export type VerifyBackupInput = z.infer<typeof VerifyBackupSchema>;
 export type AttachDatabaseInput = z.infer<typeof AttachDatabaseSchema>;

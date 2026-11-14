@@ -9,7 +9,11 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../../utils/errors/index.js";
-import { BackupOutputSchema, BackupSchema } from "../../../schemas/admin.js";
+import {
+  BackupOutputSchema,
+  BackupSchema,
+  BackupValidationSchema,
+} from "../../../schemas/admin.js";
 import {
   sendProgress,
   buildProgressContext,
@@ -34,7 +38,7 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = BackupSchema.parse(params);
+        input = BackupValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), path: "" };
       }

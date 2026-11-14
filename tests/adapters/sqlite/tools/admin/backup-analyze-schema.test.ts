@@ -1,0 +1,527 @@
+/**
+ * Dual-Schema MCP Protocol & Hardening Tests for `sqlite_backup` and `sqlite_analyze`
+ *
+ * Verifies:
+ * 1. `BackupSchema` and `AnalyzeSchema` are pure top-level `.strict()` `ZodObject`s.
+ * 2. `McpServer` + `Client` + `InMemoryTransport` + `applyErrorPatch` exposes all documented
+ *    properties, descriptions, and types via `tools/list` and handles valid/invalid `tools/call`.
+ * 3. `BackupValidationSchema` and `AnalyzeValidationSchema` preserve aliases, `null` coercions,
+ *    pre-parse -> validation idempotency, and reject non-plain JS objects / dirty containers /
+ *    Symbol keys / own `__proto__`.
+ * 4. Code Mode `api.admin.analyze` and `api.admin.backup` parity.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  AnalyzeSchema,
+  AnalyzeValidationSchema,
+  BackupSchema,
+  BackupValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/admin.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+import { createTestAdapter, type TestAdapter } from "../../../../utils/test-adapter.js";
+
+function extractJsonRecord(
+  result: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(result.structuredContent)) {
+    return result.structuredContent;
+  }
+  const content = Array.isArray(result.content) ? result.content : [];
+  for (const item of content) {
+    if (
+      isRecord(item) &&
+      item["type"] === "text" &&
+      typeof item["text"] === "string"
+    ) {
+      const parsed: unknown = JSON.parse(item["text"]);
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    }
+  }
+  throw new Error("Expected JSON object in MCP tool response");
+}
+
+async function callToolJson(
+  client: Client,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const raw = await client.callTool({ name, arguments: args });
+  return extractJsonRecord(raw);
+}
+
+describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
+  let tmpDir: string;
+  let dbPath: string;
+  let adapter: TestAdapter;
+  let mcpServer: McpServer;
+  let client: Client;
+  let tools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-backup-analyze-"));
+    dbPath = path.join(tmpDir, "source.db");
+
+    adapter = createTestAdapter();
+    await adapter.connect({ type: "sqlite", connectionString: dbPath });
+
+    await adapter.executeWriteQuery(`
+      CREATE TABLE orders (
+        id INTEGER PRIMARY KEY,
+        status TEXT NOT NULL
+      )
+    `);
+    await adapter.executeWriteQuery(
+      `CREATE INDEX idx_orders_status ON orders (status)`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO orders (id, status) VALUES (1, 'paid'), (2, 'pending')`,
+    );
+    await adapter.executeWriteQuery(
+      `CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, label TEXT)`,
+    );
+
+    tools = new Map();
+    for (const def of adapter.getToolDefinitions()) {
+      tools.set(def.name, (params: unknown) =>
+        def.handler(params, {
+          timestamp: new Date(),
+          requestId: "test-req",
+        }),
+      );
+    }
+
+    mcpServer = new McpServer({
+      name: "test-admin-backup-analyze",
+      version: "1.0.0",
+    });
+    applyErrorPatch(mcpServer);
+    adapter.registerTools(mcpServer, {
+      raw: "admin,-codemode",
+      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+      enabledGroups: new Set(["admin"]),
+      excludedTools: new Set(),
+      includedTools: new Set(),
+    });
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await Promise.all([
+      mcpServer.connect(serverTransport),
+      client.connect(clientTransport),
+    ]);
+  });
+
+  afterEach(() => {
+    clearToolScopes();
+  });
+
+  afterAll(async () => {
+    clearToolScopes();
+    await client.close();
+    await mcpServer.close();
+    await adapter.disconnect();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("exports pure strict ZodObject registration schemas for BackupSchema and AnalyzeSchema", () => {
+    expect(BackupSchema._zod.def.type).toBe("object");
+    expect(AnalyzeSchema._zod.def.type).toBe("object");
+
+    const backupJson = z.toJSONSchema(BackupSchema, { io: "input" }) as Record<
+      string,
+      unknown
+    >;
+    expect(backupJson["type"]).toBe("object");
+    expect(backupJson["additionalProperties"]).toBe(false);
+    expect(backupJson["required"]).toBeUndefined();
+    const backupProps = backupJson["properties"] as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(Object.keys(backupProps)).toEqual([
+      "targetPath",
+      "backupPath",
+      "outputPath",
+      "filePath",
+      "filepath",
+      "path",
+      "file",
+      "destination",
+      "dest",
+    ]);
+    for (const [k, prop] of Object.entries(backupProps)) {
+      expect(prop["type"], k).toBe("string");
+      expect(typeof prop["description"], k).toBe("string");
+    }
+
+    const analyzeJson = z.toJSONSchema(AnalyzeSchema, {
+      io: "input",
+    }) as Record<string, unknown>;
+    expect(analyzeJson["type"]).toBe("object");
+    expect(analyzeJson["additionalProperties"]).toBe(false);
+    expect(analyzeJson["required"]).toBeUndefined();
+    const analyzeProps = analyzeJson["properties"] as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(Object.keys(analyzeProps)).toEqual([
+      "table",
+      "tableName",
+      "tbl",
+      "target",
+      "index",
+      "indexName",
+      "name",
+      "schema",
+      "database",
+      "db",
+      "alias",
+    ]);
+    for (const [k, prop] of Object.entries(analyzeProps)) {
+      expect(prop["type"], k).toBe("string");
+      expect(typeof prop["description"], k).toBe("string");
+    }
+  });
+
+  it("publishes full input schemas for sqlite_backup and sqlite_analyze via MCP tools/list", async () => {
+    const { tools: listedTools } = await client.listTools();
+
+    const backupTool = listedTools.find((t) => t.name === "sqlite_backup");
+    expect(backupTool).toBeDefined();
+    expect(backupTool?.inputSchema.additionalProperties).toBe(false);
+    expect(backupTool?.inputSchema.required).toBeUndefined();
+    const backupListedProps = backupTool?.inputSchema.properties as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(Object.keys(backupListedProps)).toContain("targetPath");
+    expect(Object.keys(backupListedProps)).toContain("outputPath");
+    expect(backupListedProps["targetPath"]?.["type"]).toBe("string");
+    expect(backupListedProps["targetPath"]?.["description"]).toBe(
+      "Path for backup file",
+    );
+
+    const analyzeTool = listedTools.find((t) => t.name === "sqlite_analyze");
+    expect(analyzeTool).toBeDefined();
+    expect(analyzeTool?.inputSchema.additionalProperties).toBe(false);
+    expect(analyzeTool?.inputSchema.required).toBeUndefined();
+    const analyzeListedProps = analyzeTool?.inputSchema.properties as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(Object.keys(analyzeListedProps)).toContain("table");
+    expect(Object.keys(analyzeListedProps)).toContain("schema");
+    expect(analyzeListedProps["table"]?.["type"]).toBe("string");
+    expect(typeof analyzeListedProps["table"]?.["description"]).toBe("string");
+  });
+
+  it("handles sqlite_analyze happy paths, aliases, null optionals, and errors via MCP callTool", async () => {
+    expect(await callToolJson(client, "sqlite_analyze", {})).toMatchObject({
+      success: true,
+      message: "All tables analyzed",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_analyze", { table: "orders" }),
+    ).toMatchObject({
+      success: true,
+      message: "Table 'orders' analyzed",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_analyze", {
+        table: "idx_orders_status",
+      }),
+    ).toMatchObject({
+      success: true,
+      message: "Table 'idx_orders_status' analyzed",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_analyze", { table: "dot.test" }),
+    ).toMatchObject({
+      success: true,
+      message: "Table 'dot.test' analyzed",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_analyze", { schema: "main" }),
+    ).toMatchObject({
+      success: true,
+      message: "Table 'main' analyzed",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_analyze", {
+        db: "main",
+        tbl: "orders",
+      }),
+    ).toMatchObject({
+      success: true,
+      message: "Table 'main.orders' analyzed",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_analyze", {
+        schema: null,
+        table: null,
+      }),
+    ).toMatchObject({
+      success: true,
+      message: "All tables analyzed",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_analyze", {
+        table: "nonexistent_tbl",
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "TABLE_NOT_FOUND",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_analyze", { schema: "badschema" }),
+    ).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_analyze", { table: "main." }),
+    ).toMatchObject({
+      success: false,
+      code: "INVALID_IDENTIFIER",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_analyze", { table: "" }),
+    ).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_analyze", {
+        table: "orders",
+        extraParam: true,
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+  });
+
+  it("handles sqlite_backup happy paths, aliases, null fallback, and errors via MCP callTool", async () => {
+    const bak1 = path.join(tmpDir, "bak1.db");
+    const bak2 = path.join(tmpDir, "bak2.sqlite");
+    const bak3 = path.join(tmpDir, "bak3.db");
+
+    const res1 = await callToolJson(client, "sqlite_backup", {
+      targetPath: bak1,
+    });
+    expect(res1["success"]).toBe(true);
+    expect(res1["path"]).toBe(bak1);
+    expect(Number(res1["sizeBytes"])).toBeGreaterThan(0);
+    expect(fs.existsSync(bak1)).toBe(true);
+
+    const res2 = await callToolJson(client, "sqlite_backup", {
+      outputPath: bak2,
+    });
+    expect(res2["success"]).toBe(true);
+    expect(res2["path"]).toBe(bak2);
+
+    const res3 = await callToolJson(client, "sqlite_backup", {
+      targetPath: null,
+      backupPath: bak3,
+    });
+    expect(res3["success"]).toBe(true);
+    expect(res3["path"]).toBe(bak3);
+
+    expect(await callToolJson(client, "sqlite_backup", {})).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+      path: "",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_backup", { targetPath: "" }),
+    ).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+      path: "",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_backup", { targetPath: dbPath }),
+    ).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_backup", {
+        targetPath: path.join(tmpDir, "missing_dir", "bak.db"),
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "SECURITY_ERROR",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_backup", {
+        targetPath: path.join(tmpDir, "bak.sql"),
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "INVALID_DATABASE_FILE",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_backup", {
+        targetPath: "../outside.db",
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "SECURITY_ERROR",
+    });
+
+    expect(
+      await callToolJson(client, "sqlite_backup", {
+        targetPath: bak1,
+        extraKey: true,
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+  });
+
+  it("maintains pre-parse -> validation idempotency and rejects non-plain objects, dirty containers, Symbols, and __proto__", async () => {
+    const regAnalyze = AnalyzeSchema.parse({
+      db: "main",
+      tableName: "orders",
+      index: null,
+    });
+    expect(AnalyzeValidationSchema.parse(regAnalyze)).toEqual({
+      schema: "main",
+      table: "orders",
+    });
+
+    const bakPath = path.join(tmpDir, "idempotent.db");
+    const regBackup = BackupSchema.parse({
+      targetPath: null,
+      outputPath: bakPath,
+    });
+    expect(BackupValidationSchema.parse(regBackup)).toEqual({
+      targetPath: bakPath,
+    });
+
+    class CustomBox {
+      value = "orders";
+    }
+    const nonPlainTopLevel: unknown[] = [
+      new Date(),
+      /orders/,
+      new Error("err"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(8),
+      new CustomBox(),
+      Object.create({ table: "orders" }),
+      JSON.parse('{"__proto__":{"table":"orders"}}'),
+      { [Symbol("extra")]: "orders" },
+      null,
+      42,
+    ];
+
+    for (const bad of nonPlainTopLevel) {
+      expect(AnalyzeValidationSchema.safeParse(bad).success).toBe(false);
+      expect(BackupValidationSchema.safeParse(bad).success).toBe(false);
+
+      const analyzeRes = (await tools.get("sqlite_analyze")?.(bad)) as Record<
+        string,
+        unknown
+      >;
+      expect(analyzeRes["success"]).toBe(false);
+      expect(analyzeRes["code"]).toBe("VALIDATION_ERROR");
+
+      const backupRes = (await tools.get("sqlite_backup")?.(bad)) as Record<
+        string,
+        unknown
+      >;
+      expect(backupRes["success"]).toBe(false);
+      expect(backupRes["code"]).toBe("VALIDATION_ERROR");
+      expect(backupRes["path"]).toBe("");
+    }
+
+    const dirtyArray = Object.assign([bakPath], { extra: "bad" });
+    const dirtySet = Object.assign(new Set([bakPath]), { extra: "bad" });
+    const dirtyMap = Object.assign(new Map([["targetPath", bakPath]]), {
+      extra: "bad",
+    });
+
+    expect(BackupValidationSchema.safeParse(dirtyArray).success).toBe(false);
+    expect(BackupValidationSchema.safeParse(dirtySet).success).toBe(false);
+    expect(BackupValidationSchema.safeParse(dirtyMap).success).toBe(false);
+    expect(
+      BackupValidationSchema.safeParse({ targetPath: dirtyArray }).success,
+    ).toBe(false);
+    expect(
+      BackupValidationSchema.safeParse({ targetPath: new Date() }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeValidationSchema.safeParse({ table: dirtyArray }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeValidationSchema.safeParse({ table: new Date() }).success,
+    ).toBe(false);
+  });
+
+  it("supports Code Mode api.admin.analyze and api.admin.backup parity", async () => {
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-cm-admin",
+      scopes: ["read", "write", "admin"],
+    }).createSandboxBindings() as {
+      admin: {
+        analyze: (...args: unknown[]) => Promise<Record<string, unknown>>;
+        backup: (...args: unknown[]) => Promise<Record<string, unknown>>;
+      };
+    };
+
+    expect(await api.admin.analyze()).toMatchObject({
+      success: true,
+      message: "All tables analyzed",
+    });
+    expect(await api.admin.analyze("orders")).toMatchObject({
+      success: true,
+      message: "Table 'orders' analyzed",
+    });
+    expect(await api.admin.analyze("main", "orders")).toMatchObject({
+      success: true,
+      message: "Table 'main.orders' analyzed",
+    });
+
+    const cmBak = path.join(tmpDir, "codemode_bak.db");
+    expect(await api.admin.backup(cmBak)).toMatchObject({
+      success: true,
+      path: cmBak,
+    });
+    expect(fs.existsSync(cmBak)).toBe(true);
+  });
+});

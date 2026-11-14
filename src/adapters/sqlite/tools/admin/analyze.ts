@@ -9,7 +9,11 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
-import { AnalyzeOutputSchema, AnalyzeSchema } from "../../schemas/admin.js";
+import {
+  AnalyzeOutputSchema,
+  AnalyzeSchema,
+  AnalyzeValidationSchema,
+} from "../../schemas/admin.js";
 import {
   enrichAdminResourceError,
   getAttachedDatabaseNames,
@@ -32,7 +36,7 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let resolvedTargetInput: string | undefined;
       try {
-        const input = AnalyzeSchema.parse(params);
+        const input = AnalyzeValidationSchema.parse(params);
 
         let sql: string;
         let displayTarget = input.table;
