@@ -1,6 +1,6 @@
 /**
  * Preprocessing and dual-schema helpers for SQLite PRAGMA admin tools
- * (`sqlite_pragma_optimize` and `sqlite_pragma_settings`).
+ * (`sqlite_pragma_optimize`, `sqlite_pragma_settings`, and `sqlite_pragma_table_info`).
  */
 
 import { z } from "zod";
@@ -17,7 +17,32 @@ import {
 
 const PRAGMA_NAME_KEYS = ["pragma", "name", "setting"] as const;
 
+const PRAGMA_TABLE_KEYS = [
+  "table",
+  "tableName",
+  "table_name",
+  "tbl",
+  "target",
+  "name",
+] as const;
+
 const PRAGMA_OPTIMIZE_OPTIONAL_KEYS = ["mask", ...ADMIN_SCH_KEYS] as const;
+
+const PRAGMA_TABLE_INFO_OPTIONAL_KEYS = [
+  ...PRAGMA_TABLE_KEYS,
+  ...ADMIN_SCH_KEYS,
+] as const;
+
+const PRAGMA_TABLE_INFO_ALIASES: Record<string, string> = {
+  tableName: "table",
+  table_name: "table",
+  tbl: "table",
+  target: "table",
+  name: "table",
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+};
 
 const PRAGMA_SETTINGS_OPTIONAL_KEYS = [
   ...PRAGMA_NAME_KEYS,
@@ -138,6 +163,17 @@ export const pragmaNameScalarField = z.preprocess(
     ),
 );
 
+/** Handler-side table identifier field unwrapping clean 1-item scalar containers and rejecting objects. */
+export const pragmaTableScalarField = z.preprocess(
+  (val) =>
+    val === undefined ? undefined : unwrapScalarFieldOrRejectObject(val, false),
+  z
+    .string()
+    .trim()
+    .min(1, "Table name cannot be empty")
+    .max(100, "Table name exceeds maximum allowed length of 100 characters"),
+);
+
 const omitNullAndUndefinedKeys = (
   obj: Record<string, unknown>,
   keys: readonly string[],
@@ -200,4 +236,41 @@ export function preprocessPragmaSettingsInput(rawVal: unknown): unknown {
     ADMIN_SCH_KEYS,
   ]);
   return resolveAliasesMoved(stripped, PRAGMA_SETTINGS_ALIASES);
+}
+
+/** Prepare plain record input for `PragmaTableInfoValidationSchema`, enforcing plain objects and resolving aliases. */
+export function preprocessPragmaTableInfoInput(rawVal: unknown): unknown {
+  if (!isPlainZeroArgObject(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  const safeRecord = copySafePlainRecord(rawVal);
+  if (typeof safeRecord === "symbol") {
+    return INVALID_ADMIN_INPUT;
+  }
+  const clean = omitNullAndUndefinedKeys(
+    safeRecord,
+    PRAGMA_TABLE_INFO_OPTIONAL_KEYS,
+  );
+  // [INVARIANT] Prune blank schema aliases when a valid table is supplied and canonical `schema` is unset.
+  const hasValidTable = PRAGMA_TABLE_KEYS.some((k) => {
+    const unwrapped = unwrapAdminScalarItem(clean[k]);
+    return typeof unwrapped === "string" && unwrapped.trim() !== "";
+  });
+  if (hasValidTable && clean["schema"] === undefined) {
+    for (const k of ["database", "db", "alias"] as const) {
+      const unwrapped = unwrapAdminScalarItem(clean[k]);
+      if (typeof unwrapped === "string" && unwrapped.trim() === "") {
+        Reflect.deleteProperty(clean, k);
+      }
+    }
+  }
+  const pre = stripBlankAliasGroups(clean, [
+    PRAGMA_TABLE_KEYS,
+    ADMIN_SCH_KEYS,
+  ]);
+  return stripBlankAliasGroups(
+    resolveAliasesMoved(pre, PRAGMA_TABLE_INFO_ALIASES),
+    [],
+    ["table_name"],
+  );
 }

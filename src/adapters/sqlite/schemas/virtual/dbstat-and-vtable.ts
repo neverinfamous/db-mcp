@@ -3,11 +3,17 @@
  */
 
 import { z } from "zod";
-import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
+import { OptionalAdminString } from "../admin/backup-analyze-preprocess.js";
+import { OptionalOptimizeBoolean } from "../admin/integrity-optimize-preprocess.js";
+import {
+  dbstatSchemaScalarField,
+  dbstatTableScalarField,
+  OptionalDbStatLimit,
+  preprocessDbStatInput,
+} from "./dbstat-preprocess.js";
 import {
   coerceBoolean,
-  coerceNumber,
   stripBlankVtableOptionalAliases,
   stripNullOptionalFields,
   unwrapDropVtableInput,
@@ -17,149 +23,83 @@ import {
   vtableTableAliasKeys,
 } from "./outputs-and-helpers.js";
 
-const dbStatOptionalKeys = [
-  "table", "tableName", "table_name", "tbl", "target", "name",
-  "schema", "database", "db", "alias",
-  "summarize", "summary", "aggregate", "group",
-  "limit", "maxRows", "max_rows", "max", "maxResults", "max_results",
-  "excludeSystemTables", "exclude_system_tables", "excludeSystem", "exclude_system",
-  "includeSystemTables", "include_system_tables", "includeSystem", "include_system",
-] as const;
+export const DbStatSchema = z
+  .object({
+    table: OptionalAdminString.describe("Optional table name to filter"),
+    tableName: OptionalAdminString.describe("Alias for table"),
+    tbl: OptionalAdminString.describe("Alias for table"),
+    target: OptionalAdminString.describe("Alias for table"),
+    name: OptionalAdminString.describe("Alias for table"),
+    schema: OptionalAdminString.describe(
+      "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    database: OptionalAdminString.describe("Alias for schema"),
+    db: OptionalAdminString.describe("Alias for schema"),
+    alias: OptionalAdminString.describe("Alias for schema"),
+    summarize: OptionalOptimizeBoolean.describe(
+      "If true, return aggregated per-table stats instead of raw page-level data",
+    ),
+    summary: OptionalOptimizeBoolean.describe("Alias for summarize"),
+    aggregate: OptionalOptimizeBoolean.describe("Alias for summarize"),
+    group: OptionalOptimizeBoolean.describe("Alias for summarize"),
+    limit: OptionalDbStatLimit.describe(
+      "Maximum number of tables/pages to return (default: 100)",
+    ),
+    maxRows: OptionalDbStatLimit.describe("Alias for limit"),
+    max: OptionalDbStatLimit.describe("Alias for limit"),
+    maxResults: OptionalDbStatLimit.describe("Alias for limit"),
+    excludeSystemTables: OptionalOptimizeBoolean.describe(
+      "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
+    ),
+    excludeSystem: OptionalOptimizeBoolean.describe(
+      "Alias for excludeSystemTables",
+    ),
+    includeSystemTables: OptionalOptimizeBoolean.describe(
+      "Include SpatiaLite system tables and indexes in results (inverted alias for excludeSystemTables).",
+    ),
+    includeSystem: OptionalOptimizeBoolean.describe(
+      "Inverted alias for excludeSystemTables",
+    ),
+  })
+  .strict();
 
-const dbstatNameBound = z
-  .string()
-  .trim()
-  .min(1, "Table name cannot be empty")
-  .max(100, "Table name exceeds maximum allowed length of 100 characters")
-  .optional();
+export const DbStatPostPreprocessSchema = z
+  .object({
+    table: dbstatTableScalarField.describe("Optional table name to filter"),
+    tableName: dbstatTableScalarField.describe("Alias for table"),
+    tbl: dbstatTableScalarField.describe("Alias for table"),
+    target: dbstatTableScalarField.describe("Alias for table"),
+    name: dbstatTableScalarField.describe("Alias for table"),
+    schema: dbstatSchemaScalarField.describe(
+      "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    database: dbstatSchemaScalarField.describe("Alias for schema"),
+    db: dbstatSchemaScalarField.describe("Alias for schema"),
+    alias: dbstatSchemaScalarField.describe("Alias for schema"),
+    summarize: OptionalOptimizeBoolean.default(true).describe(
+      "If true, return aggregated per-table stats instead of raw page-level data",
+    ),
+    summary: OptionalOptimizeBoolean.describe("Alias for summarize"),
+    aggregate: OptionalOptimizeBoolean.describe("Alias for summarize"),
+    group: OptionalOptimizeBoolean.describe("Alias for summarize"),
+    limit: OptionalDbStatLimit.default(100).describe(
+      "Maximum number of tables/pages to return (default: 100)",
+    ),
+    maxRows: OptionalDbStatLimit.describe("Alias for limit"),
+    max: OptionalDbStatLimit.describe("Alias for limit"),
+    maxResults: OptionalDbStatLimit.describe("Alias for limit"),
+    excludeSystemTables: OptionalOptimizeBoolean.default(true).describe(
+      "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
+    ),
+    excludeSystem: OptionalOptimizeBoolean.describe(
+      "Alias for excludeSystemTables",
+    ),
+  })
+  .strict();
 
-const dbstatSchemaBound = z
-  .string()
-  .trim()
-  .min(1, "Schema name cannot be empty")
-  .max(100, "Schema name exceeds maximum allowed length of 100 characters")
-  .optional();
-
-export const DbStatSchema = z.preprocess(
-  (val) => {
-    const stripped = stripNullOptionalFields(val ?? {}, dbStatOptionalKeys);
-    if (isRecord(stripped)) {
-      if (stripped["table_name"] === undefined) delete stripped["table_name"];
-      const tableKeys = ["table", "tableName", "table_name", "tbl", "target", "name"];
-      const hasValidTable = tableKeys.some(
-        (k) => typeof stripped[k] === "string" && stripped[k].trim() !== "",
-      );
-      if (hasValidTable) {
-        for (const k of ["tableName", "table_name", "tbl", "target", "name"]) {
-          if (typeof stripped[k] === "string" && stripped[k].trim() === "") {
-            Reflect.deleteProperty(stripped, k);
-          }
-        }
-      }
-      const hasValidSchema = ["schema", "database", "db", "alias"].some(
-        (k) => typeof stripped[k] === "string" && stripped[k].trim() !== "",
-      );
-      if (hasValidSchema || (hasValidTable && stripped["schema"] === undefined)) {
-        for (const k of ["database", "db", "alias"]) {
-          if (typeof stripped[k] === "string" && stripped[k].trim() === "") {
-            Reflect.deleteProperty(stripped, k);
-          }
-        }
-      }
-    }
-    const resolved = resolveAliasesMoved(stripped, {
-      tableName: "table",
-      table_name: "table",
-      tbl: "table",
-      target: "table",
-      name: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-      excludeSystem: "excludeSystemTables",
-      exclude_system_tables: "excludeSystemTables",
-      exclude_system: "excludeSystemTables",
-      summary: "summarize",
-      aggregate: "summarize",
-      group: "summarize",
-      maxRows: "limit",
-      max_rows: "limit",
-      max: "limit",
-      maxResults: "limit",
-      max_results: "limit",
-    });
-    if (isRecord(resolved)) {
-      if (resolved["excludeSystemTables"] === undefined) {
-        const inc =
-          resolved["includeSystemTables"] ??
-          resolved["include_system_tables"] ??
-          resolved["includeSystem"] ??
-          resolved["include_system"];
-        if (inc !== undefined) {
-          const coerced = coerceBoolean(inc);
-          resolved["excludeSystemTables"] =
-            typeof coerced === "boolean" ? !coerced : inc;
-        }
-      }
-      for (const k of [
-        "includeSystemTables", "include_system_tables", "includeSystem", "include_system",
-        "summary", "aggregate", "group", "maxRows", "max_rows", "max", "maxResults", "max_results",
-      ]) {
-        Reflect.deleteProperty(resolved, k);
-      }
-    }
-    return resolved;
-  },
-  z
-    .object({
-      table: dbstatNameBound.describe("Optional table name to filter"),
-      tableName: dbstatNameBound.describe("Alias for table"),
-      tbl: dbstatNameBound.describe("Alias for table"),
-      target: dbstatNameBound.describe("Alias for table"),
-      name: dbstatNameBound.describe("Alias for table"),
-      schema: dbstatSchemaBound.describe(
-        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
-      ),
-      database: dbstatSchemaBound.describe("Alias for schema"),
-      db: dbstatSchemaBound.describe("Alias for schema"),
-      alias: dbstatSchemaBound.describe("Alias for schema"),
-      summarize: z.preprocess(
-        coerceBoolean,
-        z
-          .boolean()
-          .optional()
-          .default(true)
-          .describe(
-            "If true, return aggregated per-table stats instead of raw page-level data",
-          ),
-      ),
-      limit: z.preprocess(
-        coerceNumber,
-        z
-          .number()
-          .int()
-          .min(1, "Limit must be at least 1")
-          .max(10000, "Limit cannot exceed 10000")
-          .optional()
-          .default(100)
-          .describe("Maximum number of tables/pages to return (default: 100)"),
-      ),
-      excludeSystemTables: z.preprocess(
-        coerceBoolean,
-        z
-          .boolean()
-          .optional()
-          .default(true)
-          .describe(
-            "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
-          ),
-      ),
-      excludeSystem: z.preprocess(
-        coerceBoolean,
-        z.boolean().optional().describe("Alias for excludeSystemTables"),
-      ),
-    })
-    .strict(),
+export const DbStatValidationSchema = z.preprocess(
+  preprocessDbStatInput,
+  DbStatPostPreprocessSchema,
 );
 
 export const VacuumIntoSchema = z.object({
@@ -377,7 +317,7 @@ export const DropVirtualTableSchema = z.preprocess(
     .strict(),
 );
 
-export type DbStatInput = z.infer<typeof DbStatSchema>;
+export type DbStatInput = z.infer<typeof DbStatValidationSchema>;
 export type VacuumIntoInput = z.infer<typeof VacuumIntoSchema>;
 export type ListVirtualTablesInput = z.infer<typeof ListVirtualTablesSchema>;
 export type VirtualTableInfoInput = z.infer<typeof VirtualTableInfoSchema>;

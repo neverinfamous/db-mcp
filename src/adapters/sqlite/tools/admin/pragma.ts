@@ -28,6 +28,7 @@ import {
   PragmaOptimizeSchema,
   PragmaOptimizeValidationSchema,
   PragmaTableInfoSchema,
+  PragmaTableInfoValidationSchema,
 } from "../../schemas/admin.js";
 import {
   resolveAdminTarget,
@@ -217,7 +218,7 @@ export function createPragmaTableInfoTool(
     handler: async (_params: unknown, _context: RequestContext) => {
       let resolvedTargetInput: string | undefined;
       try {
-        const input = PragmaTableInfoSchema.parse(_params);
+        const input = PragmaTableInfoValidationSchema.parse(_params);
 
         const {
           targetSchema,

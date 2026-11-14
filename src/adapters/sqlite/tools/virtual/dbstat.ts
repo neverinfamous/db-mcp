@@ -12,6 +12,7 @@ import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   DbStatSchema,
+  DbStatValidationSchema,
   DbstatOutputSchema,
   type DbStatInput,
 } from "../../schemas/virtual.js";
@@ -38,7 +39,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
       let normalizedSchema: string | undefined;
 
       try {
-        input = DbStatSchema.parse(params);
+        input = DbStatValidationSchema.parse(params);
         normalizedSchema = validateDbStatInputs(input);
       } catch (error: unknown) {
         return formatHandlerError(error);

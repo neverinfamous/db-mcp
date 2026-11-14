@@ -1,0 +1,458 @@
+/**
+ * Dual-schema MCP registration, preprocessing edge cases, E2E InMemoryTransport,
+ * and Code Mode parity tests for `sqlite_pragma_table_info` across Native and WASM adapters.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  PragmaTableInfoPostPreprocessSchema,
+  PragmaTableInfoSchema,
+  PragmaTableInfoValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/admin/pragma.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../../utils/test-adapter.js";
+
+class CustomBox {
+  table = "orders";
+}
+
+function parseToolResponse(result: unknown): Record<string, unknown> {
+  if (!isRecord(result)) {
+    throw new Error("Unexpected MCP tool response shape");
+  }
+  if (isRecord(result["structuredContent"])) {
+    return result["structuredContent"];
+  }
+  if (!Array.isArray(result["content"])) {
+    throw new Error("Missing content in MCP tool response");
+  }
+  const first: unknown = result["content"][0];
+  if (
+    !isRecord(first) ||
+    first["type"] !== "text" ||
+    typeof first["text"] !== "string"
+  ) {
+    throw new Error("Missing text content in MCP tool response");
+  }
+  const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+    first["text"],
+  );
+  const rawJson = match?.[1] ?? first["text"];
+  const parsed: unknown = JSON.parse(rawJson);
+  if (!isRecord(parsed)) {
+    throw new Error("Expected JSON object in MCP tool response text");
+  }
+  return parsed;
+}
+
+async function createMcpPair(
+  adapter: NativeSqliteAdapter | TestAdapter,
+): Promise<{
+  mcpServer: McpServer;
+  client: Client;
+  close: () => Promise<void>;
+}> {
+  const mcpServer = new McpServer({
+    name: "db-mcp-pragma-ti-test",
+    version: "1.0.0",
+  });
+  applyErrorPatch(mcpServer);
+  adapter.registerTools(mcpServer, parseToolFilter("admin"));
+
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  const client = new Client({
+    name: "pragma-ti-test-client",
+    version: "1.0.0",
+  });
+
+  await Promise.all([
+    mcpServer.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+
+  return {
+    mcpServer,
+    client,
+    close: async () => {
+      await Promise.all([client.close(), mcpServer.close()]);
+    },
+  };
+}
+
+describe("sqlite_pragma_table_info dual schema", () => {
+  it("keeps PragmaTableInfoSchema as a pure strict ZodObject for MCP tools/list", () => {
+    expect(PragmaTableInfoSchema).toBeInstanceOf(z.ZodObject);
+
+    const tiJson = z.toJSONSchema(PragmaTableInfoSchema, { io: "input" });
+    expect(tiJson.additionalProperties).toBe(false);
+    expect(Object.keys(tiJson.properties ?? {}).sort()).toEqual([
+      "alias",
+      "database",
+      "db",
+      "name",
+      "schema",
+      "table",
+      "tableName",
+      "target",
+      "tbl",
+    ]);
+    expect(tiJson.properties?.["table"]).toEqual({
+      description: "Table name to get column information for",
+      type: "string",
+    });
+    expect(tiJson.properties?.["schema"]).toEqual({
+      description:
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      type: "string",
+    });
+  });
+
+  it("validates PragmaTableInfoValidationSchema aliases, null preservation, and idempotency", () => {
+    expect(
+      PragmaTableInfoValidationSchema.parse({ table: "orders" }),
+    ).toEqual({ table: "orders" });
+
+    expect(
+      PragmaTableInfoValidationSchema.parse({
+        tableName: "orders",
+        database: "main",
+      }),
+    ).toEqual({ table: "orders", schema: "main" });
+
+    expect(
+      PragmaTableInfoValidationSchema.parse({
+        tbl: ".lead_ti",
+        schema: null,
+        table_name: null,
+        tableName: "",
+        db: "   ",
+      }),
+    ).toEqual({ table: ".lead_ti" });
+
+    expect(
+      PragmaTableInfoValidationSchema.parse({
+        table: ["orders"],
+        schema: new Set(["temp"]),
+      }),
+    ).toEqual({ table: "orders", schema: "temp" });
+
+    expect(
+      PragmaTableInfoValidationSchema.parse({
+        table: null,
+        target: "orders",
+      }),
+    ).toEqual({ table: "orders" });
+
+    // Idempotency across registration -> validation schemas
+    const regParsed = PragmaTableInfoSchema.parse({
+      tableName: "orders",
+      schema: null,
+    });
+    const valParsed = PragmaTableInfoValidationSchema.parse(regParsed);
+    expect(valParsed).toEqual({ table: "orders" });
+    expect(PragmaTableInfoValidationSchema.parse(valParsed)).toEqual({
+      table: "orders",
+    });
+    expect(
+      PragmaTableInfoPostPreprocessSchema.safeParse({ table: "orders" }).success,
+    ).toBe(true);
+  });
+
+  it("rejects missing, blank, oversized, non-plain, dirty, symbol, and __proto__ inputs", () => {
+    const emptyErr = PragmaTableInfoValidationSchema.safeParse({});
+    expect(emptyErr.success).toBe(false);
+
+    const blankErr = PragmaTableInfoValidationSchema.safeParse({ table: "  " });
+    expect(blankErr.success).toBe(false);
+    if (!blankErr.success) {
+      expect(blankErr.error.issues[0]?.message).toBe(
+        "Table name cannot be empty",
+      );
+    }
+
+    const longErr = PragmaTableInfoValidationSchema.safeParse({
+      table: "a".repeat(101),
+    });
+    expect(longErr.success).toBe(false);
+    if (!longErr.success) {
+      expect(longErr.error.issues[0]?.message).toBe(
+        "Table name exceeds maximum allowed length of 100 characters",
+      );
+    }
+
+    const blankSchemaErr = PragmaTableInfoValidationSchema.safeParse({
+      table: "orders",
+      schema: "",
+    });
+    expect(blankSchemaErr.success).toBe(false);
+
+    const dirtyArray = Object.assign(["orders"], { extra: 1 });
+    const withSymbol: Record<PropertyKey, unknown> = { table: "orders" };
+    withSymbol[Symbol("sym")] = 1;
+    const protoPayload = JSON.parse(
+      '{"table":"orders","__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    const badTopLevelInputs: unknown[] = [
+      undefined,
+      null,
+      "orders",
+      ["orders"],
+      new Date(),
+      new Map([["table", "orders"]]),
+      new Set(["orders"]),
+      new CustomBox(),
+      Object.create({ table: "orders" }),
+      withSymbol,
+      protoPayload,
+      { table: { nested: "orders" } },
+      { table: dirtyArray },
+      { table: ["a", "b"] },
+      { table: "orders", unknownParam: true },
+    ];
+    for (const bad of badTopLevelInputs) {
+      expect(PragmaTableInfoValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+    }
+  });
+});
+
+describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity", () => {
+  let tempDir: string;
+  let nativeAdapter: NativeSqliteAdapter;
+  let wasmAdapter: TestAdapter;
+  let nativeMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
+  let wasmMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
+
+  beforeAll(async () => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "dbmcp-pragma-ti-"));
+    const dbPath = path.join(tempDir, "pragma-ti-e2e.db");
+
+    nativeAdapter = new NativeSqliteAdapter();
+    await nativeAdapter.connect({ type: "sqlite", filePath: dbPath });
+    await nativeAdapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL)",
+    );
+    await nativeAdapter.executeWriteQuery(
+      'CREATE TABLE "dot.table" (id INTEGER PRIMARY KEY, label TEXT)',
+    );
+    await nativeAdapter.executeWriteQuery(
+      "CREATE TABLE kv_store (k TEXT PRIMARY KEY, v BLOB) WITHOUT ROWID",
+    );
+    await nativeAdapter.executeWriteQuery(
+      "CREATE VIEW orders_view AS SELECT id, status FROM orders",
+    );
+    nativeMcp = await createMcpPair(nativeAdapter);
+
+    wasmAdapter = createTestAdapter();
+    await wasmAdapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL)",
+    );
+    wasmMcp = await createMcpPair(wasmAdapter);
+  });
+
+  afterEach(() => {
+    clearToolScopes();
+  });
+
+  afterAll(async () => {
+    await Promise.all([
+      nativeMcp !== undefined ? nativeMcp.close() : Promise.resolve(),
+      wasmMcp !== undefined ? wasmMcp.close() : Promise.resolve(),
+    ]);
+    await Promise.all([nativeAdapter.disconnect(), wasmAdapter.disconnect()]);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const requirePair = (
+    pair: Awaited<ReturnType<typeof createMcpPair>> | undefined,
+  ): Awaited<ReturnType<typeof createMcpPair>> => {
+    if (pair === undefined) {
+      throw new Error("MCP pair was not initialized");
+    }
+    return pair;
+  };
+
+  it("exposes full property schema in MCP tools/list on Native and WASM", async () => {
+    for (const { client } of [requirePair(nativeMcp), requirePair(wasmMcp)]) {
+      const listed = await client.listTools();
+      const tiTool = listed.tools.find(
+        (t) => t.name === "sqlite_pragma_table_info",
+      );
+
+      expect(tiTool?.inputSchema.additionalProperties).toBe(false);
+      expect(Object.keys(tiTool?.inputSchema.properties ?? {}).sort()).toEqual([
+        "alias",
+        "database",
+        "db",
+        "name",
+        "schema",
+        "table",
+        "tableName",
+        "target",
+        "tbl",
+      ]);
+      expect(tiTool?.inputSchema.properties?.["table"]).toEqual({
+        description: "Table name to get column information for",
+        type: "string",
+      });
+    }
+  });
+
+  it("executes happy paths, aliases, swapped args, and structured errors over MCP", async () => {
+    const nativeClient = requirePair(nativeMcp).client;
+    const wasmClient = requirePair(wasmMcp).client;
+
+    const canonicalRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { table: "orders" },
+      }),
+    );
+    expect(canonicalRes["success"]).toBe(true);
+    expect(canonicalRes["table"]).toBe("orders");
+
+    const aliasRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { tableName: "orders", db: "MAIN" },
+      }),
+    );
+    expect(aliasRes["success"]).toBe(true);
+
+    const dottedRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { table: "dot.table" },
+      }),
+    );
+    expect(dottedRes["success"]).toBe(true);
+
+    const withoutRowidRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { tbl: "kv_store" },
+      }),
+    );
+    expect(withoutRowidRes["success"]).toBe(true);
+
+    const viewRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { target: "orders_view" },
+      }),
+    );
+    expect(viewRes["success"]).toBe(true);
+
+    const swappedRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { table: "main", schema: "orders" },
+      }),
+    );
+    expect(swappedRes["success"]).toBe(true);
+    expect(swappedRes["table"]).toBe("orders");
+
+    const wasmRes = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { tableName: "orders", schema: null },
+      }),
+    );
+    expect(wasmRes["success"]).toBe(true);
+
+    const emptyErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: {},
+      }),
+    );
+    expect(emptyErr["success"]).toBe(false);
+    expect(emptyErr["code"]).toBe("VALIDATION_ERROR");
+
+    const blankErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { table: "" },
+      }),
+    );
+    expect(blankErr["success"]).toBe(false);
+    expect(blankErr["code"]).toBe("VALIDATION_ERROR");
+
+    const unknownParamErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { table: "orders", unknownParam: true },
+      }),
+    );
+    expect(unknownParamErr["success"]).toBe(false);
+    expect(unknownParamErr["code"]).toBe("VALIDATION_ERROR");
+
+    const notFoundErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { table: "nonexistent_table_xyz" },
+      }),
+    );
+    expect(notFoundErr["success"]).toBe(false);
+    expect(notFoundErr["code"]).toBe("TABLE_NOT_FOUND");
+
+    const badSchemaErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { table: "orders", schema: "nonexistent_schema_xyz" },
+      }),
+    );
+    expect(badSchemaErr["success"]).toBe(false);
+    expect(badSchemaErr["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const invalidIdentErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { table: "orders", schema: "main." },
+      }),
+    );
+    expect(invalidIdentErr["success"]).toBe(false);
+    expect(invalidIdentErr["code"]).toBe("INVALID_IDENTIFIER");
+  });
+
+  it("maintains Code Mode api.admin.pragmaTableInfo parity", async () => {
+    const api = createSqliteApi(nativeAdapter.getToolDefinitions());
+
+    const posRes = await api.admin.pragmaTableInfo("orders");
+    expect(posRes).toMatchObject({ success: true, table: "orders" });
+
+    const objAliasRes = await api.admin.pragmaTableInfo({
+      tableName: "orders",
+      db: "main",
+    });
+    expect(objAliasRes).toMatchObject({ success: true, table: "orders" });
+
+    const emptyRes = await api.admin.pragmaTableInfo({});
+    expect(emptyRes).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+  });
+});

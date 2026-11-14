@@ -191,7 +191,8 @@ export const OptionalOptimizeBoolean = z.preprocess(
   z.boolean().optional(),
 );
 
-const preparePlainAdminObject = (rawVal: unknown): unknown => {
+/** Reject non-plain objects, symbols, and `__proto__` payloads; map `undefined` to `{}`. */
+export const preparePlainAdminObject = (rawVal: unknown): unknown => {
   if (rawVal === undefined) {
     return {};
   }
@@ -206,7 +207,8 @@ const preparePlainAdminObject = (rawVal: unknown): unknown => {
 
 // [INTENT] Omit null/undefined optional keys rather than storing `undefined` so
 // `resolveAliasesMoved` can still promote populated fallback aliases.
-const omitNullAndUndefinedKeys = (
+/** Omit `null`/`undefined` optional keys while rejecting own `__proto__`. */
+export const omitNullAndUndefinedKeys = (
   obj: Record<string, unknown>,
   optionalKeys: readonly string[],
 ): Record<string, unknown> | symbol => {

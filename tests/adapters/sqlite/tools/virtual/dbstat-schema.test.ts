@@ -1,0 +1,494 @@
+/**
+ * Dual-schema MCP registration, preprocessing edge cases, E2E InMemoryTransport,
+ * and Code Mode parity tests for `sqlite_dbstat` across Native and WASM adapters.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  DbStatPostPreprocessSchema,
+  DbStatSchema,
+  DbStatValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/virtual/dbstat-and-vtable.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../../utils/test-adapter.js";
+
+class CustomBox {
+  table = "orders";
+}
+
+function parseToolResponse(result: unknown): Record<string, unknown> {
+  if (!isRecord(result)) {
+    throw new Error("Unexpected MCP tool response shape");
+  }
+  if (isRecord(result["structuredContent"])) {
+    return result["structuredContent"];
+  }
+  if (!Array.isArray(result["content"])) {
+    throw new Error("Missing content in MCP tool response");
+  }
+  const first: unknown = result["content"][0];
+  if (
+    !isRecord(first) ||
+    first["type"] !== "text" ||
+    typeof first["text"] !== "string"
+  ) {
+    throw new Error("Missing text content in MCP tool response");
+  }
+  const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+    first["text"],
+  );
+  const rawJson = match?.[1] ?? first["text"];
+  const parsed: unknown = JSON.parse(rawJson);
+  if (!isRecord(parsed)) {
+    throw new Error("Expected JSON object in MCP tool response text");
+  }
+  return parsed;
+}
+
+async function createMcpPair(
+  adapter: NativeSqliteAdapter | TestAdapter,
+): Promise<{
+  mcpServer: McpServer;
+  client: Client;
+  close: () => Promise<void>;
+}> {
+  const mcpServer = new McpServer({
+    name: "db-mcp-dbstat-test",
+    version: "1.0.0",
+  });
+  applyErrorPatch(mcpServer);
+  adapter.registerTools(mcpServer, parseToolFilter("admin"));
+
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  const client = new Client({
+    name: "dbstat-test-client",
+    version: "1.0.0",
+  });
+
+  await Promise.all([
+    mcpServer.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+
+  return {
+    mcpServer,
+    client,
+    close: async () => {
+      await Promise.all([client.close(), mcpServer.close()]);
+    },
+  };
+}
+
+describe("sqlite_dbstat dual schema", () => {
+  it("keeps DbStatSchema as a pure strict ZodObject without registration defaults", () => {
+    expect(DbStatSchema).toBeInstanceOf(z.ZodObject);
+
+    const dbstatJson = z.toJSONSchema(DbStatSchema, { io: "input" });
+    expect(dbstatJson.additionalProperties).toBe(false);
+    expect(Object.keys(dbstatJson.properties ?? {}).sort()).toEqual([
+      "aggregate",
+      "alias",
+      "database",
+      "db",
+      "excludeSystem",
+      "excludeSystemTables",
+      "group",
+      "includeSystem",
+      "includeSystemTables",
+      "limit",
+      "max",
+      "maxResults",
+      "maxRows",
+      "name",
+      "schema",
+      "summarize",
+      "summary",
+      "table",
+      "tableName",
+      "target",
+      "tbl",
+    ]);
+    expect(dbstatJson.properties?.["summarize"]).toEqual({
+      description:
+        "If true, return aggregated per-table stats instead of raw page-level data",
+      type: "boolean",
+    });
+    expect(dbstatJson.properties?.["limit"]).toEqual({
+      description: "Maximum number of tables/pages to return (default: 100)",
+      type: "integer",
+      minimum: 1,
+      maximum: 10000,
+    });
+    expect(dbstatJson.properties?.["excludeSystemTables"]).toEqual({
+      description:
+        "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
+      type: "boolean",
+    });
+
+    // Registration parse must not inject default values that would clobber aliases
+    expect(
+      DbStatSchema.parse({
+        limit: null,
+        maxRows: 5,
+        excludeSystemTables: null,
+        includeSystem: false,
+      }),
+    ).toEqual({
+      maxRows: 5,
+      includeSystem: false,
+    });
+  });
+
+  it("validates DbStatValidationSchema defaults, aliases, coercions, and idempotency", () => {
+    expect(DbStatValidationSchema.parse(undefined)).toEqual({
+      summarize: true,
+      limit: 100,
+      excludeSystemTables: true,
+    });
+    expect(DbStatValidationSchema.parse({})).toEqual({
+      summarize: true,
+      limit: 100,
+      excludeSystemTables: true,
+    });
+
+    expect(
+      DbStatValidationSchema.parse({
+        tbl: ".lead_temp_stat",
+        tableName: "",
+        db: "  ",
+        schema: null,
+        summarize: 1n,
+        limit: 5n,
+        excludeSystemTables: null,
+      }),
+    ).toEqual({
+      table: ".lead_temp_stat",
+      summarize: true,
+      limit: 5,
+      excludeSystemTables: true,
+    });
+
+    expect(
+      DbStatValidationSchema.parse({
+        table_name: "orders",
+        summary: '"false"',
+        max_rows: '"10"',
+        includeSystemTables: "false",
+      }),
+    ).toEqual({
+      table: "orders",
+      summarize: false,
+      limit: 10,
+      excludeSystemTables: true,
+    });
+
+    expect(
+      DbStatValidationSchema.parse({
+        table: ["orders"],
+        schema: new Set(["main"]),
+        summarize: ["off"],
+        limit: new Set(["25"]),
+        excludeSystemTables: [0],
+      }),
+    ).toEqual({
+      table: "orders",
+      schema: "main",
+      summarize: false,
+      limit: 25,
+      excludeSystemTables: false,
+    });
+
+    // Idempotency across registration -> validation schemas
+    const regParsed = DbStatSchema.parse({
+      limit: null,
+      maxRows: 7,
+      excludeSystemTables: null,
+      includeSystem: true,
+      summary: false,
+    });
+    const valParsed = DbStatValidationSchema.parse(regParsed);
+    expect(valParsed).toEqual({
+      summarize: false,
+      limit: 7,
+      excludeSystemTables: false,
+    });
+    expect(DbStatValidationSchema.parse(valParsed)).toEqual(valParsed);
+    expect(DbStatPostPreprocessSchema.safeParse({}).success).toBe(true);
+  });
+
+  it("rejects out-of-range, blank scalar, non-plain, dirty, symbol, and __proto__ inputs", () => {
+    const lowLimit = DbStatValidationSchema.safeParse({ limit: 0 });
+    expect(lowLimit.success).toBe(false);
+    if (!lowLimit.success) {
+      expect(lowLimit.error.issues[0]?.message).toBe("Limit must be at least 1");
+    }
+
+    const highLimit = DbStatValidationSchema.safeParse({ limit: 10001 });
+    expect(highLimit.success).toBe(false);
+    if (!highLimit.success) {
+      expect(highLimit.error.issues[0]?.message).toBe(
+        "Limit cannot exceed 10000",
+      );
+    }
+
+    const dirtyLimit = Object.assign([10], { extra: 1 });
+    const withSymbol: Record<PropertyKey, unknown> = { limit: 10 };
+    withSymbol[Symbol("sym")] = 1;
+    const protoPayload = JSON.parse(
+      '{"limit":10,"__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    const badInputs: unknown[] = [
+      null,
+      "orders",
+      ["orders"],
+      new Date(),
+      new Map([["limit", 10]]),
+      new Set(["orders"]),
+      new CustomBox(),
+      Object.create({ limit: 10 }),
+      withSymbol,
+      protoPayload,
+      { table: "" },
+      { table: "a".repeat(101) },
+      { table: "orders", schema: "" },
+      { db: "  " },
+      { limit: -0 },
+      { limit: "" },
+      { limit: "   " },
+      { limit: '""' },
+      { limit: "0x10" },
+      { limit: dirtyLimit },
+      { summarize: "" },
+      { summarize: "maybe" },
+      { excludeSystemTables: "" },
+      { includeSystem: "maybe" },
+      { table: { nested: "orders" } },
+      { unknownParam: true },
+    ];
+    for (const bad of badInputs) {
+      expect(DbStatValidationSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+});
+
+describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
+  let tempDir: string;
+  let nativeAdapter: NativeSqliteAdapter;
+  let wasmAdapter: TestAdapter;
+  let nativeMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
+  let wasmMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
+
+  beforeAll(async () => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "dbmcp-dbstat-"));
+    const dbPath = path.join(tempDir, "dbstat-e2e.db");
+
+    nativeAdapter = new NativeSqliteAdapter();
+    await nativeAdapter.connect({ type: "sqlite", filePath: dbPath });
+    await nativeAdapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL)",
+    );
+    await nativeAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_status ON orders(status)",
+    );
+    await nativeAdapter.executeWriteQuery(
+      "INSERT INTO orders (status) VALUES ('open'), ('closed')",
+    );
+    nativeMcp = await createMcpPair(nativeAdapter);
+
+    wasmAdapter = createTestAdapter();
+    await wasmAdapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "INSERT INTO orders (status) VALUES ('open')",
+    );
+    wasmMcp = await createMcpPair(wasmAdapter);
+  });
+
+  afterEach(() => {
+    clearToolScopes();
+  });
+
+  afterAll(async () => {
+    await Promise.all([
+      nativeMcp !== undefined ? nativeMcp.close() : Promise.resolve(),
+      wasmMcp !== undefined ? wasmMcp.close() : Promise.resolve(),
+    ]);
+    await Promise.all([nativeAdapter.disconnect(), wasmAdapter.disconnect()]);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const requirePair = (
+    pair: Awaited<ReturnType<typeof createMcpPair>> | undefined,
+  ): Awaited<ReturnType<typeof createMcpPair>> => {
+    if (pair === undefined) {
+      throw new Error("MCP pair was not initialized");
+    }
+    return pair;
+  };
+
+  it("exposes full property schema in MCP tools/list on Native and WASM", async () => {
+    for (const { client } of [requirePair(nativeMcp), requirePair(wasmMcp)]) {
+      const listed = await client.listTools();
+      const statTool = listed.tools.find((t) => t.name === "sqlite_dbstat");
+
+      expect(statTool?.inputSchema.additionalProperties).toBe(false);
+      expect(statTool?.inputSchema.properties?.["limit"]).toEqual({
+        description: "Maximum number of tables/pages to return (default: 100)",
+        type: "integer",
+        minimum: 1,
+        maximum: 10000,
+      });
+      expect(statTool?.inputSchema.properties?.["summarize"]).toEqual({
+        description:
+          "If true, return aggregated per-table stats instead of raw page-level data",
+        type: "boolean",
+      });
+    }
+  });
+
+  it("executes happy paths, aliases, null overrides, and structured errors over MCP", async () => {
+    const nativeClient = requirePair(nativeMcp).client;
+    const wasmClient = requirePair(wasmMcp).client;
+
+    const defaultRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: {},
+      }),
+    );
+    expect(defaultRes["success"]).toBe(true);
+    expect(defaultRes["summarized"]).toBe(true);
+
+    const rawPagesRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "orders", summarize: false, limit: 1 },
+      }),
+    );
+    expect(rawPagesRes["success"]).toBe(true);
+    expect(Array.isArray(rawPagesRes["stats"])).toBe(true);
+    expect(rawPagesRes["rowCount"]).toBe(1);
+
+    const aliasRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: {
+          tableName: "orders",
+          summary: false,
+          maxRows: 2,
+          excludeSystemTables: null,
+          includeSystem: false,
+        },
+      }),
+    );
+    expect(aliasRes["success"]).toBe(true);
+    expect(Array.isArray(aliasRes["stats"])).toBe(true);
+
+    const systemTablesRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { excludeSystemTables: false, limit: 100 },
+      }),
+    );
+    expect(systemTablesRes["success"]).toBe(true);
+
+    const wasmRes = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "orders", summarize: true },
+      }),
+    );
+    expect(wasmRes["success"]).toBe(true);
+
+    const notFoundErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "nonexistent_table_xyz" },
+      }),
+    );
+    expect(notFoundErr["success"]).toBe(false);
+    expect(notFoundErr["code"]).toBe("TABLE_NOT_FOUND");
+
+    const badSchemaErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { schema: "nonexistent_schema_xyz" },
+      }),
+    );
+    expect(badSchemaErr["success"]).toBe(false);
+    expect(badSchemaErr["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const invalidIdentErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { schema: "main." },
+      }),
+    );
+    expect(invalidIdentErr["success"]).toBe(false);
+    expect(invalidIdentErr["code"]).toBe("INVALID_IDENTIFIER");
+
+    for (const badArgs of [
+      { limit: 0 },
+      { limit: 10001 },
+      { limit: "" },
+      { summarize: "" },
+      { unknownParam: true },
+    ]) {
+      const valErr = parseToolResponse(
+        await nativeClient.callTool({
+          name: "sqlite_dbstat",
+          arguments: badArgs,
+        }),
+      );
+      expect(valErr["success"]).toBe(false);
+      expect(valErr["code"]).toBe("VALIDATION_ERROR");
+    }
+  });
+
+  it("maintains Code Mode api.admin.dbstat parity", async () => {
+    const api = createSqliteApi(nativeAdapter.getToolDefinitions());
+
+    const defaultRes = await api.admin.dbstat();
+    expect(defaultRes).toMatchObject({ success: true, summarized: true });
+
+    const positionalRes = await api.admin.dbstat("orders", '"false"', '"5"');
+    expect(positionalRes).toMatchObject({ success: true });
+    expect(
+      isRecord(positionalRes) && Array.isArray(positionalRes["stats"]),
+    ).toBe(true);
+
+    const aliasRes = await api.admin.dbstat({
+      maxRows: 2,
+      includeSystem: false,
+    });
+    expect(aliasRes).toMatchObject({ success: true, summarized: true });
+
+    const blankLimitRes = await api.admin.dbstat({ limit: "" });
+    expect(blankLimitRes).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+  });
+});

@@ -1,7 +1,5 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
-import { isRecord } from "../../../../utils/type-guards.js";
-import { resolveAliasesMoved } from "../../types.js";
 import { OptionalAdminString } from "./backup-analyze-preprocess.js";
 import { preprocessPragmaDatabaseListInput } from "./integrity-optimize-preprocess.js";
 import {
@@ -9,23 +7,12 @@ import {
   OptionalPragmaValue,
   pragmaNameScalarField,
   pragmaSchemaScalarField,
+  pragmaTableScalarField,
   preprocessPragmaOptimizeInput,
   preprocessPragmaSettingsInput,
+  preprocessPragmaTableInfoInput,
 } from "./pragma-preprocess.js";
 
-const stripNullOptionalFields = (
-  val: unknown,
-  keys: readonly string[],
-): unknown => {
-  if (!isRecord(val)) return val;
-  const copy: Record<string, unknown> = { ...val };
-  for (const k of keys) {
-    if (copy[k] === null) {
-      copy[k] = undefined;
-    }
-  }
-  return copy;
-};
 const DatabaseListEntrySchema = z.object({
   seq: z.number(),
   name: z.string(),
@@ -40,18 +27,6 @@ const PragmaTableInfoColumnSchema = z.object({
   defaultValue: z.unknown().nullable(),
   pk: z.number(),
 });
-
-const pragmaTableField = z
-  .string()
-  .trim()
-  .min(1, "Table name cannot be empty")
-  .max(100, "Table name exceeds maximum allowed length of 100 characters");
-
-const pragmaSchemaField = z
-  .string()
-  .trim()
-  .min(1, "Schema cannot be empty")
-  .max(100, "Schema name exceeds maximum allowed length of 100 characters");
 
 export const PragmaOptimizeSchema = z
   .object({
@@ -123,90 +98,47 @@ export const PragmaSettingsValidationSchema = z.preprocess(
   PragmaSettingsPostPreprocessSchema,
 );
 
-export const PragmaTableInfoSchema = z.preprocess(
-  (val) => {
-    const preStripped = stripNullOptionalFields(val, [
-      "tableName",
-      "table_name",
-      "tbl",
-      "target",
-      "name",
-      "schema",
-      "database",
-      "db",
-      "alias",
-    ]);
-    if (isRecord(preStripped)) {
-      if (preStripped["table_name"] === undefined) {
-        Reflect.deleteProperty(preStripped, "table_name");
-      }
-      const tableKeys = [
-        "table",
-        "tableName",
-        "table_name",
-        "tbl",
-        "target",
-        "name",
-      ];
-      const hasValidTable = tableKeys.some(
-        (k) =>
-          typeof preStripped[k] === "string" && preStripped[k].trim() !== "",
-      );
-      if (hasValidTable) {
-        for (const k of ["tableName", "table_name", "tbl", "target", "name"]) {
-          if (
-            typeof preStripped[k] === "string" &&
-            preStripped[k].trim() === ""
-          ) {
-            Reflect.deleteProperty(preStripped, k);
-          }
-        }
-      }
-      const hasValidSchema = ["schema", "database", "db", "alias"].some(
-        (k) =>
-          typeof preStripped[k] === "string" && preStripped[k].trim() !== "",
-      );
-      if (hasValidSchema || (hasValidTable && preStripped["schema"] === undefined)) {
-        for (const k of ["database", "db", "alias"]) {
-          if (
-            typeof preStripped[k] === "string" &&
-            preStripped[k].trim() === ""
-          ) {
-            Reflect.deleteProperty(preStripped, k);
-          }
-        }
-      }
-    }
-    return resolveAliasesMoved(preStripped, {
-      tableName: "table",
-      table_name: "table",
-      tbl: "table",
-      target: "table",
-      name: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-    });
-  },
-  z
-    .object({
-      table: pragmaTableField.describe(
-        "Table name to get column information for",
+export const PragmaTableInfoSchema = z
+  .object({
+    table: OptionalAdminString.describe(
+      "Table name to get column information for",
+    ),
+    tableName: OptionalAdminString.describe("Alias for table"),
+    tbl: OptionalAdminString.describe("Alias for table"),
+    target: OptionalAdminString.describe("Alias for table"),
+    name: OptionalAdminString.describe("Alias for table"),
+    schema: OptionalAdminString.describe(
+      "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    database: OptionalAdminString.describe("Alias for schema"),
+    db: OptionalAdminString.describe("Alias for schema"),
+    alias: OptionalAdminString.describe("Alias for schema"),
+  })
+  .strict();
+
+export const PragmaTableInfoPostPreprocessSchema = z
+  .object({
+    table: pragmaTableScalarField.describe(
+      "Table name to get column information for",
+    ),
+    tableName: pragmaTableScalarField.optional().describe("Alias for table"),
+    tbl: pragmaTableScalarField.optional().describe("Alias for table"),
+    target: pragmaTableScalarField.optional().describe("Alias for table"),
+    name: pragmaTableScalarField.optional().describe("Alias for table"),
+    schema: pragmaSchemaScalarField
+      .optional()
+      .describe(
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
       ),
-      tableName: pragmaTableField.optional().describe("Alias for table"),
-      tbl: pragmaTableField.optional().describe("Alias for table"),
-      target: pragmaTableField.optional().describe("Alias for table"),
-      name: pragmaTableField.optional().describe("Alias for table"),
-      schema: pragmaSchemaField
-        .optional()
-        .describe(
-          "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
-        ),
-      database: pragmaSchemaField.optional().describe("Alias for schema"),
-      db: pragmaSchemaField.optional().describe("Alias for schema"),
-      alias: pragmaSchemaField.optional().describe("Alias for schema"),
-    })
-    .strict(),
+    database: pragmaSchemaScalarField.optional().describe("Alias for schema"),
+    db: pragmaSchemaScalarField.optional().describe("Alias for schema"),
+    alias: pragmaSchemaScalarField.optional().describe("Alias for schema"),
+  })
+  .strict();
+
+export const PragmaTableInfoValidationSchema = z.preprocess(
+  preprocessPragmaTableInfoInput,
+  PragmaTableInfoPostPreprocessSchema,
 );
 
 export const PragmaDatabaseListSchema = z.object({}).strict();
@@ -256,7 +188,9 @@ export type PragmaOptimizeInput = z.infer<typeof PragmaOptimizeValidationSchema>
 
 export type PragmaSettingsInput = z.infer<typeof PragmaSettingsValidationSchema>;
 
-export type PragmaTableInfoInput = z.infer<typeof PragmaTableInfoSchema>;
+export type PragmaTableInfoInput = z.infer<
+  typeof PragmaTableInfoValidationSchema
+>;
 
 export type PragmaDatabaseListInput = z.infer<
   typeof PragmaDatabaseListValidationSchema
