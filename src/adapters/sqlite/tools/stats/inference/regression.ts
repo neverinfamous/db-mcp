@@ -2,7 +2,14 @@ import {
   formatStatTable,
   buildStatWhereClause,
 } from "../helpers.js";
+import { assertGroupByDynamicNumericColumn } from "../basic-count-target.js";
 import { resolveRegressionInputAndColumns } from "./regression-resolution.js";
+import {
+  buildShiftedIntExpr,
+  computePowerOf2Scale,
+  computeSpreadPowerOf2Scale,
+  solvePolynomialRegression,
+} from "./regression-math.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -19,126 +26,6 @@ import {
   RegressionSchema,
   StatsRegressionOutputSchema,
 } from "../../../schemas/stats.js";
-import { matrixMultiply, matrixInverse } from "../math-helpers.js";
-
-function computePowerOf2Scale(maxAbs: number): number {
-  if (!Number.isFinite(maxAbs) || maxAbs === 0 || (maxAbs >= 1e-100 && maxAbs <= 1e100)) {
-    return 1;
-  }
-  return Math.pow(2, Math.max(-1022, Math.min(1023, Math.floor(Math.log2(maxAbs)))));
-}
-
-function computeSpreadPowerOf2Scale(spread: number): number {
-  if (!Number.isFinite(spread) || spread <= 0) return 1;
-  return Math.pow(2, Math.max(-1022, Math.min(1023, Math.floor(Math.log2(spread)))));
-}
-
-const buildShiftedIntExpr = (safeCol: string, intMin: string): string =>
-  `(CASE WHEN typeof(${safeCol}) = 'integer' THEN CAST(${safeCol} - CAST('${intMin}' AS INTEGER) AS REAL) WHEN typeof(${safeCol}) = 'real' AND ${safeCol} >= -9223372036854774784.0 AND ${safeCol} <= 9223372036854774784.0 THEN CAST(CAST(${safeCol} AS INTEGER) - CAST('${intMin}' AS INTEGER) AS REAL) + (${safeCol} - CAST(CAST(${safeCol} AS INTEGER) AS REAL)) ELSE CAST(${safeCol} AS REAL) - CAST(CAST('${intMin}' AS INTEGER) AS REAL) END)`;
-
-function solvePolynomialRegression(
-  n: number,
-  degree: number,
-  row: Record<string, unknown>,
-  x0: number,
-  y0: number,
-  scaleX: number,
-  scaleY: number,
-): {
-  coefficients: { intercept: number; linear?: number; quadratic?: number; cubic?: number };
-  rSquared: number;
-  equation: string;
-} {
-  const sum_v = Number(row["sum_v"] ?? 0);
-  const sum_v2 = Number(row["sum_v2"] ?? 0);
-  const sumU = (p: number): number => (p === 0 ? n : Number(row[`sum_u${p}`] ?? 0));
-  const sumUV = (p: number): number => (p === 0 ? sum_v : Number(row[`sum_u${p}v`] ?? 0));
-
-  const UtU: number[][] = [];
-  const UtV: number[][] = [];
-  for (let i = 0; i <= degree; i++) {
-    const rowU: number[] = [];
-    for (let j = 0; j <= degree; j++) rowU.push(sumU(i + j));
-    UtU.push(rowU);
-    UtV.push([sumUV(i)]);
-  }
-
-  const UtUInv = matrixInverse(UtU);
-  const rawTildeGamma = matrixMultiply(UtUInv, UtV).map((r: number[]) => r[0] ?? 0);
-  const maxGamma = Math.max(0, ...rawTildeGamma.map(Math.abs));
-  const tildeGamma = rawTildeGamma.map((val) =>
-    maxGamma > 0 && Math.abs(val) <= maxGamma * 1e-12 ? 0 : val,
-  );
-
-  const meanV = sum_v / n;
-  const ssTot = Math.max(0, sum_v2 - n * meanV * meanV);
-  let gammaUtV = 0;
-  for (let i = 0; i <= degree; i++) gammaUtV += (tildeGamma[i] ?? 0) * sumUV(i);
-
-  const ssRes = Math.max(0, sum_v2 - gammaUtV);
-  const rSquared = ssTot <= 1e-12 ? 1 : Math.min(1, Math.max(0, 1 - ssRes / ssTot));
-
-  // Transform centered/scaled coefficients tildeGamma back to uncentered beta
-  const g0 = tildeGamma[0] ?? 0;
-  const g1 = tildeGamma[1] ?? 0;
-  const g2 = tildeGamma[2] ?? 0;
-  const g3 = tildeGamma[3] ?? 0;
-  const b = -x0 / scaleX;
-
-  const c1 = g1 + b * (2 * g2 + 3 * b * g3);
-  const c2 = g2 + 3 * b * g3;
-  const c3 = g3;
-  const scaleRatio = scaleY / scaleX;
-
-  const beta0 = y0 + scaleY * (g0 + b * (g1 + b * (g2 + b * g3)));
-  const beta1 = c1 === 0 ? 0 : c1 * scaleRatio;
-  const beta2 = degree >= 2 ? (c2 === 0 ? 0 : (c2 * scaleRatio) / scaleX) : 0;
-  const beta3 = degree >= 3 ? (c3 === 0 ? 0 : (c3 * scaleRatio) / scaleX / scaleX) : 0;
-
-  const normZero = (v: number): number => (Object.is(v, -0) ? 0 : v);
-  const beta = [normZero(beta0), normZero(beta1), normZero(beta2), normZero(beta3)];
-
-  const coefficients: { intercept: number; linear?: number; quadratic?: number; cubic?: number } = {
-    intercept: normZero(beta0),
-  };
-  if (degree >= 1) coefficients.linear = normZero(beta1);
-  if (degree >= 2) coefficients.quadratic = normZero(beta2);
-  if (degree >= 3) coefficients.cubic = normZero(beta3);
-
-  if (
-    !Number.isFinite(coefficients.intercept) ||
-    (coefficients.linear !== undefined && !Number.isFinite(coefficients.linear)) ||
-    (coefficients.quadratic !== undefined && !Number.isFinite(coefficients.quadratic)) ||
-    (coefficients.cubic !== undefined && !Number.isFinite(coefficients.cubic)) ||
-    (c1 !== 0 && beta1 === 0) ||
-    (degree >= 2 && c2 !== 0 && beta2 === 0) ||
-    (degree >= 3 && c3 !== 0 && beta3 === 0) ||
-    !Number.isFinite(rSquared)
-  ) {
-    throw new DbMcpError(
-      "Regression calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values or lack variance.",
-      "MATH_INVALID_RESULT",
-      ErrorCategory.VALIDATION,
-    );
-  }
-
-  const terms: string[] = [];
-  const formatTerm = (coef: number, powerStr: string): string => {
-    const absFixed = Math.abs(coef).toFixed(4);
-    if (terms.length === 0) {
-      return `${absFixed === "0.0000" ? "0.0000" : coef.toFixed(4)}${powerStr}`;
-    }
-    const sign = coef >= 0 || absFixed === "0.0000" ? " + " : " - ";
-    return `${sign}${absFixed}${powerStr}`;
-  };
-
-  if (degree >= 3 && beta[3] !== undefined) terms.push(formatTerm(beta[3], "x³"));
-  if (degree >= 2 && beta[2] !== undefined) terms.push(formatTerm(beta[2], "x²"));
-  if (degree >= 1 && beta[1] !== undefined) terms.push(formatTerm(beta[1], "x"));
-  terms.push(formatTerm(beta[0] ?? 0, ""));
-
-  return { coefficients, rSquared, equation: `y = ${terms.join("")}` };
-}
 
 /**
  * Linear/polynomial regression analysis
@@ -155,16 +42,16 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Regression Analysis"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const { input, tableCheck, xColumnName, yColumnName } =
+        const { input, effectiveTable, tableCheck, xColumnName, yColumnName } =
           await resolveRegressionInputAndColumns(adapter, params);
 
-        const safeTable = formatStatTable(input.table, tableCheck);
+        const safeTable = formatStatTable(effectiveTable, tableCheck);
         const safeXColumn = quoteSingleIdentifier(xColumnName);
         const safeYColumn = quoteSingleIdentifier(yColumnName);
 
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
-          input.table,
+          effectiveTable,
           tableCheck.table,
           input,
         );
@@ -185,16 +72,47 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
                  CAST(MAX(CASE WHEN typeof(${safeYColumn}) = 'integer' THEN ${safeYColumn} END) AS TEXT) as int_max_y
           FROM ${safeTable} ${baseWhere}`;
 
-        const pass1Result = await adapter.executeReadQuery(pass1Sql, whereParams);
+        const pass1Result = await adapter.executeReadQuery(
+          pass1Sql,
+          whereParams,
+        );
         const pass1Row = pass1Result.rows?.[0];
         if (!pass1Row) {
-          throw new DbMcpError("Failed to compute regression aggregates", "INTERNAL_ERROR", ErrorCategory.INTERNAL);
+          throw new DbMcpError(
+            "Failed to compute regression aggregates",
+            "INTERNAL_ERROR",
+            ErrorCategory.INTERNAL,
+          );
         }
 
         const n = Number(pass1Row["n"] ?? 0);
         if (n < degree + 1) {
+          if (n === 0) {
+            await assertGroupByDynamicNumericColumn(
+              adapter,
+              effectiveTable,
+              tableCheck,
+              xColumnName,
+              input.xColumn,
+              safeTable,
+              safeXColumn,
+              whereSql,
+              whereParams,
+            );
+            await assertGroupByDynamicNumericColumn(
+              adapter,
+              effectiveTable,
+              tableCheck,
+              yColumnName,
+              input.yColumn,
+              safeTable,
+              safeYColumn,
+              whereSql,
+              whereParams,
+            );
+          }
           throw new DbMcpError(
-            `Insufficient data in table '${input.table}' for degree ${degree} regression (need at least ${degree + 1} points, got ${n})`,
+            `Insufficient data in table '${effectiveTable}' for degree ${degree} regression (need at least ${degree + 1} points, got ${n})`,
             "STATS_INSUFFICIENT_SAMPLE",
             ErrorCategory.VALIDATION,
           );
@@ -208,8 +126,12 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         const maxAbsY = Number(pass1Row["max_abs_y"] ?? 0);
 
         if (
-          !Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(maxAbsX) ||
-          !Number.isFinite(minY) || !Number.isFinite(maxY) || !Number.isFinite(maxAbsY)
+          !Number.isFinite(minX) ||
+          !Number.isFinite(maxX) ||
+          !Number.isFinite(maxAbsX) ||
+          !Number.isFinite(minY) ||
+          !Number.isFinite(maxY) ||
+          !Number.isFinite(maxAbsY)
         ) {
           throw new DbMcpError(
             "Regression calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values or lack variance.",
@@ -218,29 +140,73 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const intMinX = typeof pass1Row["int_min_x"] === "string" && /^-?\d+$/.test(pass1Row["int_min_x"]) ? pass1Row["int_min_x"] : null;
-        const intMaxX = typeof pass1Row["int_max_x"] === "string" && /^-?\d+$/.test(pass1Row["int_max_x"]) ? pass1Row["int_max_x"] : null;
-        const intMinY = typeof pass1Row["int_min_y"] === "string" && /^-?\d+$/.test(pass1Row["int_min_y"]) ? pass1Row["int_min_y"] : null;
+        const intMinX =
+          typeof pass1Row["int_min_x"] === "string" &&
+          /^-?\d+$/.test(pass1Row["int_min_x"])
+            ? pass1Row["int_min_x"]
+            : null;
+        const intMaxX =
+          typeof pass1Row["int_max_x"] === "string" &&
+          /^-?\d+$/.test(pass1Row["int_max_x"])
+            ? pass1Row["int_max_x"]
+            : null;
+        const intMinY =
+          typeof pass1Row["int_min_y"] === "string" &&
+          /^-?\d+$/.test(pass1Row["int_min_y"])
+            ? pass1Row["int_min_y"]
+            : null;
 
         const realCountX = Number(pass1Row["real_count_x"] ?? 0);
         const isConstantX =
           (realCountX === 0 && intMinX !== null && intMinX === intMaxX) ||
           (intMinX === null && minX === maxX) ||
-          (realCountX > 0 && intMinX !== null && intMinX === intMaxX && minX === maxX && Number.isInteger(minX) && BigInt(minX).toString() === intMinX);
+          (realCountX > 0 &&
+            intMinX !== null &&
+            intMinX === intMaxX &&
+            minX === maxX &&
+            Number.isInteger(minX) &&
+            BigInt(minX).toString() === intMinX);
         if (isConstantX) {
-          throw new DbMcpError("Matrix is singular, cannot compute inverse", "MATH_SINGULAR", ErrorCategory.VALIDATION);
+          throw new DbMcpError(
+            "Matrix is singular, cannot compute inverse",
+            "MATH_SINGULAR",
+            ErrorCategory.VALIDATION,
+          );
         }
 
-        const useIntShiftX = intMinX !== null && maxAbsX >= 4503599627370496 && maxAbsX <= 9223372036854775808 && maxX - minX <= 4503599627370496 && (minX >= 0 || maxX < 0);
-        const useIntShiftY = intMinY !== null && maxAbsY >= 4503599627370496 && maxAbsY <= 9223372036854775808 && maxY - minY <= 4503599627370496 && (minY >= 0 || maxY < 0);
+        const useIntShiftX =
+          intMinX !== null &&
+          maxAbsX >= 4503599627370496 &&
+          maxAbsX <= 9223372036854775808 &&
+          maxX - minX <= 4503599627370496 &&
+          (minX >= 0 || maxX < 0);
+        const useIntShiftY =
+          intMinY !== null &&
+          maxAbsY >= 4503599627370496 &&
+          maxAbsY <= 9223372036854775808 &&
+          maxY - minY <= 4503599627370496 &&
+          (minY >= 0 || maxY < 0);
 
-        const rawXExpr = useIntShiftX && intMinX !== null ? buildShiftedIntExpr(safeXColumn, intMinX) : `CAST(${safeXColumn} AS REAL)`;
-        const rawYExpr = useIntShiftY && intMinY !== null ? buildShiftedIntExpr(safeYColumn, intMinY) : `CAST(${safeYColumn} AS REAL)`;
-        const addShiftedBase = (intMin: string | null, useShift: boolean, exprVal: number): number => {
-          if (!useShift || intMin === null || !Number.isFinite(exprVal)) return exprVal;
+        const rawXExpr =
+          useIntShiftX && intMinX !== null
+            ? buildShiftedIntExpr(safeXColumn, intMinX)
+            : `CAST(${safeXColumn} AS REAL)`;
+        const rawYExpr =
+          useIntShiftY && intMinY !== null
+            ? buildShiftedIntExpr(safeYColumn, intMinY)
+            : `CAST(${safeYColumn} AS REAL)`;
+        const addShiftedBase = (
+          intMin: string | null,
+          useShift: boolean,
+          exprVal: number,
+        ): number => {
+          if (!useShift || intMin === null || !Number.isFinite(exprVal))
+            return exprVal;
           const intPart = Math.trunc(exprVal);
           if (!Number.isSafeInteger(intPart)) return Number(intMin) + exprVal;
-          return Number(BigInt(intMin) + BigInt(intPart)) + (exprVal - intPart);
+          return (
+            Number(BigInt(intMin) + BigInt(intPart)) + (exprVal - intPart)
+          );
         };
 
         let sMinX = minX;
@@ -273,7 +239,11 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         if (sMinX === sMaxX) {
-          throw new DbMcpError("Matrix is singular, cannot compute inverse", "MATH_SINGULAR", ErrorCategory.VALIDATION);
+          throw new DbMcpError(
+            "Matrix is singular, cannot compute inverse",
+            "MATH_SINGULAR",
+            ErrorCategory.VALIDATION,
+          );
         }
 
         const rawScaleX = computePowerOf2Scale(sMaxAbsX);
@@ -282,8 +252,12 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         let sx0: number;
         let sy0: number;
         if (
-          rawMeanX !== null && rawMeanX !== undefined && Number.isFinite(Number(rawMeanX)) &&
-          rawMeanY !== null && rawMeanY !== undefined && Number.isFinite(Number(rawMeanY))
+          rawMeanX !== null &&
+          rawMeanX !== undefined &&
+          Number.isFinite(Number(rawMeanX)) &&
+          rawMeanY !== null &&
+          rawMeanY !== undefined &&
+          Number.isFinite(Number(rawMeanY))
         ) {
           sx0 = Number(rawMeanX);
           sy0 = sMinY === sMaxY ? sMinY : Number(rawMeanY);
@@ -294,7 +268,8 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           );
           const fbRow = fbRes.rows?.[0];
           sx0 = Number(fbRow?.["smx"] ?? 0) * rawScaleX;
-          sy0 = sMinY === sMaxY ? sMinY : Number(fbRow?.["smy"] ?? 0) * rawScaleY;
+          sy0 =
+            sMinY === sMaxY ? sMinY : Number(fbRow?.["smy"] ?? 0) * rawScaleY;
           if (!Number.isFinite(sx0) || !Number.isFinite(sy0)) {
             throw new DbMcpError(
               "Regression calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values or lack variance.",
@@ -307,39 +282,86 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
         const x0 = addShiftedBase(intMinX, useIntShiftX, sx0);
         const y0 = addShiftedBase(intMinY, useIntShiftY, sy0);
 
-        const deltaXScaled = Math.max(Math.abs(sMaxX / rawScaleX - sx0 / rawScaleX), Math.abs(sMinX / rawScaleX - sx0 / rawScaleX));
+        const deltaXScaled = Math.max(
+          Math.abs(sMaxX / rawScaleX - sx0 / rawScaleX),
+          Math.abs(sMinX / rawScaleX - sx0 / rawScaleX),
+        );
         const deltaX = deltaXScaled * rawScaleX;
         if (deltaXScaled === 0 || !Number.isFinite(deltaX) || deltaX === 0) {
-          throw new DbMcpError("Matrix is singular, cannot compute inverse", "MATH_SINGULAR", ErrorCategory.VALIDATION);
+          throw new DbMcpError(
+            "Matrix is singular, cannot compute inverse",
+            "MATH_SINGULAR",
+            ErrorCategory.VALIDATION,
+          );
         }
 
-        const deltaYScaled = sMinY === sMaxY ? 0 : Math.max(Math.abs(sMaxY / rawScaleY - sy0 / rawScaleY), Math.abs(sMinY / rawScaleY - sy0 / rawScaleY));
+        const deltaYScaled =
+          sMinY === sMaxY
+            ? 0
+            : Math.max(
+                Math.abs(sMaxY / rawScaleY - sy0 / rawScaleY),
+                Math.abs(sMinY / rawScaleY - sy0 / rawScaleY),
+              );
         const deltaY = deltaYScaled * rawScaleY;
 
         const scaleX = computeSpreadPowerOf2Scale(deltaX);
-        const scaleY = deltaYScaled === 0 || !Number.isFinite(deltaY) || deltaY === 0 ? 1 : computeSpreadPowerOf2Scale(deltaY);
+        const scaleY =
+          deltaYScaled === 0 || !Number.isFinite(deltaY) || deltaY === 0
+            ? 1
+            : computeSpreadPowerOf2Scale(deltaY);
 
-        const uExpr = sMaxAbsX > 1e150 ? `((${rawXExpr} / ${scaleX}) - ${sx0 / scaleX})` : `((${rawXExpr} - ${sx0}) / ${scaleX})`;
-        const vExpr = sMinY === sMaxY ? "0.0" : sMaxAbsY > 1e150 ? `((${rawYExpr} / ${scaleY}) - ${sy0 / scaleY})` : `((${rawYExpr} - ${sy0}) / ${scaleY})`;
+        const uExpr =
+          sMaxAbsX > 1e150
+            ? `((${rawXExpr} / ${scaleX}) - ${sx0 / scaleX})`
+            : `((${rawXExpr} - ${sx0}) / ${scaleX})`;
+        const vExpr =
+          sMinY === sMaxY
+            ? "0.0"
+            : sMaxAbsY > 1e150
+              ? `((${rawYExpr} / ${scaleY}) - ${sy0 / scaleY})`
+              : `((${rawYExpr} - ${sy0}) / ${scaleY})`;
 
-        const sumCols = [`SUM(${vExpr}) as sum_v`, `SUM(${vExpr} * ${vExpr}) as sum_v2`];
-        for (let p = 1; p <= degree * 2; p++) sumCols.push(`SUM(${Array(p).fill(uExpr).join(" * ")}) as sum_u${p}`);
-        for (let p = 1; p <= degree; p++) sumCols.push(`SUM(${Array(p).fill(uExpr).join(" * ")} * ${vExpr}) as sum_u${p}v`);
+        const sumCols = [
+          `SUM(${vExpr}) as sum_v`,
+          `SUM(${vExpr} * ${vExpr}) as sum_v2`,
+        ];
+        for (let p = 1; p <= degree * 2; p++)
+          sumCols.push(`SUM(${Array(p).fill(uExpr).join(" * ")}) as sum_u${p}`);
+        for (let p = 1; p <= degree; p++)
+          sumCols.push(
+            `SUM(${Array(p).fill(uExpr).join(" * ")} * ${vExpr}) as sum_u${p}v`,
+          );
 
-        const result = await adapter.executeReadQuery(`SELECT ${sumCols.join(", ")} FROM ${safeTable} ${baseWhere}`, whereParams);
+        const result = await adapter.executeReadQuery(
+          `SELECT ${sumCols.join(", ")} FROM ${safeTable} ${baseWhere}`,
+          whereParams,
+        );
         const row = result.rows?.[0];
         if (!row) {
-          throw new DbMcpError("Failed to compute regression aggregates", "INTERNAL_ERROR", ErrorCategory.INTERNAL);
+          throw new DbMcpError(
+            "Failed to compute regression aggregates",
+            "INTERNAL_ERROR",
+            ErrorCategory.INTERNAL,
+          );
         }
 
-        const { coefficients, rSquared, equation } = solvePolynomialRegression(n, degree, row, x0, y0, scaleX, scaleY);
+        const { coefficients, rSquared, equation } = solvePolynomialRegression(
+          n,
+          degree,
+          row,
+          x0,
+          y0,
+          scaleX,
+          scaleY,
+        );
+        const roundedRSq = Math.round(rSquared * 10000) / 10000;
 
         return {
           success: true,
           type: degree === 1 ? "linear" : `polynomial_${degree}`,
           sampleSize: n,
           coefficients,
-          rSquared: Math.round(rSquared * 10000) / 10000,
+          rSquared: Object.is(roundedRSq, -0) ? 0 : roundedRSq,
           equation,
         };
       } catch (error: unknown) {

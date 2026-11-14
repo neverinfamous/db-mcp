@@ -2,23 +2,33 @@ import {
   validateColumnExists,
   validateNumericColumn,
   validateTableExists,
-  resolveStatWhereAliases,
   splitDottedTableColumn,
   resolveDottedTableAndColumn,
-  unwrapStatsTupleOrMapParams,
 } from "../helpers.js";
+import {
+  resolveDottedWithOptionalSchema,
+  resolveExplicitStatsSchemaTarget,
+} from "../basic-count-target.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import {
   parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../../utils/index.js";
-import { resolveAliasesMoved } from "../../../types.js";
-import { ValidationError } from "../../../../../utils/errors/index.js";
-import { OutlierSchema } from "../../../schemas/stats.js";
-import type { z } from "zod";
+import {
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../../../utils/errors/index.js";
+import { isRecord } from "../../../../../utils/type-guards.js";
+import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-preprocess.js";
+import {
+  OutlierPostPreprocessSchema,
+  OutlierValidationSchema,
+  preprocessOutlierPreSplit,
+  type OutlierInput,
+} from "../../../schemas/stats.js";
 
-export type OutlierInput = z.infer<typeof OutlierSchema>;
+export type { OutlierInput };
 
 export function computePowerOf2Scale(maxAbs: number): number {
   if (
@@ -135,127 +145,71 @@ export async function resolveOutlierInputAndTarget(
   params: unknown,
 ): Promise<{
   input: OutlierInput;
+  effectiveTable: string;
   tableCheck: { schema: string; table: string };
   resolvedCol: string;
   hasExplicitLimit: boolean;
   hasExplicitMaxOutliers: boolean;
 }> {
-  const rawInputParams = unwrapStatsTupleOrMapParams(params, "statsOutliers");
-  let aliasedParams = resolveAliasesMoved(rawInputParams, {
-    tableName: "table",
-    name: "table",
-    tbl: "table",
-    columnName: "column",
-    col: "column",
-    field: "column",
-    valueColumn: "column",
-    targetColumn: "column",
-    max: "maxOutliers",
-    maxResults: "maxOutliers",
-    maxRows: "maxOutliers",
-    n: "maxOutliers",
-    top: "maxOutliers",
-    count: "maxOutliers",
-  });
-  if (
-    typeof aliasedParams === "object" &&
-    aliasedParams !== null &&
-    !Array.isArray(aliasedParams)
-  ) {
-    const preRec = aliasedParams as Record<string, unknown>;
-    const isSetVal = (v: unknown): v is Iterable<unknown> =>
-      v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
-    const unpackedTbl = isSetVal(preRec["table"])
-      ? Array.from(preRec["table"])
-      : preRec["table"];
-    if (
-      preRec["column"] === undefined &&
-      Array.isArray(unpackedTbl) &&
-      unpackedTbl.length === 2 &&
-      typeof unpackedTbl[0] === "string" &&
-      typeof unpackedTbl[1] === "string"
-    ) {
-      const t0 = unpackedTbl[0].trim();
-      const t1 = unpackedTbl[1].trim();
-      const u0 = unquoteIdentifier(t0).trim().toLowerCase();
-      const u1 = unquoteIdentifier(t1).trim().toLowerCase();
-      preRec["table"] =
-        ["main", "temp"].includes(u1) && !["main", "temp"].includes(u0)
-          ? `${t1}.${t0}`
-          : `${t0}.${t1}`;
-    }
-  }
-  aliasedParams = resolveStatWhereAliases(aliasedParams);
-  let unsplitTableCandidate: string | undefined;
-  if (
-    typeof aliasedParams === "object" &&
-    aliasedParams !== null &&
-    !Array.isArray(aliasedParams)
-  ) {
-    const rec = aliasedParams as Record<string, unknown>;
-    const rawSchemaHint =
-      rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
-    const cleanSchemaHint =
-      typeof rawSchemaHint === "string" && rawSchemaHint.trim() !== ""
-        ? unquoteIdentifier(rawSchemaHint.trim())
-        : "";
-    if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-      const split =
-        (cleanSchemaHint !== ""
-          ? await resolveDottedTableAndColumn(
-              adapter,
-              `${cleanSchemaHint}.${unquoteIdentifier(rec["table"])}`,
-            )
-          : null) ??
-        (await resolveDottedTableAndColumn(adapter, rec["table"])) ??
-        splitDottedTableColumn(rec["table"]) ??
-        splitDottedTableColumn(unquoteIdentifier(rec["table"]));
-      if (split !== null) {
-        unsplitTableCandidate = rec["table"];
-        rec["table"] = split.table;
-        rec["column"] = split.column;
-      }
-    } else if (
-      typeof rec["column"] === "string" &&
-      rec["table"] === undefined
-    ) {
-      const split =
-        (cleanSchemaHint !== ""
-          ? await resolveDottedTableAndColumn(
-              adapter,
-              `${cleanSchemaHint}.${unquoteIdentifier(rec["column"])}`,
-            )
-          : null) ??
-        (await resolveDottedTableAndColumn(adapter, rec["column"])) ??
-        splitDottedTableColumn(rec["column"]) ??
-        splitDottedTableColumn(unquoteIdentifier(rec["column"]));
-      if (split !== null) {
-        rec["table"] = split.table;
-        rec["column"] = split.column;
-      }
-    }
+  const pre = preprocessOutlierPreSplit(params);
+  if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
+    OutlierValidationSchema.parse(params);
+    throw new ValidationError("Invalid outlier parameters", "VALIDATION_ERROR");
   }
 
-  const rawObj =
-    typeof aliasedParams === "object" && aliasedParams !== null
-      ? (aliasedParams as Record<string, unknown>)
-      : {};
+  const isUnsetStr = (v: unknown): boolean =>
+    v === undefined ||
+    v === null ||
+    (typeof v === "string" && unquoteIdentifier(v.trim()).trim() === "");
+
+  let rec: Record<string, unknown> = { ...pre };
   const hasExplicitLimit =
-    rawObj["limit"] !== undefined &&
-    rawObj["limit"] !== null &&
-    !(typeof rawObj["limit"] === "string" && rawObj["limit"].trim() === "");
+    rec["limit"] !== undefined &&
+    rec["limit"] !== null &&
+    !(typeof rec["limit"] === "string" && rec["limit"].trim() === "");
   const hasExplicitMaxOutliers =
-    rawObj["maxOutliers"] !== undefined &&
-    rawObj["maxOutliers"] !== null &&
+    rec["maxOutliers"] !== undefined &&
+    rec["maxOutliers"] !== null &&
     !(
-      typeof rawObj["maxOutliers"] === "string" &&
-      rawObj["maxOutliers"].trim() === ""
+      typeof rec["maxOutliers"] === "string" &&
+      rec["maxOutliers"].trim() === ""
     );
 
+  let unsplitTableCandidate: string | undefined;
+  if (typeof rec["table"] === "string" && isUnsetStr(rec["column"])) {
+    const split =
+      (await resolveDottedWithOptionalSchema(
+        adapter,
+        rec["table"],
+        rec["schema"],
+      )) ??
+      splitDottedTableColumn(rec["table"]) ??
+      splitDottedTableColumn(unquoteIdentifier(rec["table"]));
+    if (split !== null) {
+      unsplitTableCandidate = rec["table"];
+      rec["table"] = split.table;
+      rec["column"] = split.column;
+    }
+  } else if (typeof rec["column"] === "string" && isUnsetStr(rec["table"])) {
+    const split =
+      (await resolveDottedWithOptionalSchema(
+        adapter,
+        rec["column"],
+        rec["schema"],
+      )) ??
+      splitDottedTableColumn(rec["column"]) ??
+      splitDottedTableColumn(unquoteIdentifier(rec["column"]));
+    if (split !== null) {
+      rec["table"] = split.table;
+      rec["column"] = split.column;
+    }
+  }
+
   if (
-    typeof rawObj["table"] === "string" &&
-    typeof rawObj["column"] === "string" &&
-    typeof rawObj["method"] === "string" &&
+    rec["schema"] === undefined &&
+    typeof rec["table"] === "string" &&
+    typeof rec["column"] === "string" &&
+    typeof rec["method"] === "string" &&
     ![
       "iqr",
       "zscore",
@@ -264,18 +218,27 @@ export async function resolveOutlierInputAndTarget(
       "interquartile",
       "interquartile_range",
       "",
-    ].includes(rawObj["method"].trim().toLowerCase())
+    ].includes(
+      rec["method"]
+        .trim()
+        .replace(/^["'`]+|["'`]+$/g, "")
+        .trim()
+        .toLowerCase(),
+    )
   ) {
+    const rawTbl = rec["table"];
+    const rawCol = rec["column"];
+    const rawMethod = rec["method"];
     const fmtRef = (s: string): string => {
       const u = unquoteIdentifier(s.trim());
       return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(u) ? u : quoteSingleIdentifier(u);
     };
-    const combinedTbl = `${fmtRef(rawObj["table"])}.${fmtRef(rawObj["column"])}`;
-    const swappedTbl = `${fmtRef(rawObj["column"])}.${fmtRef(rawObj["table"])}`;
+    const combinedTbl = `${fmtRef(rawTbl)}.${fmtRef(rawCol)}`;
+    const swappedTbl = `${fmtRef(rawCol)}.${fmtRef(rawTbl)}`;
     let validAsIs = false;
     try {
-      await validateTableExists(adapter, rawObj["table"]);
-      await validateColumnExists(adapter, rawObj["table"], rawObj["column"]);
+      await validateTableExists(adapter, rawTbl);
+      await validateColumnExists(adapter, rawTbl, rawCol);
       validAsIs = true;
     } catch {
       /* ignore */
@@ -284,13 +247,14 @@ export async function resolveOutlierInputAndTarget(
       for (const candTbl of [combinedTbl, swappedTbl]) {
         try {
           await validateTableExists(adapter, candTbl);
-          await validateColumnExists(adapter, candTbl, rawObj["method"]);
-          aliasedParams = {
-            ...rawObj,
+          await validateColumnExists(adapter, candTbl, rawMethod);
+          const nextRec: Record<string, unknown> = {
+            ...rec,
             table: candTbl,
-            column: rawObj["method"],
-            method: undefined,
+            column: rawMethod,
           };
+          Reflect.deleteProperty(nextRec, "method");
+          rec = nextRec;
           break;
         } catch {
           // try next candidate
@@ -298,172 +262,210 @@ export async function resolveOutlierInputAndTarget(
       }
     }
   }
-  const input = OutlierSchema.parse(aliasedParams);
 
-  // Validate maxOutliers bounds (was previously .min(1).max(500) in schema, moved here to avoid refinement leak)
-  if (
-    input.maxOutliers !== undefined &&
-    (input.maxOutliers < 1 || input.maxOutliers > 500)
-  ) {
-    throw new ValidationError(
-      `'maxOutliers' must be between 1 and 500 (got ${input.maxOutliers})`,
-      "VALIDATION_ERROR",
-    );
-  }
-
+  const input = OutlierPostPreprocessSchema.parse(rec);
+  let effectiveTable = input.table;
+  let effectiveColumn = input.column;
   let tableCheck: { schema: string; table: string };
-  try {
-    tableCheck = await validateTableExists(adapter, input.table);
-  } catch (tableErr: unknown) {
-    if (unsplitTableCandidate !== undefined) {
-      let unsplitExists = false;
-      try {
-        await validateTableExists(adapter, unsplitTableCandidate);
-        unsplitExists = true;
-      } catch {
-        // ignore
+
+  if (input.schema !== undefined) {
+    try {
+      const explicitTarget = await resolveExplicitStatsSchemaTarget(
+        adapter,
+        input.schema,
+        effectiveTable,
+        effectiveColumn,
+      );
+      effectiveTable = explicitTarget.effectiveTable;
+      if (explicitTarget.effectiveColumn !== undefined) {
+        effectiveColumn = explicitTarget.effectiveColumn;
       }
-      if (unsplitExists) {
-        OutlierSchema.parse({
-          ...(typeof aliasedParams === "object" && aliasedParams !== null
-            ? aliasedParams
-            : {}),
-          table: unsplitTableCandidate,
-          column: undefined,
-        });
-      }
-    }
-    let recovered: { schema: string; table: string } | undefined;
-    if (!input.table.includes(".") && input.column.includes(".")) {
-      const splitCol =
-        (await resolveDottedTableAndColumn(
-          adapter,
-          `${unquoteIdentifier(input.table)}.${unquoteIdentifier(input.column)}`,
-        )) ??
-        (await resolveDottedTableAndColumn(adapter, input.column)) ??
-        splitDottedTableColumn(input.column) ??
-        splitDottedTableColumn(unquoteIdentifier(input.column));
-      if (splitCol !== null) {
-        for (const cand of [
-          splitCol.table,
-          `${input.table}.${splitCol.table}`,
-          `${splitCol.table}.${input.table}`,
-        ]) {
-          try {
-            recovered = await validateTableExists(adapter, cand);
-            input.table = cand;
-            input.column = splitCol.column;
-            break;
-          } catch {
-            // ignore
-          }
+      tableCheck = explicitTarget.tableCheck;
+    } catch (schemaErr: unknown) {
+      if (
+        unsplitTableCandidate !== undefined &&
+        schemaErr instanceof ResourceNotFoundError &&
+        schemaErr.code === "TABLE_NOT_FOUND"
+      ) {
+        let unsplitExists = false;
+        try {
+          await resolveExplicitStatsSchemaTarget(
+            adapter,
+            input.schema,
+            unsplitTableCandidate,
+            "*",
+          );
+          unsplitExists = true;
+        } catch {
+          // ignore
+        }
+        if (unsplitExists) {
+          throw new ValidationError(
+            "column: Invalid input: expected string, received undefined",
+            "VALIDATION_ERROR",
+          );
         }
       }
+      throw schemaErr;
     }
-    const fmtRef = (s: string): string => {
-      const u = unquoteIdentifier(s.trim());
-      return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(u) ? u : quoteSingleIdentifier(u);
-    };
-    if (!recovered && input.table.includes(".")) {
-      const splitSwapped =
-        splitDottedTableColumn(input.table) ??
-        splitDottedTableColumn(unquoteIdentifier(input.table));
-      const dotIdx = input.table.indexOf(".");
-      const partA =
-        splitSwapped !== null
-          ? splitSwapped.table
-          : input.table.slice(0, dotIdx);
-      const partB =
-        splitSwapped !== null
-          ? splitSwapped.column
-          : input.table.slice(dotIdx + 1);
-      const swappedTbl = `${fmtRef(partB)}.${fmtRef(partA)}`;
-      try {
-        recovered = await validateTableExists(adapter, swappedTbl);
-        input.table = swappedTbl;
-      } catch {
-        if (!input.column.includes(".")) {
-          const colPrefixedTbl = `${fmtRef(input.column)}.${fmtRef(partA)}`;
-          try {
-            recovered = await validateTableExists(adapter, colPrefixedTbl);
-            input.table = colPrefixedTbl;
-            input.column = partB;
-          } catch {
-            // ignore
-          }
+  } else {
+    try {
+      tableCheck = await validateTableExists(adapter, effectiveTable);
+    } catch (tableErr: unknown) {
+      if (unsplitTableCandidate !== undefined) {
+        let unsplitExists = false;
+        try {
+          await validateTableExists(adapter, unsplitTableCandidate);
+          unsplitExists = true;
+        } catch {
+          // ignore
         }
-        if (!recovered) {
-          const parsedTbl = parseTableReference(input.table);
-          const combinedCandidates = [
-            ...(!input.column.includes(".")
-              ? [
-                  `${unquoteIdentifier(input.column)}.${unquoteIdentifier(input.table)}`,
-                ]
-              : []),
-            `${input.table}.${input.column}`,
-            ...(parsedTbl.schema !== undefined && parsedTbl.schema !== ""
-              ? [
-                  `${parsedTbl.schema}.${parsedTbl.table}.${unquoteIdentifier(input.column)}`,
-                ]
-              : []),
-          ];
-          for (const cand of combinedCandidates) {
-            const resolvedCombined = await resolveDottedTableAndColumn(
-              adapter,
-              cand,
-            );
-            if (resolvedCombined !== null) {
-              try {
-                const candCheck = await validateTableExists(
-                  adapter,
-                  resolvedCombined.table,
-                );
-                await validateColumnExists(
-                  adapter,
-                  resolvedCombined.table,
-                  resolvedCombined.column,
-                );
-                recovered = candCheck;
-                input.table = resolvedCombined.table;
-                input.column = resolvedCombined.column;
-                break;
-              } catch {
-                // ignore
-              }
+        if (unsplitExists) {
+          throw new ValidationError(
+            "column: Invalid input: expected string, received undefined",
+            "VALIDATION_ERROR",
+          );
+        }
+      }
+      let recovered: { schema: string; table: string } | undefined;
+      if (!effectiveTable.includes(".") && effectiveColumn.includes(".")) {
+        const splitCol =
+          (await resolveDottedTableAndColumn(
+            adapter,
+            `${unquoteIdentifier(effectiveTable)}.${unquoteIdentifier(effectiveColumn)}`,
+          )) ??
+          (await resolveDottedTableAndColumn(adapter, effectiveColumn)) ??
+          splitDottedTableColumn(effectiveColumn) ??
+          splitDottedTableColumn(unquoteIdentifier(effectiveColumn));
+        if (splitCol !== null) {
+          for (const cand of [
+            splitCol.table,
+            `${effectiveTable}.${splitCol.table}`,
+            `${splitCol.table}.${effectiveTable}`,
+          ]) {
+            try {
+              recovered = await validateTableExists(adapter, cand);
+              effectiveTable = cand;
+              effectiveColumn = splitCol.column;
+              break;
+            } catch {
+              // ignore
             }
           }
         }
       }
-      if (!recovered && rawObj["method"] === undefined) {
-        let partAExists = false;
+      const fmtRef = (s: string): string => {
+        const u = unquoteIdentifier(s.trim());
+        return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(u)
+          ? u
+          : quoteSingleIdentifier(u);
+      };
+      if (!recovered && effectiveTable.includes(".")) {
+        const splitSwapped =
+          splitDottedTableColumn(effectiveTable) ??
+          splitDottedTableColumn(unquoteIdentifier(effectiveTable));
+        const dotIdx = effectiveTable.indexOf(".");
+        const partA =
+          splitSwapped !== null
+            ? splitSwapped.table
+            : effectiveTable.slice(0, dotIdx);
+        const partB =
+          splitSwapped !== null
+            ? splitSwapped.column
+            : effectiveTable.slice(dotIdx + 1);
+        const swappedTbl = `${fmtRef(partB)}.${fmtRef(partA)}`;
         try {
-          await validateTableExists(adapter, partA);
-          partAExists = true;
+          recovered = await validateTableExists(adapter, swappedTbl);
+          effectiveTable = swappedTbl;
         } catch {
-          // ignore
+          if (!effectiveColumn.includes(".")) {
+            const colPrefixedTbl = `${fmtRef(effectiveColumn)}.${fmtRef(partA)}`;
+            try {
+              recovered = await validateTableExists(adapter, colPrefixedTbl);
+              effectiveTable = colPrefixedTbl;
+              effectiveColumn = partB;
+            } catch {
+              // ignore
+            }
+          }
+          if (!recovered) {
+            const parsedTbl = parseTableReference(effectiveTable);
+            const combinedCandidates = [
+              ...(!effectiveColumn.includes(".")
+                ? [
+                    `${unquoteIdentifier(effectiveColumn)}.${unquoteIdentifier(effectiveTable)}`,
+                  ]
+                : []),
+              `${effectiveTable}.${effectiveColumn}`,
+              ...(parsedTbl.schema !== undefined && parsedTbl.schema !== ""
+                ? [
+                    `${parsedTbl.schema}.${parsedTbl.table}.${unquoteIdentifier(effectiveColumn)}`,
+                  ]
+                : []),
+            ];
+            for (const cand of combinedCandidates) {
+              const resolvedCombined = await resolveDottedTableAndColumn(
+                adapter,
+                cand,
+              );
+              if (resolvedCombined !== null) {
+                try {
+                  const candCheck = await validateTableExists(
+                    adapter,
+                    resolvedCombined.table,
+                  );
+                  await validateColumnExists(
+                    adapter,
+                    resolvedCombined.table,
+                    resolvedCombined.column,
+                  );
+                  recovered = candCheck;
+                  effectiveTable = resolvedCombined.table;
+                  effectiveColumn = resolvedCombined.column;
+                  break;
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          }
         }
-        if (partAExists) {
-          OutlierSchema.parse({
-            ...rawObj,
-            table: partA,
-            column: partB,
-            method: input.column,
-          });
+        if (!recovered && rec["method"] === undefined) {
+          let partAExists = false;
+          try {
+            await validateTableExists(adapter, partA);
+            partAExists = true;
+          } catch {
+            // ignore
+          }
+          if (partAExists) {
+            OutlierPostPreprocessSchema.parse({
+              ...rec,
+              table: partA,
+              column: partB,
+              method: effectiveColumn,
+            });
+          }
         }
       }
+      if (!recovered) throw tableErr;
+      tableCheck = recovered;
     }
-    if (!recovered) throw tableErr;
-    tableCheck = recovered;
   }
+
+  input.table = effectiveTable;
+  input.column = effectiveColumn;
+
   const resolvedCol = await validateColumnExists(
     adapter,
-    input.table,
-    input.column,
+    effectiveTable,
+    effectiveColumn,
   );
-  await validateNumericColumn(adapter, input.table, input.column);
+  await validateNumericColumn(adapter, effectiveTable, effectiveColumn);
 
   return {
     input,
+    effectiveTable,
     tableCheck,
     resolvedCol,
     hasExplicitLimit,

@@ -2,6 +2,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
 } from "../helpers.js";
+import { assertGroupByDynamicNumericColumn } from "../basic-count-target.js";
 import {
   computePowerOf2Scale,
   fetchOutliersWithRowid,
@@ -19,7 +20,12 @@ import {
   DbMcpError,
   ErrorCategory,
 } from "../../../../../utils/errors/index.js";
-import { OutlierSchema, StatsOutliersOutputSchema } from "../../../schemas/stats.js";
+import {
+  OutlierSchema,
+  StatsOutliersOutputSchema,
+} from "../../../schemas/stats.js";
+
+const normZero = (v: number): number => (Object.is(v, -0) ? 0 : v);
 
 /**
  * Outlier detection using IQR or Z-score
@@ -38,13 +44,14 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         const {
           input,
+          effectiveTable,
           tableCheck,
           resolvedCol,
           hasExplicitLimit,
           hasExplicitMaxOutliers,
         } = await resolveOutlierInputAndTarget(adapter, params);
 
-        const safeTable = formatStatTable(input.table, tableCheck);
+        const safeTable = formatStatTable(effectiveTable, tableCheck);
         const safeColumn = quoteSingleIdentifier(resolvedCol);
 
         const effectiveMax =
@@ -57,7 +64,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
 
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
-          input.table,
+          effectiveTable,
           tableCheck.table,
           input,
         );
@@ -83,16 +90,27 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
         const total = Number(pass1Row?.["total"] ?? 0);
 
         if (total === 0) {
+          await assertGroupByDynamicNumericColumn(
+            adapter,
+            effectiveTable,
+            tableCheck,
+            resolvedCol,
+            input.column,
+            safeTable,
+            safeColumn,
+            whereSql,
+            whereParams,
+          );
           throw new DbMcpError(
-            `Insufficient data in table '${input.table}' for outlier detection (need at least 1 point, got 0)`,
+            `Insufficient data in table '${effectiveTable}' for outlier detection (need at least 1 point, got 0)`,
             "STATS_INSUFFICIENT_SAMPLE",
             ErrorCategory.VALIDATION,
           );
         }
 
-        const minVal = Number(pass1Row?.["min_val"] ?? 0);
-        const maxVal = Number(pass1Row?.["max_val"] ?? 0);
-        const maxAbs = Number(pass1Row?.["max_abs"] ?? 0);
+        const minVal = normZero(Number(pass1Row?.["min_val"] ?? 0));
+        const maxVal = normZero(Number(pass1Row?.["max_val"] ?? 0));
+        const maxAbs = normZero(Number(pass1Row?.["max_abs"] ?? 0));
         if (
           !Number.isFinite(minVal) ||
           !Number.isFinite(maxVal) ||
@@ -226,13 +244,13 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
 
           const scaledVariance = Math.max(0, Number(rawScaledVar));
           const exprMean = scaledMean * scale;
-          const stdDev = Math.sqrt(scaledVariance) * scale;
+          const stdDev = normZero(Math.sqrt(scaledVariance) * scale);
 
           const exprLowerBound = exprMean - threshold * stdDev;
           const exprUpperBound = exprMean + threshold * stdDev;
-          const mean = addIntBase(exprMean);
-          const lowerBound = addIntBase(exprLowerBound);
-          const upperBound = addIntBase(exprUpperBound);
+          const mean = normZero(addIntBase(exprMean));
+          const lowerBound = normZero(addIntBase(exprLowerBound));
+          const upperBound = normZero(addIntBase(exprUpperBound));
 
           if (
             !Number.isFinite(mean) ||
@@ -325,14 +343,14 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
 
           const exprQ1 = Number(q1Result.rows?.[0]?.["value"] ?? 0);
           const exprQ3 = Number(q3Result.rows?.[0]?.["value"] ?? 0);
-          const iqr = exprQ3 - exprQ1;
+          const iqr = normZero(exprQ3 - exprQ1);
 
           const exprLowerBound = exprQ1 - multiplier * iqr;
           const exprUpperBound = exprQ3 + multiplier * iqr;
-          const q1 = addIntBase(exprQ1);
-          const q3 = addIntBase(exprQ3);
-          const lowerBound = addIntBase(exprLowerBound);
-          const upperBound = addIntBase(exprUpperBound);
+          const q1 = normZero(addIntBase(exprQ1));
+          const q3 = normZero(addIntBase(exprQ3));
+          const lowerBound = normZero(addIntBase(exprLowerBound));
+          const upperBound = normZero(addIntBase(exprUpperBound));
 
           if (
             !Number.isFinite(q1) ||

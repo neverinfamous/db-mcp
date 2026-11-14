@@ -8,10 +8,7 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
   applySchemaQualification,
-  coerceDegree,
   coerceExpectedMean,
-  coerceOptionalNumber,
-  coerceOutlierMethod,
   splitLastUnquotedDot,
 } from "./helpers.js";
 import { parseSelectColumnsString } from "./sample.js";
@@ -25,53 +22,22 @@ export {
   type CorrelationInput,
 } from "./percentile-and-correlation.js";
 
-export const StatsRegressionOutputSchema = z
-  .object({
-    success: z.boolean(),
-    type: z.string().optional(),
-    sampleSize: z.number().optional(),
-    coefficients: z
-      .object({
-        intercept: z.number(),
-        linear: z.number().optional(),
-        quadratic: z.number().optional(),
-        cubic: z.number().optional(),
-      })
-      .optional(),
-    rSquared: z.number().optional(),
-    equation: z.string().optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
-
-export const StatsOutliersOutputSchema = z
-  .object({
-    success: z.boolean(),
-    method: z.string().optional(),
-    stats: z
-      .object({
-        mean: z.number().optional(),
-        stdDev: z.number().optional(),
-        q1: z.number().optional(),
-        q3: z.number().optional(),
-        iqr: z.number().optional(),
-        lowerBound: z.number(),
-        upperBound: z.number(),
-      })
-      .optional(),
-    outlierCount: z.number().optional(),
-    totalRows: z.number().optional(),
-    outliers: z
-      .array(
-        z.object({
-          value: z.number(),
-          rowid: z.union([z.number(), z.string()]).optional(),
-        }),
-      )
-      .optional(),
-    truncated: z.boolean().optional(),
-    totalOutliers: z.number().optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
+export {
+  OutlierSchema,
+  OutlierPostPreprocessSchema,
+  OutlierValidationSchema,
+  RegressionSchema,
+  RegressionPostPreprocessSchema,
+  RegressionValidationSchema,
+  StatsOutliersOutputSchema,
+  StatsRegressionOutputSchema,
+  preprocessOutlierInput,
+  preprocessOutlierPreSplit,
+  preprocessRegressionInput,
+  preprocessRegressionPreSplit,
+  type OutlierInput,
+  type RegressionInput,
+} from "./outliers-and-regression.js";
 
 export const StatsHypothesisOutputSchema = z
   .object({
@@ -98,71 +64,6 @@ const unwrapSingleValue = (v: unknown): unknown => {
   }
   return v;
 };
-
-const nullToUndefined = (v: unknown): unknown => {
-  const unwrapped = unwrapSingleValue(v);
-  return unwrapped === null ? undefined : unwrapped;
-};
-
-export const OutlierSchema = z.object({
-  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
-  column: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Numeric column to analyze"),
-  method: z.preprocess(
-    coerceOutlierMethod,
-    z.enum(["iqr", "zscore"]).optional().default("iqr").describe("Outlier detection method: 'iqr' or 'zscore'"),
-  ),
-  threshold: z.preprocess(
-    coerceOptionalNumber,
-    z
-      .number()
-      .positive()
-      .optional()
-      .describe(
-        "IQR multiplier (default 1.5) or Z-score threshold (default 3)",
-      ),
-  ),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .preprocess(nullToUndefined, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(coerceOptionalNumber, z.number().int().min(1).max(1000).optional().default(100).describe("Maximum number of outlier records to retrieve from the database")),
-  maxOutliers: z.preprocess(
-    coerceOptionalNumber,
-    z
-      .number()
-      .int()
-      .min(1)
-      .optional()
-      .default(50)
-      .describe(
-        "Maximum number of outliers to return (default 50). Reduces payload size for large datasets.",
-      ),
-  ),
-});
-
-export const RegressionSchema = z.object({
-  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
-  xColumn: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Independent variable column"),
-  yColumn: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Dependent variable column"),
-  degree: z.preprocess(
-    coerceDegree,
-    z.number().int().min(1).max(3).optional().default(1).describe("Polynomial degree (1=linear)"),
-  ),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .preprocess(nullToUndefined, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
-});
 
 const TEST_TYPE_MAP: Record<string, string> = {
   "ttest_one": "ttest_one",
@@ -402,6 +303,4 @@ export const HypothesisSchema = z.preprocess(
   }),
 );
 
-export type OutlierInput = z.infer<typeof OutlierSchema>;
-export type RegressionInput = z.infer<typeof RegressionSchema>;
 export type HypothesisInput = z.infer<typeof HypothesisSchema>;
