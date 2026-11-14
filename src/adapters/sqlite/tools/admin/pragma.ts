@@ -24,7 +24,7 @@ import {
   PragmaDatabaseListOutputSchema,
   PragmaOptimizeOutputSchema,
   PragmaTableInfoOutputSchema,
-  PragmaDatabaseListSchema,
+  PragmaDatabaseListSchema, PragmaDatabaseListValidationSchema,
   PragmaOptimizeSchema,
   PragmaTableInfoSchema,
 } from "../../schemas/admin.js";
@@ -60,7 +60,7 @@ export function createPragmaDatabaseListTool(
     annotations: readOnly("Database List"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        PragmaDatabaseListSchema.parse(_params);
+        PragmaDatabaseListValidationSchema.parse(_params);
         // Use executeQuery (writer connection) instead of executeReadQuery (reader connection)
         // because attached databases are connection-scoped and ATTACH uses the writer.
         const result = await adapter.executeQuery("PRAGMA database_list");

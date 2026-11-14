@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
+import { preprocessPragmaDatabaseListInput } from "./integrity-optimize-preprocess.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "bigint") {
@@ -244,9 +245,11 @@ export const PragmaTableInfoSchema = z.preprocess(
     .strict(),
 );
 
-export const PragmaDatabaseListSchema = z.preprocess(
-  (val) => (val === undefined ? {} : val),
-  z.object({}).strict(),
+export const PragmaDatabaseListSchema = z.object({}).strict();
+
+export const PragmaDatabaseListValidationSchema = z.preprocess(
+  preprocessPragmaDatabaseListInput,
+  PragmaDatabaseListSchema,
 );
 
 export const PragmaDatabaseListOutputSchema = z
@@ -291,5 +294,7 @@ export type PragmaSettingsInput = z.infer<typeof PragmaSettingsSchema>;
 
 export type PragmaTableInfoInput = z.infer<typeof PragmaTableInfoSchema>;
 
-export type PragmaDatabaseListInput = z.infer<typeof PragmaDatabaseListSchema>;
+export type PragmaDatabaseListInput = z.infer<
+  typeof PragmaDatabaseListValidationSchema
+>;
 

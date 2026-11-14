@@ -1,0 +1,543 @@
+/**
+ * Dual-Schema Registration, MCP Wire Contract & Handler Tests for
+ * `sqlite_index_stats` and `sqlite_pragma_database_list`.
+ *
+ * Verifies:
+ * 1. Registration schemas are top-level `.strict()` `ZodObject`s so `McpServer`
+ *    `tools/list` preserves full JSON Schema property types, descriptions, and
+ *    `additionalProperties: false`.
+ * 2. Registration + Validation schema separation prevents default clobbering on
+ *    `null` fields, preserves `includeSystemIndexes` / `includeSystem` inversion
+ *    and blank-alias resolution, and rejects non-plain objects, dirty
+ *    containers, Symbol/`__proto__`, and blank boolean/table strings cleanly.
+ * 3. `McpServer` + `Client` + `InMemoryTransport` end-to-end coverage across
+ *    happy paths, edge cases (WITHOUT ROWID, expression/partial/unique/dot
+ *    tables, temp & attached `:memory:` schemas), and structured domain errors.
+ * 4. Code Mode API parity for `admin.indexStats` and `admin.pragmaDatabaseList`.
+ */
+
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { z } from "zod";
+import {
+  IndexStatsSchema,
+  IndexStatsValidationSchema,
+  PragmaDatabaseListSchema,
+  PragmaDatabaseListValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/admin.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import type { ToolFilterConfig } from "../../../../../src/types/index.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../../utils/test-adapter.js";
+
+const ADMIN_FILTER: ToolFilterConfig = {
+  raw: "admin",
+  rules: [],
+  enabledGroups: new Set(["admin"]),
+  excludedTools: new Set(),
+  includedTools: new Set(),
+};
+
+class CustomBox {
+  table = "orders";
+  excludeSystemIndexes = false;
+}
+
+function parseMcpText(result: unknown): Record<string, unknown> {
+  const res = result as {
+    content?: Array<{ type?: string; text?: string }>;
+  };
+  const firstText = res.content?.[0]?.text ?? "{}";
+  const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+    firstText,
+  );
+  const jsonText = match?.[1] ?? firstText;
+  return JSON.parse(jsonText) as Record<string, unknown>;
+}
+
+describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", () => {
+  let adapter: TestAdapter | undefined;
+  let mcpServer: McpServer | undefined;
+  let client: Client | undefined;
+  let clientTransport: InMemoryTransport;
+  let serverTransport: InMemoryTransport;
+
+  const getAdapter = (): TestAdapter => {
+    if (adapter === undefined) {
+      throw new Error("Test adapter is not initialized");
+    }
+    return adapter;
+  };
+
+  const getClient = (): Client => {
+    if (client === undefined) {
+      throw new Error("MCP client is not initialized");
+    }
+    return client;
+  };
+
+  beforeEach(async () => {
+    const currentAdapter = createTestAdapter();
+    adapter = currentAdapter;
+    await currentAdapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    await currentAdapter.executeWriteQuery(
+      "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT UNIQUE, status TEXT)",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE UNIQUE INDEX idx_users_email_partial ON users(email) WHERE status = 'active'",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, status TEXT, total REAL, order_date TEXT)",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_status ON orders(status)",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_status_date ON orders(status, order_date)",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_expr ON orders(LOWER(status))",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE INDEX idx_spatial_ref_sys_mock ON orders(user_id)",
+    );
+    await currentAdapter.executeWriteQuery(
+      'CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, val TEXT)',
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE TABLE test_without_rowid (k TEXT PRIMARY KEY, v INT) WITHOUT ROWID",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE TABLE empty_tbl (id INTEGER PRIMARY KEY, note TEXT)",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE TEMP TABLE temp_notes (id INTEGER PRIMARY KEY, note TEXT)",
+    );
+
+    const attachTool = currentAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_attach_database");
+    if (attachTool === undefined) {
+      throw new Error("sqlite_attach_database tool not registered");
+    }
+    const attachRes = (await attachTool.handler(
+      { path: ":memory:", alias: "aux_db" },
+      {
+        scopes: ["read", "write", "admin"],
+        timestamp: new Date(),
+        requestId: "setup-attach",
+      } as never,
+    )) as { success?: boolean; error?: string };
+    if (attachRes.success !== true) {
+      throw new Error(
+        `Failed to attach aux_db in test setup: ${attachRes.error ?? "unknown"}`,
+      );
+    }
+    await currentAdapter.executeWriteQuery(
+      "CREATE TABLE aux_db.aux_items (id INTEGER PRIMARY KEY, code TEXT)",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE UNIQUE INDEX aux_db.idx_aux_code ON aux_items(code)",
+    );
+
+    const currentServer = new McpServer({
+      name: "test-index-stats-db-list",
+      version: "1.0.0",
+    });
+    mcpServer = currentServer;
+    applyErrorPatch(currentServer);
+    currentAdapter.registerTools(currentServer, ADMIN_FILTER);
+
+    const currentClient = new Client({ name: "test-client", version: "1.0.0" });
+    client = currentClient;
+    [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      currentServer.connect(serverTransport),
+      currentClient.connect(clientTransport),
+    ]);
+  });
+
+  afterEach(async () => {
+    clearToolScopes();
+    await client?.close().catch(() => undefined);
+    await mcpServer?.close().catch(() => undefined);
+    await adapter?.disconnect().catch(() => undefined);
+    vi.restoreAllMocks();
+  });
+
+  it("exposes top-level strict ZodObjects in tools/list with full properties and descriptions", async () => {
+    expect(IndexStatsSchema._zod.def.type).toBe("object");
+    expect(PragmaDatabaseListSchema._zod.def.type).toBe("object");
+
+    expect(IndexStatsSchema.parse({})).toEqual({});
+    expect(PragmaDatabaseListSchema.parse({})).toEqual({});
+
+    const directIndexStatsJson = z.toJSONSchema(IndexStatsSchema, {
+      io: "input",
+    });
+    expect(directIndexStatsJson.additionalProperties).toBe(false);
+    expect(directIndexStatsJson.required).toBeUndefined();
+
+    const directDbListJson = z.toJSONSchema(PragmaDatabaseListSchema, {
+      io: "input",
+    });
+    expect(directDbListJson.additionalProperties).toBe(false);
+    expect(directDbListJson.properties).toEqual({});
+    expect(directDbListJson.required).toBeUndefined();
+
+    const { tools } = await getClient().listTools();
+    const indexStatsTool = tools.find((t) => t.name === "sqlite_index_stats");
+    const dbListTool = tools.find(
+      (t) => t.name === "sqlite_pragma_database_list",
+    );
+
+    expect(indexStatsTool).toBeDefined();
+    expect(dbListTool).toBeDefined();
+
+    const indexStatsProps = indexStatsTool?.inputSchema.properties as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(Object.keys(indexStatsProps)).toEqual(
+      expect.arrayContaining([
+        "table",
+        "tableName",
+        "tbl",
+        "target",
+        "name",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "excludeSystemIndexes",
+        "excludeSystem",
+        "includeSystemIndexes",
+        "includeSystem",
+      ]),
+    );
+    expect(indexStatsProps["table"]?.["type"]).toBe("string");
+    expect(indexStatsProps["schema"]?.["type"]).toBe("string");
+    expect(indexStatsProps["excludeSystemIndexes"]?.["type"]).toBe("boolean");
+    expect(indexStatsProps["includeSystemIndexes"]?.["type"]).toBe("boolean");
+    expect(
+      typeof indexStatsProps["excludeSystemIndexes"]?.["description"],
+    ).toBe("string");
+    expect(typeof indexStatsProps["table"]?.["description"]).toBe("string");
+    expect(indexStatsTool?.inputSchema.additionalProperties).toBe(false);
+
+    expect(dbListTool?.inputSchema.properties).toEqual({});
+    expect(dbListTool?.inputSchema.additionalProperties).toBe(false);
+  });
+
+  it("maintains pre-parse -> validation idempotency and preserves aliases over null defaults", () => {
+    expect(IndexStatsValidationSchema.parse(IndexStatsSchema.parse({}))).toEqual(
+      { excludeSystemIndexes: true },
+    );
+    expect(
+      IndexStatsValidationSchema.parse(
+        IndexStatsSchema.parse({
+          excludeSystemIndexes: null,
+          includeSystemIndexes: true,
+        }),
+      ),
+    ).toEqual({ excludeSystemIndexes: false });
+    expect(
+      IndexStatsValidationSchema.parse(
+        IndexStatsSchema.parse({
+          excludeSystemIndexes: null,
+          excludeSystem: false,
+        }),
+      ),
+    ).toEqual({ excludeSystemIndexes: false });
+    expect(
+      IndexStatsValidationSchema.parse({
+        table: "",
+        tableName: "orders",
+        includeSystem: "yes",
+      }),
+    ).toEqual({ table: "orders", excludeSystemIndexes: false });
+    expect(
+      IndexStatsValidationSchema.parse({
+        table_name: "users",
+        exclude_system_indexes: 0n,
+      }),
+    ).toEqual({ table: "users", excludeSystemIndexes: false });
+    expect(
+      IndexStatsValidationSchema.parse({
+        table: ["orders"],
+        excludeSystemIndexes: new Set(["false"]),
+      }),
+    ).toEqual({ table: "orders", excludeSystemIndexes: false });
+
+    expect(
+      PragmaDatabaseListValidationSchema.parse(
+        PragmaDatabaseListSchema.parse({}),
+      ),
+    ).toEqual({});
+    expect(PragmaDatabaseListValidationSchema.parse(undefined)).toEqual({});
+  });
+
+  it("rejects non-plain objects, dirty containers, Symbol/__proto__, and invalid scalars", () => {
+    const protoPayload = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+    const inheritedObj = Object.create({ table: "orders" }) as unknown;
+
+    const nonPlainContainers: unknown[] = [
+      null,
+      42,
+      "orders",
+      true,
+      [],
+      new Set(["orders"]),
+      new Map([["table", "orders"]]),
+      new Date(),
+      /orders/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(4),
+      new CustomBox(),
+      inheritedObj,
+      { [Symbol("extra")]: "x" },
+      protoPayload,
+      { unknownKey: "abc" },
+    ];
+
+    for (const bad of nonPlainContainers) {
+      expect(IndexStatsValidationSchema.safeParse(bad).success).toBe(false);
+      expect(PragmaDatabaseListValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+    }
+
+    const invalidIndexStatsFields: unknown[] = [
+      { table: "" },
+      { tableName: "   " },
+      { schema: "" },
+      { excludeSystemIndexes: "" },
+      { excludeSystemIndexes: "   " },
+      { excludeSystemIndexes: '""' },
+      { excludeSystemIndexes: "invalid" },
+      { excludeSystemIndexes: 2 },
+      { includeSystemIndexes: "" },
+      { includeSystemIndexes: "invalid" },
+      { excludeSystemIndexes: Object.assign([true], { extra: true }) },
+      { table: Object.assign(["orders"], { extra: true }) },
+      { table: Object.assign(new Set(["orders"]), { extra: true }) },
+      { table: { nested: "orders" } },
+    ];
+
+    for (const bad of invalidIndexStatsFields) {
+      expect(IndexStatsValidationSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it("executes sqlite_pragma_database_list and sqlite_index_stats via MCP transport", async () => {
+    const dbListRes = parseMcpText(
+      await getClient().callTool({
+        name: "sqlite_pragma_database_list",
+        arguments: {},
+      }),
+    );
+    expect(dbListRes["success"]).toBe(true);
+    const databases = dbListRes["databases"] as Array<{
+      seq: number;
+      name: string;
+      file: string;
+    }>;
+    expect(databases.map((d) => d.name)).toEqual(["main", "temp", "aux_db"]);
+
+    const dbListErr = parseMcpText(
+      await getClient().callTool({
+        name: "sqlite_pragma_database_list",
+        arguments: { unknownKey: "abc" },
+      }),
+    );
+    expect(dbListErr["success"]).toBe(false);
+    expect(dbListErr["code"]).toBe("VALIDATION_ERROR");
+
+    // Default excludes system/autoindex/SpatiaLite mock index
+    const defaultStats = parseMcpText(
+      await getClient().callTool({
+        name: "sqlite_index_stats",
+        arguments: {},
+      }),
+    );
+    expect(defaultStats["success"]).toBe(true);
+    const defaultIndexes = defaultStats["indexes"] as Array<{
+      name: string;
+      table: string;
+      unique: boolean;
+      partial: boolean;
+      columns: Array<{ name: string; seqno: number }>;
+    }>;
+    const defaultNames = defaultIndexes.map((i) => i.name);
+    expect(defaultNames).toContain("idx_users_email_partial");
+    expect(defaultNames).toContain("idx_orders_status");
+    expect(defaultNames).toContain("idx_orders_status_date");
+    expect(defaultNames).toContain("idx_orders_expr");
+    expect(defaultNames).not.toContain("idx_spatial_ref_sys_mock");
+    expect(defaultNames).not.toContain(
+      "sqlite_autoindex_test_without_rowid_1",
+    );
+
+    const exprIdx = defaultIndexes.find((i) => i.name === "idx_orders_expr");
+    expect(exprIdx?.columns[0]?.name).toBe("<expression>");
+    const partialIdx = defaultIndexes.find(
+      (i) => i.name === "idx_users_email_partial",
+    );
+    expect(partialIdx?.unique).toBe(true);
+    expect(partialIdx?.partial).toBe(true);
+
+    // includeSystemIndexes / includeSystem / excludeSystemIndexes: false / null overrides
+    for (const args of [
+      { table: "test_without_rowid", excludeSystemIndexes: false },
+      { table: "test_without_rowid", includeSystemIndexes: true },
+      { table: "test_without_rowid", includeSystem: true },
+      {
+        table: "test_without_rowid",
+        excludeSystemIndexes: null,
+        includeSystemIndexes: true,
+      },
+    ]) {
+      const wrStats = parseMcpText(
+        await getClient().callTool({
+          name: "sqlite_index_stats",
+          arguments: args,
+        }),
+      );
+      expect(wrStats["success"]).toBe(true);
+      const wrIndexes = wrStats["indexes"] as Array<{ name: string }>;
+      expect(wrIndexes.map((i) => i.name)).toContain(
+        "sqlite_autoindex_test_without_rowid_1",
+      );
+    }
+
+    // Qualified, alias, empty, temp, dot-in-name, and attached DB lookup forms
+    for (const [args, expectedCount] of [
+      [{ table: "main.orders" }, 3],
+      [{ tableName: "orders", schema: "main" }, 3],
+      [{ target: "ORDERS", database: "main" }, 3],
+      [{ table: "dot.test" }, 0],
+      [{ table: "empty_tbl" }, 0],
+      [{ schema: "temp" }, 0],
+      [{ schema: "aux_db" }, 1],
+      [{ table: "aux_db", schema: "aux_items" }, 1],
+      [{ table: "aux_db" }, 1],
+    ] as const) {
+      const payload = parseMcpText(
+        await getClient().callTool({
+          name: "sqlite_index_stats",
+          arguments: args as Record<string, unknown>,
+        }),
+      );
+      expect(payload["success"]).toBe(true);
+      const rows = payload["indexes"] as Array<{ name: string }>;
+      expect(rows).toHaveLength(expectedCount);
+    }
+
+    // Null optional fields do not fail
+    const nullArgsRes = parseMcpText(
+      await getClient().callTool({
+        name: "sqlite_index_stats",
+        arguments: {
+          table: null,
+          schema: null,
+          excludeSystemIndexes: null,
+        },
+      }),
+    );
+    expect(nullArgsRes["success"]).toBe(true);
+    expect(
+      (nullArgsRes["indexes"] as Array<{ name: string }>).length,
+    ).toBeGreaterThanOrEqual(4);
+
+    // Negative / error paths
+    const errorCases: Array<{ args: Record<string, unknown>; code: string }> = [
+      { args: { table: "nonexistent_table_xyz" }, code: "TABLE_NOT_FOUND" },
+      {
+        args: { table: "orders'; DROP TABLE orders;--" },
+        code: "TABLE_NOT_FOUND",
+      },
+      { args: { schema: "temp", table: "orders" }, code: "TABLE_NOT_FOUND" },
+      { args: { schema: "nonexistent_schema_xyz" }, code: "DATABASE_NOT_FOUND" },
+      { args: { schema: "main." }, code: "INVALID_IDENTIFIER" },
+      { args: { table: "main." }, code: "INVALID_IDENTIFIER" },
+      { args: { table: "" }, code: "VALIDATION_ERROR" },
+      { args: { tableName: "" }, code: "VALIDATION_ERROR" },
+      { args: { excludeSystemIndexes: "invalid" }, code: "VALIDATION_ERROR" },
+      { args: { excludeSystemIndexes: "" }, code: "VALIDATION_ERROR" },
+      { args: { unknownKey: "abc" }, code: "VALIDATION_ERROR" },
+    ];
+
+    for (const tc of errorCases) {
+      const errPayload = parseMcpText(
+        await getClient().callTool({
+          name: "sqlite_index_stats",
+          arguments: tc.args,
+        }),
+      );
+      expect(errPayload["success"]).toBe(false);
+      expect(errPayload["code"]).toBe(tc.code);
+    }
+  });
+
+  it("preserves Code Mode API parity for indexStats and pragmaDatabaseList", async () => {
+    const api = createSqliteApi(getAdapter().getToolDefinitions());
+
+    const dbList = (await api.admin.pragmaDatabaseList()) as Record<
+      string,
+      unknown
+    >;
+    expect(dbList["success"]).toBe(true);
+    expect(
+      (dbList["databases"] as Array<{ name: string }>).map((d) => d.name),
+    ).toEqual(["main", "temp", "aux_db"]);
+
+    const dbListBad = (await api.admin.pragmaDatabaseList({
+      unknownKey: "abc",
+    } as never)) as Record<string, unknown>;
+    expect(dbListBad["success"]).toBe(false);
+    expect(dbListBad["code"]).toBe("VALIDATION_ERROR");
+
+    const statsDefault = (await api.admin.indexStats()) as Record<
+      string,
+      unknown
+    >;
+    expect(statsDefault["success"]).toBe(true);
+
+    const statsPositional = (await api.admin.indexStats(
+      "orders",
+    )) as Record<string, unknown>;
+    expect(statsPositional["success"]).toBe(true);
+    expect(
+      (statsPositional["indexes"] as Array<{ table: string }>).every(
+        (i) => i.table === "orders",
+      ),
+    ).toBe(true);
+
+    const statsInclude = (await api.admin.indexStats({
+      table: "test_without_rowid",
+      includeSystemIndexes: true,
+    } as never)) as Record<string, unknown>;
+    expect(statsInclude["success"]).toBe(true);
+    expect(
+      (statsInclude["indexes"] as Array<{ name: string }>).map((i) => i.name),
+    ).toContain("sqlite_autoindex_test_without_rowid_1");
+
+    const statsBlankBool = (await api.admin.indexStats({
+      excludeSystemIndexes: "",
+    } as never)) as Record<string, unknown>;
+    expect(statsBlankBool["success"]).toBe(false);
+    expect(statsBlankBool["code"]).toBe("VALIDATION_ERROR");
+  });
+});

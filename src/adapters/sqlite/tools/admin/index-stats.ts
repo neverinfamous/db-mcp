@@ -27,6 +27,7 @@ import { validateTableExists } from "../column-validation.js";
 import {
   IndexStatsOutputSchema,
   IndexStatsSchema,
+  IndexStatsValidationSchema,
 } from "../../schemas/admin.js";
 import {
   getAttachedDatabaseNames,
@@ -49,7 +50,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const queryParams: unknown[] = [];
-        const input = IndexStatsSchema.parse(params);
+        const input = IndexStatsValidationSchema.parse(params);
         const targetTable =
           input.table ??
           input.tableName ??
