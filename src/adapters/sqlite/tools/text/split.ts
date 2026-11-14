@@ -15,15 +15,16 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   TextSplitOutputSchema,
   TextSplitSchema,
+  TextSplitValidationSchema,
 } from "../../schemas/text.js";
 import {
   validateColumnExists,
-  resolveTextValidateTableExists,
-  preprocessSplitParams,
+  resolveTextTableTarget,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
   extractRowId,
+  formatTextColumnValueExpr,
   buildRegexSelectSql,
   buildRegexWhereClause,
   truncateSurrogateSafe,
@@ -43,10 +44,10 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Text Split"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = TextSplitSchema.parse(preprocessSplitParams(params));
+        const input = TextSplitValidationSchema.parse(params);
         const queryParams: unknown[] = [];
         // Validate and quote identifiers, then verify column exists
-        const tableCheck = await resolveTextValidateTableExists(adapter, input);
+        const tableCheck = await resolveTextTableTarget(adapter, input);
         const resolvedCol = await validateColumnExists(
           adapter,
           input.table,
@@ -66,7 +67,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
           ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
             ? colName.toLowerCase()
             : quoteSingleIdentifier(colName);
-        const colExpr = `CASE WHEN typeof(${quotedCol}) = 'blob' AND COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) WHEN typeof(${quotedCol}) = 'integer' AND (${quotedCol} > 9007199254740991 OR ${quotedCol} < -9007199254740991) THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END as __col__`;
+        const colExpr = formatTextColumnValueExpr(quotedCol, "__col__");
         let sql = await buildRegexSelectSql(
           adapter,
           table,
@@ -157,7 +158,7 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
               } else {
                 parts = original.split(input.delimiter, maxSplits);
               }
-              if (input.trim || (input.trimParts ?? false)) {
+              if (input.trim) {
                 parts = parts.map((p) => p.trim());
               }
               parts = parts.map((p) =>

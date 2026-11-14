@@ -205,7 +205,7 @@ export const coerceRegexFlags = (rawVal: unknown): unknown => {
   return val;
 };
 
-function promoteMissingStringAlias(
+export function promoteMissingStringAlias(
   out: Record<string, unknown>,
   canonical: string,
   aliases: readonly string[],

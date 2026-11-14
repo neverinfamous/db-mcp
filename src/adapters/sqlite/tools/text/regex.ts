@@ -1,7 +1,7 @@
 import type { WhereCondition } from "../../../../utils/where-clause.js";
 import {
   validateColumnExists,
-  resolveTextValidateTableExists,
+  resolveTextTableTarget,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
@@ -25,14 +25,9 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
-  ResourceNotFoundError,
   TimeoutError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import {
-  getAttachedDatabaseNames,
-  validateAdminSchemaIdentifier,
-} from "../admin/helpers.js";
 import vm from "node:vm";
 import {
   RegexMatchOutputSchema,
@@ -196,54 +191,6 @@ export function executeRegexSafely(
   }
 }
 
-async function resolveRegexTableTarget(
-  adapter: SqliteAdapter,
-  input: {
-    table: string;
-    column: string;
-    schema?: string | undefined;
-    pattern?: string | undefined;
-    flags?: string | undefined;
-    groupIndex?: number | undefined;
-    invertMatch?: boolean | undefined;
-    whereClause?: string | undefined;
-    limit?: number | undefined;
-  },
-): Promise<{ schema: string; table: string }> {
-  if (input.schema === undefined) {
-    return await resolveTextValidateTableExists(adapter, input);
-  }
-
-  const rawSchema = validateAdminSchemaIdentifier(input.schema);
-  const dbNames = await getAttachedDatabaseNames(adapter);
-  const matchedDb = dbNames.find(
-    (d) => d.toLowerCase() === rawSchema.toLowerCase(),
-  );
-  if (matchedDb !== undefined) {
-    return await resolveTextValidateTableExists(adapter, input);
-  }
-
-  try {
-    return await resolveTextValidateTableExists(adapter, input);
-  } catch (err: unknown) {
-    if (
-      err instanceof ResourceNotFoundError &&
-      err.code === "TABLE_NOT_FOUND"
-    ) {
-      throw new ResourceNotFoundError(
-        `Database schema '${rawSchema}' does not exist`,
-        "DATABASE_NOT_FOUND",
-        {
-          suggestion:
-            "Use 'main', 'temp', or an attached database alias from PRAGMA database_list.",
-          details: { resourceType: "database", resourceName: rawSchema },
-        },
-      );
-    }
-    throw err;
-  }
-}
-
 async function runChunkedRegexOperation(
   adapter: SqliteAdapter,
   input: {
@@ -267,7 +214,7 @@ async function runChunkedRegexOperation(
   matches: Record<string, unknown>[];
 }> {
   const queryParams: unknown[] = [];
-  const tableCheck = await resolveRegexTableTarget(adapter, input);
+  const tableCheck = await resolveTextTableTarget(adapter, input);
   const resolvedCol = await validateColumnExists(
     adapter,
     input.table,

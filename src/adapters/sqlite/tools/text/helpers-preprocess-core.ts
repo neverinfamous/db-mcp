@@ -39,8 +39,8 @@ export const REGEX_PARAM_ALIASES: Record<string, string> = {
 export const SPLIT_PARAM_ALIASES: Record<string, string> = {
   tableName: "table", name: "table", tbl: "table",
   columnName: "column", col: "column", field: "column",
-  delim: "delimiter", sep: "delimiter", separator: "delimiter",
-  maxParts: "maxSplits",
+  delim: "delimiter", sep: "delimiter", separator: "delimiter", splitBy: "delimiter",
+  maxParts: "maxSplits", trimParts: "trim",
   maxResults: "limit", maxRows: "limit", topK: "limit", skip: "offset",
   condition: "conditions", filter: "conditions", where: "whereClause",
 };
@@ -410,7 +410,9 @@ export function preprocessTextToolParams(
     const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
     const rawTable = unquoteIdentifier(rawTableTrimmed);
     if (rawSchemaTrimmed === "" || rawSchema.trim() === "") {
-      normalized["table"] = `"".${rawTableTrimmed}`;
+      if (!/^""\s*\./.test(rawTableTrimmed)) {
+        normalized["table"] = `"".${rawTableTrimmed}`;
+      }
     } else {
       const parsed = parseTableReference(rawTableTrimmed);
       if (parsed.schema === undefined) {

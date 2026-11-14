@@ -24,6 +24,19 @@ import {
 } from "./helpers-columns.js";
 
 /**
+ * Build a SAFE SQL projection expression for reading a text/JSONB/64-bit integer
+ * column without corrupting precision or running json_valid(col, 8) on < 3.45.
+ */
+export function formatTextColumnValueExpr(
+  quotedCol: string,
+  alias: string = quotedCol,
+): string {
+  return isJsonbSupported()
+    ? `CASE WHEN typeof(${quotedCol}) = 'blob' AND COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) WHEN typeof(${quotedCol}) = 'integer' AND (${quotedCol} > 9007199254740991 OR ${quotedCol} < -9007199254740991) THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END AS ${alias}`
+    : `CASE WHEN typeof(${quotedCol}) = 'integer' AND (${quotedCol} > 9007199254740991 OR ${quotedCol} < -9007199254740991) THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END AS ${alias}`;
+}
+
+/**
  * Build SELECT SQL with an unshadowed rowid or WITHOUT ROWID primary key fallback.
  */
 export async function buildRegexSelectSql(
@@ -89,18 +102,12 @@ export async function buildRegexSelectSql(
 
   let effectiveSelectCols = selectCols;
   if (selectCols.startsWith("*, ") && tableRows.length > 0) {
-    const jsonbOk = isJsonbSupported();
     const expandedCols = tableRows
       .filter(
         (r): r is Record<string, unknown> & { name: string } =>
           typeof r["name"] === "string",
       )
-      .map((r) => {
-        const qCol = quoteSingleIdentifier(r.name);
-        return jsonbOk
-          ? `CASE WHEN typeof(${qCol}) = 'blob' AND COALESCE(json_valid(${qCol}, 8), 0) = 1 THEN json(${qCol}) WHEN typeof(${qCol}) = 'integer' AND (${qCol} > 9007199254740991 OR ${qCol} < -9007199254740991) THEN CAST(${qCol} AS TEXT) ELSE ${qCol} END AS ${qCol}`
-          : `CASE WHEN typeof(${qCol}) = 'integer' AND (${qCol} > 9007199254740991 OR ${qCol} < -9007199254740991) THEN CAST(${qCol} AS TEXT) ELSE ${qCol} END AS ${qCol}`;
-      });
+      .map((r) => formatTextColumnValueExpr(quoteSingleIdentifier(r.name)));
     if (expandedCols.length > 0) {
       effectiveSelectCols = `${expandedCols.join(", ")}, ${selectCols.slice(3)}`;
     }

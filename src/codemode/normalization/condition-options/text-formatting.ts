@@ -425,7 +425,7 @@ export function getTextSplitConcatConditionOptionKeys(
         ? ["column", "columnName", "col", "field"]
         : []),
       ...(result["delimiter"] === undefined
-        ? ["delimiter", "delim", "sep", "separator"]
+        ? ["delimiter", "delim", "sep", "separator", "splitBy"]
         : []),
     ]);
   if (
