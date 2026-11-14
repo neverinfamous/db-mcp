@@ -1,10 +1,11 @@
 /**
  * Dual-Schema Contracts & Input Normalization for Native SQLite Transaction Tools
  *
- * - `BeginTransactionSchema` / `StatusTransactionSchema`: top-level `.strict()`
- *   ZodObjects without top-level `z.preprocess()` or field-level `.default(...)`
- *   so MCP `tools/list` emits full JSON Schema properties, descriptions, and
- *   `additionalProperties: false` without clobbering aliases during SDK pre-parse.
+ * - `BeginTransactionSchema` / `StatusTransactionSchema` / `SavepointSchema`:
+ *   top-level `.strict()` ZodObjects without top-level `z.preprocess()` or
+ *   field-level `.default(...)` so MCP `tools/list` emits full JSON Schema
+ *   properties, descriptions, and `additionalProperties: false` without
+ *   clobbering aliases during SDK pre-parse.
  * - `*ValidationSchema`: handler-side validation schemas preserving Code Mode
  *   collection/alias normalization while rejecting non-plain JS objects (`Date`,
  *   `RegExp`, TypedArrays, `ArrayBuffer`, custom class instances).
@@ -343,7 +344,52 @@ export const StatusTransactionValidationSchema = z.preprocess(
   StatusTransactionSchema,
 );
 
-export const SavepointSchema = z.preprocess(
+const SavepointRegistrationField = z.preprocess(
+  (val: unknown) => (val === null ? undefined : val),
+  z.string().optional(),
+);
+
+/**
+ * [BOUNDARY] MCP SDK registration schema for savepoint transaction tools
+ * (`sqlite_transaction_savepoint`, `sqlite_transaction_release`,
+ * `sqlite_transaction_rollback_to`).
+ * Top-level `.strict()` ZodObject without top-level `z.preprocess()` or
+ * field-level `.default(...)` so `tools/list` exposes full properties,
+ * descriptions, and `additionalProperties: false` without clobbering aliases.
+ */
+export const SavepointSchema = z
+  .object({
+    name: SavepointRegistrationField.describe(
+      "Savepoint name (required unless provided via an alias)",
+    ),
+    savepoint: SavepointRegistrationField.describe("Alias for name"),
+    savepointName: SavepointRegistrationField.describe("Alias for name"),
+    savepoint_name: SavepointRegistrationField.describe("Alias for name"),
+    target: SavepointRegistrationField.describe("Alias for name"),
+    to: SavepointRegistrationField.describe("Alias for name"),
+  })
+  .strict();
+
+export const SavepointPostPreprocessSchema = z
+  .object({
+    name: z
+      .string()
+      .min(1)
+      .regex(/^[^\0]*$/, "Savepoint name cannot contain null bytes")
+      .transform((s) => unquoteIdentifier(s.trim()).trim())
+      .refine(
+        (s) => s.length > 0,
+        "Savepoint name cannot be empty or whitespace-only",
+      )
+      .refine(
+        (s) => s.length <= 255,
+        "Savepoint name cannot exceed 255 characters",
+      )
+      .describe("Savepoint name"),
+  })
+  .strict();
+
+export const SavepointValidationSchema = z.preprocess(
   (val) =>
     preprocessSingleStringTxSchema(
       val,
@@ -352,24 +398,7 @@ export const SavepointSchema = z.preprocess(
       SAVEPOINT_NAME_KEYS,
       false,
     ),
-  z
-    .object({
-      name: z
-        .string()
-        .min(1)
-        .regex(/^[^\0]*$/, "Savepoint name cannot contain null bytes")
-        .transform((s) => unquoteIdentifier(s.trim()).trim())
-        .refine(
-          (s) => s.length > 0,
-          "Savepoint name cannot be empty or whitespace-only",
-        )
-        .refine(
-          (s) => s.length <= 255,
-          "Savepoint name cannot exceed 255 characters",
-        )
-        .describe("Savepoint name"),
-    })
-    .strict(),
+  SavepointPostPreprocessSchema,
 );
 
 export type BeginTransactionInput = z.infer<typeof BeginTransactionSchema>;
@@ -379,4 +408,8 @@ export type BeginTransactionValidationInput = z.infer<
 export type StatusTransactionInput = z.infer<typeof StatusTransactionSchema>;
 export type StatusTransactionValidationInput = z.infer<
   typeof StatusTransactionValidationSchema
+>;
+export type SavepointInput = z.infer<typeof SavepointSchema>;
+export type SavepointValidationInput = z.infer<
+  typeof SavepointValidationSchema
 >;

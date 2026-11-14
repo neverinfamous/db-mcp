@@ -24,6 +24,7 @@ import {
   BeginTransactionSchema,
   BeginTransactionValidationSchema,
   SavepointSchema,
+  SavepointValidationSchema,
   StatusTransactionSchema,
   StatusTransactionValidationSchema,
 } from "./transaction-schemas.js";
@@ -32,6 +33,7 @@ export {
   BeginTransactionSchema,
   BeginTransactionValidationSchema,
   SavepointSchema,
+  SavepointValidationSchema,
   StatusTransactionSchema,
   StatusTransactionValidationSchema,
 };
@@ -209,7 +211,7 @@ function createSavepointTool(adapter: NativeSqliteAdapter): ToolDefinition {
     requiredScopes: ["write"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        const input = SavepointSchema.parse(params);
+        const input = SavepointValidationSchema.parse(params);
 
         adapter.savepoint(input.name);
 
@@ -243,7 +245,7 @@ function createReleaseSavepointTool(
     requiredScopes: ["write"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        const input = SavepointSchema.parse(params);
+        const input = SavepointValidationSchema.parse(params);
 
         adapter.releaseSavepoint(input.name);
 
@@ -277,7 +279,7 @@ function createRollbackToSavepointTool(
     requiredScopes: ["write"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        const input = SavepointSchema.parse(params);
+        const input = SavepointValidationSchema.parse(params);
 
         adapter.rollbackToSavepoint(input.name);
 
