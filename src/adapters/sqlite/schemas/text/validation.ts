@@ -1,6 +1,18 @@
-import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import {
+  TextNonNegativeIntOptional,
+  TextStringOptional,
+  coerceNumber,
+  nullToUndefined,
+  sharedSplitConcatPostFields,
+  sharedSplitConcatRegistrationFields,
+} from "./formatting-split-concat.js";
+import {
+  buildTransformColumnPostField,
+  buildTransformColumnRegistrationFields,
+} from "./formatting-transforms.js";
+import { preprocessValidateToolInput } from "./normalize-validate-preprocess.js";
 
 const unwrapSingleElement = (val: unknown): unknown => {
   if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
@@ -10,39 +22,6 @@ const unwrapSingleElement = (val: unknown): unknown => {
   return Array.isArray(val) && val.length === 1 ? val[0] : val;
 };
 
-const coerceNumber = (rawVal: unknown): unknown => {
-  const val = unwrapSingleElement(rawVal);
-  if (val === null) return undefined;
-  if (typeof val === "number") {
-    return Number.isFinite(val)
-      ? Object.is(val, -0)
-        ? 0
-        : val
-      : String(val);
-  }
-  if (typeof val === "bigint") {
-    if (
-      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
-      val <= BigInt(Number.MAX_SAFE_INTEGER)
-    ) {
-      return Number(val);
-    }
-    return String(val);
-  }
-  if (typeof val === "string") {
-    const trimmed = val
-      .trim()
-      .replace(/^["'`]+|["'`]+$/g, "")
-      .trim();
-    if (trimmed === "") return undefined;
-    if (!/^[+-]?\d+$/.test(trimmed)) return val;
-    const num = Number(trimmed);
-    return Number.isSafeInteger(num) ? (Object.is(num, -0) ? 0 : num) : val;
-  }
-  return val;
-};
-const nullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
 const coerceFlags = (rawVal: unknown): unknown => {
   const val = unwrapSingleElement(rawVal);
   if (val === null) return undefined;
@@ -55,6 +34,22 @@ const coerceFlags = (rawVal: unknown): unknown => {
   }
   return val;
 };
+
+const TextValidateCustomPatternOptional = z.preprocess(
+  nullToUndefined,
+  z.string().max(200).optional(),
+);
+
+const TextValidateFlagsOptional = z.preprocess(
+  coerceFlags,
+  z
+    .string()
+    .max(10)
+    .regex(/^[gimsuy]*$/, {
+      message: "Invalid flags. Only g, i, m, s, u, y are allowed.",
+    })
+    .optional(),
+);
 export const TextValidateOutputSchema = z
   .object({
     success: z.boolean(),
@@ -73,90 +68,93 @@ export const TextValidateOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const TextValidateSchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("Column to validate"),
-  tableName: z.preprocess(
-    nullToUndefined,
-    z.string().optional().describe("Legacy alias for table"),
+const sharedValidatePatternAliases = {
+  type: TextStringOptional.describe("Alias for pattern"),
+  validationType: TextStringOptional.describe("Alias for pattern"),
+  format: TextStringOptional.describe("Alias for pattern"),
+  mode: TextStringOptional.describe("Alias for pattern"),
+  rule: TextStringOptional.describe("Alias for pattern"),
+  validator: TextStringOptional.describe("Alias for pattern"),
+};
+
+const sharedValidateCustomPatternAliases = {
+  regex: TextValidateCustomPatternOptional.describe("Alias for customPattern"),
+  regexp: TextValidateCustomPatternOptional.describe("Alias for customPattern"),
+  customRegex: TextValidateCustomPatternOptional.describe(
+    "Alias for customPattern",
   ),
-  columnName: z.preprocess(
-    nullToUndefined,
-    z.string().optional().describe("Legacy alias for column"),
+  expr: TextValidateCustomPatternOptional.describe("Alias for customPattern"),
+  expression: TextValidateCustomPatternOptional.describe(
+    "Alias for customPattern",
   ),
-  pattern: z
-    .string()
-    .describe(
+};
+
+const sharedValidateFlagsAliases = {
+  flags: TextValidateFlagsOptional.describe("Alias for customFlags"),
+  regexFlags: TextValidateFlagsOptional.describe("Alias for customFlags"),
+};
+
+const sharedValidateMaxInvalidAliases = {
+  maxInvalidRows: TextNonNegativeIntOptional.describe("Alias for maxInvalid"),
+  maxErrors: TextNonNegativeIntOptional.describe("Alias for maxInvalid"),
+};
+
+/**
+ * [BOUNDARY] MCP SDK registration schema for `sqlite_text_validate`.
+ * Top-level `.strict()` ZodObject with optional fields and no `.default(...)`
+ * injectors so `tools/list` exposes full JSON Schema and SDK pre-parse never
+ * rejects or clobbers documented aliases.
+ */
+export const TextValidateSchema = z
+  .object({
+    ...sharedSplitConcatRegistrationFields,
+    ...buildTransformColumnRegistrationFields("Column to validate"),
+    pattern: TextStringOptional.describe(
       "Validation pattern: 'email', 'phone', 'url', 'uuid', 'ipv4', or 'custom'",
     ),
-  customPattern: z.preprocess(
-    nullToUndefined,
-    z
+    ...sharedValidatePatternAliases,
+    customPattern: TextValidateCustomPatternOptional.describe(
+      "Custom regex (required if pattern=custom)",
+    ),
+    ...sharedValidateCustomPatternAliases,
+    customFlags: TextValidateFlagsOptional.describe(
+      "Regex flags for custom pattern (e.g., 'i')",
+    ),
+    ...sharedValidateFlagsAliases,
+    maxInvalid: TextNonNegativeIntOptional.describe(
+      "Maximum number of invalid rows to return (default 20). Reduces payload size.",
+    ),
+    ...sharedValidateMaxInvalidAliases,
+  })
+  .strict();
+
+export const TextValidatePostPreprocessSchema = z
+  .object({
+    ...sharedSplitConcatPostFields,
+    column: buildTransformColumnPostField("Column to validate"),
+    pattern: z
       .string()
-      .max(200)
-      .optional()
-      .describe("Custom regex (required if pattern=custom)"),
-  ),
-  customFlags: z.preprocess(
-    coerceFlags,
-    z
-      .string()
-      .max(10)
-      .regex(/^[gimsuy]*$/, {
-        message: "Invalid flags. Only g, i, m, s, u, y are allowed.",
-      })
-      .optional()
-      .describe("Regex flags for custom pattern (e.g., 'i')"),
-  ),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided")
-        .optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z.preprocess(
-    nullToUndefined,
-    z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
-  ),
-  limit: z.preprocess(coerceNumber, z.number().int().positive().max(10000).optional().default(100)).describe("Maximum number of rows to return"),
-  offset: z.preprocess(
-    coerceNumber,
-    z.number().int().min(0).optional().describe("Offset for pagination"),
-  ),
-  maxInvalid: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int()
-      .nonnegative()
-      .optional()
-      .default(20)
+      .describe(
+        "Validation pattern: 'email', 'phone', 'url', 'uuid', 'ipv4', or 'custom'",
+      ),
+    customPattern: TextValidateCustomPatternOptional.describe(
+      "Custom regex (required if pattern=custom)",
+    ),
+    customFlags: TextValidateFlagsOptional.describe(
+      "Regex flags for custom pattern (e.g., 'i')",
+    ),
+    maxInvalid: z
+      .preprocess(coerceNumber, z.number().int().min(0).optional().default(20))
       .describe(
         "Maximum number of invalid rows to return (default 20). Reduces payload size.",
       ),
-  ),
-});
+  })
+  .strict();
 
-export type TextValidateInput = z.infer<typeof TextValidateSchema>;
+export const TextValidateValidationSchema = z.preprocess(
+  preprocessValidateToolInput,
+  TextValidatePostPreprocessSchema,
+);
+
+export type TextValidateInput = z.infer<typeof TextValidatePostPreprocessSchema>;
 

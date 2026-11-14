@@ -14,6 +14,7 @@ import {
   preprocessCaseToolInput,
   preprocessSubstringToolInput,
 } from "./case-substring-preprocess.js";
+import { preprocessNormalizeToolInput } from "./normalize-validate-preprocess.js";
 
 const TextSafeInt = z.preprocess(
   coerceNumber,
@@ -30,7 +31,7 @@ const TextSafeIntOptional = z.preprocess(
     .optional(),
 );
 
-function buildTransformColumnRegistrationFields(columnDescription: string): {
+export function buildTransformColumnRegistrationFields(columnDescription: string): {
   column: typeof TextStringOptional;
   columnName: typeof TextStringOptional;
   col: typeof TextStringOptional;
@@ -52,7 +53,7 @@ function buildTransformColumnRegistrationFields(columnDescription: string): {
   };
 }
 
-function buildTransformColumnPostField(columnDescription: string): z.ZodString {
+export function buildTransformColumnPostField(columnDescription: string): z.ZodString {
   return z
     .string()
     .min(1, "Column name is required")
@@ -236,55 +237,50 @@ export const TextSubstringValidationSchema = z.preprocess(
   TextSubstringPostPreprocessSchema,
 );
 
-export const TextNormalizeSchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("Column to normalize"),
-  tableName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for table")),
-  columnName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for column")),
-  mode: z
-    .string()
-    .describe(
+const sharedNormalizeModeAliases = {
+  form: TextStringOptional.describe("Alias for mode"),
+  normalization: TextStringOptional.describe("Alias for mode"),
+  type: TextStringOptional.describe("Alias for mode"),
+  operation: TextStringOptional.describe("Alias for mode"),
+  action: TextStringOptional.describe("Alias for mode"),
+  format: TextStringOptional.describe("Alias for mode"),
+};
+
+/**
+ * [BOUNDARY] MCP SDK registration schema for `sqlite_text_normalize`.
+ * Top-level `.strict()` ZodObject with optional fields and no `.default(...)`
+ * injectors so `tools/list` exposes full JSON Schema and SDK pre-parse never
+ * rejects or clobbers documented aliases.
+ */
+export const TextNormalizeSchema = z
+  .object({
+    ...sharedSplitConcatRegistrationFields,
+    ...buildTransformColumnRegistrationFields("Column to normalize"),
+    mode: TextStringOptional.describe(
       "Normalization mode: 'nfc', 'nfd', 'nfkc', 'nfkd', 'strip_accents', or 'accents'",
     ),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided")
-        .optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z.preprocess(
-    nullToUndefined,
-    z
+    ...sharedNormalizeModeAliases,
+  })
+  .strict();
+
+export const TextNormalizePostPreprocessSchema = z
+  .object({
+    ...sharedSplitConcatPostFields,
+    column: buildTransformColumnPostField("Column to normalize"),
+    mode: z
       .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
-  ),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
-  offset: z.preprocess(
-    coerceNumber,
-    z.number().int().min(0).optional().describe("Offset for pagination"),
-  ),
-});
+      .describe(
+        "Normalization mode: 'nfc', 'nfd', 'nfkc', 'nfkd', 'strip_accents', or 'accents'",
+      ),
+  })
+  .strict();
+
+export const TextNormalizeValidationSchema = z.preprocess(
+  preprocessNormalizeToolInput,
+  TextNormalizePostPreprocessSchema,
+);
 
 export type TextTrimInput = z.infer<typeof TextTrimSchema>;
 export type TextCaseInput = z.infer<typeof TextCasePostPreprocessSchema>;
 export type TextSubstringInput = z.infer<typeof TextSubstringPostPreprocessSchema>;
-export type TextNormalizeInput = z.infer<typeof TextNormalizeSchema>;
+export type TextNormalizeInput = z.infer<typeof TextNormalizePostPreprocessSchema>;

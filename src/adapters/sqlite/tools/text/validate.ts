@@ -2,17 +2,18 @@ import {
   VALID_NORMALIZE_MODES,
   VALID_VALIDATE_PATTERNS,
   resolveTextValidateTableExists,
+  resolveTextSchemaTarget,
   validateColumnExists,
-  preprocessNormalizeParams,
-  preprocessValidateParams,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
   extractRowId,
   buildRegexSelectSql,
   buildRegexWhereClause,
+  formatTextColumnValueExpr,
   truncateSurrogateSafe,
 } from "./helpers.js";
+import { getSchemaTableHint } from "./search-query.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -20,17 +21,111 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import type { WhereCondition } from "../../../../utils/where-clause.js";
 import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { stripAccents, VALIDATION_PATTERNS } from "./formatting.js";
 import { executeRegexSafely } from "./regex.js";
-import { TextNormalizeSchema, TextValidateSchema } from "../../schemas/text.js";
 import {
+  TextNormalizeSchema,
+  TextNormalizeValidationSchema,
+  TextValidateSchema,
+  TextValidateValidationSchema,
   TextNormalizeOutputSchema,
   TextValidateOutputSchema,
 } from "../../schemas/text.js";
+
+function pickInternalAlias(
+  existingColumns: ReadonlySet<string>,
+  preferred: string,
+): string {
+  let candidate = preferred;
+  let suffix = 99;
+  while (existingColumns.has(candidate.toLowerCase())) {
+    candidate = `${preferred}_${String(suffix++)}`;
+  }
+  return candidate;
+}
+
+async function fetchTargetColumnRows(
+  adapter: SqliteAdapter,
+  input: Parameters<typeof resolveTextValidateTableExists>[1] & {
+    schema?: string | undefined;
+    conditions?: WhereCondition[] | undefined;
+    whereClause?: string | undefined;
+    limit: number;
+    offset?: number | undefined;
+  },
+  preferredAlias: string,
+  onBeforeQuery?: () => void,
+): Promise<{
+  colName: string;
+  valueAlias: string;
+  existingColumns: Set<string>;
+  rawRows: Record<string, unknown>[];
+}> {
+  // Validate explicit schema (if any) and identifiers, then verify column exists
+  const tableCheck = await resolveTextSchemaTarget(
+    adapter,
+    input.schema,
+    () => resolveTextValidateTableExists(adapter, input),
+    getSchemaTableHint(input.table, input.schema),
+  );
+  const resolvedCol = await validateColumnExists(
+    adapter,
+    input.table,
+    input.column,
+  );
+
+  const table = formatRegexTable(input.table, tableCheck);
+  const existingColumns = await getTableColumnSet(adapter, tableCheck);
+  const colName = resolveBareColumnName(
+    resolvedCol,
+    tableCheck.table,
+    existingColumns,
+    tableCheck.schema,
+  );
+  const column =
+    !existingColumns.has(colName.toLowerCase()) &&
+    ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
+      ? colName.toLowerCase()
+      : quoteSingleIdentifier(colName);
+
+  onBeforeQuery?.();
+
+  const valueAlias = pickInternalAlias(existingColumns, preferredAlias);
+  const valExpr = formatTextColumnValueExpr(column, valueAlias);
+  let sql = await buildRegexSelectSql(adapter, table, tableCheck, valExpr);
+  const queryParams: unknown[] = [];
+  if (input.conditions || input.whereClause) {
+    const { whereSql, whereParams } = await buildRegexWhereClause(
+      adapter,
+      input.table,
+      table,
+      tableCheck.table,
+      input,
+      existingColumns,
+    );
+    if (whereSql !== "") {
+      sql += ` WHERE ${whereSql}`;
+      queryParams.push(...whereParams);
+    }
+  }
+  sql += ` LIMIT ${String(input.limit)}`;
+  if (input.offset !== undefined && input.offset > 0) {
+    sql += ` OFFSET ${String(input.offset)}`;
+  }
+
+  const result = await adapter.executeReadQuery(sql, queryParams);
+  return {
+    colName,
+    valueAlias,
+    existingColumns,
+    rawRows: result.rows ?? [],
+  };
+}
 
 /**
  * Normalize text (Unicode normalization or accent stripping)
@@ -48,11 +143,8 @@ export function createTextNormalizeTool(
     requiredScopes: ["read"],
     annotations: readOnly("Text Normalize"),
     handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
       try {
-        const input = TextNormalizeSchema.parse(
-          preprocessNormalizeParams(params),
-        );
+        const input = TextNormalizeValidationSchema.parse(params);
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         const rawMode = input.mode
@@ -86,60 +178,11 @@ export function createTextNormalizeTool(
         const normalizedMode =
           inputMode === "accents" ? "strip_accents" : inputMode;
 
-        // Validate and quote identifiers, then verify column exists
-        const tableCheck = await resolveTextValidateTableExists(
-          adapter,
-          input,
-        );
-        const resolvedCol = await validateColumnExists(
-          adapter,
-          input.table,
-          input.column,
-        );
-
-        const table = formatRegexTable(input.table, tableCheck);
-        const existingColumns = await getTableColumnSet(adapter, tableCheck);
-        const colName = resolveBareColumnName(
-          resolvedCol,
-          tableCheck.table,
-          existingColumns,
-          tableCheck.schema,
-        );
-        const column =
-          !existingColumns.has(colName.toLowerCase()) &&
-          ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
-            ? colName.toLowerCase()
-            : quoteSingleIdentifier(colName);
-
-        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END AS __mcp_norm_value__`;
-        let sql = await buildRegexSelectSql(
-          adapter,
-          table,
-          tableCheck,
-          valExpr,
-        );
-        if (input.conditions || input.whereClause) {
-          const { whereSql, whereParams } = await buildRegexWhereClause(
-            adapter,
-            input.table,
-            table,
-            tableCheck.table,
-            input,
-            existingColumns,
-          );
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-        sql += ` LIMIT ${String(input.limit)}`;
-        if (input.offset !== undefined && input.offset > 0) {
-          sql += ` OFFSET ${String(input.offset)}`;
-        }
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        const rawRows = result.rows ?? [];
+        const {
+          colName,
+          valueAlias: normAlias,
+          rawRows,
+        } = await fetchTargetColumnRows(adapter, input, "__mcp_norm_value__");
         const n = rawRows.length;
         const rows: {
           rowid: number | string;
@@ -152,9 +195,7 @@ export function createTextNormalizeTool(
           if (row) {
             const rowid = extractRowId(row, i);
             const rawOriginal =
-              row["__mcp_norm_value__"] !== undefined
-                ? row["__mcp_norm_value__"]
-                : row[colName];
+              row[normAlias] !== undefined ? row[normAlias] : row[colName];
             if (rawOriginal === null || rawOriginal === undefined) {
               rows.push({
                 rowid,
@@ -249,10 +290,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Text Validate"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = TextValidateSchema.parse(
-          preprocessValidateParams(params),
-        );
-        const queryParams: unknown[] = [];
+        const input = TextValidateValidationSchema.parse(params);
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         const rawPattern = input.pattern
@@ -293,90 +331,42 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        // Validate and quote identifiers, then verify column exists
-        const tableCheck = await resolveTextValidateTableExists(
-          adapter,
-          input,
-        );
-        const resolvedCol = await validateColumnExists(
-          adapter,
-          input.table,
-          input.column,
-        );
-
-        const table = formatRegexTable(input.table, tableCheck);
-        const existingColumns = await getTableColumnSet(adapter, tableCheck);
-        const colName = resolveBareColumnName(
-          resolvedCol,
-          tableCheck.table,
-          existingColumns,
-          tableCheck.schema,
-        );
-        const column =
-          !existingColumns.has(colName.toLowerCase()) &&
-          ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
-            ? colName.toLowerCase()
-            : quoteSingleIdentifier(colName);
-
-        // Get validation pattern
-        let patternStr: string;
+        let patternStr = "";
         let flagsStr = "";
-        if (inputPattern === "custom") {
-          if (!input.customPattern) {
-            throw new ValidationError(
-              "customPattern is required when pattern='custom'",
-              "VALIDATION_ERROR",
-              { details: { parameter: "customPattern" } },
-            );
+        const resolvePattern = (): void => {
+          if (inputPattern === "custom") {
+            if (!input.customPattern) {
+              throw new ValidationError(
+                "customPattern is required when pattern='custom'",
+                "VALIDATION_ERROR",
+                { details: { parameter: "customPattern" } },
+              );
+            }
+            const normalizedPattern = input.customPattern;
+            flagsStr = input.customFlags ?? "";
+            executeRegexSafely(normalizedPattern, [], "match", 0, 1, flagsStr);
+            patternStr = normalizedPattern;
+          } else {
+            const foundPattern = VALIDATION_PATTERNS[inputPattern];
+            if (!foundPattern) {
+              throw new ValidationError(`Unknown pattern: ${input.pattern}`);
+            }
+            patternStr = foundPattern.source;
+            flagsStr = foundPattern.flags;
           }
-          // Custom pattern is passed directly; user is expected to handle JSON escaping correctly
-          const normalizedPattern = input.customPattern;
-          flagsStr = input.customFlags ?? "";
-          executeRegexSafely(normalizedPattern, [], "match", 0, 1, flagsStr);
-          patternStr = normalizedPattern;
-        } else {
-          const foundPattern = VALIDATION_PATTERNS[inputPattern];
-          if (!foundPattern) {
-            throw new ValidationError(`Unknown pattern: ${input.pattern}`);
-          }
-          patternStr = foundPattern.source;
-          flagsStr = foundPattern.flags;
-        }
+        };
 
-        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END AS __mcp_val_value__`;
-        let sql = await buildRegexSelectSql(
-          adapter,
-          table,
-          tableCheck,
-          valExpr,
-        );
-        if (input.conditions || input.whereClause) {
-          const { whereSql, whereParams } = await buildRegexWhereClause(
+        const { colName, valueAlias: valAlias, existingColumns, rawRows } =
+          await fetchTargetColumnRows(
             adapter,
-            input.table,
-            table,
-            tableCheck.table,
             input,
-            existingColumns,
+            "__mcp_val_value__",
+            resolvePattern,
           );
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-        sql += ` LIMIT ${String(input.limit)}`;
-        if (input.offset !== undefined && input.offset > 0) {
-          sql += ` OFFSET ${String(input.offset)}`;
-        }
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-        const rawRows = result.rows ?? [];
 
         const values = rawRows.map((row) => {
           const rawValue =
-            row["__mcp_val_value__"] !== undefined
-              ? row["__mcp_val_value__"]
-              : row[colName];
+            row[valAlias] !== undefined ? row[valAlias] : row[colName];
           let value: string | null;
           if (rawValue === null || rawValue === undefined) {
             value = null;
@@ -439,10 +429,13 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           if (matchResults[i]) {
             validCount++;
           } else {
+            const syntheticRowidKey = existingColumns.has("__mcp_rowid__")
+              ? "__mcp_internal_rowid_99__"
+              : "__mcp_rowid__";
             const hasRowid =
-              row["__mcp_internal_rowid_99__"] !== undefined ||
-              row["__mcp_rowid__"] !== undefined ||
-              row["__rowid"] !== undefined;
+              row[syntheticRowidKey] !== undefined ||
+              (!existingColumns.has("__mcp_rowid__") &&
+                row["__rowid"] !== undefined);
             if (hasRowid) {
               invalidRows.push({
                 value: displayValue,
@@ -460,7 +453,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          totalRows: result.rows?.length ?? 0,
+          totalRows: rawRows.length,
           validCount,
           invalidCount: totalInvalid,
           invalidRows: truncated
