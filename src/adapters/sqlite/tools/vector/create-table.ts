@@ -23,7 +23,13 @@ import {
 } from "../../../../utils/index.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
-import { VectorCreateTableSchema } from "../../schemas/vector.js";
+import {
+  extractExplicitVectorSchema,
+  unwrapVectorTupleOrMapParams,
+  VECTOR_CREATE_TABLE_ALIASES,
+  VectorCreateTableSchema,
+  VectorCreateTableValidationSchema,
+} from "../../schemas/vector.js";
 
 /**
  * Create a table for vector storage
@@ -42,7 +48,7 @@ export function createVectorCreateTableTool(
     annotations: idempotent("Create Vector Table"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = VectorCreateTableSchema.parse(params);
+        const input = VectorCreateTableValidationSchema.parse(params);
 
         if (input.dimensions < 1) {
           throw new ValidationError("Dimensions must be at least 1");
@@ -75,12 +81,11 @@ export function createVectorCreateTableTool(
         }
 
         const hasExplicitSchemaParam =
-          typeof params === "object" &&
-          params !== null &&
-          (["schema", "database", "db", "alias"] as const).some((k) => {
-            const v: unknown = Reflect.get(params, k);
-            return typeof v === "string" && v.trim() !== "";
-          });
+          extractExplicitVectorSchema(
+            params,
+            (p) => unwrapVectorTupleOrMapParams(p, "createTable", "tableName"),
+            VECTOR_CREATE_TABLE_ALIASES,
+          ) !== undefined;
 
         if (
           parsed.schema !== undefined &&

@@ -1,12 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
-  VectorStoreSchema,
+  VectorStoreValidationSchema,
   VectorBatchStoreSchema,
   VectorCountSchema,
   VectorStatsSchema,
   VectorDimensionsSchema,
   VectorDeleteSchema,
-  VectorCreateTableSchema,
+  VectorCreateTableValidationSchema,
   VectorGetSchema,
   VectorDistanceSchema,
   VectorNormalizeSchema,
@@ -15,7 +15,7 @@ import {
 describe("Vector Schemas Coercion", () => {
   it("should coerce number arrays", () => {
     // stringified JSON array
-    const result = VectorStoreSchema.parse({
+    const result = VectorStoreValidationSchema.parse({
       table: "t",
       idColumn: "id",
       vectorColumn: "v",
@@ -25,7 +25,7 @@ describe("Vector Schemas Coercion", () => {
     expect(result.vector).toEqual([1, 2, 3]);
 
     // Already array
-    const result2 = VectorStoreSchema.parse({
+    const result2 = VectorStoreValidationSchema.parse({
       table: "t",
       idColumn: "id",
       vectorColumn: "v",
@@ -35,7 +35,7 @@ describe("Vector Schemas Coercion", () => {
     expect(result2.vector).toEqual([1, 2, 3]);
 
     // Invalid JSON defaults back to original value (which throws ZodError in parse, so let's use safeParse)
-    const badParse = VectorStoreSchema.safeParse({
+    const badParse = VectorStoreValidationSchema.safeParse({
       table: "t",
       idColumn: "id",
       vectorColumn: "v",
@@ -96,7 +96,7 @@ describe("Vector Schemas Coercion", () => {
     expect(badParse.success).toBe(false);
 
     // VectorCreateTableSchema string dimension coercion
-    const createResult = VectorCreateTableSchema.parse({
+    const createResult = VectorCreateTableValidationSchema.parse({
       tableName: "t",
       dimensions: "256",
     });
@@ -105,14 +105,14 @@ describe("Vector Schemas Coercion", () => {
 
   it("should resolve table and tableName aliases", () => {
     // VectorCreateTableSchema: table -> tableName
-    const createResult = VectorCreateTableSchema.parse({
+    const createResult = VectorCreateTableValidationSchema.parse({
       table: "alias_table",
       dimensions: 128,
     });
     expect(createResult.tableName).toBe("alias_table");
 
     // VectorCreateTableSchema: schema + table alias -> scoped tableName
-    const createScopedAlias = VectorCreateTableSchema.parse({
+    const createScopedAlias = VectorCreateTableValidationSchema.parse({
       schema: "temp",
       table: "alias_table",
       dims: 6n,
@@ -121,7 +121,7 @@ describe("Vector Schemas Coercion", () => {
     expect(createScopedAlias.dimensions).toBe(6);
 
     // VectorStoreSchema: tableName -> table
-    const storeResult = VectorStoreSchema.parse({
+    const storeResult = VectorStoreValidationSchema.parse({
       tableName: "alias_store",
       idColumn: "id",
       vectorColumn: "vec",

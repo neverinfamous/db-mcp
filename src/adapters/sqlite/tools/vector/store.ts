@@ -22,8 +22,13 @@ import { write } from "../../../../utils/annotations.js";
 import { unquoteIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { normalizeBindValue } from "../core/bind-values.js";
+import { databaseNotFoundError } from "../schema/system-filters.js";
 import {
+  extractExplicitVectorSchema,
+  unwrapVectorTupleOrMapParams,
+  VECTOR_STORE_ALIASES,
   VectorStoreSchema,
+  VectorStoreValidationSchema,
   VectorStoreOutputSchema,
 } from "../../schemas/vector.js";
 
@@ -40,8 +45,14 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["write"],
     annotations: write("Store Vector"),
     handler: async (params: unknown, _context: RequestContext) => {
+      let explicitSchema: string | undefined;
       try {
-        const input = VectorStoreSchema.parse(params);
+        explicitSchema = extractExplicitVectorSchema(
+          params,
+          (p) => unwrapVectorTupleOrMapParams(p, "store", "table"),
+          VECTOR_STORE_ALIASES,
+        );
+        const input = VectorStoreValidationSchema.parse(params);
 
         if (input.vector.length === 0) {
           throw new ValidationError(
@@ -247,7 +258,32 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
           dimensions: input.vector.length,
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        const formatted = formatHandlerError(error);
+        if (
+          explicitSchema !== undefined &&
+          formatted.code === "TABLE_NOT_FOUND"
+        ) {
+          const targetSchema = explicitSchema;
+          let dbNames = ["main", "temp"];
+          try {
+            const dbsResult = await adapter.executeReadQuery(
+              "PRAGMA database_list",
+            );
+            dbNames = (dbsResult.rows ?? [])
+              .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
+              .filter(Boolean);
+          } catch {
+            // Keep default main/temp
+          }
+          if (
+            !dbNames.some(
+              (n) => n.toLowerCase() === targetSchema.toLowerCase(),
+            )
+          ) {
+            return formatHandlerError(databaseNotFoundError(targetSchema));
+          }
+        }
+        return formatted;
       }
     },
   };
