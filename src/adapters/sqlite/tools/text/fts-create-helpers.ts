@@ -11,7 +11,12 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
-import { ValidationError } from "../../../../utils/errors/index.js";
+import {
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import { validateAdminSchemaIdentifier } from "../admin/helpers.js";
+import { isSpatialiteSystemTable } from "../schema/system-filters.js";
 import { validateIdentifierReference } from "../column-validation.js";
 
 export interface ResolvedFtsCreateTarget {
@@ -66,12 +71,14 @@ export async function resolveFtsCreateTarget(
       }
     }
     if (matchedSchema === undefined) {
-      throw new ValidationError(
+      validateAdminSchemaIdentifier(inputSchema);
+      throw new ResourceNotFoundError(
         `Database schema '${cleanSchema}' does not exist`,
-        "INVALID_SCHEMA",
+        "DATABASE_NOT_FOUND",
         {
           suggestion:
             "Run PRAGMA database_list to see attached database schemas.",
+          details: { resourceType: "database", resourceName: cleanSchema },
         },
       );
     }
@@ -206,6 +213,12 @@ export async function resolveFtsCreateTarget(
   if (targetTableBaseName.toLowerCase().startsWith("sqlite_")) {
     throw new ValidationError(
       `Table name '${targetTableBaseName}' is reserved by SQLite for internal use (cannot start with 'sqlite_').`,
+    );
+  }
+  if (isSpatialiteSystemTable(targetTableBaseName)) {
+    throw new ValidationError(
+      `Table name '${targetTableBaseName}' is a protected SpatiaLite system table.`,
+      "SHADOW_TABLE_PROTECTED",
     );
   }
 

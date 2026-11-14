@@ -19,7 +19,9 @@ import {
 import {
   FtsCreateSchema,
   FtsCreateOutputSchema,
+  FtsCreateValidationSchema,
 } from "../../schemas/fts.js";
+import { isSpatialiteSystemTable } from "../schema/system-filters.js";
 import {
   validateTableExists,
   validateColumnsExist,
@@ -54,13 +56,13 @@ export function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: idempotent("FTS Create"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = FtsCreateSchema.parse(params);
+        const input = FtsCreateValidationSchema.parse(params ?? {});
 
         if (!isFts5Available(adapter)) {
           return formatHandlerError(createFts5UnavailableError());
         }
 
-        const rawTargetTableName = input.tableName || input.ftsTable;
+        const rawTargetTableName = input.tableName;
         const initialTargetTableName = rawTargetTableName?.trim();
         if (!initialTargetTableName || initialTargetTableName.length === 0) {
           throw new ValidationError("Must provide either tableName or ftsTable");
@@ -83,9 +85,25 @@ export function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        // Use contentTable if specified, otherwise use sourceTable
-        const rawContentTable = input.contentTable ?? input.sourceTable;
-        const initialContentTable = rawContentTable?.trim();
+        // Validate both sourceTable and contentTable if provided (prevents alias shadowing)
+        const trimmedSourceTable = input.sourceTable?.trim();
+        const trimmedContentTable = input.contentTable?.trim();
+        if (trimmedSourceTable !== undefined) {
+          validateIdentifierReference(trimmedSourceTable);
+        }
+        if (trimmedContentTable !== undefined) {
+          validateIdentifierReference(trimmedContentTable);
+        }
+        if (
+          trimmedSourceTable !== undefined &&
+          trimmedContentTable !== undefined &&
+          trimmedSourceTable.toLowerCase() !== trimmedContentTable.toLowerCase()
+        ) {
+          throw new ValidationError(
+            `Invalid conflicting sourceTable ('${trimmedSourceTable}') and contentTable ('${trimmedContentTable}') parameters; specify only one matching source table.`,
+          );
+        }
+        const initialContentTable = trimmedContentTable ?? trimmedSourceTable;
         const trimmedInputColumns = input.columns.map((c) => c.trim());
 
         if (
@@ -184,6 +202,12 @@ export function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           if (baseContentName.toLowerCase().startsWith("sqlite_")) {
             throw new ValidationError(
               `System tables ('${effectiveContentTable}') are not supported for FTS5 external content (cannot create triggers on system tables).`,
+            );
+          }
+          if (isSpatialiteSystemTable(baseContentName)) {
+            throw new ValidationError(
+              `System tables ('${effectiveContentTable}') are not supported for FTS5 external content (cannot create triggers on system tables).`,
+              "SHADOW_TABLE_PROTECTED",
             );
           }
 

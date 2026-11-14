@@ -1,6 +1,5 @@
 import {
   validateColumnExists,
-  preprocessSentimentParams,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
@@ -8,6 +7,7 @@ import {
   buildRegexSelectSql,
   buildRegexWhereClause,
   resolveTextValidateTableExists,
+  resolveTextSchemaTarget,
 } from "./helpers.js";
 /**
  * Text Sentiment Analysis Tool
@@ -26,8 +26,13 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
-import { TextSentimentOutputSchema } from "../../schemas/text.js";
-import { TextSentimentSchema } from "../../schemas/text.js";
+import {
+  TextSentimentOutputSchema,
+  TextSentimentSchema,
+  TextSentimentValidationSchema,
+} from "../../schemas/text.js";
+import { getSchemaTableHint } from "./search-query.js";
+
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 
 const POSITIVE_WORDS = [
@@ -99,8 +104,8 @@ export function createTextSentimentTool(
     annotations: readOnly("Text Sentiment"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const parsed = TextSentimentSchema.parse(
-          preprocessSentimentParams(params ?? {}),
+        const parsed = TextSentimentValidationSchema.parse(
+          params ?? {},
         );
 
         interface AnalyzeTextReturn {
@@ -109,8 +114,8 @@ export function createTextSentimentTool(
           confidence: string;
           positiveCount: number;
           negativeCount: number;
-          matchedPositive?: string[] | undefined;
-          matchedNegative?: string[] | undefined;
+          matchedPositive?: string[];
+          matchedNegative?: string[];
         }
 
         // Define analysis function
@@ -124,8 +129,8 @@ export function createTextSentimentTool(
               confidence: "low",
               positiveCount: 0,
               negativeCount: 0,
-              matchedPositive: parsed.returnWords ? [] : undefined,
-              matchedNegative: parsed.returnWords ? [] : undefined,
+              ...(parsed.returnWords ? { matchedPositive: [] } : {}),
+              ...(parsed.returnWords ? { matchedNegative: [] } : {}),
             };
           }
 
@@ -178,12 +183,12 @@ export function createTextSentimentTool(
                   : "low",
             positiveCount: positiveScore,
             negativeCount: negativeScore,
-            matchedPositive: parsed.returnWords
-              ? Array.from(new Set(matchedPositive))
-              : undefined,
-            matchedNegative: parsed.returnWords
-              ? Array.from(new Set(matchedNegative))
-              : undefined,
+            ...(parsed.returnWords ? { matchedPositive: Array.from(new Set(matchedPositive)), matchedNegative: Array.from(new Set(matchedNegative)) } : {}),
+
+
+
+
+
           };
         };
 
@@ -206,9 +211,11 @@ export function createTextSentimentTool(
 
         // Table mode
         const resolvedTarget = { table: rawTable, column: rawColumn };
-        const tableCheck = await resolveTextValidateTableExists(
+        const tableCheck = await resolveTextSchemaTarget(
           adapter,
-          resolvedTarget,
+          parsed.schema,
+          () => resolveTextValidateTableExists(adapter, resolvedTarget),
+          getSchemaTableHint(rawTable, parsed.schema),
         );
         rawTable = resolvedTarget.table;
         rawColumn = resolvedTarget.column;

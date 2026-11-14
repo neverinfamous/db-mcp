@@ -4,7 +4,14 @@ export {
   FtsRebuildOutputSchema,
   FtsHeadlineOutputSchema,
 } from "./helpers-and-outputs.js";
-export { FtsCreateSchema, type FtsCreateInput } from "./create.js";
+export {
+  FTS_CREATE_OPTIONAL_NULLABLE_KEYS,
+  FtsCreatePostPreprocessSchema,
+  FtsCreateSchema,
+  FtsCreateValidationSchema,
+  resolveFtsCreateAliases,
+  type FtsCreateInput,
+} from "./create.js";
 export {
   FtsSearchSchema,
   type FtsSearchInput,
