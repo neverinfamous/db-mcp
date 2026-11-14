@@ -1,6 +1,3 @@
-import { z } from "zod";
-import { WhereConditionSchema, normalizeConditions } from "../../../sqlite/schemas/where.js";
-import { coerceNumber } from "./helpers.js";
 import {
   WindowRowNumberSchema,
   WindowRowNumberPostPreprocessSchema,
@@ -26,7 +23,11 @@ import {
   WindowMovingAvgPostPreprocessSchema,
   WindowMovingAvgValidationSchema,
 } from "../../../sqlite/schemas/stats/window-moving-avg.js";
-import { resolveNtileAliases } from "./schema-metric-aliases.js";
+import {
+  WindowNtileSchema,
+  WindowNtilePostPreprocessSchema,
+  WindowNtileValidationSchema,
+} from "../../../sqlite/schemas/stats/window-ntile.js";
 
 // Schemas
 export {
@@ -45,40 +46,7 @@ export {
   WindowMovingAvgSchema as MovingAverageSchema,
   WindowMovingAvgPostPreprocessSchema as MovingAveragePostPreprocessSchema,
   WindowMovingAvgValidationSchema as MovingAverageValidationSchema,
+  WindowNtileSchema as NtileSchema,
+  WindowNtilePostPreprocessSchema as NtilePostPreprocessSchema,
+  WindowNtileValidationSchema as NtileValidationSchema,
 };
-
-export const NtileSchema = z.preprocess(
-  resolveNtileAliases,
-  z.object({
-    table: z.string().trim().min(1).describe("Table name"),
-    orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
-    buckets: z.preprocess(
-      coerceNumber,
-      z.number().int().min(1).describe("Number of buckets (e.g., 4 for quartiles)"),
-    ),
-    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z
-      .array(z.string().trim().min(1))
-      .min(1)
-      .optional()
-      .describe("Columns to include in result"),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z.array(WhereConditionSchema).optional(),
-      )
-      .describe("Optional WHERE clause conditions"),
-    whereClause: z
-      .string()
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(
-      coerceNumber,
-      z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
-    ),
-    offset: z.preprocess(
-      coerceNumber,
-      z.number().int().min(0).optional().describe("Number of rows to skip"),
-    ),
-  }),
-);

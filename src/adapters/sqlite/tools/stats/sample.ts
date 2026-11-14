@@ -46,8 +46,12 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Random Sample"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const { input, tableCheck, resolvedStrataCol } =
-          await resolveSampleInputAndTarget(adapter, params);
+        const resolvedSample = await resolveSampleInputAndTarget(
+          adapter,
+          params,
+        );
+        const { input, tableCheck, resolvedStrataCol } = resolvedSample;
+        let { outputTableName } = resolvedSample;
         const table = formatStatTable(input.table, tableCheck);
 
         // Build column list
@@ -76,7 +80,8 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
                   tableCheck.schema.toLowerCase()
               ) {
                 input.table = `${tableCheck.schema}.${tableCheck.table}`;
-                input.selectColumns = undefined;
+                outputTableName = input.table;
+                Reflect.deleteProperty(input, "selectColumns");
               } else {
                 throw selectErr;
               }
@@ -134,7 +139,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
           );
           const filtered = filterLongContentColumns(
             cols,
-            input.table,
+            outputTableName,
             resolvedStrataCol,
           );
           columnList = filtered.columnList;
@@ -188,7 +193,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
         if (totalRows === 0) {
           const emptyResponse: Record<string, unknown> = {
             success: true,
-            table: input.table,
+            table: outputTableName,
             method: input.method,
             sampleSize: 0,
             totalRows: 0,
@@ -321,7 +326,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
 
         const response: Record<string, unknown> = {
           success: true,
-          table: input.table,
+          table: outputTableName,
           method,
           sampleSize: result.rows?.length ?? 0,
           totalRows,

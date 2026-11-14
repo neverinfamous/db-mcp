@@ -2,12 +2,9 @@
  * Window Analytic Schemas (LagLead, Ntile, RunningTotal, MovingAvg) and Helpers
  */
 
-import { z } from "zod";
-import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
   appendOrderDirection,
   applySchemaQualification,
-  coerceNumber,
   normalizeWindowClauseList,
   unwrapTableAndSchemaTargets,
 } from "./helpers.js";
@@ -186,25 +183,15 @@ export const resolveNtileAliases = (raw: unknown): unknown => {
   return obj;
 };
 
-export const WindowNtileSchema = z.preprocess(
-  resolveNtileAliases,
-  z.object({
-    table: z.string().trim().min(1).describe("Table name"),
-    buckets: z.preprocess(coerceNumber, z.number().int().min(1).describe("Number of buckets (e.g. 4 for quartiles)")),
-    orderBy: z.string().trim().min(1).describe("ORDER BY clause (e.g., 'revenue DESC')"),
-    partitionBy: z.string().trim().min(1).optional().describe("Optional PARTITION BY clause"),
-    selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result (default: all non-blob columns)"),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z.array(WhereConditionSchema).optional(),
-      )
-      .describe("Optional WHERE clause conditions"),
-    whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
-    offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip")),
-  }),
-);
+export {
+  WindowNtileSchema,
+  WindowNtilePostPreprocessSchema,
+  WindowNtileValidationSchema,
+  preprocessWindowNtileInput,
+  preprocessWindowNtilePreSplit,
+  splitNtileDottedRef,
+  type WindowNtileInput,
+} from "./window-ntile.js";
 
 export const resolveWindowRunningTotalAliases = (raw: unknown): unknown => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
@@ -359,5 +346,3 @@ export {
   preprocessWindowMovingAvgPreSplit,
   type WindowMovingAvgInput,
 } from "./window-moving-avg.js";
-
-export type WindowNtileInput = z.infer<typeof WindowNtileSchema>;
