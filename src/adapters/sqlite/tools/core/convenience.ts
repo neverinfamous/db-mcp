@@ -15,13 +15,18 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { ValidationError } from "../../../../utils/errors/classes.js";
 
 import {
+  COUNT_ALIAS_MAP,
   CountSchema,
+  CountValidationSchema,
+  EXISTS_ALIAS_MAP,
   ExistsSchema,
+  ExistsValidationSchema,
   TruncateSchema,
   WriteQueryOutputSchema,
   CountOutputSchema,
   ExistsOutputSchema,
 } from "../../schemas/core.js";
+import { resolveSwappedTableSchemaPair } from "../../schemas/core/upsert-and-batch-preprocess.js";
 import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
@@ -66,21 +71,12 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = await normalizeSwappedSchemaTableParam(
-          adapter,
+        const swappedParams = await resolveSwappedTableSchemaPair(
           params,
-          {
-            columnName: "column",
-            column_name: "column",
-            col: "column",
-            field: "column",
-            valueColumn: "column",
-            value_column: "column",
-            targetColumn: "column",
-            target_column: "column",
-          },
+          COUNT_ALIAS_MAP,
+          () => getDatabaseSchemas(adapter),
         );
-        input = CountSchema.parse(aliasedParams);
+        input = CountValidationSchema.parse(swappedParams);
       } catch (error: unknown) {
         return { ...formatHandlerError(error) };
       }
@@ -239,9 +235,12 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = ExistsSchema.parse(
-          await normalizeSwappedSchemaTableParam(adapter, params),
+        const swappedParams = await resolveSwappedTableSchemaPair(
+          params,
+          EXISTS_ALIAS_MAP,
+          () => getDatabaseSchemas(adapter),
         );
+        input = ExistsValidationSchema.parse(swappedParams);
       } catch (error: unknown) {
         return { ...formatHandlerError(error) };
       }

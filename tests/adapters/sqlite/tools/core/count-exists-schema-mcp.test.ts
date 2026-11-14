@@ -1,0 +1,546 @@
+/**
+ * Core Count & Exists Dual-Schema and MCP Transport Contract Tests
+ *
+ * Verifies:
+ * - Pure top-level `.strict()` ZodObject registration schemas (`CountSchema`, `ExistsSchema`)
+ *   with complete `z.toJSONSchema(..., { io: "input" })` metadata exposure
+ * - Handler validation schemas (`CountValidationSchema`, `ExistsValidationSchema`):
+ *   camelCase/snake_case aliases, tuple/Set/Map containers, null/blank siblings,
+ *   idempotency, and non-plain/dirty container rejection
+ * - End-to-end MCP `tools/list` and `tools/call` across both `native` and `wasm` backends
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import {
+  CountOutputSchema,
+  CountPostPreprocessSchema,
+  CountSchema,
+  CountValidationSchema,
+  ExistsOutputSchema,
+  ExistsPostPreprocessSchema,
+  ExistsSchema,
+  ExistsValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/core.js";
+import type { ToolDefinition } from "../../../../../src/types/index.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+
+function extractToolPayload(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(callResult.structuredContent)) {
+    return callResult.structuredContent;
+  }
+  const content = Array.isArray(callResult.content) ? callResult.content : [];
+  const first: unknown = content[0];
+  if (isRecord(first) && typeof first["text"] === "string") {
+    const raw = first["text"];
+    const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+      raw,
+    );
+    const jsonText = match?.[1] ?? raw;
+    try {
+      const parsed: unknown = JSON.parse(jsonText);
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      return { rawText: raw };
+    }
+  }
+  return {};
+}
+
+function createBackendAdapter(backend: "native" | "wasm"): SqliteAdapter {
+  return backend === "native"
+    ? (new NativeSqliteAdapter() as unknown as SqliteAdapter)
+    : new SqliteAdapter();
+}
+
+describe("Count & Exists Dual-Schema Contract", () => {
+  it("exposes pure top-level strict ZodObject JSON Schemas with descriptions and zero defaults", () => {
+    expect(CountSchema._zod.def.type).toBe("object");
+    expect(ExistsSchema._zod.def.type).toBe("object");
+    expect(CountPostPreprocessSchema._zod.def.type).toBe("object");
+    expect(ExistsPostPreprocessSchema._zod.def.type).toBe("object");
+
+    const expectedExistsProps = [
+      "table",
+      "tableName",
+      "table_name",
+      "name",
+      "tbl",
+      "schema",
+      "database",
+      "db",
+      "alias",
+      "conditions",
+      "condition",
+      "filter",
+      "whereClause",
+      "where_clause",
+      "where",
+    ];
+    const expectedCountProps = [
+      ...expectedExistsProps,
+      "column",
+      "columnName",
+      "column_name",
+      "col",
+      "field",
+      "valueColumn",
+      "value_column",
+      "targetColumn",
+      "target_column",
+      "distinct",
+    ];
+
+    const countJson = z.toJSONSchema(CountSchema, {
+      io: "input",
+      unrepresentable: "any",
+    });
+    expect(countJson.type).toBe("object");
+    expect(countJson.additionalProperties).toBe(false);
+    expect(countJson.required).toBeUndefined();
+    const countProps = isRecord(countJson.properties) ? countJson.properties : {};
+    expect(Object.keys(countProps).sort()).toEqual([...expectedCountProps].sort());
+    for (const key of expectedCountProps) {
+      const prop = countProps[key];
+      expect(isRecord(prop) && typeof prop["description"] === "string" && prop["description"].length > 0).toBe(true);
+      expect(isRecord(prop) && "default" in prop).toBe(false);
+    }
+
+    const existsJson = z.toJSONSchema(ExistsSchema, {
+      io: "input",
+      unrepresentable: "any",
+    });
+    expect(existsJson.type).toBe("object");
+    expect(existsJson.additionalProperties).toBe(false);
+    expect(existsJson.required).toBeUndefined();
+    const existsProps = isRecord(existsJson.properties) ? existsJson.properties : {};
+    expect(Object.keys(existsProps).sort()).toEqual([...expectedExistsProps].sort());
+    for (const key of expectedExistsProps) {
+      const prop = existsProps[key];
+      expect(isRecord(prop) && typeof prop["description"] === "string" && prop["description"].length > 0).toBe(true);
+      expect(isRecord(prop) && "default" in prop).toBe(false);
+    }
+  });
+
+  it("normalizes aliases, tuples, Sets, Maps, null/blank siblings, and syntax idempotently", () => {
+    const countInputs: readonly unknown[] = [
+      {
+        table_name: "orders",
+        db: "aux",
+        column_name: "status",
+        distinct: "yes",
+        where_clause: "WHERE total > 10",
+      },
+      {
+        table: ["main", "orders"],
+        field: "1",
+        distinct: 0,
+        filter: { status: "completed" },
+      },
+      new Map<string, unknown>([
+        ["tbl", new Set(["orders"])],
+        ["value_column", "total"],
+        ["condition", '[{"column":"total","operator":">","value":0}]'],
+      ]),
+      {
+        table: "  ",
+        name: "orders",
+        col: null,
+        where: { status: "pending" },
+      },
+      {
+        column: "orders.status",
+        distinct: "off",
+      },
+    ];
+
+    for (const raw of countInputs) {
+      const once = CountValidationSchema.parse(raw);
+      const twice = CountValidationSchema.parse(once);
+      const regRoundTrip = CountSchema.parse(once);
+      expect(twice).toEqual(once);
+      expect(regRoundTrip).toEqual(once);
+    }
+
+    expect(
+      CountValidationSchema.parse({
+        table_name: "orders",
+        alias: "aux_db",
+        target_column: "status",
+        distinct: "yes",
+        where_clause: "WHERE total > 10",
+      }),
+    ).toEqual({
+      table: "aux_db.orders",
+      column: "status",
+      distinct: true,
+      whereClause: "total > 10",
+    });
+
+    const existsInputs: readonly unknown[] = [
+      { tbl: "orders", database: "main", where_clause: "WHERE id > 0" },
+      { name: new Set(["orders"]), filter: { status: "completed" } },
+      { table: ["temp", "scratch_tbl"], where: "1 = 1" },
+    ];
+    for (const raw of existsInputs) {
+      const once = ExistsValidationSchema.parse(raw);
+      const twice = ExistsValidationSchema.parse(once);
+      const regRoundTrip = ExistsSchema.parse(once);
+      expect(twice).toEqual(once);
+      expect(regRoundTrip).toEqual(once);
+    }
+  });
+
+  it("rejects unknown keys, empty strings, non-plain objects, dirty containers, and __proto__/Symbol keys", () => {
+    const dirtyArr = Object.assign(["orders"], { extra: true });
+    const dirtySet = Object.assign(new Set(["orders"]), { extra: true });
+    const dirtyMap = Object.assign(new Map([["table", "orders"]]), { extra: true });
+    const protoObj: Record<string, unknown> = {};
+    Object.defineProperty(protoObj, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+    });
+    Object.assign(protoObj, { table: "orders" });
+    const symObj: Record<string | symbol, unknown> = {
+      table: "orders",
+      [Symbol("secret")]: 1,
+    };
+    class CustomInput {
+      table = "orders";
+    }
+
+    const badCountInputs: readonly unknown[] = [
+      {},
+      { table: "   " },
+      { table: "orders", column: "   " },
+      { table: "orders", bogusParam: 123 },
+      new Date(),
+      /orders/,
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(4),
+      new CustomInput(),
+      { table: dirtyArr },
+      { table: dirtySet },
+      dirtyMap,
+      protoObj,
+      symObj,
+      { table: "orders", conditions: new Date() },
+      { table: "orders", where: /bad/ },
+      { table: "orders", distinct: new Uint8Array([1]) },
+    ];
+
+    for (const bad of badCountInputs) {
+      expect(CountValidationSchema.safeParse(bad).success).toBe(false);
+    }
+    expect(CountSchema.safeParse({ table: "orders", bogusParam: 123 }).success).toBe(false);
+    expect(ExistsSchema.safeParse({ table: "orders", bogusParam: 123 }).success).toBe(false);
+    expect(ExistsValidationSchema.safeParse({}).success).toBe(false);
+    expect(ExistsValidationSchema.safeParse({ table: "  " }).success).toBe(false);
+    expect(ExistsValidationSchema.safeParse({ table: "orders", conditions: new Date() }).success).toBe(false);
+  });
+});
+
+describe.each(["native", "wasm"] as const)(
+  "Count & Exists MCP Transport E2E (%s)",
+  (backend) => {
+    let adapter: SqliteAdapter | undefined;
+    let mcpServer: McpServer | undefined;
+    let client: Client | undefined;
+    let toolDefs: Map<string, ToolDefinition> = new Map();
+
+    const callMcp = async (
+      name: string,
+      args: Record<string, unknown>,
+    ): Promise<Record<string, unknown>> => {
+      if (client === undefined) {
+        throw new Error("MCP test client not initialized");
+      }
+      return extractToolPayload(await client.callTool({ name, arguments: args }));
+    };
+
+    beforeEach(async () => {
+      adapter = createBackendAdapter(backend);
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+
+      await adapter.executeWriteQuery(`
+        CREATE TABLE orders (
+          id INTEGER PRIMARY KEY,
+          status TEXT,
+          total REAL
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO orders (id, status, total) VALUES
+          (1, 'completed', 50.0),
+          (2, 'completed', 25.0),
+          (3, 'pending', 100.0),
+          (4, NULL, 10.0)
+      `);
+      await adapter.executeWriteQuery(`
+        CREATE TABLE "dot.test" (
+          id INTEGER PRIMARY KEY,
+          "my.col" TEXT
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        CREATE TABLE kv_items (
+          k TEXT PRIMARY KEY,
+          v TEXT
+        ) WITHOUT ROWID
+      `);
+      await adapter.executeWriteQuery(
+        `INSERT INTO kv_items (k, v) VALUES ('a', '1'), ('b', '2')`,
+      );
+      await adapter.executeWriteQuery(`
+        CREATE VIEW completed_orders AS
+          SELECT id, status, total FROM orders WHERE status = 'completed'
+      `);
+
+      toolDefs = new Map(
+        adapter.getToolDefinitions().map((def) => [def.name, def]),
+      );
+
+      mcpServer = new McpServer({ name: `test-core-${backend}`, version: "1.0.0" });
+      applyErrorPatch(mcpServer);
+      adapter.registerTools(mcpServer, {
+        raw: "core,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["core"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      client = new Client({ name: `test-client-${backend}`, version: "1.0.0" });
+      await mcpServer.connect(serverTransport);
+      await client.connect(clientTransport);
+    });
+
+    afterEach(async () => {
+      clearToolScopes();
+      if (client !== undefined) {
+        await client.close();
+      }
+      if (mcpServer !== undefined) {
+        await mcpServer.close();
+      }
+      if (adapter !== undefined) {
+        await adapter.disconnect();
+      }
+    });
+
+    it("exposes complete strict MCP tools/list definitions for sqlite_count and sqlite_exists", async () => {
+      if (client === undefined) {
+        throw new Error("MCP test client not initialized");
+      }
+      const listed = await client.listTools();
+      const countTool = listed.tools.find((t) => t.name === "sqlite_count");
+      const existsTool = listed.tools.find((t) => t.name === "sqlite_exists");
+
+      expect(countTool?.inputSchema.additionalProperties).toBe(false);
+      expect(countTool?.inputSchema.required).toBeUndefined();
+      expect(Object.keys(countTool?.inputSchema.properties ?? {}).length).toBe(25);
+
+      expect(existsTool?.inputSchema.additionalProperties).toBe(false);
+      expect(existsTool?.inputSchema.required).toBeUndefined();
+      expect(Object.keys(existsTool?.inputSchema.properties ?? {}).length).toBe(15);
+    });
+
+    it("executes core count/exists edge cases, NULL semantics, dotted tables, WITHOUT ROWID, views, and aliases over MCP", async () => {
+      if (adapter === undefined) {
+        throw new Error("SQLite test adapter not initialized");
+      }
+      const allCount = await callMcp("sqlite_count", { table: "orders" });
+      expect(CountOutputSchema.parse(allCount)).toMatchObject({
+        success: true,
+        count: 4,
+      });
+
+      const nonNullCount = await callMcp("sqlite_count", {
+        table: "orders",
+        column: "status",
+      });
+      expect(CountOutputSchema.parse(nonNullCount)).toMatchObject({
+        success: true,
+        count: 3,
+      });
+
+      const distinctCount = await callMcp("sqlite_count", {
+        table: "orders",
+        column: "status",
+        distinct: true,
+      });
+      expect(CountOutputSchema.parse(distinctCount)).toMatchObject({
+        success: true,
+        count: 2,
+      });
+
+      const viewCount = await callMcp("sqlite_count", {
+        table_name: "completed_orders",
+        column: "1",
+      });
+      expect(viewCount).toMatchObject({ success: true, count: 2 });
+
+      const dottedEmpty = await callMcp("sqlite_count", {
+        table: '"dot.test"',
+        column: '"my.col"',
+      });
+      expect(dottedEmpty).toMatchObject({ success: true, count: 0 });
+      expect(
+        await callMcp("sqlite_exists", { table: '"dot.test"' }),
+      ).toMatchObject({ success: true, exists: false });
+
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.test" (id, "my.col") VALUES (1, 'ok')`,
+      );
+      expect(
+        await callMcp("sqlite_exists", {
+          table: '"dot.test"',
+          where: { "my.col": "ok" },
+        }),
+      ).toMatchObject({ success: true, exists: true });
+
+      expect(
+        await callMcp("sqlite_count", {
+          table: "orders",
+          conditions: [{ column: "status", operator: "IS NOT", value: null }],
+          whereClause: "WHERE total >= 50",
+        }),
+      ).toMatchObject({ success: true, count: 2 });
+
+      expect(
+        await callMcp("sqlite_count", {
+          table: "orders",
+          conditions: "status = 'completed'",
+        }),
+      ).toMatchObject({ success: true, count: 2 });
+
+      expect(
+        await callMcp("sqlite_exists", {
+          tbl: "kv_items",
+          where_clause: "k = 'a'",
+        }),
+      ).toMatchObject({ success: true, exists: true });
+
+      expect(
+        await callMcp("sqlite_count", {
+          table: "main",
+          schema: "orders",
+          column: "orders.status",
+        }),
+      ).toMatchObject({ success: true, count: 3 });
+
+      expect(
+        await callMcp("sqlite_exists", { table: "sqlite_schema" }),
+      ).toMatchObject({ success: true, exists: true });
+    });
+
+    it("returns structured domain/validation errors for empty/missing params, unknown keys, missing targets, rowid on WITHOUT ROWID, and unsafe SQL", async () => {
+      if (client === undefined) {
+        throw new Error("MCP test client not initialized");
+      }
+      const emptyCountRes = await client.callTool({
+        name: "sqlite_count",
+        arguments: {},
+      });
+      const emptyCount = extractToolPayload(emptyCountRes);
+      expect(CountOutputSchema.parse(emptyCount)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+
+      const blankTableCount = await callMcp("sqlite_count", { table: "   " });
+      expect(CountOutputSchema.parse(blankTableCount)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+
+      const blankColCount = await callMcp("sqlite_count", {
+        table: "orders",
+        column: "   ",
+      });
+      expect(CountOutputSchema.parse(blankColCount)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+
+      const emptyExists = await callMcp("sqlite_exists", {});
+      expect(ExistsOutputSchema.parse(emptyExists)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+
+      const strictRejected = await client.callTool({
+        name: "sqlite_count",
+        arguments: { table: "orders", bogusParam: 123 },
+      });
+      expect(strictRejected.isError).toBe(true);
+
+      const strictDirect = await toolDefs.get("sqlite_exists")?.handler(
+        { table: "orders", bogusParam: 123 },
+        { timestamp: new Date(), requestId: "req-strict" },
+      );
+      expect(strictDirect).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+
+      const withoutRowidErr = await callMcp("sqlite_count", {
+        table: "kv_items",
+        column: "rowid",
+      });
+      expect(withoutRowidErr).toMatchObject({
+        success: false,
+        code: "COLUMN_NOT_FOUND",
+      });
+
+      const missingTableErr = await callMcp("sqlite_exists", {
+        table: "no_such_table",
+      });
+      expect(missingTableErr).toMatchObject({
+        success: false,
+        code: "TABLE_NOT_FOUND",
+      });
+
+      const distinctStarErr = await callMcp("sqlite_count", {
+        table: "orders",
+        column: "*",
+        distinct: true,
+      });
+      expect(distinctStarErr).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+
+      const unsafeWhereErr = await callMcp("sqlite_count", {
+        table: "orders",
+        whereClause: "1=1; DROP TABLE orders",
+      });
+      expect(unsafeWhereErr).toMatchObject({
+        success: false,
+        code: "UNSAFE_WHERE_CLAUSE",
+      });
+    });
+  },
+);

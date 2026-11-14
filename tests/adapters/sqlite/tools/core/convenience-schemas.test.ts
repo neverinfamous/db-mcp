@@ -4,7 +4,10 @@ import {
   preprocessTableParams
 } from "../../../../../src/adapters/sqlite/tools/core/convenience-schemas.js";
 import { createCountTool, createExistsTool } from "../../../../../src/adapters/sqlite/tools/core/convenience.js";
-import { CountSchema } from "../../../../../src/adapters/sqlite/schemas/core.js";
+import {
+  CountSchema,
+  CountValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/core.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import type { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import type { RequestContext, ToolDefinition } from "../../../../../src/types/index.js";
@@ -54,16 +57,17 @@ describe("convenience-schemas", () => {
   });
 
   describe("CountSchema and convenience count/exists edge cases", () => {
-    it("should coerce numeric 1 and 1n to '1' in CountSchema.column and derive table from dotted column", () => {
+    it("should keep CountSchema strict without pre-parse clobbering and coerce numeric 1/1n and dotted column in CountValidationSchema", () => {
       expect(CountSchema.parse({ table: "test_orders", column: 1 }).column).toBe("1");
-      expect(CountSchema.parse({ table: "test_orders", column: 1n }).column).toBe("1");
-      expect(CountSchema.parse({ table: "test_orders", column: null }).column).toBeUndefined();
-      expect(CountSchema.parse({ column: "test_orders.status", distinct: "yes" })).toMatchObject({
+      expect(CountValidationSchema.parse({ table: "test_orders", column: 1 }).column).toBe("1");
+      expect(CountValidationSchema.parse({ table: "test_orders", column: 1n }).column).toBe("1");
+      expect(CountValidationSchema.parse({ table: "test_orders", column: null }).column).toBeUndefined();
+      expect(CountValidationSchema.parse({ column: "test_orders.status", distinct: "yes" })).toMatchObject({
         table: "test_orders",
         column: "status",
         distinct: true,
       });
-      expect(CountSchema.parse({ targetColumn: "main.test_orders.status", distinct: "no" })).toMatchObject({
+      expect(CountValidationSchema.parse({ targetColumn: "main.test_orders.status", distinct: "no" })).toMatchObject({
         table: "main.test_orders",
         column: "status",
         distinct: false,
