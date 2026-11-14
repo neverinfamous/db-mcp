@@ -13,8 +13,20 @@ export {
   TextConcatPostPreprocessSchema,
   TextConcatValidationSchema,
   type TextConcatInput,
-  TextReplaceSchema,
-  type TextReplaceInput,
 } from "./formatting-split-concat.js";
+export {
+  INVALID_REPLACE_TRIM_INPUT,
+  preprocessReplaceToolInput,
+  preprocessTrimToolInput,
+} from "./replace-trim-preprocess.js";
+export {
+  TextReplaceSchema,
+  TextReplacePostPreprocessSchema,
+  TextReplaceValidationSchema,
+  type TextReplaceInput,
+  TextTrimSchema,
+  TextTrimPostPreprocessSchema,
+  TextTrimValidationSchema,
+  type TextTrimInput,
+} from "./formatting-replace-trim.js";
 export * from "./formatting-transforms.js";
-

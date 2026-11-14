@@ -1,7 +1,6 @@
 import {
   validateTableExists,
   resolveTextValidateTableExists,
-  preprocessReplaceParams,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
@@ -28,6 +27,7 @@ import {
 import {
   RegexReplaceOutputSchema,
   TextReplaceSchema,
+  TextReplaceValidationSchema,
 } from "../../schemas/text.js";
 
 /**
@@ -44,7 +44,7 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: write("Text Replace"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = TextReplaceSchema.parse(preprocessReplaceParams(params));
+        const input = TextReplaceValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         let tableStr = input.table;

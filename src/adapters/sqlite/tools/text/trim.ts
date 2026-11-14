@@ -22,13 +22,13 @@ import {
 import {
   TextTrimOutputSchema,
   TextTrimSchema,
+  TextTrimValidationSchema,
 } from "../../schemas/text.js";
 import {
   VALID_TRIM_MODES,
   validateTableExists,
   resolveTextValidateTableExists,
   validateColumnExists,
-  preprocessTrimParams,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
@@ -86,7 +86,7 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Text Trim"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = TextTrimSchema.parse(preprocessTrimParams(params));
+        const input = TextTrimValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         let effectiveTable = input.table;

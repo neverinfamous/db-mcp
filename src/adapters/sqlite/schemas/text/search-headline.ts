@@ -1,231 +1,163 @@
 /**
- * FTS Headline Input Schema
+ * Dual-Schema Definition for `sqlite_fts_headline`.
+ *
+ * Separates the top-level `.strict()` registration schema (`FtsHeadlineSchema`)
+ * from preprocessing and strict post-preprocess validation (`FtsHeadlineValidationSchema`)
+ * so MCP JSON Schema export exposes every documented field and alias without erasure.
  */
 
 import { z } from "zod";
-import { isRecord } from "../../../../utils/type-guards.js";
-import { unwrapTextTupleOrMapParams } from "../../tools/text/helpers.js";
 import {
   coerceBoolean,
   coerceNumber,
-  deriveTableFromQualifiedColumn,
-  pickAliasValue,
-  unwrapSingleElement,
+  nullToUndefined,
 } from "./search-helpers.js";
+import { preprocessFtsHeadlineInput } from "./search-headline-preprocess.js";
 
-const FTS_HEADLINE_OPTIONAL_NULLABLE_KEYS = new Set([
-  "tableName",
-  "ftsTable",
-  "name",
-  "tbl",
-  "schema",
-  "database",
-  "db",
-  "alias",
-  "search",
-  "searchTerm",
-  "term",
-  "q",
-  "text",
-  "match",
-  "column",
-  "columnName",
-  "col",
-  "field",
-  "columns",
-  "columnNames",
-  "cols",
-  "fields",
-  "startSel",
-  "startMarker",
-  "openTag",
-  "startTag",
-  "stopSel",
-  "stopMarker",
-  "endSel",
-  "closeTag",
-  "stopTag",
-  "snippetWords",
-  "maxWords",
-  "maxTokens",
-  "words",
-  "tokens",
-  "snippetTokens",
-  "contextWords",
-  "limit",
-  "maxResults",
-  "maxRows",
-  "topK",
-  "offset",
-  "skip",
-  "includeRowData",
-  "includeRow",
-  "returnRowData",
-  "fullRow",
-]);
+const FtsHeadlineStringOptional = z.preprocess(
+  nullToUndefined,
+  z.string().optional(),
+);
+const FtsHeadlineColumnOptional = z.preprocess(
+  nullToUndefined,
+  z.union([z.string(), z.array(z.string())]).optional(),
+);
+const FtsHeadlineNumberOptional = z.preprocess(
+  nullToUndefined,
+  z.number().optional(),
+);
+const FtsHeadlineBooleanOptional = z.preprocess(
+  nullToUndefined,
+  z.boolean().optional(),
+);
 
-export const resolveTableAlias = (rawVal: unknown): unknown => {
-  const val = unwrapTextTupleOrMapParams(rawVal, "ftsHeadline");
-  if (isRecord(val)) {
-    const normalized: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(val)) {
-      const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
-        letter.toUpperCase(),
-      );
-      if (value === null && FTS_HEADLINE_OPTIONAL_NULLABLE_KEYS.has(camelKey)) {
-        continue;
-      }
-      if (normalized[camelKey] === undefined) {
-        normalized[camelKey] = value;
-      }
-    }
-    const table = unwrapSingleElement(
-      pickAliasValue(
-        normalized["table"],
-        normalized["tableName"],
-        normalized["ftsTable"],
-        normalized["name"],
-        normalized["tbl"],
-      ),
-    );
-    const query = unwrapSingleElement(
-      pickAliasValue(
-        normalized["query"],
-        normalized["search"],
-        normalized["searchTerm"],
-        normalized["term"],
-        normalized["q"],
-        normalized["text"],
-        normalized["match"],
-      ),
-    );
-    const unwrapSingleColumnValue = (rawVal: unknown): unknown => {
-      const unwrapped =
-        rawVal instanceof Set ||
-        Object.prototype.toString.call(rawVal) === "[object Set]"
-          ? Array.from(rawVal as Iterable<unknown>)
-          : rawVal;
-      if (typeof unwrapped === "string") {
-        const trimmed = unwrapped.trim();
-        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-          try {
-            const parsed: unknown = JSON.parse(trimmed);
-            if (Array.isArray(parsed)) {
-              return parsed.length === 1 && typeof parsed[0] === "string"
-                ? parsed[0]
-                : parsed.length === 0
-                  ? ""
-                  : parsed;
-            }
-          } catch {
-            return unwrapped;
-          }
-        }
-        return unwrapped;
-      }
-      if (Array.isArray(unwrapped)) {
-        return unwrapped.length === 1 && typeof unwrapped[0] === "string"
-          ? unwrapped[0]
-          : unwrapped.length === 0
-            ? ""
-            : unwrapped;
-      }
-      return unwrapped;
-    };
-    const rawColumn = pickAliasValue(
-      unwrapSingleColumnValue(normalized["column"]),
-      unwrapSingleColumnValue(normalized["columnName"]),
-      unwrapSingleColumnValue(normalized["col"]),
-      unwrapSingleColumnValue(normalized["field"]),
-      unwrapSingleColumnValue(normalized["columns"]),
-      unwrapSingleColumnValue(normalized["columnNames"]),
-      unwrapSingleColumnValue(normalized["cols"]),
-      unwrapSingleColumnValue(normalized["fields"]),
-    );
-    let effectiveTable = table;
-    let column = rawColumn;
-    if (
-      (effectiveTable === undefined || effectiveTable === null) &&
-      typeof rawColumn === "string" &&
-      rawColumn.includes(".")
-    ) {
-      const derived = deriveTableFromQualifiedColumn(undefined, rawColumn);
-      effectiveTable = derived.table;
-      column = derived.column;
-    }
-    const startSel = unwrapSingleElement(
-      normalized["startSel"] ??
-        normalized["startMarker"] ??
-        normalized["openTag"] ??
-        normalized["startTag"],
-    );
-    const stopSel = unwrapSingleElement(
-      normalized["stopSel"] ??
-        normalized["stopMarker"] ??
-        normalized["endSel"] ??
-        normalized["closeTag"] ??
-        normalized["stopTag"],
-    );
-    const snippetWords =
-      normalized["snippetWords"] ??
-      normalized["maxWords"] ??
-      normalized["maxTokens"] ??
-      normalized["words"] ??
-      normalized["tokens"] ??
-      normalized["snippetTokens"] ??
-      normalized["contextWords"];
-    const includeRowData =
-      normalized["includeRowData"] ??
-      normalized["includeRow"] ??
-      normalized["returnRowData"] ??
-      normalized["fullRow"];
-    const limit =
-      normalized["limit"] ??
-      normalized["maxResults"] ??
-      normalized["maxRows"] ??
-      normalized["topK"];
-    const offset = normalized["offset"] ?? normalized["skip"];
-    const schema = unwrapSingleElement(
-      pickAliasValue(
-        normalized["schema"],
-        normalized["db"],
-        normalized["database"],
-        normalized["alias"],
-      ),
-    );
+/**
+ * MCP Registration Schema for `sqlite_fts_headline`.
+ * Pure top-level `.strict()` `ZodObject` with zero defaults or pre-parse injectors.
+ */
+export const FtsHeadlineSchema = z
+  .object({
+    table: FtsHeadlineStringOptional.describe("FTS5 virtual table name."),
+    tableName: FtsHeadlineStringOptional.describe("Alias for table."),
+    ftsTable: FtsHeadlineStringOptional.describe("Alias for table."),
+    table_name: FtsHeadlineStringOptional.describe("Alias for table."),
+    fts_table: FtsHeadlineStringOptional.describe("Alias for table."),
+    name: FtsHeadlineStringOptional.describe("Alias for table."),
+    tbl: FtsHeadlineStringOptional.describe("Alias for table."),
+    schema: FtsHeadlineStringOptional.describe(
+      "Database schema name (e.g., 'main' or 'temp').",
+    ),
+    database: FtsHeadlineStringOptional.describe("Alias for schema."),
+    db: FtsHeadlineStringOptional.describe("Alias for schema."),
+    alias: FtsHeadlineStringOptional.describe("Alias for schema."),
+    query: FtsHeadlineStringOptional.describe("Full-text search query."),
+    search: FtsHeadlineStringOptional.describe("Alias for query."),
+    searchTerm: FtsHeadlineStringOptional.describe("Alias for query."),
+    search_term: FtsHeadlineStringOptional.describe("Alias for query."),
+    term: FtsHeadlineStringOptional.describe("Alias for query."),
+    q: FtsHeadlineStringOptional.describe("Alias for query."),
+    text: FtsHeadlineStringOptional.describe("Alias for query."),
+    match: FtsHeadlineStringOptional.describe("Alias for query."),
+    column: FtsHeadlineColumnOptional.describe(
+      "Specific FTS column to highlight (default: column 0; supports single-element array).",
+    ),
+    columnName: FtsHeadlineColumnOptional.describe("Alias for column."),
+    column_name: FtsHeadlineColumnOptional.describe("Alias for column."),
+    col: FtsHeadlineColumnOptional.describe("Alias for column."),
+    field: FtsHeadlineColumnOptional.describe("Alias for column."),
+    columns: FtsHeadlineColumnOptional.describe("Alias for column."),
+    columnNames: FtsHeadlineColumnOptional.describe("Alias for column."),
+    column_names: FtsHeadlineColumnOptional.describe("Alias for column."),
+    cols: FtsHeadlineColumnOptional.describe("Alias for column."),
+    fields: FtsHeadlineColumnOptional.describe("Alias for column."),
+    startSel: FtsHeadlineStringOptional.describe(
+      "Start highlight marker (default: '<b>').",
+    ),
+    start_sel: FtsHeadlineStringOptional.describe("Alias for startSel."),
+    startMarker: FtsHeadlineStringOptional.describe("Alias for startSel."),
+    start_marker: FtsHeadlineStringOptional.describe("Alias for startSel."),
+    openTag: FtsHeadlineStringOptional.describe("Alias for startSel."),
+    open_tag: FtsHeadlineStringOptional.describe("Alias for startSel."),
+    startTag: FtsHeadlineStringOptional.describe("Alias for startSel."),
+    start_tag: FtsHeadlineStringOptional.describe("Alias for startSel."),
+    stopSel: FtsHeadlineStringOptional.describe(
+      "Stop highlight marker (default: '</b>').",
+    ),
+    stop_sel: FtsHeadlineStringOptional.describe("Alias for stopSel."),
+    stopMarker: FtsHeadlineStringOptional.describe("Alias for stopSel."),
+    stop_marker: FtsHeadlineStringOptional.describe("Alias for stopSel."),
+    endSel: FtsHeadlineStringOptional.describe("Alias for stopSel."),
+    end_sel: FtsHeadlineStringOptional.describe("Alias for stopSel."),
+    closeTag: FtsHeadlineStringOptional.describe("Alias for stopSel."),
+    close_tag: FtsHeadlineStringOptional.describe("Alias for stopSel."),
+    stopTag: FtsHeadlineStringOptional.describe("Alias for stopSel."),
+    stop_tag: FtsHeadlineStringOptional.describe("Alias for stopSel."),
+    snippetWords: FtsHeadlineNumberOptional.describe(
+      "Number of context words around match for snippet() (1-64, default: 10).",
+    ),
+    snippet_words: FtsHeadlineNumberOptional.describe(
+      "Alias for snippetWords.",
+    ),
+    maxWords: FtsHeadlineNumberOptional.describe("Alias for snippetWords."),
+    max_words: FtsHeadlineNumberOptional.describe("Alias for snippetWords."),
+    maxTokens: FtsHeadlineNumberOptional.describe("Alias for snippetWords."),
+    max_tokens: FtsHeadlineNumberOptional.describe("Alias for snippetWords."),
+    words: FtsHeadlineNumberOptional.describe("Alias for snippetWords."),
+    tokens: FtsHeadlineNumberOptional.describe("Alias for snippetWords."),
+    snippetTokens: FtsHeadlineNumberOptional.describe(
+      "Alias for snippetWords.",
+    ),
+    snippet_tokens: FtsHeadlineNumberOptional.describe(
+      "Alias for snippetWords.",
+    ),
+    contextWords: FtsHeadlineNumberOptional.describe("Alias for snippetWords."),
+    context_words: FtsHeadlineNumberOptional.describe(
+      "Alias for snippetWords.",
+    ),
+    limit: FtsHeadlineNumberOptional.describe(
+      "Maximum number of results to return (0-1000, default: 100).",
+    ),
+    maxResults: FtsHeadlineNumberOptional.describe("Alias for limit."),
+    max_results: FtsHeadlineNumberOptional.describe("Alias for limit."),
+    maxRows: FtsHeadlineNumberOptional.describe("Alias for limit."),
+    max_rows: FtsHeadlineNumberOptional.describe("Alias for limit."),
+    topK: FtsHeadlineNumberOptional.describe("Alias for limit."),
+    top_k: FtsHeadlineNumberOptional.describe("Alias for limit."),
+    offset: FtsHeadlineNumberOptional.describe(
+      "Row offset for pagination (default: 0).",
+    ),
+    skip: FtsHeadlineNumberOptional.describe("Alias for offset."),
+    includeRowData: FtsHeadlineBooleanOptional.describe(
+      "Include full row column values in results (default: false).",
+    ),
+    include_row_data: FtsHeadlineBooleanOptional.describe(
+      "Alias for includeRowData.",
+    ),
+    includeRow: FtsHeadlineBooleanOptional.describe(
+      "Alias for includeRowData.",
+    ),
+    include_row: FtsHeadlineBooleanOptional.describe(
+      "Alias for includeRowData.",
+    ),
+    returnRowData: FtsHeadlineBooleanOptional.describe(
+      "Alias for includeRowData.",
+    ),
+    return_row_data: FtsHeadlineBooleanOptional.describe(
+      "Alias for includeRowData.",
+    ),
+    fullRow: FtsHeadlineBooleanOptional.describe("Alias for includeRowData."),
+    full_row: FtsHeadlineBooleanOptional.describe("Alias for includeRowData."),
+  })
+  .strict();
 
-    const res: Record<string, unknown> = { ...normalized };
-    if (res["tableName"] !== undefined) {
-      res["tableName"] = unwrapSingleElement(res["tableName"]);
-    }
-    if (res["ftsTable"] !== undefined) {
-      res["ftsTable"] = unwrapSingleElement(res["ftsTable"]);
-    }
-    if (effectiveTable !== undefined) res["table"] = effectiveTable;
-    if (query !== undefined) res["query"] = query;
-    if (column !== undefined) res["column"] = column;
-    if (startSel !== undefined) res["startSel"] = startSel;
-    if (stopSel !== undefined) res["stopSel"] = stopSel;
-    if (snippetWords !== undefined) res["snippetWords"] = snippetWords;
-    if (includeRowData !== undefined) res["includeRowData"] = includeRowData;
-    if (limit !== undefined) res["limit"] = limit;
-    if (offset !== undefined) res["offset"] = offset;
-    if (schema !== undefined) res["schema"] = schema;
-    return res;
-  }
-  return val;
-};
-
-export const FtsHeadlineSchema = z.preprocess(
-  resolveTableAlias,
-  z.object({
+/** Post-preprocess canonical schema for `sqlite_fts_headline`. */
+export const FtsHeadlinePostPreprocessSchema = z
+  .object({
     table: z
       .string()
       .min(1, "Table name is required")
       .refine((t) => t.trim().length > 0, "Table name cannot be empty")
       .describe("FTS5 table name"),
-    tableName: z.string().optional().describe("Alias for table"),
-    ftsTable: z.string().optional().describe("Alias for table"),
     schema: z
       .string()
       .optional()
@@ -259,36 +191,31 @@ export const FtsHeadlineSchema = z.preprocess(
       .optional()
       .default("</b>")
       .describe("Stop highlight marker"),
-    snippetWords: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(1)
-        .max(64)
-        .optional()
-        .default(10)
-        .describe("Number of context words around match for snippet() (1-64)"),
-    ),
-    limit: z.preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100)),
-    offset: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(0)
-        .optional()
-        .describe("Offset for pagination"),
-    ),
-    includeRowData: z.preprocess(
-      coerceBoolean,
-      z
-        .boolean()
-        .optional()
-        .default(false)
-        .describe("Include full row data in results"),
-    ),
-  }),
+    snippetWords: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(64).optional().default(10),
+      )
+      .describe("Number of context words around match for snippet() (1-64)"),
+    limit: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().nonnegative().max(1000).optional().default(100),
+      )
+      .describe("Maximum number of results to return (default: 100)"),
+    offset: z
+      .preprocess(coerceNumber, z.number().int().min(0).optional())
+      .describe("Offset for pagination"),
+    includeRowData: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .describe("Include full row data in results"),
+  })
+  .strict();
+
+/** Runtime handler validation schema with preprocessing and alias resolution. */
+export const FtsHeadlineValidationSchema = z.preprocess(
+  preprocessFtsHeadlineInput,
+  FtsHeadlinePostPreprocessSchema,
 );
 
-export type FtsHeadlineInput = z.infer<typeof FtsHeadlineSchema>;
+export type FtsHeadlineInput = z.infer<typeof FtsHeadlinePostPreprocessSchema>;

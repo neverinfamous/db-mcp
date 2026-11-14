@@ -1,4 +1,3 @@
-import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
@@ -6,7 +5,6 @@ import {
   TextStringOptional,
   TextStringOrArrayOptional,
   coerceNumber,
-  nullToUndefined,
   sharedSplitConcatPostFields,
   sharedSplitConcatRegistrationFields,
 } from "./formatting-split-concat.js";
@@ -21,7 +19,7 @@ const TextSafeInt = z.preprocess(
   z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
 );
 
-const TextSafeIntOptional = z.preprocess(
+export const TextSafeIntOptional = z.preprocess(
   coerceNumber,
   z
     .number()
@@ -86,62 +84,6 @@ export const TextSubstringOutputSchema = z
     results: z.array(RowRecordSchema).optional(),
   })
   .extend(ErrorFieldsMixin.shape);
-
-export const TextTrimSchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("Column to trim"),
-  tableName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for table")),
-  columnName: z.preprocess(nullToUndefined, z.string().optional().describe("Legacy alias for column")),
-  mode: z.preprocess(
-    nullToUndefined,
-    z
-      .string()
-      .optional()
-      .default("both")
-      .describe("Trim mode: 'both', 'left', or 'right'"),
-  ),
-  characters: z.preprocess(
-    nullToUndefined,
-    z
-      .string()
-      .max(1000)
-      .optional()
-      .describe("Characters to remove (default: whitespace)"),
-  ),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided")
-        .optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z.preprocess(
-    nullToUndefined,
-    z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
-  ),
-  limit: z.preprocess(coerceNumber, z.number().int().min(1).max(10000).optional().default(100)).describe("Maximum number of rows to return"),
-  offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Offset for pagination")),
-});
 
 const sharedCaseModeAliases = {
   caseMode: TextStringOptional.describe("Alias for mode"),
@@ -280,7 +222,6 @@ export const TextNormalizeValidationSchema = z.preprocess(
   TextNormalizePostPreprocessSchema,
 );
 
-export type TextTrimInput = z.infer<typeof TextTrimSchema>;
 export type TextCaseInput = z.infer<typeof TextCasePostPreprocessSchema>;
 export type TextSubstringInput = z.infer<typeof TextSubstringPostPreprocessSchema>;
 export type TextNormalizeInput = z.infer<typeof TextNormalizePostPreprocessSchema>;

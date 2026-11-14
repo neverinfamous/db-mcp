@@ -28,8 +28,12 @@ export {
 
 export {
   FtsMatchInfoSchema,
+  FtsMatchInfoPostPreprocessSchema,
+  FtsMatchInfoValidationSchema,
   type FtsMatchInfoInput,
   FtsHeadlineSchema,
+  FtsHeadlinePostPreprocessSchema,
+  FtsHeadlineValidationSchema,
   type FtsHeadlineInput,
 } from "./search-and-ops.js";
 

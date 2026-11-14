@@ -15,6 +15,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import {
   FtsMatchInfoSchema,
+  FtsMatchInfoValidationSchema,
   FtsSearchOutputSchema,
 } from "../../schemas/fts.js";
 import { sanitizeCleanRow, sanitizeFtsQuery } from "./helpers.js";
@@ -150,7 +151,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        let input = FtsMatchInfoSchema.parse(effectiveParams);
+        let input = FtsMatchInfoValidationSchema.parse(effectiveParams);
         rawTableName = input.table;
         const queryParams: unknown[] = [];
 
@@ -239,7 +240,14 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
                   }
                 : { format: thirdArgStr }),
             };
-            input = FtsMatchInfoSchema.parse(unshiftedPayload);
+            if (
+              shouldTreatThirdAsCol &&
+              typeof unshiftedPayload["format"] === "string" &&
+              !/^(?:bm25|rank)$/i.test(unshiftedPayload["format"].trim())
+            ) {
+              Reflect.deleteProperty(unshiftedPayload, "format");
+            }
+            input = FtsMatchInfoValidationSchema.parse(unshiftedPayload);
             resolved = unshiftedRes.resolved;
             createSql = unshiftedRes.createSql;
           } else if (
@@ -391,7 +399,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
           return {
             success: true,
             rowCount: result.rows?.length ?? 0,
-            results: result.rows,
+            results: result.rows ?? [],
           };
         }
 
@@ -438,7 +446,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         return {
           success: true,
           rowCount: result.rows?.length ?? 0,
-          results: result.rows,
+          results: result.rows ?? [],
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {

@@ -108,7 +108,7 @@ const COMMON_OPTIONAL_KEYS: readonly string[] = [
   "offset",
 ];
 
-function promoteMissingValueAlias(
+export function promoteMissingValueAlias(
   out: Record<string, unknown>,
   canonical: string,
   aliases: readonly string[],
@@ -123,7 +123,7 @@ function promoteMissingValueAlias(
   }
 }
 
-function normalizeSnakeAliasesBeforePreprocess(
+export function normalizeSnakeAliasesBeforePreprocess(
   raw: unknown,
   snakePairs: readonly (readonly [string, string])[],
 ): unknown {
@@ -143,7 +143,9 @@ function normalizeSnakeAliasesBeforePreprocess(
   return clone ?? raw;
 }
 
-interface TransformPreprocessConfig {
+export interface TransformPreprocessConfig {
+  invalidSentinel?: symbol;
+  includeCommonSnakePairs?: boolean;
   preprocessFn: (raw: unknown) => unknown;
   snakePairs: readonly (readonly [string, string])[];
   stringAliases: readonly (readonly [string, readonly string[]])[];
@@ -152,24 +154,29 @@ interface TransformPreprocessConfig {
   optionalKeys: readonly string[];
 }
 
-function preprocessTransformToolInput(
+export function preprocessTransformToolInput(
   raw: unknown,
   config: TransformPreprocessConfig,
 ): unknown {
+  const sentinel = config.invalidSentinel ?? INVALID_CASE_SUBSTRING_INPUT;
   if (hasNonPlainObjectValue(raw)) {
-    return INVALID_CASE_SUBSTRING_INPUT;
+    return sentinel;
   }
 
-  const normalizedRaw = normalizeSnakeAliasesBeforePreprocess(raw, [
-    ...COMMON_SNAKE_TO_CAMEL,
-    ...config.snakePairs,
-  ]);
+  const allSnakePairs =
+    config.includeCommonSnakePairs === false
+      ? config.snakePairs
+      : [...COMMON_SNAKE_TO_CAMEL, ...config.snakePairs];
+  const normalizedRaw = normalizeSnakeAliasesBeforePreprocess(
+    raw,
+    allSnakePairs,
+  );
   const preprocessed = config.preprocessFn(normalizedRaw);
   if (!isRecord(preprocessed)) {
     return preprocessed;
   }
   if (hasNonPlainObjectValue(preprocessed)) {
-    return INVALID_CASE_SUBSTRING_INPUT;
+    return sentinel;
   }
 
   const out: Record<string, unknown> = { ...preprocessed };

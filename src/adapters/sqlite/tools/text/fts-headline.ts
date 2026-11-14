@@ -12,7 +12,10 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { FtsHeadlineOutputSchema } from "../../schemas/fts.js";
-import { FtsHeadlineSchema } from "../../schemas/text.js";
+import {
+  FtsHeadlineSchema,
+  FtsHeadlineValidationSchema,
+} from "../../schemas/text.js";
 import { sanitizeCleanRow, sanitizeFtsQuery } from "./helpers.js";
 import {
   isFts5Available,
@@ -51,9 +54,9 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
       let rawTableName = "";
       let createSql = "";
       try {
-        let input: ReturnType<typeof FtsHeadlineSchema.parse>;
+        let input: ReturnType<typeof FtsHeadlineValidationSchema.parse>;
         try {
-          input = FtsHeadlineSchema.parse(params);
+          input = FtsHeadlineValidationSchema.parse(params);
         } catch (parseErr: unknown) {
           if (
             isPlainRecord(params) &&
@@ -86,7 +89,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
               } else {
                 Reflect.deleteProperty(shifted, "column");
               }
-              input = FtsHeadlineSchema.parse(shifted);
+              input = FtsHeadlineValidationSchema.parse(shifted);
             } catch {
               throw parseErr;
             }
@@ -94,6 +97,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
             throw parseErr;
           }
         }
+        let effectiveColumn: string | undefined = input.column;
         rawTableName = input.table;
         const queryParams: unknown[] = [];
 
@@ -121,8 +125,8 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           // ftsHeadline("attached_db", "fts_tbl", "query", ["col"])
           if (
             input.schema === undefined &&
-            typeof input.column === "string" &&
-            input.column.trim() !== ""
+            typeof effectiveColumn === "string" &&
+            effectiveColumn.trim() !== ""
           ) {
             try {
               const shiftedRes = await resolveFtsTableOrQualifiedColumn(
@@ -133,18 +137,18 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
               );
               input.schema = shiftedRes.resolved.schema;
               input.table = shiftedRes.resolved.table;
-              input.query = input.column;
+              input.query = effectiveColumn;
               if (
                 isPlainRecord(params) &&
                 typeof params["startSel"] === "string" &&
                 params["stopSel"] === undefined
               ) {
-                input.column = params["startSel"];
+                effectiveColumn = params["startSel"];
                 input.startSel = "<b>";
               } else if (shiftedRes.derivedColumn !== undefined) {
-                input.column = shiftedRes.derivedColumn;
+                effectiveColumn = shiftedRes.derivedColumn;
               } else {
-                input.column = undefined;
+                effectiveColumn = undefined;
               }
               resolved = shiftedRes.resolved;
               createSql = shiftedRes.createSql;
@@ -153,7 +157,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } else if (
             err instanceof ResourceNotFoundError &&
-            input.column === undefined &&
+            effectiveColumn === undefined &&
             (input.table.includes(".") || (input.schema?.includes(".") ?? false))
           ) {
             // Support 2-arg/3-arg qualified table.column call:
@@ -170,7 +174,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
               }
               input.schema = derivedRes.resolved.schema;
               input.table = derivedRes.resolved.table;
-              input.column = derivedRes.derivedColumn;
+              effectiveColumn = derivedRes.derivedColumn;
               resolved = derivedRes.resolved;
               createSql = derivedRes.createSql;
             } catch {
@@ -190,7 +194,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         // Determine column index for highlight/snippet (default: 0, or '*' / 'table.*' for all-columns default)
         let columnIndex = 0;
         let snippetColumnIndex = -1;
-        if (input.column !== undefined && input.schema === undefined) {
+        if (effectiveColumn !== undefined && input.schema === undefined) {
           const swappedCtx = await trySwapSecondArgAsFtsSchema(
             adapter,
             input.table,
@@ -203,25 +207,25 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
             createSql = swappedCtx.createSql;
             input.schema = resolved.schema;
             input.table = resolved.table;
-            input.query = input.column;
+            input.query = effectiveColumn;
             if (
               isPlainRecord(params) &&
               typeof params["startSel"] === "string" &&
               params["stopSel"] === undefined
             ) {
-              input.column = params["startSel"];
+              effectiveColumn = params["startSel"];
               input.startSel = "<b>";
             } else if (swappedCtx.derivedColumn !== undefined) {
-              input.column = swappedCtx.derivedColumn;
+              effectiveColumn = swappedCtx.derivedColumn;
             } else {
-              input.column = undefined;
+              effectiveColumn = undefined;
             }
           }
         }
         if (
-          input.column &&
+          effectiveColumn &&
           !isFtsAllColumnsWildcard(
-            input.column,
+            effectiveColumn,
             targetCtx.validColumnsSearch,
             resolved.table,
             resolved.schema || "main",
@@ -229,7 +233,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         ) {
           try {
             const resolvedCol = resolveFtsColumn(
-              input.column,
+              effectiveColumn,
               targetCtx.validColumnsSearch,
               resolved.table,
               resolved.schema || "main",
@@ -239,7 +243,8 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           } catch (colErr: unknown) {
             if (
               colErr instanceof ResourceNotFoundError &&
-              input.schema === undefined
+              input.schema === undefined &&
+              effectiveColumn !== undefined
             ) {
               targetCtx = await resolveSwappedSchemaFallbackContext(
                 adapter,
@@ -253,30 +258,30 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
               createSql = targetCtx.createSql;
               input.schema = resolved.schema;
               input.table = resolved.table;
-              input.query = input.column;
+              input.query = effectiveColumn;
               if (
                 isPlainRecord(params) &&
                 typeof params["startSel"] === "string" &&
                 params["stopSel"] === undefined
               ) {
-                input.column = params["startSel"];
+                effectiveColumn = params["startSel"];
                 input.startSel = "<b>";
               } else if (targetCtx.derivedColumn !== undefined) {
-                input.column = targetCtx.derivedColumn;
+                effectiveColumn = targetCtx.derivedColumn;
               } else {
-                input.column = undefined;
+                effectiveColumn = undefined;
               }
               if (
-                input.column !== undefined &&
+                effectiveColumn !== undefined &&
                 !isFtsAllColumnsWildcard(
-                  input.column,
+                  effectiveColumn,
                   targetCtx.validColumnsSearch,
                   resolved.table,
                   resolved.schema || "main",
                 )
               ) {
                 const resolvedCol = resolveFtsColumn(
-                  input.column,
+                  effectiveColumn,
                   targetCtx.validColumnsSearch,
                   resolved.table,
                   resolved.schema || "main",
@@ -334,7 +339,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           return {
             success: true,
             rowCount: result.rows?.length ?? 0,
-            results: result.rows,
+            results: result.rows ?? [],
           };
         }
 
@@ -350,7 +355,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         return {
           success: true,
           rowCount: result.rows?.length ?? 0,
-          results: result.rows,
+          results: result.rows ?? [],
         };
       } catch (error: unknown) {
         if (isFts5UnavailableError(error)) {

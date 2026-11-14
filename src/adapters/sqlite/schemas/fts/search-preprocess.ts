@@ -92,7 +92,7 @@ const FTS_SEARCH_SNAKE_TO_CAMEL: Readonly<Record<string, string>> = {
   top_k: "topK",
 };
 
-function normalizeColumnsInput(rawColumns: unknown): unknown {
+export function normalizeFtsColumnsInput(rawColumns: unknown): unknown {
   const columns: unknown =
     rawColumns instanceof Set ||
     Object.prototype.toString.call(rawColumns) === "[object Set]"
@@ -158,8 +158,44 @@ function normalizeColumnsInput(rawColumns: unknown): unknown {
   return columns;
 }
 
-function omitNullValue(val: unknown): unknown {
+export function omitNullValue(val: unknown): unknown {
   return val === null ? undefined : val;
+}
+
+/**
+ * Derive qualified `table` from `columns[0]` when `table` is omitted (e.g. `articles.title`).
+ */
+export function deriveTableFromQualifiedFtsColumns(
+  effectiveTable: unknown,
+  columnsVal: unknown,
+): { table: unknown; columns: unknown } {
+  if (
+    (effectiveTable === undefined || effectiveTable === null) &&
+    Array.isArray(columnsVal) &&
+    columnsVal.length > 0 &&
+    typeof columnsVal[0] === "string" &&
+    columnsVal[0].includes(".")
+  ) {
+    const firstCol = columnsVal[0].trim();
+    let dotParts = splitUnquotedDots(firstCol);
+    const wasOuterQuoted =
+      dotParts.length === 1 && stripSurroundingQuotes(firstCol) !== firstCol;
+    if (wasOuterQuoted) {
+      dotParts = splitUnquotedDots(stripSurroundingQuotes(firstCol).trim());
+    }
+    if (
+      dotParts.length >= 2 &&
+      dotParts.every((p) => p !== undefined && p !== "")
+    ) {
+      const nextTable = dotParts.slice(0, -1).join(".");
+      const nextColumns =
+        wasOuterQuoted && columnsVal.length === 1
+          ? [dotParts[dotParts.length - 1]]
+          : columnsVal;
+      return { table: nextTable, columns: nextColumns };
+    }
+  }
+  return { table: effectiveTable, columns: columnsVal };
 }
 
 /** Preprocess `sqlite_fts_search` input before strict post-preprocess validation. */
@@ -207,33 +243,15 @@ export function preprocessFtsSearchInput(rawVal: unknown): unknown {
   );
   let columnsVal =
     rawColumns !== undefined && rawColumns !== null
-      ? normalizeColumnsInput(rawColumns)
+      ? normalizeFtsColumnsInput(rawColumns)
       : undefined;
 
-  if (
-    (effectiveTable === undefined || effectiveTable === null) &&
-    Array.isArray(columnsVal) &&
-    columnsVal.length > 0 &&
-    typeof columnsVal[0] === "string" &&
-    columnsVal[0].includes(".")
-  ) {
-    const firstCol = columnsVal[0].trim();
-    let dotParts = splitUnquotedDots(firstCol);
-    const wasOuterQuoted =
-      dotParts.length === 1 && stripSurroundingQuotes(firstCol) !== firstCol;
-    if (wasOuterQuoted) {
-      dotParts = splitUnquotedDots(stripSurroundingQuotes(firstCol).trim());
-    }
-    if (
-      dotParts.length >= 2 &&
-      dotParts.every((p) => p !== undefined && p !== "")
-    ) {
-      effectiveTable = dotParts.slice(0, -1).join(".");
-      if (wasOuterQuoted && columnsVal.length === 1) {
-        columnsVal = [dotParts[dotParts.length - 1]];
-      }
-    }
-  }
+  const derived = deriveTableFromQualifiedFtsColumns(
+    effectiveTable,
+    columnsVal,
+  );
+  effectiveTable = derived.table;
+  columnsVal = derived.columns;
 
   const cursorVal = omitNullValue(unwrapSingleScalar(normalized["cursor"]));
   const highlightVal = omitNullValue(
