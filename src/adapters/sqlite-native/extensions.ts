@@ -32,8 +32,8 @@ function findProjectRoot(startDir: string): string {
 
 /** Absolute path to the extensions directory (computed once at module load). */
 const __moduleFilename = fileURLToPath(import.meta.url);
-const PROJECT_ROOT = findProjectRoot(path.dirname(__moduleFilename));
-const EXTENSIONS_DIR = path.join(PROJECT_ROOT, "extensions");
+export const PROJECT_ROOT = findProjectRoot(path.dirname(__moduleFilename));
+export const EXTENSIONS_DIR = path.join(PROJECT_ROOT, "extensions");
 
 // =============================================================================
 // Extension Loader

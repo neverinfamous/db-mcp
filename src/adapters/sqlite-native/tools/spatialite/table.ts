@@ -21,6 +21,10 @@ import {
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
   CreateSpatialTableSchema,
+  CreateSpatialTableValidationSchema,
+  normalizeSpatialTableObjectInput,
+} from "./load-create-schemas.js";
+import {
   VALID_GEOMETRY_TYPES,
   VALID_COLUMN_TYPES,
 } from "./schemas.js";
@@ -53,7 +57,8 @@ export function createSpatialTableTool(
     annotations: write("SpatiaLite Create Table"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliased = resolveAliases(params, {
+        const normalizedParams = normalizeSpatialTableObjectInput(params);
+        const aliased = resolveAliases(normalizedParams, {
           table: "tableName",
           tbl: "tableName",
           name: "tableName",
@@ -111,7 +116,7 @@ export function createSpatialTableTool(
           isRecord(aliased) &&
           typeof aliased["geometryColumn"] === "string" &&
           aliased["geometryColumn"].trim() !== "";
-        const input = CreateSpatialTableSchema.parse(aliased);
+        const input = CreateSpatialTableValidationSchema.parse(aliased);
 
         ensureSpatialite(adapter);
 

@@ -6,8 +6,6 @@
 
 import { z } from "zod";
 import {
-  AdditionalColumnItemSchema,
-  coerceAdditionalColumns,
   coerceBindParams,
   coerceBoolean,
   coerceGeometryData,
@@ -36,65 +34,12 @@ export {
   VALID_COLUMN_TYPES,
 };
 
-export const LoadSpatialiteSchema = z.object({
-  forceReload: z.preprocess(
-    coerceBoolean,
-    z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe("Force reload if already loaded"),
-  ),
-});
-
-export const CreateSpatialTableSchema = z.object({
-  tableName: z.string().describe("Name of the spatial table to create"),
-  geometryColumn: z.preprocess(
-    coerceSingleString,
-    z
-      .string()
-      .optional()
-      .default("geom")
-      .describe("Name of the geometry column"),
-  ),
-  geometryType: z.preprocess(
-    coerceSingleString,
-    z
-      .string()
-      .optional()
-      .default("POINT")
-      .describe(
-        "Type of geometry to store (e.g., POINT, LINESTRING, POLYGON, MULTIPOINT, MULTILINESTRING, MULTIPOLYGON, GEOMETRY)",
-      ),
-  ),
-  srid: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int()
-      .min(-1)
-      .max(9999999)
-      .optional()
-      .default(4326)
-      .describe("Spatial Reference System ID (4326 for WGS84)"),
-  ),
-  dimension: z.preprocess(
-    coerceSingleString,
-    z
-      .string()
-      .optional()
-      .default("XY")
-      .describe("Coordinate dimension (XY, XYZ, XYM, XYZM, 2D, 3D)"),
-  ),
-  additionalColumns: z.preprocess(
-    coerceAdditionalColumns,
-    z
-      .array(AdditionalColumnItemSchema)
-      .optional()
-      .default([])
-      .describe("Additional non-spatial columns"),
-  ),
-});
+export {
+  LoadSpatialiteSchema,
+  LoadSpatialiteValidationSchema,
+  CreateSpatialTableSchema,
+  CreateSpatialTableValidationSchema,
+} from "./load-create-schemas.js";
 
 export const SpatialQuerySchema = z.object({
   query: z.string().describe("Spatial SQL query using SpatiaLite functions"),

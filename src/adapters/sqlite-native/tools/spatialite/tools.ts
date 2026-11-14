@@ -17,11 +17,15 @@ import type {
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { admin } from "../../../../utils/annotations.js";
-import { LoadSpatialiteSchema } from "./schemas.js";
+import {
+  assertValidLoadSpatialiteRawInput,
+  LoadSpatialiteSchema,
+  LoadSpatialiteValidationSchema,
+} from "./load-create-schemas.js";
 import {
   tryLoadSpatialite,
   isSpatialiteLoaded,
-  SPATIALITE_PATHS,
+  getSpatialitePaths,
 } from "./loader.js";
 import { rowStringOrNull } from "../../../../utils/row-accessors.js";
 import { SpatialiteLoadOutputSchema } from "../../../sqlite/schemas/index.js";
@@ -44,6 +48,7 @@ export function createLoadSpatialiteTool(
     annotations: admin("SpatiaLite Load"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
+        assertValidLoadSpatialiteRawInput(_params);
         let rawParams: unknown = _params;
         if (
           rawParams instanceof Set ||
@@ -79,7 +84,7 @@ export function createLoadSpatialiteTool(
           reloadExtension: "forceReload",
           reload_extension: "forceReload",
         });
-        const input = LoadSpatialiteSchema.parse(aliased);
+        const input = LoadSpatialiteValidationSchema.parse(aliased);
 
         if (!input.forceReload && isSpatialiteLoaded(adapter)) {
           const versionResult = await adapter.executeReadQuery(
@@ -115,7 +120,7 @@ export function createLoadSpatialiteTool(
           code: "SPATIALITE_LOAD_FAILED",
           category: "internal" as const,
           recoverable: false,
-          searchedPaths: SPATIALITE_PATHS,
+          searchedPaths: getSpatialitePaths(),
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
