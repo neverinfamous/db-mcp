@@ -19,7 +19,11 @@ import {
     TransactionStatusOutputSchema,
 } from "../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
-import { createExecuteInTransactionTool } from "./transaction-execute.js";
+import {
+  createExecuteInTransactionTool,
+  ExecuteInTransactionSchema,
+  ExecuteInTransactionValidationSchema,
+} from "./transaction-execute.js";
 import {
   BeginTransactionSchema,
   BeginTransactionValidationSchema,
@@ -32,6 +36,8 @@ import {
 export {
   BeginTransactionSchema,
   BeginTransactionValidationSchema,
+  ExecuteInTransactionSchema,
+  ExecuteInTransactionValidationSchema,
   SavepointSchema,
   SavepointValidationSchema,
   StatusTransactionSchema,

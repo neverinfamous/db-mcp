@@ -1,58 +1,19 @@
-import { z } from "zod";
 import type { RequestContext, ToolDefinition } from "../../../types/index.js";
 import { write } from "../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, TransactionError } from "../../../utils/errors/index.js";
-import { unquoteIdentifier } from "../../../utils/identifiers.js";
-import {
-  flattenTxStatementItems,
-  hasNonEmptyTxStatements,
-  isBlankTxStr,
-  isSetLike,
-  isTxBoolLiteral,
-  normalizeSingleArgTransactionExecute,
-} from "../../../codemode/normalization/groups/transactions.js";
 import { TransactionExecuteOutputSchema } from "../../sqlite/schemas/index.js";
 import { validateQuery } from "../../query-validation.js";
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
+import {
+  ExecuteInTransactionPostPreprocessSchema,
+  ExecuteInTransactionSchema,
+  ExecuteInTransactionValidationSchema,
+} from "./transaction-execute-schema.js";
 
-const coerceBoolean = (val: unknown): unknown => {
-  if (val === null || val === undefined || isBlankTxStr(val)) return undefined;
-  const listVal = Array.isArray(val)
-    ? (val as unknown[])
-    : isSetLike(val)
-      ? Array.from(val)
-      : undefined;
-  if (listVal !== undefined) {
-    if (listVal.length === 0) return undefined;
-    if (listVal.length === 1) return coerceBoolean(listVal[0]);
-    const validBool = listVal.find((item) => isTxBoolLiteral(item));
-    if (validBool !== undefined) return coerceBoolean(validBool);
-    return val;
-  }
-  if (typeof val === "string") {
-    const lower = unquoteIdentifier(val.trim()).trim().toLowerCase();
-    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
-    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
-  }
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
-  return val;
-};
-
-const parseStatementArrayInput = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    return flattenTxStatementItems([val]);
-  }
-  if (Array.isArray(val)) return flattenTxStatementItems(val as unknown[]);
-  if (isSetLike(val)) return flattenTxStatementItems(val);
-  if (val === undefined) return [];
-  return val;
+export {
+  ExecuteInTransactionPostPreprocessSchema,
+  ExecuteInTransactionSchema,
+  ExecuteInTransactionValidationSchema,
 };
 
 function truncateStatementSnippet(statement: string, maxLen = 100): string {
@@ -65,65 +26,6 @@ function truncateStatementSnippet(statement: string, maxLen = 100): string {
   }
   return `${statement.substring(0, end)}...`;
 }
-
-const ExecuteInTransactionSchema = z.preprocess(
-  (rawVal) => {
-    const unwrapped = normalizeSingleArgTransactionExecute(rawVal) ?? rawVal;
-    if (typeof unwrapped === "object" && unwrapped !== null && !Array.isArray(unwrapped) && !isSetLike(unwrapped)) {
-      const obj = { ...(unwrapped as Record<string, unknown>) };
-      if (!hasNonEmptyTxStatements(obj["statements"])) {
-        const stmtAliases = ["queries", "sql", "query", "statement"];
-        const nonEmptyAlias = stmtAliases.find((k) =>
-          hasNonEmptyTxStatements(obj[k]),
-        );
-        if (nonEmptyAlias !== undefined) {
-          obj["statements"] = obj[nonEmptyAlias];
-        } else if (obj["statements"] === undefined || obj["statements"] === null) {
-          const definedAlias = stmtAliases.find(
-            (k) => obj[k] !== undefined && obj[k] !== null,
-          );
-          if (definedAlias !== undefined) {
-            obj["statements"] = obj[definedAlias];
-          }
-        }
-      }
-      delete obj["queries"];
-      delete obj["sql"];
-      delete obj["query"];
-      delete obj["statement"];
-
-      if (
-        obj["rollbackOnError"] === undefined ||
-        obj["rollbackOnError"] === null ||
-        isBlankTxStr(obj["rollbackOnError"])
-      ) {
-        const rbAliases = ["rollback_on_error", "atomic", "allOrNothing", "all_or_nothing"];
-        const definedRb = rbAliases.find(
-          (k) => obj[k] !== undefined && obj[k] !== null && !isBlankTxStr(obj[k]),
-        );
-        if (definedRb !== undefined) {
-          obj["rollbackOnError"] = obj[definedRb];
-        }
-      }
-      delete obj["rollback_on_error"];
-      delete obj["atomic"];
-      delete obj["allOrNothing"];
-      delete obj["all_or_nothing"];
-      return obj;
-    }
-    return unwrapped;
-  },
-  z
-    .object({
-      statements: z
-        .preprocess(parseStatementArrayInput, z.array(z.string()))
-        .describe("Array of SQL statements to execute in order"),
-      rollbackOnError: z
-        .preprocess(coerceBoolean, z.boolean().optional().default(true))
-        .describe("If true, rollback all changes when any statement fails"),
-    })
-    .strict(),
-);
 
 interface StatementResultItem {
   statement: string;
@@ -185,7 +87,7 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = ExecuteInTransactionSchema.parse(
+        input = ExecuteInTransactionValidationSchema.parse(
           params === undefined ? {} : params,
         );
         if (input.statements.length === 0) {
@@ -256,10 +158,10 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
       let transactionStarted = false;
       let savepointCreated = false;
       const savepointName = `txn_exec_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
-      const db = adapter.getDatabase();
-      const originallyInTransaction = db.inTransaction;
 
       try {
+        const db = adapter.getDatabase();
+        const originallyInTransaction = db.inTransaction;
         if (!originallyInTransaction) {
           adapter.beginTransaction();
           transactionStarted = true;

@@ -9,6 +9,10 @@
 
 import { unquoteIdentifier } from "../../../utils/identifiers.js";
 import { isRecord } from "../../../utils/type-guards.js";
+import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+} from "../primitives.js";
 
 const STMT_OPTION_KEYS = new Set([
   "statements",
@@ -28,11 +32,75 @@ const RB_OPTION_KEYS = new Set([
 
 export const isMapLike = (
   val: unknown,
-): val is Iterable<[PropertyKey, unknown]> =>
+): val is object & Iterable<[PropertyKey, unknown]> =>
   val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
 
-export const isSetLike = (val: unknown): val is Iterable<unknown> =>
+export const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
   val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
+
+/** Detect Date, RegExp, TypedArray/DataView/Buffer, ArrayBuffer, SharedArrayBuffer, or custom class instances. */
+export function isNonPlainTxObject(val: unknown): boolean {
+  if (typeof val !== "object" || val === null) {
+    return false;
+  }
+  if (Array.isArray(val) || isMapLike(val) || isSetLike(val)) {
+    return false;
+  }
+  return !isPlainZeroArgObject(val);
+}
+
+/** Recursively detect non-plain JS objects while permitting plain records, Arrays, Maps, and Sets. */
+export function hasNonPlainTxValue(val: unknown): boolean {
+  if (val === null || val === undefined || typeof val !== "object") {
+    return false;
+  }
+  if (isNonPlainTxObject(val)) {
+    return true;
+  }
+  if (Array.isArray(val)) {
+    return (
+      hasExtraContainerProperties(val, true) ||
+      (val as unknown[]).some(hasNonPlainTxValue)
+    );
+  }
+  if (isSetLike(val)) {
+    return (
+      hasExtraContainerProperties(val, false) ||
+      Array.from(val).some(hasNonPlainTxValue)
+    );
+  }
+  if (isMapLike(val)) {
+    return (
+      hasExtraContainerProperties(val, false) ||
+      Array.from(val).some(
+        ([k, v]) =>
+          typeof k === "symbol" ||
+          (typeof k === "object" && k !== null) ||
+          hasNonPlainTxValue(v),
+      )
+    );
+  }
+  if (isRecord(val)) {
+    return (
+      Object.getOwnPropertySymbols(val).length > 0 ||
+      Object.values(val).some(hasNonPlainTxValue)
+    );
+  }
+  return true;
+}
+
+function defineTxMergedProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
 
 export function isTransactionExecuteMethod(
   methodName: string,
@@ -146,6 +214,10 @@ export function normalizeTransactionExecuteArgs(
 
   for (let i = 0; i < args.length; i++) {
     const rawArg = args[i];
+    if (hasNonPlainTxValue(rawArg)) {
+      stmts.push(rawArg);
+      continue;
+    }
     const a = isMapLike(rawArg) ? Object.fromEntries(rawArg) : rawArg;
 
     if (a === undefined || a === null) {
@@ -263,9 +335,10 @@ function mergeExecuteOptionsRecord(
   }
 
   for (const [k, v] of Object.entries(rec)) {
-    const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
-      letter.toUpperCase(),
-    );
+    const camelKey =
+      k === "__proto__"
+        ? "__proto__"
+        : k.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
     if (STMT_OPTION_KEYS.has(k) || STMT_OPTION_KEYS.has(camelKey)) {
       continue;
     }
@@ -284,13 +357,33 @@ function mergeExecuteOptionsRecord(
       }
       continue;
     }
-    result[camelKey] = v;
+    defineTxMergedProperty(result, camelKey, v);
   }
 }
 
 export function normalizeSingleArgTransactionExecute(
   arg: unknown,
 ): Record<string, unknown> | undefined {
+  if (hasNonPlainTxValue(arg)) {
+    if (
+      isRecord(arg) &&
+      !Array.isArray(arg) &&
+      !isMapLike(arg) &&
+      !isSetLike(arg)
+    ) {
+      return arg;
+    }
+    return { statements: arg };
+  }
+  if (
+    isRecord(arg) &&
+    !Array.isArray(arg) &&
+    !isMapLike(arg) &&
+    !isSetLike(arg) &&
+    Object.prototype.hasOwnProperty.call(arg, "__proto__")
+  ) {
+    return arg;
+  }
   if (isMapLike(arg)) {
     const rec = Object.fromEntries(arg);
     const stmts: unknown[] = [];

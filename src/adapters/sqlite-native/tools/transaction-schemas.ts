@@ -13,25 +13,24 @@
 
 import { z } from "zod";
 import {
-  hasExtraContainerProperties,
-  isPlainZeroArgObject,
-  mergeZeroArgOptions,
-} from "../../../codemode/normalization/primitives.js";
+  hasNonPlainTxValue,
+  isMapLike as isMapInstance,
+  isNonPlainTxObject,
+  isSetLike as isSetInstance,
+} from "../../../codemode/normalization/groups/transactions.js";
+import { mergeZeroArgOptions } from "../../../codemode/normalization/primitives.js";
 import { unquoteIdentifier } from "../../../utils/identifiers.js";
 import { isRecord } from "../../../utils/type-guards.js";
 
 /** [INVARIANT] Sentinel returned when non-plain JS objects or invalid containers appear */
 export const INVALID_TX_INPUT = Symbol.for("db-mcp.invalid-tx-input");
 
-export const isMapInstance = (
-  val: unknown,
-): val is object & Iterable<[PropertyKey, unknown]> =>
-  val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
-
-export const isSetInstance = (
-  val: unknown,
-): val is object & Iterable<unknown> =>
-  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
+export {
+  hasNonPlainTxValue,
+  isMapInstance,
+  isNonPlainTxObject,
+  isSetInstance,
+};
 
 export const BEGIN_ALIAS_KEYS = [
   "type",
@@ -55,57 +54,6 @@ export const SAVEPOINT_ALIAS_KEYS = [
 ] as const;
 
 export const SAVEPOINT_NAME_KEYS = ["name", ...SAVEPOINT_ALIAS_KEYS] as const;
-
-/** Detect Date, RegExp, TypedArray/DataView/Buffer, ArrayBuffer, SharedArrayBuffer, or custom class instances. */
-export const isNonPlainTxObject = (val: unknown): boolean => {
-  if (typeof val !== "object" || val === null) {
-    return false;
-  }
-  if (Array.isArray(val) || isMapInstance(val) || isSetInstance(val)) {
-    return false;
-  }
-  return !isPlainZeroArgObject(val);
-};
-
-/** Recursively detect non-plain JS objects while permitting plain records, Arrays, Maps, and Sets. */
-export const hasNonPlainTxValue = (val: unknown): boolean => {
-  if (val === null || val === undefined || typeof val !== "object") {
-    return false;
-  }
-  if (isNonPlainTxObject(val)) {
-    return true;
-  }
-  if (Array.isArray(val)) {
-    return (
-      hasExtraContainerProperties(val, true) ||
-      (val as unknown[]).some(hasNonPlainTxValue)
-    );
-  }
-  if (isSetInstance(val)) {
-    return (
-      hasExtraContainerProperties(val, false) ||
-      Array.from(val).some(hasNonPlainTxValue)
-    );
-  }
-  if (isMapInstance(val)) {
-    return (
-      hasExtraContainerProperties(val, false) ||
-      Array.from(val).some(
-        ([k, v]) =>
-          typeof k === "symbol" ||
-          (typeof k === "object" && k !== null) ||
-          hasNonPlainTxValue(v),
-      )
-    );
-  }
-  if (isRecord(val)) {
-    return (
-      Object.getOwnPropertySymbols(val).length > 0 ||
-      Object.values(val).some(hasNonPlainTxValue)
-    );
-  }
-  return true;
-};
 
 const hasNonEmptyUnquotedString = (v: unknown): boolean =>
   typeof v === "string" && unquoteIdentifier(v.trim()).trim().length > 0;
