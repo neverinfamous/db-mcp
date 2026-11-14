@@ -4,15 +4,11 @@
  * Provides transaction control tools for complex multi-statement operations.
  */
 
-import { z } from "zod";
 import type { RequestContext, ToolDefinition } from "../../../types/index.js";
 import { readOnly, write } from "../../../utils/annotations.js";
 import {
     formatHandlerError,
 } from "../../../utils/errors/index.js";
-import { unquoteIdentifier } from "../../../utils/identifiers.js";
-import { isRecord } from "../../../utils/type-guards.js";
-import { mergeZeroArgOptions } from "../../../codemode/normalization/primitives.js";
 import {
     TransactionBeginOutputSchema,
     TransactionCommitOutputSchema,
@@ -24,209 +20,21 @@ import {
 } from "../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 import { createExecuteInTransactionTool } from "./transaction-execute.js";
+import {
+  BeginTransactionSchema,
+  BeginTransactionValidationSchema,
+  SavepointSchema,
+  StatusTransactionSchema,
+  StatusTransactionValidationSchema,
+} from "./transaction-schemas.js";
 
-const isMapInstance = (val: unknown): val is Iterable<[PropertyKey, unknown]> =>
-  val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
-
-const isSetInstance = (val: unknown): val is Iterable<unknown> =>
-  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
-
-const BEGIN_ALIAS_KEYS = [
-  "type", "transactionMode", "transaction_mode", "lockMode", "lock_mode",
-  "isolation", "isolationLevel", "isolation_level",
-] as const;
-const BEGIN_MODE_KEYS = ["mode", ...BEGIN_ALIAS_KEYS] as const;
-
-const SAVEPOINT_ALIAS_KEYS = [
-  "savepoint", "savepointName", "savepoint_name", "target", "to",
-] as const;
-const SAVEPOINT_NAME_KEYS = ["name", ...SAVEPOINT_ALIAS_KEYS] as const;
-
-const hasNonEmptyUnquotedString = (v: unknown): boolean =>
-  typeof v === "string" && unquoteIdentifier(v.trim()).trim().length > 0;
-
-const unwrapSingleFieldValue = (
-  val: unknown,
-  allKeys: readonly string[],
-): unknown => {
-  if (isMapInstance(val)) {
-    return unwrapSingleFieldValue(Object.fromEntries(val), allKeys);
-  }
-  if (
-    isRecord(val) &&
-    Object.keys(val).every((k) => allKeys.includes(k))
-  ) {
-    for (const k of allKeys) {
-      const innerVal = unwrapSingleFieldValue(val[k], allKeys);
-      if (hasNonEmptyUnquotedString(innerVal)) return innerVal;
-    }
-    for (const k of allKeys) {
-      const innerVal = unwrapSingleFieldValue(val[k], allKeys);
-      if (typeof innerVal === "string") return innerVal;
-    }
-    for (const k of allKeys) {
-      const innerVal = unwrapSingleFieldValue(val[k], allKeys);
-      if (innerVal !== undefined && innerVal !== null) return innerVal;
-    }
-    return undefined;
-  }
-  const items = Array.isArray(val)
-    ? (val as unknown[])
-    : isSetInstance(val)
-      ? Array.from(val)
-      : undefined;
-  if (items !== undefined) {
-    if (items.length === 0) return undefined;
-    if (items.length === 1) {
-      return items[0] === null ? undefined : unwrapSingleFieldValue(items[0], allKeys);
-    }
-    const unwrappedItems = items.map((item) => unwrapSingleFieldValue(item, allKeys));
-    return (
-      unwrappedItems.find((item): item is string => hasNonEmptyUnquotedString(item)) ??
-      unwrappedItems.find((item): item is string => typeof item === "string") ??
-      unwrappedItems.find((item) => item !== undefined && item !== null)
-    );
-  }
-  return val;
+export {
+  BeginTransactionSchema,
+  BeginTransactionValidationSchema,
+  SavepointSchema,
+  StatusTransactionSchema,
+  StatusTransactionValidationSchema,
 };
-
-const unwrapTxCollectionInput = (
-  rawVal: unknown,
-  primaryKey: string,
-  allowNullTopLevel: boolean,
-): unknown => {
-  if (rawVal === undefined || (allowNullTopLevel && rawVal === null)) return {};
-  if (rawVal === null) return null;
-  if (isMapInstance(rawVal)) return Object.fromEntries(rawVal);
-  const topList = isSetInstance(rawVal)
-    ? Array.from(rawVal)
-    : Array.isArray(rawVal)
-      ? (rawVal as unknown[])
-      : undefined;
-  if (topList !== undefined) {
-    if (topList.length === 0) return {};
-    if (topList.length === 1) {
-      const first = topList[0];
-      if (first === undefined || first === null) return {};
-      if (isMapInstance(first)) return Object.fromEntries(first);
-      return isRecord(first) ? first : { [primaryKey]: first };
-    }
-    const merged: Record<string, unknown> = {};
-    for (const item of topList) {
-      const unwrappedItem = isMapInstance(item) ? Object.fromEntries(item) : item;
-      if (isRecord(unwrappedItem)) {
-        for (const [k, v] of Object.entries(unwrappedItem)) {
-          if (v !== undefined) merged[k] = v;
-        }
-      } else if (
-        typeof unwrappedItem === "string" &&
-        (merged[primaryKey] === undefined || !hasNonEmptyUnquotedString(merged[primaryKey]))
-      ) {
-        merged[primaryKey] = unwrappedItem;
-      }
-    }
-    return merged;
-  }
-  return rawVal;
-};
-
-const preprocessSingleStringTxSchema = (
-  rawVal: unknown,
-  primaryKey: string,
-  aliasKeys: readonly string[],
-  allKeys: readonly string[],
-  allowNullTopLevel: boolean,
-): unknown => {
-  const unwrapped = unwrapTxCollectionInput(rawVal, primaryKey, allowNullTopLevel);
-  if (isRecord(unwrapped)) {
-    const obj: Record<string, unknown> = { ...unwrapped };
-    for (const k of allKeys) {
-      if (k in obj) obj[k] = unwrapSingleFieldValue(obj[k], allKeys);
-    }
-    if (obj[primaryKey] === undefined || !hasNonEmptyUnquotedString(obj[primaryKey])) {
-      const nonEmptyAlias = aliasKeys.find((k) => hasNonEmptyUnquotedString(obj[k]));
-      if (nonEmptyAlias !== undefined) {
-        obj[primaryKey] = obj[nonEmptyAlias];
-      } else if (obj[primaryKey] === undefined || obj[primaryKey] === null) {
-        const definedAlias = aliasKeys.find(
-          (k) => obj[k] !== undefined && obj[k] !== null,
-        );
-        if (definedAlias !== undefined) obj[primaryKey] = obj[definedAlias];
-      }
-    }
-    for (const k of aliasKeys) Reflect.deleteProperty(obj, k);
-    return obj;
-  }
-  return unwrapped;
-};
-
-// Schemas
-const BeginTransactionSchema = z.preprocess(
-  (val) =>
-    preprocessSingleStringTxSchema(
-      val,
-      "mode",
-      BEGIN_ALIAS_KEYS,
-      BEGIN_MODE_KEYS,
-      true,
-    ),
-  z
-    .object({
-      mode: z
-        .preprocess(
-          (val) =>
-            val === null
-              ? undefined
-              : typeof val === "string"
-                ? unquoteIdentifier(val.trim()).trim().toLowerCase()
-                : val,
-          z.enum(["deferred", "immediate", "exclusive"]).optional().default("deferred"),
-        )
-        .describe(
-          "Transaction mode: deferred waits for first write, immediate acquires lock immediately, exclusive blocks all access",
-        ),
-    })
-    .strict(),
-);
-
-const StatusTransactionSchema = z.preprocess(
-  (val) => {
-    if (val === undefined) return {};
-    if (isMapInstance(val)) return Object.fromEntries(val);
-    const listVal = isSetInstance(val)
-      ? Array.from(val)
-      : Array.isArray(val)
-        ? (val as unknown[])
-        : undefined;
-    if (listVal !== undefined) {
-      const merged = mergeZeroArgOptions(listVal);
-      if (merged !== undefined) return merged;
-    }
-    return val;
-  },
-  z.object({}).strict(),
-);
-
-const SavepointSchema = z.preprocess(
-  (val) =>
-    preprocessSingleStringTxSchema(
-      val,
-      "name",
-      SAVEPOINT_ALIAS_KEYS,
-      SAVEPOINT_NAME_KEYS,
-      false,
-    ),
-  z.object({
-    name: z
-      .string()
-      .min(1)
-      .regex(/^[^\0]*$/, "Savepoint name cannot contain null bytes")
-      .transform((s) => unquoteIdentifier(s.trim()).trim())
-      .refine((s) => s.length > 0, "Savepoint name cannot be empty or whitespace-only")
-      .refine((s) => s.length <= 255, "Savepoint name cannot exceed 255 characters")
-      .describe("Savepoint name"),
-  }).strict()
-);
 
 /**
  * Get all transaction tools
@@ -263,7 +71,7 @@ function createBeginTransactionTool(
     requiredScopes: ["write"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        const input = BeginTransactionSchema.parse(
+        const input = BeginTransactionValidationSchema.parse(
           params === undefined ? {} : params,
         );
 
@@ -300,7 +108,9 @@ function createTransactionStatusTool(
     requiredScopes: ["read"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        StatusTransactionSchema.parse(params);
+        StatusTransactionValidationSchema.parse(
+          params === undefined ? {} : params,
+        );
         const db = adapter.getDatabase();
         const active = db.inTransaction;
 
@@ -336,7 +146,9 @@ function createCommitTransactionTool(
     requiredScopes: ["write"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        StatusTransactionSchema.parse(params);
+        StatusTransactionValidationSchema.parse(
+          params === undefined ? {} : params,
+        );
         adapter.commitTransaction();
 
         return Promise.resolve({
@@ -366,7 +178,9 @@ function createRollbackTransactionTool(
     requiredScopes: ["write"],
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        StatusTransactionSchema.parse(params);
+        StatusTransactionValidationSchema.parse(
+          params === undefined ? {} : params,
+        );
         adapter.rollbackTransaction();
 
         return Promise.resolve({
