@@ -12,6 +12,7 @@ import {
   ConfigurationError,
 } from "../../../../utils/errors/index.js";
 import { resolveConvenienceTableTarget } from "./convenience-schemas.js";
+import { isSpatialiteSystemTable } from "../schema/system-filters.js";
 import {
   quoteTableColumn,
   resolveConvenienceColumn,
@@ -19,6 +20,7 @@ import {
 import { normalizeBindValue as normalizeValue } from "./bind-values.js";
 import {
   ConditionalUpdateSchema,
+  ConditionalUpdateValidationSchema,
   ConditionalUpdateOutputSchema,
   type ConditionalUpdateInput,
 } from "../../schemas/core.js";
@@ -47,101 +49,100 @@ export function createConditionalUpdateTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input: ConditionalUpdateInput;
       try {
-        input = ConditionalUpdateSchema.parse(
-          await preprocessVersioningParams(adapter, params),
+        input = ConditionalUpdateValidationSchema.parse(
+          await preprocessVersioningParams(adapter, params, true),
         );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
-      const targetRes = await resolveVersioningTableTargetInput(
-        adapter,
-        params,
-        input,
-        (combinedTable, rowIdStr) =>
-          ConditionalUpdateSchema.parse({
-            table: combinedTable,
-            data: input.data,
-            conditions: rowIdStr,
-            expectedVersion: input.expectedVersion,
-          }),
-      );
-      input = targetRes.input;
-      if (targetRes.validationError) return targetRes.validationError;
-
-      let target: { safeTable: string; schema: string; table: string };
       try {
-        target = await resolveConvenienceTableTarget(adapter, input.table);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-      const { safeTable, schema, table } = target;
-
-      if (/^sqlite_/i.test(table)) {
-        return formatHandlerError(
-          new ConfigurationError(
-            `Cannot conditionally update a system table ('${input.table}'). Versioning is only supported on standard tables.`,
-          ),
+        const targetRes = await resolveVersioningTableTargetInput(
+          adapter,
+          params,
+          input,
+          (combinedTable, rowIdStr) =>
+            ConditionalUpdateValidationSchema.parse({
+              table: combinedTable,
+              data: input.data,
+              conditions: rowIdStr,
+              expectedVersion: input.expectedVersion,
+            }),
         );
-      }
+        input = targetRes.input;
+        if (targetRes.validationError) return targetRes.validationError;
 
-      const pragmaListQuery = `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1`;
-      const pragmaListParams = [table, schema];
-      const tableCheck = await adapter.executeReadQuery(
-        pragmaListQuery,
-        pragmaListParams,
-      );
-      if (tableCheck.rows && tableCheck.rows.length > 0) {
-        const tableType = tableCheck.rows[0]?.["type"];
-        if (
-          tableType === "view" ||
-          tableType === "virtual" ||
-          tableType === "shadow"
-        ) {
+        const target = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+        );
+        const { safeTable, schema, table } = target;
+
+        if (/^sqlite_/i.test(table) || isSpatialiteSystemTable(table)) {
           return formatHandlerError(
             new ConfigurationError(
-              `Cannot conditionally update a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`,
+              `Cannot conditionally update a system table ('${input.table}'). Versioning is only supported on standard tables.`,
             ),
           );
         }
-      }
 
-      const rawColumns = Object.keys(input.data);
-      const hasVersionKey = rawColumns.some(
-        (k) => k.toLowerCase() === "_version",
-      );
-      if (hasVersionKey) {
-        return formatHandlerError(
-          new ValidationError(
-            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
-          ),
+        const pragmaListQuery = `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1`;
+        const pragmaListParams = [table, schema];
+        const tableCheck = await adapter.executeReadQuery(
+          pragmaListQuery,
+          pragmaListParams,
         );
-      }
+        if (tableCheck.rows && tableCheck.rows.length > 0) {
+          const tableType = tableCheck.rows[0]?.["type"];
+          if (
+            tableType === "view" ||
+            tableType === "virtual" ||
+            tableType === "shadow"
+          ) {
+            return formatHandlerError(
+              new ConfigurationError(
+                `Cannot conditionally update a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`,
+              ),
+            );
+          }
+        }
 
-      const definedEntries = Object.entries(input.data).filter(
-        ([, v]) => v !== undefined,
-      );
-      if (definedEntries.length === 0) {
-        return formatHandlerError(
-          new ValidationError("Update data cannot be empty"),
+        const rawColumns = Object.keys(input.data);
+        const hasVersionKey = rawColumns.some(
+          (k) => k.toLowerCase() === "_version",
         );
-      }
-      const columns = definedEntries.map(([k]) => k);
-      const definedValues = definedEntries.map(([, v]) => v);
+        if (hasVersionKey) {
+          return formatHandlerError(
+            new ValidationError(
+              "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+            ),
+          );
+        }
 
-      const hasWhereClause =
-        input.whereClause !== undefined && input.whereClause.trim().length > 0;
-      const hasConditions =
-        input.conditions !== undefined && input.conditions.length > 0;
-      const hasRowId = input.rowId !== undefined;
-
-      if (!hasConditions && !hasWhereClause && !hasRowId) {
-        return formatHandlerError(
-          new ValidationError("Conditions are required to identify the row"),
+        const definedEntries = Object.entries(input.data).filter(
+          ([, v]) => v !== undefined,
         );
-      }
+        if (definedEntries.length === 0) {
+          return formatHandlerError(
+            new ValidationError("Update data cannot be empty"),
+          );
+        }
+        const columns = definedEntries.map(([k]) => k);
+        const definedValues = definedEntries.map(([, v]) => v);
 
-      try {
+        const hasWhereClause =
+          input.whereClause !== undefined &&
+          input.whereClause.trim().length > 0;
+        const hasConditions =
+          input.conditions !== undefined && input.conditions.length > 0;
+        const hasRowId = input.rowId !== undefined;
+
+        if (!hasConditions && !hasWhereClause && !hasRowId) {
+          return formatHandlerError(
+            new ValidationError("Conditions are required to identify the row"),
+          );
+        }
+
         const metaRes = await validateVersioningColumnMetadata(
           adapter,
           input.table,

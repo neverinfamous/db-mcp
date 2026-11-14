@@ -2,12 +2,14 @@
  * Core Versioning Input Preprocessing & Alias Normalization
  *
  * Dual-schema companion module for `sqlite_enable_versioning`,
- * `sqlite_disable_versioning`, and `sqlite_check_version`: rejects non-plain
- * objects and dirty containers, resolves camelCase/snake_case aliases, unpacks
- * `[schema, table]` tuples and single-item array/Set containers, folds explicit
- * `schema` qualifiers into `table`, and normalizes filter/rowId inputs.
+ * `sqlite_disable_versioning`, `sqlite_check_version`, and
+ * `sqlite_conditional_update`: rejects non-plain objects and dirty
+ * containers, resolves camelCase/snake_case aliases, unpacks `[schema, table]`
+ * tuples and single-item array/Set containers, folds explicit `schema`
+ * qualifiers into `table`, and normalizes filter/rowId/data/version inputs.
  */
 
+import { isRecord } from "../../../../utils/type-guards.js";
 import {
   type AliasGroup,
   INVALID_CORE_CONVENIENCE_INPUT,
@@ -20,6 +22,8 @@ import {
 import { inferTableFromQualifiedColumns } from "./datetime-preprocess.js";
 import {
   applySchemaToTable,
+  coerceOptionalExpectedVersion,
+  coerceRowRecord,
   coerceSetToArray,
   unwrapSingleStringIdentifiers,
 } from "./upsert-and-batch-coercion.js";
@@ -59,6 +63,16 @@ export const CHECK_VERSION_ALIAS_MAP: Record<string, string> = {
   primaryKey: "idColumn",
 };
 
+/** Alias mapping for `sqlite_conditional_update`. */
+export const CONDITIONAL_UPDATE_ALIAS_MAP: Record<string, string> = {
+  ...CHECK_VERSION_ALIAS_MAP,
+  values: "data",
+  set: "data",
+  updates: "data",
+  version: "expectedVersion",
+  expected_version: "expectedVersion",
+};
+
 const ENABLE_VERSIONING_ALIAS_GROUPS: readonly AliasGroup[] = [
   { canonical: "table", aliases: ["tableName", "table_name", "name", "tbl"] },
   { canonical: "schema", aliases: ["database", "db", "alias"] },
@@ -80,6 +94,12 @@ const CHECK_VERSION_ALIAS_GROUPS: readonly AliasGroup[] = [
     canonical: "idColumn",
     aliases: ["id_column", "column", "columnName", "pk", "primaryKey"],
   },
+];
+
+const CONDITIONAL_UPDATE_ALIAS_GROUPS: readonly AliasGroup[] = [
+  ...CHECK_VERSION_ALIAS_GROUPS,
+  { canonical: "data", aliases: ["values", "set", "updates"] },
+  { canonical: "expectedVersion", aliases: ["expected_version", "version"] },
 ];
 
 const normalizeTableAndSchema = (
@@ -176,6 +196,28 @@ export const preprocessDisableVersioningInput = (rawVal: unknown): unknown => {
   return safe;
 };
 
+const finalizeRowTargetVersioningInput = (
+  safe: Record<string, unknown>,
+): boolean => {
+  if ("rowId" in safe) {
+    if (safe["rowId"] === null || safe["rowId"] === undefined) {
+      Reflect.deleteProperty(safe, "rowId");
+    } else if (isDisallowedValueObject(safe["rowId"])) {
+      return false;
+    }
+  }
+
+  if (
+    !normalizeTableAndSchema(safe, ["idColumn"], (rec) => {
+      inferTableFromQualifiedColumns(rec, ["idColumn"]);
+    })
+  ) {
+    return false;
+  }
+
+  return resolveFilterAliasesAndSyntax(safe);
+};
+
 /** Preprocess raw `sqlite_check_version` parameters for `CheckVersionPostPreprocessSchema`. */
 export const preprocessCheckVersionInput = (rawVal: unknown): unknown => {
   const safe = extractTopLevelPlainRecord(rawVal);
@@ -185,25 +227,66 @@ export const preprocessCheckVersionInput = (rawVal: unknown): unknown => {
 
   moveAliasGroupsIntoCanonical(safe, CHECK_VERSION_ALIAS_GROUPS);
 
-  if ("rowId" in safe) {
-    if (safe["rowId"] === null || safe["rowId"] === undefined) {
-      Reflect.deleteProperty(safe, "rowId");
-    } else if (isDisallowedValueObject(safe["rowId"])) {
-      return INVALID_CORE_CONVENIENCE_INPUT;
+  return finalizeRowTargetVersioningInput(safe)
+    ? safe
+    : INVALID_CORE_CONVENIENCE_INPUT;
+};
+
+/** Preprocess raw `sqlite_conditional_update` parameters for `ConditionalUpdatePostPreprocessSchema`. */
+export const preprocessConditionalUpdateInput = (
+  rawVal: unknown,
+): unknown => {
+  const safe = extractTopLevelPlainRecord(rawVal);
+  if (typeof safe === "symbol") {
+    return safe;
+  }
+
+  moveAliasGroupsIntoCanonical(safe, CONDITIONAL_UPDATE_ALIAS_GROUPS);
+
+  if ("data" in safe) {
+    if (safe["data"] === null || safe["data"] === undefined) {
+      Reflect.deleteProperty(safe, "data");
+    } else {
+      const coercedData = coerceRowRecord(safe["data"]);
+      if (typeof coercedData === "symbol") {
+        return INVALID_CORE_CONVENIENCE_INPUT;
+      }
+      safe["data"] = coercedData;
     }
   }
 
-  if (
-    !normalizeTableAndSchema(safe, ["idColumn"], (rec) => {
-      inferTableFromQualifiedColumns(rec, ["idColumn"]);
-    })
-  ) {
-    return INVALID_CORE_CONVENIENCE_INPUT;
+  if (safe["expectedVersion"] === undefined && isRecord(safe["data"])) {
+    const dataObj = { ...safe["data"] };
+    if ("expectedVersion" in dataObj && Object.keys(dataObj).length > 1) {
+      safe["expectedVersion"] = dataObj["expectedVersion"];
+      Reflect.deleteProperty(dataObj, "expectedVersion");
+      safe["data"] = dataObj;
+    } else if (
+      "expected_version" in dataObj &&
+      Object.keys(dataObj).length > 1
+    ) {
+      safe["expectedVersion"] = dataObj["expected_version"];
+      Reflect.deleteProperty(dataObj, "expected_version");
+      safe["data"] = dataObj;
+    }
   }
 
-  if (!resolveFilterAliasesAndSyntax(safe)) {
-    return INVALID_CORE_CONVENIENCE_INPUT;
+  if ("expectedVersion" in safe) {
+    if (
+      safe["expectedVersion"] === null ||
+      safe["expectedVersion"] === undefined
+    ) {
+      Reflect.deleteProperty(safe, "expectedVersion");
+    } else {
+      const coercedVer = coerceOptionalExpectedVersion(safe["expectedVersion"]);
+      if (typeof coercedVer === "symbol") {
+        return INVALID_CORE_CONVENIENCE_INPUT;
+      }
+      safe["expectedVersion"] = coercedVer;
+    }
   }
 
-  return safe;
+  return finalizeRowTargetVersioningInput(safe)
+    ? safe
+    : INVALID_CORE_CONVENIENCE_INPUT;
 };
