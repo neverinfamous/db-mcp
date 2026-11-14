@@ -1,414 +1,270 @@
 /**
- * Core Upsert & BatchInsert Schemas and Row/Column Coercion Helpers
+ * Core Upsert & BatchInsert Dual-Schemas
+ *
+ * Registration schemas (`UpsertSchema`, `BatchInsertSchema`) remain pure
+ * top-level `.strict()` `ZodObject` definitions without `.default(...)` injectors
+ * so MCP `tools/list` exports complete property types/descriptions with
+ * `additionalProperties: false`. Handler validation schemas pair preprocessing
+ * (`preprocessUpsertInput`, `preprocessBatchInsertInput`) with `.strict()`
+ * post-preprocess schemas (`UpsertPostPreprocessSchema`, `BatchInsertPostPreprocessSchema`).
  */
 
 import { z } from "zod";
-import { resolveAliases } from "../../types.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import {
-  parseTableReference,
-  unquoteIdentifier,
-} from "../../../../utils/identifiers.js";
-import { coerceBoolean, coerceNumber } from "./queries.js";
+  INVALID_CORE_UPSERT_BATCH_INPUT,
+  applySchemaToTable,
+  coerceBatchRows,
+  coerceColumnList,
+  coerceOptionalBatchRows,
+  coerceOptionalColumnList,
+  coerceOptionalExpectedVersion,
+  coerceOptionalOnConflict,
+  coerceOptionalReturning,
+  coerceOptionalRowRecord,
+  coerceReturning,
+  coerceRowRecord,
+  coerceSetToArray,
+  parseColumnListString,
+  preprocessBatchInsertInput,
+  preprocessUpsertInput,
+  unwrapSingleStringIdentifiers,
+} from "./upsert-and-batch-preprocess.js";
 
-export const parseColumnListString = (raw: string): string[] | undefined => {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (
-        Array.isArray(parsed) &&
-        parsed.every((item): item is string => typeof item === "string")
-      ) {
-        return parsed;
-      }
-    } catch {
-      /* fall through */
-    }
-  }
-  if (trimmed.includes(",")) {
-    const parts: string[] = [];
-    let current = "";
-    let quoteChar: string | null = null;
-    let bracketDepth = 0;
-    let hasUnquotedComma = false;
-
-    for (let i = 0; i < trimmed.length; i++) {
-      const ch = trimmed[i] ?? "";
-      if (quoteChar !== null) {
-        current += ch;
-        if (ch === quoteChar) {
-          if (trimmed[i + 1] === quoteChar) {
-            current += trimmed[i + 1] ?? "";
-            i++;
-          } else {
-            quoteChar = null;
-          }
-        }
-        continue;
-      }
-      if (ch === '"' || ch === "'" || ch === "`") {
-        quoteChar = ch;
-        current += ch;
-      } else if (ch === "[") {
-        bracketDepth++;
-        current += ch;
-      } else if (ch === "]" && bracketDepth > 0) {
-        bracketDepth--;
-        current += ch;
-      } else if (ch === "," && bracketDepth === 0) {
-        hasUnquotedComma = true;
-        parts.push(current.trim());
-        current = "";
-      } else {
-        current += ch;
-      }
-    }
-
-    if (hasUnquotedComma && quoteChar === null && bracketDepth === 0) {
-      parts.push(current.trim());
-      const filtered = parts.filter(Boolean);
-      if (filtered.length > 0) return filtered;
-    }
-  }
-  return undefined;
+export {
+  INVALID_CORE_UPSERT_BATCH_INPUT,
+  applySchemaToTable,
+  coerceBatchRows,
+  coerceColumnList,
+  coerceReturning,
+  coerceRowRecord,
+  coerceSetToArray,
+  parseColumnListString,
+  preprocessBatchInsertInput,
+  preprocessUpsertInput,
+  unwrapSingleStringIdentifiers,
 };
 
-export const coerceSetToArray = (val: unknown): unknown => {
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    return Array.from(val as Iterable<unknown>);
-  }
-  return val;
-};
+const nullToUndefined = (val: unknown): unknown =>
+  val === null ? undefined : val;
 
-export const unwrapSingleStringIdentifiers = (
-  target: Record<string, unknown>,
-  keys: readonly string[],
-): void => {
-  for (const k of keys) {
-    const raw = target[k];
-    const unpacked = coerceSetToArray(raw);
-    if (
-      Array.isArray(unpacked) &&
-      unpacked.length === 1 &&
-      typeof unpacked[0] === "string"
-    ) {
-      target[k] = unpacked[0];
-    }
-  }
-};
+const OptionalCoreString = z.preprocess(nullToUndefined, z.string().optional());
 
-export const coerceColumnList = (val: unknown): unknown => {
-  const unpacked = coerceSetToArray(val);
-  if (typeof unpacked === "string") {
-    return parseColumnListString(unpacked) ?? unpacked;
-  }
-  return unpacked;
-};
+const rejectNonScalarObject = (val: unknown): unknown =>
+  typeof val === "object" && val !== null ? INVALID_CORE_UPSERT_BATCH_INPUT : val;
 
-export const coerceReturning = (val: unknown): unknown => {
-  const unpacked = coerceSetToArray(val);
-  if (typeof unpacked === "string") {
-    const trimmed = unpacked.trim();
-    const lower = trimmed.toLowerCase();
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
-    if (trimmed !== "") return parseColumnListString(unpacked) ?? [unpacked];
-  }
-  return coerceBoolean(unpacked);
-};
-
-export const applySchemaToTable = (target: Record<string, unknown>): void => {
-  if (
-    typeof target["schema"] === "string" &&
-    typeof target["table"] === "string" &&
-    target["table"].trim() !== ""
-  ) {
-    const rawSchemaTrimmed = target["schema"].trim();
-    const rawTableTrimmed = target["table"].trim();
-    if (rawSchemaTrimmed === "") {
-      target["table"] = `"".${rawTableTrimmed}`;
-      return;
-    }
-    const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
-    const rawTable = unquoteIdentifier(rawTableTrimmed);
-    if (
-      /^(?:main|temp)$/i.test(rawTable.trim()) &&
-      !/^(?:main|temp)$/i.test(rawSchema.trim()) &&
-      rawSchema.trim() !== "" &&
-      !/^\.+$/.test(rawSchema.trim())
-    ) {
-      const swappedSchema = rawTable.trim();
-      const swappedTable = rawSchema.trim();
-      const isSimple =
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(swappedSchema) &&
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(swappedTable);
-      target["table"] = isSimple
-        ? `${swappedSchema}.${swappedTable}`
-        : `"${swappedSchema.replace(/"/g, '""')}"."${swappedTable.replace(/"/g, '""')}"`;
-      return;
-    }
-    if (
-      rawSchema.trim() === "" ||
-      /^\.+$/.test(rawSchema.trim()) ||
-      parseTableReference(rawSchemaTrimmed).schema !== undefined
-    ) {
-      target["table"] = `"".${rawTableTrimmed}`;
-      return;
-    }
-    const parsed = parseTableReference(rawTableTrimmed);
-    if (parsed.schema === undefined) {
-      const isSimple =
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
-      target["table"] = isSimple
-        ? `${rawSchema}.${rawTable}`
-        : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
-    } else if (
-      parsed.schema === "" ||
-      parsed.schema.toLowerCase() !== rawSchema.toLowerCase()
-    ) {
-      target["table"] = `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
-    }
-  }
-};
-
-export const coerceRowRecord = (val: unknown): unknown => {
-  if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
-    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (isRecord(parsed)) return parsed;
-      } catch {
-        // Leave as original string for Zod validation error
-      }
-    }
-  }
-  return val;
-};
-
-export const coerceBatchRows = (val: unknown): unknown => {
-  const unpacked = coerceSetToArray(val);
-  if (Array.isArray(unpacked)) {
-    return unpacked.map((item) => coerceRowRecord(item));
-  }
-  if (
-    unpacked instanceof Map ||
-    Object.prototype.toString.call(unpacked) === "[object Map]"
-  ) {
-    const entries = Array.from(
-      (unpacked as Map<unknown, unknown>).entries(),
-    );
-    if (entries.length > 0) {
-      return [Object.fromEntries(entries)];
-    }
-    return unpacked;
-  }
-  if (isRecord(unpacked) && Object.keys(unpacked).length > 0) {
-    return [unpacked];
-  }
-  if (typeof unpacked === "string") {
-    const trimmed = unpacked.trim();
-    if (
-      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
-      (trimmed.startsWith("{") && trimmed.endsWith("}"))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) return parsed;
-        if (isRecord(parsed) && Object.keys(parsed).length > 0) {
-          return [parsed];
-        }
-      } catch {
-        // Leave as original string for Zod validation error
-      }
-    }
-  }
-  return unpacked;
-};
-
-export const UpsertSchema = z.preprocess(
-  (val) => {
-    const resolved = resolveAliases(val, {
-      tableName: "table",
-      table_name: "table",
-      name: "table",
-      tbl: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-      values: "data",
-      row: "data",
-      record: "data",
-      item: "data",
-      conflictColumn: "conflictColumns",
-      onConflict: "conflictColumns",
-      updateColumn: "updateColumns",
-      version: "expectedVersion",
-    });
-    if (isRecord(resolved)) {
-      const target: Record<string, unknown> = { ...resolved };
-      unwrapSingleStringIdentifiers(target, ["table", "tableName", "schema"]);
-      if (target["tableName"] === null) delete target["tableName"];
-      if (target["values"] === null) delete target["values"];
-      if (target["conflictColumns"] === null) delete target["conflictColumns"];
-      if (target["conflictColumn"] === null) delete target["conflictColumn"];
-      if (target["updateColumns"] === null) delete target["updateColumns"];
-      if (target["updateColumn"] === null) delete target["updateColumn"];
-      if (target["returning"] === null) delete target["returning"];
-      if (target["expectedVersion"] === null) delete target["expectedVersion"];
-      if (target["schema"] === null) delete target["schema"];
-      applySchemaToTable(target);
-      return target;
-    }
-    return resolved;
-  },
-  z.object({
-    table: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    tableName: z.string().optional().describe("Alias for table"),
-    data: z
-      .preprocess(coerceRowRecord, z.record(z.string(), z.unknown()))
-      .describe("Column-value pairs to insert"),
-    values: z
-      .preprocess(coerceRowRecord, z.record(z.string(), z.unknown()).optional())
-      .describe("Alias for data"),
-    conflictColumns: z
-      .preprocess(
-        coerceColumnList,
-        z.union([z.array(z.string()), z.string()]).optional(),
-      )
-      .describe(
-        "Columns that form the unique constraint (ON CONFLICT). If omitted, falls back to INSERT OR REPLACE.",
-      ),
-    conflictColumn: z
-      .preprocess(
-        coerceColumnList,
-        z.union([z.string(), z.array(z.string())]).optional(),
-      )
-      .describe("Alias for conflictColumns"),
-    updateColumns: z
-      .preprocess(
-        coerceColumnList,
-        z.union([z.array(z.string()), z.string()]).optional(),
-      )
-      .describe(
-        "Columns to update on conflict (default: all except conflict columns). Only used if conflictColumns is provided.",
-      ),
-    updateColumn: z
-      .preprocess(
-        coerceColumnList,
-        z.union([z.string(), z.array(z.string())]).optional(),
-      )
-      .describe("Alias for updateColumns"),
-    returning: z
-      .preprocess(
-        coerceReturning,
-        z.union([z.boolean(), z.array(z.string())]).optional(),
-      )
-      .describe("Columns to return, or true for all columns"),
-    expectedVersion: z
-      .preprocess(
-        coerceNumber,
-        z
-          .number()
-          .refine((n) => Number.isInteger(n), { message: "Must be an integer" })
-          .refine((n) => n >= 0, {
-            message: "expectedVersion must be at least 0",
-          })
-          .refine(
-            (n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER,
-            {
-              message:
-                "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
-            },
-          )
-          .optional(),
-      )
-      .describe(
-        "Expected _version value for optimistic concurrency control (0 expects a new row insert). Requires conflictColumns and a versioned table.",
-      ),
-  }),
+const CoreRequiredTableField = z.preprocess(
+  rejectNonScalarObject,
+  z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    }),
 );
 
-export const BatchInsertSchema = z.preprocess(
-  (val) => {
-    const resolved = resolveAliases(val, {
-      tableName: "table",
-      table_name: "table",
-      name: "table",
-      tbl: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-      data: "rows",
-      values: "rows",
-      items: "rows",
-      records: "rows",
-      conflictAction: "onConflict",
-    });
-    if (isRecord(resolved)) {
-      const target: Record<string, unknown> = { ...resolved };
-      unwrapSingleStringIdentifiers(target, ["table", "tableName", "schema"]);
-      if (target["tableName"] === null) delete target["tableName"];
-      if (target["onConflict"] === null) delete target["onConflict"];
-      if (target["returning"] === null) delete target["returning"];
-      if (target["schema"] === null) delete target["schema"];
-      applySchemaToTable(target);
-      return target;
-    }
-    return resolved;
-  },
-  z.object({
-    table: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    tableName: z.string().optional().describe("Alias for table"),
-    rows: z
-      .preprocess(
-        coerceBatchRows,
-        z.array(z.record(z.string(), z.unknown())),
-      )
-      .describe("Array of row objects to insert"),
-    onConflict: z
-      .preprocess(
-        (val) =>
-          typeof val === "string"
-            ? val
-                .trim()
-                .replace(/^([`"'])(.*)\1$/, "$2")
-                .trim()
-                .toUpperCase()
-            : val,
-        z.enum(["ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK"]).optional(),
-      )
-      .describe(
-        "Conflict resolution strategy (ABORT, FAIL, IGNORE, REPLACE, or ROLLBACK)",
-      ),
-    returning: z
-      .preprocess(
-        coerceReturning,
-        z.union([z.boolean(), z.array(z.string())]).optional(),
-      )
-      .describe("Columns to return, or true for all columns"),
-  }),
+const CoreOptionalTableAliasField = z.preprocess(
+  rejectNonScalarObject,
+  z
+    .string()
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .optional(),
 );
+
+const CoreOptionalRowRecord = z.preprocess(
+  coerceOptionalRowRecord,
+  z.record(z.string(), z.unknown()).optional(),
+);
+
+const CoreRequiredRowRecord = z.preprocess(
+  coerceRowRecord,
+  z.record(z.string(), z.unknown()),
+);
+
+const CoreOptionalBatchRows = z.preprocess(
+  coerceOptionalBatchRows,
+  z.array(z.record(z.string(), z.unknown())).optional(),
+);
+
+const CoreRequiredBatchRows = z.preprocess(
+  coerceBatchRows,
+  z.array(z.record(z.string(), z.unknown())),
+);
+
+const CoreOptionalColumnList = z.preprocess(
+  coerceOptionalColumnList,
+  z.union([z.array(z.string()), z.string()]).optional(),
+);
+
+const CoreOptionalReturning = z.preprocess(
+  coerceOptionalReturning,
+  z.union([z.boolean(), z.array(z.string())]).optional(),
+);
+
+const CoreExpectedVersionNumber = z
+  .number()
+  .int("Must be an integer")
+  .min(0, "expectedVersion must be at least 0")
+  .refine(
+    (n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER,
+    {
+      message:
+        "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+    },
+  );
+
+const CoreOptionalExpectedVersion = z.preprocess(
+  coerceOptionalExpectedVersion,
+  CoreExpectedVersionNumber.optional(),
+);
+
+const CoreOptionalOnConflict = z.preprocess(
+  coerceOptionalOnConflict,
+  z.enum(["ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK"]).optional(),
+);
+
+const sharedCoreTableAndSchemaRegistrationFields = {
+  table: OptionalCoreString.describe("Table name"),
+  tableName: OptionalCoreString.describe("Alias for table"),
+  table_name: OptionalCoreString.describe("Alias for table"),
+  name: OptionalCoreString.describe("Alias for table"),
+  tbl: OptionalCoreString.describe("Alias for table"),
+  schema: OptionalCoreString.describe(
+    "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+  ),
+  database: OptionalCoreString.describe("Alias for schema"),
+  db: OptionalCoreString.describe("Alias for schema"),
+  alias: OptionalCoreString.describe("Alias for schema"),
+};
+
+const sharedCoreTableAndSchemaPostFields = {
+  table: CoreRequiredTableField.describe("Table name"),
+  tableName: CoreOptionalTableAliasField.describe("Alias for table"),
+  table_name: CoreOptionalTableAliasField.describe("Alias for table"),
+  name: CoreOptionalTableAliasField.describe("Alias for table"),
+  tbl: CoreOptionalTableAliasField.describe("Alias for table"),
+  schema: OptionalCoreString.describe(
+    "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+  ),
+  database: OptionalCoreString.describe("Alias for schema"),
+  db: OptionalCoreString.describe("Alias for schema"),
+  alias: OptionalCoreString.describe("Alias for schema"),
+};
+
+const sharedUpsertOptionFields = {
+  conflictColumns: CoreOptionalColumnList.describe(
+    "Columns that form the unique constraint (ON CONFLICT). If omitted, falls back to INSERT OR REPLACE.",
+  ),
+  conflict_columns: CoreOptionalColumnList.describe("Alias for conflictColumns"),
+  conflictColumn: CoreOptionalColumnList.describe("Alias for conflictColumns"),
+  conflict_column: CoreOptionalColumnList.describe("Alias for conflictColumns"),
+  onConflict: CoreOptionalColumnList.describe("Alias for conflictColumns"),
+  on_conflict: CoreOptionalColumnList.describe("Alias for conflictColumns"),
+  updateColumns: CoreOptionalColumnList.describe(
+    "Columns to update on conflict (default: all except conflict columns). Only used if conflictColumns is provided.",
+  ),
+  update_columns: CoreOptionalColumnList.describe("Alias for updateColumns"),
+  updateColumn: CoreOptionalColumnList.describe("Alias for updateColumns"),
+  update_column: CoreOptionalColumnList.describe("Alias for updateColumns"),
+  returning: CoreOptionalReturning.describe(
+    "Columns to return, or true for all columns",
+  ),
+  expectedVersion: CoreOptionalExpectedVersion.describe(
+    "Expected _version value for optimistic concurrency control (0 expects a new row insert). Requires conflictColumns and a versioned table.",
+  ),
+  expected_version: CoreOptionalExpectedVersion.describe(
+    "Alias for expectedVersion",
+  ),
+  version: CoreOptionalExpectedVersion.describe("Alias for expectedVersion"),
+};
+
+/**
+ * [BOUNDARY] MCP SDK registration schema for `sqlite_upsert`.
+ * Top-level `.strict()` ZodObject with optional fields and no `.default(...)`
+ * injectors so `tools/list` exposes full JSON Schema and SDK pre-parse never
+ * rejects or clobbers documented aliases.
+ */
+export const UpsertSchema = z
+  .object({
+    ...sharedCoreTableAndSchemaRegistrationFields,
+    data: CoreOptionalRowRecord.describe("Column-value pairs to insert"),
+    values: CoreOptionalRowRecord.describe("Alias for data"),
+    row: CoreOptionalRowRecord.describe("Alias for data"),
+    record: CoreOptionalRowRecord.describe("Alias for data"),
+    item: CoreOptionalRowRecord.describe("Alias for data"),
+    ...sharedUpsertOptionFields,
+  })
+  .strict();
+
+/** Strict post-preprocess schema for `sqlite_upsert`. */
+export const UpsertPostPreprocessSchema = z
+  .object({
+    ...sharedCoreTableAndSchemaPostFields,
+    data: CoreRequiredRowRecord.describe("Column-value pairs to insert"),
+    values: CoreOptionalRowRecord.describe("Alias for data"),
+    row: CoreOptionalRowRecord.describe("Alias for data"),
+    record: CoreOptionalRowRecord.describe("Alias for data"),
+    item: CoreOptionalRowRecord.describe("Alias for data"),
+    ...sharedUpsertOptionFields,
+  })
+  .strict();
+
+/** Handler-side validation schema for `sqlite_upsert`. */
+export const UpsertValidationSchema = z.preprocess(
+  preprocessUpsertInput,
+  UpsertPostPreprocessSchema,
+);
+
+const sharedBatchInsertOptionFields = {
+  onConflict: CoreOptionalOnConflict.describe(
+    "Conflict resolution strategy (ABORT, FAIL, IGNORE, REPLACE, or ROLLBACK)",
+  ),
+  on_conflict: CoreOptionalOnConflict.describe("Alias for onConflict"),
+  conflictAction: CoreOptionalOnConflict.describe("Alias for onConflict"),
+  conflict_action: CoreOptionalOnConflict.describe("Alias for onConflict"),
+  returning: CoreOptionalReturning.describe(
+    "Columns to return, or true for all columns",
+  ),
+};
+
+/**
+ * [BOUNDARY] MCP SDK registration schema for `sqlite_batch_insert`.
+ * Top-level `.strict()` ZodObject with optional fields and no `.default(...)`
+ * injectors so `tools/list` exposes full JSON Schema and SDK pre-parse never
+ * rejects or clobbers documented aliases.
+ */
+export const BatchInsertSchema = z
+  .object({
+    ...sharedCoreTableAndSchemaRegistrationFields,
+    rows: CoreOptionalBatchRows.describe("Array of row objects to insert"),
+    data: CoreOptionalBatchRows.describe("Alias for rows"),
+    values: CoreOptionalBatchRows.describe("Alias for rows"),
+    items: CoreOptionalBatchRows.describe("Alias for rows"),
+    records: CoreOptionalBatchRows.describe("Alias for rows"),
+    ...sharedBatchInsertOptionFields,
+  })
+  .strict();
+
+/** Strict post-preprocess schema for `sqlite_batch_insert`. */
+export const BatchInsertPostPreprocessSchema = z
+  .object({
+    ...sharedCoreTableAndSchemaPostFields,
+    rows: CoreRequiredBatchRows.describe("Array of row objects to insert"),
+    data: CoreOptionalBatchRows.describe("Alias for rows"),
+    values: CoreOptionalBatchRows.describe("Alias for rows"),
+    items: CoreOptionalBatchRows.describe("Alias for rows"),
+    records: CoreOptionalBatchRows.describe("Alias for rows"),
+    ...sharedBatchInsertOptionFields,
+  })
+  .strict();
+
+/** Handler-side validation schema for `sqlite_batch_insert`. */
+export const BatchInsertValidationSchema = z.preprocess(
+  preprocessBatchInsertInput,
+  BatchInsertPostPreprocessSchema,
+);
+
+export type UpsertInput = z.infer<typeof UpsertValidationSchema>;
+export type BatchInsertInput = z.infer<typeof BatchInsertValidationSchema>;

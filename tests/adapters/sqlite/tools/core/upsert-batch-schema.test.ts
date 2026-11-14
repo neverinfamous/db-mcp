@@ -1,0 +1,750 @@
+/**
+ * Dual-schema MCP registration, preprocessing edge cases, E2E InMemoryTransport,
+ * and Code Mode parity tests for `sqlite_upsert` and `sqlite_batch_insert`
+ * across both Native and WASM SQLite adapters.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  BatchInsertPostPreprocessSchema,
+  BatchInsertSchema,
+  BatchInsertValidationSchema,
+  UpsertPostPreprocessSchema,
+  UpsertSchema,
+  UpsertValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/core.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+
+function parseToolResponse(result: unknown): Record<string, unknown> {
+  if (!isRecord(result)) {
+    throw new Error("Unexpected MCP tool response shape");
+  }
+  if (isRecord(result["structuredContent"])) {
+    return result["structuredContent"];
+  }
+  if (!Array.isArray(result["content"])) {
+    throw new Error("Missing content in MCP tool response");
+  }
+  const first: unknown = result["content"][0];
+  if (
+    !isRecord(first) ||
+    first["type"] !== "text" ||
+    typeof first["text"] !== "string"
+  ) {
+    throw new Error("Missing text content in MCP tool response");
+  }
+  const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+    first["text"],
+  );
+  const rawJson = match?.[1] ?? first["text"];
+  const parsed: unknown = JSON.parse(rawJson);
+  if (!isRecord(parsed)) {
+    throw new Error("Expected JSON object in MCP tool response text");
+  }
+  return parsed;
+}
+
+async function createBackendAdapter(
+  backend: "native" | "wasm",
+): Promise<{
+  adapter: SqliteAdapter | NativeSqliteAdapter;
+  cleanup: () => Promise<void>;
+}> {
+  if (backend === "native") {
+    const tempDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "db-mcp-upsert-batch-native-"),
+    );
+    const adapter = new NativeSqliteAdapter();
+    await adapter.connect({
+      type: "sqlite",
+      connectionString: path.join(tempDir, "test.db"),
+    });
+    return {
+      adapter,
+      cleanup: async () => {
+        await adapter.disconnect();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      },
+    };
+  }
+  const adapter = new SqliteAdapter();
+  await adapter.connect({
+    type: "sqlite",
+    connectionString: ":memory:",
+  });
+  return {
+    adapter,
+    cleanup: async () => {
+      await adapter.disconnect();
+    },
+  };
+}
+
+async function createMcpPair(
+  adapter: SqliteAdapter | NativeSqliteAdapter,
+): Promise<{
+  mcpServer: McpServer;
+  client: Client;
+  close: () => Promise<void>;
+}> {
+  const mcpServer = new McpServer({
+    name: "db-mcp-upsert-batch-test",
+    version: "1.0.0",
+  });
+  applyErrorPatch(mcpServer);
+  adapter.registerTools(mcpServer, parseToolFilter("core"));
+
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  const client = new Client({
+    name: "upsert-batch-test-client",
+    version: "1.0.0",
+  });
+
+  await Promise.all([
+    mcpServer.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+
+  return {
+    mcpServer,
+    client,
+    close: async () => {
+      await Promise.all([client.close(), mcpServer.close()]);
+    },
+  };
+}
+
+afterEach(() => {
+  clearToolScopes();
+});
+
+describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
+  it("keeps registration schemas as pure strict ZodObjects with complete JSON Schema properties and zero defaults", () => {
+    expect(UpsertSchema).toBeInstanceOf(z.ZodObject);
+    expect(UpsertPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
+    expect(BatchInsertSchema).toBeInstanceOf(z.ZodObject);
+    expect(BatchInsertPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
+
+    const upsertJson = z.toJSONSchema(UpsertSchema, { io: "input" });
+    expect(upsertJson.additionalProperties).toBe(false);
+    expect(Object.keys(upsertJson.properties ?? {}).sort()).toEqual([
+      "alias",
+      "conflictColumn",
+      "conflictColumns",
+      "conflict_column",
+      "conflict_columns",
+      "data",
+      "database",
+      "db",
+      "expectedVersion",
+      "expected_version",
+      "item",
+      "name",
+      "onConflict",
+      "on_conflict",
+      "record",
+      "returning",
+      "row",
+      "schema",
+      "table",
+      "tableName",
+      "table_name",
+      "tbl",
+      "updateColumn",
+      "updateColumns",
+      "update_column",
+      "update_columns",
+      "values",
+      "version",
+    ]);
+
+    for (const [key, prop] of Object.entries(upsertJson.properties ?? {})) {
+      if (!isRecord(prop)) {
+        throw new Error(`Expected JSON Schema object for UpsertSchema.${key}`);
+      }
+      expect(typeof prop["description"]).toBe("string");
+      expect(prop["default"]).toBeUndefined();
+    }
+
+    expect(upsertJson.properties?.["table"]).toEqual({
+      description: "Table name",
+      type: "string",
+    });
+    expect(upsertJson.properties?.["data"]).toEqual({
+      description: "Column-value pairs to insert",
+      type: "object",
+      propertyNames: { type: "string" },
+      additionalProperties: {},
+    });
+    expect(upsertJson.properties?.["conflictColumns"]).toEqual({
+      description:
+        "Columns that form the unique constraint (ON CONFLICT). If omitted, falls back to INSERT OR REPLACE.",
+      anyOf: [
+        { type: "array", items: { type: "string" } },
+        { type: "string" },
+      ],
+    });
+    expect(upsertJson.properties?.["returning"]).toEqual({
+      description: "Columns to return, or true for all columns",
+      anyOf: [
+        { type: "boolean" },
+        { type: "array", items: { type: "string" } },
+      ],
+    });
+    expect(upsertJson.properties?.["expectedVersion"]).toEqual({
+      description:
+        "Expected _version value for optimistic concurrency control (0 expects a new row insert). Requires conflictColumns and a versioned table.",
+      type: "integer",
+      minimum: 0,
+      maximum: Number.MAX_SAFE_INTEGER,
+    });
+
+    const batchJson = z.toJSONSchema(BatchInsertSchema, { io: "input" });
+    expect(batchJson.additionalProperties).toBe(false);
+    expect(Object.keys(batchJson.properties ?? {}).sort()).toEqual([
+      "alias",
+      "conflictAction",
+      "conflict_action",
+      "data",
+      "database",
+      "db",
+      "items",
+      "name",
+      "onConflict",
+      "on_conflict",
+      "records",
+      "returning",
+      "rows",
+      "schema",
+      "table",
+      "tableName",
+      "table_name",
+      "tbl",
+      "values",
+    ]);
+
+    for (const [key, prop] of Object.entries(batchJson.properties ?? {})) {
+      if (!isRecord(prop)) {
+        throw new Error(
+          `Expected JSON Schema object for BatchInsertSchema.${key}`,
+        );
+      }
+      expect(typeof prop["description"]).toBe("string");
+      expect(prop["default"]).toBeUndefined();
+    }
+
+    expect(batchJson.properties?.["rows"]).toEqual({
+      description: "Array of row objects to insert",
+      type: "array",
+      items: {
+        type: "object",
+        propertyNames: { type: "string" },
+        additionalProperties: {},
+      },
+    });
+    expect(batchJson.properties?.["onConflict"]).toEqual({
+      description:
+        "Conflict resolution strategy (ABORT, FAIL, IGNORE, REPLACE, or ROLLBACK)",
+      type: "string",
+      enum: ["ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK"],
+    });
+  });
+
+  it("normalizes UpsertValidationSchema aliases, coercions, and idempotency", () => {
+    const raw = {
+      name: "users",
+      database: "main",
+      row: new Map<string, unknown>([
+        ["id", 1],
+        ["email", "a@example.com"],
+      ]),
+      conflict_columns: "id",
+      update_column: '["email"]',
+      version: "0",
+      returning: "id, email",
+    };
+
+    const once = UpsertValidationSchema.parse(raw);
+    const twice = UpsertValidationSchema.parse(once);
+    expect(once).toEqual({
+      table: "main.users",
+      data: { id: 1, email: "a@example.com" },
+      conflictColumns: "id",
+      updateColumns: ["email"],
+      expectedVersion: 0,
+      returning: ["id", "email"],
+    });
+    expect(twice).toEqual(once);
+
+    expect(
+      UpsertValidationSchema.parse({
+        table: " ",
+        tbl: ["items"],
+        schema: "",
+        db: "temp",
+        data: null,
+        values: '{"id":2}',
+        conflictColumns: null,
+        updateColumns: null,
+        expectedVersion: -0,
+        returning: null,
+      }),
+    ).toEqual({
+      table: "temp.items",
+      data: { id: 2 },
+      expectedVersion: 0,
+    });
+  });
+
+  it("normalizes BatchInsertValidationSchema aliases, coercions, and idempotency", () => {
+    const raw = {
+      tbl: "users",
+      alias: "main",
+      records: new Set([
+        new Map<string, unknown>([
+          ["id", 1],
+          ["name", "Alice"],
+        ]),
+      ]),
+      conflict_action: "'ignore'",
+      returning: "true",
+    };
+
+    const once = BatchInsertValidationSchema.parse(raw);
+    const twice = BatchInsertValidationSchema.parse(once);
+    expect(once).toEqual({
+      table: "main.users",
+      rows: [{ id: 1, name: "Alice" }],
+      onConflict: "IGNORE",
+      returning: true,
+    });
+    expect(twice).toEqual(once);
+
+    expect(
+      BatchInsertValidationSchema.parse({
+        table: "items",
+        rows: [],
+        onConflict: null,
+        returning: null,
+        schema: null,
+      }),
+    ).toEqual({
+      table: "items",
+      rows: [],
+    });
+
+    expect(
+      BatchInsertValidationSchema.parse({
+        table: "items",
+        rows: null,
+        data: { id: 5, name: "SingleObj" },
+        onConflict: "REPLACE",
+        conflictAction: "",
+      }),
+    ).toEqual({
+      table: "items",
+      rows: [{ id: 5, name: "SingleObj" }],
+      onConflict: "REPLACE",
+    });
+  });
+
+  it("rejects non-plain objects, dirty containers, Symbol/__proto__ keys, invalid expectedVersion, and unknown keys", () => {
+    class CustomInput {
+      table = "users";
+      data = { id: 1 };
+    }
+    const protoObj = Object.create({ table: "users", data: { id: 1 } });
+
+    for (const invalidUpsert of [
+      null,
+      undefined,
+      "users",
+      123,
+      [],
+      new Set(["users"]),
+      new Map([["table", "users"]]),
+      new Date(),
+      /users/,
+      new Uint8Array([1]),
+      new CustomInput(),
+      protoObj,
+      { table: "users", data: { id: 1 }, [Symbol("extra")]: 1 },
+      JSON.parse('{"__proto__":{"polluted":true},"table":"users","data":{"id":1}}'),
+      { table: "users" },
+      { table: "users", data: null },
+      { data: { id: 1 } },
+      { table: "   ", data: { id: 1 } },
+      { table: ["a", "b"], data: { id: 1 } },
+      { table: Object.assign(["users"], { extra: 1 }), data: { id: 1 } },
+      { table: Object.assign(new Set(["users"]), { extra: 1 }), data: { id: 1 } },
+      { table: "users", data: new Date() },
+      { table: "users", data: [1, 2] },
+      { table: "users", data: new Set(["a"]) },
+      { table: "users", data: Object.create({ id: 1 }) },
+      { table: "users", data: { [Symbol("col")]: 1 } },
+      {
+        table: "users",
+        data: JSON.parse('{"__proto__":{"x":1},"id":1}'),
+      },
+      {
+        table: "users",
+        data: Object.assign(new Map([["id", 1]]), { extra: 1 }),
+      },
+      { table: "users", data: new Map([[Symbol("k"), 1]]) },
+      { table: "users", data: new Map([["__proto__", 1]]) },
+      { table: "users", data: { id: 1 }, expectedVersion: 1.5 },
+      { table: "users", data: { id: 1 }, expectedVersion: -1 },
+      { table: "users", data: { id: 1 }, expectedVersion: "0x10" },
+      { table: "users", data: { id: 1 }, expectedVersion: "" },
+      { table: "users", data: { id: 1 }, expectedVersion: true },
+      { table: "users", data: { id: 1 }, expectedVersion: [] },
+      { table: "users", data: { id: 1 }, expectedVersion: Number.MAX_SAFE_INTEGER },
+      {
+        table: "users",
+        data: { id: 1 },
+        conflictColumns: Object.assign(["id"], { extra: 1 }),
+      },
+      { table: "users", data: { id: 1 }, bogusParam: true },
+      { table: "users", data: { id: 1 }, conflictAction: "IGNORE" },
+    ]) {
+      expect(UpsertValidationSchema.safeParse(invalidUpsert).success).toBe(
+        false,
+      );
+    }
+
+    for (const invalidBatch of [
+      null,
+      undefined,
+      [],
+      new Date(),
+      new CustomInput(),
+      protoObj,
+      { table: "users", rows: [{ id: 1 }], [Symbol("extra")]: 1 },
+      JSON.parse('{"__proto__":{"polluted":true},"table":"users","rows":[{"id":1}]}'),
+      { table: "users" },
+      { table: "users", rows: null },
+      { table: "users", rows: {} },
+      { table: "users", rows: new Map() },
+      { table: "users", rows: Object.assign([{ id: 1 }], { extra: 1 }) },
+      {
+        table: "users",
+        rows: Object.assign(new Set([{ id: 1 }]), { extra: 1 }),
+      },
+      { table: "users", rows: [new Date()] },
+      { table: "users", rows: [JSON.parse('{"__proto__":{"x":1},"id":1}')] },
+      { table: "users", rows: [{ id: 1 }], onConflict: "INVALID" },
+      { table: "users", rows: [{ id: 1 }], onConflict: "" },
+      { table: "users", rows: [{ id: 1 }], bogusParam: true },
+      { table: "users", rows: [{ id: 1 }], expectedVersion: 1 },
+    ]) {
+      expect(BatchInsertValidationSchema.safeParse(invalidBatch).success).toBe(
+        false,
+      );
+    }
+  });
+});
+
+describe.each(["native", "wasm"] as const)(
+  "E2E McpServer + InMemoryTransport + Code Mode (%s backend)",
+  (backend) => {
+    it("exposes complete MCP tools/list definitions and executes happy paths, attached schema swaps, OCC, and structured errors", async () => {
+      const { adapter, cleanup } = await createBackendAdapter(backend);
+      const pair = await createMcpPair(adapter);
+
+      try {
+        const listed = await pair.client.listTools();
+        const upsertTool = listed.tools.find((t) => t.name === "sqlite_upsert");
+        const batchTool = listed.tools.find(
+          (t) => t.name === "sqlite_batch_insert",
+        );
+
+        expect(upsertTool?.inputSchema.additionalProperties).toBe(false);
+        expect(
+          Object.keys(upsertTool?.inputSchema.properties ?? {}).length,
+        ).toBeGreaterThanOrEqual(20);
+        expect(upsertTool?.inputSchema.properties?.["data"]).toMatchObject({
+          type: "object",
+          description: "Column-value pairs to insert",
+        });
+
+        expect(batchTool?.inputSchema.additionalProperties).toBe(false);
+        expect(
+          Object.keys(batchTool?.inputSchema.properties ?? {}).length,
+        ).toBeGreaterThanOrEqual(15);
+        expect(batchTool?.inputSchema.properties?.["onConflict"]).toMatchObject({
+          type: "string",
+          enum: ["ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK"],
+        });
+
+        await adapter.executeWriteQuery(
+          "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT DEFAULT 'default_note')",
+        );
+        const attachTool = adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_attach_database");
+        if (attachTool === undefined) {
+          throw new Error("Expected sqlite_attach_database tool definition");
+        }
+        const attachRes = await attachTool.handler(
+          { path: ":memory:", alias: "auxdb" },
+          {
+            timestamp: new Date(),
+            requestId: "attach-auxdb",
+            scopes: ["read", "write", "admin"],
+          },
+        );
+        expect(attachRes).toMatchObject({ success: true });
+        await adapter.executeWriteQuery(
+          "CREATE TABLE auxdb.aux_items (id INTEGER PRIMARY KEY, label TEXT)",
+        );
+
+        // 1. Batch insert with inconsistent columns + returning
+        const batchRes = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "items",
+              rows: [
+                { id: 1, name: "Alpha" },
+                { id: 2, name: "Beta", note: "custom" },
+              ],
+              returning: ["id", "name", "note"],
+            },
+          }),
+        );
+        expect(batchRes["success"]).toBe(true);
+        expect(batchRes["rowsAffected"]).toBe(2);
+        expect(batchRes["rows"]).toEqual([
+          { id: 1, name: "Alpha", note: "default_note" },
+          { id: 2, name: "Beta", note: "custom" },
+        ]);
+
+        // 2. Batch insert onConflict IGNORE
+        const ignoreRes = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_batch_insert",
+            arguments: {
+              tableName: "items",
+              data: [
+                { id: 1, name: "Dup" },
+                { id: 3, name: "Gamma" },
+              ],
+              conflictAction: "ignore",
+              returning: true,
+            },
+          }),
+        );
+        expect(ignoreRes["success"]).toBe(true);
+        expect(ignoreRes["rowsAffected"]).toBe(1);
+        expect(ignoreRes["rows"]).toEqual([
+          { id: 3, name: "Gamma", note: "default_note" },
+        ]);
+
+        // 3. Upsert with ON CONFLICT DO UPDATE + aliases + swapped attached schema
+        const upsertUpdateRes = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_upsert",
+            arguments: {
+              name: "items",
+              row: { id: 2, name: "Beta Updated", note: "ignored_col" },
+              conflictColumns: ["id"],
+              updateColumns: ["name"],
+              returning: ["id", "name", "note"],
+            },
+          }),
+        );
+        expect(upsertUpdateRes["success"]).toBe(true);
+        expect(upsertUpdateRes["rows"]).toEqual([
+          { id: 2, name: "Beta Updated", note: "custom" },
+        ]);
+
+        const swappedAttachedUpsert = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_upsert",
+            arguments: {
+              tbl: "auxdb",
+              db: "aux_items",
+              values: { id: 10, label: "SwappedAttached" },
+              conflictColumns: ["id"],
+              returning: true,
+            },
+          }),
+        );
+        expect(swappedAttachedUpsert["success"]).toBe(true);
+        expect(swappedAttachedUpsert["rows"]).toEqual([
+          { id: 10, label: "SwappedAttached" },
+        ]);
+
+        // 4. OCC versioning via MCP
+        const verEnable = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_enable_versioning",
+            arguments: { table: "items" },
+          }),
+        );
+        expect(verEnable["success"]).toBe(true);
+
+        const occInsert = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_upsert",
+            arguments: {
+              table: "items",
+              data: { id: 4, name: "Delta" },
+              conflictColumns: ["id"],
+              expectedVersion: 0,
+              returning: ["id", "name"],
+            },
+          }),
+        );
+        expect(occInsert["success"]).toBe(true);
+        expect(occInsert["rows"]).toEqual([{ id: 4, name: "Delta" }]);
+
+        const occConflict = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_upsert",
+            arguments: {
+              table: "items",
+              data: { id: 4, name: "Stale" },
+              conflictColumns: ["id"],
+              expectedVersion: 0,
+            },
+          }),
+        );
+        expect(occConflict["success"]).toBe(false);
+        expect(occConflict["code"]).toBe("CONFLICT_ERROR");
+
+        // 5. Unknown keys & invalid inputs return structured VALIDATION_ERROR over MCP (never raw -32602 or silent pass)
+        for (const call of [
+          { name: "sqlite_upsert", arguments: {} },
+          { name: "sqlite_batch_insert", arguments: {} },
+          {
+            name: "sqlite_upsert",
+            arguments: {
+              table: "items",
+              data: { id: 5, name: "Bad" },
+              bogusParam: true,
+            },
+          },
+          {
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "items",
+              rows: [{ id: 6, name: "Bad" }],
+              bogusParam: true,
+            },
+          },
+          {
+            name: "sqlite_upsert",
+            arguments: { table: "   ", data: { id: 5, name: "BlankTable" } },
+          },
+          {
+            name: "sqlite_upsert",
+            arguments: {
+              table: "items",
+              data: { id: 5, name: "ManualVer", _version: 9 },
+              conflictColumns: ["id"],
+              expectedVersion: 0,
+            },
+          },
+          {
+            name: "sqlite_batch_insert",
+            arguments: { table: "items", onConflict: "NOPE", rows: [] },
+          },
+        ]) {
+          const rawRes = await pair.client.callTool(call);
+          const err = parseToolResponse(rawRes);
+          expect(err["success"]).toBe(false);
+          expect(err["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        const replaceVersionedErr = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "items",
+              rows: [{ id: 1, name: "ReplaceVersioned" }],
+              onConflict: "REPLACE",
+            },
+          }),
+        );
+        expect(replaceVersionedErr["success"]).toBe(false);
+        expect(replaceVersionedErr["code"]).toBe("CONFLICT_ERROR");
+
+        const missingTblErr = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_upsert",
+            arguments: { table: "does_not_exist", data: { id: 1 } },
+          }),
+        );
+        expect(missingTblErr["success"]).toBe(false);
+        expect(missingTblErr["code"]).toBe("TABLE_NOT_FOUND");
+
+        const sysTblErr = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "sqlite_master",
+              rows: [{ name: "x" }],
+            },
+          }),
+        );
+        expect(sysTblErr["success"]).toBe(false);
+        expect(sysTblErr["code"]).toBe("SYSTEM_TABLE_PROTECTED");
+
+        // 6. Code Mode parity
+        const api = createSqliteApi(adapter.getToolDefinitions());
+        const cmBatch = await api.core.batchInsert(
+          "auxdb",
+          "aux_items",
+          [{ id: 11, label: "FromCodeMode" }],
+          "ABORT",
+          ["id", "label"],
+        );
+        expect(cmBatch).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+          rows: [{ id: 11, label: "FromCodeMode" }],
+        });
+
+        const cmUpsert = await api.core.upsert(
+          "auxdb",
+          "aux_items",
+          { id: 11, label: "UpdatedFromCodeMode" },
+          ["id"],
+          true,
+        );
+        expect(cmUpsert).toMatchObject({
+          success: true,
+          rows: [{ id: 11, label: "UpdatedFromCodeMode" }],
+        });
+
+        const cmBogus = await api.core.upsert({
+          table: "items",
+          data: { id: 9, name: "Invalid" },
+          bogusKey: 1,
+        });
+        expect(cmBogus).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+      } finally {
+        await pair.close();
+        await cleanup();
+      }
+    });
+  },
+);

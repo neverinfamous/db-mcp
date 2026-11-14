@@ -17,7 +17,16 @@ export {
   type ReadQueryInput,
   type WriteQueryInput,
 } from "./queries.js";
-export { UpsertSchema, BatchInsertSchema } from "./upsert-and-batch.js";
+export {
+  UpsertSchema,
+  UpsertPostPreprocessSchema,
+  UpsertValidationSchema,
+  BatchInsertSchema,
+  BatchInsertPostPreprocessSchema,
+  BatchInsertValidationSchema,
+  type UpsertInput,
+  type BatchInsertInput,
+} from "./upsert-and-batch.js";
 export { CountSchema, ExistsSchema, TruncateSchema } from "./convenience.js";
 export { DateAddSchema, DateDiffSchema } from "./datetime.js";
 export * from "./versioning.js";
