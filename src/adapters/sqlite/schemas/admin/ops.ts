@@ -18,20 +18,11 @@ import {
   OptionalOptimizeBoolean,
   preprocessOptimizeInput,
 } from "./integrity-optimize-preprocess.js";
-
-const coerceBoolean = (rawVal: unknown): unknown => {
-  const val = unwrapSingleItem(rawVal);
-  if (val === null) return undefined;
-  if (typeof val === "string") {
-    const lower = val.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
-    if (lower === "") return undefined;
-    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
-    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
-  }
-  if (typeof val === "number") return val === 1 ? true : val === 0 ? false : val;
-  if (typeof val === "bigint") return val === 1n ? true : val === 0n ? false : val;
-  return val;
-};
+import {
+  preprocessVacuumInput,
+  VacuumAnalyzeField,
+  vacuumSchemaField,
+} from "./vacuum-preprocess.js";
 
 export const AnalyzeSchema = z
   .object({
@@ -129,52 +120,35 @@ export const OptimizeValidationSchema = z.preprocess(
   OptimizePostPreprocessSchema,
 );
 
-const vacuumSchemaField = z.preprocess(
-  unwrapSingleItem,
-  z.string().trim().min(1, "Schema cannot be empty").max(100, "Schema name exceeds maximum allowed length of 100 characters"),
-);
+export const VacuumSchema = z
+  .object({
+    schema: OptionalAdminString.describe(
+      "Specific schema to vacuum (e.g., 'main' or an attached database name). Defaults to main.",
+    ),
+    database: OptionalAdminString.describe("Alias for schema"),
+    alias: OptionalAdminString.describe("Alias for schema"),
+    db: OptionalAdminString.describe("Alias for schema"),
+    analyze: OptionalOptimizeBoolean.describe("Run ANALYZE after VACUUM"),
+  })
+  .strict();
 
-const unwrapVacuumInput = (val: unknown): unknown => {
-  if (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]") {
-    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
-  }
-  const listVal =
-    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
-      ? Array.from(val as Iterable<unknown>)
-      : Array.isArray(val) ? (val as unknown[]) : undefined;
-  if (listVal !== undefined) {
-    if (listVal.length === 0) return {};
-    if (listVal.length === 1) {
-      if (isRecord(listVal[0])) return listVal[0];
-      return typeof coerceBoolean(listVal[0]) === "boolean" ? { analyze: listVal[0] } : { schema: listVal[0] };
-    }
-    if (listVal.length >= 2) {
-      return typeof coerceBoolean(listVal[0]) === "boolean"
-        ? { analyze: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { schema: listVal[1] }) }
-        : { schema: listVal[0], ...(isRecord(listVal[1]) ? listVal[1] : { analyze: listVal[1] }) };
-    }
-  }
-  return val;
-};
+export const VacuumPostPreprocessSchema = z
+  .object({
+    schema: vacuumSchemaField
+      .optional()
+      .describe(
+        "Specific schema to vacuum (e.g., 'main' or an attached database name). Defaults to main.",
+      ),
+    database: vacuumSchemaField.optional().describe("Alias for schema"),
+    alias: vacuumSchemaField.optional().describe("Alias for schema"),
+    db: vacuumSchemaField.optional().describe("Alias for schema"),
+    analyze: VacuumAnalyzeField.describe("Run ANALYZE after VACUUM"),
+  })
+  .strict();
 
-export const VacuumSchema = z.preprocess(
-  (rawVal) => {
-    const val = unwrapVacuumInput(rawVal);
-    const resolved = stripNullOptionalFields(
-      resolveAliasesMoved(val ?? {}, { database: "schema", alias: "schema", db: "schema" }),
-      ["schema", "database", "alias", "db", "analyze"],
-    );
-    return stripBlankAliasGroups(resolved, [ADMIN_SCH_KEYS]);
-  },
-  z
-    .object({
-      schema: vacuumSchemaField.optional().describe("Specific schema to vacuum (e.g., 'main' or an attached database name). Defaults to main."),
-      database: vacuumSchemaField.optional().describe("Alias for schema"),
-      alias: vacuumSchemaField.optional().describe("Alias for schema"),
-      db: vacuumSchemaField.optional().describe("Alias for schema"),
-      analyze: z.preprocess(coerceBoolean, z.boolean().optional().default(true)).describe("Run ANALYZE after VACUUM"),
-    })
-    .strict(),
+export const VacuumValidationSchema = z.preprocess(
+  preprocessVacuumInput,
+  VacuumPostPreprocessSchema,
 );
 
 const unwrapPathQuotes = (rawVal: unknown): unknown => {
@@ -472,7 +446,7 @@ export const WalOutputSchema = z
 
 export type AnalyzeInput = z.infer<typeof AnalyzeValidationSchema>;
 export type OptimizeInput = z.infer<typeof OptimizeValidationSchema>;
-export type VacuumInput = z.infer<typeof VacuumSchema>;
+export type VacuumInput = z.infer<typeof VacuumValidationSchema>;
 export type VacuumIntoCopyInput = z.infer<typeof VacuumIntoCopySchema>;
 export type ReindexInput = z.infer<typeof ReindexSchema>;
 export type WalInput = z.infer<typeof WalSchema>;

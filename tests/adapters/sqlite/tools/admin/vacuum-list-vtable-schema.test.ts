@@ -1,0 +1,678 @@
+/**
+ * Dual-schema, security hardening, MCP InMemoryTransport wire parity, and
+ * Native/WASM/Code Mode tests for `sqlite_vacuum` and `sqlite_list_virtual_tables`.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { z } from "zod";
+import {
+  VacuumPostPreprocessSchema,
+  VacuumSchema,
+  VacuumValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/admin.js";
+import {
+  ListVirtualTablesPostPreprocessSchema,
+  ListVirtualTablesSchema,
+  ListVirtualTablesValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/virtual.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../../utils/test-adapter.js";
+
+class CustomBox {
+  schema = "main";
+  pattern = "test_%";
+  analyze = false;
+}
+
+function parseMcpText(result: unknown): Record<string, unknown> {
+  if (!isRecord(result) || !Array.isArray(result["content"])) {
+    throw new Error("Expected MCP callTool result with content array");
+  }
+  const first: unknown = result["content"][0];
+  const rawText =
+    isRecord(first) && typeof first["text"] === "string" ? first["text"] : "{}";
+  const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+    rawText,
+  );
+  const parsed: unknown = JSON.parse(match?.[1] ?? rawText);
+  if (!isRecord(parsed)) {
+    throw new Error("Expected JSON object in MCP tool response");
+  }
+  return parsed;
+}
+
+async function createMcpPair(
+  adapter: NativeSqliteAdapter | TestAdapter,
+  name: string,
+): Promise<{
+  mcpServer: McpServer;
+  client: Client;
+  close: () => Promise<void>;
+}> {
+  const mcpServer = new McpServer({ name, version: "1.0.0" });
+  applyErrorPatch(mcpServer);
+  adapter.registerTools(mcpServer, parseToolFilter("admin"));
+
+  const client = new Client({ name: `${name}-client`, version: "1.0.0" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await Promise.all([
+    mcpServer.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+  return {
+    mcpServer,
+    client,
+    close: async () => {
+      await client.close().catch(() => undefined);
+      await mcpServer.close().catch(() => undefined);
+    },
+  };
+}
+
+function makeDirtyArray(values: unknown[]): unknown[] {
+  return Object.assign([...values], { extra: "dirty" });
+}
+
+function makeDirtySet(values: unknown[]): Set<unknown> {
+  return Object.assign(new Set(values), { extra: "dirty" });
+}
+
+function makeDirtyMap(entries: [unknown, unknown][]): Map<unknown, unknown> {
+  return Object.assign(new Map(entries), { extra: "dirty" });
+}
+
+function makeOwnProtoObject(base: Record<string, unknown>): Record<string, unknown> {
+  const obj: Record<string, unknown> = { ...base };
+  Object.defineProperty(obj, "__proto__", {
+    value: { polluted: true },
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+  return obj;
+}
+
+describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () => {
+  it("exports pure top-level strict ZodObjects with full JSON Schema descriptions and types", () => {
+    expect(VacuumSchema).toBeInstanceOf(z.ZodObject);
+    expect(ListVirtualTablesSchema).toBeInstanceOf(z.ZodObject);
+    expect(VacuumPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
+    expect(ListVirtualTablesPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
+
+    const vacJson = z.toJSONSchema(VacuumSchema) as Record<string, unknown>;
+    expect(vacJson["additionalProperties"]).toBe(false);
+    const vacProps = vacJson["properties"];
+    expect(isRecord(vacProps)).toBe(true);
+    if (isRecord(vacProps)) {
+      expect(Object.keys(vacProps)).toEqual([
+        "schema",
+        "database",
+        "alias",
+        "db",
+        "analyze",
+      ]);
+      for (const [key, prop] of Object.entries(vacProps)) {
+        expect(isRecord(prop)).toBe(true);
+        if (isRecord(prop)) {
+          expect(typeof prop["description"]).toBe("string");
+          expect(String(prop["description"]).length).toBeGreaterThan(0);
+          expect(prop["type"]).toBe(key === "analyze" ? "boolean" : "string");
+        }
+      }
+    }
+
+    const vtableJson = z.toJSONSchema(ListVirtualTablesSchema) as Record<
+      string,
+      unknown
+    >;
+    expect(vtableJson["additionalProperties"]).toBe(false);
+    const vtProps = vtableJson["properties"];
+    expect(isRecord(vtProps)).toBe(true);
+    if (isRecord(vtProps)) {
+      expect(Object.keys(vtProps)).toEqual([
+        "pattern",
+        "filter",
+        "like",
+        "query",
+        "search",
+        "name",
+        "tableName",
+        "table",
+        "tbl",
+        "vtable",
+        "virtualTable",
+        "target",
+        "where",
+        "whereClause",
+        "schema",
+        "database",
+        "db",
+        "alias",
+      ]);
+      for (const prop of Object.values(vtProps)) {
+        expect(isRecord(prop)).toBe(true);
+        if (isRecord(prop)) {
+          expect(typeof prop["description"]).toBe("string");
+          expect(String(prop["description"]).length).toBeGreaterThan(0);
+          expect(prop["type"]).toBe("string");
+        }
+      }
+    }
+
+    // Registration schemas accept nullish fields without mutating defaults prematurely
+    expect(VacuumSchema.parse({ schema: null, analyze: null })).toEqual({});
+    expect(ListVirtualTablesSchema.parse({ pattern: null, schema: null })).toEqual(
+      {},
+    );
+    expect(VacuumSchema.safeParse({ unknownParam: true }).success).toBe(false);
+    expect(
+      ListVirtualTablesSchema.safeParse({ unknownParam: true }).success,
+    ).toBe(false);
+  });
+
+  it("normalizes valid inputs and rejects blank analyze & hostile payloads in VacuumValidationSchema", () => {
+    expect(VacuumValidationSchema.parse(undefined)).toEqual({ analyze: true });
+    expect(VacuumValidationSchema.parse({})).toEqual({ analyze: true });
+    expect(VacuumValidationSchema.parse([])).toEqual({ analyze: true });
+    expect(VacuumValidationSchema.parse(new Set())).toEqual({ analyze: true });
+    expect(VacuumValidationSchema.parse(new Map())).toEqual({ analyze: true });
+    expect(
+      VacuumValidationSchema.parse({ schema: null, analyze: null }),
+    ).toEqual({ analyze: true });
+    expect(VacuumValidationSchema.parse({ analyze: "no", schema: "main" })).toEqual(
+      { analyze: false, schema: "main" },
+    );
+    expect(VacuumValidationSchema.parse({ analyze: 0 })).toEqual({
+      analyze: false,
+    });
+    expect(VacuumValidationSchema.parse({ analyze: 1n })).toEqual({
+      analyze: true,
+    });
+    expect(VacuumValidationSchema.parse(new Set(["main", "off"]))).toEqual({
+      schema: "main",
+      analyze: false,
+    });
+    expect(VacuumValidationSchema.parse(["false", "aux_db"])).toEqual({
+      analyze: false,
+      schema: "aux_db",
+    });
+    expect(
+      VacuumValidationSchema.parse(
+        new Map<string, unknown>([
+          ["db", "aux_db"],
+          ["analyze", "yes"],
+        ]),
+      ),
+    ).toEqual({ schema: "aux_db", analyze: true });
+    expect(
+      VacuumValidationSchema.parse({ database: "   ", schema: "main" }),
+    ).toEqual({ schema: "main", analyze: true });
+    expect(
+      VacuumValidationSchema.parse({ database: "main", schema: "" }),
+    ).toEqual({ schema: "main", analyze: true });
+
+    const badInputs: unknown[] = [
+      null,
+      "main",
+      123,
+      true,
+      { analyze: "" },
+      { analyze: "   " },
+      { analyze: '""' },
+      { analyze: "''" },
+      { analyze: [""] },
+      { analyze: "invalid" },
+      { analyze: 2 },
+      { analyze: { nested: true } },
+      { schema: "" },
+      { schema: "   " },
+      { database: "" },
+      { schema: "a".repeat(101) },
+      { schema: { nested: "main" } },
+      { unknownParam: true },
+      ["main", false, "extra"],
+      [new Date()],
+      ["main", new Date()],
+      new Date(),
+      /main/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new CustomBox(),
+      makeDirtyArray(["main"]),
+      makeDirtySet(["main"]),
+      makeDirtyMap([["schema", "main"]]),
+      { [Symbol("evil")]: "main" },
+      makeOwnProtoObject({ schema: "main" }),
+    ];
+    for (const bad of badInputs) {
+      expect(VacuumValidationSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it("normalizes aliases/containers and rejects hostile payloads in ListVirtualTablesValidationSchema", () => {
+    expect(ListVirtualTablesValidationSchema.parse(undefined)).toEqual({});
+    expect(ListVirtualTablesValidationSchema.parse({})).toEqual({});
+    expect(ListVirtualTablesValidationSchema.parse([])).toEqual({});
+    expect(ListVirtualTablesValidationSchema.parse(new Set())).toEqual({});
+    expect(ListVirtualTablesValidationSchema.parse(new Map())).toEqual({});
+    expect(
+      ListVirtualTablesValidationSchema.parse({ pattern: null, schema: null }),
+    ).toEqual({});
+    expect(
+      ListVirtualTablesValidationSchema.parse({ pattern: "" }),
+    ).toEqual({ pattern: "" });
+    expect(
+      ListVirtualTablesValidationSchema.parse({
+        table_name: "test_%",
+        db: "main",
+      }),
+    ).toEqual({ pattern: "test_%", schema: "main" });
+    expect(
+      ListVirtualTablesValidationSchema.parse({
+        virtual_table: "fts_%",
+        tableName: "   ",
+      }),
+    ).toEqual({ pattern: "fts_%" });
+    expect(
+      ListVirtualTablesValidationSchema.parse({
+        where_clause: "%fts%",
+        database: "   ",
+        schema: "main",
+      }),
+    ).toEqual({ pattern: "%fts%", schema: "main" });
+    expect(
+      ListVirtualTablesValidationSchema.parse({
+        pattern: "test_%",
+        database: "",
+      }),
+    ).toEqual({ pattern: "test_%" });
+    expect(
+      ListVirtualTablesValidationSchema.parse(new Set(["main", "test_%"])),
+    ).toEqual({ schema: "main", pattern: "test_%" });
+    expect(
+      ListVirtualTablesValidationSchema.parse(["fts_%", "aux_db"]),
+    ).toEqual({ pattern: "fts_%", schema: "aux_db" });
+    expect(ListVirtualTablesValidationSchema.parse(["main"])).toEqual({
+      schema: "main",
+    });
+    expect(ListVirtualTablesValidationSchema.parse(new Set(["test_%"]))).toEqual(
+      { pattern: "test_%" },
+    );
+
+    const badInputs: unknown[] = [
+      null,
+      "test_%",
+      123,
+      true,
+      { schema: "" },
+      { schema: "   " },
+      { database: "" },
+      { pattern: "test_%", schema: "" },
+      { schema: "a".repeat(101) },
+      { pattern: "x".repeat(1001) },
+      { pattern: { nested: "test_%" } },
+      { schema: { nested: "main" } },
+      { unknownParam: true },
+      ["main", "test_%", "extra"],
+      [new Date()],
+      ["test_%", new Date()],
+      new Date(),
+      /fts/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new CustomBox(),
+      makeDirtyArray(["test_%"]),
+      makeDirtySet(["test_%"]),
+      makeDirtyMap([["pattern", "test_%"]]),
+      { [Symbol("evil")]: "test_%" },
+      makeOwnProtoObject({ pattern: "test_%" }),
+    ];
+    for (const bad of badInputs) {
+      expect(ListVirtualTablesValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+    }
+  });
+});
+
+describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode parity", () => {
+  let tempDir: string | undefined;
+  let nativeAdapter: NativeSqliteAdapter | undefined;
+  let wasmAdapter: TestAdapter | undefined;
+  let nativeMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
+  let wasmMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
+
+  beforeAll(async () => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "dbmcp-vac-vt-"));
+    const mainDbPath = path.join(tempDir, "main.db");
+
+    const currentNative = new NativeSqliteAdapter();
+    nativeAdapter = currentNative;
+    await currentNative.connect({ type: "sqlite", filePath: mainDbPath });
+    await currentNative.executeWriteQuery(
+      "CREATE VIRTUAL TABLE test_articles_fts USING fts5(title, body)",
+    );
+    await currentNative.executeWriteQuery(
+      'CREATE VIRTUAL TABLE "weird "" fts name" USING fts5(note)',
+    );
+    await currentNative.executeWriteQuery(
+      "CREATE TEMP TABLE temp_scratch (id INTEGER PRIMARY KEY)",
+    );
+
+    const currentWasm = createTestAdapter();
+    wasmAdapter = currentWasm;
+    await currentWasm.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+    await currentWasm.executeWriteQuery(
+      "CREATE VIRTUAL TABLE test_articles_fts USING fts5(title, body)",
+    );
+    await currentWasm.executeWriteQuery(
+      'CREATE VIRTUAL TABLE "weird "" fts name" USING fts5(note)',
+    );
+
+    nativeMcp = await createMcpPair(currentNative, "native-admin-part7");
+    wasmMcp = await createMcpPair(currentWasm, "wasm-admin-part7");
+
+    const nativeAttach = parseMcpText(
+      await nativeMcp.client.callTool({
+        name: "sqlite_attach_database",
+        arguments: { path: ":memory:", alias: "aux_db" },
+      }),
+    );
+    expect(nativeAttach["success"]).toBe(true);
+    await currentNative.executeWriteQuery(
+      "CREATE VIRTUAL TABLE aux_db.aux_fts USING fts5(body)",
+    );
+
+    const wasmAttach = parseMcpText(
+      await wasmMcp.client.callTool({
+        name: "sqlite_attach_database",
+        arguments: { path: ":memory:", alias: "aux_db" },
+      }),
+    );
+    expect(wasmAttach["success"]).toBe(true);
+  });
+
+  afterEach(() => {
+    clearToolScopes();
+  });
+
+  afterAll(async () => {
+    await nativeMcp?.close();
+    await wasmMcp?.close();
+    await nativeAdapter?.disconnect().catch(() => undefined);
+    await wasmAdapter?.disconnect().catch(() => undefined);
+    if (tempDir !== undefined) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("advertises schema properties & types cleanly in MCP tools/list on Native and WASM", async () => {
+    for (const pair of [nativeMcp, wasmMcp]) {
+      if (!pair) {
+        throw new Error("Expected initialized MCP pair");
+      }
+      const listed = await pair.client.listTools();
+      const vac = listed.tools.find((t) => t.name === "sqlite_vacuum");
+      const listVt = listed.tools.find(
+        (t) => t.name === "sqlite_list_virtual_tables",
+      );
+      expect(vac).toBeDefined();
+      expect(listVt).toBeDefined();
+
+      const vacProps = vac?.inputSchema.properties;
+      expect(isRecord(vacProps)).toBe(true);
+      if (isRecord(vacProps)) {
+        const analyzeProp = vacProps["analyze"];
+        const schemaProp = vacProps["schema"];
+        expect(isRecord(analyzeProp) && analyzeProp["type"]).toBe("boolean");
+        expect(isRecord(schemaProp) && schemaProp["type"]).toBe("string");
+      }
+
+      const vtProps = listVt?.inputSchema.properties;
+      expect(isRecord(vtProps)).toBe(true);
+      if (isRecord(vtProps)) {
+        const patternProp = vtProps["pattern"];
+        const schemaProp = vtProps["schema"];
+        expect(isRecord(patternProp) && patternProp["type"]).toBe("string");
+        expect(isRecord(schemaProp) && schemaProp["type"]).toBe("string");
+      }
+    }
+  });
+
+  it("handles sqlite_vacuum happy paths, aliases, attached schemas, and structured errors across Native & WASM", async () => {
+    for (const pair of [nativeMcp, wasmMcp]) {
+      if (!pair) {
+        throw new Error("Expected initialized MCP pair");
+      }
+      const def = parseMcpText(
+        await pair.client.callTool({ name: "sqlite_vacuum", arguments: {} }),
+      );
+      expect(def["success"]).toBe(true);
+      expect(def["message"]).toBe("Database vacuumed and analyzed");
+
+      const noAnalyze = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { analyze: false },
+        }),
+      );
+      expect(noAnalyze["success"]).toBe(true);
+      expect(noAnalyze["message"]).toBe("Database vacuumed");
+
+      const coercedStr = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { analyze: "true", schema: "main" },
+        }),
+      );
+      expect(coercedStr["success"]).toBe(true);
+      expect(coercedStr["message"]).toBe("Database vacuumed and analyzed");
+
+      const nullOpt = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { schema: null, analyze: null },
+        }),
+      );
+      expect(nullOpt["success"]).toBe(true);
+      expect(nullOpt["message"]).toBe("Database vacuumed and analyzed");
+
+      const auxRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { schema: "aux_db", analyze: true },
+        }),
+      );
+      expect(auxRes["success"]).toBe(true);
+
+      const blankAnalyze = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { analyze: "" },
+        }),
+      );
+      expect(blankAnalyze["success"]).toBe(false);
+      expect(blankAnalyze["code"]).toBe("VALIDATION_ERROR");
+
+      const tempSchema = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { schema: "temp" },
+        }),
+      );
+      expect(tempSchema["success"]).toBe(false);
+      expect(tempSchema["code"]).toBe("VALIDATION_ERROR");
+
+      const missingDb = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { schema: "nonexistent_db" },
+        }),
+      );
+      expect(missingDb["success"]).toBe(false);
+      expect(missingDb["code"]).toBe("DATABASE_NOT_FOUND");
+
+      const badDot = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { schema: "main." },
+        }),
+      );
+      expect(badDot["success"]).toBe(false);
+      expect(badDot["code"]).toBe("INVALID_IDENTIFIER");
+
+      const unknownArg = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { unknownParam: true },
+        }),
+      );
+      expect(unknownArg["success"]).toBe(false);
+      expect(unknownArg["code"]).toBe("VALIDATION_ERROR");
+    }
+  });
+
+  it("handles sqlite_list_virtual_tables filters, schemas, nullish inputs, and structured errors across Native & WASM", async () => {
+    for (const pair of [nativeMcp, wasmMcp]) {
+      if (!pair) {
+        throw new Error("Expected initialized MCP pair");
+      }
+      const allMain = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: {},
+        }),
+      );
+      expect(allMain["success"]).toBe(true);
+      expect(Number(allMain["count"])).toBeGreaterThanOrEqual(2);
+
+      const filtered = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { pattern: "test_%" },
+        }),
+      );
+      expect(filtered["success"]).toBe(true);
+      expect(filtered["count"]).toBe(1);
+
+      const prefixed = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { pattern: "main.test_%" },
+        }),
+      );
+      expect(prefixed["success"]).toBe(true);
+      expect(prefixed["count"]).toBe(1);
+
+      const tempEmpty = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { schema: "temp" },
+        }),
+      );
+      expect(tempEmpty["success"]).toBe(true);
+      expect(tempEmpty["count"]).toBe(0);
+
+      const nullFields = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { pattern: null, schema: null },
+        }),
+      );
+      expect(nullFields["success"]).toBe(true);
+      expect(nullFields["count"]).toBe(allMain["count"]);
+
+      const nullBytePattern = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { pattern: "fts\u0000%" },
+        }),
+      );
+      expect(nullBytePattern["success"]).toBe(false);
+      expect(nullBytePattern["code"]).toBe("INVALID_IDENTIFIER");
+
+      const missingDb = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { schema: "nonexistent_db" },
+        }),
+      );
+      expect(missingDb["success"]).toBe(false);
+      expect(missingDb["code"]).toBe("DATABASE_NOT_FOUND");
+
+      const emptySchema = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { schema: "" },
+        }),
+      );
+      expect(emptySchema["success"]).toBe(false);
+      expect(emptySchema["code"]).toBe("VALIDATION_ERROR");
+
+      const unknownArg = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { unknownParam: true },
+        }),
+      );
+      expect(unknownArg["success"]).toBe(false);
+      expect(unknownArg["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    if (!nativeMcp) {
+      throw new Error("Expected native MCP pair");
+    }
+    const auxNative = parseMcpText(
+      await nativeMcp.client.callTool({
+        name: "sqlite_list_virtual_tables",
+        arguments: { schema: "aux_db" },
+      }),
+    );
+    expect(auxNative["success"]).toBe(true);
+    expect(auxNative["count"]).toBe(1);
+  });
+
+  it("maintains Code Mode sqlite.admin parity for vacuum and listVirtualTables", async () => {
+    if (nativeAdapter === undefined) {
+      throw new Error("Expected initialized nativeAdapter");
+    }
+    const api = createSqliteApi(nativeAdapter.getToolDefinitions());
+    const vacRes = (await api.admin.vacuum("main", false)) as Record<
+      string,
+      unknown
+    >;
+    expect(vacRes["success"]).toBe(true);
+    expect(vacRes["message"]).toBe("Database vacuumed");
+
+    const vtFiltered = (await api.admin.listVirtualTables(
+      "test_%",
+      "main",
+    )) as Record<string, unknown>;
+    expect(vtFiltered["success"]).toBe(true);
+    expect(vtFiltered["count"]).toBe(1);
+
+    const vtAux = (await api.admin.listVirtualTables({
+      schema: "aux_db",
+    })) as Record<string, unknown>;
+    expect(vtAux["success"]).toBe(true);
+    expect(vtAux["count"]).toBe(1);
+  });
+});

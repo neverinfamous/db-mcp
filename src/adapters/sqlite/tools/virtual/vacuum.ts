@@ -8,10 +8,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
@@ -24,6 +21,7 @@ import {
 import {
   VacuumOutputSchema,
   VacuumSchema,
+  VacuumValidationSchema,
   type VacuumInput,
 } from "../../schemas/admin.js";
 import { validateAdminSchemaIdentifier } from "../admin/helpers.js";
@@ -45,12 +43,9 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
       let input: VacuumInput;
       let normalizedSchema: string | undefined;
       try {
-        input = VacuumSchema.parse(params);
+        input = VacuumValidationSchema.parse(params);
         if (input.schema !== undefined) {
-          normalizedSchema =
-            "table" in input && typeof input.table === "string"
-              ? unquoteIdentifier(input.schema).trim()
-              : validateAdminSchemaIdentifier(input.schema);
+          normalizedSchema = validateAdminSchemaIdentifier(input.schema);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

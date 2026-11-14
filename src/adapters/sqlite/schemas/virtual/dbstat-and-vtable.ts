@@ -17,11 +17,15 @@ import {
   stripBlankVtableOptionalAliases,
   stripNullOptionalFields,
   unwrapDropVtableInput,
-  unwrapListVtableInput,
   unwrapSingleCollectionItem,
   unwrapVtableInfoInput,
   vtableTableAliasKeys,
 } from "./outputs-and-helpers.js";
+import {
+  listVtablePatternField,
+  listVtableValidatedSchemaField,
+  preprocessListVirtualTablesInput,
+} from "./vtable-list-preprocess.js";
 
 export const DbStatSchema = z
   .object({
@@ -106,11 +110,6 @@ export const VacuumIntoSchema = z.object({
   into: z.string().optional().describe("Optional file path to vacuum into"),
 }).strict();
 
-const listVtablePatternField = z.preprocess(
-  unwrapSingleCollectionItem,
-  z.string().max(1000, "Pattern is too long").optional(),
-);
-
 export const listVtableSchemaField = z.preprocess(
   unwrapSingleCollectionItem,
   z
@@ -121,79 +120,59 @@ export const listVtableSchemaField = z.preprocess(
     .optional(),
 );
 
-const listVtablePatternAliasKeys = [
-  "filter", "like", "query", "search",
-  "name", "tableName", "table_name", "table", "tbl",
-  "vtable", "virtualTable", "virtual_table", "target",
-  "where", "whereClause", "where_clause",
-] as const;
+export const ListVirtualTablesSchema = z
+  .object({
+    pattern: OptionalAdminString.describe("Optional LIKE pattern to filter"),
+    filter: OptionalAdminString.describe("Alias for pattern"),
+    like: OptionalAdminString.describe("Alias for pattern"),
+    query: OptionalAdminString.describe("Alias for pattern"),
+    search: OptionalAdminString.describe("Alias for pattern"),
+    name: OptionalAdminString.describe("Alias for pattern"),
+    tableName: OptionalAdminString.describe("Alias for pattern"),
+    table: OptionalAdminString.describe("Alias for pattern"),
+    tbl: OptionalAdminString.describe("Alias for pattern"),
+    vtable: OptionalAdminString.describe("Alias for pattern"),
+    virtualTable: OptionalAdminString.describe("Alias for pattern"),
+    target: OptionalAdminString.describe("Alias for pattern"),
+    where: OptionalAdminString.describe("Alias for pattern"),
+    whereClause: OptionalAdminString.describe("Alias for pattern"),
+    schema: OptionalAdminString.describe(
+      "Optional database schema name to filter by (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    database: OptionalAdminString.describe("Alias for schema"),
+    db: OptionalAdminString.describe("Alias for schema"),
+    alias: OptionalAdminString.describe("Alias for schema"),
+  })
+  .strict();
 
-const listVtableOptionalKeys = [
-  "pattern", ...listVtablePatternAliasKeys,
-  "schema", "database", "db", "alias",
-] as const;
+export const ListVirtualTablesPostPreprocessSchema = z
+  .object({
+    pattern: listVtablePatternField.describe("Optional LIKE pattern to filter"),
+    filter: listVtablePatternField.describe("Alias for pattern"),
+    like: listVtablePatternField.describe("Alias for pattern"),
+    query: listVtablePatternField.describe("Alias for pattern"),
+    search: listVtablePatternField.describe("Alias for pattern"),
+    name: listVtablePatternField.describe("Alias for pattern"),
+    tableName: listVtablePatternField.describe("Alias for pattern"),
+    table: listVtablePatternField.describe("Alias for pattern"),
+    tbl: listVtablePatternField.describe("Alias for pattern"),
+    vtable: listVtablePatternField.describe("Alias for pattern"),
+    virtualTable: listVtablePatternField.describe("Alias for pattern"),
+    target: listVtablePatternField.describe("Alias for pattern"),
+    where: listVtablePatternField.describe("Alias for pattern"),
+    whereClause: listVtablePatternField.describe("Alias for pattern"),
+    schema: listVtableValidatedSchemaField.describe(
+      "Optional database schema name to filter by (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    database: listVtableValidatedSchemaField.describe("Alias for schema"),
+    db: listVtableValidatedSchemaField.describe("Alias for schema"),
+    alias: listVtableValidatedSchemaField.describe("Alias for schema"),
+  })
+  .strict();
 
-export const ListVirtualTablesSchema = z.preprocess(
-  (rawVal) => {
-    const val = unwrapListVtableInput(rawVal);
-    return stripNullOptionalFields(
-      resolveAliasesMoved(
-        stripBlankVtableOptionalAliases(
-          stripNullOptionalFields(val, listVtableOptionalKeys),
-          listVtablePatternAliasKeys,
-          "pattern",
-        ),
-        {
-          filter: "pattern",
-          like: "pattern",
-          query: "pattern",
-          search: "pattern",
-          name: "pattern",
-          tableName: "pattern",
-          table_name: "pattern",
-          table: "pattern",
-          tbl: "pattern",
-          vtable: "pattern",
-          virtualTable: "pattern",
-          virtual_table: "pattern",
-          target: "pattern",
-          where: "pattern",
-          whereClause: "pattern",
-          where_clause: "pattern",
-          database: "schema",
-          db: "schema",
-          alias: "schema",
-        },
-      ),
-      listVtableOptionalKeys,
-    );
-  },
-  z
-    .object({
-      pattern: listVtablePatternField.describe(
-        "Optional LIKE pattern to filter",
-      ),
-      filter: listVtablePatternField.describe("Alias for pattern"),
-      like: listVtablePatternField.describe("Alias for pattern"),
-      query: listVtablePatternField.describe("Alias for pattern"),
-      search: listVtablePatternField.describe("Alias for pattern"),
-      name: listVtablePatternField.describe("Alias for pattern"),
-      tableName: listVtablePatternField.describe("Alias for pattern"),
-      table: listVtablePatternField.describe("Alias for pattern"),
-      tbl: listVtablePatternField.describe("Alias for pattern"),
-      vtable: listVtablePatternField.describe("Alias for pattern"),
-      virtualTable: listVtablePatternField.describe("Alias for pattern"),
-      target: listVtablePatternField.describe("Alias for pattern"),
-      where: listVtablePatternField.describe("Alias for pattern"),
-      whereClause: listVtablePatternField.describe("Alias for pattern"),
-      schema: listVtableSchemaField.describe(
-        "Optional database schema name to filter by (e.g., 'main', 'temp', or attached database alias)",
-      ),
-      database: listVtableSchemaField.describe("Alias for schema"),
-      db: listVtableSchemaField.describe("Alias for schema"),
-      alias: listVtableSchemaField.describe("Alias for schema"),
-    })
-    .strict(),
+export const ListVirtualTablesValidationSchema = z.preprocess(
+  preprocessListVirtualTablesInput,
+  ListVirtualTablesPostPreprocessSchema,
 );
 
 export const vtableNameField = z.preprocess(
@@ -319,6 +298,8 @@ export const DropVirtualTableSchema = z.preprocess(
 
 export type DbStatInput = z.infer<typeof DbStatValidationSchema>;
 export type VacuumIntoInput = z.infer<typeof VacuumIntoSchema>;
-export type ListVirtualTablesInput = z.infer<typeof ListVirtualTablesSchema>;
+export type ListVirtualTablesInput = z.infer<
+  typeof ListVirtualTablesValidationSchema
+>;
 export type VirtualTableInfoInput = z.infer<typeof VirtualTableInfoSchema>;
 export type DropVirtualTableInput = z.infer<typeof DropVirtualTableSchema>;

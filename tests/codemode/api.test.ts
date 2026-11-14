@@ -5,8 +5,8 @@ import {
 } from "../../src/codemode/api.js";
 import { StatsSampleSchema } from "../../src/adapters/sqlite/schemas/stats/advanced.js";
 import { NtileSchema } from "../../src/adapters/sqlite-native/tools/window/schemas.js";
-import { VacuumSchema } from "../../src/adapters/sqlite/schemas/admin/ops.js";
-import { ListVirtualTablesSchema } from "../../src/adapters/sqlite/schemas/virtual.js";
+import { VacuumValidationSchema } from "../../src/adapters/sqlite/schemas/admin/ops.js";
+import { ListVirtualTablesValidationSchema } from "../../src/adapters/sqlite/schemas/virtual.js";
 import type { ToolDefinition } from "../../src/types/index.js";
 
 describe("codemode api", () => {
@@ -7185,16 +7185,20 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
-      expect(VacuumSchema.parse({ analyze: "no", schema: "main" })).toEqual({
-        analyze: false,
-        schema: "main",
-      });
-      expect(VacuumSchema.parse(new Set(["main", "off"]))).toEqual({
+      expect(
+        VacuumValidationSchema.parse({ analyze: "no", schema: "main" }),
+      ).toEqual({
         analyze: false,
         schema: "main",
       });
       expect(
-        ListVirtualTablesSchema.parse(new Set(["main", "test_%"])),
+        VacuumValidationSchema.parse(new Set(["main", "off"])),
+      ).toEqual({
+        analyze: false,
+        schema: "main",
+      });
+      expect(
+        ListVirtualTablesValidationSchema.parse(new Set(["main", "test_%"])),
       ).toEqual({
         schema: "main",
         pattern: "test_%",

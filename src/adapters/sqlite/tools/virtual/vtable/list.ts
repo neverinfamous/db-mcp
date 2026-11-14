@@ -16,6 +16,7 @@ import {
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import {
   ListVirtualTablesSchema,
+  ListVirtualTablesValidationSchema,
   ListVirtualTablesOutputSchema,
 } from "../../../schemas/virtual.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
@@ -35,7 +36,7 @@ export function createListVirtualTablesTool(
     annotations: readOnly("List Virtual Tables"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = ListVirtualTablesSchema.parse(params);
+        const input = ListVirtualTablesValidationSchema.parse(params);
 
         if (input.pattern?.includes("\x00")) {
           throw new InvalidIdentifierError(
