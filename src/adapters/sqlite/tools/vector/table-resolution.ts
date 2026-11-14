@@ -12,7 +12,11 @@ import {
   unquoteIdentifier,
   InvalidIdentifierError,
 } from "../../../../utils/index.js";
-import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  ResourceNotFoundError,
+} from "../../../../utils/errors/index.js";
+import { databaseNotFoundError } from "../schema/system-filters.js";
 import { resolveConvenienceTableTarget } from "../core/convenience-schemas.js";
 import {
   quoteTableColumn,
@@ -293,4 +297,31 @@ export async function verifyVectorColumnsExist(
       }
     }
   }
+}
+
+/**
+ * Convert `TABLE_NOT_FOUND` to `DATABASE_NOT_FOUND` when the caller supplied an
+ * explicit `schema`/`database`/`db`/`alias` not found in `PRAGMA database_list`.
+ */
+export async function resolveVectorDatabaseNotFound(
+  adapter: SqliteAdapter,
+  explicitSchema: string | undefined,
+  error: unknown,
+): Promise<ReturnType<typeof formatHandlerError>> {
+  const formatted = formatHandlerError(error);
+  if (explicitSchema !== undefined && formatted.code === "TABLE_NOT_FOUND") {
+    let dbNames = ["main", "temp"];
+    try {
+      const dbsResult = await adapter.executeReadQuery("PRAGMA database_list");
+      dbNames = (dbsResult.rows ?? [])
+        .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
+        .filter(Boolean);
+    } catch {
+      // Keep default main/temp
+    }
+    if (!dbNames.some((n) => n.toLowerCase() === explicitSchema.toLowerCase())) {
+      return formatHandlerError(databaseNotFoundError(explicitSchema));
+    }
+  }
+  return formatted;
 }

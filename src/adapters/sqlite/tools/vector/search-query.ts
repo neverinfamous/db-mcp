@@ -17,6 +17,7 @@ import {
   resolveVectorTableTarget,
   resolveVectorColumn,
   resolveVectorConditions,
+  resolveVectorDatabaseNotFound,
   tryResolveSwappedAttachedStoreTarget,
   verifyVectorColumnsExist,
 } from "./storage.js";
@@ -32,12 +33,15 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
-  formatHandlerError,
   ValidationError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import {
+  extractExplicitVectorSchema,
+  unwrapVectorTupleOrMapParams,
+  VECTOR_SEARCH_ALIASES,
   VectorSearchSchema,
+  VectorSearchValidationSchema,
   VectorSearchOutputSchema,
 } from "../../schemas/vector.js";
 
@@ -74,8 +78,14 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Vector Search"),
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
+      let explicitSchema: string | undefined;
       try {
-        const input = VectorSearchSchema.parse(params);
+        explicitSchema = extractExplicitVectorSchema(
+          params,
+          (p) => unwrapVectorTupleOrMapParams(p, "search", "table"),
+          VECTOR_SEARCH_ALIASES,
+        );
+        const input = VectorSearchValidationSchema.parse(params);
         if (input.queryVector.length === 0) {
           throw new ValidationError(
             "queryVector is required and must be a non-empty array of numbers",
@@ -356,7 +366,11 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
         return response;
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        return await resolveVectorDatabaseNotFound(
+          adapter,
+          explicitSchema,
+          error,
+        );
       }
     },
   };

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   VectorStoreValidationSchema,
-  VectorBatchStoreSchema,
+  VectorBatchStoreValidationSchema,
   VectorCountSchema,
   VectorStatsSchema,
   VectorDimensionsSchema,
@@ -47,7 +47,7 @@ describe("Vector Schemas Coercion", () => {
 
   it("should coerce plain arrays", () => {
     // Stringified array
-    const result = VectorBatchStoreSchema.parse({
+    const result = VectorBatchStoreValidationSchema.parse({
       table: "t",
       idColumn: "id",
       vectorColumn: "v",
@@ -56,7 +56,7 @@ describe("Vector Schemas Coercion", () => {
     expect(result.items).toEqual([{ id: 1, vector: [1, 2] }]);
 
     // Invalid JSON for array coercion
-    const badParse = VectorBatchStoreSchema.safeParse({
+    const badParse = VectorBatchStoreValidationSchema.safeParse({
       table: "t",
       idColumn: "id",
       vectorColumn: "v",

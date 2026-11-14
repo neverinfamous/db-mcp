@@ -7,6 +7,7 @@
 import {
   resolveVectorTableTarget,
   resolveVectorColumn,
+  resolveVectorDatabaseNotFound,
   verifyVectorColumnsExist,
 } from "./table-resolution.js";
 import { validateDimensions } from "./dimensions.js";
@@ -26,13 +27,16 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
-  formatHandlerError,
   ValidationError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { normalizeBindValue } from "../core/bind-values.js";
 import {
+  extractExplicitVectorSchema,
+  unwrapVectorTupleOrMapParams,
+  VECTOR_BATCH_STORE_ALIASES,
   VectorBatchStoreSchema,
+  VectorBatchStoreValidationSchema,
   VectorBatchStoreOutputSchema,
 } from "../../schemas/vector.js";
 
@@ -62,8 +66,14 @@ export function createVectorBatchStoreTool(
     requiredScopes: ["write"],
     annotations: write("Batch Store Vectors"),
     handler: async (params: unknown, _context: RequestContext) => {
+      let explicitSchema: string | undefined;
       try {
-        const input = VectorBatchStoreSchema.parse(params);
+        explicitSchema = extractExplicitVectorSchema(
+          params,
+          (p) => unwrapVectorTupleOrMapParams(p, "batchStore", "table"),
+          VECTOR_BATCH_STORE_ALIASES,
+        );
+        const input = VectorBatchStoreValidationSchema.parse(params);
 
         let resolvedTable = await resolveVectorTableTarget(adapter, input.table);
         let table = resolvedTable.safeTable;
@@ -420,7 +430,11 @@ export function createVectorBatchStoreTool(
           dimensions: input.items[0]?.vector.length,
         };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        return await resolveVectorDatabaseNotFound(
+          adapter,
+          explicitSchema,
+          error,
+        );
       }
     },
   };

@@ -8,6 +8,7 @@ export {
   resolveVectorTableTarget,
   resolveVectorColumn,
   resolveVectorConditions,
+  resolveVectorDatabaseNotFound,
   verifyVectorColumnsExist,
 } from "./table-resolution.js";
 export { validateDimensions } from "./dimensions.js";

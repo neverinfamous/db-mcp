@@ -1,295 +1,141 @@
 /**
- * Vector Batch Store Input Schema and Helpers
+ * Vector Batch Store Input Schemas (Dual-Schema Architecture)
  */
 
 import { z } from "zod";
-import { resolveAliases } from "../../types.js";
+import { nullToUndefined } from "../text/search-helpers.js";
+import { coerceNumberArray } from "./helpers-coercion.js";
+import { coerceVectorId, coerceVectorMetadata } from "./helpers-id-meta.js";
 import {
-  coerceArray,
-  coerceNumberArray,
-  isBigIntTypedArray,
-  isBinaryBufferOrView,
-  isNumericTypedArray,
-  isVectorLikeValue,
-} from "./helpers-coercion.js";
-import {
-  applyVectorTableScope,
-  coerceVectorId,
-  coerceVectorMetadata,
-  toSafeIdNum,
-} from "./helpers-id-meta.js";
-import { unwrapVectorTupleOrMapParams } from "./create-and-store.js";
-
-const BATCH_ITEM_ALIASES: Record<string, string> = {
-  rowId: "id",
-  row_id: "id",
-  pk: "id",
-  primaryKey: "id",
-  primary_key: "id",
-  vectorId: "id",
-  vector_id: "id",
-  key: "id",
-  vec: "vector",
-  v: "vector",
-  embedding: "vector",
-  values: "vector",
-  meta: "metadata",
-  data: "metadata",
-  extra: "metadata",
-  attributes: "metadata",
-  properties: "metadata",
-};
-
-const coerceBatchStoreItem = (item: unknown): unknown => {
-  let candidate = item;
-  if (typeof candidate === "string") {
-    try {
-      const parsed: unknown = JSON.parse(candidate);
-      if (parsed !== null && typeof parsed === "object") {
-        candidate = parsed;
-      }
-    } catch {
-      /* ignore */
-    }
-  }
-  if (
-    candidate instanceof Set ||
-    Object.prototype.toString.call(candidate) === "[object Set]"
-  ) {
-    candidate = Array.from(candidate as Iterable<unknown>);
-  } else if (
-    candidate instanceof Map ||
-    Object.prototype.toString.call(candidate) === "[object Map]"
-  ) {
-    candidate = Object.fromEntries(
-      (candidate as Map<unknown, unknown>).entries(),
-    );
-  }
-  if (
-    Array.isArray(candidate) &&
-    candidate.length >= 2 &&
-    candidate.length <= 3
-  ) {
-    const tupleItem: Record<string, unknown> = {
-      id: candidate[0],
-      vector: candidate[1],
-    };
-    if (candidate[2] !== undefined) {
-      tupleItem["metadata"] = candidate[2];
-    }
-    return tupleItem;
-  }
-  return resolveAliases(candidate, BATCH_ITEM_ALIASES);
-};
-
-const isPlainItemObject = (v: unknown): v is Record<string, unknown> =>
-  v !== null &&
-  typeof v === "object" &&
-  !Array.isArray(v) &&
-  !(v instanceof Set) &&
-  Object.prototype.toString.call(v) !== "[object Set]" &&
-  !(v instanceof Map) &&
-  Object.prototype.toString.call(v) !== "[object Map]" &&
-  !isNumericTypedArray(v) &&
-  !isBigIntTypedArray(v) &&
-  !isBinaryBufferOrView(v);
-
-const isSingleTupleBatchItem = (val: unknown): boolean =>
-  Array.isArray(val) &&
-  (val.length === 2 || val.length === 3) &&
-  (typeof val[0] === "number" ||
-    typeof val[0] === "bigint" ||
-    (typeof val[0] === "string" &&
-      !val[0].trim().startsWith("{") &&
-      !val[0].trim().startsWith("["))) &&
-  isVectorLikeValue(val[1]) &&
-  (val.length === 2 || isPlainItemObject(val[2]) || val[2] === undefined);
-
-const expandDictionaryItemObject = (
-  target: Record<string, unknown>,
-): Record<string, unknown>[] | null => {
-  const aliased = resolveAliases(target, BATCH_ITEM_ALIASES) as Record<
-    string,
-    unknown
-  >;
-  if ("id" in aliased || "vector" in aliased) {
-    return null;
-  }
-  const entries = Object.entries(target);
-  if (
-    entries.length > 0 &&
-    entries.every(([, v]) => {
-      if (isVectorLikeValue(v)) return true;
-      if (!isPlainItemObject(v)) return false;
-      const aliasedV = resolveAliases(v, BATCH_ITEM_ALIASES);
-      return (
-        isPlainItemObject(aliasedV) &&
-        ("vector" in aliasedV || "id" in aliasedV)
-      );
-    })
-  ) {
-    return entries.map(([k, v]) =>
-      isPlainItemObject(v) && !isVectorLikeValue(v)
-        ? { id: toSafeIdNum(k), ...v }
-        : { id: toSafeIdNum(k), vector: v },
-    );
-  }
-  return null;
-};
-
-export const coerceBatchStoreItems = (val: unknown): unknown => {
-  if (Array.isArray(val)) {
-    if (isSingleTupleBatchItem(val)) {
-      return [val];
-    }
-    return (val as unknown[]).flatMap((item): unknown[] => {
-      if (isPlainItemObject(item)) {
-        const expanded = expandDictionaryItemObject(item);
-        if (expanded !== null) {
-          return expanded;
-        }
-      }
-      return [item];
-    });
-  }
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    return coerceBatchStoreItems(Array.from(val as Iterable<unknown>));
-  }
-  if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
-    return Array.from(
-      (val as Map<unknown, unknown>).entries(),
-      ([k, v]): Record<string, unknown> =>
-        isPlainItemObject(v) ? { id: k, ...v } : { id: k, vector: v },
-    );
-  }
-  let target = val;
-  if (typeof target === "string") {
-    try {
-      const parsed: unknown = JSON.parse(target);
-      if (Array.isArray(parsed)) return coerceBatchStoreItems(parsed);
-      if (parsed !== null && typeof parsed === "object") {
-        target = parsed;
-      }
-    } catch {
-      /* ignore */
-    }
-    if (typeof target === "string") {
-      return coerceArray(target);
-    }
-  }
-  if (isPlainItemObject(target)) {
-    const aliased = resolveAliases(target, BATCH_ITEM_ALIASES) as Record<
-      string,
-      unknown
-    >;
-    if ("id" in aliased || "vector" in aliased) {
-      return [aliased];
-    }
-    const expanded = expandDictionaryItemObject(target);
-    if (expanded !== null) {
-      return expanded;
-    }
-  }
-  return coerceArray(target);
-};
-
-const VECTOR_BATCH_STORE_ALIASES: Record<string, string> = {
-  tableName: "table",
-  table_name: "table",
-  name: "table",
-  tbl: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  idCol: "idColumn",
-  id_col: "idColumn",
-  id_column: "idColumn",
-  pk: "idColumn",
-  primaryKey: "idColumn",
-  primary_key: "idColumn",
-  vectorCol: "vectorColumn",
-  vector_column: "vectorColumn",
-  vecCol: "vectorColumn",
-  vec_col: "vectorColumn",
-  embeddingColumn: "vectorColumn",
-  embedding_column: "vectorColumn",
-  embeddingCol: "vectorColumn",
-  embedding_col: "vectorColumn",
-  vecColumn: "vectorColumn",
-  vec_column: "vectorColumn",
-  column: "vectorColumn",
-  col: "vectorColumn",
-  rows: "items",
-  vectors: "items",
-  data: "items",
-  records: "items",
-  entries: "items",
-  batch: "items",
-};
-
-export const normalizeBatchStoreInput = (val: unknown): unknown => {
-  const scoped = resolveAliases(
-    applyVectorTableScope(
-      resolveAliases(
-        unwrapVectorTupleOrMapParams(
-          resolveAliases(val, VECTOR_BATCH_STORE_ALIASES),
-          "batchStore",
-          "table",
-        ),
-        VECTOR_BATCH_STORE_ALIASES,
-      ),
-    ),
-    VECTOR_BATCH_STORE_ALIASES,
-  );
-  if (!isPlainItemObject(scoped)) {
-    return scoped;
-  }
-  const obj = { ...scoped };
-  if (obj["items"] === undefined) {
-    const itemCandidate = resolveAliases(obj, BATCH_ITEM_ALIASES) as Record<
-      string,
-      unknown
-    >;
-    if (
-      itemCandidate["id"] !== undefined &&
-      itemCandidate["vector"] !== undefined
-    ) {
-      const singleItem: Record<string, unknown> = {
-        id: itemCandidate["id"],
-        vector: itemCandidate["vector"],
-      };
-      if (itemCandidate["metadata"] !== undefined) {
-        singleItem["metadata"] = itemCandidate["metadata"];
-      }
-      obj["items"] = [singleItem];
-    } else {
-      const reservedTopKeys = new Set([
-        "table",
-        "idColumn",
-        "vectorColumn",
-        "schema",
-      ]);
-      const dictCandidate = Object.fromEntries(
-        Object.entries(obj).filter(([k]) => !reservedTopKeys.has(k)),
-      );
-      const expanded = expandDictionaryItemObject(dictCandidate);
-      if (expanded !== null) {
-        obj["items"] = expanded;
-      }
-    }
-  }
-  return obj;
-};
-
-export const VectorBatchStoreSchema = z.preprocess(
+  coerceBatchStoreItem,
+  coerceBatchStoreItems,
   normalizeBatchStoreInput,
-  z.object({
+  VECTOR_BATCH_STORE_ALIASES,
+} from "./batch-store-strict.js";
+
+export {
+  coerceBatchStoreItems,
+  normalizeBatchStoreInput,
+  VECTOR_BATCH_STORE_ALIASES,
+};
+
+const NullableOptionalString = z.preprocess(
+  nullToUndefined,
+  z.string().optional(),
+);
+
+const BatchStoreItemObjectRegistrationSchema = z.looseObject({
+  id: z.union([z.string(), z.number()]).optional().describe("Row identifier"),
+  vector: z
+    .union([z.array(z.number()).min(1), z.string()])
+    .optional()
+    .describe("Vector data as array of numbers or JSON/CSV string"),
+  metadata: z
+    .preprocess(
+      nullToUndefined,
+      z.union([z.record(z.string(), z.unknown()), z.string()]).optional(),
+    )
+    .describe("Additional column values to store"),
+});
+
+const BatchStoreItemsFieldSchema = z.union([
+  z.array(
+    z.union([
+      BatchStoreItemObjectRegistrationSchema,
+      z.array(z.unknown()),
+      z.string(),
+    ]),
+  ),
+  z.record(z.string(), z.unknown()),
+  z.string(),
+]);
+
+/**
+ * Pure registration schema for `sqlite_vector_batch_store` (`tools/list`).
+ * Exposes all canonical fields and aliases as optional with `.strict()` so
+ * `additionalProperties: false` is advertised without breaking alias calls.
+ */
+export const VectorBatchStoreSchema = z
+  .object({
+    table: z
+      .string()
+      .optional()
+      .describe(
+        "Name of the vector table (required unless provided via an alias)",
+      ),
+    tableName: z.string().optional().describe("Alias for table"),
+    table_name: z.string().optional().describe("Alias for table"),
+    name: z.string().optional().describe("Alias for table"),
+    tbl: z.string().optional().describe("Alias for table"),
+    schema: NullableOptionalString.describe(
+      "Database schema name (default: 'main', or 'temp'/attached alias)",
+    ),
+    database: NullableOptionalString.describe("Alias for schema"),
+    db: NullableOptionalString.describe("Alias for schema"),
+    alias: NullableOptionalString.describe("Alias for schema"),
+    idColumn: NullableOptionalString.describe(
+      "Name of the ID column (default: 'id')",
+    ),
+    idCol: NullableOptionalString.describe("Alias for idColumn"),
+    id_col: NullableOptionalString.describe("Alias for idColumn"),
+    id_column: NullableOptionalString.describe("Alias for idColumn"),
+    pk: NullableOptionalString.describe("Alias for idColumn"),
+    primaryKey: NullableOptionalString.describe("Alias for idColumn"),
+    primary_key: NullableOptionalString.describe("Alias for idColumn"),
+    vectorColumn: NullableOptionalString.describe(
+      "Name of the vector column (default: 'vector')",
+    ),
+    vectorCol: NullableOptionalString.describe("Alias for vectorColumn"),
+    vector_column: NullableOptionalString.describe("Alias for vectorColumn"),
+    vecCol: NullableOptionalString.describe("Alias for vectorColumn"),
+    vec_col: NullableOptionalString.describe("Alias for vectorColumn"),
+    embeddingColumn: NullableOptionalString.describe("Alias for vectorColumn"),
+    embedding_column: NullableOptionalString.describe("Alias for vectorColumn"),
+    embeddingCol: NullableOptionalString.describe("Alias for vectorColumn"),
+    embedding_col: NullableOptionalString.describe("Alias for vectorColumn"),
+    vecColumn: NullableOptionalString.describe("Alias for vectorColumn"),
+    vec_column: NullableOptionalString.describe("Alias for vectorColumn"),
+    column: NullableOptionalString.describe("Alias for vectorColumn"),
+    col: NullableOptionalString.describe("Alias for vectorColumn"),
+    items: BatchStoreItemsFieldSchema.optional().describe(
+      "Array of { id, vector, metadata? } items (or JSON string / tuple / ID-vector map) to store",
+    ),
+    rows: BatchStoreItemsFieldSchema.optional().describe("Alias for items"),
+    vectors: BatchStoreItemsFieldSchema.optional().describe("Alias for items"),
+    data: BatchStoreItemsFieldSchema.optional().describe("Alias for items"),
+    records: BatchStoreItemsFieldSchema.optional().describe("Alias for items"),
+    entries: BatchStoreItemsFieldSchema.optional().describe("Alias for items"),
+    batch: BatchStoreItemsFieldSchema.optional().describe("Alias for items"),
+  })
+  .strict();
+
+export const VectorBatchStoreItemPostSchema = z
+  .object({
+    id: z.preprocess(
+      coerceVectorId,
+      z.union([z.string(), z.number()]).describe("Row identifier"),
+    ),
+    vector: z
+      .preprocess(
+        coerceNumberArray,
+        z
+          .array(z.number())
+          .min(1)
+          .describe("Vector data as array of numbers"),
+      )
+      .describe("Vector data"),
+    metadata: z.preprocess(
+      coerceVectorMetadata,
+      z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe("Additional columns to store"),
+    ),
+  })
+  .strict();
+
+export const VectorBatchStorePostPreprocessSchema = z
+  .object({
     table: z.string().describe("Table name"),
     idColumn: z.preprocess(
       (val: unknown) => (val === null ? undefined : val),
@@ -307,37 +153,22 @@ export const VectorBatchStoreSchema = z.preprocess(
         .default("vector")
         .describe("Vector column name (default: 'vector')"),
     ),
-    items: z.preprocess(
-      coerceBatchStoreItems,
-      z.array(
-        z.preprocess(
-          coerceBatchStoreItem,
-          z.object({
-            id: z.preprocess(
-              coerceVectorId,
-              z.union([z.string(), z.number()]).describe("Row identifier"),
-            ),
-            vector: z
-              .preprocess(
-                coerceNumberArray,
-                z
-                  .array(z.number())
-                  .min(1)
-                  .describe("Vector data as array of numbers"),
-              )
-              .describe("Vector data"),
-            metadata: z.preprocess(
-              coerceVectorMetadata,
-              z
-                .record(z.string(), z.unknown())
-                .optional()
-                .describe("Additional columns to store"),
-            ),
-          }),
+    items: z
+      .preprocess(
+        coerceBatchStoreItems,
+        z.array(
+          z.preprocess(coerceBatchStoreItem, VectorBatchStoreItemPostSchema),
         ),
-      ),
-    ).describe("Array of items to store"),
-  }),
+      )
+      .describe("Array of items to store"),
+  })
+  .strict();
+
+export const VectorBatchStoreValidationSchema = z.preprocess(
+  normalizeBatchStoreInput,
+  VectorBatchStorePostPreprocessSchema,
 );
 
-export type VectorBatchStoreInput = z.infer<typeof VectorBatchStoreSchema>;
+export type VectorBatchStoreInput = z.infer<
+  typeof VectorBatchStorePostPreprocessSchema
+>;
