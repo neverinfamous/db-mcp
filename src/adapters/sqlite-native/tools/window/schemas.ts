@@ -4,8 +4,12 @@ import { coerceNumber } from "./helpers.js";
 import {
   coerceRankType,
   resolveRankAliases,
-  resolveRowNumberAliases,
 } from "./schema-common-aliases.js";
+import {
+  WindowRowNumberSchema,
+  WindowRowNumberPostPreprocessSchema,
+  WindowRowNumberValidationSchema,
+} from "../../../sqlite/schemas/stats/window-row-number.js";
 import {
   resolveLagLeadAliases,
   resolveMovingAverageAliases,
@@ -14,37 +18,11 @@ import {
 } from "./schema-metric-aliases.js";
 
 // Schemas
-export const RowNumberSchema = z.preprocess(
-  resolveRowNumberAliases,
-  z.object({
-    table: z.string().trim().min(1).describe("Table name"),
-    orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
-    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z
-      .array(z.string().trim().min(1))
-      .min(1)
-      .optional()
-      .describe("Columns to include in result"),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z.array(WhereConditionSchema).optional(),
-      )
-      .describe("Optional WHERE clause conditions"),
-    whereClause: z
-      .string()
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(
-      coerceNumber,
-      z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return"),
-    ),
-    offset: z.preprocess(
-      coerceNumber,
-      z.number().int().min(0).optional().describe("Number of rows to skip"),
-    ),
-  }),
-);
+export {
+  WindowRowNumberSchema as RowNumberSchema,
+  WindowRowNumberPostPreprocessSchema as RowNumberPostPreprocessSchema,
+  WindowRowNumberValidationSchema as RowNumberValidationSchema,
+};
 
 export const RankSchema = z.preprocess(
   resolveRankAliases,

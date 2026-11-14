@@ -288,24 +288,13 @@ export const WindowRankSchema = z.preprocess(
   }),
 );
 
-export const WindowRowNumberSchema = z.preprocess(
-  resolveWindowRowNumberAliases,
-  z.object({
-    table: z.string().trim().min(1).describe("Table name"),
-    orderBy: z.string().trim().min(1).describe("Column(s) to order by (determines row number)"),
-    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result"),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z.array(WhereConditionSchema).optional(),
-      )
-      .describe("Optional WHERE clause conditions"),
-    whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
-    offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip")),
-  }),
-);
-
 export type WindowRankInput = z.infer<typeof WindowRankSchema>;
-export type WindowRowNumberInput = z.infer<typeof WindowRowNumberSchema>;
+export {
+  WindowRowNumberSchema,
+  WindowRowNumberPostPreprocessSchema,
+  WindowRowNumberValidationSchema,
+  preprocessWindowRowNumberInput,
+  preprocessWindowRowNumberPreSplit,
+  splitRowNumberDottedRef,
+  type WindowRowNumberInput,
+} from "./window-row-number.js";

@@ -2,20 +2,32 @@ import {
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
-  splitDottedTableColumn,
   resolveDottedTableAndColumn,
-  unwrapStatsTupleOrMapParams,
   validateTableExists,
 } from "../helpers.js";
+import {
+  resolveDottedWithOptionalSchema,
+  resolveExplicitStatsSchemaTarget,
+} from "../basic-count-target.js";
 import { pickSafeWindowAlias, getWindowColumnList } from "./helpers.js";
 import { resolveOrderOnlyWindowClauses } from "./resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import { resolveAliasesMoved } from "../../../types.js";
 import type { ToolDefinition } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
-import { WindowRowNumberSchema } from "../../../schemas/stats/advanced.js";
+import {
+  formatHandlerError,
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../../../utils/errors/index.js";
+import { isRecord } from "../../../../../utils/type-guards.js";
+import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-preprocess.js";
+import {
+  WindowRowNumberSchema,
+  WindowRowNumberValidationSchema,
+  preprocessWindowRowNumberPreSplit,
+  splitRowNumberDottedRef,
+} from "../../../schemas/stats/advanced.js";
 import { WindowRowNumberOutputSchema } from "../../../schemas/native.js";
 
 export function createWindowRowNumberTool(
@@ -31,73 +43,113 @@ export function createWindowRowNumberTool(
     annotations: readOnly("Window Row Number"),
     handler: async (params: unknown) => {
       try {
-        const rawParams = unwrapStatsTupleOrMapParams(
-          params,
-          "windowRowNumber",
-        );
-        const aliasedParams = resolveAliasesMoved(rawParams, {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          order: "orderBy",
-          sort: "orderBy",
-          sortBy: "orderBy",
-          orderColumn: "orderBy",
-          sortColumn: "orderBy",
-          column: "orderBy",
-          col: "orderBy",
-          columnName: "orderBy",
-          field: "orderBy",
-        });
+        const pre = preprocessWindowRowNumberPreSplit(params);
+        if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
+          WindowRowNumberValidationSchema.parse(params);
+          throw new ValidationError(
+            "Invalid windowRowNumber parameters",
+            "VALIDATION_ERROR",
+          );
+        }
+
+        const rec: Record<string, unknown> = { ...pre };
         let unsplitTableCandidate: string | undefined;
-        if (
-          typeof aliasedParams === "object" &&
-          aliasedParams !== null &&
-          !Array.isArray(aliasedParams)
-        ) {
-          const rec = aliasedParams as Record<string, unknown>;
-          if (typeof rec["table"] === "string" && rec["orderBy"] === undefined) {
-            const resolved =
-              (await resolveDottedTableAndColumn(adapter, rec["table"])) ??
-              splitDottedTableColumn(rec["table"]);
-            if (resolved !== null) {
-              unsplitTableCandidate = rec["table"];
-              rec["table"] = resolved.table;
-              rec["orderBy"] = resolved.column;
-            }
-          } else if (
-            typeof rec["orderBy"] === "string" &&
-            rec["table"] === undefined
-          ) {
-            const rawOrder = rec["orderBy"].trim();
-            const modMatch =
-              /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
-                rawOrder,
-              );
-            const modSuffix = modMatch?.[1];
-            const baseOrder = modMatch
-              ? rawOrder.slice(0, modMatch.index).trim()
-              : rawOrder;
-            const resolved = await resolveDottedTableAndColumn(
-              adapter,
-              baseOrder,
+        const isOrderUnset =
+          rec["orderBy"] === undefined ||
+          rec["orderBy"] === null ||
+          (typeof rec["orderBy"] === "string" && rec["orderBy"].trim() === "");
+
+        const splitOrderRefWithDb = async (
+          rawVal: string,
+        ): Promise<{ table: string; column: string } | null> => {
+          const trimmed = rawVal.trim();
+          const modMatch =
+            /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
+              trimmed,
             );
-            if (resolved !== null) {
-              rec["table"] = resolved.table;
-              rec["orderBy"] = modSuffix
-                ? `${resolved.column} ${modSuffix}`
-                : resolved.column;
-            } else {
-              const split = splitDottedTableColumn(rec["orderBy"]);
-              if (split !== null) {
-                rec["table"] = split.table;
-                rec["orderBy"] = split.column;
-              }
-            }
+          const modSuffix = modMatch?.[1];
+          const baseRef = modMatch
+            ? trimmed.slice(0, modMatch.index).trim()
+            : trimmed;
+          const dbSplit = await resolveDottedWithOptionalSchema(
+            adapter,
+            baseRef,
+            rec["schema"],
+          );
+          if (dbSplit !== null) {
+            return {
+              table: dbSplit.table,
+              column: modSuffix
+                ? `${dbSplit.column} ${modSuffix}`
+                : dbSplit.column,
+            };
+          }
+          return splitRowNumberDottedRef(rawVal);
+        };
+
+        if (typeof rec["table"] === "string" && isOrderUnset) {
+          const split = await splitOrderRefWithDb(rec["table"]);
+          if (split !== null) {
+            unsplitTableCandidate = rec["table"];
+            rec["table"] = split.table;
+            rec["orderBy"] = split.column;
+          }
+        } else if (
+          typeof rec["orderBy"] === "string" &&
+          (rec["table"] === undefined ||
+            rec["table"] === null ||
+            (typeof rec["table"] === "string" && rec["table"].trim() === ""))
+        ) {
+          const split = await splitOrderRefWithDb(rec["orderBy"]);
+          if (split !== null) {
+            rec["table"] = split.table;
+            rec["orderBy"] = split.column;
           }
         }
-        const input = WindowRowNumberSchema.parse(aliasedParams);
-        if (input.table.includes(".")) {
+
+        const input = WindowRowNumberValidationSchema.parse(rec);
+
+        if (input.schema !== undefined) {
+          try {
+            const explicitTarget = await resolveExplicitStatsSchemaTarget(
+              adapter,
+              input.schema,
+              input.table,
+              input.orderBy,
+            );
+            input.table = explicitTarget.effectiveTable;
+            if (explicitTarget.effectiveColumn !== undefined) {
+              input.orderBy = explicitTarget.effectiveColumn;
+            }
+            unsplitTableCandidate = undefined;
+          } catch (schemaErr: unknown) {
+            if (
+              unsplitTableCandidate !== undefined &&
+              schemaErr instanceof ResourceNotFoundError &&
+              schemaErr.code === "TABLE_NOT_FOUND"
+            ) {
+              let unsplitExists = false;
+              try {
+                await resolveExplicitStatsSchemaTarget(
+                  adapter,
+                  input.schema,
+                  unsplitTableCandidate,
+                  "*",
+                );
+                unsplitExists = true;
+              } catch {
+                // ignore
+              }
+              if (unsplitExists) {
+                throw new ValidationError(
+                  "orderBy: Invalid input: expected string, received undefined",
+                  "VALIDATION_ERROR",
+                );
+              }
+            }
+            throw schemaErr;
+          }
+        } else if (input.table.includes(".")) {
           const exists = await validateTableExists(adapter, input.table).then(
             () => true,
             () => false,
