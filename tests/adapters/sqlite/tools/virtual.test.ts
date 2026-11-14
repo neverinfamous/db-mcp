@@ -739,11 +739,12 @@ describe("Virtual Table Tools", () => {
       const { normalizeParams } = await import(
         "../../../../src/codemode/normalization/index.js"
       );
-      const { CreateRtreeTableSchema, CreateSeriesTableSchema } = await import(
-        "../../../../src/adapters/sqlite/schemas/virtual.js"
-      );
+      const {
+        CreateRtreeTableValidationSchema,
+        CreateSeriesTableValidationSchema,
+      } = await import("../../../../src/adapters/sqlite/schemas/virtual.js");
 
-      const rtParsed = CreateRtreeTableSchema.parse(
+      const rtParsed = CreateRtreeTableValidationSchema.parse(
         new Map<string, unknown>([
           ["tableName", "_rt_map_test"],
           ["schema", "temp"],
@@ -758,7 +759,7 @@ describe("Virtual Table Tools", () => {
       expect(rtParsed.dimensions).toBe(3);
       expect(rtParsed.idColumn).toBe("custom_id");
 
-      const serParsed = CreateSeriesTableSchema.parse(
+      const serParsed = CreateSeriesTableValidationSchema.parse(
         new Map<string, unknown>([
           ["tableName", "_ser_map_test"],
           ["schema", "temp"],

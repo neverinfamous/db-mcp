@@ -18,7 +18,9 @@ import {
 import { isModuleAvailable } from "./analysis.js";
 import {
   CreateRtreeTableSchema,
+  CreateRtreeTableValidationSchema,
   CreateSeriesTableSchema,
+  CreateSeriesTableValidationSchema,
   CreateRtreeTableOutputSchema,
   CreateSeriesTableOutputSchema,
 } from "../../schemas/virtual.js";
@@ -41,7 +43,7 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: idempotent("Create R-Tree Table"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = CreateRtreeTableSchema.parse(params);
+        const input = CreateRtreeTableValidationSchema.parse(params);
 
         // Pre-validate basic column syntax before schema lookup
         validateSingleColumnIdentifier(input.idColumn);
@@ -134,7 +136,7 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: idempotent("Create Series Table"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = CreateSeriesTableSchema.parse(params);
+        const input = CreateSeriesTableValidationSchema.parse(params);
 
         // Pre-validate basic column syntax before schema lookup
         validateSingleColumnIdentifier(input.columnName);
