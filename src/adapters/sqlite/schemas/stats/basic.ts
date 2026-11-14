@@ -41,23 +41,18 @@ const coerceNumber = (rawVal: unknown): unknown => {
   return val;
 };
 
-const coerceBoolean = (rawVal: unknown): unknown => {
-  const val = unwrapSingleValue(rawVal);
-  if (val === null) return undefined;
-  if (val === 1 || val === 1n) return true;
-  if (val === 0 || val === 0n) return false;
-  if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^["'`]+|["'`]+$/g, "")
-      .trim()
-      .toLowerCase();
-    if (lower === "") return undefined;
-    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
-    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
-  }
-  return val;
-};
+export {
+  BasicStatsSchema,
+  BasicStatsValidationSchema,
+  StatsBasicOutputSchema,
+  StatsCountOutputSchema,
+  StatsCountSchema,
+  StatsCountValidationSchema,
+  preprocessBasicStatsInput,
+  preprocessStatsCountInput,
+  type BasicStatsInput,
+  type StatsCountInput,
+} from "./basic-and-count.js";
 
 const coerceEnumValues =
   (allowed: readonly string[]) =>
@@ -178,31 +173,6 @@ const StatsRowRecordSchema = z.record(z.string(), z.unknown());
  */
 const ExactNumericSchema = z.union([z.number(), z.string()]);
 
-export const StatsBasicOutputSchema = z
-  .object({
-    success: z.boolean(),
-    column: z.string().optional(),
-    stats: z
-      .object({
-        count: z.number(),
-        sum: ExactNumericSchema.nullable(),
-        avg: z.number().nullable(),
-        min: ExactNumericSchema.nullable(),
-        max: ExactNumericSchema.nullable(),
-        range: ExactNumericSchema.nullable(),
-      })
-      .optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
-
-export const StatsCountOutputSchema = z
-  .object({
-    success: z.boolean(),
-    count: z.number().optional(),
-    distinct: z.boolean().optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
-
 export const StatsGroupByOutputSchema = z
   .object({
     success: z.boolean(),
@@ -266,47 +236,6 @@ const nullOrBlankToUndefined = (v: unknown): unknown => {
     ? undefined
     : unwrapped;
 };
-
-export const BasicStatsSchema = z.object({
-  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
-  tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Numeric column for statistics"),
-  columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .preprocess(nullToUndefined, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
-});
-
-export const StatsCountSchema = z.object({
-  table: z.preprocess(unwrapSingleValue, z.string().trim().min(1)).describe("Table name"),
-  tableName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for table name"),
-  column: z
-    .preprocess(
-      (val) => {
-        const u = unwrapSingleValue(val);
-        return u === null ? undefined : u === 1 || u === 1n ? "1" : u;
-      },
-      z.string().trim().min(1).optional(),
-    )
-    .describe("Column to count (default: *)"),
-  columnName: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Alias for column name"),
-  distinct: z.preprocess((v) => coerceBoolean(unwrapSingleValue(v)), z.boolean().optional().default(false).describe("Whether to count only distinct values")),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z.array(WhereConditionSchema).optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .preprocess(nullToUndefined, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
-});
 
 export const GroupByStatsSchema = z.object({
   table: z.preprocess(nullOrBlankToUndefined, z.string().trim().min(1).optional()).describe("Table name"),
@@ -443,10 +372,6 @@ export const SummaryStatsSchema = z.object({
     .preprocess(nullOrBlankToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
 });
-
-export type BasicStatsInput = z.infer<typeof BasicStatsSchema>;
-
-export type StatsCountInput = z.infer<typeof StatsCountSchema>;
 
 export type GroupByStatsInput = z.infer<typeof GroupByStatsSchema>;
 

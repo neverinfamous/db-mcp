@@ -4,11 +4,14 @@ import {
   validateNumericColumn,
   formatStatTable,
   buildStatWhereClause,
-  resolveStatWhereAliases,
   unwrapStatsTupleOrMapParams,
   splitDottedTableColumn,
   resolveDottedTableAndColumn,
 } from "./helpers.js";
+import {
+  assertDynamicNumericColumn,
+  resolveExplicitStatsSchemaTarget,
+} from "./basic-count-target.js";
 export { splitDottedTableColumn };
 /**
  * Basic Statistics Tools
@@ -21,7 +24,6 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   quoteSingleIdentifier,
@@ -29,11 +31,15 @@ import {
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
+  ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import {
   StatsBasicOutputSchema,
   BasicStatsSchema,
+  BasicStatsValidationSchema,
+  preprocessBasicStatsInput,
 } from "../../schemas/stats.js";
 
 /** Largest magnitude integer that round-trips through a JS number (2^53 - 1). */
@@ -105,71 +111,116 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Basic Statistics"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const unwrappedParams = unwrapStatsTupleOrMapParams(
-          params,
-          "statsBasic",
-        );
-        let aliasedParams = resolveStatWhereAliases(
-          resolveAliasesMoved(unwrappedParams, {
-            tableName: "table",
-            name: "table",
-            tbl: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            valueColumn: "column",
-            targetColumn: "column",
-          }),
-        );
+        const unwrappedRaw = unwrapStatsTupleOrMapParams(params, "statsBasic");
         const isUnsetStr = (v: unknown): boolean =>
           v === undefined ||
           v === null ||
-          (typeof v === "string" &&
-            v
-              .trim()
-              .replace(/^["'`[]|["'`\]]$/g, "")
-              .trim() === "");
+          (typeof v === "string" && v.trim() === "");
         let unsplitTableOrColumnInput: string | undefined;
-        if (
-          typeof aliasedParams === "object" &&
-          aliasedParams !== null &&
-          !Array.isArray(aliasedParams)
-        ) {
-          const rec = aliasedParams as Record<string, unknown>;
-          if (typeof rec["table"] === "string" && isUnsetStr(rec["column"])) {
-            const split =
-              (await resolveDottedTableAndColumn(adapter, rec["table"])) ??
-              splitDottedTableColumn(rec["table"]) ??
-              splitDottedTableColumn(unquoteIdentifier(rec["table"]));
+        let candidateParams: unknown = params;
+
+        if (isRecord(unwrappedRaw)) {
+          const rawTable =
+            unwrappedRaw["table"] ??
+            unwrappedRaw["tableName"] ??
+            unwrappedRaw["tbl"] ??
+            unwrappedRaw["name"] ??
+            unwrappedRaw["table_name"];
+          const rawCol =
+            unwrappedRaw["column"] ??
+            unwrappedRaw["columnName"] ??
+            unwrappedRaw["col"] ??
+            unwrappedRaw["field"] ??
+            unwrappedRaw["valueColumn"] ??
+            unwrappedRaw["targetColumn"] ??
+            unwrappedRaw["column_name"] ??
+            unwrappedRaw["value_column"] ??
+            unwrappedRaw["target_column"];
+          if (
+            typeof rawTable === "string" &&
+            isUnsetStr(rawCol) &&
+            rawTable.includes(".")
+          ) {
+            unsplitTableOrColumnInput = rawTable;
+            const split = await resolveDottedTableAndColumn(adapter, rawTable);
             if (split !== null) {
-              unsplitTableOrColumnInput = rec["table"];
-              rec["table"] = split.table;
-              rec["column"] = split.column;
+              const pre = preprocessBasicStatsInput(params);
+              if (isRecord(pre)) {
+                candidateParams = {
+                  ...pre,
+                  table: split.table,
+                  column: split.column,
+                };
+              }
             }
           } else if (
-            typeof rec["column"] === "string" &&
-            isUnsetStr(rec["table"])
+            typeof rawCol === "string" &&
+            isUnsetStr(rawTable) &&
+            rawCol.includes(".")
           ) {
-            const split =
-              (await resolveDottedTableAndColumn(adapter, rec["column"])) ??
-              splitDottedTableColumn(rec["column"]) ??
-              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
+            unsplitTableOrColumnInput = rawCol;
+            const split = await resolveDottedTableAndColumn(adapter, rawCol);
             if (split !== null) {
-              unsplitTableOrColumnInput = rec["column"];
-              rec["table"] = split.table;
-              rec["column"] = split.column;
+              const pre = preprocessBasicStatsInput(params);
+              if (isRecord(pre)) {
+                candidateParams = {
+                  ...pre,
+                  table: split.table,
+                  column: split.column,
+                };
+              }
             }
           }
         }
-        aliasedParams = resolveStatWhereAliases(aliasedParams);
-        const input = BasicStatsSchema.parse(aliasedParams);
+
+        const input = BasicStatsValidationSchema.parse(candidateParams);
 
         let effectiveTable = input.table;
         let effectiveColumn = input.column;
         let tableCheck: { schema: string; table: string };
-        try {
-          tableCheck = await validateTableExists(adapter, effectiveTable);
-        } catch (tableErr: unknown) {
+        if (input.schema !== undefined) {
+          try {
+            const explicitTarget = await resolveExplicitStatsSchemaTarget(
+              adapter,
+              input.schema,
+              effectiveTable,
+              effectiveColumn,
+            );
+            effectiveTable = explicitTarget.effectiveTable;
+            if (explicitTarget.effectiveColumn !== undefined) {
+              effectiveColumn = explicitTarget.effectiveColumn;
+            }
+            tableCheck = explicitTarget.tableCheck;
+          } catch (schemaErr: unknown) {
+            if (
+              unsplitTableOrColumnInput !== undefined &&
+              schemaErr instanceof ResourceNotFoundError &&
+              schemaErr.code === "TABLE_NOT_FOUND"
+            ) {
+              let unsplitExists = false;
+              try {
+                await resolveExplicitStatsSchemaTarget(
+                  adapter,
+                  input.schema,
+                  unsplitTableOrColumnInput,
+                  "*",
+                );
+                unsplitExists = true;
+              } catch {
+                // ignore
+              }
+              if (unsplitExists) {
+                throw new ValidationError(
+                  "column: Invalid input: expected string, received undefined",
+                );
+              }
+            }
+            throw schemaErr;
+          }
+        } else {
+          try {
+            tableCheck = await validateTableExists(adapter, effectiveTable);
+          } catch (tableErr: unknown) {
           if (unsplitTableOrColumnInput !== undefined) {
             let unsplitTableExists = false;
             try {
@@ -299,6 +350,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           if (!recovered) throw tableErr;
           tableCheck = recovered;
         }
+        }
         const resolvedCol = await validateColumnExists(
           adapter,
           effectiveTable,
@@ -313,6 +365,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
         let sql = `SELECT
                   COUNT(${finiteExpr}) as count,
                   COUNT(CASE WHEN typeof(${column}) = 'real' AND ${column} > -9e999 AND ${column} < 9e999 THEN 1 END) as real_count,
+                  COUNT(CASE WHEN typeof(${column}) IN ('text', 'blob') THEN 1 END) as nonnum_count,
                   SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN CAST(${column} AS REAL) END) as sum,
                   AVG(${finiteExpr}) as avg,
                   ${exactIntExpr(`MIN(${finiteExpr})`)} as min,
@@ -346,6 +399,20 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
 
         const countVal = Number(row?.["count"] ?? 0);
         const realCount = Number(row?.["real_count"] ?? 0);
+        const nonnumCount = Number(row?.["nonnum_count"] ?? 0);
+        if (countVal === 0) {
+          await assertDynamicNumericColumn(
+            adapter,
+            effectiveTable,
+            tableCheck,
+            resolvedCol,
+            effectiveColumn,
+            table,
+            column,
+            whereClauseSql,
+            nonnumCount,
+          );
+        }
         const minVal = toExactNumericOrNull(row?.["min"]);
         const maxVal = toExactNumericOrNull(row?.["max"]);
         let sumVal: number | string | null = toNumberOrNull(row?.["sum"]);

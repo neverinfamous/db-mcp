@@ -4,17 +4,16 @@ import {
   extractBareColumnName,
   formatStatTable,
   buildStatWhereClause,
-  resolveStatWhereAliases,
   unwrapStatsTupleOrMapParams,
   splitDottedTableColumn,
   resolveDottedTableAndColumn,
 } from "./helpers.js";
+import { resolveExplicitStatsSchemaTarget } from "./basic-count-target.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   quoteSingleIdentifier,
@@ -24,9 +23,12 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import {
   StatsCountOutputSchema,
   StatsCountSchema,
+  StatsCountValidationSchema,
+  preprocessStatsCountInput,
 } from "../../schemas/stats.js";
 
 /**
@@ -43,56 +45,68 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Count Rows"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const unwrappedParams = unwrapStatsTupleOrMapParams(
-          params,
-          "statsCount",
-        );
-        let aliasedParams = resolveStatWhereAliases(
-          resolveAliasesMoved(unwrappedParams, {
-            tableName: "table",
-            name: "table",
-            tbl: "table",
-            columnName: "column",
-            col: "column",
-            field: "column",
-            valueColumn: "column",
-            targetColumn: "column",
-          }),
-        );
+        const unwrappedRaw = unwrapStatsTupleOrMapParams(params, "statsCount");
         const isUnsetStr = (v: unknown): boolean =>
           v === undefined ||
           v === null ||
-          (typeof v === "string" &&
-            v
-              .trim()
-              .replace(/^["'`[]|["'`\]]$/g, "")
-              .trim() === "");
-        if (
-          typeof aliasedParams === "object" &&
-          aliasedParams !== null &&
-          !Array.isArray(aliasedParams)
-        ) {
-          const rec = aliasedParams as Record<string, unknown>;
-          if (typeof rec["column"] === "string" && isUnsetStr(rec["table"])) {
-            const split =
-              (await resolveDottedTableAndColumn(adapter, rec["column"])) ??
-              splitDottedTableColumn(rec["column"]) ??
-              splitDottedTableColumn(unquoteIdentifier(rec["column"]));
+          (typeof v === "string" && v.trim() === "");
+        let candidateParams: unknown = params;
+
+        if (isRecord(unwrappedRaw)) {
+          const rawTable =
+            unwrappedRaw["table"] ??
+            unwrappedRaw["tableName"] ??
+            unwrappedRaw["tbl"] ??
+            unwrappedRaw["name"] ??
+            unwrappedRaw["table_name"];
+          const rawCol =
+            unwrappedRaw["column"] ??
+            unwrappedRaw["columnName"] ??
+            unwrappedRaw["col"] ??
+            unwrappedRaw["field"] ??
+            unwrappedRaw["valueColumn"] ??
+            unwrappedRaw["targetColumn"] ??
+            unwrappedRaw["column_name"] ??
+            unwrappedRaw["value_column"] ??
+            unwrappedRaw["target_column"];
+          if (
+            typeof rawCol === "string" &&
+            isUnsetStr(rawTable) &&
+            rawCol.includes(".")
+          ) {
+            const split = await resolveDottedTableAndColumn(adapter, rawCol);
             if (split !== null) {
-              rec["table"] = split.table;
-              rec["column"] = split.column;
+              const pre = preprocessStatsCountInput(params);
+              if (isRecord(pre)) {
+                candidateParams = {
+                  ...pre,
+                  table: split.table,
+                  column: split.column,
+                };
+              }
             }
           }
         }
-        aliasedParams = resolveStatWhereAliases(aliasedParams);
-        const input = StatsCountSchema.parse(aliasedParams);
+
+        const input = StatsCountValidationSchema.parse(candidateParams);
 
         let effectiveTable = input.table;
         let normalizedInputCol = input.column;
         let tableCheck: { schema: string; table: string };
-        try {
-          tableCheck = await validateTableExists(adapter, effectiveTable);
-        } catch (tableErr: unknown) {
+        if (input.schema !== undefined) {
+          const explicitTarget = await resolveExplicitStatsSchemaTarget(
+            adapter,
+            input.schema,
+            effectiveTable,
+            normalizedInputCol,
+          );
+          effectiveTable = explicitTarget.effectiveTable;
+          normalizedInputCol = explicitTarget.effectiveColumn;
+          tableCheck = explicitTarget.tableCheck;
+        } else {
+          try {
+            tableCheck = await validateTableExists(adapter, effectiveTable);
+          } catch (tableErr: unknown) {
           let recovered: { schema: string; table: string } | undefined;
           if (
             normalizedInputCol !== undefined &&
@@ -246,11 +260,9 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
                 // ignore
               }
               if (partAExists) {
-                StatsCountSchema.parse({
-                  ...(typeof aliasedParams === "object" &&
-                  aliasedParams !== null
-                    ? aliasedParams
-                    : {}),
+                const preSpec = preprocessStatsCountInput(candidateParams);
+                StatsCountValidationSchema.parse({
+                  ...(isRecord(preSpec) ? preSpec : {}),
                   table: partA,
                   column: partB,
                   distinct: normalizedInputCol,
@@ -307,6 +319,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           }
           if (!recovered) throw tableErr;
           tableCheck = recovered;
+        }
         }
         if (
           normalizedInputCol &&
