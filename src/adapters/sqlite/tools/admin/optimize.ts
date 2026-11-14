@@ -14,7 +14,7 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { OptimizeOutputSchema } from "../../schemas/admin.js";
-import { OptimizeSchema } from "../../schemas/admin.js";
+import { OptimizeSchema, OptimizeValidationSchema } from "../../schemas/admin.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 import {
   buildAdminSchemaSearchOrder,
@@ -43,7 +43,7 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
       let resolvedTargetInput: string | undefined;
 
       try {
-        const input = OptimizeSchema.parse(params);
+        const input = OptimizeValidationSchema.parse(params);
         let targetTable = input.table ?? input.tableName;
         const progress = buildProgressContext(context);
 
@@ -189,7 +189,7 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
                   ? "sqlite_master"
                   : `${quoteSingleIdentifier(resolvedSchemaOnly)}.sqlite_master`;
             const tblsRes = await adapter.executeQuery(
-              `SELECT name FROM ${masterTable} WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
+              `SELECT name FROM ${masterTable} WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'`,
             );
             const quotedSchema = quoteSingleIdentifier(resolvedSchemaOnly);
             for (const row of tblsRes.rows ?? []) {

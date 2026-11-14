@@ -1,0 +1,604 @@
+/**
+ * Dual-Schema Registration, MCP Wire Contract & Handler Tests for
+ * `sqlite_integrity_check` and `sqlite_optimize`.
+ *
+ * Verifies:
+ * 1. Registration schemas are top-level `.strict()` `ZodObject`s so `McpServer`
+ *    `tools/list` preserves full JSON Schema property types, bounds, and descriptions.
+ * 2. Registration + Validation schema separation prevents default clobbering on `null`
+ *    fields, rejects non-plain objects / dirty containers / Symbol / `__proto__`,
+ *    and rejects blank strings on numeric/boolean fields with `VALIDATION_ERROR`.
+ * 3. `sqlite_optimize` escapes `sqlite\_%` when reindexing schema tables so tables like
+ *    `sqlite1_custom` are included.
+ * 4. `sqlite_integrity_check` omits `messages` when `integrity === "ok"` and truncates
+ *    messages to `maxErrors` when errors are found on a target table.
+ * 5. Full `McpServer` + `Client` + `InMemoryTransport` + Code Mode API parity.
+ */
+
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { z } from "zod";
+import {
+  IntegrityCheckSchema,
+  IntegrityCheckValidationSchema,
+  OptimizeSchema,
+  OptimizeValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/admin.js";
+import { createIntegrityCheckTool } from "../../../../../src/adapters/sqlite/tools/admin/integrity.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import type { ToolFilterConfig } from "../../../../../src/types/index.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../../utils/test-adapter.js";
+
+const ADMIN_FILTER: ToolFilterConfig = {
+  raw: "admin",
+  rules: [],
+  enabledGroups: new Set(["admin"]),
+  excludedTools: new Set(),
+  includedTools: new Set(),
+};
+
+class CustomBox {
+  tableName = "users";
+  table = "users";
+}
+
+function parseMcpText(result: unknown): Record<string, unknown> {
+  const res = result as {
+    content?: Array<{ type?: string; text?: string }>;
+  };
+  const firstText = res.content?.[0]?.text ?? "{}";
+  const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+    firstText,
+  );
+  const jsonText = match?.[1] ?? firstText;
+  return JSON.parse(jsonText) as Record<string, unknown>;
+}
+
+describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
+  let adapter: TestAdapter | undefined;
+  let mcpServer: McpServer | undefined;
+  let client: Client | undefined;
+  let clientTransport: InMemoryTransport;
+  let serverTransport: InMemoryTransport;
+
+  const getAdapter = (): TestAdapter => {
+    if (adapter === undefined) {
+      throw new Error("Test adapter is not initialized");
+    }
+    return adapter;
+  };
+
+  const getClient = (): Client => {
+    if (client === undefined) {
+      throw new Error("MCP client is not initialized");
+    }
+    return client;
+  };
+
+  beforeEach(async () => {
+    const currentAdapter = createTestAdapter();
+    adapter = currentAdapter;
+    await currentAdapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    await currentAdapter.executeWriteQuery(
+      "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, status TEXT)",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_status ON orders(status)",
+    );
+    await currentAdapter.executeWriteQuery(
+      'CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, val TEXT)',
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE TABLE test_without_rowid (k TEXT PRIMARY KEY, v INT) WITHOUT ROWID",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE VIEW v_users AS SELECT id, name FROM users",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE articles_fts USING fts5(title, body)",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE TABLE sqlite1_custom (id INTEGER PRIMARY KEY, note TEXT)",
+    );
+    await currentAdapter.executeWriteQuery(
+      "CREATE TEMP TABLE temp_notes (id INTEGER PRIMARY KEY, note TEXT)",
+    );
+
+    const attachTool = currentAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_attach_database");
+    if (!attachTool) {
+      throw new Error("sqlite_attach_database tool not registered");
+    }
+    const attachRes = (await attachTool.handler(
+      { path: ":memory:", alias: "aux_db" },
+      {
+        scopes: ["read", "write", "admin"],
+        timestamp: new Date(),
+        requestId: "setup-attach",
+      } as never,
+    )) as { success?: boolean; error?: string };
+    if (attachRes.success !== true) {
+      throw new Error(
+        `Failed to attach aux_db in test setup: ${attachRes.error ?? "unknown"}`,
+      );
+    }
+    await currentAdapter.executeWriteQuery(
+      "CREATE TABLE aux_db.aux_items (id INTEGER PRIMARY KEY, label TEXT)",
+    );
+
+    const currentServer = new McpServer({
+      name: "test-integrity-optimize",
+      version: "1.0.0",
+    });
+    mcpServer = currentServer;
+    applyErrorPatch(currentServer);
+    currentAdapter.registerTools(currentServer, ADMIN_FILTER);
+
+    const currentClient = new Client({ name: "test-client", version: "1.0.0" });
+    client = currentClient;
+    [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      currentServer.connect(serverTransport),
+      currentClient.connect(clientTransport),
+    ]);
+  });
+
+  afterEach(async () => {
+    clearToolScopes();
+    await client?.close().catch(() => undefined);
+    await mcpServer?.close().catch(() => undefined);
+    await adapter?.disconnect().catch(() => undefined);
+    vi.restoreAllMocks();
+  });
+
+  it("exposes top-level strict ZodObjects in tools/list with full types, bounds, and descriptions", async () => {
+    expect(IntegrityCheckSchema._zod.def.type).toBe("object");
+    expect(OptimizeSchema._zod.def.type).toBe("object");
+
+    expect(IntegrityCheckSchema.parse({})).toEqual({});
+    expect(OptimizeSchema.parse({})).toEqual({});
+
+    const directIntegrityJson = z.toJSONSchema(IntegrityCheckSchema, {
+      io: "input",
+    });
+    expect(directIntegrityJson.additionalProperties).toBe(false);
+    expect(directIntegrityJson.required).toBeUndefined();
+
+    const directOptimizeJson = z.toJSONSchema(OptimizeSchema, { io: "input" });
+    expect(directOptimizeJson.additionalProperties).toBe(false);
+    expect(directOptimizeJson.required).toBeUndefined();
+
+    const { tools } = await getClient().listTools();
+    const integrityTool = tools.find((t) => t.name === "sqlite_integrity_check");
+    const optimizeTool = tools.find((t) => t.name === "sqlite_optimize");
+
+    expect(integrityTool).toBeDefined();
+    expect(optimizeTool).toBeDefined();
+
+    const integrityProps = integrityTool?.inputSchema.properties as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(Object.keys(integrityProps)).toEqual(
+      expect.arrayContaining([
+        "tableName",
+        "table",
+        "tbl",
+        "target",
+        "name",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "maxErrors",
+        "limit",
+        "max",
+        "maxResults",
+        "maxRows",
+      ]),
+    );
+    expect(integrityProps["tableName"]?.["type"]).toBe("string");
+    expect(integrityProps["maxErrors"]).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: 2147483647,
+    });
+    expect(integrityProps["limit"]).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: 2147483647,
+    });
+    expect(typeof integrityProps["maxErrors"]?.["description"]).toBe("string");
+    expect(integrityTool?.inputSchema.additionalProperties).toBe(false);
+
+    const optimizeProps = optimizeTool?.inputSchema.properties as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(Object.keys(optimizeProps)).toEqual(
+      expect.arrayContaining([
+        "table",
+        "tableName",
+        "tbl",
+        "target",
+        "index",
+        "indexName",
+        "name",
+        "schema",
+        "database",
+        "db",
+        "alias",
+        "reindex",
+        "analyze",
+      ]),
+    );
+    expect(optimizeProps["table"]?.["type"]).toBe("string");
+    expect(optimizeProps["reindex"]?.["type"]).toBe("boolean");
+    expect(optimizeProps["analyze"]?.["type"]).toBe("boolean");
+    expect(typeof optimizeProps["reindex"]?.["description"]).toBe("string");
+    expect(optimizeTool?.inputSchema.additionalProperties).toBe(false);
+  });
+
+  it("maintains pre-parse -> validation idempotency and preserves aliases over null defaults", () => {
+    expect(
+      IntegrityCheckValidationSchema.parse(IntegrityCheckSchema.parse({})),
+    ).toEqual({ maxErrors: 100 });
+    expect(
+      IntegrityCheckValidationSchema.parse(
+        IntegrityCheckSchema.parse({ maxErrors: null, limit: 5 }),
+      ),
+    ).toEqual({ maxErrors: 5 });
+    expect(
+      IntegrityCheckValidationSchema.parse({ maxErrors: undefined, max: 12 }),
+    ).toEqual({ maxErrors: 12 });
+    expect(
+      IntegrityCheckValidationSchema.parse(
+        IntegrityCheckSchema.parse({ tableName: "users", maxErrors: "10" }),
+      ),
+    ).toEqual({ tableName: "users", maxErrors: 10 });
+    expect(
+      IntegrityCheckValidationSchema.parse({
+        tableName: "",
+        tbl: "users",
+        maxErrors: 10n,
+      }),
+    ).toEqual({ tableName: "users", maxErrors: 10 });
+
+    expect(
+      OptimizeValidationSchema.parse(OptimizeSchema.parse({})),
+    ).toEqual({ reindex: false, analyze: true });
+    expect(
+      OptimizeValidationSchema.parse(
+        OptimizeSchema.parse({ reindex: null, analyze: null }),
+      ),
+    ).toEqual({ reindex: false, analyze: true });
+    expect(
+      OptimizeValidationSchema.parse(
+        OptimizeSchema.parse({
+          table: "orders",
+          reindex: "true",
+          analyze: "false",
+        }),
+      ),
+    ).toEqual({ table: "orders", reindex: true, analyze: false });
+    expect(
+      OptimizeValidationSchema.parse({
+        table: "",
+        indexName: "idx_orders_status",
+        reindex: 1n,
+        analyze: 0n,
+      }),
+    ).toEqual({ table: "idx_orders_status", reindex: true, analyze: false });
+  });
+
+  it("rejects non-plain objects, dirty containers, Symbol/__proto__, and blank numeric/boolean strings", () => {
+    const protoPayload = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+    const inheritedObj = Object.create({ tableName: "users" }) as unknown;
+    const invalidContainers: unknown[] = [
+      null,
+      42,
+      "users",
+      true,
+      [],
+      new Set(["users"]),
+      new Map([["tableName", "users"]]),
+      new Date(),
+      /users/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      new CustomBox(),
+      inheritedObj,
+      { [Symbol("extra")]: "x" },
+      protoPayload,
+      { maxErrors: "" },
+      { maxErrors: "   " },
+      { maxErrors: '""' },
+      { maxErrors: "0x10" },
+      { maxErrors: -0 },
+      { maxErrors: 0 },
+      { maxErrors: 2147483648 },
+      { maxErrors: Object.assign([10], { extra: true }) },
+      { tableName: Object.assign(["users"], { extra: true }) },
+      { tableName: Object.assign(new Set(["users"]), { extra: true }) },
+      { tableName: { nested: "users" } },
+    ];
+
+    for (const bad of invalidContainers) {
+      expect(IntegrityCheckValidationSchema.safeParse(bad).success).toBe(false);
+    }
+
+    const invalidOptimize: unknown[] = [
+      null,
+      42,
+      "orders",
+      [],
+      new Set(["orders"]),
+      new Map([["table", "orders"]]),
+      new Date(),
+      /orders/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new CustomBox(),
+      inheritedObj,
+      { [Symbol("extra")]: "x" },
+      protoPayload,
+      { reindex: "" },
+      { reindex: "   " },
+      { analyze: "" },
+      { analyze: "invalid_bool" },
+      { reindex: 2 },
+      { reindex: Object.assign([true], { extra: true }) },
+      { table: Object.assign(["orders"], { extra: true }) },
+      { table: { nested: "orders" } },
+    ];
+
+    for (const bad of invalidOptimize) {
+      expect(OptimizeValidationSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it("executes sqlite_integrity_check via MCP transport across valid targets and structured errors", async () => {
+    const okRes = parseMcpText(
+      await getClient().callTool({ name: "sqlite_integrity_check", arguments: {} }),
+    );
+    expect(okRes).toMatchObject({
+      success: true,
+      integrity: "ok",
+      errorCount: 0,
+    });
+    expect("messages" in okRes).toBe(false);
+
+    for (const args of [
+      { maxErrors: 10 },
+      { maxErrors: null, limit: 5 },
+      { tableName: "users" },
+      { tableName: "", tbl: "users" },
+      { tableName: "dot.test" },
+      { tableName: "test_without_rowid" },
+      { tableName: "v_users" },
+      { tableName: "articles_fts" },
+      { schema: "main", maxErrors: 1 },
+      { schema: "temp" },
+      { schema: "aux_db" },
+      { tableName: "main.users" },
+      { schema: "main", tableName: "users" },
+    ]) {
+      const payload = parseMcpText(
+        await getClient().callTool({
+          name: "sqlite_integrity_check",
+          arguments: args,
+        }),
+      );
+      expect(payload["success"]).toBe(true);
+      expect(payload["integrity"]).toBe("ok");
+      expect(payload["errorCount"]).toBe(0);
+    }
+
+    const errorCases: Array<{ args: Record<string, unknown>; code: string }> = [
+      { args: { tableName: "nonexistent_xyz" }, code: "TABLE_NOT_FOUND" },
+      { args: { tableName: "idx_orders_status" }, code: "TABLE_NOT_FOUND" },
+      { args: { schema: "temp", tableName: "users" }, code: "TABLE_NOT_FOUND" },
+      { args: { schema: "no_such_schema" }, code: "DATABASE_NOT_FOUND" },
+      { args: { tableName: "no_such_db.users" }, code: "DATABASE_NOT_FOUND" },
+      { args: { schema: "main." }, code: "INVALID_IDENTIFIER" },
+      { args: { maxErrors: 0 }, code: "VALIDATION_ERROR" },
+      { args: { maxErrors: "" }, code: "VALIDATION_ERROR" },
+      { args: { maxErrors: 2147483648 }, code: "VALIDATION_ERROR" },
+      { args: { tableName: "" }, code: "VALIDATION_ERROR" },
+      { args: { unknownParam: true }, code: "VALIDATION_ERROR" },
+    ];
+
+    for (const tc of errorCases) {
+      const errPayload = parseMcpText(
+        await getClient().callTool({
+          name: "sqlite_integrity_check",
+          arguments: tc.args,
+        }),
+      );
+      expect(errPayload["success"]).toBe(false);
+      expect(errPayload["code"]).toBe(tc.code);
+    }
+  });
+
+  it("truncates target table error messages to maxErrors while preserving true errorCount", async () => {
+    const mockAdapter = {
+      executeQuery: vi.fn(async (sql: string) => {
+        if (sql.includes("sqlite_master")) {
+          return { rows: [{ type: "table", name: "users" }] };
+        }
+        return {
+          rows: [
+            { integrity_check: "row 1 missing from index idx_a" },
+            { integrity_check: "row 2 missing from index idx_a" },
+            { integrity_check: "wrong # of entries in index idx_a" },
+          ],
+        };
+      }),
+    };
+    const tool = createIntegrityCheckTool(mockAdapter as never);
+    const res = (await tool.handler(
+      { tableName: "users", maxErrors: 2 },
+      { timestamp: new Date(), requestId: "trunc-test" },
+    )) as Record<string, unknown>;
+
+    expect(res["success"]).toBe(true);
+    expect(res["integrity"]).toBe("errors_found");
+    expect(res["errorCount"]).toBe(3);
+    expect(res["messages"]).toEqual([
+      "row 1 missing from index idx_a",
+      "row 2 missing from index idx_a",
+    ]);
+  });
+
+  it("executes sqlite_optimize via MCP transport, escapes sqlite_% wildcard, and handles structured errors", async () => {
+    const executeSpy = vi.spyOn(getAdapter(), "executeQuery");
+
+    const schemaReindex = parseMcpText(
+      await getClient().callTool({
+        name: "sqlite_optimize",
+        arguments: { schema: "main", reindex: true, analyze: false },
+      }),
+    );
+    expect(schemaReindex).toMatchObject({
+      success: true,
+      operations: ["reindexed main"],
+    });
+
+    const sqlCalls = executeSpy.mock.calls.map((c) => c[0]);
+    expect(
+      sqlCalls.some((q) =>
+        q.includes("name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"),
+      ),
+    ).toBe(true);
+    expect(
+      sqlCalls.some((q) => q === 'REINDEX "main"."sqlite1_custom"'),
+    ).toBe(true);
+
+    for (const [args, expectedOps] of [
+      [{}, ["analyzed all"]],
+      [
+        { analyze: true, reindex: true },
+        ["reindexed all", "analyzed all"],
+      ],
+      [
+        { analyze: false, reindex: true },
+        ["reindexed all"],
+      ],
+      [{ analyze: false, reindex: false }, []],
+      [{ table: "orders" }, ["analyzed orders"]],
+      [{ table: "idx_orders_status" }, ["analyzed idx_orders_status"]],
+      [
+        { table: "", tbl: "dot.test" },
+        ["analyzed dot.test"],
+      ],
+      [
+        { table: "test_without_rowid" },
+        ["analyzed test_without_rowid"],
+      ],
+      [{ table: "v_users" }, ["analyzed v_users"]],
+      [{ table: "articles_fts" }, ["analyzed articles_fts"]],
+      [
+        { schema: "temp", reindex: true, analyze: true },
+        ["reindexed temp", "analyzed temp"],
+      ],
+      [
+        { schema: "aux_db", reindex: true, analyze: true },
+        ["reindexed aux_db", "analyzed aux_db"],
+      ],
+      [
+        { schema: "main", table: "orders", reindex: true, analyze: false },
+        ["reindexed main.orders"],
+      ],
+    ] as const) {
+      const payload = parseMcpText(
+        await getClient().callTool({
+          name: "sqlite_optimize",
+          arguments: args as Record<string, unknown>,
+        }),
+      );
+      expect(payload["success"]).toBe(true);
+      expect(payload["operations"]).toEqual(expectedOps);
+    }
+
+    const errorCases: Array<{ args: Record<string, unknown>; code: string }> = [
+      { args: { table: "nonexistent_xyz" }, code: "TABLE_NOT_FOUND" },
+      { args: { schema: "temp", table: "users" }, code: "TABLE_NOT_FOUND" },
+      {
+        args: { schema: "no_such_schema", reindex: false, analyze: false },
+        code: "DATABASE_NOT_FOUND",
+      },
+      { args: { table: "no_such_db.orders" }, code: "DATABASE_NOT_FOUND" },
+      { args: { schema: "main." }, code: "INVALID_IDENTIFIER" },
+      { args: { reindex: "" }, code: "VALIDATION_ERROR" },
+      { args: { analyze: "" }, code: "VALIDATION_ERROR" },
+      { args: { table: "" }, code: "VALIDATION_ERROR" },
+      { args: { unknownParam: true }, code: "VALIDATION_ERROR" },
+    ];
+
+    for (const tc of errorCases) {
+      const errPayload = parseMcpText(
+        await getClient().callTool({
+          name: "sqlite_optimize",
+          arguments: tc.args,
+        }),
+      );
+      expect(errPayload["success"]).toBe(false);
+      expect(errPayload["code"]).toBe(tc.code);
+    }
+  });
+
+  it("preserves Code Mode API parity for integrityCheck and optimize", async () => {
+    const api = createSqliteApi(getAdapter().getToolDefinitions());
+
+    const checkDefault = (await api.admin.integrityCheck()) as Record<
+      string,
+      unknown
+    >;
+    expect(checkDefault["success"]).toBe(true);
+    expect(checkDefault["integrity"]).toBe("ok");
+
+    const checkPositional = (await api.admin.integrityCheck(
+      "users",
+    )) as Record<string, unknown>;
+    expect(checkPositional["success"]).toBe(true);
+    expect(checkPositional["integrity"]).toBe("ok");
+
+    const checkBlankMax = (await api.admin.integrityCheck({
+      maxErrors: "",
+    } as never)) as Record<string, unknown>;
+    expect(checkBlankMax["success"]).toBe(false);
+    expect(checkBlankMax["code"]).toBe("VALIDATION_ERROR");
+
+    const optDefault = (await api.admin.optimize()) as Record<string, unknown>;
+    expect(optDefault["success"]).toBe(true);
+    expect(optDefault["operations"]).toEqual(["analyzed all"]);
+
+    const optPositional = (await api.admin.optimize(
+      "orders",
+    )) as Record<string, unknown>;
+    expect(optPositional["success"]).toBe(true);
+    expect(optPositional["operations"]).toEqual(["analyzed orders"]);
+
+    const optBlankReindex = (await api.admin.optimize({
+      reindex: "",
+    } as never)) as Record<string, unknown>;
+    expect(optBlankReindex["success"]).toBe(false);
+    expect(optBlankReindex["code"]).toBe("VALIDATION_ERROR");
+  });
+});

@@ -215,7 +215,7 @@ export const stripBlankAliasGroups = (
   return copy;
 };
 
-const copySafePlainRecord = (
+export const copySafePlainRecord = (
   obj: Record<string, unknown>,
 ): Record<string, unknown> | symbol => {
   if (

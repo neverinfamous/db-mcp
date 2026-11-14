@@ -5,7 +5,6 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   ADMIN_SCH_KEYS,
-  ADMIN_TBL_ALIAS_MAP,
   ADMIN_TBL_KEYS,
   analyzeSchemaField,
   analyzeTableField,
@@ -15,6 +14,10 @@ import {
   stripNullOptionalFields,
   unwrapAdminScalarItem as unwrapSingleItem,
 } from "./backup-analyze-preprocess.js";
+import {
+  OptionalOptimizeBoolean,
+  preprocessOptimizeInput,
+} from "./integrity-optimize-preprocess.js";
 
 const coerceBoolean = (rawVal: unknown): unknown => {
   const val = unwrapSingleItem(rawVal);
@@ -71,33 +74,59 @@ export const AnalyzeValidationSchema = z.preprocess(
   AnalyzePostPreprocessSchema,
 );
 
-export const OptimizeSchema = z.preprocess(
-  (val) => {
-    const pre = stripBlankAliasGroups(
-      stripNullOptionalFields(val ?? {}, [...ADMIN_TBL_KEYS, ...ADMIN_SCH_KEYS, "reindex", "analyze"]),
-      [ADMIN_TBL_KEYS, ADMIN_SCH_KEYS],
-    );
-    return stripBlankAliasGroups(resolveAliasesMoved(pre, ADMIN_TBL_ALIAS_MAP), [], ["table_name", "index_name"]);
-  },
-  z
-    .object({
-      table: analyzeTableField.optional().describe("Specific table or index to optimize"),
-      tableName: analyzeTableField.optional().describe("Alias for table"),
-      tbl: analyzeTableField.optional().describe("Alias for table"),
-      target: analyzeTableField.optional().describe("Alias for table"),
-      index: analyzeTableField.optional().describe("Alias for table"),
-      indexName: analyzeTableField.optional().describe("Alias for table"),
-      name: analyzeTableField.optional().describe("Alias for table"),
-      schema: analyzeSchemaField
-        .optional()
-        .describe("Specific schema to optimize within (e.g., 'main', 'temp', or an attached database name)."),
-      database: analyzeSchemaField.optional().describe("Alias for schema"),
-      db: analyzeSchemaField.optional().describe("Alias for schema"),
-      alias: analyzeSchemaField.optional().describe("Alias for schema"),
-      reindex: z.preprocess(coerceBoolean, z.boolean().optional().default(false)).describe("Whether to reindex the database or table"),
-      analyze: z.preprocess(coerceBoolean, z.boolean().optional().default(true)).describe("Whether to run ANALYZE"),
-    })
-    .strict(),
+export const OptimizeSchema = z
+  .object({
+    table: OptionalAdminString.describe("Specific table or index to optimize"),
+    tableName: OptionalAdminString.describe("Alias for table"),
+    tbl: OptionalAdminString.describe("Alias for table"),
+    target: OptionalAdminString.describe("Alias for table"),
+    index: OptionalAdminString.describe("Alias for table"),
+    indexName: OptionalAdminString.describe("Alias for table"),
+    name: OptionalAdminString.describe("Alias for table"),
+    schema: OptionalAdminString.describe(
+      "Specific schema to optimize within (e.g., 'main', 'temp', or an attached database name).",
+    ),
+    database: OptionalAdminString.describe("Alias for schema"),
+    db: OptionalAdminString.describe("Alias for schema"),
+    alias: OptionalAdminString.describe("Alias for schema"),
+    reindex: OptionalOptimizeBoolean.describe(
+      "Whether to reindex the database or table (default: false)",
+    ),
+    analyze: OptionalOptimizeBoolean.describe(
+      "Whether to run ANALYZE (default: true)",
+    ),
+  })
+  .strict();
+
+export const OptimizePostPreprocessSchema = z
+  .object({
+    table: analyzeTableField.optional().describe("Specific table or index to optimize"),
+    tableName: analyzeTableField.optional().describe("Alias for table"),
+    tbl: analyzeTableField.optional().describe("Alias for table"),
+    target: analyzeTableField.optional().describe("Alias for table"),
+    index: analyzeTableField.optional().describe("Alias for table"),
+    indexName: analyzeTableField.optional().describe("Alias for table"),
+    name: analyzeTableField.optional().describe("Alias for table"),
+    schema: analyzeSchemaField
+      .optional()
+      .describe(
+        "Specific schema to optimize within (e.g., 'main', 'temp', or an attached database name).",
+      ),
+    database: analyzeSchemaField.optional().describe("Alias for schema"),
+    db: analyzeSchemaField.optional().describe("Alias for schema"),
+    alias: analyzeSchemaField.optional().describe("Alias for schema"),
+    reindex: OptionalOptimizeBoolean.default(false).describe(
+      "Whether to reindex the database or table (default: false)",
+    ),
+    analyze: OptionalOptimizeBoolean.default(true).describe(
+      "Whether to run ANALYZE (default: true)",
+    ),
+  })
+  .strict();
+
+export const OptimizeValidationSchema = z.preprocess(
+  preprocessOptimizeInput,
+  OptimizePostPreprocessSchema,
 );
 
 const vacuumSchemaField = z.preprocess(
@@ -442,7 +471,7 @@ export const WalOutputSchema = z
   .extend(ErrorResponseFields.shape);
 
 export type AnalyzeInput = z.infer<typeof AnalyzeValidationSchema>;
-export type OptimizeInput = z.infer<typeof OptimizeSchema>;
+export type OptimizeInput = z.infer<typeof OptimizeValidationSchema>;
 export type VacuumInput = z.infer<typeof VacuumSchema>;
 export type VacuumIntoCopyInput = z.infer<typeof VacuumIntoCopySchema>;
 export type ReindexInput = z.infer<typeof ReindexSchema>;

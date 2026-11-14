@@ -6,7 +6,10 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { IntegrityCheckOutputSchema } from "../../schemas/admin.js";
-import { IntegrityCheckSchema } from "../../schemas/admin.js";
+import {
+  IntegrityCheckSchema,
+  IntegrityCheckValidationSchema,
+} from "../../schemas/admin.js";
 
 import {
   quoteSingleIdentifier,
@@ -36,7 +39,7 @@ export function createIntegrityCheckTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let resolvedTargetInput: string | undefined;
       try {
-        const input = IntegrityCheckSchema.parse(params);
+        const input = IntegrityCheckValidationSchema.parse(params);
         let targetTable = input.tableName ?? input.table;
 
         let sql = `PRAGMA integrity_check(${input.maxErrors})`;
@@ -106,7 +109,7 @@ export function createIntegrityCheckTool(
           success: true,
           integrity: isOk ? "ok" : "errors_found",
           errorCount: trueErrorCount,
-          messages: isOk ? undefined : messages,
+          ...(isOk ? {} : { messages }),
         };
       } catch (error: unknown) {
         const response = formatHandlerError(error);
