@@ -11,19 +11,25 @@
  */
 
 import { z } from "zod";
-import { mergeZeroArgOptions } from "../../../codemode/normalization/primitives.js";
+import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+  mergeZeroArgOptions,
+} from "../../../codemode/normalization/primitives.js";
 import { unquoteIdentifier } from "../../../utils/identifiers.js";
-import { isArrayBuffer, isRecord } from "../../../utils/type-guards.js";
+import { isRecord } from "../../../utils/type-guards.js";
 
 /** [INVARIANT] Sentinel returned when non-plain JS objects or invalid containers appear */
 export const INVALID_TX_INPUT = Symbol.for("db-mcp.invalid-tx-input");
 
 export const isMapInstance = (
   val: unknown,
-): val is Iterable<[PropertyKey, unknown]> =>
+): val is object & Iterable<[PropertyKey, unknown]> =>
   val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
 
-export const isSetInstance = (val: unknown): val is Iterable<unknown> =>
+export const isSetInstance = (
+  val: unknown,
+): val is object & Iterable<unknown> =>
   val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
 
 export const BEGIN_ALIAS_KEYS = [
@@ -49,49 +55,15 @@ export const SAVEPOINT_ALIAS_KEYS = [
 
 export const SAVEPOINT_NAME_KEYS = ["name", ...SAVEPOINT_ALIAS_KEYS] as const;
 
-const isPlainObjectInstance = (val: object): boolean => {
-  const proto: unknown = Object.getPrototypeOf(val);
-  if (proto === null || proto === Object.prototype) {
-    return true;
-  }
-  const protoParent: unknown = Object.getPrototypeOf(proto);
-  if (
-    protoParent === null &&
-    typeof proto === "object" &&
-    Object.prototype.toString.call(val) === "[object Object]" &&
-    "constructor" in proto
-  ) {
-    const ctor: unknown = proto.constructor;
-    return typeof ctor === "function" && ctor.name === "Object";
-  }
-  return false;
-};
-
 /** Detect Date, RegExp, TypedArray/DataView/Buffer, ArrayBuffer, SharedArrayBuffer, or custom class instances. */
 export const isNonPlainTxObject = (val: unknown): boolean => {
   if (typeof val !== "object" || val === null) {
     return false;
   }
-  if (
-    val instanceof Date ||
-    val instanceof RegExp ||
-    ArrayBuffer.isView(val) ||
-    isArrayBuffer(val)
-  ) {
-    return true;
-  }
-  const tag = Object.prototype.toString.call(val);
-  if (
-    tag === "[object Date]" ||
-    tag === "[object RegExp]" ||
-    tag === "[object SharedArrayBuffer]"
-  ) {
-    return true;
-  }
   if (Array.isArray(val) || isMapInstance(val) || isSetInstance(val)) {
     return false;
   }
-  return !isPlainObjectInstance(val);
+  return !isPlainZeroArgObject(val);
 };
 
 /** Recursively detect non-plain JS objects while permitting plain records, Arrays, Maps, and Sets. */
@@ -103,19 +75,33 @@ export const hasNonPlainTxValue = (val: unknown): boolean => {
     return true;
   }
   if (Array.isArray(val)) {
-    return (val as unknown[]).some(hasNonPlainTxValue);
+    return (
+      hasExtraContainerProperties(val, true) ||
+      (val as unknown[]).some(hasNonPlainTxValue)
+    );
   }
   if (isSetInstance(val)) {
-    return Array.from(val).some(hasNonPlainTxValue);
+    return (
+      hasExtraContainerProperties(val, false) ||
+      Array.from(val).some(hasNonPlainTxValue)
+    );
   }
   if (isMapInstance(val)) {
-    return Array.from(val).some(
-      ([k, v]) =>
-        (typeof k === "object" && k !== null) || hasNonPlainTxValue(v),
+    return (
+      hasExtraContainerProperties(val, false) ||
+      Array.from(val).some(
+        ([k, v]) =>
+          typeof k === "symbol" ||
+          (typeof k === "object" && k !== null) ||
+          hasNonPlainTxValue(v),
+      )
     );
   }
   if (isRecord(val)) {
-    return Object.values(val).some(hasNonPlainTxValue);
+    return (
+      Object.getOwnPropertySymbols(val).length > 0 ||
+      Object.values(val).some(hasNonPlainTxValue)
+    );
   }
   return true;
 };

@@ -10,7 +10,7 @@ import {
   isBinaryOrDateValue,
   applyMethodAliasDefaults,
   isZeroArgMethod,
-  mergeZeroArgOptions,
+  normalizeZeroArgSingle,
 } from "../primitives.js";
 import { normalizeArrayParamMapping } from "../array-mapping/index.js";
 import { normalizeStringParamMapping } from "../single-param-mapping.js";
@@ -59,6 +59,16 @@ export function normalizeSingleArg(
   isListViews: boolean,
   isListVirtualTables: boolean,
 ): unknown {
+  if (isZeroArgMethod(methodName, scopedKey, groupName)) {
+    if (arg === undefined) return undefined;
+    const merged = normalizeZeroArgSingle(arg);
+    if (merged !== undefined) {
+      return merged;
+    }
+    throw new ValidationError(
+      `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
+    );
+  }
   if (
     arg !== null &&
     (arg instanceof Map || Object.prototype.toString.call(arg) === "[object Map]") &&
@@ -169,9 +179,6 @@ export function normalizeSingleArg(
       const singleRes: Record<string, unknown> = { [paramMapping[0]]: arg };
       applyMethodAliasDefaults(methodName, singleRes);
       return singleRes;
-    }
-    if (arg === null && isZeroArgMethod(methodName, scopedKey, groupName)) {
-      return {};
     }
     throw new ValidationError(
       `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
@@ -448,42 +455,6 @@ export function normalizeSingleArg(
       const singleRes: Record<string, unknown> = { [paramMapping[0]]: arg };
       applyMethodAliasDefaults(methodName, singleRes);
       return singleRes;
-    }
-
-    if (Array.isArray(arg) && isZeroArgMethod(methodName, scopedKey, groupName)) {
-      if (arg.length === 0) return {};
-      if (
-        arg.length === 1 &&
-        (arg[0] === null ||
-          arg[0] === undefined ||
-          (typeof arg[0] === "object" && !Array.isArray(arg[0])))
-      ) {
-        return normalizeSingleArg(
-          arg[0] ?? {},
-          methodName,
-          scopedKey,
-          groupName,
-          paramMapping,
-          preserveFilter,
-          isListTables,
-          isListViews,
-          isListVirtualTables,
-        );
-      }
-      const merged = mergeZeroArgOptions(arg);
-      if (merged !== undefined) {
-        return normalizeSingleArg(
-          merged,
-          methodName,
-          scopedKey,
-          groupName,
-          paramMapping,
-          preserveFilter,
-          isListTables,
-          isListViews,
-          isListVirtualTables,
-        );
-      }
     }
 
     throw new ValidationError(

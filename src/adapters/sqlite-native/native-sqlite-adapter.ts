@@ -359,22 +359,35 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     txnBegin(this.ensureDb(), mode);
   }
 
+  /** Execute a transaction commit/rollback boundary, invalidating schema cache only if transaction state ended. */
+  private runTransactionBoundary(op: (db: BetterSqliteDb) => void): void {
+    const db = this.ensureDb();
+    const wasInTransaction = db.inTransaction;
+    try {
+      op(db);
+      this.clearSchemaCache();
+      this.emit("schemaChanged");
+    } catch (error: unknown) {
+      if (wasInTransaction && !db.inTransaction) {
+        this.clearSchemaCache();
+        this.emit("schemaChanged");
+      }
+      throw error;
+    }
+  }
+
   /**
    * Commit a transaction
    */
   commitTransaction(): void {
-    txnCommit(this.ensureDb());
-    this.clearSchemaCache();
-    this.emit("schemaChanged");
+    this.runTransactionBoundary(txnCommit);
   }
 
   /**
    * Rollback a transaction
    */
   rollbackTransaction(): void {
-    txnRollback(this.ensureDb());
-    this.clearSchemaCache();
-    this.emit("schemaChanged");
+    this.runTransactionBoundary(txnRollback);
   }
 
   /**

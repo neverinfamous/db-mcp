@@ -207,40 +207,127 @@ export function isZeroArgMethod(
   return false;
 }
 
+const isMapOrCrossRealmMap = (
+  val: unknown,
+): val is object & Iterable<[unknown, unknown]> =>
+  val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
+
+const isSetOrCrossRealmSet = (
+  val: unknown,
+): val is object & Iterable<unknown> =>
+  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
+
+/** Verify that a value is a plain object (null/Object prototype, including cross-realm Objects). */
+export function isPlainZeroArgObject(
+  val: unknown,
+): val is Record<string, unknown> {
+  if (!isRecord(val)) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(val);
+  if (proto === null || proto === Object.prototype) {
+    return true;
+  }
+  const protoParent: unknown = Object.getPrototypeOf(proto);
+  if (
+    protoParent === null &&
+    typeof proto === "object" &&
+    Object.prototype.toString.call(val) === "[object Object]" &&
+    "constructor" in proto
+  ) {
+    const ctor: unknown = proto.constructor;
+    return typeof ctor === "function" && ctor.name === "Object";
+  }
+  return false;
+}
+
+/** Detect extra own enumerable string keys (beyond array indices if permitted) or Symbol keys on a container/object. */
+export function hasExtraContainerProperties(
+  val: object,
+  allowArrayIndices: boolean,
+): boolean {
+  if (Object.getOwnPropertySymbols(val).length > 0) {
+    return true;
+  }
+  const keys = Object.keys(val);
+  if (!allowArrayIndices) {
+    return keys.length > 0;
+  }
+  return keys.some(
+    (k) => !/^(?:0|[1-9]\d*)$/.test(k) || Number(k) >= 4294967295,
+  );
+}
+
+const defineMergedProperty = (
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void => {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+};
+
 export function mergeZeroArgOptions(
   args: unknown[],
 ): Record<string, unknown> | undefined {
-  if (
-    !args.every(
-      (a) =>
-        a === undefined ||
-        a === null ||
-        isRecord(a) ||
-        a instanceof Map ||
-        Object.prototype.toString.call(a) === "[object Map]" ||
-        ((Array.isArray(a) ||
-          a instanceof Set ||
-          Object.prototype.toString.call(a) === "[object Set]") &&
-          Array.from(a as Iterable<unknown>).length === 0),
-    )
-  ) {
-    return undefined;
-  }
   const merged: Record<string, unknown> = {};
   for (const a of args) {
-    const rec =
-      a instanceof Map || Object.prototype.toString.call(a) === "[object Map]"
-        ? Object.fromEntries(a as Iterable<[PropertyKey, unknown]>)
-        : isRecord(a)
-          ? a
-          : undefined;
-    if (rec !== undefined) {
-      for (const [k, v] of Object.entries(rec)) {
-        if (v !== undefined) merged[k] = v;
-      }
+    if (a === undefined || a === null) {
+      continue;
     }
+    if (isPlainZeroArgObject(a)) {
+      if (Object.getOwnPropertySymbols(a).length > 0) {
+        return undefined;
+      }
+      for (const [k, v] of Object.entries(a)) {
+        defineMergedProperty(merged, k, v);
+      }
+      continue;
+    }
+    if (isMapOrCrossRealmMap(a)) {
+      if (hasExtraContainerProperties(a, false)) {
+        return undefined;
+      }
+      for (const [k, v] of a) {
+        if (typeof k === "symbol" || (typeof k === "object" && k !== null)) {
+          return undefined;
+        }
+        defineMergedProperty(merged, String(k), v);
+      }
+      continue;
+    }
+    if (isSetOrCrossRealmSet(a)) {
+      if (hasExtraContainerProperties(a, false) || Array.from(a).length > 0) {
+        return undefined;
+      }
+      continue;
+    }
+    if (Array.isArray(a)) {
+      if (hasExtraContainerProperties(a, true) || a.length > 0) {
+        return undefined;
+      }
+      continue;
+    }
+    return undefined;
   }
   return merged;
+}
+
+/** Normalize a single argument passed to a zero-arg Code Mode method without unwrapping non-plain prototypes. */
+export function normalizeZeroArgSingle(
+  arg: unknown,
+): Record<string, unknown> | undefined {
+  if (Array.isArray(arg)) {
+    if (hasExtraContainerProperties(arg, true)) {
+      return undefined;
+    }
+    return mergeZeroArgOptions(arg);
+  }
+  return mergeZeroArgOptions([arg]);
 }
 
 export function isBinaryOrDateValue(val: unknown): boolean {
