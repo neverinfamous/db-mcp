@@ -15,6 +15,10 @@ import {
   preprocessSingleColumnStatParams,
   resolveSingleColumnStatTarget,
 } from "./single-column-target.js";
+import {
+  prepareSingleColumnCandidateParams,
+  resolveValidatedSingleColumnTarget,
+} from "./topn-distinct-target.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { resolveAliasesMoved } from "../../types.js";
 import type {
@@ -28,10 +32,13 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
+  DistinctPostPreprocessSchema,
+  DistinctValuesSchema,
+  DistinctValuesValidationSchema,
+  FrequencySchema,
+  preprocessDistinctInput,
   StatsDistinctOutputSchema,
   StatsFrequencyOutputSchema,
-  DistinctValuesSchema,
-  FrequencySchema,
 } from "../../schemas/stats.js";
 
 export {
@@ -58,48 +65,26 @@ export function createDistinctValuesTool(
     annotations: readOnly("Distinct Values"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const unwrappedParams = unwrapStatsTupleOrMapParams(
-          params,
-          "statsDistinct",
-        );
-        let aliasedParams = resolveAliasesMoved(unwrappedParams, {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          columnName: "column",
-          col: "column",
-          field: "column",
-          valueColumn: "column",
-          targetColumn: "column",
-          n: "limit",
-          top: "limit",
-          count: "limit",
-          max: "limit",
-          maxResults: "limit",
-          maxRows: "limit",
-        });
-        const pre = await preprocessSingleColumnStatParams(
-          adapter,
-          aliasedParams,
-        );
-        aliasedParams = pre.aliasedParams;
-        const input = DistinctValuesSchema.parse(aliasedParams);
+        const { unwrappedRaw, candidateParams, unsplitTableOrColumnInput } =
+          await prepareSingleColumnCandidateParams(
+            adapter,
+            params,
+            "statsDistinct",
+            preprocessDistinctInput,
+          );
+        const input = DistinctValuesValidationSchema.parse(candidateParams);
 
-        if (input.table === undefined || input.table === null)
-          throw new ValidationError("table is required");
-        if (input.column === undefined || input.column === null)
-          throw new ValidationError("column is required");
-
-        const target = await resolveSingleColumnStatTarget(
+        const target = await resolveValidatedSingleColumnTarget(
           adapter,
-          unwrappedParams,
-          aliasedParams,
+          unwrappedRaw,
+          input,
           input.table,
           input.column,
-          pre.unsplitTableCandidate,
+          input.schema,
+          unsplitTableOrColumnInput,
           "limit",
           (overrides) => {
-            DistinctValuesSchema.parse(overrides);
+            DistinctPostPreprocessSchema.parse(overrides);
           },
         );
         const tableName = target.tableName;

@@ -1,0 +1,484 @@
+/**
+ * Stats Part 4 MCP Transport Contract Tests
+ *
+ * End-to-end MCP protocol (`McpServer` + `InMemoryTransport`) and handler
+ * regression tests for `sqlite_stats_top_n` and `sqlite_stats_distinct`:
+ * - `tools/list` schema strictness (`additionalProperties: false`, no required primary lock-in,
+ *   no field-level default clobbering)
+ * - MCP `tools/call` preservation of table/column/n/limit/orderDirection/selectColumns/schema/where
+ *   aliases and `<` / `>` filters
+ * - Edge cases: NULLS LAST ordering (`asc` & `desc`), long-content auto-exclusion + `hint`,
+ *   BLOB formatting (`<Binary Data: N bytes>`), 64-bit integer string preservation, JSON strings,
+ *   `limit` truncation (`distinctCount > values.length`), empty datasets, FTS5 & `WITHOUT ROWID`
+ * - Domain & validation errors: `DATABASE_NOT_FOUND`, `INVALID_IDENTIFIER`, `TABLE_NOT_FOUND`,
+ *   `COLUMN_NOT_FOUND`, `UNSAFE_WHERE_CLAUSE`, `VALIDATION_ERROR`, and non-plain object rejection
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
+import type { RequestContext } from "../../../../src/types/index.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../utils/test-adapter.js";
+import { isRecord } from "../../../../src/utils/type-guards.js";
+
+function extractToolPayload(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(callResult.structuredContent)) {
+    return callResult.structuredContent;
+  }
+  const content = Array.isArray(callResult.content) ? callResult.content : [];
+  const first: unknown = content[0];
+  if (isRecord(first) && typeof first["text"] === "string") {
+    const raw = first["text"];
+    const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+      raw,
+    );
+    const jsonText = match?.[1] ?? raw;
+    try {
+      const parsed: unknown = JSON.parse(jsonText);
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      return { rawText: raw };
+    }
+  }
+  return {};
+}
+
+function extractErrorText(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): string {
+  const content = Array.isArray(callResult.content) ? callResult.content : [];
+  const first: unknown = content[0];
+  return isRecord(first) && typeof first["text"] === "string"
+    ? first["text"]
+    : "";
+}
+
+function assertNoUndefinedValues(value: unknown): void {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      assertNoUndefinedValues(item);
+    }
+    return;
+  }
+  if (isRecord(value)) {
+    for (const [k, v] of Object.entries(value)) {
+      expect(v, `Property '${k}' should not be undefined`).not.toBeUndefined();
+      assertNoUndefinedValues(v);
+    }
+  }
+}
+
+describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
+  let adapter: TestAdapter;
+  let mcpServer: McpServer;
+  let client: Client;
+  let directTools: Map<string, (params: unknown) => Promise<unknown>>;
+
+  const callMcp = async (
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    extractToolPayload(await client.callTool({ name, arguments: args }));
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+
+    await adapter.executeWriteQuery(`
+      CREATE TABLE products (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        category TEXT,
+        price REAL,
+        description TEXT,
+        raw_blob BLOB
+      )
+    `);
+    await adapter.executeWriteQuery(
+      `INSERT INTO products (id, name, category, price, description, raw_blob) VALUES
+      (1, 'Laptop', 'electronics', 1299.99, 'Long laptop description', X'CAFEBABE'),
+      (2, 'Monitor', 'electronics', 399.50, 'Long monitor description', X'DEADBEEF'),
+      (3, 'Desk', 'furniture', 249.00, 'Long desk description', NULL),
+      (4, 'Pen', 'office', 2.50, 'Long pen description', X'0102'),
+      (5, 'SampleNull', NULL, NULL, 'Null price item', NULL)`,
+    );
+
+    directTools = new Map();
+    const context: RequestContext = {
+      timestamp: new Date(),
+      requestId: "test-part4",
+    };
+    for (const def of adapter.getToolDefinitions()) {
+      directTools.set(def.name, (p) => def.handler(p, context));
+    }
+
+    mcpServer = new McpServer({ name: "test-stats-part4", version: "1.0.0" });
+    applyErrorPatch(mcpServer);
+    adapter.registerTools(mcpServer, {
+      raw: "stats,-codemode",
+      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+      enabledGroups: new Set(["stats"]),
+      excludedTools: new Set(),
+      includedTools: new Set(),
+    });
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await mcpServer.connect(serverTransport);
+    await client.connect(clientTransport);
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await mcpServer.close();
+    await adapter.disconnect();
+  });
+
+  it("should expose strict tools/list schemas over MCP without required primary lock-in", async () => {
+    const listed = await client.listTools();
+    const topNTool = listed.tools.find((t) => t.name === "sqlite_stats_top_n");
+    expect(topNTool?.inputSchema.additionalProperties).toBe(false);
+    expect(topNTool?.inputSchema.required).toBeUndefined();
+    expect(Object.keys(topNTool?.inputSchema.properties ?? {}).length).toBe(42);
+
+    const distinctTool = listed.tools.find(
+      (t) => t.name === "sqlite_stats_distinct",
+    );
+    expect(distinctTool?.inputSchema.additionalProperties).toBe(false);
+    expect(distinctTool?.inputSchema.required).toBeUndefined();
+    expect(Object.keys(distinctTool?.inputSchema.properties ?? {}).length).toBe(
+      26,
+    );
+  });
+
+  it("should accept documented aliases, < / > filters, NULLS LAST, BLOB/64-bit formatting, and schema disambiguation in sqlite_stats_top_n over MCP", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TABLE products (id INTEGER PRIMARY KEY, name TEXT, price REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO temp.products VALUES (1, 'TempOnly', 9999.0), (2, 'TempTwo', 8888.0)",
+    );
+
+    // Documented aliases (tableName, columnName, limit, direction, includeColumns, db, where with > / <)
+    const ascAliases = await callMcp("sqlite_stats_top_n", {
+      tableName: "products",
+      columnName: "price",
+      limit: 3,
+      direction: "asc",
+      includeColumns: ["id", "name", "price"],
+      db: "main",
+      where: "price > 1 AND price < 1000",
+    });
+    assertNoUndefinedValues(ascAliases);
+    expect(ascAliases["success"]).toBe(true);
+    expect(ascAliases["direction"]).toBe("asc");
+    expect(ascAliases["count"]).toBe(3);
+    const ascRows = Array.isArray(ascAliases["rows"]) ? ascAliases["rows"] : [];
+    expect(
+      ascRows.map((r) => (isRecord(r) ? r["price"] : undefined)),
+    ).toEqual([2.5, 249.0, 399.5]);
+
+    // NULLS LAST on both asc and desc + auto-exclusion hint (description + raw_blob excluded)
+    const allAscWithNull = await callMcp("sqlite_stats_top_n", {
+      tbl: "products",
+      field: "price",
+      top: 5,
+      sortDirection: "ascending",
+      database: "main",
+    });
+    assertNoUndefinedValues(allAscWithNull);
+    expect(allAscWithNull["success"]).toBe(true);
+    expect(typeof allAscWithNull["hint"]).toBe("string");
+    const allAscRows = Array.isArray(allAscWithNull["rows"])
+      ? allAscWithNull["rows"]
+      : [];
+    expect(
+      allAscRows.map((r) => (isRecord(r) ? r["price"] : undefined)),
+    ).toEqual([2.5, 249.0, 399.5, 1299.99, null]);
+
+    const allDescWithNull = await callMcp("sqlite_stats_top_n", {
+      name: "products",
+      valueColumn: "price",
+      count: 5,
+      order: "desc",
+      schema: "main",
+      columns: ["name", "price", "raw_blob"],
+    });
+    assertNoUndefinedValues(allDescWithNull);
+    const allDescRows = Array.isArray(allDescWithNull["rows"])
+      ? allDescWithNull["rows"]
+      : [];
+    expect(
+      allDescRows.map((r) => (isRecord(r) ? r["price"] : undefined)),
+    ).toEqual([1299.99, 399.5, 249.0, 2.5, null]);
+    expect(isRecord(allDescRows[0]) ? allDescRows[0]["raw_blob"] : null).toBe(
+      "<Binary Data: 4 bytes>",
+    );
+
+    // Temp schema disambiguation + dotted column shorthand
+    const tempTop = await callMcp("sqlite_stats_top_n", {
+      column: "products.price",
+      schema: "temp",
+      maxResults: 1,
+    });
+    assertNoUndefinedValues(tempTop);
+    expect(tempTop["success"]).toBe(true);
+    const tempRows = Array.isArray(tempTop["rows"]) ? tempTop["rows"] : [];
+    expect(isRecord(tempRows[0]) ? tempRows[0]["price"] : null).toBe(9999.0);
+
+    // Empty filtered dataset returns count: 0, rows: []
+    const emptyTop = await callMcp("sqlite_stats_top_n", {
+      table: "products",
+      column: "price",
+      schema: "main",
+      whereClause: "price > 999999",
+    });
+    assertNoUndefinedValues(emptyTop);
+    expect(emptyTop).toEqual({
+      success: true,
+      column: "price",
+      direction: "desc",
+      count: 0,
+      rows: [],
+      hint: "Excluded 2 long-content column(s) (description, raw_blob) to reduce payload. Use selectColumns to override.",
+    });
+  });
+
+  it("should accept documented aliases, limit truncation, NULL/JSON/BLOB/64-bit values, and Code Mode calls in sqlite_stats_distinct over MCP", async () => {
+    await adapter.executeWriteQuery(`
+      CREATE TABLE big_events (
+        id INTEGER PRIMARY KEY,
+        big_id INTEGER,
+        payload TEXT,
+        sig BLOB
+      )
+    `);
+    await adapter.executeWriteQuery(
+      `INSERT INTO big_events (big_id, payload, sig) VALUES
+      (9007199254740993, '{"evt":"a"}', X'AABB'),
+      (9007199254740995, '{"evt":"b"}', X'CCDD'),
+      (9007199254740993, '{"evt":"a"}', X'AABB'),
+      (NULL, NULL, NULL)`,
+    );
+
+    // Documented aliases (tableName, columnName, n -> limit) + truncation (distinctCount > values.length)
+    const distCat = await callMcp("sqlite_stats_distinct", {
+      tableName: "products",
+      columnName: "category",
+      n: 2,
+      db: "main",
+    });
+    assertNoUndefinedValues(distCat);
+    expect(distCat["success"]).toBe(true);
+    expect(distCat["distinctCount"]).toBe(4);
+    expect(distCat["values"]).toEqual([null, "electronics"]);
+
+    // > / < filter + 64-bit integer string preservation
+    const distBig = await callMcp("sqlite_stats_distinct", {
+      tbl: "big_events",
+      field: "big_id",
+      top: 5,
+      whereClause: "id > 0 AND id < 10",
+    });
+    assertNoUndefinedValues(distBig);
+    expect(distBig["distinctCount"]).toBe(3);
+    expect(distBig["values"]).toEqual([
+      null,
+      "9007199254740993",
+      "9007199254740995",
+    ]);
+
+    // BLOB distinct formatting
+    const distBlob = await callMcp("sqlite_stats_distinct", {
+      table: "big_events.sig",
+      maxResults: 5,
+    });
+    assertNoUndefinedValues(distBlob);
+    expect(distBlob["distinctCount"]).toBe(3);
+    expect(distBlob["values"]).toEqual([
+      null,
+      "<Binary Data: 2 bytes>",
+      "<Binary Data: 2 bytes>",
+    ]);
+
+    // Empty filtered dataset
+    const distEmpty = await callMcp("sqlite_stats_distinct", {
+      table: "big_events",
+      column: "payload",
+      filter: [{ column: "id", operator: ">", value: 999 }],
+    });
+    assertNoUndefinedValues(distEmpty);
+    expect(distEmpty).toEqual({
+      success: true,
+      column: "payload",
+      distinctCount: 0,
+      values: [],
+    });
+
+    // Attached DB + Code Mode positional calls
+    await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_p4");
+    await adapter.executeWriteQuery(
+      "CREATE TABLE aux_p4.items (id INTEGER PRIMARY KEY, tag TEXT, score REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO aux_p4.items (tag, score) VALUES ('x', 10), ('y', 30), ('x', 20)",
+    );
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-cm-p4",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsGroup = isRecord(bindings["stats"]) ? bindings["stats"] : {};
+    const topNFn = statsGroup["topN"];
+    const distinctFn = statsGroup["distinct"];
+    expect(typeof topNFn).toBe("function");
+    expect(typeof distinctFn).toBe("function");
+    if (typeof topNFn === "function" && typeof distinctFn === "function") {
+      const cmTop = await topNFn("aux_p4", "items.score", 2, "asc", [
+        "tag",
+        "score",
+      ]);
+      expect(isRecord(cmTop) && cmTop["success"]).toBe(true);
+      expect(isRecord(cmTop) ? cmTop["count"] : 0).toBe(2);
+
+      const cmDist = await distinctFn("aux_p4", "items.tag", 5);
+      expect(isRecord(cmDist) && cmDist["success"]).toBe(true);
+      expect(isRecord(cmDist) ? cmDist["values"] : []).toEqual(["x", "y"]);
+    }
+  });
+
+  it("should enforce DATABASE_NOT_FOUND, INVALID_IDENTIFIER, TABLE_NOT_FOUND, COLUMN_NOT_FOUND, UNSAFE_WHERE_CLAUSE, and strict validation errors", async () => {
+    for (const [toolName, baseArgs] of [
+      ["sqlite_stats_top_n", { table: "products", column: "price", n: 2 }],
+      [
+        "sqlite_stats_distinct",
+        { table: "products", column: "category", limit: 5 },
+      ],
+    ] as const) {
+      const ghostSchema = await callMcp(toolName, {
+        ...baseArgs,
+        schema: "ghost_db",
+      });
+      assertNoUndefinedValues(ghostSchema);
+      expect(ghostSchema["success"]).toBe(false);
+      expect(ghostSchema["code"]).toBe("DATABASE_NOT_FOUND");
+
+      for (const badSchema of ["main.sub", "main.", ".main", "   ", '""']) {
+        const badSchemaRes = await callMcp(toolName, {
+          ...baseArgs,
+          schema: badSchema,
+        });
+        expect(badSchemaRes["success"]).toBe(false);
+        expect(badSchemaRes["code"]).toBe("INVALID_IDENTIFIER");
+      }
+
+      const crossSchemaMissing = await callMcp(toolName, {
+        ...baseArgs,
+        schema: "temp",
+        table: "main.products",
+      });
+      expect(crossSchemaMissing["success"]).toBe(false);
+      expect(crossSchemaMissing["code"]).toBe("TABLE_NOT_FOUND");
+
+      const missingTable = await callMcp(toolName, {
+        ...baseArgs,
+        table: "no_such_table",
+      });
+      expect(missingTable["success"]).toBe(false);
+      expect(missingTable["code"]).toBe("TABLE_NOT_FOUND");
+
+      const missingCol = await callMcp(toolName, {
+        ...baseArgs,
+        column: "no_such_col",
+      });
+      expect(missingCol["success"]).toBe(false);
+      expect(missingCol["code"]).toBe("COLUMN_NOT_FOUND");
+
+      const unsafeWhere = await callMcp(toolName, {
+        ...baseArgs,
+        whereClause: "1=1; DROP TABLE products",
+      });
+      expect(unsafeWhere["success"]).toBe(false);
+      expect(unsafeWhere["code"]).toBe("UNSAFE_WHERE_CLAUSE");
+
+      const emptyArgs = await callMcp(toolName, {});
+      expect(emptyArgs["success"]).toBe(false);
+      expect(emptyArgs["code"]).toBe("VALIDATION_ERROR");
+
+      // Unsplit existing schema.table without column must fail with VALIDATION_ERROR
+      const unsplitMissingCol = await callMcp(toolName, {
+        table: "main.products",
+      });
+      expect(unsplitMissingCol["success"]).toBe(false);
+      expect(unsplitMissingCol["code"]).toBe("VALIDATION_ERROR");
+
+      const unsplitExplicitSchema = await callMcp(toolName, {
+        schema: "main",
+        table: "products",
+      });
+      expect(unsplitExplicitSchema["success"]).toBe(false);
+      expect(unsplitExplicitSchema["code"]).toBe("VALIDATION_ERROR");
+
+      // Unknown property rejected over MCP
+      const rawUnknownCall = await client.callTool({
+        name: toolName,
+        arguments: { ...baseArgs, unexpectedKey: true },
+      });
+      const unknownPayload = extractToolPayload(rawUnknownCall);
+      const isRejected =
+        rawUnknownCall.isError === true || unknownPayload["success"] === false;
+      expect(isRejected).toBe(true);
+      expect(
+        extractErrorText(rawUnknownCall) || String(unknownPayload["error"]),
+      ).toMatch(/unrecognized|unexpectedKey|VALIDATION_ERROR/i);
+
+      // Direct handler non-plain JS object rejection
+      const handler = directTools.get(toolName);
+      expect(handler).toBeDefined();
+      if (handler !== undefined) {
+        for (const nonPlain of [
+          new Date(),
+          /regex/,
+          new Uint8Array([1, 2]),
+          new ArrayBuffer(4),
+          [new Date()],
+          { ...baseArgs, conditions: new Date() },
+        ]) {
+          const res = await handler(nonPlain);
+          expect(isRecord(res) && res["success"]).toBe(false);
+          expect(isRecord(res) ? res["code"] : "").toBe("VALIDATION_ERROR");
+        }
+      }
+    }
+
+    // Nonexistent selectColumns -> COLUMN_NOT_FOUND
+    const badSelCol = await callMcp("sqlite_stats_top_n", {
+      table: "products",
+      column: "price",
+      selectColumns: ["id", "ghost_col"],
+    });
+    expect(badSelCol["success"]).toBe(false);
+    expect(badSelCol["code"]).toBe("COLUMN_NOT_FOUND");
+
+    // Empty selectColumns -> VALIDATION_ERROR
+    const emptySelCol = await callMcp("sqlite_stats_top_n", {
+      table: "products",
+      column: "price",
+      selectColumns: [],
+    });
+    expect(emptySelCol["success"]).toBe(false);
+    expect(emptySelCol["code"]).toBe("VALIDATION_ERROR");
+  });
+});

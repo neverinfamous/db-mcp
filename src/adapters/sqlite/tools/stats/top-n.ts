@@ -1,24 +1,21 @@
 import {
   validateColumnExists,
   validateColumnsExist,
-// validateTableExists handled by resolveSingleColumnStatTarget
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
   extractBareColumnName,
-  unwrapStatsTupleOrMapParams,
 } from "./helpers.js";
 import {
-  preprocessSingleColumnStatParams,
-  resolveSingleColumnStatTarget,
-} from "./advanced.js";
+  prepareSingleColumnCandidateParams,
+  resolveValidatedSingleColumnTarget,
+} from "./topn-distinct-target.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { resolveAliasesMoved } from "../../types.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
@@ -26,8 +23,11 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
+  preprocessTopNInput,
   StatsTopNOutputSchema,
+  TopNPostPreprocessSchema,
   TopNSchema,
+  TopNValidationSchema,
 } from "../../schemas/stats.js";
 
 /**
@@ -44,69 +44,33 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Top N Values"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const unwrappedParams = unwrapStatsTupleOrMapParams(
-          params,
-          "statsTopN",
-        );
-        let aliasedParams = resolveAliasesMoved(unwrappedParams, {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          columnName: "column",
-          col: "column",
-          field: "column",
-          valueColumn: "column",
-          targetColumn: "column",
-          limit: "n",
-          top: "n",
-          count: "n",
-          max: "n",
-          maxResults: "n",
-          maxRows: "n",
-          order: "orderDirection",
-          sort: "orderDirection",
-          sortOrder: "orderDirection",
-          dir: "orderDirection",
-          columns: "selectColumns",
-          select: "selectColumns",
-          returnColumns: "selectColumns",
-          cols: "selectColumns",
-          fields: "selectColumns",
-          columnNames: "selectColumns",
-          selectColumn: "selectColumns",
-        });
-        const pre = await preprocessSingleColumnStatParams(
+        const { unwrappedRaw, candidateParams, unsplitTableOrColumnInput } =
+          await prepareSingleColumnCandidateParams(
+            adapter,
+            params,
+            "statsTopN",
+            preprocessTopNInput,
+          );
+        const input = TopNValidationSchema.parse(candidateParams);
+
+        const target = await resolveValidatedSingleColumnTarget(
           adapter,
-          aliasedParams,
-        );
-        aliasedParams = pre.aliasedParams;
-        const input = TopNSchema.parse(aliasedParams);
-
-        let tableName = input.table;
-        let columnName = input.column;
-
-        if (tableName === undefined || tableName === null) throw new ValidationError("table is required");
-        if (columnName === undefined || columnName === null) throw new ValidationError("column is required");
-
-        const target = await resolveSingleColumnStatTarget(
-          adapter,
-          unwrappedParams,
-          aliasedParams,
-          tableName,
-          columnName,
-          pre.unsplitTableCandidate,
+          unwrappedRaw,
+          input,
+          input.table,
+          input.column,
+          input.schema,
+          unsplitTableOrColumnInput,
           "n",
           (overrides) => {
-            TopNSchema.parse(overrides);
+            TopNPostPreprocessSchema.parse(overrides);
           },
         );
-        tableName = target.tableName;
-        columnName = target.columnName;
+        const tableName = target.tableName;
+        const columnName = target.columnName;
         const tableCheck = target.tableCheck;
-        if (target.recoveredOrderDirection !== undefined) {
-          input.orderDirection = target.recoveredOrderDirection;
-          input.direction = undefined;
-        }
+        const effectiveDirection: "asc" | "desc" =
+          target.recoveredOrderDirection ?? input.orderDirection;
         const rawRankColName = await validateColumnExists(
           adapter,
           tableName,
@@ -119,7 +83,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
               "*");
 
         let resolvedSelectCols: string[] = [];
-        if (input.selectColumns && input.selectColumns.length > 0) {
+        if (input.selectColumns !== undefined && input.selectColumns.length > 0) {
           const colsToValidate = input.selectColumns.filter(
             (c) => !isWildcardColumn(c),
           );
@@ -134,7 +98,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
 
         const table = formatStatTable(tableName, tableCheck);
         const column = quoteSingleIdentifier(rawRankColName);
-        const order = (input.direction ?? input.orderDirection).toUpperCase();
+        const order = effectiveDirection.toUpperCase();
 
         let innerColumnList: string;
         let projectedCols: string[] = [];
@@ -144,12 +108,14 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
         const fetchTableColumns = async (): Promise<
           { name: string; type?: string }[]
         > => {
-          const pragmaQuery = tableCheck.schema
-            ? "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)"
-            : "SELECT name, type, hidden FROM pragma_table_xinfo(?)";
-          const pragmaParams: unknown[] = tableCheck.schema
-            ? [tableCheck.table, tableCheck.schema]
-            : [tableCheck.table];
+          const pragmaQuery =
+            tableCheck.schema !== ""
+              ? "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)"
+              : "SELECT name, type, hidden FROM pragma_table_xinfo(?)";
+          const pragmaParams: unknown[] =
+            tableCheck.schema !== ""
+              ? [tableCheck.table, tableCheck.schema]
+              : [tableCheck.table];
           let cols: { name: string; type?: string }[];
           try {
             const pragmaRes = await adapter.executeReadQuery(
@@ -176,12 +142,11 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             } catch {
               cols = [];
             }
-
           }
           return cols;
         };
 
-        if (input.selectColumns && input.selectColumns.length > 0) {
+        if (input.selectColumns !== undefined && input.selectColumns.length > 0) {
           // Explicit column selection — use resolved column names
           let resolvedIdx = 0;
           const seenCols = new Set<string>();
@@ -256,7 +221,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             "jsonb",
             "embedding",
             "vector",
-            "metadata"
+            "metadata",
           ];
           const excluded: string[] = [];
           const included: string[] = [];
@@ -304,7 +269,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             if (included.length === 0) {
               throw new ValidationError(
                 `All columns in table '${tableName}' were filtered out as long-content text/blob. You must explicitly provide 'selectColumns' to retrieve data.`,
-                "VALIDATION_ERROR"
+                "VALIDATION_ERROR",
               );
             }
             projectedCols = included;
@@ -354,21 +319,22 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             : innerSql;
 
         const result = await adapter.executeReadQuery(sql, queryParams);
+        const rows = (result.rows ?? []).map((row) => {
+          const newRow: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(row)) {
+            newRow[k] = formatCellValue(v);
+          }
+          return newRow;
+        });
 
         const response: Record<string, unknown> = {
           success: true,
           column: rawRankColName,
-          direction: input.direction ?? input.orderDirection,
-          count: result.rows?.length ?? 0,
-          rows: result.rows?.map(row => {
-            const newRow: Record<string, unknown> = {};
-            for (const [k, v] of Object.entries(row)) {
-              newRow[k] = formatCellValue(v);
-            }
-            return newRow;
-          }),
+          direction: effectiveDirection,
+          count: rows.length,
+          rows,
         };
-        if (hint) {
+        if (hint !== undefined) {
           response["hint"] = hint;
         }
 
