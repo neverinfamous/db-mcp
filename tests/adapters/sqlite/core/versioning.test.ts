@@ -973,18 +973,30 @@ describe("Core Tools - Versioning", () => {
       await adapter.executeWriteQuery(
         "INSERT INTO gen_ver_tbl (id, val) VALUES (1, 'a')",
       );
-      for (const toolName of [
-        "sqlite_disable_versioning",
-        "sqlite_check_version",
-        "sqlite_conditional_update",
-      ]) {
-        const genRes = (await tools.get(toolName)?.({
-          table: "gen_ver_tbl",
-          ifExists: true,
-          rowId: 1,
-          expectedVersion: 1,
-          data: { val: "b" },
-        })) as { success: boolean; code?: string; error?: string };
+      for (const { toolName, args } of [
+        {
+          toolName: "sqlite_disable_versioning",
+          args: { table: "gen_ver_tbl", ifExists: true },
+        },
+        {
+          toolName: "sqlite_check_version",
+          args: { table: "gen_ver_tbl", rowId: 1 },
+        },
+        {
+          toolName: "sqlite_conditional_update",
+          args: {
+            table: "gen_ver_tbl",
+            rowId: 1,
+            expectedVersion: 1,
+            data: { val: "b" },
+          },
+        },
+      ] as const) {
+        const genRes = (await tools.get(toolName)?.(args)) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+        };
         expect(genRes.success).toBe(false);
         expect(genRes.code).toBe("CONFIG_ERROR");
         expect(genRes.error).toContain("generated");
@@ -995,18 +1007,30 @@ describe("Core Tools - Versioning", () => {
         "CREATE TABLE pk_ver_tbl (_version INTEGER PRIMARY KEY, val TEXT)",
       );
       await adapter.executeWriteQuery("INSERT INTO pk_ver_tbl VALUES (1, 'a')");
-      for (const toolName of [
-        "sqlite_disable_versioning",
-        "sqlite_check_version",
-        "sqlite_conditional_update",
-      ]) {
-        const pkRes = (await tools.get(toolName)?.({
-          table: "pk_ver_tbl",
-          ifExists: true,
-          rowId: 1,
-          expectedVersion: 1,
-          data: { val: "b" },
-        })) as { success: boolean; code?: string; error?: string };
+      for (const { toolName, args } of [
+        {
+          toolName: "sqlite_disable_versioning",
+          args: { table: "pk_ver_tbl", ifExists: true },
+        },
+        {
+          toolName: "sqlite_check_version",
+          args: { table: "pk_ver_tbl", rowId: 1 },
+        },
+        {
+          toolName: "sqlite_conditional_update",
+          args: {
+            table: "pk_ver_tbl",
+            rowId: 1,
+            expectedVersion: 1,
+            data: { val: "b" },
+          },
+        },
+      ] as const) {
+        const pkRes = (await tools.get(toolName)?.(args)) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+        };
         expect(pkRes.success).toBe(false);
         expect(pkRes.code).toBe("CONFIG_ERROR");
         expect(pkRes.error?.toLowerCase()).toContain("primary key");

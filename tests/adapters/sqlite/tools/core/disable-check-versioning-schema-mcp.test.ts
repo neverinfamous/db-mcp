@@ -1,0 +1,875 @@
+/**
+ * Core Versioning Disable & Check Dual-Schema and MCP Transport Contract Tests
+ *
+ * Verifies:
+ * - Pure top-level `.strict()` ZodObject registration schemas
+ *   (`DisableVersioningSchema`, `CheckVersionSchema`) with complete
+ *   `z.toJSONSchema(..., { io: "input" })` metadata exposure
+ * - Handler validation schemas (`DisableVersioningValidationSchema`,
+ *   `CheckVersionValidationSchema`): aliases, tuple/Set/Map containers,
+ *   null/blank siblings, qualified-column inference, XOR checks, idempotency,
+ *   and non-plain/dirty container rejection
+ * - End-to-end MCP `tools/list`, `tools/call` across both `native` and `wasm`
+ *   backends (including SpatiaLite system table guards), and Code Mode parity
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import {
+  CHECK_VERSION_ALIAS_MAP,
+  CheckVersionOutputSchema,
+  CheckVersionPostPreprocessSchema,
+  CheckVersionSchema,
+  CheckVersionValidationSchema,
+  DISABLE_VERSIONING_ALIAS_MAP,
+  DisableVersioningOutputSchema,
+  DisableVersioningPostPreprocessSchema,
+  DisableVersioningSchema,
+  DisableVersioningValidationSchema,
+  preprocessCheckVersionInput,
+  preprocessDisableVersioningInput,
+} from "../../../../../src/adapters/sqlite/schemas/core.js";
+import type { ToolDefinition } from "../../../../../src/types/index.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+
+function extractToolPayload(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(callResult.structuredContent)) {
+    return callResult.structuredContent;
+  }
+  const content = Array.isArray(callResult.content) ? callResult.content : [];
+  const first: unknown = content[0];
+  if (isRecord(first) && typeof first["text"] === "string") {
+    const raw = first["text"];
+    const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+      raw,
+    );
+    const jsonText = match?.[1] ?? raw;
+    try {
+      const parsed: unknown = JSON.parse(jsonText);
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      return { rawText: raw };
+    }
+  }
+  return {};
+}
+
+function createBackendAdapter(backend: "native" | "wasm"): SqliteAdapter {
+  return backend === "native"
+    ? (new NativeSqliteAdapter() as unknown as SqliteAdapter)
+    : new SqliteAdapter();
+}
+
+const EXPECTED_DISABLE_VERSIONING_PROPS = [
+  "table",
+  "tableName",
+  "table_name",
+  "name",
+  "tbl",
+  "schema",
+  "database",
+  "db",
+  "alias",
+  "ifExists",
+  "if_exists",
+  "ignoreMissing",
+  "ignore_missing",
+] as const;
+
+const EXPECTED_CHECK_VERSION_PROPS = [
+  "table",
+  "tableName",
+  "table_name",
+  "name",
+  "tbl",
+  "schema",
+  "database",
+  "db",
+  "alias",
+  "conditions",
+  "condition",
+  "filter",
+  "whereClause",
+  "where_clause",
+  "where",
+  "rowId",
+  "id",
+  "row_id",
+  "idColumn",
+  "id_column",
+  "column",
+  "columnName",
+  "pk",
+  "primaryKey",
+] as const;
+
+describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
+  it("exposes pure top-level strict ZodObject JSON Schemas with descriptions and zero defaults", () => {
+    expect(DisableVersioningSchema._zod.def.type).toBe("object");
+    expect(DisableVersioningPostPreprocessSchema._zod.def.type).toBe("object");
+    expect(CheckVersionSchema._zod.def.type).toBe("object");
+    expect(CheckVersionPostPreprocessSchema._zod.def.type).toBe("object");
+
+    const disableJson = z.toJSONSchema(DisableVersioningSchema, {
+      io: "input",
+      unrepresentable: "any",
+    });
+    expect(disableJson.type).toBe("object");
+    expect(disableJson.additionalProperties).toBe(false);
+    expect(disableJson.required).toBeUndefined();
+    const disableProps = isRecord(disableJson.properties)
+      ? disableJson.properties
+      : {};
+    expect(Object.keys(disableProps).sort()).toEqual(
+      [...EXPECTED_DISABLE_VERSIONING_PROPS].sort(),
+    );
+    for (const key of EXPECTED_DISABLE_VERSIONING_PROPS) {
+      const prop = disableProps[key];
+      expect(
+        isRecord(prop) &&
+          typeof prop["description"] === "string" &&
+          prop["description"].length > 0,
+      ).toBe(true);
+      expect(isRecord(prop) && "default" in prop).toBe(false);
+    }
+
+    const checkJson = z.toJSONSchema(CheckVersionSchema, {
+      io: "input",
+      unrepresentable: "any",
+    });
+    expect(checkJson.type).toBe("object");
+    expect(checkJson.additionalProperties).toBe(false);
+    expect(checkJson.required).toBeUndefined();
+    const checkProps = isRecord(checkJson.properties)
+      ? checkJson.properties
+      : {};
+    expect(Object.keys(checkProps).sort()).toEqual(
+      [...EXPECTED_CHECK_VERSION_PROPS].sort(),
+    );
+    for (const key of EXPECTED_CHECK_VERSION_PROPS) {
+      const prop = checkProps[key];
+      expect(
+        isRecord(prop) &&
+          typeof prop["description"] === "string" &&
+          prop["description"].length > 0,
+      ).toBe(true);
+      expect(isRecord(prop) && "default" in prop).toBe(false);
+    }
+    expect(checkProps["rowId"]).toMatchObject({
+      description: "Primary key or rowid value of the row",
+      type: ["number", "string"],
+    });
+  });
+
+  it("normalizes DisableVersioning aliases, tuples, Sets, Maps, null siblings, and idempotency", () => {
+    expect(Object.keys(DISABLE_VERSIONING_ALIAS_MAP)).toEqual([
+      "tableName",
+      "table_name",
+      "name",
+      "tbl",
+      "database",
+      "db",
+      "alias",
+      "if_exists",
+      "ignoreMissing",
+      "ignore_missing",
+    ]);
+
+    expect(
+      DisableVersioningValidationSchema.parse({
+        tableName: "events",
+        database: "main",
+        if_exists: "yes",
+      }),
+    ).toEqual({
+      table: "main.events",
+      ifExists: true,
+    });
+
+    expect(
+      DisableVersioningValidationSchema.parse({
+        tbl: ["temp", "events"],
+        ignoreMissing: 1n,
+        ifExists: null,
+        schema: null,
+      }),
+    ).toEqual({
+      table: "temp.events",
+      ifExists: true,
+    });
+
+    expect(
+      DisableVersioningValidationSchema.parse(
+        new Map<string, unknown>([
+          ["table_name", new Set(["events"])],
+          ["alias", "main"],
+          ["ignore_missing", "off"],
+        ]),
+      ),
+    ).toEqual({
+      table: "main.events",
+      ifExists: false,
+    });
+
+    const first = preprocessDisableVersioningInput({
+      name: "events",
+      db: "main",
+      ignoreMissing: "true",
+    });
+    const second = preprocessDisableVersioningInput(first);
+    expect(second).toEqual(first);
+    expect(DisableVersioningValidationSchema.parse(second)).toEqual({
+      table: "main.events",
+      ifExists: true,
+    });
+
+    // Reject unknown/collection aliases, blank tables, and dirty/non-plain inputs
+    const dirtyArr = Object.assign(["events"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["events"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["table", "events"]]), { extra: 1 });
+    const protoPayload = JSON.parse(
+      '{"__proto__":{"polluted":true},"table":"events"}',
+    ) as unknown;
+
+    for (const invalidInput of [
+      null,
+      undefined,
+      "events",
+      [],
+      new Set(["events"]),
+      new Date(),
+      { table: "" },
+      { table: "   " },
+      { collection: "events" },
+      { table: "events", bogusParam: 1 },
+      { table: "events", ifExists: "maybe" },
+      { table: "events", ifExists: new Date() },
+      { table: dirtyArr },
+      { table: dirtySet },
+      dirtyMap,
+      { [Symbol("x")]: 1, table: "events" },
+      protoPayload,
+      Object.create(null),
+    ]) {
+      expect(DisableVersioningValidationSchema.safeParse(invalidInput).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("normalizes CheckVersion aliases, filter variants, qualified idColumn inference, XOR rules, and hardening", () => {
+    expect(Object.keys(CHECK_VERSION_ALIAS_MAP)).toEqual([
+      "tableName",
+      "table_name",
+      "name",
+      "tbl",
+      "database",
+      "db",
+      "alias",
+      "condition",
+      "filter",
+      "where_clause",
+      "where",
+      "id",
+      "row_id",
+      "id_column",
+      "column",
+      "columnName",
+      "pk",
+      "primaryKey",
+    ]);
+
+    expect(
+      CheckVersionValidationSchema.parse({
+        tableName: "events",
+        database: "main",
+        row_id: 9007199254740993n,
+        id_column: "event_id",
+        conditions: null,
+        where_clause: null,
+      }),
+    ).toEqual({
+      table: "main.events",
+      rowId: 9007199254740993n,
+      idColumn: "event_id",
+    });
+
+    expect(
+      CheckVersionValidationSchema.parse({
+        schema: "main",
+        primaryKey: "events.id",
+        id: "uuid-1",
+      }),
+    ).toEqual({
+      table: "main.events",
+      idColumn: "events.id",
+      rowId: "uuid-1",
+    });
+
+    expect(
+      CheckVersionValidationSchema.parse({
+        table: "events",
+        where: "WHERE id = 1",
+      }),
+    ).toEqual({
+      table: "events",
+      whereClause: "id = 1",
+    });
+
+    expect(
+      CheckVersionValidationSchema.parse({
+        table: "events",
+        where_clause: "id = 2",
+      }),
+    ).toEqual({
+      table: "events",
+      whereClause: "id = 2",
+    });
+
+    expect(
+      CheckVersionValidationSchema.parse({
+        table: ["temp", "events"],
+        filter: new Map<string, unknown>([["id", 3]]),
+      }),
+    ).toEqual({
+      table: "temp.events",
+      conditions: [{ column: "id", operator: "=", value: 3 }],
+    });
+
+    expect(
+      CheckVersionValidationSchema.parse({
+        tbl: "events",
+        whereClause: '[{"column":"id","operator":"=","value":4}]',
+      }),
+    ).toEqual({
+      table: "events",
+      conditions: [{ column: "id", operator: "=", value: 4 }],
+    });
+
+    const first = preprocessCheckVersionInput({
+      name: "events",
+      db: "main",
+      where: "WHERE id = 1",
+      pk: "id",
+    });
+    const second = preprocessCheckVersionInput(first);
+    expect(second).toEqual(first);
+    expect(CheckVersionValidationSchema.parse(second)).toEqual({
+      table: "main.events",
+      whereClause: "id = 1",
+      idColumn: "id",
+    });
+
+    // XOR violations, invalid types, unknown keys, dirty containers
+    const dirtySet = Object.assign(new Set(["events"]), { extra: 1 });
+    const dirtyFilter = Object.assign(new Map([["id", 1]]), { extra: 1 });
+    const protoFilter = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+
+    for (const invalidInput of [
+      null,
+      undefined,
+      "events",
+      { table: "events" },
+      { table: "events", conditions: {} },
+      { table: "events", conditions: [] },
+      { table: "events", whereClause: "   " },
+      { table: "events", where: "WHERE" },
+      { table: "events", rowId: 1, whereClause: "   " },
+      { table: "events", rowId: 1, conditions: { id: 1 } },
+      { table: "events", rowId: 1, where: "id = 1" },
+      { table: "events", rowId: Number.POSITIVE_INFINITY },
+      { table: "events", rowId: [1] },
+      { table: "events", rowId: true },
+      { table: "events", rowId: 1, idColumn: "   " },
+      { collection: "events", rowId: 1 },
+      { table: "events", rowId: 1, bogusParam: 1 },
+      { table: "events", rowId: new Date() },
+      { table: dirtySet, rowId: 1 },
+      { table: "events", condition: new Date() },
+      { table: "events", conditions: dirtyFilter },
+      { table: "events", conditions: protoFilter },
+      { [Symbol("x")]: 1, table: "events", rowId: 1 },
+    ]) {
+      expect(CheckVersionValidationSchema.safeParse(invalidInput).success).toBe(
+        false,
+      );
+    }
+  });
+});
+
+for (const backend of ["native", "wasm"] as const) {
+  describe(`${backend} SQLite MCP E2E and Code Mode parity for versioning disable/check`, () => {
+    let adapter: SqliteAdapter | undefined;
+    let mcpServer: McpServer | undefined;
+    let client: Client | undefined;
+    let toolDefs = new Map<string, ToolDefinition>();
+
+    const callMcp = async (
+      name: string,
+      args: Record<string, unknown>,
+    ): Promise<Record<string, unknown>> => {
+      if (client === undefined) {
+        throw new Error("MCP test client not initialized");
+      }
+      return extractToolPayload(
+        await client.callTool({ name, arguments: args }),
+      );
+    };
+
+    beforeEach(async () => {
+      adapter = createBackendAdapter(backend);
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+
+      await adapter.executeWriteQuery(`
+        CREATE TABLE items (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          val TEXT
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO items (id, name, val) VALUES
+          (1, 'alpha', 'v1'),
+          (2, 'beta', 'v1')
+      `);
+      await adapter.executeWriteQuery(`
+        CREATE TABLE "dot.test" (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          "my.col" TEXT
+        )
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO "dot.test" (id, "my.col") VALUES (1, 'dotted')
+      `);
+      await adapter.executeWriteQuery(`
+        CREATE TABLE kv_items (
+          k TEXT PRIMARY KEY,
+          v TEXT
+        ) WITHOUT ROWID
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO kv_items (k, v) VALUES ('k1', 'one')
+      `);
+      await adapter.executeWriteQuery(`
+        CREATE VIEW items_view AS SELECT id, name FROM items
+      `);
+      if (backend === "native") {
+        await adapter.executeWriteQuery(`
+          CREATE VIRTUAL TABLE docs_fts USING fts5(title, body)
+        `);
+      }
+      await adapter.executeWriteQuery(`
+        CREATE TABLE spatial_ref_sys (srid INTEGER PRIMARY KEY, ref TEXT)
+      `);
+      await adapter.executeWriteQuery(`
+        CREATE TABLE geometry_columns (f_table_name TEXT, f_geometry_column TEXT)
+      `);
+
+      toolDefs = new Map(
+        adapter.getToolDefinitions().map((def) => [def.name, def]),
+      );
+
+      mcpServer = new McpServer({
+        name: `test-core-p6-${backend}`,
+        version: "1.0.0",
+      });
+      applyErrorPatch(mcpServer);
+      adapter.registerTools(mcpServer, {
+        raw: "core,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["core"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      client = new Client({
+        name: `test-client-p6-${backend}`,
+        version: "1.0.0",
+      });
+      await mcpServer.connect(serverTransport);
+      await client.connect(clientTransport);
+    });
+
+    afterEach(async () => {
+      clearToolScopes();
+      if (client !== undefined) {
+        await client.close();
+      }
+      if (mcpServer !== undefined) {
+        await mcpServer.close();
+      }
+      if (adapter !== undefined) {
+        await adapter.disconnect();
+      }
+    });
+
+    it("exposes complete strict MCP tools/list definitions and rejects unknown keys via McpServer", async () => {
+      if (client === undefined) {
+        throw new Error("MCP test client not initialized");
+      }
+      const listed = await client.listTools();
+      const disableTool = listed.tools.find(
+        (t) => t.name === "sqlite_disable_versioning",
+      );
+      const checkTool = listed.tools.find(
+        (t) => t.name === "sqlite_check_version",
+      );
+
+      expect(disableTool?.inputSchema.additionalProperties).toBe(false);
+      expect(disableTool?.inputSchema.required).toBeUndefined();
+      expect(
+        Object.keys(disableTool?.inputSchema.properties ?? {}).sort(),
+      ).toEqual([...EXPECTED_DISABLE_VERSIONING_PROPS].sort());
+
+      expect(checkTool?.inputSchema.additionalProperties).toBe(false);
+      expect(checkTool?.inputSchema.required).toBeUndefined();
+      expect(
+        Object.keys(checkTool?.inputSchema.properties ?? {}).sort(),
+      ).toEqual([...EXPECTED_CHECK_VERSION_PROPS].sort());
+
+      const badDisable = await callMcp("sqlite_disable_versioning", {
+        table: "items",
+        bogusParam: 1,
+      });
+      expect(badDisable).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+
+      const badCheck = await callMcp("sqlite_check_version", {
+        table: "items",
+        rowId: 1,
+        bogusParam: 1,
+      });
+      expect(badCheck).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+    });
+
+    it("executes sqlite_disable_versioning happy paths, aliases, system guards, and domain errors over MCP", async () => {
+      if (adapter === undefined || client === undefined) {
+        throw new Error("Test setup not initialized");
+      }
+
+      // Unversioned without vs with ifExists
+      const unversionedErr = await callMcp("sqlite_disable_versioning", {
+        table: "items",
+      });
+      expect(DisableVersioningOutputSchema.parse(unversionedErr)).toMatchObject({
+        success: false,
+        code: "CONFIG_ERROR",
+        sql: "",
+      });
+
+      const unversionedOk = await callMcp("sqlite_disable_versioning", {
+        tableName: "items",
+        ignoreMissing: true,
+      });
+      expect(DisableVersioningOutputSchema.parse(unversionedOk)).toMatchObject({
+        success: true,
+      });
+
+      const missingOk = await callMcp("sqlite_disable_versioning", {
+        table: "no_such_table",
+        ifExists: true,
+      });
+      expect(DisableVersioningOutputSchema.parse(missingOk)).toMatchObject({
+        success: true,
+        sql: "",
+      });
+
+      // Enable then disable on standard, dotted, and WITHOUT ROWID tables
+      for (const tbl of ["items", "dot.test", "kv_items"]) {
+        const en = await callMcp("sqlite_enable_versioning", { table: tbl });
+        expect(en["success"]).toBe(true);
+      }
+
+      const disItems = await callMcp("sqlite_disable_versioning", {
+        table: "main",
+        schema: "items",
+      });
+      expect(DisableVersioningOutputSchema.parse(disItems)).toMatchObject({
+        success: true,
+      });
+
+      const disDotted = await callMcp("sqlite_disable_versioning", {
+        tbl: "dot.test",
+      });
+      expect(DisableVersioningOutputSchema.parse(disDotted)).toMatchObject({
+        success: true,
+      });
+
+      const disKv = await callMcp("sqlite_disable_versioning", {
+        table: "kv_items",
+      });
+      expect(DisableVersioningOutputSchema.parse(disKv)).toMatchObject({
+        success: true,
+      });
+
+      // Reject system tables (SQLite + SpatiaLite even with ifExists), views, virtual/shadow tables
+      for (const sysTbl of [
+        "sqlite_master",
+        "spatial_ref_sys",
+        "geometry_columns",
+      ]) {
+        const sysErr = await callMcp("sqlite_disable_versioning", {
+          table: sysTbl,
+          ifExists: true,
+        });
+        expect(DisableVersioningOutputSchema.parse(sysErr)).toMatchObject({
+          success: false,
+          code: "CONFIG_ERROR",
+          sql: "",
+        });
+      }
+
+      const objectTables =
+        backend === "native"
+          ? ["items_view", "docs_fts", "docs_fts_config"]
+          : ["items_view"];
+      for (const objTbl of objectTables) {
+        const objErr = await callMcp("sqlite_disable_versioning", {
+          table: objTbl,
+        });
+        expect(DisableVersioningOutputSchema.parse(objErr)).toMatchObject({
+          success: false,
+          code: "CONFIG_ERROR",
+          sql: "",
+        });
+      }
+
+      // Blank / missing table returns structured handler VALIDATION_ERROR with recoverable: false
+      for (const badArgs of [{}, { table: "   " }]) {
+        const valErr = await callMcp("sqlite_disable_versioning", badArgs);
+        expect(DisableVersioningOutputSchema.parse(valErr)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          recoverable: false,
+          sql: "",
+        });
+      }
+    });
+
+    it("executes sqlite_check_version happy paths, aliases, system guards, and Code Mode parity", async () => {
+      if (adapter === undefined || client === undefined) {
+        throw new Error("Test setup not initialized");
+      }
+
+      for (const tbl of ["items", "dot.test", "kv_items"]) {
+        const en = await callMcp("sqlite_enable_versioning", { table: tbl });
+        expect(en["success"]).toBe(true);
+      }
+
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", { table: "items", rowId: 1 }),
+        ),
+      ).toMatchObject({ success: true, version: 1 });
+
+      const upd = await callMcp("sqlite_conditional_update", {
+        table: "items",
+        rowId: 1,
+        expectedVersion: 1,
+        data: { val: "v2" },
+      });
+      expect(upd["success"]).toBe(true);
+
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", {
+            tableName: "items",
+            database: "main",
+            id: 1,
+            id_column: "id",
+          }),
+        ),
+      ).toMatchObject({ success: true, version: 2 });
+
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", {
+            table: "items",
+            conditions: { name: "beta" },
+          }),
+        ),
+      ).toMatchObject({ success: true, version: 1 });
+
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", {
+            table: "items",
+            where: "WHERE id = 2",
+          }),
+        ),
+      ).toMatchObject({ success: true, version: 1 });
+
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", {
+            table: "dot.test",
+            rowId: 1,
+          }),
+        ),
+      ).toMatchObject({ success: true, version: 1 });
+
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", {
+            table: "kv_items",
+            rowId: "k1",
+            pk: "k",
+          }),
+        ),
+      ).toMatchObject({ success: true, version: 1 });
+
+      // Domain errors
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", { table: "items", rowId: 9999 }),
+        ),
+      ).toMatchObject({ success: false, code: "RESOURCE_NOT_FOUND" });
+
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", {
+            table: "items",
+            rowId: 1,
+            idColumn: "no_col",
+          }),
+        ),
+      ).toMatchObject({ success: false, code: "COLUMN_NOT_FOUND" });
+
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", {
+            table: "no_such_table",
+            rowId: 1,
+          }),
+        ),
+      ).toMatchObject({ success: false, code: "TABLE_NOT_FOUND" });
+
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", {
+            table: "items",
+            whereClause: "1=1; DROP TABLE items",
+          }),
+        ),
+      ).toMatchObject({ success: false, code: "UNSAFE_WHERE_CLAUSE" });
+
+      const checkProtectedTables =
+        backend === "native"
+          ? [
+              "sqlite_master",
+              "spatial_ref_sys",
+              "geometry_columns",
+              "items_view",
+              "docs_fts",
+              "docs_fts_config",
+            ]
+          : [
+              "sqlite_master",
+              "spatial_ref_sys",
+              "geometry_columns",
+              "items_view",
+            ];
+      for (const sysTbl of checkProtectedTables) {
+        expect(
+          CheckVersionOutputSchema.parse(
+            await callMcp("sqlite_check_version", { table: sysTbl, rowId: 1 }),
+          ),
+        ).toMatchObject({ success: false, code: "CONFIG_ERROR" });
+      }
+
+      for (const badArgs of [
+        {},
+        { table: "items" },
+        { table: "items", rowId: 1, conditions: { id: 1 } },
+        { table: "items", rowId: 1, whereClause: "id = 1" },
+      ]) {
+        expect(
+          CheckVersionOutputSchema.parse(
+            await callMcp("sqlite_check_version", badArgs),
+          ),
+        ).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          recoverable: false,
+        });
+      }
+
+      // Direct handler hardening checks
+      const disableHandler = toolDefs.get("sqlite_disable_versioning")?.handler;
+      const checkHandler = toolDefs.get("sqlite_check_version")?.handler;
+      expect(disableHandler).toBeDefined();
+      expect(checkHandler).toBeDefined();
+
+      const ctx = {
+        timestamp: new Date(),
+        requestId: "test-req",
+        scopes: ["read", "write", "admin"],
+      } as never;
+
+      for (const badRaw of [
+        { collection: "items", rowId: 1 },
+        { table: Object.assign(["main", "items"], { extra: 1 }), rowId: 1 },
+        { table: Object.assign(new Set(["items"]), { extra: 1 }), rowId: 1 },
+        { table: "items", rowId: 1, bogusParam: 1 },
+        new Date(),
+      ]) {
+        const chkErr = (await checkHandler?.(badRaw, ctx)) as Record<
+          string,
+          unknown
+        >;
+        expect(chkErr["success"]).toBe(false);
+        expect(chkErr["code"]).toBe("VALIDATION_ERROR");
+
+        const disErr = (await disableHandler?.(badRaw, ctx)) as Record<
+          string,
+          unknown
+        >;
+        expect(disErr["success"]).toBe(false);
+        expect(disErr["code"]).toBe("VALIDATION_ERROR");
+        expect(disErr["sql"]).toBe("");
+      }
+
+      const disCollectionErr = (await disableHandler?.(
+        { collection: "items" },
+        ctx,
+      )) as Record<string, unknown>;
+      expect(disCollectionErr).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        sql: "",
+      });
+
+      // Code Mode parity
+      const api = createSqliteApi(adapter.getToolDefinitions(), ctx);
+      const cmChk = (await api.core["checkVersion"]?.("items", 1)) as Record<
+        string,
+        unknown
+      >;
+      expect(cmChk).toMatchObject({ success: true, version: 2 });
+
+      const cmDis = (await api.core["disableVersioning"]?.(
+        "items",
+      )) as Record<string, unknown>;
+      expect(cmDis["success"]).toBe(true);
+    });
+  });
+}

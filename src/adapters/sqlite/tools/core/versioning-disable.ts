@@ -15,8 +15,10 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
+import { isSpatialiteSystemTable } from "../schema/system-filters.js";
 import {
   DisableVersioningSchema,
+  DisableVersioningValidationSchema,
   DisableVersioningOutputSchema,
 } from "../../schemas/core.js";
 import { preprocessVersioningParams } from "./versioning-helpers.js";
@@ -39,8 +41,8 @@ export function createDisableVersioningTool(
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DisableVersioningSchema.parse(
-          await preprocessVersioningParams(adapter, params),
+        input = DisableVersioningValidationSchema.parse(
+          await preprocessVersioningParams(adapter, params, true),
         );
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
@@ -65,7 +67,7 @@ export function createDisableVersioningTool(
         const { safeTable, schema, table } =
           await resolveConvenienceTableTarget(adapter, input.table);
 
-        if (/^sqlite_/i.test(table)) {
+        if (/^sqlite_/i.test(table) || isSpatialiteSystemTable(table)) {
           return {
             ...formatHandlerError(
               new ConfigurationError(

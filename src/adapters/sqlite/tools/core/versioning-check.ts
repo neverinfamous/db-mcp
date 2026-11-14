@@ -10,8 +10,10 @@ import {
   ConfigurationError,
 } from "../../../../utils/errors/index.js";
 import { resolveConvenienceTableTarget } from "./convenience-schemas.js";
+import { isSpatialiteSystemTable } from "../schema/system-filters.js";
 import {
   CheckVersionSchema,
+  CheckVersionValidationSchema,
   CheckVersionOutputSchema,
   type CheckVersionInput,
 } from "../../schemas/core.js";
@@ -38,64 +40,59 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input: CheckVersionInput;
       try {
-        input = CheckVersionSchema.parse(
-          await preprocessVersioningParams(adapter, params),
+        input = CheckVersionValidationSchema.parse(
+          await preprocessVersioningParams(adapter, params, true),
         );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
-      const targetRes = await resolveVersioningTableTargetInput(
-        adapter,
-        params,
-        input,
-        (combinedTable, rowIdStr) =>
-          CheckVersionSchema.parse({
-            table: combinedTable,
-            conditions: rowIdStr,
-          }),
-      );
-      input = targetRes.input;
-      if (targetRes.validationError) return targetRes.validationError;
-
-      let target: { safeTable: string; schema: string; table: string };
       try {
-        target = await resolveConvenienceTableTarget(adapter, input.table);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-      const { safeTable, schema, table } = target;
-
-      if (/^sqlite_/i.test(table)) {
-        return formatHandlerError(
-          new ConfigurationError(
-            `Cannot check version on a system table ('${input.table}'). Versioning is only supported on standard tables.`,
-          ),
+        const targetRes = await resolveVersioningTableTargetInput(
+          adapter,
+          params,
+          input,
+          (combinedTable, rowIdStr) =>
+            CheckVersionValidationSchema.parse({
+              table: combinedTable,
+              conditions: rowIdStr,
+            }),
         );
-      }
+        input = targetRes.input;
+        if (targetRes.validationError) return targetRes.validationError;
 
-      const pragmaListQuery = `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1`;
-      const pragmaListParams = [table, schema];
-      const tableCheck = await adapter.executeReadQuery(
-        pragmaListQuery,
-        pragmaListParams,
-      );
-      if (tableCheck.rows && tableCheck.rows.length > 0) {
-        const tableType = tableCheck.rows[0]?.["type"];
-        if (
-          tableType === "view" ||
-          tableType === "virtual" ||
-          tableType === "shadow"
-        ) {
+        const target = await resolveConvenienceTableTarget(adapter, input.table);
+        const { safeTable, schema, table } = target;
+
+        if (/^sqlite_/i.test(table) || isSpatialiteSystemTable(table)) {
           return formatHandlerError(
             new ConfigurationError(
-              `Cannot check version on a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`,
+              `Cannot check version on a system table ('${input.table}'). Versioning is only supported on standard tables.`,
             ),
           );
         }
-      }
 
-      try {
+        const pragmaListQuery = `SELECT type FROM pragma_table_list(?) WHERE LOWER(schema) = LOWER(?) LIMIT 1`;
+        const pragmaListParams = [table, schema];
+        const tableCheck = await adapter.executeReadQuery(
+          pragmaListQuery,
+          pragmaListParams,
+        );
+        if (tableCheck.rows && tableCheck.rows.length > 0) {
+          const tableType = tableCheck.rows[0]?.["type"];
+          if (
+            tableType === "view" ||
+            tableType === "virtual" ||
+            tableType === "shadow"
+          ) {
+            return formatHandlerError(
+              new ConfigurationError(
+                `Cannot check version on a ${tableType} ('${input.table}'). Versioning is only supported on standard tables.`,
+              ),
+            );
+          }
+        }
+
         const metaRes = await validateVersioningColumnMetadata(
           adapter,
           input.table,

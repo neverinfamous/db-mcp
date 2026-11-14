@@ -43,6 +43,7 @@ function isConditionLikeString(str: string): boolean {
 export async function preprocessVersioningParams(
   adapter: SqliteAdapter,
   params: unknown,
+  skipLegacyTablePreprocess = false,
 ): Promise<unknown> {
   const safeParams = extractTopLevelPlainRecord(params);
   if (typeof safeParams === "symbol") {
@@ -61,13 +62,15 @@ export async function preprocessVersioningParams(
         alias: "schema",
       }) as Record<string, unknown>),
     };
+    const isTableAllowed = !isDisallowedValueObject(rec["table"]);
     const unpackedTbl =
-      !isDisallowedValueObject(rec["table"]) &&
+      isTableAllowed &&
       (rec["table"] instanceof Set ||
         Object.prototype.toString.call(rec["table"]) === "[object Set]")
         ? Array.from(rec["table"] as Iterable<unknown>)
         : rec["table"];
     if (
+      isTableAllowed &&
       rec["schema"] === undefined &&
       Array.isArray(unpackedTbl) &&
       unpackedTbl.length === 2 &&
@@ -130,7 +133,9 @@ export async function preprocessVersioningParams(
       }
     }
   }
-  return preprocessTableParams(normalized);
+  return skipLegacyTablePreprocess
+    ? normalized
+    : preprocessTableParams(normalized);
 }
 
 export interface VersioningTargetInputBase {
