@@ -37,6 +37,17 @@ export function formatTextColumnValueExpr(
 }
 
 /**
+ * Build a SAFE inline SQL value expression for text transforms (`case`, `substring`),
+ * expanding JSONB blobs only on SQLite >= 3.45 and casting non-JSONB blobs to TEXT.
+ */
+export function buildTextTransformValueExpr(quotedCol: string): string {
+  if (isJsonbSupported()) {
+    return `CASE WHEN typeof(${quotedCol}) = 'blob' THEN CASE WHEN COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) ELSE CAST(${quotedCol} AS TEXT) END ELSE ${quotedCol} END`;
+  }
+  return `CASE WHEN typeof(${quotedCol}) = 'blob' THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END`;
+}
+
+/**
  * Build SELECT SQL with an unshadowed rowid or WITHOUT ROWID primary key fallback.
  */
 export async function buildRegexSelectSql(

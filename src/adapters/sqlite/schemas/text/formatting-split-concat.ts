@@ -199,16 +199,16 @@ export const TextConcatOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const TextStringOptional = z.preprocess(nullToUndefined, z.string().optional());
-const TextStringOrArrayOptional = z.preprocess(
+export const TextStringOptional = z.preprocess(nullToUndefined, z.string().optional());
+export const TextStringOrArrayOptional = z.preprocess(
   nullToUndefined,
   z.union([z.string(), z.array(z.string())]).optional(),
 );
-const TextNonNegativeIntOptional = z.preprocess(
+export const TextNonNegativeIntOptional = z.preprocess(
   coerceNumber,
   z.number().int().min(0).optional(),
 );
-const TextLimitOptional = z.preprocess(
+export const TextLimitOptional = z.preprocess(
   coerceNumber,
   z.number().int().min(1).max(10000).optional(),
 );
@@ -217,7 +217,7 @@ const TextMaxSplitsOptional = z.preprocess(
   z.number().int().min(1).max(1000).optional(),
 );
 const TextBooleanOptional = z.preprocess(coerceBoolean, z.boolean().optional());
-const TextConditionsOptional = z.preprocess(
+export const TextConditionsOptional = z.preprocess(
   normalizeConditions,
   z
     .array(WhereConditionSchema)
@@ -225,7 +225,7 @@ const TextConditionsOptional = z.preprocess(
     .optional(),
 );
 
-const sharedSplitConcatRegistrationFields = {
+export const sharedSplitConcatRegistrationFields = {
   table: TextStringOptional.describe("Table name"),
   tableName: TextStringOptional.describe("Legacy alias for table"),
   name: TextStringOptional.describe("Alias for table"),
@@ -305,7 +305,7 @@ export const TextConcatSchema = z
   })
   .strict();
 
-const sharedSplitConcatPostFields = {
+export const sharedSplitConcatPostFields = {
   table: z
     .string()
     .min(1, "Table name is required")

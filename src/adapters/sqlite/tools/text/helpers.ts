@@ -44,6 +44,7 @@ export {
 } from "./helpers-columns.js";
 
 export {
+  buildTextTransformValueExpr,
   formatTextColumnValueExpr,
   buildRegexSelectSql,
   buildRegexWhereClause,
@@ -65,6 +66,9 @@ export {
 export {
   resolvePhoneticAlgorithm,
   resolveTextValidateTableExists,
+} from "./helpers-validate-resolution.js";
+
+export {
   resolveTextSchemaTarget,
   resolveTextTableTarget,
-} from "./helpers-validate-resolution.js";
+} from "./helpers-schema-target.js";

@@ -1,11 +1,11 @@
 import {
-  resolveTextValidateTableExists,
+  resolveTextTableTarget,
   validateColumnExists,
-  preprocessSubstringParams,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
   extractRowId,
+  buildTextTransformValueExpr,
   buildRegexSelectSql,
   buildRegexWhereClause,
   truncateSurrogateSafe,
@@ -22,6 +22,7 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   TextSubstringOutputSchema,
   TextSubstringSchema,
+  TextSubstringValidationSchema,
 } from "../../schemas/text.js";
 
 /**
@@ -40,17 +41,16 @@ export function createTextSubstringTool(
     annotations: readOnly("Text Substring"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = TextSubstringSchema.parse(
-          preprocessSubstringParams(params),
-        );
+        const input = TextSubstringValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         // Validate and quote identifiers, then verify column exists
         const resolvedTarget = {
           table: input.table,
           column: input.column,
+          schema: input.schema,
         };
-        const tableCheck = await resolveTextValidateTableExists(
+        const tableCheck = await resolveTextTableTarget(
           adapter,
           resolvedTarget,
         );
@@ -76,7 +76,7 @@ export function createTextSubstringTool(
             ? colName.toLowerCase()
             : quoteSingleIdentifier(colName);
 
-        const valExpr = `CASE WHEN typeof(${column}) = 'blob' THEN CASE WHEN COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE CAST(${column} AS TEXT) END ELSE ${column} END`;
+        const valExpr = buildTextTransformValueExpr(column);
         let substrExpr = "";
         if (input.length !== undefined) {
           if (input.length < 0 || input.start <= 0) {

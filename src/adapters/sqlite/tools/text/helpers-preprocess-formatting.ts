@@ -333,40 +333,58 @@ export function preprocessTrimParams(params: unknown): unknown {
 /**
  * Preprocess parameters for sqlite_text_case.
  */
+function resolveQualifiedTableColumnSplit(
+  result: Record<string, unknown>,
+): { resolvedTable: string; resolvedCol: string } | undefined {
+  if (typeof result["table"] !== "string") {
+    return undefined;
+  }
+  const rawTblTrimmed = result["table"].trim();
+  let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+  if (
+    dotParts.length === 1 &&
+    unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+  ) {
+    dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+      (p) => p !== "",
+    );
+  }
+  // [INVARIANT] When an explicit schema was prepended onto `table` (`schema.table`),
+  // never misinterpret `dotParts[0]` as `table` and `dotParts[1]` as `column`.
+  const explicitSchema =
+    typeof result["schema"] === "string"
+      ? unquoteIdentifier(result["schema"].trim()).toLowerCase()
+      : "";
+  const isQualifiedTableCol =
+    (dotParts.length === 2 &&
+      dotParts[0] !== undefined &&
+      dotParts[1] !== undefined &&
+      !["main", "temp"].includes(
+        unquoteIdentifier(dotParts[0]).toLowerCase(),
+      ) &&
+      (explicitSchema === "" ||
+        unquoteIdentifier(dotParts[0]).toLowerCase() !== explicitSchema)) ||
+    (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
+  if (!isQualifiedTableCol || !dotParts[0] || !dotParts[1]) {
+    return undefined;
+  }
+  return {
+    resolvedTable:
+      dotParts.length === 2 ? dotParts[0] : dotParts.slice(0, -1).join("."),
+    resolvedCol:
+      dotParts.length === 2 ? dotParts[1] : (dotParts[dotParts.length - 1] ?? ""),
+  };
+}
+
 export function preprocessCaseParams(params: unknown): unknown {
   const unwrapped = unwrapTextTupleOrMapParams(params, "case");
   const result = preprocessTextToolParams(unwrapped, CASE_PARAM_ALIASES);
-  if (isRecord(result) && typeof result["table"] === "string") {
-    const rawTblTrimmed = result["table"].trim();
-    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
-    if (
-      dotParts.length === 1 &&
-      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
-    ) {
-      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
-        (p) => p !== "",
-      );
-    }
-    const isQualifiedTableCol =
-      (dotParts.length === 2 &&
-        dotParts[0] !== undefined &&
-        dotParts[1] !== undefined &&
-        !["main", "temp"].includes(
-          unquoteIdentifier(dotParts[0]).toLowerCase(),
-        )) ||
-      (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
-    if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
-      const resolvedTable =
-        dotParts.length === 2
-          ? dotParts[0]
-          : dotParts.slice(0, -1).join(".");
-      const resolvedCol =
-        dotParts.length === 2
-          ? dotParts[1]
-          : (dotParts[dotParts.length - 1] ?? "");
+  if (isRecord(result)) {
+    const split = resolveQualifiedTableColumnSplit(result);
+    if (split !== undefined) {
       if (result["column"] === undefined || result["column"] === null) {
-        result["table"] = resolvedTable;
-        result["column"] = resolvedCol;
+        result["table"] = split.resolvedTable;
+        result["column"] = split.resolvedCol;
       } else if (
         typeof result["column"] === "string" &&
         (result["mode"] === undefined ||
@@ -374,8 +392,8 @@ export function preprocessCaseParams(params: unknown): unknown {
           (typeof result["mode"] === "string" && result["mode"].trim() === ""))
       ) {
         result["mode"] = result["column"];
-        result["table"] = resolvedTable;
-        result["column"] = resolvedCol;
+        result["table"] = split.resolvedTable;
+        result["column"] = split.resolvedCol;
       }
     }
   }
@@ -388,37 +406,12 @@ export function preprocessCaseParams(params: unknown): unknown {
 export function preprocessSubstringParams(params: unknown): unknown {
   const unwrapped = unwrapTextTupleOrMapParams(params, "substring");
   const result = preprocessTextToolParams(unwrapped, SUBSTRING_PARAM_ALIASES);
-  if (isRecord(result) && typeof result["table"] === "string") {
-    const rawTblTrimmed = result["table"].trim();
-    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
-    if (
-      dotParts.length === 1 &&
-      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
-    ) {
-      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
-        (p) => p !== "",
-      );
-    }
-    const isQualifiedTableCol =
-      (dotParts.length === 2 &&
-        dotParts[0] !== undefined &&
-        dotParts[1] !== undefined &&
-        !["main", "temp"].includes(
-          unquoteIdentifier(dotParts[0]).toLowerCase(),
-        )) ||
-      (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
-    if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
-      const resolvedTable =
-        dotParts.length === 2
-          ? dotParts[0]
-          : dotParts.slice(0, -1).join(".");
-      const resolvedCol =
-        dotParts.length === 2
-          ? dotParts[1]
-          : (dotParts[dotParts.length - 1] ?? "");
+  if (isRecord(result)) {
+    const split = resolveQualifiedTableColumnSplit(result);
+    if (split !== undefined) {
       if (result["column"] === undefined || result["column"] === null) {
-        result["table"] = resolvedTable;
-        result["column"] = resolvedCol;
+        result["table"] = split.resolvedTable;
+        result["column"] = split.resolvedCol;
       } else if (
         (typeof result["column"] === "number" ||
           typeof result["column"] === "bigint" ||
@@ -429,8 +422,8 @@ export function preprocessSubstringParams(params: unknown): unknown {
         (result["start"] === undefined || result["start"] === null)
       ) {
         result["start"] = result["column"];
-        result["table"] = resolvedTable;
-        result["column"] = resolvedCol;
+        result["table"] = split.resolvedTable;
+        result["column"] = split.resolvedCol;
       }
     }
   }

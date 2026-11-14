@@ -15,12 +15,8 @@ import {
   VALID_PHONETIC_ALGORITHMS,
   splitUnquotedDots,
 } from "./helpers-preprocess-core.js";
-import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
-  getAttachedDatabaseNames,
-  validateAdminSchemaIdentifier,
-} from "../admin/helpers.js";
-import {
+  getTableColumnSet,
   validateTableExists,
   validateColumnExists,
 } from "./helpers-columns.js";
@@ -389,6 +385,10 @@ export async function resolveTextValidateTableExists(
           const candidateCol = `${colPrefix}.${origColSuffix}`;
           try {
             const tableCheck = await validateTableExists(adapter, candidateTbl);
+            const cols = await getTableColumnSet(adapter, tableCheck);
+            if (!cols.has(candidateCol.toLowerCase())) {
+              continue;
+            }
             await validateColumnExists(adapter, candidateTbl, candidateCol);
             input.table = candidateTbl;
             input.column = quoteSingleIdentifier(candidateCol);
@@ -401,63 +401,4 @@ export async function resolveTextValidateTableExists(
     }
     throw err;
   }
-}
-
-/**
- * Validate an explicit `schema` alias against attached databases before
- * delegating table resolution, converting missing explicit schemas to
- * `DATABASE_NOT_FOUND` rather than falling back to `main` or swapping.
- */
-export async function resolveTextSchemaTarget(
-  adapter: SqliteAdapter,
-  schema: string | undefined,
-  resolveFallback: () => Promise<{ schema: string; table: string }>,
-): Promise<{ schema: string; table: string }> {
-  if (schema === undefined) {
-    return await resolveFallback();
-  }
-
-  const rawSchema = validateAdminSchemaIdentifier(schema);
-  const dbNames = await getAttachedDatabaseNames(adapter);
-  const matchedDb = dbNames.find(
-    (d) => d.toLowerCase() === rawSchema.toLowerCase(),
-  );
-  if (matchedDb !== undefined) {
-    return await resolveFallback();
-  }
-
-  try {
-    return await resolveFallback();
-  } catch (err: unknown) {
-    if (
-      err instanceof ResourceNotFoundError &&
-      err.code === "TABLE_NOT_FOUND"
-    ) {
-      throw new ResourceNotFoundError(
-        `Database schema '${rawSchema}' does not exist`,
-        "DATABASE_NOT_FOUND",
-        {
-          suggestion:
-            "Use 'main', 'temp', or an attached database alias from PRAGMA database_list.",
-          details: { resourceType: "database", resourceName: rawSchema },
-        },
-      );
-    }
-    throw err;
-  }
-}
-
-/**
- * Validate explicit `schema` (if provided) and resolve table existence for
- * regex and split text tools.
- */
-export async function resolveTextTableTarget(
-  adapter: SqliteAdapter,
-  input: Parameters<typeof resolveTextValidateTableExists>[1] & {
-    schema?: string | undefined;
-  },
-): Promise<{ schema: string; table: string }> {
-  return resolveTextSchemaTarget(adapter, input.schema, () =>
-    resolveTextValidateTableExists(adapter, input),
-  );
 }

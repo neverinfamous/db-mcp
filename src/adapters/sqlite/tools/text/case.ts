@@ -22,17 +22,18 @@ import {
 import {
   TextCaseOutputSchema,
   TextCaseSchema,
+  TextCaseValidationSchema,
 } from "../../schemas/text.js";
 import {
   VALID_TEXT_CASE_MODES,
   validateTableExists,
-  resolveTextValidateTableExists,
+  resolveTextTableTarget,
   validateColumnExists,
-  preprocessCaseParams,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
   extractRowId,
+  buildTextTransformValueExpr,
   buildRegexSelectSql,
   buildRegexWhereClause,
   truncateSurrogateSafe,
@@ -73,7 +74,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Text Case"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = TextCaseSchema.parse(preprocessCaseParams(params));
+        const input = TextCaseValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         let effectiveTable = input.table;
@@ -84,6 +85,11 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
         const tryShiftSchemaTable = async (): Promise<
           { schema: string; table: string } | undefined
         > => {
+          // [INVARIANT] Explicit `schema` forbids table.column shifting so
+          // unknown schemas surface DATABASE_NOT_FOUND rather than TABLE_NOT_FOUND.
+          if (input.schema !== undefined) {
+            return undefined;
+          }
           let parsedTable = parseTableReference(effectiveTable);
           if (
             parsedTable.schema === undefined &&
@@ -189,12 +195,10 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
           const resolvedTarget = {
             table: effectiveTable,
             column: effectiveColumn,
+            schema: input.schema,
           };
           try {
-            tableCheck = await resolveTextValidateTableExists(
-              adapter,
-              resolvedTarget,
-            );
+            tableCheck = await resolveTextTableTarget(adapter, resolvedTarget);
             effectiveTable = resolvedTarget.table;
             effectiveColumn = resolvedTarget.column;
           } catch (err: unknown) {
@@ -241,7 +245,7 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
             ? colName.toLowerCase()
             : quoteSingleIdentifier(colName);
 
-        const valExpr = `CASE WHEN typeof(${column}) = 'blob' THEN CASE WHEN COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE CAST(${column} AS TEXT) END ELSE ${column} END`;
+        const valExpr = buildTextTransformValueExpr(column);
         const sqlFunc = normalizedMode === "upper" ? "upper" : "lower";
         const caseExpr = `${sqlFunc}(substr(${valExpr}, 1, 10000)) AS __mcp_transformed__`;
         let sql = await buildRegexSelectSql(
