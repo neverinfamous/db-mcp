@@ -20,6 +20,7 @@ import {
 import {
   PragmaSettingsOutputSchema,
   PragmaSettingsSchema,
+  PragmaSettingsValidationSchema,
 } from "../../schemas/admin.js";
 import {
   ALLOWED_WRITE_PRAGMAS,
@@ -65,8 +66,9 @@ export function createPragmaSettingsTool(
     annotations: admin("PRAGMA Settings"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const input = PragmaSettingsSchema.parse(_params);
-        let targetValue = input.value ?? input.newValue ?? input.val;
+        const input = PragmaSettingsValidationSchema.parse(_params);
+        let targetValue =
+          input.value ?? input.newValue ?? input.new_value ?? input.val;
 
         const rawParts = stripBalancedPragmaQuotes(input.pragma).split(".");
         if (rawParts.length > 2) {

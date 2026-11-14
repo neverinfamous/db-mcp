@@ -2,37 +2,16 @@ import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
+import { OptionalAdminString } from "./backup-analyze-preprocess.js";
 import { preprocessPragmaDatabaseListInput } from "./integrity-optimize-preprocess.js";
-
-const coerceNumber = (val: unknown): unknown => {
-  if (typeof val === "bigint") {
-    const num = Number(val);
-    return Number.isSafeInteger(num) ? num : val;
-  }
-  if (typeof val === "number") {
-    return Object.is(val, -0) ? 0 : val;
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed === "") return undefined;
-    if (/^0[xbo]/i.test(trimmed)) return val;
-    const num = Number(trimmed);
-    if (isNaN(num)) return val;
-    return Object.is(num, -0) ? 0 : num;
-  }
-  return val;
-};
-
-const coercePragmaValue = (val: unknown): unknown => {
-  if (typeof val === "bigint") {
-    const num = Number(val);
-    return Number.isSafeInteger(num) ? num : val;
-  }
-  if (typeof val === "number") {
-    return Object.is(val, -0) ? 0 : val;
-  }
-  return val;
-};
+import {
+  OptionalPragmaOptimizeMask,
+  OptionalPragmaValue,
+  pragmaNameScalarField,
+  pragmaSchemaScalarField,
+  preprocessPragmaOptimizeInput,
+  preprocessPragmaSettingsInput,
+} from "./pragma-preprocess.js";
 
 const stripNullOptionalFields = (
   val: unknown,
@@ -74,89 +53,74 @@ const pragmaSchemaField = z
   .min(1, "Schema cannot be empty")
   .max(100, "Schema name exceeds maximum allowed length of 100 characters");
 
-const pragmaNameField = z
-  .string()
-  .trim()
-  .min(1, "PRAGMA name cannot be empty")
-  .max(100, "PRAGMA name exceeds maximum allowed length of 100 characters");
+export const PragmaOptimizeSchema = z
+  .object({
+    mask: OptionalPragmaOptimizeMask.describe(
+      "Optional optimization mask (default: 0xfffe)",
+    ),
+    schema: OptionalAdminString.describe(
+      "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    database: OptionalAdminString.describe("Alias for schema"),
+    db: OptionalAdminString.describe("Alias for schema"),
+    alias: OptionalAdminString.describe("Alias for schema"),
+  })
+  .strict();
 
-const pragmaValueField = z.preprocess(
-  coercePragmaValue,
-  z.union([z.string(), z.number(), z.boolean()]).optional(),
+export const PragmaOptimizePostPreprocessSchema = z
+  .object({
+    mask: OptionalPragmaOptimizeMask,
+    schema: pragmaSchemaScalarField.optional(),
+    database: pragmaSchemaScalarField.optional(),
+    db: pragmaSchemaScalarField.optional(),
+    alias: pragmaSchemaScalarField.optional(),
+  })
+  .strict();
+
+export const PragmaOptimizeValidationSchema = z.preprocess(
+  preprocessPragmaOptimizeInput,
+  PragmaOptimizePostPreprocessSchema,
 );
 
-export const PragmaOptimizeSchema = z.preprocess(
-  (val) =>
-    stripNullOptionalFields(
-      resolveAliasesMoved(val ?? {}, {
-        database: "schema",
-        db: "schema",
-        alias: "schema",
-      }),
-      ["mask", "schema", "database", "db", "alias"],
+export const PragmaSettingsSchema = z
+  .object({
+    pragma: OptionalAdminString.describe(
+      "PRAGMA name (e.g., 'cache_size', 'journal_mode')",
     ),
-  z
-    .object({
-      mask: z.preprocess(
-        coerceNumber,
-        z
-          .number()
-          .int("Mask must be an integer")
-          .min(0, "Mask must be a non-negative integer")
-          .max(
-            2147483647,
-            "Mask exceeds maximum 32-bit signed integer (2147483647)",
-          )
-          .optional()
-          .describe("Optional optimization mask (default: 0xfffe)"),
-      ),
-      schema: pragmaSchemaField
-        .optional()
-        .describe(
-          "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
-        ),
-      database: pragmaSchemaField.optional().describe("Alias for schema"),
-      db: pragmaSchemaField.optional().describe("Alias for schema"),
-      alias: pragmaSchemaField.optional().describe("Alias for schema"),
-    })
-    .strict(),
-);
+    name: OptionalAdminString.describe("Alias for pragma"),
+    setting: OptionalAdminString.describe("Alias for pragma"),
+    value: OptionalPragmaValue.describe("Value to set (omit to only read)"),
+    newValue: OptionalPragmaValue.describe("Alias for value"),
+    new_value: OptionalPragmaValue.describe("Alias for value"),
+    val: OptionalPragmaValue.describe("Alias for value"),
+    schema: OptionalAdminString.describe(
+      "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    database: OptionalAdminString.describe("Alias for schema"),
+    db: OptionalAdminString.describe("Alias for schema"),
+    alias: OptionalAdminString.describe("Alias for schema"),
+  })
+  .strict();
 
-export const PragmaSettingsSchema = z.preprocess(
-  (val) =>
-    stripNullOptionalFields(
-      resolveAliasesMoved(val, {
-        name: "pragma",
-        setting: "pragma",
-        newValue: "value",
-        new_value: "value",
-        val: "value",
-        database: "schema",
-        db: "schema",
-        alias: "schema",
-      }),
-      ["value", "newValue", "val", "schema", "database", "db", "alias"],
-    ),
-  z
-    .object({
-      pragma: pragmaNameField.describe(
-        "PRAGMA name (e.g., 'cache_size', 'journal_mode')",
-      ),
-      name: pragmaNameField.optional().describe("Alias for pragma"),
-      setting: pragmaNameField.optional().describe("Alias for pragma"),
-      value: pragmaValueField.describe("Value to set (omit to only read)"),
-      newValue: pragmaValueField.describe("Alias for value"),
-      val: pragmaValueField.describe("Alias for value"),
-      schema: pragmaSchemaField
-        .optional()
-        .describe(
-          "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
-        ),
-      database: pragmaSchemaField.optional().describe("Alias for schema"),
-      db: pragmaSchemaField.optional().describe("Alias for schema"),
-      alias: pragmaSchemaField.optional().describe("Alias for schema"),
-    })
-    .strict(),
+export const PragmaSettingsPostPreprocessSchema = z
+  .object({
+    pragma: pragmaNameScalarField,
+    name: pragmaNameScalarField.optional(),
+    setting: pragmaNameScalarField.optional(),
+    value: OptionalPragmaValue,
+    newValue: OptionalPragmaValue,
+    new_value: OptionalPragmaValue,
+    val: OptionalPragmaValue,
+    schema: pragmaSchemaScalarField.optional(),
+    database: pragmaSchemaScalarField.optional(),
+    db: pragmaSchemaScalarField.optional(),
+    alias: pragmaSchemaScalarField.optional(),
+  })
+  .strict();
+
+export const PragmaSettingsValidationSchema = z.preprocess(
+  preprocessPragmaSettingsInput,
+  PragmaSettingsPostPreprocessSchema,
 );
 
 export const PragmaTableInfoSchema = z.preprocess(
@@ -288,9 +252,9 @@ export const PragmaTableInfoOutputSchema = z
   })
   .extend(ErrorResponseFields.shape);
 
-export type PragmaOptimizeInput = z.infer<typeof PragmaOptimizeSchema>;
+export type PragmaOptimizeInput = z.infer<typeof PragmaOptimizeValidationSchema>;
 
-export type PragmaSettingsInput = z.infer<typeof PragmaSettingsSchema>;
+export type PragmaSettingsInput = z.infer<typeof PragmaSettingsValidationSchema>;
 
 export type PragmaTableInfoInput = z.infer<typeof PragmaTableInfoSchema>;
 

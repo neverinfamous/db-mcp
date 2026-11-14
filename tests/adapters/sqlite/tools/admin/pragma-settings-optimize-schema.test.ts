@@ -1,0 +1,622 @@
+/**
+ * Dual-schema MCP registration, preprocessing edge cases, E2E InMemoryTransport,
+ * and Code Mode parity tests for `sqlite_pragma_optimize` and
+ * `sqlite_pragma_settings` across both Native and WASM SQLite adapters.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  PragmaOptimizePostPreprocessSchema,
+  PragmaOptimizeSchema,
+  PragmaOptimizeValidationSchema,
+  PragmaSettingsPostPreprocessSchema,
+  PragmaSettingsSchema,
+  PragmaSettingsValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/admin/pragma.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../../utils/test-adapter.js";
+
+function parseToolResponse(result: unknown): Record<string, unknown> {
+  if (!isRecord(result)) {
+    throw new Error("Unexpected MCP tool response shape");
+  }
+  if (isRecord(result["structuredContent"])) {
+    return result["structuredContent"];
+  }
+  if (!Array.isArray(result["content"])) {
+    throw new Error("Missing content in MCP tool response");
+  }
+  const first: unknown = result["content"][0];
+  if (
+    !isRecord(first) ||
+    first["type"] !== "text" ||
+    typeof first["text"] !== "string"
+  ) {
+    throw new Error("Missing text content in MCP tool response");
+  }
+  const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+    first["text"],
+  );
+  const rawJson = match?.[1] ?? first["text"];
+  const parsed: unknown = JSON.parse(rawJson);
+  if (!isRecord(parsed)) {
+    throw new Error("Expected JSON object in MCP tool response text");
+  }
+  return parsed;
+}
+
+async function createMcpPair(
+  adapter: NativeSqliteAdapter | TestAdapter,
+): Promise<{
+  mcpServer: McpServer;
+  client: Client;
+  close: () => Promise<void>;
+}> {
+  const mcpServer = new McpServer({
+    name: "db-mcp-pragma-test",
+    version: "1.0.0",
+  });
+  applyErrorPatch(mcpServer);
+  adapter.registerTools(mcpServer, parseToolFilter("admin"));
+
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  const client = new Client({
+    name: "pragma-test-client",
+    version: "1.0.0",
+  });
+
+  await Promise.all([
+    mcpServer.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+
+  return {
+    mcpServer,
+    client,
+    close: async () => {
+      await Promise.all([client.close(), mcpServer.close()]);
+    },
+  };
+}
+
+describe("sqlite_pragma_optimize and sqlite_pragma_settings dual schemas", () => {
+  it("keeps top-level registration schemas as pure strict ZodObjects for MCP tools/list", () => {
+    expect(PragmaOptimizeSchema).toBeInstanceOf(z.ZodObject);
+    expect(PragmaSettingsSchema).toBeInstanceOf(z.ZodObject);
+
+    const optJson = z.toJSONSchema(PragmaOptimizeSchema, { io: "input" });
+    expect(optJson.additionalProperties).toBe(false);
+    expect(Object.keys(optJson.properties ?? {}).sort()).toEqual([
+      "alias",
+      "database",
+      "db",
+      "mask",
+      "schema",
+    ]);
+    expect(optJson.properties?.["mask"]).toEqual({
+      description: "Optional optimization mask (default: 0xfffe)",
+      type: "integer",
+      minimum: 0,
+      maximum: 2147483647,
+    });
+    expect(optJson.properties?.["schema"]).toEqual({
+      description:
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      type: "string",
+    });
+
+    const settingsJson = z.toJSONSchema(PragmaSettingsSchema, { io: "input" });
+    expect(settingsJson.additionalProperties).toBe(false);
+    expect(Object.keys(settingsJson.properties ?? {}).sort()).toEqual([
+      "alias",
+      "database",
+      "db",
+      "name",
+      "newValue",
+      "new_value",
+      "pragma",
+      "schema",
+      "setting",
+      "val",
+      "value",
+    ]);
+    expect(settingsJson.properties?.["pragma"]).toEqual({
+      description: "PRAGMA name (e.g., 'cache_size', 'journal_mode')",
+      type: "string",
+    });
+    expect(settingsJson.properties?.["value"]).toEqual({
+      description: "Value to set (omit to only read)",
+      type: ["string", "number", "boolean"],
+    });
+  });
+
+  it("validates PragmaOptimizeValidationSchema edge cases and idempotency", () => {
+    expect(PragmaOptimizeValidationSchema.parse(undefined)).toEqual({});
+    expect(PragmaOptimizeValidationSchema.parse({})).toEqual({});
+    expect(
+      PragmaOptimizeValidationSchema.parse({ mask: null, schema: null }),
+    ).toEqual({});
+    expect(
+      PragmaOptimizeValidationSchema.parse({
+        mask: "65534",
+        database: "main",
+        schema: "",
+      }),
+    ).toEqual({
+      mask: 65534,
+      schema: "main",
+    });
+    expect(
+      PragmaOptimizeValidationSchema.parse({
+        mask: ["1"],
+        schema: new Set(["temp"]),
+      }),
+    ).toEqual({
+      mask: 1,
+      schema: "temp",
+    });
+    expect(PragmaOptimizeValidationSchema.parse({ mask: 1n })).toEqual({
+      mask: 1,
+    });
+    expect(PragmaOptimizeValidationSchema.parse({ mask: -0 })).toEqual({
+      mask: 0,
+    });
+
+    // Idempotency across registration -> validation schemas
+    const regParsed = PragmaOptimizeSchema.parse({ mask: 1, db: "main" });
+    expect(PragmaOptimizeValidationSchema.parse(regParsed)).toEqual({
+      mask: 1,
+      schema: "main",
+    });
+    expect(
+      PragmaOptimizePostPreprocessSchema.safeParse({ mask: 65534 }).success,
+    ).toBe(true);
+
+    // Reject blank strings, radix prefixes, out-of-range, non-plain objects, dirty containers, Symbol/proto
+    for (const invalid of [
+      null,
+      [],
+      "1",
+      new Date(),
+      new Map(),
+      new Set(),
+      Object.create({ mask: 1 }),
+      { mask: "" },
+      { mask: "   " },
+      { mask: '""' },
+      { mask: "0xfffe" },
+      { mask: "0b10" },
+      { mask: -1 },
+      { mask: 1.5 },
+      { mask: 2147483648 },
+      { mask: Number.NaN },
+      { mask: Number.POSITIVE_INFINITY },
+      { mask: 9007199254740993n },
+      { mask: Object.assign(["1"], { extra: 1 }) },
+      { schema: "" },
+      { schema: "   " },
+      { schema: Object.assign(new Set(["main"]), { extra: 1 }) },
+      { unknownKey: 1 },
+      { [Symbol("sym")]: 1 },
+      JSON.parse('{"__proto__":{"polluted":true}}'),
+    ]) {
+      expect(PragmaOptimizeValidationSchema.safeParse(invalid).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("validates PragmaSettingsValidationSchema aliases, null fallback, and rejections", () => {
+    expect(
+      PragmaSettingsValidationSchema.parse({ name: "journal_mode" }),
+    ).toEqual({
+      pragma: "journal_mode",
+    });
+    expect(
+      PragmaSettingsValidationSchema.parse({ setting: "function_list" }),
+    ).toEqual({
+      pragma: "function_list",
+    });
+    expect(
+      PragmaSettingsValidationSchema.parse({
+        pragma: "",
+        name: "cache_size",
+      }),
+    ).toEqual({
+      pragma: "cache_size",
+    });
+    expect(
+      PragmaSettingsValidationSchema.parse({
+        pragma: null,
+        name: "cache_size",
+        value: null,
+        new_value: "-2000",
+        schema: "",
+        db: "main",
+      }),
+    ).toEqual({
+      pragma: "cache_size",
+      value: "-2000",
+      schema: "main",
+    });
+    expect(
+      PragmaSettingsValidationSchema.parse({
+        pragma: ["cache_size"],
+        val: 1000n,
+        schema: new Set(["main"]),
+      }),
+    ).toEqual({
+      pragma: "cache_size",
+      value: 1000,
+      schema: "main",
+    });
+    expect(
+      PragmaSettingsValidationSchema.parse({
+        pragma: "foreign_keys",
+        value: true,
+      }),
+    ).toEqual({
+      pragma: "foreign_keys",
+      value: true,
+    });
+
+    // Preserve exact message expected by pragma-security.test.ts
+    const emptyPragma = PragmaSettingsValidationSchema.safeParse({
+      pragma: "",
+    });
+    expect(emptyPragma.success).toBe(false);
+    if (!emptyPragma.success) {
+      expect(emptyPragma.error.issues[0]?.message).toBe(
+        "PRAGMA name cannot be empty",
+      );
+    }
+
+    // Registration -> validation idempotency
+    const regParsed = PragmaSettingsSchema.parse({
+      name: "cache_size",
+      new_value: -2000,
+    });
+    expect(PragmaSettingsValidationSchema.parse(regParsed)).toEqual({
+      pragma: "cache_size",
+      value: -2000,
+    });
+    expect(
+      PragmaSettingsPostPreprocessSchema.safeParse({ pragma: "cache_size" })
+        .success,
+    ).toBe(true);
+
+    for (const invalid of [
+      undefined,
+      null,
+      [],
+      "cache_size",
+      {},
+      { pragma: null },
+      { name: "" },
+      new Date(),
+      Object.create({ pragma: "cache_size" }),
+      { pragma: Object.assign(["cache_size"], { extra: 1 }) },
+      { pragma: "cache_size", value: Object.assign(["WAL"], { extra: 1 }) },
+      { pragma: "cache_size", value: { nested: 1 } },
+      { pragma: "cache_size", value: Number.NaN },
+      { pragma: "cache_size", value: Number.POSITIVE_INFINITY },
+      { pragma: "cache_size", schema: new Date() },
+      { pragma: "cache_size", extra: 1 },
+      { pragma: "cache_size", [Symbol("sym")]: 1 },
+      JSON.parse('{"pragma":"cache_size","__proto__":{"polluted":true}}'),
+    ]) {
+      expect(PragmaSettingsValidationSchema.safeParse(invalid).success).toBe(
+        false,
+      );
+    }
+  });
+});
+
+describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_settings", () => {
+  let tempDir: string;
+  let nativeAdapter: NativeSqliteAdapter;
+  let wasmAdapter: TestAdapter;
+  let nativeMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
+  let wasmMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
+
+  beforeAll(async () => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-pragma-test-"));
+    const nativeDbPath = path.join(tempDir, "native.db");
+
+    nativeAdapter = new NativeSqliteAdapter();
+    await nativeAdapter.connect({
+      type: "sqlite",
+      connectionString: nativeDbPath,
+    });
+    nativeMcp = await createMcpPair(nativeAdapter);
+
+    wasmAdapter = createTestAdapter();
+    await wasmAdapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+    wasmMcp = await createMcpPair(wasmAdapter);
+  });
+
+  afterEach(() => {
+    clearToolScopes();
+  });
+
+  afterAll(async () => {
+    await Promise.all([
+      nativeMcp !== undefined ? nativeMcp.close() : Promise.resolve(),
+      wasmMcp !== undefined ? wasmMcp.close() : Promise.resolve(),
+    ]);
+    await Promise.all([nativeAdapter.disconnect(), wasmAdapter.disconnect()]);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const requirePair = (
+    pair: Awaited<ReturnType<typeof createMcpPair>> | undefined,
+  ): Awaited<ReturnType<typeof createMcpPair>> => {
+    if (pair === undefined) {
+      throw new Error("MCP pair was not initialized");
+    }
+    return pair;
+  };
+
+  it("exposes full property schemas in MCP tools/list on Native and WASM", async () => {
+    for (const { client } of [requirePair(nativeMcp), requirePair(wasmMcp)]) {
+      const listed = await client.listTools();
+      const optTool = listed.tools.find(
+        (t) => t.name === "sqlite_pragma_optimize",
+      );
+      const settingsTool = listed.tools.find(
+        (t) => t.name === "sqlite_pragma_settings",
+      );
+
+      expect(optTool?.inputSchema.additionalProperties).toBe(false);
+      expect(optTool?.inputSchema.properties?.["mask"]).toEqual({
+        description: "Optional optimization mask (default: 0xfffe)",
+        type: "integer",
+        minimum: 0,
+        maximum: 2147483647,
+      });
+
+      expect(settingsTool?.inputSchema.additionalProperties).toBe(false);
+      expect(settingsTool?.inputSchema.properties?.["pragma"]).toEqual({
+        description: "PRAGMA name (e.g., 'cache_size', 'journal_mode')",
+        type: "string",
+      });
+      expect(settingsTool?.inputSchema.properties?.["new_value"]).toEqual({
+        description: "Alias for value",
+        type: ["string", "number", "boolean"],
+      });
+    }
+  });
+
+  it("executes sqlite_pragma_optimize happy paths and structured errors over MCP", async () => {
+    const nativeClient = requirePair(nativeMcp).client;
+    const wasmClient = requirePair(wasmMcp).client;
+    // Attach an auxiliary DB on native to test attached schema targeting
+    const attachRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_attach_database",
+        arguments: { path: ":memory:", alias: "aux_opt" },
+      }),
+    );
+    expect(attachRes["success"]).toBe(true);
+
+    try {
+      for (const args of [
+        {},
+        { mask: 65534 },
+        { mask: "1", schema: "main" },
+        { database: "main" },
+        { mask: null, schema: null },
+        { schema: '"main"' },
+        { schema: "", db: "main" },
+        { mask: 1, schema: "aux_opt" },
+      ]) {
+        const res = parseToolResponse(
+          await nativeClient.callTool({
+            name: "sqlite_pragma_optimize",
+            arguments: args,
+          }),
+        );
+        expect(res["success"]).toBe(true);
+      }
+
+      // WASM default + mask
+      const wasmOpt = parseToolResponse(
+        await wasmClient.callTool({
+          name: "sqlite_pragma_optimize",
+          arguments: { mask: 65534 },
+        }),
+      );
+      expect(wasmOpt["success"]).toBe(true);
+
+      // Validation & domain errors (including blank mask rejection)
+      for (const badArgs of [
+        { mask: "" },
+        { mask: "   " },
+        { mask: '""' },
+        { mask: -1 },
+        { mask: 2147483648 },
+        { mask: 1.5 },
+        { unknownKey: 1 },
+      ]) {
+        const errRes = parseToolResponse(
+          await nativeClient.callTool({
+            name: "sqlite_pragma_optimize",
+            arguments: badArgs,
+          }),
+        );
+        expect(errRes["success"]).toBe(false);
+        expect(errRes["code"]).toBe("VALIDATION_ERROR");
+      }
+
+      const missingSchema = parseToolResponse(
+        await nativeClient.callTool({
+          name: "sqlite_pragma_optimize",
+          arguments: { schema: "nonexistent_db" },
+        }),
+      );
+      expect(missingSchema["success"]).toBe(false);
+      expect(missingSchema["code"]).toBe("DATABASE_NOT_FOUND");
+
+      const invalidIdent = parseToolResponse(
+        await nativeClient.callTool({
+          name: "sqlite_pragma_optimize",
+          arguments: { schema: "main." },
+        }),
+      );
+      expect(invalidIdent["success"]).toBe(false);
+      expect(invalidIdent["code"]).toBe("INVALID_IDENTIFIER");
+    } finally {
+      await nativeClient.callTool({
+        name: "sqlite_detach_database",
+        arguments: { alias: "aux_opt" },
+      });
+    }
+  });
+
+  it("executes sqlite_pragma_settings aliases, writes, redaction, and structured errors over MCP", async () => {
+    const nativeClient = requirePair(nativeMcp).client;
+    const wasmClient = requirePair(wasmMcp).client;
+    const readNameAlias = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { name: "cache_size" },
+      }),
+    );
+    expect(readNameAlias["success"]).toBe(true);
+
+    const readSettingAlias = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { setting: "function_list" },
+      }),
+    );
+    expect(readSettingAlias["success"]).toBe(true);
+
+    const fallbackBlankPragma = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "", name: "cache_size" },
+      }),
+    );
+    expect(fallbackBlankPragma["success"]).toBe(true);
+
+    const fallbackNullPragma = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: null, setting: "cache_size" },
+      }),
+    );
+    expect(fallbackNullPragma["success"]).toBe(true);
+
+    const writeNewValueSnake = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "cache_size", value: null, new_value: -2000 },
+      }),
+    );
+    expect(writeNewValueSnake["success"]).toBe(true);
+    expect(writeNewValueSnake["newValue"]).toBe(-2000);
+
+    const redactedKey = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "key" },
+      }),
+    );
+    expect(redactedKey["success"]).toBe(true);
+    expect(redactedKey["value"]).toBe("[REDACTED]");
+
+    const wasmRead = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "cache_size" },
+      }),
+    );
+    expect(wasmRead["success"]).toBe(true);
+
+    // Structured handler error on {} (required for zod-sweep parity)
+    const emptyErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: {},
+      }),
+    );
+    expect(emptyErr["success"]).toBe(false);
+    expect(emptyErr["code"]).toBe("VALIDATION_ERROR");
+
+    const blankErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "" },
+      }),
+    );
+    expect(blankErr["success"]).toBe(false);
+    expect(blankErr["error"]).toBe("pragma: PRAGMA name cannot be empty");
+
+    const blockedWrite = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "user_version", value: 1 },
+      }),
+    );
+    expect(blockedWrite["success"]).toBe(false);
+    expect(blockedWrite["code"]).toBe("SECURITY_ERROR");
+
+    const unknownPragma = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "nonexistent_pragma_xyz" },
+      }),
+    );
+    expect(unknownPragma["success"]).toBe(false);
+
+    const badJournal = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "journal_mode", value: "INVALID" },
+      }),
+    );
+    expect(badJournal["success"]).toBe(false);
+  });
+
+  it("maintains Code Mode api.admin parity for pragmaOptimize and pragmaSettings", async () => {
+    const api = createSqliteApi(nativeAdapter.getToolDefinitions());
+
+    const optRes = await api.admin.pragmaOptimize({ mask: 1 });
+    expect(optRes).toMatchObject({ success: true });
+
+    const blankMaskRes = await api.admin.pragmaOptimize({ mask: "" });
+    expect(blankMaskRes).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+
+    const settingsRes = await api.admin.pragmaSettings({
+      name: "cache_size",
+      new_value: -4000,
+    });
+    expect(settingsRes).toMatchObject({
+      success: true,
+      newValue: -4000,
+    });
+  });
+});

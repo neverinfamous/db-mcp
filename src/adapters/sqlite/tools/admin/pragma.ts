@@ -26,6 +26,7 @@ import {
   PragmaTableInfoOutputSchema,
   PragmaDatabaseListSchema, PragmaDatabaseListValidationSchema,
   PragmaOptimizeSchema,
+  PragmaOptimizeValidationSchema,
   PragmaTableInfoSchema,
 } from "../../schemas/admin.js";
 import {
@@ -131,7 +132,7 @@ export function createPragmaOptimizeTool(
     annotations: admin("PRAGMA Optimize"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const input = PragmaOptimizeSchema.parse(_params);
+        const input = PragmaOptimizeValidationSchema.parse(_params);
         const start = Date.now();
 
         const cleanSchema =
