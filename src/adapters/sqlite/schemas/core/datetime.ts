@@ -5,252 +5,107 @@
 import { z } from "zod";
 import { OptionalWhereConditionsSchema } from "../where.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { coerceNumber } from "./queries.js";
-import { applySchemaToTable, coerceSetToArray } from "./upsert-and-batch.js";
-import { preprocessFilterParams } from "./convenience.js";
+import {
+  convenienceFilterFields,
+  convenienceTableFields,
+  preprocessFilterParams,
+} from "./convenience.js";
+import { coerceOptionalRegistrationString } from "./convenience-preprocess.js";
+import {
+  DATE_ADD_ALIAS_MAP,
+  DATE_UNIT_ALIASES,
+  coerceDateUnit,
+  coerceOptionalRegistrationDateUnit,
+  coerceOptionalRegistrationNumber,
+  coerceOptionalRegistrationSelectColumns,
+  coerceSelectColumns,
+  inferTableFromQualifiedColumns,
+  preprocessDateAddInput,
+  splitUnquotedDots,
+} from "./datetime-preprocess.js";
 
-export const DATE_UNIT_ALIASES: Record<string, string> = {
-  day: "days",
-  days: "days",
-  d: "days",
-  month: "months",
-  months: "months",
-  year: "years",
-  years: "years",
-  y: "years",
-  hour: "hours",
-  hours: "hours",
-  h: "hours",
-  hr: "hours",
-  hrs: "hours",
-  minute: "minutes",
-  minutes: "minutes",
-  min: "minutes",
-  mins: "minutes",
-  second: "seconds",
-  seconds: "seconds",
-  sec: "seconds",
-  secs: "seconds",
-  s: "seconds",
+export {
+  DATE_ADD_ALIAS_MAP,
+  DATE_UNIT_ALIASES,
+  coerceDateUnit,
+  coerceSelectColumns,
+  inferTableFromQualifiedColumns,
+  preprocessDateAddInput,
+  splitUnquotedDots,
 };
 
-export const coerceDateUnit = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^([`"'])(.*)\1$/, "$2")
-      .trim()
-      .toLowerCase();
-    return DATE_UNIT_ALIASES[lower] ?? lower;
-  }
-  return val;
+const optionalDateAddColumn = z.preprocess(
+  coerceOptionalRegistrationString,
+  z.string().optional(),
+);
+
+const optionalDateAddLimit = z.preprocess(
+  coerceOptionalRegistrationNumber,
+  z.number().int().min(1).max(1000).optional(),
+);
+
+const optionalDateAddSelect = z.preprocess(
+  coerceOptionalRegistrationSelectColumns,
+  z.array(z.string()).optional(),
+);
+
+const dateAddSpecificFields = {
+  column: optionalDateAddColumn.describe("Column containing date/time values"),
+  columnName: optionalDateAddColumn.describe("Alias for column"),
+  column_name: optionalDateAddColumn.describe("Alias for column"),
+  col: optionalDateAddColumn.describe("Alias for column"),
+  field: optionalDateAddColumn.describe("Alias for column"),
+  amount: z
+    .preprocess(coerceOptionalRegistrationNumber, z.number().optional())
+    .describe("Amount of time to add (use negative to subtract)"),
+  unit: z
+    .preprocess(
+      coerceOptionalRegistrationDateUnit,
+      z
+        .enum(["days", "months", "years", "hours", "minutes", "seconds"])
+        .optional(),
+    )
+    .describe("Time unit"),
+  limit: optionalDateAddLimit.describe(
+    "Maximum number of rows to return (default: 50)",
+  ),
+  maxResults: optionalDateAddLimit.describe("Alias for limit"),
+  max_results: optionalDateAddLimit.describe("Alias for limit"),
+  maxRows: optionalDateAddLimit.describe("Alias for limit"),
+  max_rows: optionalDateAddLimit.describe("Alias for limit"),
+  selectColumns: optionalDateAddSelect.describe(
+    "Specific columns to return in addition to the computed result. By default, only the computed result is returned.",
+  ),
+  select_columns: optionalDateAddSelect.describe("Alias for selectColumns"),
+  columns: optionalDateAddSelect.describe(
+    "Alias for selectColumns or single column",
+  ),
+  returnColumns: optionalDateAddSelect.describe("Alias for selectColumns"),
+  return_columns: optionalDateAddSelect.describe("Alias for selectColumns"),
+  select: optionalDateAddSelect.describe("Alias for selectColumns"),
+  cols: optionalDateAddSelect.describe("Alias for selectColumns"),
+  fields: optionalDateAddSelect.describe("Alias for selectColumns"),
+  columnNames: optionalDateAddSelect.describe("Alias for selectColumns"),
+  column_names: optionalDateAddSelect.describe("Alias for selectColumns"),
 };
 
-export const coerceSelectColumns = (val: unknown): unknown => {
-  const unpacked = coerceSetToArray(val);
-  if (typeof unpacked === "string") {
-    const trimmed = unpacked.trim();
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) return parsed;
-      } catch {
-        // fall through
-      }
-    }
-    if (trimmed.includes(",")) {
-      const parts: string[] = [];
-      let current = "";
-      let quoteChar: string | null = null;
-      let bracketDepth = 0;
-      let hasUnquotedComma = false;
+// [INVARIANT] Dual-schema MCP registration: keep top-level .strict() ZodObjects
+// without top-level z.preprocess or field-level .default(...) so tools/list
+// preserves full JSON Schema metadata and additionalProperties: false.
 
-      for (let i = 0; i < trimmed.length; i++) {
-        const ch = trimmed[i] ?? "";
-        if (quoteChar !== null) {
-          current += ch;
-          if (ch === quoteChar) {
-            if (trimmed[i + 1] === quoteChar) {
-              current += trimmed[i + 1] ?? "";
-              i++;
-            } else {
-              quoteChar = null;
-            }
-          }
-          continue;
-        }
-        if (ch === '"' || ch === "'" || ch === "`") {
-          quoteChar = ch;
-          current += ch;
-        } else if (ch === "[") {
-          bracketDepth++;
-          current += ch;
-        } else if (ch === "]" && bracketDepth > 0) {
-          bracketDepth--;
-          current += ch;
-        } else if (ch === "," && bracketDepth === 0) {
-          hasUnquotedComma = true;
-          parts.push(current.trim());
-          current = "";
-        } else {
-          current += ch;
-        }
-      }
+/** MCP registration schema for `sqlite_date_add`. */
+export const DateAddSchema = z
+  .object({
+    ...convenienceTableFields,
+    ...dateAddSpecificFields,
+    ...convenienceFilterFields,
+  })
+  .strict();
 
-      if (hasUnquotedComma) {
-        parts.push(current.trim());
-        return parts;
-      }
-    }
-    return [unpacked];
-  }
-  return unpacked;
-};
-
-export const splitUnquotedDots = (ref: string): string[] => {
-  const parts: string[] = [];
-  let current = "";
-  let inQuote: string | null = null;
-  for (let i = 0; i < ref.length; i++) {
-    const ch = ref[i] ?? "";
-    if (inQuote !== null) {
-      current += ch;
-      if (inQuote === "[") {
-        if (ch === "]") inQuote = null;
-      } else if (ch === inQuote) {
-        if (ref[i + 1] === inQuote) {
-          current += ref[i + 1] ?? "";
-          i++;
-        } else {
-          inQuote = null;
-        }
-      }
-    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-      inQuote = ch;
-      current += ch;
-    } else if (ch === ".") {
-      parts.push(current.trim());
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-  parts.push(current.trim());
-  return parts;
-};
-
-const ISO_DATE_PREFIX_REGEX = /^\d{4}-\d{2}-\d{2}/;
-const NUMERIC_LITERAL_REGEX = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
-
-export const inferTableFromQualifiedColumns = (
-  target: Record<string, unknown>,
-  colKeys: readonly string[],
-): void => {
-  if (target["table"] !== undefined && target["table"] !== null) {
-    return;
-  }
-  for (const key of colKeys) {
-    const rawCol = target[key];
-    if (typeof rawCol !== "string") continue;
-    const trimmed = rawCol.trim();
-    if (
-      trimmed === "" ||
-      !trimmed.includes(".") ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
-      NUMERIC_LITERAL_REGEX.test(trimmed) ||
-      ISO_DATE_PREFIX_REGEX.test(trimmed)
-    ) {
-      continue;
-    }
-    let dotParts = splitUnquotedDots(trimmed);
-    if (
-      dotParts.length === 1 &&
-      ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-        (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
-        (trimmed.startsWith("[") && trimmed.endsWith("]")))
-    ) {
-      const inner = unquoteIdentifier(trimmed).trim();
-      if (
-        inner.includes(".") &&
-        !NUMERIC_LITERAL_REGEX.test(inner) &&
-        !ISO_DATE_PREFIX_REGEX.test(inner)
-      ) {
-        dotParts = splitUnquotedDots(inner);
-      }
-    }
-    if (
-      dotParts.length === 2 &&
-      dotParts[0] !== undefined &&
-      dotParts[0] !== "" &&
-      dotParts[1] !== undefined &&
-      dotParts[1] !== ""
-    ) {
-      target["table"] = dotParts[0];
-      applySchemaToTable(target);
-      return;
-    }
-    if (
-      dotParts.length === 3 &&
-      dotParts[0] !== undefined &&
-      dotParts[0] !== "" &&
-      dotParts[1] !== undefined &&
-      dotParts[1] !== "" &&
-      dotParts[2] !== undefined &&
-      dotParts[2] !== ""
-    ) {
-      target["table"] = `${dotParts[0]}.${dotParts[1]}`;
-      applySchemaToTable(target);
-      return;
-    }
-  }
-};
-
-export const DateAddSchema = z.preprocess(
-  (val) => {
-    const resolved = preprocessFilterParams(val, {
-      col: "column",
-      columnName: "column",
-      column_name: "column",
-      field: "column",
-      maxResults: "limit",
-      max_results: "limit",
-      maxRows: "limit",
-      max_rows: "limit",
-    });
-    if (!isRecord(resolved)) return resolved;
-    const copy = { ...resolved };
-    if (copy["columns"] !== undefined) {
-      copy["columns"] = coerceSelectColumns(copy["columns"]);
-    }
-    let consumedColumnsAsOperand = false;
-    if (
-      copy["column"] === undefined &&
-      Array.isArray(copy["columns"]) &&
-      copy["columns"].length === 1
-    ) {
-      copy["column"] = copy["columns"][0];
-      consumedColumnsAsOperand = true;
-    }
-    inferTableFromQualifiedColumns(copy, ["column"]);
-    if (copy["selectColumns"] === undefined) {
-      if (!consumedColumnsAsOperand && copy["columns"] !== undefined) {
-        copy["selectColumns"] = copy["columns"];
-      } else if (copy["returnColumns"] !== undefined) {
-        copy["selectColumns"] = copy["returnColumns"];
-      } else if (copy["select"] !== undefined) {
-        copy["selectColumns"] = copy["select"];
-      } else if (copy["cols"] !== undefined) {
-        copy["selectColumns"] = copy["cols"];
-      } else if (copy["fields"] !== undefined) {
-        copy["selectColumns"] = copy["fields"];
-      } else if (copy["columnNames"] !== undefined) {
-        copy["selectColumns"] = copy["columnNames"];
-      }
-    }
-    return copy;
-  },
-  z.object({
+/** Canonical post-preprocessing schema for `sqlite_date_add`. */
+export const DateAddPostPreprocessSchema = z
+  .object({
     table: z
       .string()
       .min(1, "Table name is required")
@@ -258,7 +113,6 @@ export const DateAddSchema = z.preprocess(
         message: "Table name cannot be empty",
       })
       .describe("Table name"),
-    tableName: z.string().optional().describe("Alias for table"),
     column: z
       .string()
       .min(1, "Column name is required")
@@ -266,47 +120,54 @@ export const DateAddSchema = z.preprocess(
         message: "Column name cannot be empty",
       })
       .describe("Column containing date/time values"),
-    columnName: z.string().optional().describe("Alias for column"),
-    amount: z.preprocess(
-      coerceNumber,
-      z.number().describe("Amount of time to add (use negative to subtract)"),
-    ),
+    amount: z
+      .number()
+      .refine((n) => Number.isFinite(n), {
+        message: "Amount must be a finite number",
+      })
+      .describe("Amount of time to add (use negative to subtract)"),
     unit: z
-      .preprocess(
-        coerceDateUnit,
-        z.enum(["days", "months", "years", "hours", "minutes", "seconds"]),
-      )
+      .enum(["days", "months", "years", "hours", "minutes", "seconds"])
       .describe("Time unit"),
-    conditions: OptionalWhereConditionsSchema.describe("Optional WHERE conditions"),
+    conditions: OptionalWhereConditionsSchema.describe(
+      "Optional WHERE conditions",
+    ),
     whereClause: z
       .string()
       .optional()
       .describe("Deprecated: Use conditions instead"),
     limit: z
-      .preprocess(
-        coerceNumber,
-        z.number().int().min(1).max(1000).optional().default(50),
-      )
+      .number()
+      .int()
+      .min(1)
+      .max(1000)
+      .optional()
+      .default(50)
       .describe("Maximum number of rows to return (default: 50)"),
     selectColumns: z
-      .preprocess(
-        coerceSelectColumns,
+      .array(
         z
-          .array(
-            z
-              .string()
-              .min(1, "Select column name cannot be empty")
-              .refine((c) => c.trim().length > 0, {
-                message: "Select column name cannot be empty",
-              }),
-          )
-          .optional(),
+          .string()
+          .min(1, "Select column name cannot be empty")
+          .refine((c) => c.trim().length > 0, {
+            message: "Select column name cannot be empty",
+          }),
       )
+      .optional()
       .describe(
         "Specific columns to return in addition to the computed result. By default, only the computed result is returned.",
       ),
-  }),
+  })
+  .strict();
+
+/** Handler-side validation schema for `sqlite_date_add` with alias/container preprocessing. */
+export const DateAddValidationSchema = z.preprocess(
+  preprocessDateAddInput,
+  DateAddPostPreprocessSchema,
 );
+
+/** Validated `sqlite_date_add` input shape. */
+export type DateAddInput = z.infer<typeof DateAddPostPreprocessSchema>;
 
 export const DateDiffSchema = z.preprocess(
   (val) => {

@@ -8,6 +8,7 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   DateAddSchema,
+  DateAddValidationSchema,
   DateDiffSchema,
   DateMathOutputSchema,
 } from "../../schemas/core.js";
@@ -37,7 +38,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let input;
       try {
-        input = DateAddSchema.parse(
+        input = DateAddValidationSchema.parse(
           await preprocessDateMathParams(adapter, params),
         );
       } catch (error: unknown) {

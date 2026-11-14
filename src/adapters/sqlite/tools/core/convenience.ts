@@ -21,7 +21,9 @@ import {
   EXISTS_ALIAS_MAP,
   ExistsSchema,
   ExistsValidationSchema,
+  TRUNCATE_ALIAS_MAP,
   TruncateSchema,
+  TruncateValidationSchema,
   WriteQueryOutputSchema,
   CountOutputSchema,
   ExistsOutputSchema,
@@ -30,7 +32,6 @@ import { resolveSwappedTableSchemaPair } from "../../schemas/core/upsert-and-bat
 import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
-  preprocessTableParams,
 } from "./convenience-schemas.js";
 import {
   getDatabaseSchemas,
@@ -44,7 +45,6 @@ import {
 import {
   quoteTableColumn,
   resolveConvenienceColumn,
-  normalizeSwappedSchemaTableParam,
   formatQualifiedTableCandidate,
   buildConvenienceWhereFilter,
   recoverDottedCountTarget,
@@ -346,11 +346,12 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        const normalizedParams = await normalizeSwappedSchemaTableParam(
-          adapter,
+        const swappedParams = await resolveSwappedTableSchemaPair(
           params,
+          TRUNCATE_ALIAS_MAP,
+          () => getDatabaseSchemas(adapter),
         );
-        input = TruncateSchema.parse(preprocessTableParams(normalizedParams));
+        input = TruncateValidationSchema.parse(swappedParams);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }

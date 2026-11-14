@@ -6,7 +6,10 @@
  * registration schemas remain pure `.strict()` `ZodObject` definitions.
  */
 
-import { isPlainZeroArgObject } from "../../../../codemode/normalization/primitives.js";
+import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+} from "../../../../codemode/normalization/primitives.js";
 import {
   parseTableReference,
   unquoteIdentifier,
@@ -28,6 +31,7 @@ import {
   coerceRowRecord,
   coerceSetToArray,
   copySafePlainRecord,
+  extractSafeMapRecord,
   parseColumnListString,
   unwrapSingleStringIdentifiers,
 } from "./upsert-and-batch-coercion.js";
@@ -272,8 +276,41 @@ export const preprocessBatchInsertInput = (rawVal: unknown): unknown => {
   return prepared;
 };
 
+const extractCleanTwoStringTuple = (
+  val: unknown,
+): [string, string] | undefined => {
+  const isArr = Array.isArray(val);
+  const isSet =
+    !isArr &&
+    typeof val === "object" &&
+    val !== null &&
+    (val instanceof Set ||
+      Object.prototype.toString.call(val) === "[object Set]") &&
+    Symbol.iterator in val &&
+    typeof Reflect.get(val, Symbol.iterator) === "function";
+  if (!isArr && !isSet) {
+    return undefined;
+  }
+  if (
+    hasExtraContainerProperties(val, isArr) ||
+    Object.getOwnPropertySymbols(val).length > 0
+  ) {
+    return undefined;
+  }
+  const items = isArr ? val : Array.from(val as Iterable<unknown>);
+  if (
+    items.length === 2 &&
+    typeof items[0] === "string" &&
+    typeof items[1] === "string"
+  ) {
+    return [items[0], items[1]];
+  }
+  return undefined;
+};
+
 /**
- * Inspect raw plain-object parameters for a swapped `(table, schema)` pair against live DB schemas
+ * Inspect raw plain-object (or clean Map) parameters for a swapped `(table, schema)` pair
+ * (including 2-element `[table, schema]` tuples) against live DB schemas
  * without stripping unknown or invalid alias keys before strict schema validation.
  */
 export async function resolveSwappedTableSchemaPair(
@@ -281,10 +318,13 @@ export async function resolveSwappedTableSchemaPair(
   aliasMap: Record<string, string>,
   getSchemas: () => Promise<string[]>,
 ): Promise<unknown> {
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
-    return rawVal;
+  let safe = extractSafeMapRecord(rawVal);
+  if (safe === undefined) {
+    if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+      return rawVal;
+    }
+    safe = copySafePlainRecord(rawVal);
   }
-  const safe = copySafePlainRecord(rawVal);
   if (typeof safe === "symbol") {
     return rawVal;
   }
@@ -295,6 +335,14 @@ export async function resolveSwappedTableSchemaPair(
   const copy = copySafePlainRecord(resolved);
   if (typeof copy === "symbol") {
     return rawVal;
+  }
+  const tuplePair =
+    copy["schema"] === undefined
+      ? extractCleanTwoStringTuple(copy["table"])
+      : undefined;
+  if (tuplePair !== undefined) {
+    copy["schema"] = tuplePair[0];
+    copy["table"] = tuplePair[1];
   }
   const okIds = unwrapSingleStringIdentifiers(copy, ["table", "schema"]);
   if (!okIds) {

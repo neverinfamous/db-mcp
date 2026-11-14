@@ -37,12 +37,25 @@ export {
   ExistsSchema,
   ExistsValidationSchema,
   INVALID_CORE_CONVENIENCE_INPUT,
+  TRUNCATE_ALIAS_MAP,
+  TruncatePostPreprocessSchema,
   TruncateSchema,
+  TruncateValidationSchema,
   preprocessCountInput,
   preprocessExistsInput,
+  preprocessTruncateInput,
   type CountInput,
   type ExistsInput,
+  type TruncateInput,
 } from "./convenience.js";
-export { DateAddSchema, DateDiffSchema } from "./datetime.js";
+export {
+  DATE_ADD_ALIAS_MAP,
+  DateAddPostPreprocessSchema,
+  DateAddSchema,
+  DateAddValidationSchema,
+  DateDiffSchema,
+  preprocessDateAddInput,
+  type DateAddInput,
+} from "./datetime.js";
 export * from "./versioning.js";
 

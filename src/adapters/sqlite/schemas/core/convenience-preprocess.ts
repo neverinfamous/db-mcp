@@ -58,7 +58,7 @@ export const COUNT_ALIAS_MAP: Record<string, string> = {
   target_column: "column",
 };
 
-interface AliasGroup {
+export interface AliasGroup {
   canonical: string;
   aliases: readonly string[];
 }
@@ -104,7 +104,7 @@ const isMapLike = (val: unknown): val is object & Iterable<unknown> =>
   typeof Reflect.get(val, Symbol.iterator) === "function";
 
 /** Reject Date, RegExp, TypedArray, ArrayBuffer, Error, class instances, and dirty containers. */
-const isDisallowedValueObject = (val: unknown): boolean => {
+export const isDisallowedValueObject = (val: unknown): boolean => {
   if (typeof val !== "object" || val === null) {
     return false;
   }
@@ -147,7 +147,7 @@ const isDisallowedValueObject = (val: unknown): boolean => {
   );
 };
 
-const isUnsetOrBlank = (val: unknown): boolean =>
+export const isUnsetOrBlank = (val: unknown): boolean =>
   val === undefined ||
   val === null ||
   (typeof val === "string" && val.trim() === "");
@@ -218,7 +218,7 @@ const normalizeCleanFilterValue = (val: unknown): unknown => {
   return val;
 };
 
-const extractTopLevelPlainRecord = (
+export const extractTopLevelPlainRecord = (
   rawVal: unknown,
 ): Record<string, unknown> | symbol => {
   if (
@@ -243,7 +243,7 @@ const extractTopLevelPlainRecord = (
   return typeof safe === "symbol" ? INVALID_CORE_CONVENIENCE_INPUT : safe;
 };
 
-const moveAliasGroupsIntoCanonical = (
+export const moveAliasGroupsIntoCanonical = (
   target: Record<string, unknown>,
   groups: readonly AliasGroup[],
 ): void => {
@@ -274,7 +274,7 @@ const moveAliasGroupsIntoCanonical = (
   }
 };
 
-const resolveFilterAliasesAndSyntax = (
+export const resolveFilterAliasesAndSyntax = (
   target: Record<string, unknown>,
 ): boolean => {
   const filterSlotKeys = [

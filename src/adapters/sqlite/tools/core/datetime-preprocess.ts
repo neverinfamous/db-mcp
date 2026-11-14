@@ -1,5 +1,10 @@
+import { hasExtraContainerProperties } from "../../../../codemode/normalization/primitives.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { resolveAliases } from "../../types.js";
+import {
+  extractTopLevelPlainRecord,
+  isDisallowedValueObject,
+} from "../../schemas/core/convenience-preprocess.js";
 import { getDatabaseSchemas } from "../schema/system-filters.js";
 import {
   preprocessTableParams,
@@ -12,13 +17,37 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
 
+const extractCleanList = (val: unknown): unknown[] | undefined => {
+  if (Array.isArray(val)) {
+    return hasExtraContainerProperties(val, true) ||
+      Object.getOwnPropertySymbols(val).length > 0
+      ? undefined
+      : val;
+  }
+  if (
+    typeof val === "object" &&
+    val !== null &&
+    (val instanceof Set ||
+      Object.prototype.toString.call(val) === "[object Set]") &&
+    Symbol.iterator in val &&
+    typeof Reflect.get(val, Symbol.iterator) === "function"
+  ) {
+    return hasExtraContainerProperties(val, false) ||
+      Object.getOwnPropertySymbols(val).length > 0
+      ? undefined
+      : Array.from(val as Iterable<unknown>);
+  }
+  return undefined;
+};
+
 export async function preprocessDateMathParams(
   adapter: SqliteAdapter,
   params: unknown,
 ): Promise<unknown> {
-  if (typeof params === "object" && params !== null && !Array.isArray(params)) {
+  const safeParams = extractTopLevelPlainRecord(params);
+  if (typeof safeParams !== "symbol") {
     const rec = {
-      ...(resolveAliases(params, {
+      ...(resolveAliases(safeParams, {
         tableName: "table",
         table_name: "table",
         name: "table",
@@ -28,11 +57,7 @@ export async function preprocessDateMathParams(
         alias: "schema",
       }) as Record<string, unknown>),
     };
-    const unpackedTbl =
-      rec["table"] instanceof Set ||
-      Object.prototype.toString.call(rec["table"]) === "[object Set]"
-        ? Array.from(rec["table"] as Iterable<unknown>)
-        : rec["table"];
+    const unpackedTbl = extractCleanList(rec["table"]);
     if (
       rec["schema"] === undefined &&
       Array.isArray(unpackedTbl) &&
@@ -44,24 +69,18 @@ export async function preprocessDateMathParams(
       rec["table"] = unpackedTbl[1];
     }
     for (const k of ["schema", "table"] as const) {
-      const val =
-        rec[k] instanceof Set ||
-        Object.prototype.toString.call(rec[k]) === "[object Set]"
-          ? Array.from(rec[k] as Iterable<unknown>)
-          : rec[k];
+      const val = extractCleanList(rec[k]);
       if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
         rec[k] = val[0];
       }
     }
-    if (
-      rec["schema"] === undefined &&
-      Array.isArray(rec["conditions"]) &&
-      rec["conditions"].length === 1
-    ) {
-      const cond0: unknown = rec["conditions"][0];
+    const cleanConditions = extractCleanList(rec["conditions"]);
+    if (rec["schema"] === undefined && cleanConditions?.length === 1) {
+      const cond0: unknown = cleanConditions[0];
       if (
         typeof cond0 === "object" &&
         cond0 !== null &&
+        !isDisallowedValueObject(cond0) &&
         (cond0 as Record<string, unknown>)["column"] === "schema" &&
         ((cond0 as Record<string, unknown>)["operator"] === "=" ||
           (cond0 as Record<string, unknown>)["operator"] === undefined) &&
@@ -163,11 +182,10 @@ export async function preprocessDateMathParams(
         col2Key !== undefined && typeof rec[col2Key] === "string"
           ? rec[col2Key]
           : undefined;
+      const cleanTupleCols = extractCleanList(rec["columns"]);
       const rawTupleCols =
-        Array.isArray(rec["columns"]) ||
-        rec["columns"] instanceof Set ||
-        Object.prototype.toString.call(rec["columns"]) === "[object Set]"
-          ? Array.from(rec["columns"] as Iterable<unknown>).filter(
+        cleanTupleCols !== undefined
+          ? cleanTupleCols.filter(
               (item): item is string => typeof item === "string",
             )
           : typeof rec["columns"] === "string"

@@ -10,7 +10,6 @@ import {
 } from "../where.js";
 import { resolveAliases } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { coerceBoolean } from "./queries.js";
 import {
   applySchemaToTable,
   coerceSetToArray,
@@ -26,6 +25,10 @@ import {
   preprocessCountInput,
   preprocessExistsInput,
 } from "./convenience-preprocess.js";
+import {
+  TRUNCATE_ALIAS_MAP,
+  preprocessTruncateInput,
+} from "./truncate-preprocess.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { splitDottedTableColumn } from "../../tools/stats/numeric-helpers.js";
 
@@ -33,8 +36,10 @@ export {
   COUNT_ALIAS_MAP,
   EXISTS_ALIAS_MAP,
   INVALID_CORE_CONVENIENCE_INPUT,
+  TRUNCATE_ALIAS_MAP,
   preprocessCountInput,
   preprocessExistsInput,
+  preprocessTruncateInput,
   unwrapSingleStringIdentifiers,
 };
 
@@ -170,7 +175,7 @@ export const preprocessFilterParams = (
 const coerceOptionalRegistrationConditions = (val: unknown): unknown =>
   val === null || val === undefined ? undefined : normalizeConditions(val);
 
-const convenienceTableFields = {
+export const convenienceTableFields = {
   table: z
     .preprocess(coerceOptionalRegistrationString, z.string().optional())
     .describe("Table name"),
@@ -202,7 +207,7 @@ const convenienceTableFields = {
     .describe("Alias for schema"),
 };
 
-const convenienceFilterFields = {
+export const convenienceFilterFields = {
   conditions: z
     .preprocess(
       coerceOptionalRegistrationConditions,
@@ -346,44 +351,32 @@ export const ExistsValidationSchema = z.preprocess(
 /** Validated `sqlite_exists` input shape. */
 export type ExistsInput = z.infer<typeof ExistsPostPreprocessSchema>;
 
-export const TruncateSchema = z.preprocess(
-  (val) => {
-    const resolved = resolveAliases(val, {
-      tableName: "table",
-      table_name: "table",
-      name: "table",
-      tbl: "table",
-      database: "schema",
-      db: "schema",
-      alias: "schema",
-      resetIdentity: "restartIdentity",
-      reset_identity: "restartIdentity",
-      restart_identity: "restartIdentity",
-    });
-    if (isRecord(resolved)) {
-      const target: Record<string, unknown> = { ...resolved };
-      const unpackedTable = coerceSetToArray(target["table"]);
-      if (
-        target["schema"] === undefined &&
-        Array.isArray(unpackedTable) &&
-        unpackedTable.length === 2 &&
-        typeof unpackedTable[0] === "string" &&
-        typeof unpackedTable[1] === "string"
-      ) {
-        target["schema"] = unpackedTable[0];
-        target["table"] = unpackedTable[1];
-      }
-      unwrapSingleStringIdentifiers(target, ["table", "tableName", "schema"]);
-      if (target["restartIdentity"] === null) delete target["restartIdentity"];
-      if (target["resetIdentity"] === null) delete target["resetIdentity"];
-      if (target["schema"] === null) delete target["schema"];
-      if (target["tableName"] === null) delete target["tableName"];
-      applySchemaToTable(target);
-      return target;
-    }
-    return resolved;
-  },
-  z.object({
+const convenienceTruncateFields = {
+  restartIdentity: z
+    .preprocess(coerceOptionalCountBoolean, z.boolean().optional())
+    .describe("Restart identity sequences (DELETE FROM sqlite_sequence)"),
+  restart_identity: z
+    .preprocess(coerceOptionalCountBoolean, z.boolean().optional())
+    .describe("Alias for restartIdentity"),
+  resetIdentity: z
+    .preprocess(coerceOptionalCountBoolean, z.boolean().optional())
+    .describe("Alias for restartIdentity"),
+  reset_identity: z
+    .preprocess(coerceOptionalCountBoolean, z.boolean().optional())
+    .describe("Alias for restartIdentity"),
+};
+
+/** MCP registration schema for `sqlite_truncate`. */
+export const TruncateSchema = z
+  .object({
+    ...convenienceTableFields,
+    ...convenienceTruncateFields,
+  })
+  .strict();
+
+/** Canonical post-preprocessing schema for `sqlite_truncate`. */
+export const TruncatePostPreprocessSchema = z
+  .object({
     table: z
       .string()
       .min(1, "Table name is required")
@@ -391,9 +384,18 @@ export const TruncateSchema = z.preprocess(
         message: "Table name cannot be empty",
       })
       .describe("Table name"),
-    tableName: z.string().optional().describe("Alias for table"),
     restartIdentity: z
-      .preprocess(coerceBoolean, z.boolean().optional())
+      .boolean()
+      .optional()
       .describe("Restart identity sequences (DELETE FROM sqlite_sequence)"),
-  }),
+  })
+  .strict();
+
+/** Handler-side validation schema for `sqlite_truncate` with alias/container preprocessing. */
+export const TruncateValidationSchema = z.preprocess(
+  preprocessTruncateInput,
+  TruncatePostPreprocessSchema,
 );
+
+/** Validated `sqlite_truncate` input shape. */
+export type TruncateInput = z.infer<typeof TruncatePostPreprocessSchema>;
