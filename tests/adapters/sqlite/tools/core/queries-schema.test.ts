@@ -1,0 +1,794 @@
+/**
+ * Dual-Schema, Alias Normalization, MCP Protocol & Code Mode Tests
+ * for `sqlite_read_query` and `sqlite_write_query`.
+ */
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import {
+  INVALID_CORE_QUERY_INPUT,
+  preprocessReadQueryInput,
+  preprocessWriteQueryInput,
+} from "../../../../../src/adapters/sqlite/schemas/core/queries-preprocess.js";
+import {
+  ReadQueryPostPreprocessSchema,
+  ReadQuerySchema,
+  ReadQueryValidationSchema,
+  WriteQueryPostPreprocessSchema,
+  WriteQuerySchema,
+  WriteQueryValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/core.js";
+import { getCoreTools } from "../../../../../src/adapters/sqlite/tools/core/index.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../../utils/test-adapter.js";
+
+function toJsonSchemaRecord(schema: z.ZodType): Record<string, unknown> {
+  const raw: unknown = z.toJSONSchema(schema, { io: "input" });
+  if (!isRecord(raw)) {
+    throw new Error("Expected JSON Schema object");
+  }
+  return raw;
+}
+
+function extractMcpJsonRecord(
+  result: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(result.structuredContent)) {
+    return result.structuredContent;
+  }
+  const content = Array.isArray(result.content) ? result.content : [];
+  for (const item of content) {
+    if (
+      isRecord(item) &&
+      item["type"] === "text" &&
+      typeof item["text"] === "string"
+    ) {
+      const parsed: unknown = JSON.parse(item["text"]);
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    }
+  }
+  throw new Error("Expected JSON object in MCP tool response");
+}
+
+describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_query)", () => {
+  it("exports pure top-level .strict() ZodObjects with complete JSON Schema properties and zero defaults", () => {
+    expect(ReadQuerySchema._zod.def.type).toBe("object");
+    expect(WriteQuerySchema._zod.def.type).toBe("object");
+    expect(ReadQueryPostPreprocessSchema._zod.def.type).toBe("object");
+    expect(WriteQueryPostPreprocessSchema._zod.def.type).toBe("object");
+
+    const readJson = toJsonSchemaRecord(ReadQuerySchema);
+    const writeJson = toJsonSchemaRecord(WriteQuerySchema);
+
+    const readExpectedKeys = [
+      "query",
+      "sql",
+      "statement",
+      "q",
+      "sqlQuery",
+      "sql_query",
+      "params",
+      "parameters",
+      "values",
+      "args",
+      "queryParams",
+      "query_params",
+      "cursor",
+      "stream",
+      "chunkSize",
+      "chunk_size",
+      "limit",
+      "maxRows",
+      "max_rows",
+      "maxResults",
+      "max_results",
+    ];
+    const writeExpectedKeys = [
+      "query",
+      "sql",
+      "statement",
+      "q",
+      "sqlQuery",
+      "sql_query",
+      "params",
+      "parameters",
+      "values",
+      "args",
+      "queryParams",
+      "query_params",
+      "expectedVersion",
+      "version",
+      "expected_version",
+    ];
+
+    for (const [label, jsonSchema, expectedKeys] of [
+      ["ReadQuerySchema", readJson, readExpectedKeys],
+      ["WriteQuerySchema", writeJson, writeExpectedKeys],
+    ] as const) {
+      expect(jsonSchema["type"], label).toBe("object");
+      expect(jsonSchema["additionalProperties"], label).toBe(false);
+      expect(jsonSchema["required"], label).toBeUndefined();
+
+      const props = jsonSchema["properties"];
+      expect(isRecord(props), `${label}.properties`).toBe(true);
+      if (!isRecord(props)) {
+        continue;
+      }
+
+      expect(Object.keys(props).sort(), `${label} keys`).toEqual(
+        [...expectedKeys].sort(),
+      );
+
+      for (const [key, propDef] of Object.entries(props)) {
+        expect(isRecord(propDef), `${label}.${key}`).toBe(true);
+        if (!isRecord(propDef)) {
+          continue;
+        }
+        expect(
+          typeof propDef["description"] === "string" &&
+            propDef["description"].trim().length > 0,
+          `${label}.${key} description`,
+        ).toBe(true);
+        expect(
+          propDef["default"],
+          `${label}.${key} must not inject JSON Schema default`,
+        ).toBeUndefined();
+      }
+    }
+
+    const readProps = readJson["properties"];
+    if (isRecord(readProps) && isRecord(readProps["limit"])) {
+      expect(readProps["limit"]["type"]).toBe("integer");
+      expect(readProps["limit"]["minimum"]).toBe(1);
+      expect(readProps["limit"]["maximum"]).toBe(2000);
+    }
+    if (isRecord(readProps) && isRecord(readProps["stream"])) {
+      expect(readProps["stream"]["type"]).toBe("boolean");
+    }
+    if (isRecord(readProps) && isRecord(readProps["chunkSize"])) {
+      expect(readProps["chunkSize"]["type"]).toBe("integer");
+      expect(readProps["chunkSize"]["minimum"]).toBe(1);
+    }
+
+    const writeProps = writeJson["properties"];
+    if (isRecord(writeProps) && isRecord(writeProps["expectedVersion"])) {
+      expect(writeProps["expectedVersion"]["type"]).toBe("integer");
+      expect(writeProps["expectedVersion"]["minimum"]).toBe(1);
+    }
+
+    expect(
+      ReadQuerySchema.safeParse({ query: "SELECT 1", bogusParam: 123 }).success,
+    ).toBe(false);
+    expect(
+      WriteQuerySchema.safeParse({
+        query: "INSERT INTO t VALUES (1)",
+        bogusParam: 123,
+      }).success,
+    ).toBe(false);
+
+    const wasmAdapter = createTestAdapter();
+    const wasmTools = getCoreTools(wasmAdapter);
+    expect(
+      wasmTools.find((t) => t.name === "sqlite_read_query")?.inputSchema,
+    ).toBe(ReadQuerySchema);
+    expect(
+      wasmTools.find((t) => t.name === "sqlite_write_query")?.inputSchema,
+    ).toBe(WriteQuerySchema);
+
+    const nativeAdapter = new NativeSqliteAdapter();
+    const nativeTools = nativeAdapter.getToolDefinitions();
+    expect(
+      nativeTools.find((t) => t.name === "sqlite_read_query")?.inputSchema,
+    ).toBe(ReadQuerySchema);
+    expect(
+      nativeTools.find((t) => t.name === "sqlite_write_query")?.inputSchema,
+    ).toBe(WriteQuerySchema);
+  });
+
+  it("normalizes aliases, null fallbacks, precedence, coercions, and remains idempotent", () => {
+    for (const [aliasKey, value] of [
+      ["sql", "SELECT 1"],
+      ["statement", "SELECT 2"],
+      ["q", "SELECT 3"],
+      ["sqlQuery", "SELECT 4"],
+      ["sql_query", "SELECT 5"],
+    ] as const) {
+      const parsed = ReadQueryValidationSchema.parse({ [aliasKey]: value });
+      expect(parsed).toEqual({ query: value, stream: false, limit: 50 });
+      expect(ReadQuerySchema.parse(parsed)).toEqual(parsed);
+      expect(ReadQueryValidationSchema.parse(parsed)).toEqual(parsed);
+    }
+
+    // Canonical wins when non-blank; blank canonical promotes non-blank alias; empty canonical stays empty when alone
+    expect(
+      ReadQueryValidationSchema.parse({
+        query: "SELECT 1",
+        sql: "BAD SQL",
+      }).query,
+    ).toBe("SELECT 1");
+    expect(
+      ReadQueryValidationSchema.parse({
+        query: "",
+        sql: "SELECT 9",
+      }).query,
+    ).toBe("SELECT 9");
+    expect(ReadQueryValidationSchema.parse({ query: "" }).query).toBe("");
+
+    // Missing query produces message containing "required"
+    const missingRead = ReadQueryValidationSchema.safeParse({});
+    expect(missingRead.success).toBe(false);
+    if (!missingRead.success) {
+      expect(missingRead.error.issues[0]?.message.toLowerCase()).toContain(
+        "required",
+      );
+    }
+
+    // Invalid canonical type is not masked by alias
+    expect(
+      ReadQueryValidationSchema.safeParse({ query: 123, sql: "SELECT 1" })
+        .success,
+    ).toBe(false);
+
+    // Null fallbacks + coercions across all ReadQuery aliases
+    const complexRead = ReadQueryValidationSchema.parse({
+      query: "SELECT ? AS a, ? AS b",
+      params: null,
+      parameters: "[1, 2]",
+      limit: null,
+      max_rows: "15",
+      stream: "yes",
+      chunkSize: null,
+      chunk_size: "4",
+      cursor: null,
+    });
+    expect(complexRead).toEqual({
+      query: "SELECT ? AS a, ? AS b",
+      params: [1, 2],
+      limit: 15,
+      stream: true,
+      chunkSize: 4,
+    });
+    expect(ReadQuerySchema.parse(complexRead)).toEqual({
+      query: "SELECT ? AS a, ? AS b",
+      params: [1, 2],
+      limit: 15,
+      stream: true,
+      chunkSize: 4,
+    });
+
+    // Set, Map, Int32Array bind params and quoted/BigInt scalar coercions
+    expect(
+      ReadQueryValidationSchema.parse({
+        query: "SELECT ?",
+        args: new Set(["a", "b"]),
+        maxResults: 10n,
+        stream: 0n,
+      }),
+    ).toEqual({
+      query: "SELECT ?",
+      params: ["a", "b"],
+      limit: 10,
+      stream: false,
+    });
+    expect(
+      WriteQueryValidationSchema.parse({
+        sql_query: "UPDATE t SET v = :v WHERE id = :id AND _version = :ver",
+        query_params: new Map<string, unknown>([
+          ["v", "ok"],
+          ["id", 1],
+          ["ver", 2],
+        ]),
+        expected_version: "'3'",
+      }),
+    ).toEqual({
+      query: "UPDATE t SET v = :v WHERE id = :id AND _version = :ver",
+      params: { v: "ok", id: 1, ver: 2 },
+      expectedVersion: 3,
+    });
+    expect(
+      ReadQueryValidationSchema.parse({
+        query: "SELECT ?",
+        values: new Int32Array([7, 8]),
+      }).params,
+    ).toEqual([7, 8]);
+  });
+
+  it("rejects non-plain objects, dirty containers, unsafe keys, hex/out-of-range numbers, and unknown keys", () => {
+    expect(preprocessReadQueryInput(new Date())).toBe(INVALID_CORE_QUERY_INPUT);
+    expect(preprocessWriteQueryInput(/sql/i)).toBe(INVALID_CORE_QUERY_INPUT);
+
+    class CustomQuery {
+      query = "SELECT 1";
+    }
+    expect(
+      ReadQueryValidationSchema.safeParse(new CustomQuery()).success,
+    ).toBe(false);
+    expect(
+      ReadQueryValidationSchema.safeParse(new Set(["SELECT 1"])).success,
+    ).toBe(false);
+    expect(
+      ReadQueryValidationSchema.safeParse(["SELECT 1"]).success,
+    ).toBe(false);
+    expect(ReadQueryValidationSchema.safeParse(null).success).toBe(false);
+
+    // Dirty Map / Symbol key / own __proto__ at top level
+    const dirtyMap = Object.assign(new Map([["query", "SELECT 1"]]), {
+      extra: 1,
+    });
+    expect(ReadQueryValidationSchema.safeParse(dirtyMap).success).toBe(false);
+    const symObj = { query: "SELECT 1", [Symbol("secret")]: 1 };
+    expect(ReadQueryValidationSchema.safeParse(symObj).success).toBe(false);
+    const protoObj = Object.defineProperty(
+      { query: "SELECT 1" },
+      "__proto__",
+      { value: {}, enumerable: true },
+    );
+    expect(ReadQueryValidationSchema.safeParse(protoObj).success).toBe(false);
+
+    // Unsafe/dirty containers inside bind params
+    const dirtyArr = Object.assign([1], { extra: "nope" });
+    expect(
+      ReadQueryValidationSchema.safeParse({
+        query: "SELECT ?",
+        params: dirtyArr,
+      }).success,
+    ).toBe(false);
+    expect(
+      ReadQueryValidationSchema.safeParse({
+        query: "SELECT ?",
+        params: new Date(),
+      }).success,
+    ).toBe(false);
+    expect(
+      ReadQueryValidationSchema.safeParse({
+        query: "SELECT ?",
+        params: Buffer.from("abc"),
+      }).success,
+    ).toBe(false);
+    expect(
+      ReadQueryValidationSchema.safeParse({
+        query: "SELECT ?",
+        params: '{"__proto__": 1}',
+      }).success,
+    ).toBe(false);
+
+    // Bounds, hex/octal/binary, and unknown keys
+    for (const badRead of [
+      { query: "SELECT 1", unknownField: true },
+      { sql: "SELECT 1", unknownField: true },
+      { query: "SELECT 1", limit: 0 },
+      { query: "SELECT 1", limit: -0 },
+      { query: "SELECT 1", limit: 2001 },
+      { query: "SELECT 1", limit: "0x10" },
+      { query: "SELECT 1", chunkSize: 0 },
+      { query: "SELECT 1", chunkSize: 1.5 },
+      { query: "SELECT 1", params: 42 },
+      { query: "SELECT 1", params: "[unclosed" },
+    ]) {
+      expect(ReadQueryValidationSchema.safeParse(badRead).success).toBe(false);
+    }
+
+    for (const badWrite of [
+      {},
+      { query: "INSERT INTO t VALUES (1)", unknownField: true },
+      { query: "UPDATE t SET x = 1", expectedVersion: 0 },
+      { query: "UPDATE t SET x = 1", expectedVersion: 1.5 },
+      { query: "UPDATE t SET x = 1", expectedVersion: "0x10" },
+      {
+        query: "UPDATE t SET x = 1",
+        expectedVersion: Number.MAX_SAFE_INTEGER,
+      },
+    ]) {
+      expect(WriteQueryValidationSchema.safeParse(badWrite).success).toBe(
+        false,
+      );
+    }
+  });
+});
+
+describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
+  const cleanups: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop();
+      if (fn) {
+        await fn();
+      }
+    }
+    clearToolScopes();
+    vi.restoreAllMocks();
+  });
+
+  async function createMcpHarness(backend: "wasm" | "native") {
+    let adapter: TestAdapter | NativeSqliteAdapter;
+    if (backend === "native") {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const native = new NativeSqliteAdapter();
+      await native.connect({ type: "sqlite", filePath: ":memory:" });
+      adapter = native;
+    } else {
+      const wasm = createTestAdapter();
+      await wasm.connect({ type: "sqlite", connectionString: ":memory:" });
+      adapter = wasm;
+    }
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, price REAL NOT NULL, tag TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO items (name, price, tag) VALUES
+        ('Widget A', 10.5, 'alpha'),
+        ('Café Décor', 25.0, 'beta'),
+        ('Gadget C', 15.0, 'alpha'),
+        ('Gizmo D', 40.0, 'gamma'),
+        ('Thingamajig E', 5.5, 'alpha')`,
+    );
+
+    const mcpServer = new McpServer({
+      name: `test-core-${backend}`,
+      version: "1.0.0",
+    });
+    applyErrorPatch(mcpServer);
+    adapter.registerTools(mcpServer, parseToolFilter("core,-codemode"));
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    await Promise.all([
+      mcpServer.connect(serverTransport),
+      client.connect(clientTransport),
+    ]);
+
+    cleanups.push(async () => {
+      await client.close();
+      await mcpServer.close();
+      await adapter.disconnect();
+    });
+
+    return { adapter, client };
+  }
+
+  it.each(["wasm", "native"] as const)(
+    "executes full MCP tools/list, happy paths, OCC, streaming, aliases, and structured errors (%s backend)",
+    async (backend) => {
+      const { client } = await createMcpHarness(backend);
+
+      // 1. tools/list verification
+      const { tools } = await client.listTools();
+      for (const toolName of ["sqlite_read_query", "sqlite_write_query"]) {
+        const listed = tools.find((t) => t.name === toolName);
+        expect(listed, toolName).toBeDefined();
+        if (!listed) continue;
+        expect(listed.inputSchema.additionalProperties).toBe(false);
+        expect(listed.inputSchema.required).toBeUndefined();
+        expect(isRecord(listed.inputSchema.properties)).toBe(true);
+        if (isRecord(listed.inputSchema.properties)) {
+          expect(Object.keys(listed.inputSchema.properties).length).toBeGreaterThanOrEqual(15);
+          for (const [k, def] of Object.entries(listed.inputSchema.properties)) {
+            if (isRecord(def)) {
+              expect(typeof def["description"], `${toolName}.${k}`).toBe("string");
+              expect(def["default"], `${toolName}.${k}`).toBeUndefined();
+            }
+          }
+        }
+      }
+
+      // 2. Read happy paths: CTE, EXPLAIN, PRAGMA, VALUES, bound SQLi, pagination, streaming
+      const cteRes = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: {
+            query:
+              "WITH stats AS (SELECT tag, COUNT(*) AS cnt FROM items GROUP BY tag) SELECT tag, cnt FROM stats WHERE tag = :tag",
+            params: { tag: "alpha" },
+          },
+        }),
+      );
+      expect(cteRes["success"]).toBe(true);
+      expect(cteRes["rows"]).toEqual([{ tag: "alpha", cnt: 3 }]);
+
+      const explainRes = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: {
+            sql: "EXPLAIN QUERY PLAN SELECT * FROM items WHERE id = ?",
+            params: [1],
+          },
+        }),
+      );
+      expect(explainRes["success"]).toBe(true);
+      expect((explainRes["rowCount"] as number) >= 1).toBe(true);
+
+      const valuesRes = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: {
+            statement: "VALUES (1, 'v') /* trailing */",
+          },
+        }),
+      );
+      expect(valuesRes["success"]).toBe(true);
+      expect(valuesRes["rowCount"]).toBe(1);
+
+      const pragmaRes = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: { q: "PRAGMA table_info('items')" },
+        }),
+      );
+      expect(pragmaRes["success"]).toBe(true);
+      expect(pragmaRes["rowCount"]).toBe(4);
+
+      const page1 = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: {
+            sqlQuery: "SELECT id, name FROM items ORDER BY id",
+            max_rows: 2,
+          },
+        }),
+      );
+      expect(page1["success"]).toBe(true);
+      expect(page1["rowCount"]).toBe(2);
+      expect(typeof page1["nextCursor"]).toBe("string");
+
+      const page2 = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: {
+            query: "SELECT id, name FROM items ORDER BY id",
+            limit: 4,
+            cursor: page1["nextCursor"],
+          },
+        }),
+      );
+      expect(page2["success"]).toBe(true);
+      expect(page2["rowCount"]).toBe(3);
+      expect(page2["nextCursor"]).toBeUndefined();
+
+      // Streaming with progressToken emits notifications
+      const progressEvents: number[] = [];
+      const streamRes = extractMcpJsonRecord(
+        await client.callTool(
+          {
+            name: "sqlite_read_query",
+            arguments: {
+              query: "SELECT id, name FROM items ORDER BY id",
+              stream: true,
+              chunkSize: 2,
+            },
+          },
+          undefined,
+          {
+            onprogress: (p) => {
+              progressEvents.push(p.progress);
+            },
+          },
+        ),
+      );
+      expect(streamRes["success"]).toBe(true);
+      expect(streamRes["streamed"]).toBe(true);
+      expect(streamRes["chunksEmitted"]).toBe(3);
+      expect(streamRes["rows"]).toBeUndefined();
+      expect(progressEvents.length).toBe(3);
+
+      // 3. Write happy paths + OCC versioning via MCP
+      const insRes = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_write_query",
+          arguments: {
+            query:
+              "INSERT INTO items (name, price, tag) VALUES (?, ?, ?) RETURNING id, name",
+            parameters: JSON.stringify(["'; DROP TABLE items;--", 9.99, "sec"]),
+          },
+        }),
+      );
+      expect(insRes["success"]).toBe(true);
+      expect(insRes["rowsAffected"]).toBe(1);
+      expect(insRes["rows"]).toEqual([{ id: 6, name: "'; DROP TABLE items;--" }]);
+
+      const verEnable = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_enable_versioning",
+          arguments: { table: "items" },
+        }),
+      );
+      expect(verEnable["success"]).toBe(true);
+
+      const missingOcc = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_write_query",
+          arguments: {
+            query: "UPDATE items SET price = 12.0 WHERE id = ?",
+            params: [1],
+          },
+        }),
+      );
+      expect(missingOcc["success"]).toBe(false);
+      expect(missingOcc["code"]).toBe("CONFLICT_ERROR");
+
+      const okOcc = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_write_query",
+          arguments: {
+            statement:
+              "UPDATE items SET price = ?, _version = _version + 1 WHERE id = ? AND _version = ? RETURNING id, _version",
+            args: [12.5, 1, 1],
+            expected_version: "1",
+          },
+        }),
+      );
+      expect(okOcc["success"]).toBe(true);
+      expect(okOcc["rowsAffected"]).toBe(1);
+      expect(okOcc["rows"]).toEqual([{ id: 1, _version: 2 }]);
+
+      // 4. Structured error paths (strict rejection + domain errors, never raw -32602)
+      const unknownRead = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: { query: "SELECT 1", bogusParam: 123 },
+        }),
+      );
+      expect(unknownRead["success"]).toBe(false);
+      expect(unknownRead["code"]).toBe("VALIDATION_ERROR");
+
+      const unknownWrite = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_write_query",
+          arguments: {
+            query: "DELETE FROM items WHERE id = -999",
+            bogusParam: 123,
+          },
+        }),
+      );
+      expect(unknownWrite["success"]).toBe(false);
+      expect(unknownWrite["code"]).toBe("VALIDATION_ERROR");
+
+      const emptyReadObj = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: {},
+        }),
+      );
+      expect(emptyReadObj["success"]).toBe(false);
+      expect(emptyReadObj["code"]).toBe("VALIDATION_ERROR");
+      expect(String(emptyReadObj["error"]).toLowerCase()).toContain("required");
+
+      const emptyWriteObj = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_write_query",
+          arguments: {},
+        }),
+      );
+      expect(emptyWriteObj["success"]).toBe(false);
+      expect(emptyWriteObj["code"]).toBe("VALIDATION_ERROR");
+
+      const commentWrite = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_write_query",
+          arguments: { query: "-- comment only" },
+        }),
+      );
+      expect(commentWrite["success"]).toBe(false);
+      expect(commentWrite["code"]).toBe("VALIDATION_ERROR");
+
+      const stackedRead = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: { query: "SELECT 1; SELECT 2" },
+        }),
+      );
+      expect(stackedRead["success"]).toBe(false);
+      expect(stackedRead["code"]).toBe("DB_DANGEROUS_PATTERN");
+
+      const badLimit = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: { query: "SELECT 1", limit: 2001 },
+        }),
+      );
+      expect(badLimit["success"]).toBe(false);
+      expect(badLimit["code"]).toBe("VALIDATION_ERROR");
+
+      const missingTable = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: { query: "SELECT * FROM no_such_table_xyz" },
+        }),
+      );
+      expect(missingTable["success"]).toBe(false);
+      expect(missingTable["code"]).toBe("TABLE_NOT_FOUND");
+
+      const constraintErr = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_write_query",
+          arguments: {
+            query: "INSERT INTO items (name, price) VALUES (NULL, 1.0)",
+          },
+        }),
+      );
+      expect(constraintErr["success"]).toBe(false);
+      expect(constraintErr["code"]).toBe("CONSTRAINT_VIOLATION");
+
+      const mismatchErr = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: { query: "SELECT ? + ?", params: [1] },
+        }),
+      );
+      expect(mismatchErr["success"]).toBe(false);
+      expect(mismatchErr["code"]).toBe("PARAMETER_MISMATCH");
+
+      const streamFallback = extractMcpJsonRecord(
+        await client.callTool({
+          name: "sqlite_read_query",
+          arguments: {
+            query: "SELECT id FROM items ORDER BY id",
+            stream: true,
+            limit: 2,
+          },
+        }),
+      );
+      expect(streamFallback["success"]).toBe(true);
+      expect(streamFallback["streamed"]).toBeUndefined();
+      expect(streamFallback["rowCount"]).toBe(2);
+    },
+  );
+
+  it("supports Code Mode sqlite.core.readQuery and writeQuery aliases and rejects invalid keys", async () => {
+    const adapter = createTestAdapter();
+    await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    cleanups.push(async () => {
+      await adapter.disconnect();
+    });
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE cm_items (id INTEGER PRIMARY KEY, val TEXT)",
+    );
+
+    const api = createSqliteApi(adapter.getToolDefinitions());
+    const coreApi = api.core as Record<
+      string,
+      (...args: unknown[]) => Promise<Record<string, unknown>>
+    >;
+
+    const ins = await coreApi["writeQuery"]?.(
+      "INSERT INTO cm_items (id, val) VALUES (?, ?)",
+      [1, "hello"],
+    );
+    expect(ins?.["success"]).toBe(true);
+    expect(ins?.["rowsAffected"]).toBe(1);
+
+    const byQ = await coreApi["readQuery"]?.({ q: "SELECT id, val FROM cm_items" });
+    expect(byQ?.["success"]).toBe(true);
+    expect(byQ?.["rows"]).toEqual([{ id: 1, val: "hello" }]);
+
+    const posRead = await coreApi["readQuery"]?.(
+      "SELECT id FROM cm_items WHERE id = :limit",
+      { limit: 1 },
+    );
+    expect(posRead?.["success"]).toBe(true);
+    expect(posRead?.["rows"]).toEqual([{ id: 1 }]);
+
+    const badObj = await coreApi["readQuery"]?.({
+      query: "SELECT 1",
+      bogus: true,
+    });
+    expect(badObj?.["success"]).toBe(false);
+    expect(badObj?.["code"]).toBe("VALIDATION_ERROR");
+  });
+});

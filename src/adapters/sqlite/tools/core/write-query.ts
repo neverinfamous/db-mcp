@@ -1,9 +1,13 @@
-import { WriteQuerySchema, WriteQueryOutputSchema } from "../../schemas/core.js";
+import {
+  WriteQuerySchema,
+  WriteQueryValidationSchema,
+  WriteQueryOutputSchema,
+  type WriteQueryInput,
+} from "../../schemas/core.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, ConflictError } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import { stripSqlComments } from "../../../sqlite-helpers.js";
 import { extractMainStatementAfterWith, validateQuery } from "../../../query-validation.js";
 import { parseLeadingStatement } from "./sql-ast.js";
@@ -24,28 +28,23 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["write"],
     annotations: write("Write Query"),
     handler: async (params: unknown, _context: RequestContext) => {
-      let input: {
-        query: string;
-        params?: unknown[] | Record<string, unknown> | undefined;
-        expectedVersion?: number | undefined;
-      };
+      let input: WriteQueryInput;
       try {
-        input = WriteQuerySchema.parse(
-          resolveAliases(params, {
-            sql: "query",
-            statement: "query",
-            parameters: "params",
-            values: "params",
-            args: "params",
-            queryParams: "params",
-            query_params: "params",
-            version: "expectedVersion",
-            expected_version: "expectedVersion",
-          }),
-        );
+        input = WriteQueryValidationSchema.parse(params);
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),
+          rowsAffected: 0,
+        };
+      }
+
+      if (input.query.trim().length === 0) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              "Query cannot be empty. Provide a valid INSERT, UPDATE, DELETE, or REPLACE statement.",
+            ),
+          ),
           rowsAffected: 0,
         };
       }
@@ -74,6 +73,17 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
       const cleanQuery = stripSqlComments(input.query)
         .replace(/^[;\s]+/, "")
         .trim();
+
+      if (cleanQuery.length === 0) {
+        return {
+          ...formatHandlerError(
+            new ValidationError(
+              "Query cannot be empty. Provide a valid INSERT, UPDATE, DELETE, or REPLACE statement.",
+            ),
+          ),
+          rowsAffected: 0,
+        };
+      }
 
       // Attempt to parse the AST to deterministically identify the primary statement type.
       // This correctly handles complex CTEs, string literals, and nested parentheses

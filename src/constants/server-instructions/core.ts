@@ -7,30 +7,12 @@
 /**
  * Help content for 'core' tool group.
  */
-export const CORE_HELP = `# db-mcp Help — Core Operations (25 tools)
+export const CORE_HELP = `# db-mcp Help — Core Operations (13 tools)
 
 ## Basic Queries
 
-- \`sqlite_read_query({ query: "SELECT * FROM users LIMIT 10", cursor: "...", stream: true, chunkSize: 10, limit: 50 })\` — execute SELECT, PRAGMA, EXPLAIN, or WITH statements. Supports \`cursor\` for offset-based pagination (returns \`nextCursor\`). The \`limit\` property enforces a maximum row count (default 50, max 2000). Set \`stream: true\` to return row-by-row chunks via progress notifications instead of full response buffering (requires client progressToken support; gracefully falls back if unavailable). **Agent Tip:** Avoid \`SELECT *\` on wide tables with large text/JSON columns to conserve token context; use \`sqlite_describe_table\` first and select specific columns.
+- \`sqlite_read_query({ query: "SELECT * FROM users LIMIT 10", cursor: "...", stream: true, chunkSize: 10, limit: 50 })\` — execute SELECT, PRAGMA, EXPLAIN, or WITH statements. Supports \`cursor\` for offset-based pagination (returns \`nextCursor\`). The \`limit\` property enforces a maximum row count (default 50, max 2000). Set \`stream: true\` to return row-by-row chunks via progress notifications instead of full response buffering (requires client progressToken support; gracefully falls back if unavailable). **Agent Tip:** Avoid \`SELECT *\` on wide tables with large text/JSON columns to conserve token context; use \`sqlite_describe_table\` (or \`PRAGMA table_info\`) first and select specific columns.
 - \`sqlite_write_query({ query: "INSERT INTO users (name) VALUES ('Alice')" })\` — execute INSERT, UPDATE, DELETE, or REPLACE. Supports \`expectedVersion\` for OCC.
-
-## Tables & Schema
-
-- \`sqlite_list_tables({ excludeSystemTables?: boolean })\` — list all tables in the database (system tables excluded by default)
-- \`sqlite_describe_table({ table: "users" })\` — get detailed schema, columns, and foreign keys for a specific table. Detects generated columns (VIRTUAL/STORED) with expression.
-- \`sqlite_create_table({ table: "users", columns: [{ name: "id", type: "INTEGER PRIMARY KEY" }, { name: "email", type: "TEXT UNIQUE" }], foreignKeys: [{ column: "role_id", targetTable: "roles" }], checkConstraints: ["price > 0"] })\` — create a new table with optional table-level constraints. Use \`strict: true\` for STRICT mode (SQLite 3.37+) to enforce column type checking.
-- \`sqlite_drop_table({ table: "users", ifExists?: true })\` — drop an existing table
-- \`sqlite_alter_table({ table: "users", operation: "add_column", column: "age", type: "INTEGER", nullable: true })\` — add, rename, or drop columns, or rename a table. Operations: \`add_column\`, \`rename_column\`, \`drop_column\`, \`rename_table\`.
-- \`sqlite_list_triggers({ table?: "users" })\` — list database triggers, optionally filtered by table
-- \`sqlite_create_trigger({ name: "trg_updated", table: "users", timing: "AFTER", event: "UPDATE", body: "UPDATE users SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id" })\` — create a trigger with BEFORE/AFTER/INSTEAD OF timing, optional column-specific UPDATE triggers and WHEN conditions
-- \`sqlite_drop_trigger({ name: "trg_updated" })\` — drop a database trigger
-- \`sqlite_list_constraints({ table: "users" })\` — list primary key, foreign key, unique, and check constraints for a table
-
-## Indexes
-
-- \`sqlite_get_indexes({ table?: "users", excludeSystemIndexes?: true })\` — list indexes (optionally filtered by table)
-- \`sqlite_create_index({ indexName: "idx_users_email", table: "users", columns: ["email"], unique?: true })\` — create a new index
-- \`sqlite_drop_index({ indexName: "idx_users_email", ifExists?: true })\` — drop an existing index
 
 ## Versioning & Concurrency (OCC)
 

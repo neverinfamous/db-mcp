@@ -1,40 +1,67 @@
 /**
  * Core Query Input/Output Schemas & Basic Coercion Helpers
+ *
+ * Implements the Dual-Schema pattern for `sqlite_read_query` and
+ * `sqlite_write_query`: pure `.strict()` `ZodObject` registration schemas
+ * (`ReadQuerySchema`, `WriteQuerySchema`) preserve complete MCP JSON Schema
+ * properties/descriptions without `.default()` clobbering, while
+ * `*ValidationSchema` pipelines normalize aliases and reject non-plain objects.
  */
 
 import { z } from "zod";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { resolveAliasesMoved } from "../../types.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  coerceBindParams,
+  coerceBoolean,
+  coerceNumber,
+  nullToUndefined,
+  preprocessReadQueryInput,
+  preprocessWriteQueryInput,
+} from "./queries-preprocess.js";
 
-export const coerceNumber = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "number") {
-    return Object.is(val, -0) ? 0 : val;
-  }
-  if (typeof val === "bigint") {
-    if (
-      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
-      val <= BigInt(Number.MAX_SAFE_INTEGER)
-    ) {
-      return Number(val);
-    }
-    return val;
-  }
-  if (typeof val === "string") {
-    const trimmed = val
-      .trim()
-      .replace(/^([`"'])(.*)\1$/, "$2")
-      .trim();
-    if (trimmed === "") return undefined;
-    if (/^[+-]?0[xbo]/i.test(trimmed)) return val;
-    const num = Number(trimmed);
-    if (isNaN(num)) return val;
-    return Object.is(num, -0) ? 0 : num;
-  }
-  return val;
-};
+export { coerceBindParams, coerceBoolean, coerceNumber };
+
+const OptionalCoreString = z.preprocess(nullToUndefined, z.string().optional());
+
+const OptionalCoreParams = z.preprocess(
+  coerceBindParams,
+  z
+    .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+    .optional(),
+);
+
+const OptionalCoreStream = z.preprocess(coerceBoolean, z.boolean().optional());
+
+const OptionalCoreChunkSize = z.preprocess(
+  coerceNumber,
+  z
+    .number()
+    .int()
+    .min(1)
+    .refine((n) => Number.isSafeInteger(n), {
+      message: "chunkSize must be a safe positive integer",
+    })
+    .optional(),
+);
+
+const OptionalCoreLimit = z.preprocess(
+  coerceNumber,
+  z.number().int().min(1).max(2000).optional(),
+);
+
+const OptionalCoreExpectedVersion = z.preprocess(
+  coerceNumber,
+  z
+    .number()
+    .int()
+    .min(1)
+    .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
+      message:
+        "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+    })
+    .optional(),
+);
 
 /**
  * sqlite_read_query output
@@ -97,134 +124,80 @@ export const DateMathOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const coerceBoolean = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
-  if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^["'`]+|["'`]+$/g, "")
-      .trim()
-      .toLowerCase();
-    if (lower === "") return undefined;
-    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on")
-      return true;
-    if (
-      lower === "false" ||
-      lower === "0" ||
-      lower === "no" ||
-      lower === "off"
-    )
-      return false;
-  }
-  return val;
+const sharedQueryStringAliases = {
+  sql: OptionalCoreString.describe("Alias for query"),
+  statement: OptionalCoreString.describe("Alias for query"),
+  q: OptionalCoreString.describe("Alias for query"),
+  sqlQuery: OptionalCoreString.describe("Alias for query"),
+  sql_query: OptionalCoreString.describe("Alias for query"),
 };
 
-export const coerceBindParams = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    return Array.from(val as Iterable<unknown>);
-  }
-  if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
-    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
-  }
-  if (
-    ArrayBuffer.isView(val) &&
-    !(val instanceof DataView) &&
-    !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
-    !(val instanceof Uint8Array)
-  ) {
-    return Array.from(val as unknown as ArrayLike<unknown>);
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (
-      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
-      (trimmed.startsWith("{") && trimmed.endsWith("}"))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed) || isRecord(parsed)) {
-          return parsed;
-        }
-      } catch {
-        // Leave as original string so Zod rejects invalid JSON string for params
-      }
-    }
-  }
-  return val;
+const sharedParamsAliases = {
+  parameters: OptionalCoreParams.describe("Alias for params"),
+  values: OptionalCoreParams.describe("Alias for params"),
+  args: OptionalCoreParams.describe("Alias for params"),
+  queryParams: OptionalCoreParams.describe("Alias for params"),
+  query_params: OptionalCoreParams.describe("Alias for params"),
 };
 
-export const ReadQuerySchema = z.preprocess(
-  (val) => {
-    const resolved = resolveAliasesMoved(val, {
-      sql: "query",
-      statement: "query",
-      parameters: "params",
-      values: "params",
-      args: "params",
-      queryParams: "params",
-      query_params: "params",
-      maxRows: "limit",
-      max_rows: "limit",
-      maxResults: "limit",
-      max_results: "limit",
-      chunk_size: "chunkSize",
-    });
-    if (isRecord(resolved)) {
-      const target: Record<string, unknown> = { ...resolved };
-      if (target["sql"] === null) delete target["sql"];
-      if (target["params"] === null) delete target["params"];
-      if (target["cursor"] === null) delete target["cursor"];
-      if (target["stream"] === null) delete target["stream"];
-      if (target["chunkSize"] === null) delete target["chunkSize"];
-      if (target["limit"] === null) delete target["limit"];
-      return target;
-    }
-    return resolved;
-  },
-  z.object({
-    query: z.string().default("").describe("SELECT query to execute"),
-    sql: z.string().optional().describe("Alias for query"),
-    params: z
-      .preprocess(
-        coerceBindParams,
-        z
-          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-          .optional(),
-      )
-      .describe("Query parameters for prepared statements (array or object)"),
-    cursor: z.string().optional().describe("Opaque cursor for pagination"),
-    stream: z.preprocess(
-      coerceBoolean,
-      z.boolean()
-        .optional()
-        .default(false),
-    ).describe(
+/**
+ * [BOUNDARY] MCP SDK registration schema for `sqlite_read_query`.
+ * Pure top-level `.strict()` `ZodObject` with optional fields and no `.default()`
+ * injectors so `tools/list` exposes full JSON Schema and SDK pre-parse never
+ * rejects or clobbers documented aliases.
+ */
+export const ReadQuerySchema = z
+  .object({
+    query: OptionalCoreString.describe(
+      "SELECT query to execute (required unless provided via an alias)",
+    ),
+    ...sharedQueryStringAliases,
+    params: OptionalCoreParams.describe(
+      "Query parameters for prepared statements (array or object)",
+    ),
+    ...sharedParamsAliases,
+    cursor: OptionalCoreString.describe("Opaque cursor for pagination"),
+    stream: OptionalCoreStream.describe(
       "Stream results row-by-row via MCP progress notifications instead of returning all rows in the response. " +
         "Requires a progressToken in the request _meta. Falls back to normal behavior if unavailable. " +
         "The final response contains rowCount and metadata but not the rows themselves.",
     ),
-    chunkSize: z.preprocess(
-      coerceNumber,
-      z.number()
-        .int()
-        .positive()
-        .optional(),
-    ).describe(
+    chunkSize: OptionalCoreChunkSize.describe(
+      "When streaming, the number of rows to include in each progress notification chunk (default 10)",
+    ),
+    chunk_size: OptionalCoreChunkSize.describe("Alias for chunkSize"),
+    limit: OptionalCoreLimit.describe(
+      "Maximum number of rows to return (default: 50, max: 2000)",
+    ),
+    maxRows: OptionalCoreLimit.describe("Alias for limit"),
+    max_rows: OptionalCoreLimit.describe("Alias for limit"),
+    maxResults: OptionalCoreLimit.describe("Alias for limit"),
+    max_results: OptionalCoreLimit.describe("Alias for limit"),
+  })
+  .strict();
+
+export const ReadQueryPostPreprocessSchema = z
+  .object({
+    query: z
+      .string({
+        error: (issue) =>
+          issue.input === undefined
+            ? "Query is required. Provide a valid SELECT, PRAGMA, EXPLAIN, or WITH statement."
+            : "Query must be a SQL string.",
+      })
+      .describe("SELECT query to execute"),
+    params: OptionalCoreParams.describe(
+      "Query parameters for prepared statements (array or object)",
+    ),
+    cursor: OptionalCoreString.describe("Opaque cursor for pagination"),
+    stream: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .describe(
+        "Stream results row-by-row via MCP progress notifications instead of returning all rows in the response. " +
+          "Requires a progressToken in the request _meta. Falls back to normal behavior if unavailable. " +
+          "The final response contains rowCount and metadata but not the rows themselves.",
+      ),
+    chunkSize: OptionalCoreChunkSize.describe(
       "When streaming, the number of rows to include in each progress notification chunk (default 10)",
     ),
     limit: z
@@ -233,64 +206,79 @@ export const ReadQuerySchema = z.preprocess(
         z.number().int().min(1).max(2000).optional().default(50),
       )
       .describe("Maximum number of rows to return (default: 50, max: 2000)"),
-  }),
+  })
+  .strict();
+
+export const ReadQueryValidationSchema = z.preprocess(
+  preprocessReadQueryInput,
+  ReadQueryPostPreprocessSchema,
 );
 
-export const WriteQuerySchema = z.preprocess(
-  (val) => {
-    const resolved = resolveAliasesMoved(val, {
-      sql: "query",
-      statement: "query",
-      parameters: "params",
-      values: "params",
-      args: "params",
-      queryParams: "params",
-      query_params: "params",
-      version: "expectedVersion",
-      expected_version: "expectedVersion",
-    });
-    if (isRecord(resolved)) {
-      const target: Record<string, unknown> = { ...resolved };
-      if (target["sql"] === null) delete target["sql"];
-      if (target["params"] === null) delete target["params"];
-      if (target["expectedVersion"] === null) delete target["expectedVersion"];
-      return target;
-    }
-    return resolved;
-  },
-  z.object({
-    query: z.string().default("").describe("INSERT/UPDATE/DELETE query to execute"),
-    sql: z.string().optional().describe("Alias for query"),
-    params: z
+/**
+ * [BOUNDARY] MCP SDK registration schema for `sqlite_write_query`.
+ * Pure top-level `.strict()` `ZodObject` with optional fields and no `.default()`
+ * injectors so `tools/list` exposes full JSON Schema and SDK pre-parse never
+ * rejects or clobbers documented aliases.
+ */
+export const WriteQuerySchema = z
+  .object({
+    query: OptionalCoreString.describe(
+      "INSERT/UPDATE/DELETE query to execute (required unless provided via an alias)",
+    ),
+    ...sharedQueryStringAliases,
+    params: OptionalCoreParams.describe(
+      "Query parameters for prepared statements (array or object)",
+    ),
+    ...sharedParamsAliases,
+    expectedVersion: OptionalCoreExpectedVersion.describe(
+      "If set and rowsAffected is 0, throws ConflictError instead of returning silently. Use with manual WHERE _version = ? guards.",
+    ),
+    version: OptionalCoreExpectedVersion.describe("Alias for expectedVersion"),
+    expected_version: OptionalCoreExpectedVersion.describe(
+      "Alias for expectedVersion",
+    ),
+  })
+  .strict();
+
+export const WriteQueryPostPreprocessSchema = z
+  .object({
+    query: z
+      .string({
+        error: (issue) =>
+          issue.input === undefined
+            ? "Query is required. Provide a valid INSERT, UPDATE, DELETE, or REPLACE statement."
+            : "Query must be a SQL string.",
+      })
+      .describe("INSERT/UPDATE/DELETE query to execute"),
+    params: OptionalCoreParams.describe(
+      "Query parameters for prepared statements (array or object)",
+    ),
+    expectedVersion: z
       .preprocess(
-        coerceBindParams,
+        coerceNumber,
         z
-          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+          .number()
+          .int({ message: "Must be an integer" })
+          .min(1, { message: "expectedVersion must be at least 1" })
+          .refine(
+            (n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER,
+            {
+              message:
+                "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+            },
+          )
           .optional(),
       )
-      .describe("Query parameters for prepared statements (array or object)"),
-    expectedVersion: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .refine((n) => Number.isInteger(n), { message: "Must be an integer" })
-        .refine((n) => n >= 1, {
-          message: "expectedVersion must be at least 1",
-        })
-        .refine(
-          (n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER,
-          {
-            message:
-              "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
-          },
-        )
-        .optional()
-        .describe(
-          "If set and rowsAffected is 0, throws ConflictError instead of returning silently. Use with manual WHERE _version = ? guards.",
-        ),
-    ),
-  }),
+      .describe(
+        "If set and rowsAffected is 0, throws ConflictError instead of returning silently. Use with manual WHERE _version = ? guards.",
+      ),
+  })
+  .strict();
+
+export const WriteQueryValidationSchema = z.preprocess(
+  preprocessWriteQueryInput,
+  WriteQueryPostPreprocessSchema,
 );
 
-export type ReadQueryInput = z.infer<typeof ReadQuerySchema>;
-export type WriteQueryInput = z.infer<typeof WriteQuerySchema>;
+export type ReadQueryInput = z.infer<typeof ReadQueryPostPreprocessSchema>;
+export type WriteQueryInput = z.infer<typeof WriteQueryPostPreprocessSchema>;

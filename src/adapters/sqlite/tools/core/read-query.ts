@@ -1,9 +1,13 @@
-import { ReadQuerySchema, ReadQueryOutputSchema } from "../../schemas/core.js";
+import {
+  ReadQuerySchema,
+  ReadQueryValidationSchema,
+  ReadQueryOutputSchema,
+  type ReadQueryInput,
+} from "../../schemas/core.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import { buildProgressContext } from "../../../../utils/progress-utils.js";
 import { streamResultRows } from "../../../../utils/stream-utils.js";
 import { stripSqlComments } from "../../../sqlite-helpers.js";
@@ -29,31 +33,9 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     annotations: { ...readOnly("Read Query"), idempotentHint: true },
     handler: async (params: unknown, _context: RequestContext) => {
-      let input: {
-        query: string;
-        params?: unknown[] | Record<string, unknown> | undefined;
-        cursor?: string | undefined;
-        stream?: boolean | undefined;
-        chunkSize?: number | undefined;
-        limit?: number | undefined;
-      };
+      let input: ReadQueryInput;
       try {
-        input = ReadQuerySchema.parse(
-          resolveAliases(params, {
-            sql: "query",
-            statement: "query",
-            parameters: "params",
-            values: "params",
-            args: "params",
-            queryParams: "params",
-            query_params: "params",
-            maxRows: "limit",
-            max_rows: "limit",
-            maxResults: "limit",
-            max_results: "limit",
-            chunk_size: "chunkSize",
-          }),
-        );
+        input = ReadQueryValidationSchema.parse(params);
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),
