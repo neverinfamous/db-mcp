@@ -7,8 +7,11 @@ import { readOnly } from "../../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../../utils/errors/index.js";
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
-import { VirtualTableInfoSchema } from "../../../schemas/virtual.js";
-import { VirtualTableInfoOutputSchema } from "../../../schemas/virtual.js";
+import {
+  VirtualTableInfoOutputSchema,
+  VirtualTableInfoSchema,
+  VirtualTableInfoValidationSchema,
+} from "../../../schemas/virtual.js";
 import { extractVirtualTableModule, lookupVirtualTable } from "../helpers.js";
 
 export function createVirtualTableInfoTool(
@@ -24,7 +27,7 @@ export function createVirtualTableInfoTool(
     annotations: readOnly("Virtual Table Info"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = VirtualTableInfoSchema.parse(params);
+        const input = VirtualTableInfoValidationSchema.parse(params);
 
         const {
           displayTable,

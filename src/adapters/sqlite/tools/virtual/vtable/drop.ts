@@ -7,8 +7,11 @@ import { destructive } from "../../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
-import { DropVirtualTableSchema } from "../../../schemas/virtual.js";
-import { DropVirtualTableOutputSchema } from "../../../schemas/virtual.js";
+import {
+  DropVirtualTableOutputSchema,
+  DropVirtualTableSchema,
+  DropVirtualTableValidationSchema,
+} from "../../../schemas/virtual.js";
 import { lookupVirtualTable } from "../helpers.js";
 
 export function createDropVirtualTableTool(
@@ -24,7 +27,7 @@ export function createDropVirtualTableTool(
     annotations: destructive("Drop Virtual Table"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = DropVirtualTableSchema.parse(params);
+        const input = DropVirtualTableValidationSchema.parse(params);
 
         const {
           displayTable,

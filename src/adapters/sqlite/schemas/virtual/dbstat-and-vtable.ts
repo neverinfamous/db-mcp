@@ -3,7 +3,6 @@
  */
 
 import { z } from "zod";
-import { resolveAliasesMoved } from "../../types.js";
 import { OptionalAdminString } from "../admin/backup-analyze-preprocess.js";
 import { OptionalOptimizeBoolean } from "../admin/integrity-optimize-preprocess.js";
 import {
@@ -12,15 +11,14 @@ import {
   OptionalDbStatLimit,
   preprocessDbStatInput,
 } from "./dbstat-preprocess.js";
+import { unwrapSingleCollectionItem } from "./outputs-and-helpers.js";
 import {
-  coerceBoolean,
-  stripBlankVtableOptionalAliases,
-  stripNullOptionalFields,
-  unwrapDropVtableInput,
-  unwrapSingleCollectionItem,
-  unwrapVtableInfoInput,
-  vtableTableAliasKeys,
-} from "./outputs-and-helpers.js";
+  DropIfExistsField,
+  DropIgnoreMissingField,
+  preprocessDropVirtualTableInput,
+  preprocessVirtualTableInfoInput,
+  vtableInfoDropTableField,
+} from "./vtable-info-drop-preprocess.js";
 import {
   listVtablePatternField,
   listVtableValidatedSchemaField,
@@ -184,116 +182,100 @@ export const vtableNameField = z.preprocess(
     .max(100, "Table name exceeds maximum allowed length of 100 characters"),
 );
 
-const vtableInfoOptionalKeys = [
-  "tableName", ...vtableTableAliasKeys, "schema", "database", "db", "alias",
-] as const;
+export const VirtualTableInfoSchema = z
+  .object({
+    tableName: OptionalAdminString.describe("Name of the virtual table"),
+    table: OptionalAdminString.describe("Alias for tableName"),
+    tbl: OptionalAdminString.describe("Alias for tableName"),
+    name: OptionalAdminString.describe("Alias for tableName"),
+    vtable: OptionalAdminString.describe("Alias for tableName"),
+    virtualTable: OptionalAdminString.describe("Alias for tableName"),
+    target: OptionalAdminString.describe("Alias for tableName"),
+    schema: OptionalAdminString.describe(
+      "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    database: OptionalAdminString.describe("Alias for schema"),
+    db: OptionalAdminString.describe("Alias for schema"),
+    alias: OptionalAdminString.describe("Alias for schema"),
+  })
+  .strict();
 
-export const VirtualTableInfoSchema = z.preprocess(
-  (rawVal) => {
-    const val = unwrapVtableInfoInput(rawVal);
-    return stripNullOptionalFields(
-      resolveAliasesMoved(
-        stripBlankVtableOptionalAliases(
-          stripNullOptionalFields(val, vtableInfoOptionalKeys),
-        ),
-        {
-          table_name: "tableName",
-          table: "tableName",
-          tbl: "tableName",
-          name: "tableName",
-          vtable: "tableName",
-          virtualTable: "tableName",
-          virtual_table: "tableName",
-          target: "tableName",
-          database: "schema",
-          db: "schema",
-          alias: "schema",
-        },
-      ),
-      vtableInfoOptionalKeys,
-    );
-  },
-  z
-    .object({
-      tableName: vtableNameField.describe("Name of the virtual table"),
-      table: vtableNameField.optional().describe("Alias for tableName"),
-      tbl: vtableNameField.optional().describe("Alias for tableName"),
-      name: vtableNameField.optional().describe("Alias for tableName"),
-      vtable: vtableNameField.optional().describe("Alias for tableName"),
-      virtualTable: vtableNameField.optional().describe("Alias for tableName"),
-      target: vtableNameField.optional().describe("Alias for tableName"),
-      schema: listVtableSchemaField.describe(
-        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
-      ),
-      database: listVtableSchemaField.describe("Alias for schema"),
-      db: listVtableSchemaField.describe("Alias for schema"),
-      alias: listVtableSchemaField.describe("Alias for schema"),
-    })
-    .strict(),
+export const VirtualTableInfoPostPreprocessSchema = z
+  .object({
+    tableName: vtableInfoDropTableField.describe("Name of the virtual table"),
+    table: vtableInfoDropTableField.optional().describe("Alias for tableName"),
+    tbl: vtableInfoDropTableField.optional().describe("Alias for tableName"),
+    name: vtableInfoDropTableField.optional().describe("Alias for tableName"),
+    vtable: vtableInfoDropTableField.optional().describe("Alias for tableName"),
+    virtualTable: vtableInfoDropTableField
+      .optional()
+      .describe("Alias for tableName"),
+    target: vtableInfoDropTableField.optional().describe("Alias for tableName"),
+    schema: listVtableValidatedSchemaField.describe(
+      "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    database: listVtableValidatedSchemaField.describe("Alias for schema"),
+    db: listVtableValidatedSchemaField.describe("Alias for schema"),
+    alias: listVtableValidatedSchemaField.describe("Alias for schema"),
+  })
+  .strict();
+
+export const VirtualTableInfoValidationSchema = z.preprocess(
+  preprocessVirtualTableInfoInput,
+  VirtualTableInfoPostPreprocessSchema,
 );
 
-const dropVtableOptionalKeys = [
-  ...vtableInfoOptionalKeys,
-  "ifExists", "if_exists", "ignoreMissing", "ignore_missing",
-] as const;
+export const DropVirtualTableSchema = z
+  .object({
+    tableName: OptionalAdminString.describe("Name of the virtual table to drop"),
+    table: OptionalAdminString.describe("Alias for tableName"),
+    tbl: OptionalAdminString.describe("Alias for tableName"),
+    name: OptionalAdminString.describe("Alias for tableName"),
+    vtable: OptionalAdminString.describe("Alias for tableName"),
+    virtualTable: OptionalAdminString.describe("Alias for tableName"),
+    target: OptionalAdminString.describe("Alias for tableName"),
+    schema: OptionalAdminString.describe(
+      "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    database: OptionalAdminString.describe("Alias for schema"),
+    db: OptionalAdminString.describe("Alias for schema"),
+    alias: OptionalAdminString.describe("Alias for schema"),
+    ifExists: OptionalOptimizeBoolean.describe(
+      "If true, do not error if the virtual table does not exist",
+    ),
+    ignoreMissing: OptionalOptimizeBoolean.describe("Alias for ifExists"),
+  })
+  .strict();
 
-export const DropVirtualTableSchema = z.preprocess(
-  (rawVal) => {
-    const val = unwrapDropVtableInput(rawVal);
-    return stripNullOptionalFields(
-      resolveAliasesMoved(
-        stripBlankVtableOptionalAliases(
-          stripNullOptionalFields(val, dropVtableOptionalKeys),
-        ),
-        {
-          table_name: "tableName",
-          table: "tableName",
-          tbl: "tableName",
-          name: "tableName",
-          vtable: "tableName",
-          virtualTable: "tableName",
-          virtual_table: "tableName",
-          target: "tableName",
-          database: "schema",
-          db: "schema",
-          alias: "schema",
-          if_exists: "ifExists",
-          ignoreMissing: "ifExists",
-          ignore_missing: "ifExists",
-        },
-      ),
-      dropVtableOptionalKeys,
-    );
-  },
-  z
-    .object({
-      tableName: vtableNameField.describe("Name of the virtual table to drop"),
-      table: vtableNameField.optional().describe("Alias for tableName"),
-      tbl: vtableNameField.optional().describe("Alias for tableName"),
-      name: vtableNameField.optional().describe("Alias for tableName"),
-      vtable: vtableNameField.optional().describe("Alias for tableName"),
-      virtualTable: vtableNameField.optional().describe("Alias for tableName"),
-      target: vtableNameField.optional().describe("Alias for tableName"),
-      schema: listVtableSchemaField.describe(
-        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
-      ),
-      database: listVtableSchemaField.describe("Alias for schema"),
-      db: listVtableSchemaField.describe("Alias for schema"),
-      alias: listVtableSchemaField.describe("Alias for schema"),
-      ifExists: z.preprocess(
-        coerceBoolean,
-        z
-          .boolean()
-          .optional()
-          .default(false)
-          .describe("If true, do not error if the virtual table does not exist"),
-      ),
-      ignoreMissing: z.preprocess(
-        coerceBoolean,
-        z.boolean().optional().describe("Alias for ifExists"),
-      ),
-    })
-    .strict(),
+export const DropVirtualTablePostPreprocessSchema = z
+  .object({
+    tableName: vtableInfoDropTableField.describe(
+      "Name of the virtual table to drop",
+    ),
+    table: vtableInfoDropTableField.optional().describe("Alias for tableName"),
+    tbl: vtableInfoDropTableField.optional().describe("Alias for tableName"),
+    name: vtableInfoDropTableField.optional().describe("Alias for tableName"),
+    vtable: vtableInfoDropTableField.optional().describe("Alias for tableName"),
+    virtualTable: vtableInfoDropTableField
+      .optional()
+      .describe("Alias for tableName"),
+    target: vtableInfoDropTableField.optional().describe("Alias for tableName"),
+    schema: listVtableValidatedSchemaField.describe(
+      "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    database: listVtableValidatedSchemaField.describe("Alias for schema"),
+    db: listVtableValidatedSchemaField.describe("Alias for schema"),
+    alias: listVtableValidatedSchemaField.describe("Alias for schema"),
+    ifExists: DropIfExistsField.describe(
+      "If true, do not error if the virtual table does not exist",
+    ),
+    ignoreMissing: DropIgnoreMissingField.describe("Alias for ifExists"),
+  })
+  .strict();
+
+export const DropVirtualTableValidationSchema = z.preprocess(
+  preprocessDropVirtualTableInput,
+  DropVirtualTablePostPreprocessSchema,
 );
 
 export type DbStatInput = z.infer<typeof DbStatValidationSchema>;
@@ -301,5 +283,9 @@ export type VacuumIntoInput = z.infer<typeof VacuumIntoSchema>;
 export type ListVirtualTablesInput = z.infer<
   typeof ListVirtualTablesValidationSchema
 >;
-export type VirtualTableInfoInput = z.infer<typeof VirtualTableInfoSchema>;
-export type DropVirtualTableInput = z.infer<typeof DropVirtualTableSchema>;
+export type VirtualTableInfoInput = z.infer<
+  typeof VirtualTableInfoValidationSchema
+>;
+export type DropVirtualTableInput = z.infer<
+  typeof DropVirtualTableValidationSchema
+>;
