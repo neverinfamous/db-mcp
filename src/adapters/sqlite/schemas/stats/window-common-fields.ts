@@ -31,6 +31,14 @@ export const WINDOW_COLUMN_CANDIDATE_KEYS = [
   "field",
 ] as const;
 
+export const WINDOW_CUMULATIVE_COLUMN_CANDIDATE_KEYS = [
+  ...WINDOW_COLUMN_CANDIDATE_KEYS,
+  "sumColumn",
+  "totalColumn",
+  "avgColumn",
+  "averageColumn",
+] as const;
+
 export const WINDOW_ORDER_CANDIDATE_KEYS = [
   "orderBy",
   "order",
@@ -161,6 +169,11 @@ export const WindowNonNegativeIntOptionalSchema = z.preprocess(
   z.number().int().min(0).optional(),
 );
 
+export const WindowPositiveIntOptionalSchema = z.preprocess(
+  coerceStatsNumber,
+  z.number().int().min(1).optional(),
+);
+
 export const WindowStringOptionalSchema = z.preprocess(
   statsNullToUndefined,
   z.string().optional(),
@@ -175,6 +188,45 @@ export const windowValueColumnAliasFields = {
   targetColumn: WindowStringOptionalSchema.describe("Alias for column"),
   valueColumn: WindowStringOptionalSchema.describe("Alias for column"),
   field: WindowStringOptionalSchema.describe("Alias for column"),
+};
+
+export interface WindowCumulativeColumnAliasFields {
+  column: typeof WindowStringOptionalSchema;
+  col: typeof WindowStringOptionalSchema;
+  columnName: typeof WindowStringOptionalSchema;
+  targetColumn: typeof WindowStringOptionalSchema;
+  valueColumn: typeof WindowStringOptionalSchema;
+  field: typeof WindowStringOptionalSchema;
+  sumColumn: typeof WindowStringOptionalSchema;
+  totalColumn: typeof WindowStringOptionalSchema;
+  avgColumn: typeof WindowStringOptionalSchema;
+  averageColumn: typeof WindowStringOptionalSchema;
+}
+
+export function createWindowCumulativeColumnAliasFields(
+  columnDescription: string,
+): WindowCumulativeColumnAliasFields {
+  return {
+    column: WindowStringOptionalSchema.describe(columnDescription),
+    col: WindowStringOptionalSchema.describe("Alias for column"),
+    columnName: WindowStringOptionalSchema.describe("Alias for column"),
+    targetColumn: WindowStringOptionalSchema.describe("Alias for column"),
+    valueColumn: WindowStringOptionalSchema.describe("Alias for column"),
+    field: WindowStringOptionalSchema.describe("Alias for column"),
+    sumColumn: WindowStringOptionalSchema.describe("Alias for column"),
+    totalColumn: WindowStringOptionalSchema.describe("Alias for column"),
+    avgColumn: WindowStringOptionalSchema.describe("Alias for column"),
+    averageColumn: WindowStringOptionalSchema.describe("Alias for column"),
+  };
+}
+
+export const windowDirectionModifierAliasFields = {
+  direction: WindowStringOptionalSchema.describe(
+    "Optional sort direction modifier (e.g., 'ASC', 'DESC', 'NULLS FIRST')",
+  ),
+  orderDirection: WindowStringOptionalSchema.describe("Alias for direction"),
+  sortOrder: WindowStringOptionalSchema.describe("Alias for direction"),
+  dir: WindowStringOptionalSchema.describe("Alias for direction"),
 };
 
 export const windowOrderByAliasFields = {

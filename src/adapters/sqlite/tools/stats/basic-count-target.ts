@@ -286,3 +286,119 @@ export async function assertGroupByDynamicNumericColumn(
     nonnumCount,
   );
 }
+
+/**
+ * Dynamic numeric check for window aggregate tools (`running_total`, `moving_avg`)
+ * when every returned row's window output is `null` (or 0 rows matched).
+ * Zero overhead when at least one returned row has a non-null numeric output or
+ * when `pragma_table_xinfo` reports an explicit numeric column type.
+ */
+export async function assertWindowDynamicNumericColumn(
+  adapter: SqliteAdapter,
+  effectiveTable: string,
+  tableCheck: { schema?: string | undefined; table: string },
+  resolvedCol: string,
+  requestedColumn: string,
+  safeTable: string,
+  safeCol: string,
+  finiteExpr: string,
+  whereClauseSql: string,
+  whereParams: unknown[],
+  rows: Record<string, unknown>[] | undefined,
+  outputKey: "running_total" | "moving_avg",
+): Promise<void> {
+  if (
+    rows?.some((r) => r[outputKey] !== null && r[outputKey] !== undefined) ===
+    true
+  ) {
+    return;
+  }
+
+  const schemaName = tableCheck.schema ?? "";
+  const pragmaQuery =
+    schemaName !== ""
+      ? "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)"
+      : "SELECT name, type, hidden FROM pragma_table_xinfo(?)";
+  const pragmaParams: unknown[] =
+    schemaName !== "" ? [tableCheck.table, schemaName] : [tableCheck.table];
+
+  let pragmaRows: Record<string, unknown>[];
+  try {
+    const pragmaRes = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+    pragmaRows = pragmaRes.rows ?? [];
+  } catch {
+    return;
+  }
+
+  const matchedRow = pragmaRows.find(
+    (r) =>
+      typeof r["name"] === "string" &&
+      r["name"].toLowerCase() === resolvedCol.toLowerCase(),
+  );
+  if (matchedRow === undefined && /^(rowid|_rowid_|oid)$/i.test(resolvedCol)) {
+    return;
+  }
+
+  const declType =
+    typeof matchedRow?.["type"] === "string"
+      ? matchedRow["type"].trim().toLowerCase()
+      : "";
+  if (declType !== "" && declType !== "any") {
+    return;
+  }
+
+  let countSql = `SELECT COUNT(${finiteExpr}) as cnt, COUNT(CASE WHEN ${safeCol} IS NOT NULL AND (${finiteExpr}) IS NULL THEN 1 END) as nonnum_count FROM ${safeTable}`;
+  if (whereClauseSql !== "") {
+    countSql += ` WHERE ${whereClauseSql}`;
+  }
+  const countRes = await adapter.executeReadQuery(countSql, whereParams);
+  const cnt = Number(countRes.rows?.[0]?.["cnt"] ?? 0);
+  if (cnt > 0) {
+    return;
+  }
+  const nonnumCount = Number(countRes.rows?.[0]?.["nonnum_count"] ?? 0);
+
+  const isFtsTable = pragmaRows.some(
+    (r) =>
+      Number(r["hidden"] ?? 0) === 1 &&
+      typeof r["name"] === "string" &&
+      r["name"].toLowerCase() === tableCheck.table.toLowerCase(),
+  );
+
+  let isNonNumeric = nonnumCount > 0;
+  if (!isNonNumeric && whereClauseSql !== "") {
+    try {
+      const unfilteredRes = await adapter.executeReadQuery(
+        `SELECT COUNT(${finiteExpr}) as ucnt, COUNT(CASE WHEN ${safeCol} IS NOT NULL AND (${finiteExpr}) IS NULL THEN 1 END) as unonnum FROM ${safeTable}`,
+      );
+      const uRow = unfilteredRes.rows?.[0];
+      const uCnt = Number(uRow?.["ucnt"] ?? 0);
+      const uNonnum = Number(uRow?.["unonnum"] ?? 0);
+      if (uCnt === 0 && (uNonnum > 0 || (isFtsTable && declType === ""))) {
+        isNonNumeric = true;
+      }
+    } catch {
+      if (isFtsTable && declType === "") {
+        isNonNumeric = true;
+      }
+    }
+  } else if (!isNonNumeric && isFtsTable && declType === "") {
+    isNonNumeric = true;
+  }
+
+  if (isNonNumeric) {
+    throw new ValidationError(
+      `Column '${requestedColumn}' in table '${effectiveTable}' is not numeric (type: text). This operation requires a numeric column.`,
+      "VALIDATION_ERROR",
+      {
+        suggestion:
+          "Use numeric columns (INTEGER, REAL, FLOAT, etc.) for statistical analysis.",
+        details: {
+          resourceType: "column",
+          resourceName: requestedColumn,
+          tableName: effectiveTable,
+        },
+      },
+    );
+  }
+}

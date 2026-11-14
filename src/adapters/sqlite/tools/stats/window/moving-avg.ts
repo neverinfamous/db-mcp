@@ -2,8 +2,8 @@ import {
   formatCellValue,
   formatStatTable,
   buildStatWhereClause,
-  unwrapStatsTupleOrMapParams,
 } from "../helpers.js";
+import { assertWindowDynamicNumericColumn } from "../basic-count-target.js";
 import {
   ROWID_ALIASES,
   pickSafeWindowAlias,
@@ -11,16 +11,11 @@ import {
   sanitizeOrderByExpr,
   getWindowColumnList,
 } from "./helpers.js";
-import { resolveValueColumnWindowTarget } from "./resolution.js";
-import { splitWindowTargetWithOuterUnwrap } from "../../../../sqlite-native/tools/window/helpers.js";
+import { resolveSharedMovingAvgInput } from "./cumulative-resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import { resolveAliases } from "../../../types.js";
 import type { ToolDefinition } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { WindowMovingAvgSchema } from "../../../schemas/stats/advanced.js";
 import { WindowMovingAvgOutputSchema } from "../../../schemas/native.js";
@@ -38,104 +33,9 @@ export function createWindowMovingAvgTool(
     annotations: readOnly("Window Moving Average"),
     handler: async (params: unknown) => {
       try {
-        const unwrapped = unwrapStatsTupleOrMapParams(
-          params,
-          "windowMovingAvg",
-        );
-        const aliasedParams = resolveAliases(unwrapped, {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          valueColumn: "column",
-          targetColumn: "column",
-          col: "column",
-          columnName: "column",
-          field: "column",
-          sumColumn: "column",
-          totalColumn: "column",
-          avgColumn: "column",
-          averageColumn: "column",
-          order: "orderBy",
-          sort: "orderBy",
-          sortBy: "orderBy",
-          orderColumn: "orderBy",
-          sortColumn: "orderBy",
-        });
-        let unsplitTableCandidate: string | undefined;
-        let unsplitMissingField: "column" | "orderBy" = "column";
-        let rawSelectColumnsWasSingleString = false;
-        if (
-          typeof aliasedParams === "object" &&
-          aliasedParams !== null &&
-          !Array.isArray(aliasedParams)
-        ) {
-          const rec = aliasedParams as Record<string, unknown>;
-          rawSelectColumnsWasSingleString =
-            typeof rec["selectColumns"] === "string" ||
-            typeof rec["columns"] === "string" ||
-            typeof rec["select"] === "string" ||
-            typeof rec["returnColumns"] === "string" ||
-            typeof rec["cols"] === "string" ||
-            typeof rec["fields"] === "string" ||
-            typeof rec["columnNames"] === "string" ||
-            typeof rec["selectColumn"] === "string";
-          const hasOrderBy =
-            rec["orderBy"] !== undefined ||
-            rec["order"] !== undefined ||
-            rec["sort"] !== undefined ||
-            rec["sortBy"] !== undefined ||
-            rec["orderColumn"] !== undefined ||
-            rec["sortColumn"] !== undefined;
-          const buildUnsplitCand = (tbl: string): string => {
-            const rawSchema =
-              rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
-            return typeof rawSchema === "string" && rawSchema.trim() !== ""
-              ? `${unquoteIdentifier(rawSchema.trim())}.${quoteSingleIdentifier(unquoteIdentifier(tbl))}`
-              : tbl;
-          };
-          if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-            const split = splitWindowTargetWithOuterUnwrap(rec["table"]);
-            if (split !== null) {
-              unsplitTableCandidate = buildUnsplitCand(rec["table"]);
-              unsplitMissingField = "column";
-              rec["table"] = split.table;
-              rec["column"] = split.column;
-            }
-          } else if (
-            typeof rec["column"] === "string" &&
-            rec["table"] === undefined
-          ) {
-            const split = splitWindowTargetWithOuterUnwrap(rec["column"]);
-            if (split !== null) {
-              rec["table"] = split.table;
-              rec["column"] = split.column;
-            }
-          } else if (
-            typeof rec["table"] === "string" &&
-            typeof rec["column"] === "string" &&
-            !hasOrderBy
-          ) {
-            const split = splitWindowTargetWithOuterUnwrap(rec["table"]);
-            if (split !== null) {
-              unsplitTableCandidate = buildUnsplitCand(rec["table"]);
-              unsplitMissingField = "orderBy";
-              rec["table"] = split.table;
-              rec["orderBy"] = rec["column"];
-              rec["column"] = split.column;
-            }
-          }
-        }
-        const input = WindowMovingAvgSchema.parse(aliasedParams);
+        const { input, tableCheck, resolvedCol } =
+          await resolveSharedMovingAvgInput(adapter, params);
         const queryParams: unknown[] = [];
-
-        const { tableCheck, resolvedCol } =
-          await resolveValueColumnWindowTarget(
-            adapter,
-            input,
-            unsplitTableCandidate,
-            unsplitMissingField,
-            rawSelectColumnsWasSingleString,
-          );
 
         const table = formatStatTable(input.table, tableCheck);
         const col = ROWID_ALIASES.has(resolvedCol.toLowerCase())
@@ -232,6 +132,22 @@ export function createWindowMovingAvgTool(
             : sql.replace(`as ${qInternalAlias}`, "as moving_avg");
 
         const result = await adapter.executeReadQuery(finalSql, queryParams);
+
+        await assertWindowDynamicNumericColumn(
+          adapter,
+          input.table,
+          tableCheck,
+          resolvedCol,
+          input.column,
+          table,
+          col,
+          finiteExpr,
+          whereSql,
+          whereParams,
+          result.rows,
+          "moving_avg",
+        );
+
         return {
           success: true,
           valueColumn: resolvedCol,

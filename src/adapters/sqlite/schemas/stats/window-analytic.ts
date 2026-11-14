@@ -341,49 +341,23 @@ export const resolveWindowMovingAvgAliases = (raw: unknown): unknown => {
   return obj;
 };
 
-export const WindowRunningTotalSchema = z.preprocess(
-  resolveWindowRunningTotalAliases,
-  z.object({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z.string().trim().min(1).describe("Numeric column to calculate running total"),
-    orderBy: z.string().trim().min(1).describe("Column(s) to order by (usually date/time)"),
-    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result"),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z.array(WhereConditionSchema).optional(),
-      )
-      .describe("Optional WHERE clause conditions"),
-    whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
-    offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip")),
-  }),
-);
+export {
+  WindowRunningTotalSchema,
+  WindowRunningTotalPostPreprocessSchema,
+  WindowRunningTotalValidationSchema,
+  preprocessWindowRunningTotalInput,
+  preprocessWindowRunningTotalPreSplit,
+  wasCumulativeSelectColumnsSingleString,
+  type WindowRunningTotalInput,
+} from "./window-running-total.js";
 
-export const WindowMovingAvgSchema = z.preprocess(
-  resolveWindowMovingAvgAliases,
-  z.object({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z.string().trim().min(1).describe("Numeric column to calculate moving average"),
-    orderBy: z.string().trim().min(1).describe("Column(s) to order by (usually date/time)"),
-    windowSize: z.preprocess(coerceNumber, z.number().int().min(1).optional().default(7).describe("Number of rows for moving average window (including current row)")),
-    preceding: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of preceding rows in the moving window")),
-    following: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of following rows in the moving window")),
-    partitionBy: z.string().trim().min(1).optional().describe("Column(s) to partition by"),
-    selectColumns: z.array(z.string().trim().min(1)).min(1).optional().describe("Columns to include in result"),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z.array(WhereConditionSchema).optional(),
-      )
-      .describe("Optional WHERE clause conditions"),
-    whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(20).describe("Maximum rows to return")),
-    offset: z.preprocess(coerceNumber, z.number().int().min(0).optional().describe("Number of rows to skip")),
-  }),
-);
+export {
+  WindowMovingAvgSchema,
+  WindowMovingAvgPostPreprocessSchema,
+  WindowMovingAvgValidationSchema,
+  preprocessWindowMovingAvgInput,
+  preprocessWindowMovingAvgPreSplit,
+  type WindowMovingAvgInput,
+} from "./window-moving-avg.js";
 
 export type WindowNtileInput = z.infer<typeof WindowNtileSchema>;
-export type WindowRunningTotalInput = z.infer<typeof WindowRunningTotalSchema>;
-export type WindowMovingAvgInput = z.infer<typeof WindowMovingAvgSchema>;

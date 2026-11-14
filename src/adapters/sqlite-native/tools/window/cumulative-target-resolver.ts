@@ -1,18 +1,30 @@
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
-import { ValidationError } from "../../../../utils/errors/index.js";
+import { asSqliteAdapter } from "../../adapter-capabilities.js";
+import {
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
 import {
   parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
-import { resolveAliases } from "../../../sqlite/types.js";
+import type {
+  WindowMovingAvgInput,
+  WindowRunningTotalInput,
+} from "../../../sqlite/schemas/stats/advanced.js";
+import { resolveExplicitStatsSchemaTarget } from "../../../sqlite/tools/stats/basic-count-target.js";
+import { splitDottedTableColumn } from "../../../sqlite/tools/stats/helpers.js";
 import {
-  splitDottedTableColumn,
-  unwrapStatsTupleOrMapParams,
-} from "../../../sqlite/tools/stats/helpers.js";
+  prepareCumulativePreSplitRecord,
+  type PreparedCumulativePreSplit,
+} from "../../../sqlite/tools/stats/window/cumulative-resolution.js";
+import {
+  MovingAverageValidationSchema,
+  RunningTotalValidationSchema,
+} from "./schemas.js";
 import {
   resolveNativeWindowSplitTableOrSwapped,
-  splitWindowTargetWithOuterUnwrap,
   tryResolveNativeWindowDottedSwappedOrSchemaCol,
   tryValidateWindowTable,
   validateColumnInTable,
@@ -22,14 +34,8 @@ import {
   validateWindowTableExists,
 } from "./helpers.js";
 
-export interface PreprocessedCumulativeParams {
-  aliasedParams: unknown;
-  unsplitTableCandidate: string | undefined;
-  unsplitMissingField: "column" | "orderBy";
-  rawSelectColumnsWasSingleString: boolean;
-}
-
 export interface CumulativeWindowTargetInput {
+  schema?: string | undefined;
   table: string;
   column: string;
   orderBy: string;
@@ -44,106 +50,40 @@ export interface ResolvedCumulativeWindowTarget {
   sanitizedPartition: string;
 }
 
-export function preprocessCumulativeWindowParams(
+export async function resolveNativeRunningTotalTarget(
+  adapter: NativeSqliteAdapter,
   params: unknown,
-  methodName = "windowRunningTotal",
-): PreprocessedCumulativeParams {
-  const unwrapped = unwrapStatsTupleOrMapParams(params, methodName);
-  const aliasedParams = resolveAliases(unwrapped, {
-    tableName: "table",
-    name: "table",
-    tbl: "table",
-    valueColumn: "column",
-    targetColumn: "column",
-    col: "column",
-    columnName: "column",
-    field: "column",
-    sumColumn: "column",
-    totalColumn: "column",
-    avgColumn: "column",
-    averageColumn: "column",
-    order: "orderBy",
-    sort: "orderBy",
-    sortBy: "orderBy",
-    orderColumn: "orderBy",
-    sortColumn: "orderBy",
-  });
-  let unsplitTableCandidate: string | undefined;
-  let unsplitMissingField: "column" | "orderBy" = "column";
-  let rawSelectColumnsWasSingleString = false;
-  if (
-    typeof aliasedParams === "object" &&
-    aliasedParams !== null &&
-    !Array.isArray(aliasedParams)
-  ) {
-    const rec = aliasedParams as Record<string, unknown>;
-    rawSelectColumnsWasSingleString =
-      typeof rec["selectColumns"] === "string" ||
-      typeof rec["columns"] === "string" ||
-      typeof rec["select"] === "string" ||
-      typeof rec["returnColumns"] === "string" ||
-      typeof rec["cols"] === "string" ||
-      typeof rec["fields"] === "string" ||
-      typeof rec["columnNames"] === "string" ||
-      typeof rec["selectColumn"] === "string";
-    const hasOrderBy =
-      rec["orderBy"] !== undefined ||
-      rec["order"] !== undefined ||
-      rec["sort"] !== undefined ||
-      rec["sortBy"] !== undefined ||
-      rec["orderColumn"] !== undefined ||
-      rec["sortColumn"] !== undefined;
-    const buildUnsplitCand = (tbl: string): string => {
-      const rawSchema =
-        rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
-      return typeof rawSchema === "string" && rawSchema.trim() !== ""
-        ? `${unquoteIdentifier(rawSchema.trim())}.${quoteSingleIdentifier(unquoteIdentifier(tbl))}`
-        : tbl;
-    };
-    if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-      const split = splitWindowTargetWithOuterUnwrap(rec["table"]);
-      if (split !== null) {
-        unsplitTableCandidate = buildUnsplitCand(rec["table"]);
-        unsplitMissingField = "column";
-        rec["table"] = split.table;
-        rec["column"] = split.column;
-      }
-    } else if (
-      typeof rec["column"] === "string" &&
-      rec["table"] === undefined
-    ) {
-      const split = splitWindowTargetWithOuterUnwrap(rec["column"]);
-      if (split !== null) {
-        rec["table"] = split.table;
-        rec["column"] = split.column;
-      }
-    } else if (
-      typeof rec["table"] === "string" &&
-      typeof rec["column"] === "string" &&
-      !hasOrderBy
-    ) {
-      const split = splitWindowTargetWithOuterUnwrap(rec["table"]);
-      if (split !== null) {
-        unsplitTableCandidate = buildUnsplitCand(rec["table"]);
-        unsplitMissingField = "orderBy";
-        rec["table"] = split.table;
-        rec["orderBy"] = rec["column"];
-        rec["column"] = split.column;
-      }
-    }
-  }
-  return {
-    aliasedParams,
-    unsplitTableCandidate,
-    unsplitMissingField,
-    rawSelectColumnsWasSingleString,
-  };
+): Promise<
+  ResolvedCumulativeWindowTarget & { input: WindowRunningTotalInput }
+> {
+  const prepared = await prepareCumulativePreSplitRecord(
+    asSqliteAdapter(adapter),
+    params,
+    "windowRunningTotal",
+  );
+  const input = RunningTotalValidationSchema.parse(prepared.rec);
+  const resolved = await resolveCumulativeWindowTarget(adapter, input, prepared);
+  return { input, ...resolved };
+}
+
+export async function resolveNativeMovingAvgTarget(
+  adapter: NativeSqliteAdapter,
+  params: unknown,
+): Promise<ResolvedCumulativeWindowTarget & { input: WindowMovingAvgInput }> {
+  const prepared = await prepareCumulativePreSplitRecord(
+    asSqliteAdapter(adapter),
+    params,
+    "windowMovingAvg",
+  );
+  const input = MovingAverageValidationSchema.parse(prepared.rec);
+  const resolved = await resolveCumulativeWindowTarget(adapter, input, prepared);
+  return { input, ...resolved };
 }
 
 export async function resolveCumulativeWindowTarget(
   adapter: NativeSqliteAdapter,
   input: CumulativeWindowTargetInput,
-  preprocessed: Omit<PreprocessedCumulativeParams, "aliasedParams">,
+  preprocessed: Omit<PreparedCumulativePreSplit, "rec">,
 ): Promise<ResolvedCumulativeWindowTarget> {
   const {
     unsplitTableCandidate,
@@ -186,9 +126,51 @@ export async function resolveCumulativeWindowTarget(
   };
 
   let tableCheck: { schema?: string; table: string } | undefined;
-  try {
-    tableCheck = await validateWindowTableExists(adapter, input.table);
-  } catch (err: unknown) {
+  if (input.schema !== undefined) {
+    const sqliteAdapter = asSqliteAdapter(adapter);
+    try {
+      const explicitTarget = await resolveExplicitStatsSchemaTarget(
+        sqliteAdapter,
+        input.schema,
+        input.table,
+        input.column,
+      );
+      input.table = explicitTarget.effectiveTable;
+      if (explicitTarget.effectiveColumn !== undefined) {
+        input.column = explicitTarget.effectiveColumn;
+      }
+      tableCheck = explicitTarget.tableCheck;
+    } catch (schemaErr: unknown) {
+      if (
+        unsplitTableCandidate !== undefined &&
+        schemaErr instanceof ResourceNotFoundError &&
+        schemaErr.code === "TABLE_NOT_FOUND"
+      ) {
+        let unsplitExists = false;
+        try {
+          await resolveExplicitStatsSchemaTarget(
+            sqliteAdapter,
+            input.schema,
+            unsplitTableCandidate,
+            "*",
+          );
+          unsplitExists = true;
+        } catch {
+          // ignore
+        }
+        if (unsplitExists) {
+          throw new ValidationError(
+            `${unsplitMissingField}: Invalid input: expected string, received undefined`,
+            "VALIDATION_ERROR",
+          );
+        }
+      }
+      throw schemaErr;
+    }
+  } else {
+    try {
+      tableCheck = await validateWindowTableExists(adapter, input.table);
+    } catch (err: unknown) {
     if (unsplitTableCandidate !== undefined) {
       let unsplitExists = false;
       try {
@@ -410,8 +392,9 @@ export async function resolveCumulativeWindowTarget(
           throw err;
         }
       }
-    } else {
-      throw err;
+      } else {
+        throw err;
+      }
     }
   }
   tableCheck ??= await validateWindowTableExists(adapter, input.table);

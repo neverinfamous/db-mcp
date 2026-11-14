@@ -1,0 +1,366 @@
+/**
+ * Stats Part 9 Schema & Preprocess Contract Tests
+ *
+ * Synchronous Zod schema and preprocessing tests for `sqlite_window_running_total`,
+ * `sqlite_stats_windowRunningTotal`, `sqlite_window_moving_avg`, and `sqlite_stats_windowMovingAvg`
+ * (`WindowRunningTotalSchema` / `RunningTotalSchema` / `WindowRunningTotalValidationSchema` and
+ * `WindowMovingAvgSchema` / `MovingAverageSchema` / `WindowMovingAvgValidationSchema`):
+ * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, field descriptions,
+ *   no required lock-in, and no field-level `default` clobbering)
+ * - Pre-parse + validation idempotency across aliases, `null` fallbacks, snake_case, and tuples
+ * - Boundary rejection (`windowSize < 1`, float `windowSize`, `preceding < 0`, `following < 0`,
+ *   `limit < 1` or `> 1000`, `offset < 0`, `selectColumns: []`, hex strings, `NaN`, unknown keys)
+ * - Non-plain JS object (`Date`, `RegExp`, `Uint8Array`, `ArrayBuffer`) rejection
+ */
+
+import { describe, it, expect } from "vitest";
+import { z } from "zod";
+import {
+  WindowRunningTotalSchema,
+  WindowRunningTotalValidationSchema,
+  WindowMovingAvgSchema,
+  WindowMovingAvgValidationSchema,
+} from "../../../../src/adapters/sqlite/schemas/stats/advanced.js";
+import {
+  RunningTotalSchema,
+  RunningTotalValidationSchema,
+  MovingAverageSchema,
+  MovingAverageValidationSchema,
+} from "../../../../src/adapters/sqlite-native/tools/window/schemas.js";
+import { isRecord } from "../../../../src/utils/type-guards.js";
+
+describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
+  it("should expose full MCP JSON Schema properties, descriptions, additionalProperties: false, and no default clobbering", () => {
+    expect(WindowRunningTotalSchema._zod.def.type).toBe("object");
+    expect(WindowMovingAvgSchema._zod.def.type).toBe("object");
+    expect(RunningTotalSchema).toBe(WindowRunningTotalSchema);
+    expect(RunningTotalValidationSchema).toBe(
+      WindowRunningTotalValidationSchema,
+    );
+    expect(MovingAverageSchema).toBe(WindowMovingAvgSchema);
+    expect(MovingAverageValidationSchema).toBe(
+      WindowMovingAvgValidationSchema,
+    );
+
+    const rtJson = z.toJSONSchema(WindowRunningTotalSchema, { io: "input" });
+    expect(rtJson.type).toBe("object");
+    expect(rtJson.additionalProperties).toBe(false);
+    expect(rtJson.required).toBeUndefined();
+    expect(Object.keys(rtJson.properties ?? {}).length).toBe(58);
+
+    for (const noDefaultKey of ["limit", "maxRows", "offset", "pageOffset"]) {
+      const prop = isRecord(rtJson.properties)
+        ? rtJson.properties[noDefaultKey]
+        : undefined;
+      expect(
+        isRecord(prop) && "default" in prop,
+        `WindowRunningTotalSchema '${noDefaultKey}' must not define a pre-parse default`,
+      ).toBe(false);
+    }
+
+    for (const [propName, propDef] of Object.entries(rtJson.properties ?? {})) {
+      expect(
+        isRecord(propDef) &&
+          typeof propDef["description"] === "string" &&
+          propDef["description"].trim().length > 0,
+        `WindowRunningTotalSchema property '${propName}' must have a description`,
+      ).toBe(true);
+    }
+
+    const maJson = z.toJSONSchema(WindowMovingAvgSchema, { io: "input" });
+    expect(maJson.type).toBe("object");
+    expect(maJson.additionalProperties).toBe(false);
+    expect(maJson.required).toBeUndefined();
+    expect(Object.keys(maJson.properties ?? {}).length).toBe(74);
+
+    for (const noDefaultKey of [
+      "windowSize",
+      "window",
+      "size",
+      "period",
+      "preceding",
+      "following",
+      "limit",
+      "maxRows",
+      "offset",
+      "pageOffset",
+    ]) {
+      const prop = isRecord(maJson.properties)
+        ? maJson.properties[noDefaultKey]
+        : undefined;
+      expect(
+        isRecord(prop) && "default" in prop,
+        `WindowMovingAvgSchema '${noDefaultKey}' must not define a pre-parse default`,
+      ).toBe(false);
+    }
+
+    for (const [propName, propDef] of Object.entries(maJson.properties ?? {})) {
+      expect(
+        isRecord(propDef) &&
+          typeof propDef["description"] === "string" &&
+          propDef["description"].trim().length > 0,
+        `WindowMovingAvgSchema property '${propName}' must have a description`,
+      ).toBe(true);
+    }
+  });
+
+  it("should preserve pre-parse + validation idempotency for WindowRunningTotal across aliases, null fallbacks, snake_case, and containers", () => {
+    for (const raw of [
+      {
+        tableName: "sales",
+        sumColumn: "amount",
+        orderColumn: "id",
+        direction: "DESC",
+        maxRows: 35,
+      },
+      {
+        tbl: "sales",
+        totalColumn: "amount",
+        sortBy: "created_at",
+        orderDirection: "ASC",
+        partitionColumn: "dept",
+        includeColumns: ["id", "amount"],
+        top: 15,
+        skip: 3,
+        db: "main",
+        where: "amount >= 10",
+      },
+      {
+        table: null,
+        tableName: "sales",
+        column: null,
+        valueColumn: "amount",
+        orderBy: null,
+        sort: "id ASC",
+        partitionBy: null,
+        groupBy: "dept",
+        selectColumns: null,
+        cols: ["id", "dept"],
+        limit: null,
+        maxResults: 25,
+        offset: null,
+        pageOffset: 4,
+        schema: null,
+        alias: "main",
+        whereClause: null,
+      },
+      { table: "sales.amount", orderBy: "id", dir: "DESC", count: 8 },
+      { column: "sales.amount", orderBy: "id ASC" },
+      { column: "amount", orderBy: "sales.id DESC" },
+    ]) {
+      const preParsed = WindowRunningTotalSchema.parse(raw);
+      expect(WindowRunningTotalValidationSchema.parse(preParsed)).toEqual(
+        WindowRunningTotalValidationSchema.parse(raw),
+      );
+    }
+
+    expect(
+      WindowRunningTotalValidationSchema.parse({
+        table_name: "sales",
+        sum_column: "amount",
+        order_by: "id",
+        order_direction: "DESC",
+        partition_by: "dept",
+        select_columns: "id, amount",
+        max_rows: 30,
+        page_offset: 2,
+        where_clause: "id >= 1",
+      }),
+    ).toMatchObject({
+      table: "sales",
+      column: "amount",
+      orderBy: "id DESC",
+      partitionBy: "dept",
+      selectColumns: ["id", "amount"],
+      limit: 30,
+      offset: 2,
+      whereClause: "id >= 1",
+    });
+
+    expect(
+      WindowRunningTotalValidationSchema.parse(
+        new Map<string, unknown>([
+          ["table", ["main", "sales"]],
+          ["valueColumn", "amount"],
+          ["orderBy", ["id", "created_at"]],
+        ]),
+      ),
+    ).toMatchObject({
+      schema: "main",
+      table: "sales",
+      column: "amount",
+      orderBy: "id, created_at",
+      limit: 20,
+    });
+
+    expect(
+      WindowRunningTotalValidationSchema.parse({
+        table: ["sales", "amount"],
+        orderBy: "id",
+      }),
+    ).toMatchObject({
+      table: "sales",
+      column: "amount",
+      orderBy: "id",
+      limit: 20,
+    });
+  });
+
+  it("should preserve pre-parse + validation idempotency for WindowMovingAvg across frame aliases, maxRows > 20, snake_case, and containers", () => {
+    for (const raw of [
+      {
+        tableName: "sales",
+        avgColumn: "amount",
+        orderBy: "id ASC",
+        window: 4,
+        maxRows: 30,
+      },
+      {
+        tbl: "sales",
+        averageColumn: "amount",
+        orderColumn: "id",
+        direction: "DESC",
+        period: 5,
+        before: 3,
+        after: 1,
+        groupBy: "dept",
+        returnColumns: ["id", "amount"],
+        max: 28,
+        skip: 2,
+        database: "main",
+      },
+      {
+        table: null,
+        name: "sales",
+        column: null,
+        targetColumn: "amount",
+        orderBy: null,
+        order: "id",
+        windowSize: null,
+        span: 3,
+        preceding: null,
+        lookback: 2,
+        following: null,
+        lookahead: 0,
+        limit: null,
+        n: 22,
+        offset: null,
+      },
+      { table: "sales.amount", orderBy: "id", size: 6 },
+    ]) {
+      const preParsed = WindowMovingAvgSchema.parse(raw);
+      expect(WindowMovingAvgValidationSchema.parse(preParsed)).toEqual(
+        WindowMovingAvgValidationSchema.parse(raw),
+      );
+    }
+
+    expect(
+      WindowMovingAvgValidationSchema.parse({
+        table_name: "sales",
+        avg_column: "amount",
+        order_by: "id",
+        window_size: 4,
+        preceding_rows: 2,
+        following_rows: 1,
+        max_rows: 26,
+      }),
+    ).toMatchObject({
+      table: "sales",
+      column: "amount",
+      orderBy: "id",
+      windowSize: 4,
+      preceding: 2,
+      following: 1,
+      limit: 26,
+    });
+
+    expect(
+      WindowMovingAvgValidationSchema.parse({
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+      }),
+    ).toMatchObject({
+      table: "sales",
+      column: "amount",
+      orderBy: "id",
+      windowSize: 7,
+      limit: 20,
+    });
+  });
+
+  it("should reject boundary violations, unknown strict keys, hex strings, out-of-range BigInts, and non-plain JS objects", () => {
+    const outOfInt64 = 1n << 64n;
+
+    for (const invalidRt of [
+      { table: "sales", column: "amount" }, // missing orderBy
+      { table: "sales", orderBy: "id" }, // missing column
+      { column: "amount", orderBy: "id" }, // missing table
+      { table: "sales", column: "amount", orderBy: "id", limit: 0 },
+      { table: "sales", column: "amount", orderBy: "id", limit: 1001 },
+      { table: "sales", column: "amount", orderBy: "id", limit: "0x10" },
+      { table: "sales", column: "amount", orderBy: "id", limit: Number.NaN },
+      { table: "sales", column: "amount", orderBy: "id", limit: outOfInt64 },
+      { table: "sales", column: "amount", orderBy: "id", offset: -1 },
+      { table: "sales", column: "amount", orderBy: "id", selectColumns: [] },
+      { table: "sales", column: "amount", orderBy: "id", extraUnknown: 1 },
+    ]) {
+      expect(
+        WindowRunningTotalValidationSchema.safeParse(invalidRt).success,
+      ).toBe(false);
+    }
+
+    for (const invalidMa of [
+      { table: "sales", column: "amount", orderBy: "id", windowSize: 0 },
+      { table: "sales", column: "amount", orderBy: "id", window: -3 },
+      { table: "sales", column: "amount", orderBy: "id", windowSize: 2.5 },
+      { table: "sales", column: "amount", orderBy: "id", windowSize: "0x4" },
+      { table: "sales", column: "amount", orderBy: "id", preceding: -1 },
+      { table: "sales", column: "amount", orderBy: "id", following: -1 },
+      { table: "sales", column: "amount", orderBy: "id", limit: 0 },
+      { table: "sales", column: "amount", orderBy: "id", limit: 1001 },
+      { table: "sales", column: "amount", orderBy: "id", offset: -2 },
+      { table: "sales", column: "amount", orderBy: "id", selectColumns: [] },
+      { table: "sales", column: "amount", orderBy: "id", bogusProp: true },
+    ]) {
+      expect(WindowMovingAvgValidationSchema.safeParse(invalidMa).success).toBe(
+        false,
+      );
+    }
+
+    expect(
+      WindowRunningTotalSchema.safeParse({
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+        bogusKey: 1,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      WindowMovingAvgSchema.safeParse({
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+        bogusKey: 1,
+      }).success,
+    ).toBe(false);
+
+    for (const nonPlain of [
+      new Date(),
+      /pattern/,
+      new Uint8Array([1, 2, 3]),
+      new ArrayBuffer(8),
+      { table: new Date(), column: "amount", orderBy: "id" },
+      { table: "sales", column: /x/, orderBy: "id" },
+      { table: "sales", column: "amount", orderBy: new Uint8Array([1]) },
+    ]) {
+      expect(
+        WindowRunningTotalValidationSchema.safeParse(nonPlain).success,
+      ).toBe(false);
+      expect(WindowMovingAvgValidationSchema.safeParse(nonPlain).success).toBe(
+        false,
+      );
+    }
+  });
+});

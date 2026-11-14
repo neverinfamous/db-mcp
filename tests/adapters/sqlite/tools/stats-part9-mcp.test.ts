@@ -1,0 +1,494 @@
+/**
+ * Stats Part 9 MCP Transport Contract Tests
+ *
+ * End-to-end MCP (`McpServer` + `InMemoryTransport`) tests for `sqlite_window_running_total`,
+ * `sqlite_stats_windowRunningTotal`, `sqlite_window_moving_avg`, and `sqlite_stats_windowMovingAvg`:
+ * - Strict `tools/list` schemas (`additionalProperties: false`, no required lock-in, 58 & 74 props)
+ * - Cumulative sum (`ROWS UNBOUNDED PRECEDING` tie determinism, partition resets, `NULL` propagation,
+ *   `<` and `>` `whereClause` filters, `maxRows > 20`, >53-bit int64 strings, BLOBs, >10-col bloat guard)
+ * - Moving average (`windowSize: 1`, `windowSize: 3`, `windowSize > rowCount`, `window` alias without
+ *   default-7 clobbering, custom `preceding`/`following`, `NULL` frames, `windowSize <= 0` rejection)
+ * - Declared AND dynamic non-numeric column rejection (`TEXT`, `BLOB`, FTS5 text columns, and pure-text
+ *   `VIEW` expressions -> `VALIDATION_ERROR`, including 0-row filtered queries) across BOTH native & WASM
+ * - Explicit `schema` validation (`DATABASE_NOT_FOUND`, `INVALID_IDENTIFIER`, cross-schema `TABLE_NOT_FOUND`),
+ *   `COLUMN_NOT_FOUND`, `NATIVE_WINDOW_INVALID_ORDERBY`, `NATIVE_WINDOW_INVALID_PARTITIONBY`, `UNSAFE_WHERE_CLAUSE`.
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { createWindowRunningTotalTool } from "../../../../src/adapters/sqlite/tools/stats/window/running-total.js";
+import { createWindowMovingAvgTool } from "../../../../src/adapters/sqlite/tools/stats/window/moving-avg.js";
+import { asSqliteAdapter } from "../../../../src/adapters/sqlite-native/adapter-capabilities.js";
+import {
+  createTestAdapter,
+  type TestAdapter,
+} from "../../../utils/test-adapter.js";
+import { isRecord } from "../../../../src/utils/type-guards.js";
+
+function extractToolPayload(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(callResult.structuredContent)) {
+    return callResult.structuredContent;
+  }
+  const content = Array.isArray(callResult.content) ? callResult.content : [];
+  const first: unknown = content[0];
+  if (isRecord(first) && typeof first["text"] === "string") {
+    const raw = first["text"];
+    const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+      raw,
+    );
+    const jsonText = match?.[1] ?? raw;
+    try {
+      const parsed: unknown = JSON.parse(jsonText);
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      return { rawText: raw };
+    }
+  }
+  return {};
+}
+
+function assertNoUndefinedValues(value: unknown): void {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      assertNoUndefinedValues(item);
+    }
+    return;
+  }
+  if (isRecord(value)) {
+    for (const [k, v] of Object.entries(value)) {
+      expect(v, `Property '${k}' should not be undefined`).not.toBeUndefined();
+      assertNoUndefinedValues(v);
+    }
+  }
+}
+
+describe("Stats Tools Part 9 (Window Running Total & Moving Average MCP Transport)", () => {
+  let adapter: TestAdapter;
+  let mcpServer: McpServer;
+  let client: Client;
+
+  const callMcp = async (
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    extractToolPayload(await client.callTool({ name, arguments: args }));
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+
+    await adapter.executeWriteQuery(`
+      CREATE TABLE ledger (
+        id INTEGER PRIMARY KEY,
+        dept TEXT,
+        label TEXT,
+        amount REAL,
+        big_id INTEGER,
+        payload BLOB
+      )
+    `);
+    await adapter.executeWriteQuery(`
+      INSERT INTO ledger (id, dept, label, amount, big_id, payload) VALUES
+      (1, 'east', 'E1', NULL,  9007199254740993, X'CAFEBABE'),
+      (2, 'east', 'E2', 100.0, 9007199254740995, NULL),
+      (3, 'east', 'E3', NULL,  42,               X'0102'),
+      (4, 'east', 'E4', 50.0,  43,               NULL),
+      (5, 'west', 'W1', 200.0, 44,               NULL),
+      (6, 'west', 'W2', 40.0,  45,               X'FFEE')
+    `);
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE seq_30 (id INTEGER PRIMARY KEY, val INTEGER, body TEXT)",
+    );
+    const vals30 = Array.from(
+      { length: 30 },
+      (_, i) => `(${i + 1}, ${(i + 1) * 10}, '${"x".repeat(300)}')`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO seq_30 VALUES ${vals30.join(",")}`,
+    );
+
+    const wideCols = Array.from({ length: 12 }, (_, i) => `c${i + 1} INTEGER`);
+    await adapter.executeWriteQuery(
+      `CREATE TABLE wide_metrics (id INTEGER PRIMARY KEY, ${wideCols.join(", ")})`,
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO wide_metrics VALUES (1, 10, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)",
+    );
+
+    await adapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE fts_docs USING fts5(title, body)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO fts_docs (title, body) VALUES ('Intro to SQLite', 'Window functions guide'), ('Advanced Stats', 'Moving averages')",
+    );
+
+    await adapter.executeWriteQuery(
+      "CREATE VIEW v_text_only AS SELECT id, 'tag_' || id AS lbl FROM ledger",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE VIEW v_numeric AS SELECT id, COALESCE(amount, 0) * 2 AS dbl_amount FROM ledger",
+    );
+    await adapter.executeWriteQuery("CREATE TABLE dyn_empty (id INTEGER, val)");
+
+    mcpServer = new McpServer({ name: "test-stats-part9", version: "1.0.0" });
+    applyErrorPatch(mcpServer);
+    adapter.registerTools(mcpServer, {
+      raw: "stats,-codemode",
+      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+      enabledGroups: new Set(["stats"]),
+      excludedTools: new Set(),
+      includedTools: new Set(),
+    });
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    client = new Client({ name: "test-client", version: "1.0.0" });
+    await mcpServer.connect(serverTransport);
+    await client.connect(clientTransport);
+  });
+
+  afterEach(async () => {
+    await client.close();
+    await mcpServer.close();
+    await adapter.disconnect();
+  });
+
+  it("should expose strict tools/list schemas over MCP without required primary lock-in or default clobbering", async () => {
+    const listed = await client.listTools();
+
+    for (const toolName of [
+      "sqlite_window_running_total",
+      "sqlite_stats_windowRunningTotal",
+    ]) {
+      const rtTool = listed.tools.find((t) => t.name === toolName);
+      if (rtTool !== undefined) {
+        expect(rtTool.inputSchema.additionalProperties).toBe(false);
+        expect(rtTool.inputSchema.required).toBeUndefined();
+        expect(Object.keys(rtTool.inputSchema.properties ?? {}).length).toBe(
+          58,
+        );
+      }
+    }
+
+    for (const toolName of [
+      "sqlite_window_moving_avg",
+      "sqlite_stats_windowMovingAvg",
+    ]) {
+      const maTool = listed.tools.find((t) => t.name === toolName);
+      if (maTool !== undefined) {
+        expect(maTool.inputSchema.additionalProperties).toBe(false);
+        expect(maTool.inputSchema.required).toBeUndefined();
+        expect(Object.keys(maTool.inputSchema.properties ?? {}).length).toBe(
+          74,
+        );
+      }
+    }
+  });
+
+  it("should execute sqlite_window_running_total across partitions, NULLs, tie framing, < / > filters, maxRows > 20, and wide-table bloat guard", async () => {
+    // 1. Partitioned running total with NULLs, < and > filter, >53-bit int64 strings, and BLOB formatting
+    const rtRes = await callMcp("sqlite_window_running_total", {
+      tableName: "ledger",
+      valueColumn: "amount",
+      orderBy: "id ASC",
+      partitionBy: "dept",
+      selectColumns: ["id", "dept", "amount", "big_id", "payload"],
+      whereClause: "id > 0 AND id < 7",
+    });
+    assertNoUndefinedValues(rtRes);
+    expect(rtRes["success"]).toBe(true);
+    expect(rtRes["valueColumn"]).toBe("amount");
+    const rtRows = Array.isArray(rtRes["rows"]) ? rtRes["rows"] : [];
+    expect(
+      rtRows.map((r) => (isRecord(r) ? r["running_total"] : undefined)),
+    ).toEqual([null, 100, 100, 150, 200, 240]);
+    expect(isRecord(rtRows[0]) ? rtRows[0]["big_id"] : null).toBe(
+      "9007199254740993",
+    );
+    expect(isRecord(rtRows[0]) ? rtRows[0]["payload"] : null).toBe(
+      "<Binary Data: 4 bytes>",
+    );
+
+    // 2. ROWS UNBOUNDED PRECEDING tie determinism when orderBy has ties (progressive row sums, not RANGE peer grouping)
+    const tieRes = await callMcp("sqlite_window_running_total", {
+      table: "ledger",
+      column: "amount",
+      orderBy: "dept ASC",
+      selectColumns: ["id", "dept", "amount"],
+      whereClause: "amount IS NOT NULL",
+    });
+    expect(tieRes["success"]).toBe(true);
+    const tieRows = Array.isArray(tieRes["rows"]) ? tieRes["rows"] : [];
+    const tieTotals = tieRows.map((r) =>
+      isRecord(r) ? r["running_total"] : null,
+    );
+    expect(tieTotals.length).toBe(4);
+    expect(new Set(tieTotals).size).toBe(4);
+
+    // 3. maxRows > 20 without default-20 clobbering + long-text exclusion hint + skip
+    const over20 = await callMcp("sqlite_window_running_total", {
+      table: "seq_30",
+      sumColumn: "val",
+      orderColumn: "id",
+      direction: "ASC",
+      maxRows: 25,
+      skip: 2,
+    });
+    assertNoUndefinedValues(over20);
+    expect(over20["success"]).toBe(true);
+    expect(over20["rowCount"]).toBe(25);
+    expect(typeof over20["hint"]).toBe("string");
+    const over20Rows = Array.isArray(over20["rows"]) ? over20["rows"] : [];
+    expect(over20Rows[0]).toEqual({ id: 3, val: 30, running_total: 60 });
+
+    // 4. Wide table (>10 columns) bloat guard requires selectColumns + empty result set
+    const wideRes = await callMcp("sqlite_window_running_total", {
+      table: "wide_metrics",
+      column: "c1",
+      orderBy: "id",
+    });
+    expect(wideRes["success"]).toBe(false);
+    expect(wideRes["code"]).toBe("INVALID_INPUT");
+
+    const wideWithSelect = await callMcp("sqlite_window_running_total", {
+      table: "wide_metrics",
+      column: "c1",
+      orderBy: "id",
+      selectColumns: ["id", "c1"],
+    });
+    expect(wideWithSelect["success"]).toBe(true);
+
+    const emptyRes = await callMcp("sqlite_window_running_total", {
+      table: "ledger",
+      column: "amount",
+      orderBy: "id",
+      selectColumns: ["id", "amount"],
+      whereClause: "id > 9999",
+    });
+    expect(emptyRes).toEqual({
+      success: true,
+      valueColumn: "amount",
+      rowCount: 0,
+      rows: [],
+    });
+  });
+
+  it("should execute sqlite_window_moving_avg across windowSize 1/3/100, window alias, preceding/following, NULLs, and maxRows > 20", async () => {
+    // 1. windowSize: 1 -> each row's moving_avg equals its own numeric value (or null when NULL)
+    const win1 = await callMcp("sqlite_window_moving_avg", {
+      table: "ledger",
+      column: "amount",
+      orderBy: "id ASC",
+      windowSize: 1,
+      selectColumns: ["id", "amount"],
+    });
+    assertNoUndefinedValues(win1);
+    expect(win1["success"]).toBe(true);
+    expect(win1["windowSize"]).toBe(1);
+    const win1Rows = Array.isArray(win1["rows"]) ? win1["rows"] : [];
+    expect(
+      win1Rows.map((r) => (isRecord(r) ? r["moving_avg"] : undefined)),
+    ).toEqual([null, 100, null, 50, 200, 40]);
+
+    // 2. window alias (window: 3) + maxRows: 26 without default-7 / default-20 clobbering
+    const winAlias = await callMcp("sqlite_window_moving_avg", {
+      tableName: "seq_30",
+      avgColumn: "val",
+      orderBy: "id ASC",
+      window: 3,
+      maxRows: 26,
+      selectColumns: ["id", "val"],
+    });
+    assertNoUndefinedValues(winAlias);
+    expect(winAlias["success"]).toBe(true);
+    expect(winAlias["windowSize"]).toBe(3);
+    expect(winAlias["rowCount"]).toBe(26);
+    const winAliasRows = Array.isArray(winAlias["rows"])
+      ? winAlias["rows"]
+      : [];
+    expect(winAliasRows[0]).toEqual({ id: 1, val: 10, moving_avg: 10 });
+    expect(winAliasRows[1]).toEqual({ id: 2, val: 20, moving_avg: 15 });
+    expect(winAliasRows[2]).toEqual({ id: 3, val: 30, moving_avg: 20 });
+
+    // 3. windowSize larger than row count + partitionBy + custom preceding/following
+    const winLarge = await callMcp("sqlite_window_moving_avg", {
+      table: "ledger",
+      column: "amount",
+      orderBy: "id ASC",
+      partitionBy: "dept",
+      windowSize: 100,
+      selectColumns: ["id", "dept", "amount"],
+      whereClause: "amount IS NOT NULL",
+    });
+    expect(winLarge["success"]).toBe(true);
+    const winLargeRows = Array.isArray(winLarge["rows"])
+      ? winLarge["rows"]
+      : [];
+    expect(
+      winLargeRows.map((r) => (isRecord(r) ? r["moving_avg"] : null)),
+    ).toEqual([100, 75, 200, 120]);
+
+    const winCustomFrame = await callMcp("sqlite_window_moving_avg", {
+      table: "seq_30",
+      column: "val",
+      orderBy: "id ASC",
+      before: 1,
+      after: 1,
+      limit: 3,
+      selectColumns: ["id", "val"],
+    });
+    expect(winCustomFrame["preceding"]).toBe(1);
+    expect(winCustomFrame["following"]).toBe(1);
+    const cfRows = Array.isArray(winCustomFrame["rows"])
+      ? winCustomFrame["rows"]
+      : [];
+    expect(cfRows[0]).toEqual({ id: 1, val: 10, moving_avg: 15 });
+    expect(cfRows[1]).toEqual({ id: 2, val: 20, moving_avg: 20 });
+  });
+
+  it("should enforce explicit schema errors, declared & dynamic non-numeric rejection (FTS5/VIEW), clause guards, and shared/WASM parity", async () => {
+    const sqliteAdapter = asSqliteAdapter(adapter);
+    const statsRtTool = createWindowRunningTotalTool(sqliteAdapter);
+    const statsMaTool = createWindowMovingAvgTool(sqliteAdapter);
+    const ctx = { timestamp: new Date(), requestId: "test-stats-part9-wasm" };
+
+    // 1. Explicit schema validation across native & shared/WASM
+    for (const toolName of [
+      "sqlite_window_running_total",
+      "sqlite_window_moving_avg",
+    ]) {
+      expect(
+        (
+          await callMcp(toolName, {
+            schema: "nonexistent_db",
+            table: "ledger",
+            column: "amount",
+            orderBy: "id",
+          })
+        )["code"],
+      ).toBe("DATABASE_NOT_FOUND");
+
+      for (const badSchema of ["", "main.sub", "main.", ".main"]) {
+        expect(
+          (
+            await callMcp(toolName, {
+              schema: badSchema,
+              table: "ledger",
+              column: "amount",
+              orderBy: "id",
+            })
+          )["code"],
+        ).toBe("INVALID_IDENTIFIER");
+      }
+
+      expect(
+        (
+          await callMcp(toolName, {
+            schema: "temp",
+            table: "ledger",
+            column: "amount",
+            orderBy: "id",
+          })
+        )["code"],
+      ).toBe("TABLE_NOT_FOUND");
+    }
+
+    // 2. Declared (TEXT/BLOB) AND Dynamic (FTS5 & VIEW text) non-numeric columns -> VALIDATION_ERROR
+    for (const badTarget of [
+      { table: "ledger", column: "label", orderBy: "id" },
+      { table: "ledger", column: "payload", orderBy: "id" },
+      { table: "fts_docs", column: "title", orderBy: "rowid" },
+      {
+        table: "fts_docs",
+        column: "title",
+        orderBy: "rowid",
+        whereClause: "rowid = -999",
+      },
+      { table: "v_text_only", column: "lbl", orderBy: "id" },
+      {
+        table: "v_text_only",
+        column: "lbl",
+        orderBy: "id",
+        whereClause: "id > 9999",
+      },
+    ]) {
+      expect(
+        (await callMcp("sqlite_window_running_total", badTarget))["code"],
+      ).toBe("VALIDATION_ERROR");
+      expect(
+        (await callMcp("sqlite_window_moving_avg", badTarget))["code"],
+      ).toBe("VALIDATION_ERROR");
+
+      const wasmRtBad = await statsRtTool.handler(badTarget, ctx);
+      expect(isRecord(wasmRtBad) ? wasmRtBad["code"] : "").toBe(
+        "VALIDATION_ERROR",
+      );
+      const wasmMaBad = await statsMaTool.handler(badTarget, ctx);
+      expect(isRecord(wasmMaBad) ? wasmMaBad["code"] : "").toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+
+    // Numeric VIEW expression & empty untyped table must still succeed cleanly
+    expect(
+      (
+        await callMcp("sqlite_window_running_total", {
+          table: "v_numeric",
+          column: "dbl_amount",
+          orderBy: "id",
+          whereClause: "id > 9999",
+        })
+      )["success"],
+    ).toBe(true);
+    expect(
+      (
+        await callMcp("sqlite_window_moving_avg", {
+          table: "dyn_empty",
+          column: "val",
+          orderBy: "id",
+        })
+      )["success"],
+    ).toBe(true);
+
+    // 3. COLUMN_NOT_FOUND, clause guards, UNSAFE_WHERE_CLAUSE, strict keys, windowSize <= 0
+    const errorCases: [string, Record<string, unknown>, string][] = [
+      ["sqlite_window_running_total", { table: "ledger", column: "missing_col", orderBy: "id" }, "COLUMN_NOT_FOUND"],
+      ["sqlite_window_moving_avg", { table: "ledger", column: "amount", orderBy: "id", partitionBy: "missing_part" }, "COLUMN_NOT_FOUND"],
+      ["sqlite_window_running_total", { table: "ledger", column: "amount", orderBy: "id; DROP TABLE ledger" }, "NATIVE_WINDOW_INVALID_ORDERBY"],
+      ["sqlite_window_moving_avg", { table: "ledger", column: "amount", orderBy: "id", partitionBy: "dept || 'x'" }, "NATIVE_WINDOW_INVALID_PARTITIONBY"],
+      ["sqlite_window_running_total", { table: "ledger", column: "amount", orderBy: "id", whereClause: "1=1; DROP TABLE ledger" }, "UNSAFE_WHERE_CLAUSE"],
+    ];
+    for (const [toolName, args, expectedCode] of errorCases) {
+      expect((await callMcp(toolName, args))["code"]).toBe(expectedCode);
+    }
+
+    for (const [name, args] of [
+      ["sqlite_window_moving_avg", { table: "ledger", column: "amount", orderBy: "id", windowSize: 0 }],
+      ["sqlite_window_running_total", { table: "ledger", column: "amount", orderBy: "id", bogusKey: 1 }],
+    ] as const) {
+      expect((await client.callTool({ name, arguments: args })).isError).toBe(true);
+    }
+
+    // 4. Shared/WASM schema & alias parity
+    const wasmRtDbErr = await statsRtTool.handler(
+      { schema: "nonexistent_db", table: "ledger", column: "amount", orderBy: "id" },
+      ctx,
+    );
+    expect(isRecord(wasmRtDbErr) ? wasmRtDbErr["code"] : "").toBe("DATABASE_NOT_FOUND");
+
+    const wasmMaOver20 = await statsMaTool.handler(
+      { table: "seq_30", avgColumn: "val", orderBy: "id ASC", window: 4, maxRows: 24 },
+      ctx,
+    );
+    expect(isRecord(wasmMaOver20) ? wasmMaOver20["rowCount"] : 0).toBe(24);
+    expect(isRecord(wasmMaOver20) ? wasmMaOver20["windowSize"] : 0).toBe(4);
+  });
+});
