@@ -80,6 +80,18 @@ export function createAdvancedSearchTool(
 
         const trimmedSearch = input.searchTerm.replaceAll("\x00", "").trim();
         if (trimmedSearch.length === 0) {
+          if (whereSql !== "") {
+            const validateWhereSelect = await buildRegexSelectSql(
+              adapter,
+              table,
+              tableCheck,
+              "1 AS __ok__",
+            );
+            await adapter.executeReadQuery(
+              `${validateWhereSelect} WHERE ${whereSql} LIMIT 1`,
+              whereParams,
+            );
+          }
           return {
             success: true,
             searchTerm: input.searchTerm,

@@ -1,114 +1,112 @@
 /**
  * Advanced Search Input Schema
+ *
+ * Uses a Dual-Schema pattern:
+ * - `AdvancedSearchSchema`: pure top-level `.strict()` ZodObject with optional
+ *   fields and no `.default(...)` so `tools/list` emits complete JSON Schema
+ *   and documented aliases pass MCP SDK pre-parse without default clobbering.
+ * - `AdvancedSearchPostPreprocessSchema` / `AdvancedSearchValidationSchema`:
+ *   strict canonical handler validation after alias/type preprocessing.
  */
 
 import { z } from "zod";
-import { WhereConditionSchema, normalizeConditions } from "../where.js";
-import { isRecord } from "../../../../utils/type-guards.js";
-import { unwrapTextTupleOrMapParams } from "../../tools/text/helpers.js";
 import {
   coerceBoolean,
   coerceNumber,
   coerceTechniques,
-  deriveTableFromQualifiedColumn,
-  normalizeWherePolymorphism,
-  nullToUndefined,
-  pickAliasValue,
-  qualifyWithSchema,
-  unwrapSingleColumnValue,
 } from "./search-helpers.js";
+import { preprocessAdvancedToolInput } from "./search-advanced-hybrid-preprocess.js";
+import {
+  SearchColumnListOptional,
+  SearchConditionsOptional,
+  SearchOffsetOptional,
+  SearchStringOptional,
+  SearchWhereClausePostField,
+  SharedSearchRegistrationFields,
+} from "./search-common-fields.js";
 
-export const resolveAdvancedSearchAliases = (rawVal: unknown): unknown => {
-  const val = unwrapTextTupleOrMapParams(rawVal, "advancedSearch");
-  if (isRecord(val)) {
-    const res: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val)) {
-      res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
-    }
-    const rawSchema = unwrapSingleColumnValue(
-      pickAliasValue(
-        res["schema"],
-        res["database"],
-        res["db"],
-        res["alias"],
-      ),
-    );
-    const rawTable = unwrapSingleColumnValue(
-      pickAliasValue(
-        res["table"],
-        res["tableName"],
-        res["name"],
-        res["tbl"],
-      ),
-    );
-    const rawColumn = unwrapSingleColumnValue(
-      pickAliasValue(
-        res["column"],
-        res["columnName"],
-        res["col"],
-        res["field"],
-        res["columns"],
-        res["columnNames"],
-        res["cols"],
-        res["fields"],
-      ),
-    );
-    const derived = deriveTableFromQualifiedColumn(rawTable, rawColumn);
-    const table = qualifyWithSchema(rawSchema, derived.table);
-    const column = derived.column;
-    const searchTerm = unwrapSingleColumnValue(
-      pickAliasValue(
-        res["searchTerm"],
-        res["query"],
-        res["search"],
-        res["term"],
-        res["q"],
-        res["text"],
-        res["value"],
-      ),
-    );
-    const techniques = pickAliasValue(
-      res["techniques"],
-      res["technique"],
-      res["methods"],
-      res["method"],
-    );
-    const fuzzyThreshold = pickAliasValue(
-      res["fuzzyThreshold"],
-      res["threshold"],
-      res["minSimilarity"],
-      res["similarityThreshold"],
-    );
-    const includeFacets = pickAliasValue(
-      res["includeFacets"],
-      res["facets"],
-      res["returnFacets"],
-    );
-    const limit = pickAliasValue(
-      res["limit"],
-      res["maxResults"],
-      res["maxRows"],
-      res["topK"],
-    );
-    const offset = pickAliasValue(res["offset"], res["skip"]);
+/** Backward-compatible alias preprocessor export. */
+export const resolveAdvancedSearchAliases = preprocessAdvancedToolInput;
 
-    if (table !== undefined) res["table"] = table;
-    if (column !== undefined) res["column"] = column;
-    if (searchTerm !== undefined) res["searchTerm"] = searchTerm;
-    if (techniques !== undefined) res["techniques"] = techniques;
-    if (fuzzyThreshold !== undefined) res["fuzzyThreshold"] = fuzzyThreshold;
-    if (includeFacets !== undefined) res["includeFacets"] = includeFacets;
-    if (limit !== undefined) res["limit"] = limit;
-    if (offset !== undefined) res["offset"] = offset;
-    normalizeWherePolymorphism(res);
-    return res;
-  }
-  return val;
-};
+const AdvancedTechniquesOptional = z.preprocess(
+  coerceTechniques,
+  z.array(z.string()).min(1, "techniques cannot be empty").optional(),
+);
 
-export const AdvancedSearchSchema = z.preprocess(
-  resolveAdvancedSearchAliases,
-  z.object({
+const AdvancedThresholdOptional = z.preprocess(
+  coerceNumber,
+  z.number().min(0).max(1).optional(),
+);
+
+const AdvancedFacetsOptional = z.preprocess(
+  coerceBoolean,
+  z.boolean().optional(),
+);
+
+/**
+ * [BOUNDARY] MCP SDK registration schema for `sqlite_advanced_search`.
+ */
+export const AdvancedSearchSchema = z
+  .object({
+    ...SharedSearchRegistrationFields,
+    column: SearchStringOptional.describe("Column to search"),
+    columnName: SearchStringOptional.describe("Alias for column"),
+    column_name: SearchStringOptional.describe("Alias for column"),
+    col: SearchStringOptional.describe("Alias for column"),
+    field: SearchStringOptional.describe("Alias for column"),
+    columns: SearchColumnListOptional.describe("Alias for column"),
+    columnNames: SearchColumnListOptional.describe("Alias for column"),
+    column_names: SearchColumnListOptional.describe("Alias for column"),
+    cols: SearchColumnListOptional.describe("Alias for column"),
+    fields: SearchColumnListOptional.describe("Alias for column"),
+    searchTerm: SearchStringOptional.describe(
+      "Search term (max 1000 characters)",
+    ),
+    search_term: SearchStringOptional.describe("Alias for searchTerm"),
+    query: SearchStringOptional.describe("Alias for searchTerm"),
+    search: SearchStringOptional.describe("Alias for searchTerm"),
+    term: SearchStringOptional.describe("Alias for searchTerm"),
+    q: SearchStringOptional.describe("Alias for searchTerm"),
+    text: SearchStringOptional.describe("Alias for searchTerm"),
+    value: SearchStringOptional.describe("Alias for searchTerm"),
+    techniques: AdvancedTechniquesOptional.describe(
+      "Search techniques to use (exact, fuzzy, phonetic)",
+    ),
+    technique: AdvancedTechniquesOptional.describe("Alias for techniques"),
+    methods: AdvancedTechniquesOptional.describe("Alias for techniques"),
+    method: AdvancedTechniquesOptional.describe("Alias for techniques"),
+    fuzzyThreshold: AdvancedThresholdOptional.describe(
+      "Fuzzy match similarity threshold (0-1). Lower values are more lenient: 0.3-0.4 for loose matching (e.g., 'laptob' matches 'laptop'), 0.6-0.8 for strict matching.",
+    ),
+    fuzzy_threshold: AdvancedThresholdOptional.describe(
+      "Alias for fuzzyThreshold",
+    ),
+    threshold: AdvancedThresholdOptional.describe("Alias for fuzzyThreshold"),
+    minSimilarity: AdvancedThresholdOptional.describe(
+      "Alias for fuzzyThreshold",
+    ),
+    min_similarity: AdvancedThresholdOptional.describe(
+      "Alias for fuzzyThreshold",
+    ),
+    similarityThreshold: AdvancedThresholdOptional.describe(
+      "Alias for fuzzyThreshold",
+    ),
+    similarity_threshold: AdvancedThresholdOptional.describe(
+      "Alias for fuzzyThreshold",
+    ),
+    includeFacets: AdvancedFacetsOptional.describe(
+      "Return match counts per type",
+    ),
+    include_facets: AdvancedFacetsOptional.describe("Alias for includeFacets"),
+    facets: AdvancedFacetsOptional.describe("Alias for includeFacets"),
+    returnFacets: AdvancedFacetsOptional.describe("Alias for includeFacets"),
+    return_facets: AdvancedFacetsOptional.describe("Alias for includeFacets"),
+  })
+  .strict();
+
+/** Post-preprocess strict schema for `sqlite_advanced_search`. */
+export const AdvancedSearchPostPreprocessSchema = z
+  .object({
     table: z
       .string()
       .min(1, "Table name is required")
@@ -116,9 +114,7 @@ export const AdvancedSearchSchema = z.preprocess(
         message: "Table name cannot be empty",
       })
       .describe("Table name"),
-    tableName: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for table"),
+    schema: SearchStringOptional.describe("Optional database schema alias"),
     column: z
       .string()
       .min(1, "Column name is required")
@@ -126,16 +122,10 @@ export const AdvancedSearchSchema = z.preprocess(
         message: "Column name cannot be empty",
       })
       .describe("Column to search"),
-    columnName: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for column"),
-    searchTerm: z.string().max(1000, "Search term is too long").describe("Search term"),
-    query: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for searchTerm"),
-    search: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for searchTerm"),
+    searchTerm: z
+      .string()
+      .max(1000, "Search term is too long")
+      .describe("Search term"),
     techniques: z
       .preprocess(
         coerceTechniques,
@@ -158,31 +148,12 @@ export const AdvancedSearchSchema = z.preprocess(
           "Fuzzy match similarity threshold (0-1). Lower values are more lenient: 0.3-0.4 for loose matching (e.g., 'laptob' matches 'laptop'), 0.6-0.8 for strict matching.",
         ),
     ),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z
-          .array(WhereConditionSchema)
-          .min(1, "conditions cannot be empty when provided")
-          .optional(),
-      )
-      .describe("Optional WHERE conditions"),
-    whereClause: z
-      .preprocess(
-        nullToUndefined,
-        z
-          .string()
-          .refine((w) => w.trim().length > 0, {
-            message: "WHERE clause cannot be empty",
-          })
-          .optional(),
-      )
-      .describe("Deprecated: Use conditions instead"),
-    limit: z.preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100)),
-    offset: z.preprocess(
-      coerceNumber,
-      z.number().int().min(0).optional().describe("Offset for pagination"),
-    ),
+    conditions: SearchConditionsOptional.describe("Optional WHERE conditions"),
+    whereClause: SearchWhereClausePostField,
+    limit: z
+      .preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100))
+      .describe("Maximum number of results to return"),
+    offset: SearchOffsetOptional.describe("Offset for pagination"),
     includeFacets: z.preprocess(
       coerceBoolean,
       z
@@ -191,7 +162,15 @@ export const AdvancedSearchSchema = z.preprocess(
         .default(false)
         .describe("Return match counts per type"),
     ),
-  }),
+  })
+  .strict();
+
+/** Full handler validation schema for `sqlite_advanced_search`. */
+export const AdvancedSearchValidationSchema = z.preprocess(
+  preprocessAdvancedToolInput,
+  AdvancedSearchPostPreprocessSchema,
 );
 
-export type AdvancedSearchInput = z.infer<typeof AdvancedSearchSchema>;
+export type AdvancedSearchInput = z.infer<
+  typeof AdvancedSearchPostPreprocessSchema
+>;

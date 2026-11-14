@@ -214,21 +214,24 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
 
-        if (whereSql !== "" && textResults.length > 0) {
+        if (whereSql !== "" && (textResults.length > 0 || !hasVector)) {
+          const filterLimit = textResults.length > 0 ? 10000 : 1;
           const filterSelect = await buildRegexSelectSql(adapter, table, tableCheck, "1 AS __ok__");
           const filterRes = await adapter.executeReadQuery(
-            `${filterSelect} WHERE ${whereSql} LIMIT 10000`,
+            `${filterSelect} WHERE ${whereSql} LIMIT ${filterLimit}`,
             whereParams,
           );
-          const allowedIds = new Set<number | string>();
-          const filterRows = filterRes.rows ?? [];
-          for (let i = 0; i < filterRows.length; i++) {
-            const r = filterRows[i];
-            if (r) allowedIds.add(extractRowId(r, i + 1));
+          if (textResults.length > 0) {
+            const allowedIds = new Set<number | string>();
+            const filterRows = filterRes.rows ?? [];
+            for (let i = 0; i < filterRows.length; i++) {
+              const r = filterRows[i];
+              if (r) allowedIds.add(extractRowId(r, i + 1));
+            }
+            textResults = textResults
+              .filter((tr) => allowedIds.has(tr.id))
+              .map((tr, idx) => ({ id: tr.id, rank: idx + 1 }));
           }
-          textResults = textResults
-            .filter((tr) => allowedIds.has(tr.id))
-            .map((tr, idx) => ({ id: tr.id, rank: idx + 1 }));
         }
 
         let vectorResults: { id: number | string; rank: number; score: number }[] = [];

@@ -12,7 +12,9 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
-import { AdvancedSearchSchema } from "../../schemas/text.js";
+import { AdvancedSearchValidationSchema } from "../../schemas/text.js";
+import { resolveTextSchemaTarget } from "./helpers-schema-target.js";
+import { getSchemaTableHint } from "./search-query.js";
 import {
   buildAttachedCandidateTable,
   formatRegexTable,
@@ -25,7 +27,7 @@ import {
 } from "./helpers.js";
 
 export interface ResolvedAdvancedSearchContext {
-  input: ReturnType<typeof AdvancedSearchSchema.parse>;
+  input: ReturnType<typeof AdvancedSearchValidationSchema.parse>;
   techniques: string[];
   tableCheck: { schema: string; table: string };
   table: string;
@@ -69,10 +71,10 @@ export async function resolveAdvancedSearchContext(
     params !== null
       ? String(Reflect.get(params, shiftedSearchSource))
       : undefined;
-  let input: ReturnType<typeof AdvancedSearchSchema.parse>;
+  let input: ReturnType<typeof AdvancedSearchValidationSchema.parse>;
   let deferredParseError: Error | undefined;
   try {
-    input = AdvancedSearchSchema.parse(params);
+    input = AdvancedSearchValidationSchema.parse(params);
   } catch (parseErr: unknown) {
     if (
       parseErr instanceof Error &&
@@ -83,7 +85,7 @@ export async function resolveAdvancedSearchContext(
       typeof params === "object" &&
       params !== null
     ) {
-      input = AdvancedSearchSchema.parse({
+      input = AdvancedSearchValidationSchema.parse({
         ...(params as Record<string, unknown>),
         [shiftedSearchSource]: shiftedSearchSource === "limit" ? 100 : 0.6,
       });
@@ -95,6 +97,7 @@ export async function resolveAdvancedSearchContext(
   let didShiftSearchParam = false;
 
   if (
+    input.schema === undefined &&
     input.techniques.some(
       (t) =>
         !VALID_SEARCH_TECHNIQUES.includes(
@@ -142,36 +145,43 @@ export async function resolveAdvancedSearchContext(
   }
   let techniques = Array.from(new Set(input.techniques));
 
-  // Validate table and column, then safely quote identifiers
-  let tableCheck: { schema: string; table: string };
-  try {
-    tableCheck = await validateTableExists(adapter, input.table);
-  } catch (err: unknown) {
-    let parsedTbl = parseTableReference(input.table);
-    if (
-      parsedTbl.schema === undefined &&
-      unquoteIdentifier(input.table.trim()) !== input.table.trim()
-    ) {
-      const innerTbl = parseTableReference(
-        unquoteIdentifier(input.table.trim()),
-      );
-      if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
-        parsedTbl = innerTbl;
-      }
-    }
-    if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
-      const dbList = await adapter.executeReadQuery(
-        "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-        [parsedTbl.table],
-      );
-      if ((dbList.rows ?? []).length > 0) {
-        const swappedTable = buildAttachedCandidateTable(
-          parsedTbl.table,
-          parsedTbl.schema,
+  // Validate explicit schema and table existence, then safely quote identifiers
+  const resolveTableFallback = async (): Promise<{
+    schema: string;
+    table: string;
+  }> => {
+    try {
+      return await validateTableExists(adapter, input.table);
+    } catch (err: unknown) {
+      let parsedTbl = parseTableReference(input.table);
+      if (
+        parsedTbl.schema === undefined &&
+        unquoteIdentifier(input.table.trim()) !== input.table.trim()
+      ) {
+        const innerTbl = parseTableReference(
+          unquoteIdentifier(input.table.trim()),
         );
-        tableCheck = await validateTableExists(adapter, swappedTable);
-        input.table = swappedTable;
-      } else {
+        if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
+          parsedTbl = innerTbl;
+        }
+      }
+      if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
+        const dbList = await adapter.executeReadQuery(
+          "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+          [parsedTbl.table],
+        );
+        if ((dbList.rows ?? []).length > 0) {
+          const swappedTable = buildAttachedCandidateTable(
+            parsedTbl.table,
+            parsedTbl.schema,
+          );
+          const swappedCheck = await validateTableExists(adapter, swappedTable);
+          input.table = swappedTable;
+          return swappedCheck;
+        }
+        if (input.schema !== undefined) {
+          throw err;
+        }
         try {
           const innerParsed = parsedTbl.table.includes(".")
             ? parseTableReference(parsedTbl.table)
@@ -207,7 +217,6 @@ export async function resolveAdvancedSearchContext(
             candidateTblCheck,
           );
           if (candidateCols.has(candidateColName.toLowerCase())) {
-            tableCheck = candidateTblCheck;
             const prevCol = input.column;
             const prevTerm = input.searchTerm;
             input.table = candidateTableRef;
@@ -233,14 +242,16 @@ export async function resolveAdvancedSearchContext(
                 }
               }
             }
-          } else {
-            throw err;
+            return candidateTblCheck;
           }
+          throw err;
         } catch {
           throw err;
         }
       }
-    } else {
+      if (input.schema !== undefined) {
+        throw err;
+      }
       let resolvedCheck: { schema: string; table: string } | undefined;
       if (input.column.includes(".")) {
         const parsedCol = parseTableReference(input.column);
@@ -300,13 +311,19 @@ export async function resolveAdvancedSearchContext(
         }
       }
       if (resolvedCheck !== undefined) {
-        tableCheck = resolvedCheck;
-      } else {
-        throw err;
+        return resolvedCheck;
       }
+      throw err;
     }
-  }
+  };
+  let tableCheck = await resolveTextSchemaTarget(
+    adapter,
+    input.schema,
+    resolveTableFallback,
+    getSchemaTableHint(input.table, input.schema),
+  );
   if (
+    input.schema === undefined &&
     typeof rawShiftedSearchParam === "string" &&
     !didShiftSearchParam &&
     parseTableReference(input.table).schema === undefined
