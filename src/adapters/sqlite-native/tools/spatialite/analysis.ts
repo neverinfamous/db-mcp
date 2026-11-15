@@ -20,11 +20,9 @@ import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import {
   SpatialiteAnalyzeOutputSchema,
 } from "../../../sqlite/schemas/index.js";
-import { resolveAliases } from "../../../sqlite/types.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
   resolveFallbackRowIdExpr,
@@ -37,7 +35,9 @@ import {
 } from "./fallback-rowid.js";
 import { ensureSpatialite } from "./loader.js";
 import {
+  SpatialAnalysisPreDeriveSchema,
   SpatialAnalysisSchema,
+  SpatialAnalysisValidationSchema,
   VALID_ANALYSIS_TYPES,
 } from "./schemas.js";
 
@@ -59,102 +59,73 @@ export function createSpatialAnalysisTool(
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const aliased = resolveAliases(params, {
-          type: "analysisType",
-          analysis: "analysisType",
-          op: "analysisType",
-          operation: "analysisType",
-          action: "analysisType",
-          mode: "analysisType",
-          table: "sourceTable",
-          tableName: "sourceTable",
-          tbl: "sourceTable",
-          source: "sourceTable",
-          target: "targetTable",
-          geomColumn: "geometryColumn",
-          column: "geometryColumn",
-          col: "geometryColumn",
-          geom: "geometryColumn",
-          geometry: "geometryColumn",
-          sourceGeometryColumn: "geometryColumn",
-          sourceColumn: "geometryColumn",
-          targetGeomColumn: "targetGeometryColumn",
-          targetColumn: "targetGeometryColumn",
-          targetCol: "targetGeometryColumn",
-          targetGeom: "targetGeometryColumn",
-          maxRows: "limit",
-          maxResults: "limit",
-        });
-        if (isRecord(aliased)) {
-          await deriveAnalysisTablesFromColumns(aliased, adapter);
-          const qualifyTableWithSchema = (
-            rawTbl: string,
-            rawSchemaVal: unknown,
-          ): string => {
-            if (typeof rawSchemaVal !== "string") return rawTbl;
-            const trimmedSchema = rawSchemaVal.trim();
-            if (trimmedSchema === "") {
-              throw new ValidationError(
-                "Invalid identifier: schema cannot be empty.",
-                "VALIDATION_ERROR",
-              );
-            }
-            const schemaClean = unquoteIdentifier(trimmedSchema).trim();
-            if (schemaClean === "") {
-              throw new ValidationError(
-                "Invalid identifier: schema cannot be empty.",
-                "VALIDATION_ERROR",
-              );
-            }
-            const tblTrimmed = rawTbl.trim();
-            const parsedRef = parseTableReference(tblTrimmed);
-            if (parsedRef.schema === undefined || parsedRef.schema === "") {
-              const tblUnquoted = unquoteIdentifier(tblTrimmed);
-              const quotedTbl =
-                tblUnquoted.includes(".") || tblUnquoted.startsWith(".")
-                  ? `"${tblUnquoted.replace(/"/g, '""')}"`
-                  : tblTrimmed;
-              return `${schemaClean}.${quotedTbl}`;
-            } else if (
-              parsedRef.schema.toLowerCase() !== schemaClean.toLowerCase()
-            ) {
-              const tblUnquoted = unquoteIdentifier(tblTrimmed);
-              return `${schemaClean}."${tblUnquoted.replace(/"/g, '""')}"`;
-            }
-            return rawTbl;
-          };
-          const rawSchema =
-            aliased["schema"] ??
-            aliased["database"] ??
-            aliased["db"] ??
-            aliased["alias"];
-          const srcSchema = aliased["sourceSchema"] ?? rawSchema;
-          const tgtSchema = aliased["targetSchema"] ?? rawSchema;
-          if (typeof aliased["sourceTable"] === "string") {
-            aliased["sourceTable"] = qualifyTableWithSchema(
-              aliased["sourceTable"],
-              srcSchema,
+        const prepared = SpatialAnalysisPreDeriveSchema.parse(params);
+        const aliased: Record<string, unknown> = { ...prepared };
+        await deriveAnalysisTablesFromColumns(aliased, adapter);
+        const qualifyTableWithSchema = (
+          rawTbl: string,
+          rawSchemaVal: unknown,
+        ): string => {
+          if (typeof rawSchemaVal !== "string") return rawTbl;
+          const trimmedSchema = rawSchemaVal.trim();
+          if (trimmedSchema === "") {
+            throw new ValidationError(
+              "Invalid identifier: schema cannot be empty.",
+              "VALIDATION_ERROR",
             );
           }
-          if (
-            typeof aliased["targetTable"] === "string" &&
-            aliased["targetTable"].trim() !== ""
+          const schemaClean = unquoteIdentifier(trimmedSchema).trim();
+          if (schemaClean === "") {
+            throw new ValidationError(
+              "Invalid identifier: schema cannot be empty.",
+              "VALIDATION_ERROR",
+            );
+          }
+          const tblTrimmed = rawTbl.trim();
+          const parsedRef = parseTableReference(tblTrimmed);
+          if (parsedRef.schema === undefined || parsedRef.schema === "") {
+            const tblUnquoted = unquoteIdentifier(tblTrimmed);
+            const quotedTbl =
+              tblUnquoted.includes(".") || tblUnquoted.startsWith(".")
+                ? `"${tblUnquoted.replace(/"/g, '""')}"`
+                : tblTrimmed;
+            return `${schemaClean}.${quotedTbl}`;
+          } else if (
+            parsedRef.schema.toLowerCase() !== schemaClean.toLowerCase()
           ) {
-            aliased["targetTable"] = qualifyTableWithSchema(
-              aliased["targetTable"],
-              tgtSchema,
-            );
+            const tblUnquoted = unquoteIdentifier(tblTrimmed);
+            return `${schemaClean}."${tblUnquoted.replace(/"/g, '""')}"`;
           }
+          return rawTbl;
+        };
+        const rawSchema = aliased["schema"];
+        const srcSchema = aliased["sourceSchema"] ?? rawSchema;
+        const tgtSchema = aliased["targetSchema"] ?? rawSchema;
+        if (typeof aliased["sourceTable"] === "string") {
+          aliased["sourceTable"] = qualifyTableWithSchema(
+            aliased["sourceTable"],
+            srcSchema,
+          );
         }
+        if (
+          typeof aliased["targetTable"] === "string" &&
+          aliased["targetTable"].trim() !== ""
+        ) {
+          aliased["targetTable"] = qualifyTableWithSchema(
+            aliased["targetTable"],
+            tgtSchema,
+          );
+        }
+        Reflect.deleteProperty(aliased, "schema");
+        Reflect.deleteProperty(aliased, "sourceSchema");
+        Reflect.deleteProperty(aliased, "targetSchema");
         const rawGeometryColumnProvided =
-          isRecord(aliased) &&
           typeof aliased["geometryColumn"] === "string" &&
           aliased["geometryColumn"].trim() !== "";
         const rawTargetGeometryColumnProvided =
-          isRecord(aliased) &&
           typeof aliased["targetGeometryColumn"] === "string" &&
           aliased["targetGeometryColumn"].trim() !== "";
-        const input = SpatialAnalysisSchema.parse(aliased);
+        const input = SpatialAnalysisValidationSchema.parse(aliased);
 
         ensureSpatialite(adapter);
 

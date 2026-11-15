@@ -22,9 +22,8 @@ import {
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   SpatialQuerySchema,
+  SpatialQueryValidationSchema,
 } from "./schemas.js";
-import { coerceSingleString } from "./schema-coercers.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import {
   ensureSpatialite,
 } from "./loader.js";
@@ -37,7 +36,6 @@ import {
   validateQuery,
   validateReadOnlySpatialFunctions,
 } from "../../../query-validation.js";
-import { resolveAliases } from "../../../sqlite/types.js";
 
 /**
  * Execute spatial query
@@ -56,29 +54,7 @@ export function createSpatialQueryTool(
     annotations: readOnly("SpatiaLite Query"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliased = resolveAliases(params, {
-          sql: "query",
-          statement: "query",
-          q: "query",
-          sqlQuery: "query",
-          sql_query: "query",
-          parameters: "params",
-          values: "params",
-          args: "params",
-          queryParams: "params",
-          query_params: "params",
-          maxRows: "limit",
-          max_rows: "limit",
-          maxResults: "limit",
-          max_results: "limit",
-        });
-        if (isRecord(aliased) && aliased["query"] !== undefined) {
-          const unwrappedQuery = coerceSingleString(aliased["query"]);
-          if (typeof unwrappedQuery === "string") {
-            aliased["query"] = unwrappedQuery;
-          }
-        }
-        const input = SpatialQuerySchema.parse(aliased);
+        const input = SpatialQueryValidationSchema.parse(params);
 
         ensureSpatialite(adapter);
 

@@ -349,6 +349,131 @@ export function resolveSpatialColumn(
   };
 }
 
+export interface AutoDetectGeometryColumnsParams {
+  adapter: NativeSqliteAdapter;
+  srcTableInfo: ResolvedSpatialTable;
+  tgtTableInfo: ResolvedSpatialTable | undefined;
+  geomColInfo: { sqlIdent: string; colName: string };
+  tgtGeomColInfo: { sqlIdent: string; colName: string } | undefined;
+  sourceTableRaw: string;
+  targetTableRaw: string | undefined;
+  effectiveGeomProvided: boolean;
+  effectiveTgtGeomProvided: boolean;
+  getTableColumns: (
+    adapter: NativeSqliteAdapter,
+    table: string,
+    schema: string,
+  ) => Promise<string[]>;
+}
+
+/**
+ * Look up a single registered geometry column in `geometry_columns` when
+ * the fallback column does not exist on the physical table.
+ */
+export async function detectRegisteredGeometryColumn(
+  adapter: NativeSqliteAdapter,
+  tableInfo: ResolvedSpatialTable,
+  fallbackColumn: string,
+  getTableColumns: (
+    adapter: NativeSqliteAdapter,
+    table: string,
+    schema: string,
+  ) => Promise<string[]>,
+): Promise<string | undefined> {
+  const cols = await getTableColumns(
+    adapter,
+    tableInfo.pragmaTable,
+    tableInfo.pragmaSchema,
+  );
+  const allCols =
+    cols.length > 0 || tableInfo.hasExplicitSchema === true
+      ? cols
+      : await getTableColumns(adapter, tableInfo.pragmaTable, "temp");
+  if (allCols.length === 0 || allCols.includes(fallbackColumn.toLowerCase())) {
+    return undefined;
+  }
+  const schemaLower = tableInfo.pragmaSchema.toLowerCase();
+  const metaTable =
+    tableInfo.hasExplicitSchema === true &&
+    schemaLower !== "main" &&
+    schemaLower !== "temp"
+      ? `${quoteSingleIdentifier(tableInfo.pragmaSchema)}.geometry_columns`
+      : "geometry_columns";
+  try {
+    const res = await adapter.executeReadQuery(
+      `SELECT f_geometry_column FROM ${metaTable} WHERE LOWER(f_table_name) = LOWER(?)`,
+      [tableInfo.pragmaTable],
+    );
+    const registered = (res.rows ?? [])
+      .map((row) =>
+        typeof row["f_geometry_column"] === "string"
+          ? row["f_geometry_column"].trim()
+          : "",
+      )
+      .filter((col) => col !== "" && allCols.includes(col.toLowerCase()));
+    if (registered.length === 1) {
+      return registered[0];
+    }
+  } catch {
+    // Ignore when geometry_columns metadata table is unavailable
+  }
+  return undefined;
+}
+
+/**
+ * Resolve omitted `geometryColumn` / `targetGeometryColumn` via `geometry_columns`
+ * so custom-named spatial columns (e.g. `shape`) work when `"geom"` is absent.
+ */
+export async function resolveAutoDetectedGeometryColumns(
+  params: AutoDetectGeometryColumnsParams,
+): Promise<{
+  geomColInfo: { sqlIdent: string; colName: string };
+  tgtGeomColInfo: { sqlIdent: string; colName: string } | undefined;
+}> {
+  let { geomColInfo, tgtGeomColInfo } = params;
+  if (!params.effectiveGeomProvided) {
+    const detected = await detectRegisteredGeometryColumn(
+      params.adapter,
+      params.srcTableInfo,
+      geomColInfo.colName,
+      params.getTableColumns,
+    );
+    if (detected !== undefined) {
+      const colExpr = detected.includes(".")
+        ? quoteSingleIdentifier(detected)
+        : detected;
+      geomColInfo = resolveSpatialColumn(
+        colExpr,
+        params.srcTableInfo.pragmaTable,
+        params.sourceTableRaw,
+      );
+    }
+  }
+  if (
+    params.tgtTableInfo !== undefined &&
+    tgtGeomColInfo === undefined &&
+    !params.effectiveTgtGeomProvided
+  ) {
+    const detectedTgt = await detectRegisteredGeometryColumn(
+      params.adapter,
+      params.tgtTableInfo,
+      geomColInfo.colName,
+      params.getTableColumns,
+    );
+    if (detectedTgt !== undefined) {
+      const colExpr = detectedTgt.includes(".")
+        ? quoteSingleIdentifier(detectedTgt)
+        : detectedTgt;
+      tgtGeomColInfo = resolveSpatialColumn(
+        colExpr,
+        params.tgtTableInfo.pragmaTable,
+        params.targetTableRaw ?? params.sourceTableRaw,
+      );
+    }
+  }
+  return { geomColInfo, tgtGeomColInfo };
+}
+
 export {
   getSpatialTableColumnNames,
   resolveFallbackRowIdExpr,

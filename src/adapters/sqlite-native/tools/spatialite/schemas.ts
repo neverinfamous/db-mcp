@@ -6,8 +6,6 @@
 
 import { z } from "zod";
 import {
-  coerceBindParams,
-  coerceBoolean,
   coerceGeometryData,
   coerceNumber,
   coerceOptionalString,
@@ -41,83 +39,13 @@ export {
   CreateSpatialTableValidationSchema,
 } from "./load-create-schemas.js";
 
-export const SpatialQuerySchema = z.object({
-  query: z.string().describe("Spatial SQL query using SpatiaLite functions"),
-  params: z.preprocess(
-    coerceBindParams,
-    z
-      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-      .optional()
-      .describe("Query parameters (array or object)"),
-  ),
-  limit: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int()
-      .nonnegative()
-      .optional()
-      .default(100)
-      .describe("Maximum rows to return"),
-  ),
-});
-
-export const SpatialAnalysisSchema = z.object({
-  analysisType: z
-    .string()
-    .describe(
-      "Type of spatial analysis: nearest_neighbor, point_in_polygon, distance_matrix, spatial_extent",
-    ),
-  sourceTable: z.string().describe("Source table for analysis"),
-  targetTable: z.preprocess(
-    coerceOptionalString,
-    z
-      .string()
-      .optional()
-      .describe(
-        "Target table for operations. For point_in_polygon, this should contain POLYGON geometries while sourceTable contains POINTs",
-      ),
-  ),
-  geometryColumn: z.preprocess(
-    coerceOptionalString,
-    z
-      .string()
-      .optional()
-      .default("geom")
-      .describe("Geometry column name for source table"),
-  ),
-  targetGeometryColumn: z.preprocess(
-    coerceOptionalString,
-    z
-      .string()
-      .optional()
-      .describe("Geometry column name for target table (defaults to geometryColumn)"),
-  ),
-  limit: z.preprocess(
-    coerceNumber,
-    z.number().int().nonnegative().optional().default(100).describe("Limit results"),
-  ),
-  excludeSelf: z.preprocess(
-    coerceBoolean,
-    z
-      .boolean()
-      .optional()
-      .default(true)
-      .describe(
-        "For nearest_neighbor and distance_matrix: exclude self-matches when source and target tables are the same (default: true)",
-      ),
-  ),
-  includeGeometry: z.preprocess(
-    coerceBoolean,
-    z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe(
-        "Include full WKT geometry in results (default: false to reduce payload size)",
-      ),
-  ),
-});
+export {
+  SpatialQuerySchema,
+  SpatialQueryValidationSchema,
+  SpatialAnalysisSchema,
+  SpatialAnalysisPreDeriveSchema,
+  SpatialAnalysisValidationSchema,
+} from "./query-analysis-schemas.js";
 
 export const SpatialIndexSchema = z
   .object({

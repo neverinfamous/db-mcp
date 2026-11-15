@@ -20,6 +20,7 @@ import {
   trySplitTableAndColumnShorthand,
 } from "./analysis-targets.js";
 import {
+  resolveAutoDetectedGeometryColumns,
   resolveSpatialColumn,
   resolveSpatialTable,
   type ResolvedSpatialTable,
@@ -207,7 +208,7 @@ export async function resolveSpatialAnalysisTargets(
     srcTableInfo.pragmaTable,
     input.sourceTable,
   );
-  const tgtGeomColInfo =
+  let tgtGeomColInfo =
     input.targetGeometryColumn !== undefined &&
     input.targetGeometryColumn !== ""
       ? resolveSpatialColumn(
@@ -261,6 +262,19 @@ export async function resolveSpatialAnalysisTargets(
       }
     }
   }
+
+  ({ geomColInfo, tgtGeomColInfo } = await resolveAutoDetectedGeometryColumns({
+    adapter,
+    srcTableInfo,
+    tgtTableInfo,
+    geomColInfo,
+    tgtGeomColInfo,
+    sourceTableRaw: input.sourceTable,
+    targetTableRaw: input.targetTable,
+    effectiveGeomProvided,
+    effectiveTgtGeomProvided,
+    getTableColumns: getSpatialTableColumnNames,
+  }));
 
   return {
     srcTableInfo,
