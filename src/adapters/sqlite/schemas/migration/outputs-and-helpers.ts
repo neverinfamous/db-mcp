@@ -157,11 +157,11 @@ export const MigrationStatusOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const MigrationInitSchema = z.object({}).strict().default({});
+// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({})
+// so McpServer.normalizeObjectSchema() preserves additionalProperties: false in tools/list.
+export const MigrationInitSchema = z.object({}).strict();
 export type MigrationInitInput = z.infer<typeof MigrationInitSchema>;
 
-// [INVARIANT]: Keep top-level schema as z.object(...) without trailing .default({})
-// so McpServer.normalizeObjectSchema() preserves additionalProperties: false in tools/list.
 export const MigrationStatusSchema = z.object({}).strict();
 export type MigrationStatusInput = z.infer<typeof MigrationStatusSchema>;
 

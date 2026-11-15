@@ -11,9 +11,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  MigrationInitSchema,
+  MigrationRecordSchema,
   MigrationHistorySchema,
   MigrationStatusSchema,
 } from "../../../../src/adapters/sqlite/schemas/migration.js";
+import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -40,6 +44,7 @@ describe("Migration Tools", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await adapter.disconnect();
   });
 
@@ -70,6 +75,133 @@ describe("Migration Tools", () => {
 
       expect(result.success).toBe(true);
       expect(result.tableCreated).toBe(false);
+    });
+
+    it("should expose strict MCP JSON Schema for init & record in tools/list and enforce validation via InMemoryTransport", async () => {
+      expect(MigrationInitSchema._zod.def.type).toBe("object");
+      expect(MigrationRecordSchema._zod.def.type).toBe("object");
+
+      const initJsonSchema = z.toJSONSchema(MigrationInitSchema, {
+        io: "input",
+      });
+      expect(initJsonSchema.type).toBe("object");
+      expect(initJsonSchema.additionalProperties).toBe(false);
+      expect(initJsonSchema.properties).toEqual({});
+
+      const recordJsonSchema = z.toJSONSchema(MigrationRecordSchema, {
+        io: "input",
+      });
+      expect(recordJsonSchema.type).toBe("object");
+      expect(recordJsonSchema.additionalProperties).toBe(false);
+      expect(recordJsonSchema.required).toEqual(["version"]);
+
+      const mcpServer = new McpServer({ name: "test", version: "1.0.0" });
+      applyErrorPatch(mcpServer);
+      adapter.registerTools(mcpServer, {
+        raw: "migration,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["migration"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "test-client", version: "1.0.0" });
+      await mcpServer.connect(serverTransport);
+      await client.connect(clientTransport);
+
+      try {
+        const listed = await client.listTools();
+        const initTool = listed.tools.find(
+          (t) => t.name === "sqlite_migration_init",
+        );
+        const recordTool = listed.tools.find(
+          (t) => t.name === "sqlite_migration_record",
+        );
+
+        expect(initTool).toBeDefined();
+        expect(initTool?.inputSchema.additionalProperties).toBe(false);
+        expect(initTool?.inputSchema.properties).toEqual({});
+
+        expect(recordTool).toBeDefined();
+        expect(recordTool?.inputSchema.additionalProperties).toBe(false);
+        expect(recordTool?.inputSchema.required).toEqual(["version"]);
+
+        const initCall = await client.callTool({
+          name: "sqlite_migration_init",
+          arguments: {},
+        });
+        expect(initCall.isError).toBeUndefined();
+        expect(
+          (initCall.structuredContent as { success?: boolean; tableCreated?: boolean })
+            ?.success,
+        ).toBe(true);
+        expect(
+          (initCall.structuredContent as { tableCreated?: boolean })?.tableCreated,
+        ).toBe(true);
+
+        const initExtraErr = await client.callTool({
+          name: "sqlite_migration_init",
+          arguments: { extra: true },
+        });
+        expect(initExtraErr.isError).toBe(true);
+        const initErrText =
+          (initExtraErr.content[0] as { type: string; text: string })?.text ?? "";
+        expect(initErrText).toContain("VALIDATION_ERROR");
+
+        const recordCall = await client.callTool({
+          name: "sqlite_migration_record",
+          arguments: {
+            version: "1.0.0-mcp",
+            migrationSql: "CREATE TABLE mcp_rec_t (id INTEGER PRIMARY KEY) STRICT;",
+          },
+        });
+        expect(recordCall.isError).toBeUndefined();
+        expect(
+          (
+            recordCall.structuredContent as {
+              success?: boolean;
+              record?: { status?: string };
+            }
+          )?.record?.status,
+        ).toBe("recorded");
+
+        const recordExtraErr = await client.callTool({
+          name: "sqlite_migration_record",
+          arguments: {
+            version: "1.0.1-mcp",
+            migrationSql: "CREATE TABLE mcp_rec_bad (id INTEGER PRIMARY KEY) STRICT;",
+            unknownParam: 1,
+          },
+        });
+        expect(recordExtraErr.isError).toBe(true);
+        const recErrText =
+          (recordExtraErr.content[0] as { type: string; text: string })?.text ?? "";
+        expect(recErrText).toContain("VALIDATION_ERROR");
+      } finally {
+        await client.close();
+        await mcpServer.close();
+      }
+
+      const undefInit = (await tools.get("sqlite_migration_init")?.(
+        undefined,
+      )) as { success: boolean; tableCreated: boolean; existingRecords: number };
+      expect(undefInit.success).toBe(true);
+      expect(undefInit.tableCreated).toBe(false);
+      expect(undefInit.existingRecords).toBe(1);
+
+      const nullInit = (await tools.get("sqlite_migration_init")?.(null)) as {
+        success: boolean;
+        tableCreated: boolean;
+      };
+      expect(nullInit.success).toBe(true);
+      expect(nullInit.tableCreated).toBe(false);
+
+      const badDirectInit = (await tools.get("sqlite_migration_init")?.({
+        extra: true,
+      })) as { success: boolean; code: string };
+      expect(badDirectInit.success).toBe(false);
+      expect(badDirectInit.code).toBe("VALIDATION_ERROR");
     });
   });
 
