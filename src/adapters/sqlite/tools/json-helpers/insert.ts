@@ -7,6 +7,8 @@
 import {
   JsonInsertOutputSchema,
   JsonInsertSchema,
+  JsonInsertValidationSchema,
+  preprocessJsonInsertInput,
   type JsonInsertInput,
 } from "../../schemas/json.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -72,12 +74,20 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
       let input: JsonInsertInput;
 
       try {
-        let aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(resolveAliases(params, INSERT_ALIAS_MAP)),
-          ["table", "column"],
-        );
-        aliasedParams = await resolveDottedTableColumnParam(adapter, aliasedParams);
-        input = JsonInsertSchema.parse(aliasedParams);
+        const pre = preprocessJsonInsertInput(params);
+        if (typeof pre === "symbol") {
+          input = JsonInsertValidationSchema.parse(pre);
+        } else {
+          let aliasedParams = unwrapSingleStringFields(
+            preprocessTableParams(resolveAliases(pre, INSERT_ALIAS_MAP)),
+            ["table", "column"],
+          );
+          aliasedParams = await resolveDottedTableColumnParam(
+            adapter,
+            aliasedParams,
+          );
+          input = JsonInsertValidationSchema.parse(aliasedParams);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -167,7 +177,7 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
                       ),
                       ["table", "column"],
                     );
-                    const candidateInput = JsonInsertSchema.parse(reAliased);
+                    const candidateInput = JsonInsertValidationSchema.parse(reAliased);
                     await validateColumnExists(
                       adapter,
                       candidateInput.table,

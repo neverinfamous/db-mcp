@@ -8,6 +8,8 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import {
   JsonUpdateOutputSchema,
   JsonUpdateSchema,
+  JsonUpdateValidationSchema,
+  preprocessJsonUpdateInput,
   type JsonUpdateInput,
 } from "../../schemas/json.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -93,46 +95,51 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input: JsonUpdateInput;
       try {
-        let aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(params, {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                field: "column",
-                jsonColumn: "column",
-                dataColumn: "column",
-                jsonPath: "path",
-                paths: "path",
-                targetPath: "path",
-                objectPath: "path",
-                arrayPath: "path",
-                newValue: "value",
-                data: "value",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                version: "expectedVersion",
-              }),
+        const pre = preprocessJsonUpdateInput(params);
+        if (typeof pre === "symbol") {
+          input = JsonUpdateValidationSchema.parse(pre);
+        } else {
+          let aliasedParams = unwrapSingleStringFields(
+            preprocessTableParams(
+              resolveConditionsPolymorphism(
+                resolveAliases(pre, {
+                  tableName: "table",
+                  name: "table",
+                  tbl: "table",
+                  columnName: "column",
+                  col: "column",
+                  field: "column",
+                  jsonColumn: "column",
+                  dataColumn: "column",
+                  jsonPath: "path",
+                  paths: "path",
+                  targetPath: "path",
+                  objectPath: "path",
+                  arrayPath: "path",
+                  newValue: "value",
+                  data: "value",
+                  condition: "conditions",
+                  filter: "conditions",
+                  where: "whereClause",
+                  version: "expectedVersion",
+                }),
+              ),
             ),
-          ),
-          ["table", "column"],
-        );
-        aliasedParams = unwrapSinglePathParam(aliasedParams);
-        aliasedParams = await resolveAttachedSchemaPositionalShift(
-          adapter,
-          aliasedParams,
-          "path",
-        );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-        );
-        aliasedParams = resolveConditionsPolymorphism(aliasedParams);
-        input = JsonUpdateSchema.parse(aliasedParams);
+            ["table", "column"],
+          );
+          aliasedParams = unwrapSinglePathParam(aliasedParams);
+          aliasedParams = await resolveAttachedSchemaPositionalShift(
+            adapter,
+            aliasedParams,
+            "path",
+          );
+          aliasedParams = await resolveDottedTableColumnParam(
+            adapter,
+            aliasedParams,
+          );
+          aliasedParams = resolveConditionsPolymorphism(aliasedParams);
+          input = JsonUpdateValidationSchema.parse(aliasedParams);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
