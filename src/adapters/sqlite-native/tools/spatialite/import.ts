@@ -10,7 +10,6 @@ import {
 } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { SpatialiteImportOutputSchema } from "../../../sqlite/schemas/index.js";
-import { resolveAliases } from "../../../sqlite/types.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
   resolveSpatialColumn,
@@ -18,31 +17,18 @@ import {
   trySplitTableAndColumnShorthand,
   type ResolvedSpatialTable,
 } from "./identifiers.js";
-import { VALID_WKT_TYPES } from "./import-helpers.js";
 import {
   executeGeoJsonImport,
   type SpatialImportInput,
 } from "./import-geojson.js";
 import { executeWktImport } from "./import-wkt.js";
 import { ensureSpatialite } from "./loader.js";
-import { coerceGeometryData, coerceSingleString } from "./schema-coercers.js";
-import { SpatialImportSchema, VALID_FORMATS } from "./schemas.js";
-import { deriveTableNameFromGeometryColumn } from "./table-helpers.js";
-
-const unwrapSingleCollectionItem = (val: unknown): unknown => {
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    const arr = Array.from(val as Iterable<unknown>);
-    if (arr.length === 1) return unwrapSingleCollectionItem(arr[0]);
-    return val;
-  }
-  if (Array.isArray(val) && val.length === 1) {
-    return unwrapSingleCollectionItem(val[0]);
-  }
-  return val;
-};
+import { coerceGeometryData } from "./schema-coercers.js";
+import {
+  SpatialImportSchema,
+  SpatialImportValidationSchema,
+  VALID_FORMATS,
+} from "./schemas.js";
 
 /**
  * Import spatial data
@@ -61,144 +47,45 @@ export function createSpatialImportTool(
     annotations: writeFs("SpatiaLite Import"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let rawParams: unknown = unwrapSingleCollectionItem(params);
-        if (
-          rawParams instanceof Map ||
-          Object.prototype.toString.call(rawParams) === "[object Map]"
-        ) {
-          rawParams = Object.fromEntries(
-            (rawParams as Map<unknown, unknown>).entries(),
-          );
-        }
-        const aliased = resolveAliases(rawParams, {
-          table: "tableName",
-          tbl: "tableName",
-          name: "tableName",
-          sourceTable: "tableName",
-          targetTable: "tableName",
-          target: "tableName",
-          type: "format",
-          sourceFormat: "format",
-          inputFormat: "format",
-          geometry: "data",
-          geom: "data",
-          wkt: "data",
-          geojson: "data",
-          value: "data",
-          input: "data",
-          geomColumn: "geometryColumn",
-          geomCol: "geometryColumn",
-          column: "geometryColumn",
-          col: "geometryColumn",
-          columnName: "geometryColumn",
-          colName: "geometryColumn",
-          epsg: "srid",
-          crs: "srid",
-          srs: "srid",
-          properties: "additionalData",
-          attributes: "additionalData",
-          values: "additionalData",
-          extra: "additionalData",
-          extraData: "additionalData",
-          additionalColumns: "additionalData",
-          otherColumns: "additionalData",
-        });
-        if (isRecord(aliased)) {
-          if (aliased["data"] !== undefined) {
-            aliased["data"] = unwrapSingleCollectionItem(aliased["data"]);
+        const parsedInput = SpatialImportValidationSchema.parse(params);
+        let effectiveTableName = parsedInput.tableName;
+        if (parsedInput.schema !== undefined) {
+          const trimmedSchema = parsedInput.schema.trim();
+          const schemaClean = unquoteIdentifier(trimmedSchema).trim();
+          if (trimmedSchema === "" || schemaClean === "") {
+            throw new ValidationError(
+              "Invalid identifier: schema cannot be empty.",
+              "VALIDATION_ERROR",
+            );
           }
-          if (aliased["format"] !== undefined) {
-            aliased["format"] = coerceSingleString(aliased["format"]);
-          }
-          const rawSchema = coerceSingleString(
-            aliased["schema"] ??
-              aliased["database"] ??
-              aliased["db"] ??
-              aliased["alias"],
-          );
-          deriveTableNameFromGeometryColumn(aliased, rawSchema);
-          if (typeof rawSchema === "string") {
-            const trimmedSchema = rawSchema.trim();
-            if (trimmedSchema === "") {
-              throw new ValidationError(
-                "Invalid identifier: schema cannot be empty.",
-                "VALIDATION_ERROR",
-              );
-            }
-            const schemaClean = unquoteIdentifier(trimmedSchema).trim();
-            if (schemaClean === "") {
-              throw new ValidationError(
-                "Invalid identifier: schema cannot be empty.",
-                "VALIDATION_ERROR",
-              );
-            }
-            if (typeof aliased["tableName"] === "string") {
-              const tblTrimmed = aliased["tableName"].trim();
-              const parsedRef = parseTableReference(tblTrimmed);
-              if (parsedRef.schema === undefined || parsedRef.schema === "") {
-                const tblUnquoted = unquoteIdentifier(tblTrimmed);
-                const quotedTbl =
-                  tblUnquoted.includes(".") || tblUnquoted.startsWith(".")
-                    ? `"${tblUnquoted.replace(/"/g, '""')}"`
-                    : tblTrimmed;
-                aliased["tableName"] = `${schemaClean}.${quotedTbl}`;
-              } else if (
-                parsedRef.schema.toLowerCase() !== schemaClean.toLowerCase()
-              ) {
-                const tblUnquoted = unquoteIdentifier(tblTrimmed);
-                aliased["tableName"] =
-                  `${schemaClean}."${tblUnquoted.replace(/"/g, '""')}"`;
-              }
-            }
-          }
-        }
-        const rawGeometryColumnProvided =
-          isRecord(aliased) &&
-          typeof aliased["geometryColumn"] === "string" &&
-          aliased["geometryColumn"].trim() !== "";
-        const rawDataVal = isRecord(aliased) ? aliased["data"] : undefined;
-        const rawDataRecord =
-          isRecord(rawDataVal) &&
-          Object.prototype.toString.call(rawDataVal) === "[object Object]" &&
-          !Buffer.isBuffer(rawDataVal) &&
-          !ArrayBuffer.isView(rawDataVal)
-            ? rawDataVal
-            : undefined;
-        if (
-          isRecord(aliased) &&
-          (aliased["format"] === undefined ||
-            aliased["format"] === null ||
-            (typeof aliased["format"] === "string" &&
-              aliased["format"].trim() === ""))
-        ) {
-          if (isRecord(rawParams) && rawParams["wkt"] !== undefined) {
-            aliased["format"] = "wkt";
+          const tblTrimmed = effectiveTableName.trim();
+          const parsedRef = parseTableReference(tblTrimmed);
+          if (parsedRef.schema === undefined || parsedRef.schema === "") {
+            const tblUnquoted = unquoteIdentifier(tblTrimmed);
+            const quotedTbl =
+              tblUnquoted.includes(".") || tblUnquoted.startsWith(".")
+                ? `"${tblUnquoted.replace(/"/g, '""')}"`
+                : tblTrimmed;
+            effectiveTableName = `${schemaClean}.${quotedTbl}`;
           } else if (
-            (isRecord(rawParams) && rawParams["geojson"] !== undefined) ||
-            rawDataRecord !== undefined
+            parsedRef.schema.toLowerCase() !== schemaClean.toLowerCase()
           ) {
-            aliased["format"] = "geojson";
-          } else if (typeof aliased["data"] === "string") {
-            const trimmedData = aliased["data"].trim();
-            const upperData = trimmedData.toUpperCase();
-            if (trimmedData.startsWith("{")) {
-              aliased["format"] = "geojson";
-            } else if (
-              /^SRID\b/i.test(trimmedData) ||
-              upperData.startsWith("SRID=") ||
-              VALID_WKT_TYPES.some((t) => upperData.startsWith(t))
-            ) {
-              aliased["format"] = "wkt";
-            }
+            const tblUnquoted = unquoteIdentifier(tblTrimmed);
+            effectiveTableName =
+              `${schemaClean}."${tblUnquoted.replace(/"/g, '""')}"`;
           }
         }
-        const parsedInput = SpatialImportSchema.parse(aliased);
+        let rawGeometryColumnProvided =
+          parsedInput.geometryColumn !== undefined;
+        const rawDataRecord = isRecord(parsedInput.data)
+          ? parsedInput.data
+          : undefined;
         const coercedData =
           typeof parsedInput.data === "string"
             ? parsedInput.data
             : coerceGeometryData(parsedInput.data);
         const input: SpatialImportInput = {
-          tableName: parsedInput.tableName,
+          tableName: effectiveTableName,
           format: parsedInput.format,
           data: typeof coercedData === "string" ? coercedData : "",
           geometryColumn: parsedInput.geometryColumn ?? "geom",
@@ -249,6 +136,7 @@ export function createSpatialImportTool(
           ) {
             input.tableName = splitShorthand.table;
             input.geometryColumn = splitShorthand.column;
+            rawGeometryColumnProvided = true;
           }
           tableInfo = await resolveSpatialTable(adapter, input.tableName);
           geomColInfo = resolveSpatialColumn(

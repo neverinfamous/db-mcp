@@ -4,11 +4,7 @@
  * Input validation schemas for all SpatiaLite tool parameters.
  */
 
-import { z } from "zod";
 import {
-  coerceNumber,
-  coerceOptionalString,
-  coerceSingleString,
   VALID_ANALYSIS_TYPES,
   VALID_COLUMN_TYPES,
   VALID_FORMATS,
@@ -53,140 +49,7 @@ export {
   GeometryTransformValidationSchema,
 } from "./index-transform-schemas.js";
 
-const coerceAdditionalData = (val: unknown): unknown => {
-  if (val === null || val === undefined) return undefined;
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    const arr = Array.from(val as Iterable<unknown>);
-    if (arr.length === 0) return undefined;
-    if (arr.length === 1) return coerceAdditionalData(arr[0]);
-    return val;
-  }
-  if (Array.isArray(val)) {
-    if (val.length === 0) return undefined;
-    if (val.length === 1) return coerceAdditionalData(val[0]);
-    return val;
-  }
-  if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
-    const rec: Record<string, unknown> = {};
-    for (const [k, v] of (val as Map<unknown, unknown>).entries()) {
-      rec[typeof k === "string" ? k : String(k)] = v;
-    }
-    return rec;
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed === "" || /^(['"`])\s*\1$/.test(trimmed)) {
-      return undefined;
-    }
-    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-      try {
-        const parsed: unknown = JSON.parse(
-          trimmed,
-          (
-            _key: string,
-            v: unknown,
-            context?: { source?: string },
-          ): unknown => {
-            if (
-              typeof v === "number" &&
-              !Number.isSafeInteger(v) &&
-              typeof context?.source === "string" &&
-              /^-?\d+$/.test(context.source)
-            ) {
-              return BigInt(context.source);
-            }
-            return v;
-          },
-        );
-        if (
-          typeof parsed === "object" &&
-          parsed !== null &&
-          !Array.isArray(parsed)
-        ) {
-          return parsed;
-        }
-      } catch {
-        // Leave as original string so Zod rejects invalid JSON string
-      }
-    }
-  }
-  return val;
-};
-
-const unwrapSingleDataItem = (val: unknown): unknown => {
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    const arr = Array.from(val as Iterable<unknown>);
-    if (arr.length === 1) return unwrapSingleDataItem(arr[0]);
-    return val;
-  }
-  if (Array.isArray(val) && val.length === 1) {
-    return unwrapSingleDataItem(val[0]);
-  }
-  return val;
-};
-
-const PlainGeoJsonObjectSchema = z
-  .record(z.string(), z.unknown())
-  .refine(
-    (val) =>
-      Object.prototype.toString.call(val) === "[object Object]" &&
-      !Buffer.isBuffer(val) &&
-      !ArrayBuffer.isView(val),
-    { error: "Expected WKT/GeoJSON string or plain GeoJSON object" },
-  );
-
-export const SpatialImportSchema = z
-  .object({
-    tableName: z.preprocess(
-      coerceSingleString,
-      z.string().describe("Target table name"),
-    ),
-    format: z.preprocess(
-      coerceSingleString,
-      z.string().describe("Input format: wkt or geojson"),
-    ),
-    data: z.preprocess(
-      unwrapSingleDataItem,
-      z
-        .union([z.string(), PlainGeoJsonObjectSchema])
-        .describe(
-          "Geometry data (WKT string, GeoJSON string, or GeoJSON object)",
-        ),
-    ),
-    geometryColumn: z.preprocess(
-      coerceOptionalString,
-      z
-        .string()
-        .optional()
-        .meta({ default: "geom" })
-        .describe("Name of the geometry column to insert into"),
-    ),
-    srid: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(-1)
-        .max(9999999)
-        .optional()
-        .meta({ default: 4326 })
-        .describe("SRID of input data"),
-    ),
-    additionalData: z.preprocess(
-      coerceAdditionalData,
-      z
-        .record(z.string(), z.unknown())
-        .optional()
-        .describe("Additional column values"),
-    ),
-  })
-  .loose();
+export {
+  SpatialImportSchema,
+  SpatialImportValidationSchema,
+} from "./import-schemas.js";

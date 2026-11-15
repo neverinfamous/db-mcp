@@ -3,15 +3,22 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
+import { getSpatialTableColumnNames } from "./analysis-targets.js";
 import {
+  detectRegisteredGeometryColumn,
   resolveSpatialColumn,
-  resolveSpatialTable,
   type ResolvedSpatialTable,
 } from "./identifiers.js";
+import {
+  resolveImportWriteFallback,
+  tryResolveShiftedSchemaTable,
+} from "./import-fallback.js";
 import {
   parseGeoJsonFeatures,
   processAdditionalData,
 } from "./import-helpers.js";
+
+export { tryResolveShiftedSchemaTable };
 
 export interface SpatialImportInput {
   tableName: string;
@@ -20,105 +27,6 @@ export interface SpatialImportInput {
   geometryColumn: string;
   srid: number;
   additionalData?: Record<string, unknown> | undefined;
-}
-
-export async function tryResolveShiftedSchemaTable(
-  adapter: NativeSqliteAdapter,
-  tableInfo: ResolvedSpatialTable,
-  geomColInfo: { sqlIdent: string; colName: string },
-): Promise<{
-  tableInfo: ResolvedSpatialTable;
-  geomColInfo: { sqlIdent: string; colName: string };
-  effectiveTableName: string;
-} | null> {
-  if (tableInfo.hasExplicitSchema) {
-    return null;
-  }
-  try {
-    const dbListRes = await adapter.executeReadQuery(
-      "SELECT name FROM pragma_database_list",
-    );
-    const dbNames = new Set(
-      (dbListRes.rows ?? [])
-        .map((r) =>
-          typeof r["name"] === "string" ? r["name"].toLowerCase() : "",
-        )
-        .filter((n) => n !== ""),
-    );
-    if (dbNames.size === 0) {
-      return null;
-    }
-    const knownSchemas = new Set(["main", "temp", ...dbNames]);
-    const tableExistsInMainOrTemp = async (tblName: string): Promise<boolean> => {
-      for (const s of ["main", "temp"]) {
-        const res = await adapter.executeReadQuery(
-          "SELECT name FROM pragma_table_info(?, ?)",
-          [tblName, s],
-        );
-        if ((res.rows?.length ?? 0) > 0) return true;
-      }
-      return false;
-    };
-    if (knownSchemas.has(tableInfo.pragmaTable.toLowerCase())) {
-      const checkRes = await adapter.executeReadQuery(
-        "SELECT name FROM pragma_table_info(?, ?)",
-        [geomColInfo.colName, tableInfo.pragmaTable],
-      );
-      if (
-        (checkRes.rows?.length ?? 0) > 0 ||
-        !(await tableExistsInMainOrTemp(tableInfo.pragmaTable))
-      ) {
-        const quotedTbl =
-          geomColInfo.colName.includes(".") ||
-          geomColInfo.colName.startsWith(".")
-            ? `"${geomColInfo.colName.replace(/"/g, '""')}"`
-            : geomColInfo.colName;
-        const candidateTable = `${tableInfo.pragmaTable}.${quotedTbl}`;
-        const newTableInfo = await resolveSpatialTable(adapter, candidateTable);
-        const newGeomColInfo = resolveSpatialColumn(
-          "geom",
-          newTableInfo.pragmaTable,
-          candidateTable,
-        );
-        return {
-          tableInfo: newTableInfo,
-          geomColInfo: newGeomColInfo,
-          effectiveTableName: candidateTable,
-        };
-      }
-    }
-    if (knownSchemas.has(geomColInfo.colName.toLowerCase())) {
-      const checkRes = await adapter.executeReadQuery(
-        "SELECT name FROM pragma_table_info(?, ?)",
-        [tableInfo.pragmaTable, geomColInfo.colName],
-      );
-      if (
-        (checkRes.rows?.length ?? 0) > 0 ||
-        !(await tableExistsInMainOrTemp(tableInfo.pragmaTable))
-      ) {
-        const quotedTbl =
-          tableInfo.pragmaTable.includes(".") ||
-          tableInfo.pragmaTable.startsWith(".")
-            ? `"${tableInfo.pragmaTable.replace(/"/g, '""')}"`
-            : tableInfo.pragmaTable;
-        const candidateTable = `${geomColInfo.colName}.${quotedTbl}`;
-        const newTableInfo = await resolveSpatialTable(adapter, candidateTable);
-        const newGeomColInfo = resolveSpatialColumn(
-          "geom",
-          newTableInfo.pragmaTable,
-          candidateTable,
-        );
-        return {
-          tableInfo: newTableInfo,
-          geomColInfo: newGeomColInfo,
-          effectiveTableName: candidateTable,
-        };
-      }
-    }
-  } catch {
-    // Ignore fallback lookup errors
-  }
-  return null;
 }
 
 export async function executeGeoJsonImport(
@@ -268,6 +176,43 @@ export async function executeGeoJsonImport(
           }
         }
       };
+      if (
+        !rawGeometryColumnProvided &&
+        !existingCols.includes(geomColInfo.colName.toLowerCase())
+      ) {
+        const detectedCol = await detectRegisteredGeometryColumn(
+          adapter,
+          tableInfo,
+          geomColInfo.colName,
+          getSpatialTableColumnNames,
+        );
+        if (detectedCol !== undefined) {
+          geomColInfo = resolveSpatialColumn(
+            detectedCol,
+            tableInfo.pragmaTable,
+            input.tableName,
+          );
+          input.geometryColumn = geomColInfo.colName;
+          if (
+            input.additionalData &&
+            Object.keys(input.additionalData).length > 0
+          ) {
+            const recheckCols: string[] = [];
+            const recheckResult = processAdditionalData(
+              input.additionalData,
+              geomColInfo.colName,
+              tableInfo.pragmaTable,
+              recheckCols,
+              [],
+              [],
+              input.tableName,
+            );
+            if (!recheckResult.success) {
+              throw new Error(recheckResult.error);
+            }
+          }
+        }
+      }
       if (!existingCols.includes(geomColInfo.colName.toLowerCase())) {
         await checkNotGeneratedColumn(geomColInfo.colName);
         throw new ResourceNotFoundError(
@@ -376,25 +321,25 @@ export async function executeGeoJsonImport(
             initialInsert.insertParams,
           );
         } catch (writeErr: unknown) {
-          const writeMsg =
-            writeErr instanceof Error ? writeErr.message : String(writeErr);
-          const isMissingTableOrCol =
-            (writeErr instanceof ResourceNotFoundError &&
-              (writeErr.code === "TABLE_NOT_FOUND" ||
-                writeErr.code === "COLUMN_NOT_FOUND")) ||
-            /no such table|has no column named|Table .* not found|Column .* not found/i.test(
-              writeMsg,
-            );
-          if (idx === 0 && rawGeometryColumnProvided && isMissingTableOrCol) {
-            const shifted = await tryResolveShiftedSchemaTable(
-              adapter,
-              tableInfo,
-              geomColInfo,
-            );
-            if (shifted !== null) {
-              tableInfo = shifted.tableInfo;
-              geomColInfo = shifted.geomColInfo;
-              input.tableName = shifted.effectiveTableName;
+          const fallback =
+            idx === 0
+              ? await resolveImportWriteFallback(
+                  adapter,
+                  writeErr,
+                  tableInfo,
+                  geomColInfo,
+                  input.tableName,
+                  rawGeometryColumnProvided,
+                )
+              : null;
+          if (fallback !== null) {
+            const tableChanged =
+              fallback.effectiveTableName !== input.tableName;
+            tableInfo = fallback.tableInfo;
+            geomColInfo = fallback.geomColInfo;
+            input.tableName = fallback.effectiveTableName;
+            input.geometryColumn = geomColInfo.colName;
+            if (tableChanged) {
               featuresToImport = parseGeoJsonFeatures(
                 rawDataRecord ?? input.data,
                 input.additionalData,
@@ -402,14 +347,12 @@ export async function executeGeoJsonImport(
                 input.tableName,
               );
               item = featuresToImport[idx] ?? item;
-              const retryInsert = buildGeoJsonInsert(item);
-              insertResult = await adapter.executeWriteQuery(
-                retryInsert.sql,
-                retryInsert.insertParams,
-              );
-            } else {
-              throw writeErr;
             }
+            const retryInsert = buildGeoJsonInsert(item);
+            insertResult = await adapter.executeWriteQuery(
+              retryInsert.sql,
+              retryInsert.insertParams,
+            );
           } else {
             throw writeErr;
           }

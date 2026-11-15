@@ -1,11 +1,8 @@
-import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import type { ResolvedSpatialTable } from "./identifiers.js";
+import { resolveImportWriteFallback } from "./import-fallback.js";
 import { parseWktGeometry, processAdditionalData } from "./import-helpers.js";
-import {
-  tryResolveShiftedSchemaTable,
-  type SpatialImportInput,
-} from "./import-geojson.js";
+import type { SpatialImportInput } from "./import-geojson.js";
 
 export async function executeWktImport(
   adapter: NativeSqliteAdapter,
@@ -97,42 +94,33 @@ export async function executeWktImport(
       initialWktInsert.insertParams,
     );
   } catch (writeErr: unknown) {
-    const writeMsg =
-      writeErr instanceof Error ? writeErr.message : String(writeErr);
-    const isMissingTableOrCol =
-      (writeErr instanceof ResourceNotFoundError &&
-        (writeErr.code === "TABLE_NOT_FOUND" ||
-          writeErr.code === "COLUMN_NOT_FOUND")) ||
-      /no such table|has no column named|Table .* not found|Column .* not found/i.test(
-        writeMsg,
-      );
-    if (rawGeometryColumnProvided && isMissingTableOrCol) {
-      const shifted = await tryResolveShiftedSchemaTable(
-        adapter,
-        tableInfo,
-        geomColInfo,
-      );
-      if (shifted !== null) {
-        tableInfo = shifted.tableInfo;
-        geomColInfo = shifted.geomColInfo;
-        input.tableName = shifted.effectiveTableName;
-        const retryWktInsert = buildWktInsert();
-        if (!retryWktInsert.ok) {
-          return {
-            success: false,
-            error: retryWktInsert.error,
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
-        insertResult = await adapter.executeWriteQuery(
-          retryWktInsert.sql,
-          retryWktInsert.insertParams,
-        );
-      } else {
-        throw writeErr;
+    const fallback = await resolveImportWriteFallback(
+      adapter,
+      writeErr,
+      tableInfo,
+      geomColInfo,
+      input.tableName,
+      rawGeometryColumnProvided,
+    );
+    if (fallback !== null) {
+      tableInfo = fallback.tableInfo;
+      geomColInfo = fallback.geomColInfo;
+      input.tableName = fallback.effectiveTableName;
+      input.geometryColumn = geomColInfo.colName;
+      const retryWktInsert = buildWktInsert();
+      if (!retryWktInsert.ok) {
+        return {
+          success: false,
+          error: retryWktInsert.error,
+          code: "VALIDATION_ERROR",
+          category: "validation" as const,
+          recoverable: false,
+        };
       }
+      insertResult = await adapter.executeWriteQuery(
+        retryWktInsert.sql,
+        retryWktInsert.insertParams,
+      );
     } else {
       throw writeErr;
     }

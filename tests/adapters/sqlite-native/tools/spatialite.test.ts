@@ -905,7 +905,8 @@ describe("SpatiaLite Tools", () => {
         io: "input",
       });
       expect(jsonSchema.type).toBe("object");
-      expect(jsonSchema.required).toEqual(["tableName", "format", "data"]);
+      expect(jsonSchema.required).toBeUndefined();
+      expect(jsonSchema.additionalProperties).toBe(false);
       expect(
         jsonSchema.properties !== undefined &&
           "tableName" in jsonSchema.properties &&
