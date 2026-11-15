@@ -8,6 +8,7 @@ import {
   coerceOptionalExtractConditions,
   normalizeJsonExtractPath,
   preprocessJsonExtractInput,
+  preprocessJsonInspectInput,
 } from "./validate-extract-preprocess.js";
 
 export const coerceDecimalInteger = (val: unknown): unknown => {
@@ -35,7 +36,11 @@ export const coerceDecimalInteger = (val: unknown): unknown => {
   return val;
 };
 
-export { JSON_EXTRACT_ALIAS_GROUPS, preprocessJsonExtractInput };
+export {
+  JSON_EXTRACT_ALIAS_GROUPS,
+  preprocessJsonExtractInput,
+  preprocessJsonInspectInput,
+};
 
 const extractPathFieldSchema = z.preprocess(
   coerceNullableStringPreservingBlank,
@@ -66,42 +71,111 @@ const extractOffsetFieldSchema = z.preprocess(
  * union types, while allowing aliases and dotted `table.column` inputs to
  * reach handler normalization.
  */
+type JsonReadPathFieldKey =
+  | "path"
+  | "jsonPath"
+  | "json_path"
+  | "selectPath"
+  | "select_path"
+  | "selectPaths"
+  | "select_paths"
+  | "paths"
+  | "expr"
+  | "expression"
+  | "targetPath"
+  | "target_path"
+  | "objectPath"
+  | "object_path"
+  | "arrayPath"
+  | "array_path";
+
+function buildJsonReadPathFields(
+  pathDescription: string,
+  pathAliasLabel: string,
+): Record<JsonReadPathFieldKey, typeof extractPathFieldSchema> {
+  const aliasDescription = `Alias for path: ${pathAliasLabel}`;
+  return {
+    path: extractPathFieldSchema.describe(pathDescription),
+    jsonPath: extractPathFieldSchema.describe(aliasDescription),
+    json_path: extractPathFieldSchema.describe(aliasDescription),
+    selectPath: extractPathFieldSchema.describe(aliasDescription),
+    select_path: extractPathFieldSchema.describe(aliasDescription),
+    selectPaths: extractPathFieldSchema.describe(aliasDescription),
+    select_paths: extractPathFieldSchema.describe(aliasDescription),
+    paths: extractPathFieldSchema.describe(aliasDescription),
+    expr: extractPathFieldSchema.describe(aliasDescription),
+    expression: extractPathFieldSchema.describe(aliasDescription),
+    targetPath: extractPathFieldSchema.describe(aliasDescription),
+    target_path: extractPathFieldSchema.describe(aliasDescription),
+    objectPath: extractPathFieldSchema.describe(aliasDescription),
+    object_path: extractPathFieldSchema.describe(aliasDescription),
+    arrayPath: extractPathFieldSchema.describe(aliasDescription),
+    array_path: extractPathFieldSchema.describe(aliasDescription),
+  };
+}
+
+const sharedJsonReadFilterAndPageFields = {
+  conditions: extractConditionsFieldSchema.describe(
+    "Optional WHERE conditions",
+  ),
+  condition: extractConditionsFieldSchema.describe(
+    "Alias for conditions: Optional WHERE conditions",
+  ),
+  filter: extractConditionsFieldSchema.describe(
+    "Alias for conditions: Optional WHERE conditions",
+  ),
+  whereClause: extractPathFieldSchema.describe(
+    "Deprecated: Use conditions instead",
+  ),
+  where: extractPathFieldSchema.describe(
+    "Alias for whereClause: Optional SQL WHERE clause filter",
+  ),
+  where_clause: extractPathFieldSchema.describe(
+    "Alias for whereClause: Optional SQL WHERE clause filter",
+  ),
+  limit: extractLimitFieldSchema.describe(
+    "Maximum rows to return (1-10000, default: 100)",
+  ),
+  maxResults: extractLimitFieldSchema.describe(
+    "Alias for limit: Maximum rows to return (1-10000)",
+  ),
+  max_results: extractLimitFieldSchema.describe(
+    "Alias for limit: Maximum rows to return (1-10000)",
+  ),
+  maxRows: extractLimitFieldSchema.describe(
+    "Alias for limit: Maximum rows to return (1-10000)",
+  ),
+  max_rows: extractLimitFieldSchema.describe(
+    "Alias for limit: Maximum rows to return (1-10000)",
+  ),
+  topK: extractLimitFieldSchema.describe(
+    "Alias for limit: Maximum rows to return (1-10000)",
+  ),
+  top_k: extractLimitFieldSchema.describe(
+    "Alias for limit: Maximum rows to return (1-10000)",
+  ),
+  offset: extractOffsetFieldSchema.describe(
+    "Number of rows to skip (default: 0)",
+  ),
+  skip: extractOffsetFieldSchema.describe(
+    "Alias for offset: Number of rows to skip",
+  ),
+  pageOffset: extractOffsetFieldSchema.describe(
+    "Alias for offset: Number of rows to skip",
+  ),
+  page_offset: extractOffsetFieldSchema.describe(
+    "Alias for offset: Number of rows to skip",
+  ),
+};
+
 export const JsonExtractSchema = z
   .object({
     ...sharedJsonTableAndColumnRegistrationFields,
-    path: extractPathFieldSchema.describe("JSON path to extract (defaults to $)"),
-    jsonPath: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    json_path: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    selectPath: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    select_path: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    selectPaths: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    select_paths: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    paths: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    expr: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    expression: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    targetPath: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    target_path: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    objectPath: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    object_path: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    arrayPath: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    array_path: extractPathFieldSchema.describe("Alias for path: JSON path to extract"),
-    conditions: extractConditionsFieldSchema.describe("Optional WHERE conditions"),
-    condition: extractConditionsFieldSchema.describe("Alias for conditions: Optional WHERE conditions"),
-    filter: extractConditionsFieldSchema.describe("Alias for conditions: Optional WHERE conditions"),
-    whereClause: extractPathFieldSchema.describe("Deprecated: Use conditions instead"),
-    where: extractPathFieldSchema.describe("Alias for whereClause: Optional SQL WHERE clause filter"),
-    where_clause: extractPathFieldSchema.describe("Alias for whereClause: Optional SQL WHERE clause filter"),
-    limit: extractLimitFieldSchema.describe("Maximum rows to return (1-10000, default: 100)"),
-    maxResults: extractLimitFieldSchema.describe("Alias for limit: Maximum rows to return (1-10000)"),
-    max_results: extractLimitFieldSchema.describe("Alias for limit: Maximum rows to return (1-10000)"),
-    maxRows: extractLimitFieldSchema.describe("Alias for limit: Maximum rows to return (1-10000)"),
-    max_rows: extractLimitFieldSchema.describe("Alias for limit: Maximum rows to return (1-10000)"),
-    topK: extractLimitFieldSchema.describe("Alias for limit: Maximum rows to return (1-10000)"),
-    top_k: extractLimitFieldSchema.describe("Alias for limit: Maximum rows to return (1-10000)"),
-    offset: extractOffsetFieldSchema.describe("Number of rows to skip (default: 0)"),
-    skip: extractOffsetFieldSchema.describe("Alias for offset: Number of rows to skip"),
-    pageOffset: extractOffsetFieldSchema.describe("Alias for offset: Number of rows to skip"),
-    page_offset: extractOffsetFieldSchema.describe("Alias for offset: Number of rows to skip"),
+    ...buildJsonReadPathFields(
+      "JSON path to extract (defaults to $)",
+      "JSON path to extract",
+    ),
+    ...sharedJsonReadFilterAndPageFields,
   })
   .strict();
 
@@ -146,115 +220,44 @@ export const JsonExtractValidationSchema = z.preprocess(
 
 export type JsonExtractInput = z.infer<typeof JsonExtractValidationSchema>;
 
-export const JsonTypeSchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("JSON column name"),
-  path: z
-    .string()
-    .nullable()
-    .optional()
-    .transform((v) =>
-      v === null || v === undefined
-        ? undefined
-        : v.trim().startsWith("$")
-          ? v.trim()
-          : v,
-    )
-    .describe("JSON path (defaults to $)"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided")
-        .optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined)
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(
-    coerceDecimalInteger,
-    z.number().int().min(1).max(10000).optional().default(100),
-  ),
-  offset: z.preprocess(
-    coerceDecimalInteger,
-    z.number().int().min(0).optional().default(0),
-  ),
-});
+export const JSON_TYPE_ALIAS_GROUPS = JSON_EXTRACT_ALIAS_GROUPS;
+export const preprocessJsonTypeInput = preprocessJsonInspectInput;
 
-export const JsonArrayLengthSchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("JSON column name"),
-  path: z
-    .string()
-    .nullable()
-    .optional()
-    .transform((v) =>
-      v === null || v === undefined
-        ? undefined
-        : v.trim().startsWith("$")
-          ? v.trim()
-          : v,
-    )
-    .describe("Path to array (defaults to $)"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided")
-        .optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .nullable()
-    .optional()
-    .transform((v) => v ?? undefined)
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(
-    coerceDecimalInteger,
-    z.number().int().min(1).max(10000).optional().default(100),
-  ),
-  offset: z.preprocess(
-    coerceDecimalInteger,
-    z.number().int().min(0).optional().default(0),
-  ),
-});
+export const JsonTypeSchema = z
+  .object({
+    ...sharedJsonTableAndColumnRegistrationFields,
+    ...buildJsonReadPathFields("JSON path (defaults to $)", "JSON path"),
+    ...sharedJsonReadFilterAndPageFields,
+  })
+  .strict();
+
+export const JsonTypePostPreprocessSchema = JsonExtractPostPreprocessSchema;
+export const JsonTypeValidationSchema = z.preprocess(
+  preprocessJsonTypeInput,
+  JsonTypePostPreprocessSchema,
+);
+export type JsonTypeInput = z.infer<typeof JsonTypeValidationSchema>;
+
+export const JSON_ARRAY_LENGTH_ALIAS_GROUPS = JSON_EXTRACT_ALIAS_GROUPS;
+export const preprocessJsonArrayLengthInput = preprocessJsonInspectInput;
+
+export const JsonArrayLengthSchema = z
+  .object({
+    ...sharedJsonTableAndColumnRegistrationFields,
+    ...buildJsonReadPathFields("Path to array (defaults to $)", "Path to array"),
+    ...sharedJsonReadFilterAndPageFields,
+  })
+  .strict();
+
+export const JsonArrayLengthPostPreprocessSchema =
+  JsonExtractPostPreprocessSchema;
+export const JsonArrayLengthValidationSchema = z.preprocess(
+  preprocessJsonArrayLengthInput,
+  JsonArrayLengthPostPreprocessSchema,
+);
+export type JsonArrayLengthInput = z.infer<
+  typeof JsonArrayLengthValidationSchema
+>;
 
 export const JsonArrayAppendSchema = z.object({
   table: z

@@ -22,6 +22,7 @@ import {
 } from "./admin-collection-coercers.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { coerceJsonConditionsValue } from "./select-query-preprocess.js";
+import { resolveConditionsPolymorphism } from "../../tools/json-operations/helpers.js";
 
 export const VALIDATE_JSON_ALIAS_GROUPS: readonly AliasGroup[] = [
   {
@@ -319,4 +320,149 @@ export const preprocessJsonExtractInput = (rawVal: unknown): unknown => {
   }
 
   return safe;
+};
+
+const INSPECT_CONDITION_KEYS = ["conditions", "condition", "filter"] as const;
+const INSPECT_PATH_KEYS = [
+  "path",
+  "jsonPath",
+  "json_path",
+  "selectPath",
+  "select_path",
+  "selectPaths",
+  "select_paths",
+  "paths",
+  "expr",
+  "expression",
+  "targetPath",
+  "target_path",
+  "objectPath",
+  "object_path",
+  "arrayPath",
+  "array_path",
+] as const;
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  if (typeof val !== "object" || val === null) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(val);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasDirtyContainer(val: unknown): boolean {
+  if (typeof val !== "object" || val === null) {
+    return false;
+  }
+  if (Object.getOwnPropertySymbols(val).length > 0) {
+    return true;
+  }
+  if (Array.isArray(val)) {
+    const len = val.length;
+    for (const key of Object.keys(val)) {
+      if (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= len) {
+        return true;
+      }
+    }
+    return val.some((item) => hasDirtyContainer(item));
+  }
+  const tag = Object.prototype.toString.call(val);
+  if (val instanceof Set || tag === "[object Set]") {
+    if (Object.keys(val).length > 0) {
+      return true;
+    }
+    for (const item of val as Set<unknown>) {
+      if (hasDirtyContainer(item)) {
+        return true;
+      }
+    }
+  } else if (val instanceof Map || tag === "[object Map]") {
+    if (Object.keys(val).length > 0) {
+      return true;
+    }
+    for (const [k, v] of (val as Map<unknown, unknown>).entries()) {
+      if (hasDirtyContainer(k) || hasDirtyContainer(v)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function normalizeCleanMapCondition(val: unknown): unknown {
+  const tag = Object.prototype.toString.call(val);
+  if (val instanceof Map || tag === "[object Map]") {
+    const map = val as Map<unknown, unknown>;
+    const entries: [string, unknown][] = [];
+    for (const [k, v] of map.entries()) {
+      if (typeof k !== "string") {
+        return val;
+      }
+      entries.push([k, v]);
+    }
+    return Object.fromEntries(entries);
+  }
+  return val;
+}
+
+/** Preprocess `sqlite_json_type` and `sqlite_json_array_length` parameters. */
+export const preprocessJsonInspectInput = (rawVal: unknown): unknown => {
+  if (
+    !isPlainRecord(rawVal) ||
+    Object.getOwnPropertySymbols(rawVal).length > 0
+  ) {
+    return preprocessJsonExtractInput(rawVal);
+  }
+  const working: Record<string, unknown> = { ...rawVal };
+
+  for (const condKey of INSPECT_CONDITION_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(working, condKey)) {
+      continue;
+    }
+    const condVal = working[condKey];
+    if (condVal !== undefined && !hasDirtyContainer(condVal)) {
+      const unwrappedMapCond = Array.isArray(condVal)
+        ? condVal.map(normalizeCleanMapCondition)
+        : normalizeCleanMapCondition(condVal);
+      const normalized = resolveConditionsPolymorphism({
+        conditions: unwrappedMapCond,
+      });
+      if (
+        isRecord(normalized) &&
+        Object.prototype.hasOwnProperty.call(normalized, "conditions")
+      ) {
+        working[condKey] = normalized["conditions"];
+      }
+    }
+  }
+
+  let preservedMultiArrayPath: unknown[] | undefined;
+  for (const pathKey of INSPECT_PATH_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(working, pathKey)) {
+      continue;
+    }
+    const pathVal = working[pathKey];
+    if (pathVal === undefined || pathVal === null) {
+      continue;
+    }
+    if (
+      Array.isArray(pathVal) &&
+      pathVal.length !== 1 &&
+      !hasDirtyContainer(pathVal)
+    ) {
+      preservedMultiArrayPath = pathVal;
+      Reflect.deleteProperty(working, pathKey);
+    }
+    break;
+  }
+
+  const preprocessed = preprocessJsonExtractInput(working);
+  if (
+    preservedMultiArrayPath !== undefined &&
+    isRecord(preprocessed) &&
+    !Object.prototype.hasOwnProperty.call(preprocessed, "path")
+  ) {
+    preprocessed["path"] = preservedMultiArrayPath;
+  }
+  return preprocessed;
 };

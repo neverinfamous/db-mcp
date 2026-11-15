@@ -16,14 +16,24 @@ export {
 } from "./functions-crud.js";
 export * from "./set-remove-preprocess.js";
 export {
+  JSON_ARRAY_LENGTH_ALIAS_GROUPS,
   JSON_EXTRACT_ALIAS_GROUPS,
+  JSON_TYPE_ALIAS_GROUPS,
+  JsonArrayLengthPostPreprocessSchema,
+  JsonArrayLengthSchema,
+  JsonArrayLengthValidationSchema,
   JsonExtractPostPreprocessSchema,
   JsonExtractSchema,
   JsonExtractValidationSchema,
-  preprocessJsonExtractInput,
-  type JsonExtractInput,
+  JsonTypePostPreprocessSchema,
   JsonTypeSchema,
-  JsonArrayLengthSchema,
+  JsonTypeValidationSchema,
+  preprocessJsonArrayLengthInput,
+  preprocessJsonExtractInput,
+  preprocessJsonTypeInput,
+  type JsonArrayLengthInput,
+  type JsonExtractInput,
+  type JsonTypeInput,
   JsonArrayAppendSchema,
   JsonKeysSchema,
 } from "./functions-inspect.js";

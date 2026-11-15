@@ -18,21 +18,23 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
-  JsonTypeOutputSchema,
   JsonArrayLengthOutputSchema,
-  JsonTypeSchema,
+  JsonArrayLengthPostPreprocessSchema,
   JsonArrayLengthSchema,
+  JsonArrayLengthValidationSchema,
+  JsonTypeOutputSchema,
+  JsonTypePostPreprocessSchema,
+  JsonTypeSchema,
+  JsonTypeValidationSchema,
+  preprocessJsonArrayLengthInput,
+  preprocessJsonTypeInput,
+  type JsonTypeInput,
 } from "../../schemas/json.js";
-import { resolveAliases } from "../../types.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
 import {
-  resolveConditionsPolymorphism,
-  unwrapSinglePathParam,
-  unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
@@ -113,6 +115,96 @@ function unwrapInspectTupleParam(params: unknown): unknown {
 /**
  * Get JSON value type
  */
+function isPlainInspectRecord(val: unknown): val is Record<string, unknown> {
+  if (typeof val !== "object" || val === null) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(val);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasExtraIndexOrSymbolKeys(container: unknown, isArray: boolean): boolean {
+  if (typeof container !== "object" || container === null) {
+    return true;
+  }
+  if (Object.getOwnPropertySymbols(container).length > 0) {
+    return true;
+  }
+  if (!isArray) {
+    return Object.keys(container).length > 0;
+  }
+  const len = (container as unknown[]).length;
+  for (const key of Object.keys(container)) {
+    if (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= len) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getContainerSize(val: unknown): number | null {
+  if (Array.isArray(val)) {
+    return hasExtraIndexOrSymbolKeys(val, true) ? null : val.length;
+  }
+  const tag = Object.prototype.toString.call(val);
+  if (val instanceof Set || tag === "[object Set]") {
+    return hasExtraIndexOrSymbolKeys(val, false)
+      ? null
+      : (val as Set<unknown>).size;
+  }
+  if (val instanceof Map || tag === "[object Map]") {
+    return hasExtraIndexOrSymbolKeys(val, false)
+      ? null
+      : (val as Map<unknown, unknown>).size;
+  }
+  return null;
+}
+
+function safeUnwrapInspectTupleParam(params: unknown): unknown {
+  if (Array.isArray(params)) {
+    const size = getContainerSize(params);
+    return size !== null && size > 0 ? unwrapInspectTupleParam(params) : params;
+  }
+  const tag = Object.prototype.toString.call(params);
+  if (params instanceof Set || tag === "[object Set]") {
+    const size = getContainerSize(params);
+    return size !== null && size > 0 ? unwrapInspectTupleParam(params) : params;
+  }
+  if (
+    isPlainInspectRecord(params) &&
+    Object.getOwnPropertySymbols(params).length === 0 &&
+    Object.keys(params).length === 1 &&
+    Object.prototype.hasOwnProperty.call(params, "table")
+  ) {
+    const size = getContainerSize(params["table"]);
+    if (size !== null && size >= 2) {
+      return unwrapInspectTupleParam(params);
+    }
+  }
+  return params;
+}
+
+async function parseJsonInspectParams(
+  adapter: SqliteAdapter,
+  params: unknown,
+  preprocessFn: (rawVal: unknown) => unknown,
+  postSchema: typeof JsonTypePostPreprocessSchema,
+  validationSchema: typeof JsonTypeValidationSchema,
+): Promise<JsonTypeInput> {
+  const tupleUnwrapped = safeUnwrapInspectTupleParam(params);
+  let preprocessed = preprocessFn(tupleUnwrapped);
+  if (isPlainInspectRecord(preprocessed)) {
+    preprocessed = await resolveAttachedSchemaPositionalShift(
+      adapter,
+      preprocessed,
+      "path",
+    );
+    preprocessed = await resolveDottedTableColumnParam(adapter, preprocessed);
+    return postSchema.parse(preprocessed);
+  }
+  return validationSchema.parse(preprocessed);
+}
+
 export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_json_type",
@@ -127,51 +219,13 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(unwrapInspectTupleParam(params), {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                field: "column",
-                jsonColumn: "column",
-                dataColumn: "column",
-                jsonPath: "path",
-                arrayPath: "path",
-                targetPath: "path",
-                objectPath: "path",
-                selectPath: "path",
-                selectPaths: "path",
-                paths: "path",
-                expr: "path",
-                expression: "path",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                maxResults: "limit",
-                maxRows: "limit",
-                topK: "limit",
-                skip: "offset",
-                pageOffset: "offset",
-              }),
-            ),
-          ),
-          ["table", "column"],
-        );
-        aliasedParams = unwrapSinglePathParam(aliasedParams);
-        aliasedParams = await resolveAttachedSchemaPositionalShift(
+        input = await parseJsonInspectParams(
           adapter,
-          aliasedParams,
-          "path",
+          params,
+          preprocessJsonTypeInput,
+          JsonTypePostPreprocessSchema,
+          JsonTypeValidationSchema,
         );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-        );
-        input = JsonTypeSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -263,51 +317,13 @@ export function createJsonArrayLengthTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(unwrapInspectTupleParam(params), {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                field: "column",
-                jsonColumn: "column",
-                dataColumn: "column",
-                jsonPath: "path",
-                arrayPath: "path",
-                targetPath: "path",
-                objectPath: "path",
-                selectPath: "path",
-                selectPaths: "path",
-                paths: "path",
-                expr: "path",
-                expression: "path",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                maxResults: "limit",
-                maxRows: "limit",
-                topK: "limit",
-                skip: "offset",
-                pageOffset: "offset",
-              }),
-            ),
-          ),
-          ["table", "column"],
-        );
-        aliasedParams = unwrapSinglePathParam(aliasedParams);
-        aliasedParams = await resolveAttachedSchemaPositionalShift(
+        input = await parseJsonInspectParams(
           adapter,
-          aliasedParams,
-          "path",
+          params,
+          preprocessJsonArrayLengthInput,
+          JsonArrayLengthPostPreprocessSchema,
+          JsonArrayLengthValidationSchema,
         );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-        );
-        input = JsonArrayLengthSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
