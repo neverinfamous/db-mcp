@@ -22,6 +22,7 @@ import {
   DropTableValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -114,6 +115,7 @@ describe("Schema Tools Part 2 (Describe Table & Drop Table MCP Contract)", () =>
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
