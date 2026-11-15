@@ -253,50 +253,14 @@ export type ValidateJsonInput = z.infer<typeof ValidateJsonValidationSchema>;
 
 export type JsonSecurityScanInput = z.infer<typeof JsonSecurityScanSchema>;
 
-export const JsonStorageInfoSchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("JSON column to analyze"),
-  sampleSize: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int()
-      .min(1)
-      .max(10000)
-      .optional()
-      .default(100)
-      .describe("Number of rows to sample"),
-  ),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided")
-        .optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .nullable()
-    .transform((v) => v ?? undefined)
-    .describe("Deprecated: Use conditions instead"),
-});
-
-export type JsonStorageInfoInput = z.infer<typeof JsonStorageInfoSchema>;
+export {
+  JSON_STORAGE_INFO_ALIAS_GROUPS,
+  JSON_STORAGE_SAMPLE_SIZE_ALIASES,
+  preprocessJsonStorageInfoInput,
+} from "./jsonb-storage-preprocess.js";
+export {
+  JsonStorageInfoPostPreprocessSchema,
+  JsonStorageInfoSchema,
+  JsonStorageInfoValidationSchema,
+  type JsonStorageInfoInput,
+} from "./jsonb-storage.js";

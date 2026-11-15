@@ -193,55 +193,22 @@ export {
   type JsonPrettyInput,
 } from "./pretty-preprocess.js";
 
-export const JsonbConvertSchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("JSON column to convert"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided")
-        .optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .nullable()
-    .transform((v) => v ?? undefined)
-    .describe("Deprecated: Use conditions instead"),
-  expectedVersion: z.preprocess(
-    coerceDecimalInteger,
-    z
-      .number()
-      .int({ message: "Must be an integer" })
-      .min(1, { message: "expectedVersion must be at least 1" })
-      .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
-        message:
-          "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
-      })
-      .optional()
-      .describe("Expected version for optimistic concurrency control"),
-  ),
-});
-
-export type JsonbConvertInput = z.infer<typeof JsonbConvertSchema>;
+export {
+  JSONB_COLUMN_ALIASES,
+  JSONB_CONDITIONS_ALIASES,
+  JSONB_CONVERT_ALIAS_GROUPS,
+  JSONB_CONVERT_VERSION_ALIASES,
+  JSONB_SCHEMA_ALIASES,
+  JSONB_TABLE_ALIASES,
+  JSONB_WHERE_ALIASES,
+  preprocessJsonbConvertInput,
+} from "./jsonb-storage-preprocess.js";
+export {
+  JsonbConvertPostPreprocessSchema,
+  JsonbConvertSchema,
+  JsonbConvertValidationSchema,
+  type JsonbConvertInput,
+} from "./jsonb-storage.js";
 
 export const JsonNormalizeColumnSchema = z.object({
   table: z

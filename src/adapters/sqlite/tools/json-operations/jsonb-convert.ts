@@ -8,7 +8,10 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import {
   JsonbConvertOutputSchema,
   JsonbConvertSchema,
+  JsonbConvertValidationSchema,
+  type JsonbConvertInput,
 } from "../../schemas/json.js";
+import { prepareJsonbConvertForShift } from "../../schemas/json/jsonb-storage-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -23,17 +26,12 @@ import {
   ConflictError,
 } from "../../../../utils/errors/index.js";
 import { isJsonbSupported } from "../../json-utils.js";
-import { resolveAliases } from "../../types.js";
 import {
-  unwrapJsonTupleOrMapParams,
-  resolveConditionsPolymorphism,
-  unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -53,42 +51,24 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["write"],
     annotations: write("JSONB Convert"),
     handler: async (params: unknown, _context: RequestContext) => {
-      let input;
+      let input: JsonbConvertInput;
       try {
-        const aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          await resolveAttachedSchemaPositionalShift(
+        const pre = prepareJsonbConvertForShift(params);
+        if (typeof pre === "symbol") {
+          input = JsonbConvertValidationSchema.parse(pre);
+        } else {
+          const shifted = await resolveAttachedSchemaPositionalShift(
             adapter,
-            unwrapSingleStringFields(
-              preprocessTableParams(
-                resolveConditionsPolymorphism(
-                  resolveAliases(
-                    unwrapJsonTupleOrMapParams(params, "jsonbConvert"),
-                    {
-                    tableName: "table",
-                    name: "table",
-                    tbl: "table",
-                    collection: "table",
-                    collectionName: "table",
-                    columnName: "column",
-                    col: "column",
-                    jsonColumn: "column",
-                    field: "column",
-                    dataColumn: "column",
-                    condition: "conditions",
-                    filter: "conditions",
-                    where: "whereClause",
-                    version: "expectedVersion",
-                  }),
-                ),
-              ),
-              ["table", "column"],
-            ),
+            pre,
             "whereClause",
-          ),
-          "expectedVersion",
-        );
-        input = JsonbConvertSchema.parse(aliasedParams);
+          );
+          const aliasedParams = await resolveDottedTableColumnParam(
+            adapter,
+            shifted,
+            "expectedVersion",
+          );
+          input = JsonbConvertValidationSchema.parse(aliasedParams);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

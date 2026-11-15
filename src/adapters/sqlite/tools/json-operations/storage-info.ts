@@ -8,7 +8,10 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import {
   JsonStorageInfoOutputSchema,
   JsonStorageInfoSchema,
+  JsonStorageInfoValidationSchema,
+  type JsonStorageInfoInput,
 } from "../../schemas/json.js";
+import { prepareJsonStorageInfoForShift } from "../../schemas/json/jsonb-storage-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -18,17 +21,12 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { isJsonbSupported } from "../../json-utils.js";
-import { resolveAliases } from "../../types.js";
 import {
-  unwrapJsonTupleOrMapParams,
-  resolveConditionsPolymorphism,
-  unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -50,46 +48,24 @@ export function createJsonStorageInfoTool(
     annotations: readOnly("JSON Storage Info"),
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
-      let input;
+      let input: JsonStorageInfoInput;
       try {
-        const aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          await resolveAttachedSchemaPositionalShift(
+        const pre = prepareJsonStorageInfoForShift(params);
+        if (typeof pre === "symbol") {
+          input = JsonStorageInfoValidationSchema.parse(pre);
+        } else {
+          const shifted = await resolveAttachedSchemaPositionalShift(
             adapter,
-            unwrapSingleStringFields(
-              preprocessTableParams(
-                resolveConditionsPolymorphism(
-                  resolveAliases(
-                    unwrapJsonTupleOrMapParams(params, "storageInfo"),
-                    {
-                    tableName: "table",
-                    name: "table",
-                    tbl: "table",
-                    collection: "table",
-                    collectionName: "table",
-                    columnName: "column",
-                    col: "column",
-                    jsonColumn: "column",
-                    field: "column",
-                    dataColumn: "column",
-                    sample: "sampleSize",
-                    limit: "sampleSize",
-                    maxRows: "sampleSize",
-                    maxResults: "sampleSize",
-                    topK: "sampleSize",
-                    condition: "conditions",
-                    filter: "conditions",
-                    where: "whereClause",
-                  }),
-                ),
-              ),
-              ["table", "column"],
-            ),
+            pre,
             "sampleSize",
-          ),
-          "sampleSize",
-        );
-        input = JsonStorageInfoSchema.parse(aliasedParams);
+          );
+          const aliasedParams = await resolveDottedTableColumnParam(
+            adapter,
+            shifted,
+            "sampleSize",
+          );
+          input = JsonStorageInfoValidationSchema.parse(aliasedParams);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
