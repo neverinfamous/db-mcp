@@ -11,10 +11,38 @@ import {
   DatabaseStatsSchema,
 } from "../../../../src/adapters/sqlite/schemas/monitoring.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
+import { isRecord } from "../../../../src/utils/type-guards.js";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+
+function extractToolPayload(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(callResult.structuredContent)) {
+    return callResult.structuredContent;
+  }
+  const content = Array.isArray(callResult.content) ? callResult.content : [];
+  const first: unknown = content[0];
+  if (isRecord(first) && typeof first["text"] === "string") {
+    const raw = first["text"];
+    const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+      raw,
+    );
+    const jsonText = match?.[1] ?? raw;
+    try {
+      const parsed: unknown = JSON.parse(jsonText);
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      return { rawText: raw };
+    }
+  }
+  return {};
+}
 
 describe("Monitoring Tools Part 2 (Memory Usage & Database Stats)", () => {
   let adapter: TestAdapter;
@@ -40,6 +68,7 @@ describe("Monitoring Tools Part 2 (Memory Usage & Database Stats)", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await adapter.disconnect();
   });
 
@@ -109,36 +138,118 @@ describe("Monitoring Tools Part 2 (Memory Usage & Database Stats)", () => {
         arguments: { database: "  temp  " },
       });
       expect(mcpMemRes.isError).toBeUndefined();
+      expect(extractToolPayload(mcpMemRes)).toMatchObject({
+        success: true,
+        pageCount: 0,
+      });
 
       const mcpMemExtraErr = await client.callTool({
         name: "sqlite_memory_usage",
         arguments: { extra: true },
       });
       expect(mcpMemExtraErr.isError).toBe(true);
+      expect(extractToolPayload(mcpMemExtraErr)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
 
       const mcpMemEmptyErr = await client.callTool({
         name: "sqlite_memory_usage",
         arguments: { database: "" },
       });
       expect(mcpMemEmptyErr.isError).toBe(true);
+      expect(extractToolPayload(mcpMemEmptyErr)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+
+      const mcpMemTooLongErr = await client.callTool({
+        name: "sqlite_memory_usage",
+        arguments: { database: "a".repeat(101) },
+      });
+      expect(mcpMemTooLongErr.isError).toBe(true);
+      expect(extractToolPayload(mcpMemTooLongErr)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+
+      const mcpMemNotFound = await client.callTool({
+        name: "sqlite_memory_usage",
+        arguments: { database: "nonexistent_db" },
+      });
+      expect(extractToolPayload(mcpMemNotFound)).toMatchObject({
+        success: false,
+        code: "DATABASE_NOT_FOUND",
+        category: "resource",
+      });
+
+      const mcpMemInvalidIdent = await client.callTool({
+        name: "sqlite_memory_usage",
+        arguments: { database: "main.sub" },
+      });
+      expect(extractToolPayload(mcpMemInvalidIdent)).toMatchObject({
+        success: false,
+        code: "INVALID_IDENTIFIER",
+        category: "validation",
+      });
 
       const mcpStatsRes = await client.callTool({
         name: "sqlite_database_stats",
         arguments: { database: "  temp  " },
       });
       expect(mcpStatsRes.isError).toBeUndefined();
+      expect(extractToolPayload(mcpStatsRes)).toMatchObject({
+        success: true,
+        stats: {
+          dbSizeBytes: 0,
+          journalMode: "delete",
+        },
+      });
 
       const mcpStatsExtraErr = await client.callTool({
         name: "sqlite_database_stats",
         arguments: { extra: true },
       });
       expect(mcpStatsExtraErr.isError).toBe(true);
+      expect(extractToolPayload(mcpStatsExtraErr)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
 
       const mcpStatsEmptyErr = await client.callTool({
         name: "sqlite_database_stats",
-        arguments: { database: "" },
+        arguments: { database: "   " },
       });
       expect(mcpStatsEmptyErr.isError).toBe(true);
+      expect(extractToolPayload(mcpStatsEmptyErr)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+
+      const mcpStatsNotFound = await client.callTool({
+        name: "sqlite_database_stats",
+        arguments: { database: "a".repeat(100) },
+      });
+      expect(extractToolPayload(mcpStatsNotFound)).toMatchObject({
+        success: false,
+        code: "DATABASE_NOT_FOUND",
+        category: "resource",
+      });
+
+      const mcpStatsInvalidIdent = await client.callTool({
+        name: "sqlite_database_stats",
+        arguments: { database: "main\x00" },
+      });
+      expect(extractToolPayload(mcpStatsInvalidIdent)).toMatchObject({
+        success: false,
+        code: "INVALID_IDENTIFIER",
+        category: "validation",
+      });
     } finally {
       await client.close();
       await mcpServer.close();
@@ -274,6 +385,64 @@ describe("Monitoring Tools Part 2 (Memory Usage & Database Stats)", () => {
       expect(attachedStats.stats?.journalMode.toLowerCase()).toBe("delete");
       expect(attachedStats.stats?.dbSizeBytes).toBe(
         (attachedMem.pageCount ?? 0) * (attachedMem.pageSize ?? 0),
+      );
+
+      // Populate temp database and attach an in-memory database to verify memory-backed estimation
+      await fileAdapter.executeQuery(
+        "CREATE TEMP TABLE temp_metrics (id INTEGER PRIMARY KEY, val TEXT) STRICT",
+      );
+      await fileAdapter.executeQuery(
+        "INSERT INTO temp_metrics (val) VALUES ('tmp-1'), ('tmp-2')",
+      );
+      const populatedTempMem = (await fileTools.get("sqlite_memory_usage")?.({
+        database: "temp",
+      })) as {
+        success: boolean;
+        estimatedMemoryBytes?: number;
+        pageCount?: number;
+        pageSize?: number;
+      };
+      expect(populatedTempMem.success).toBe(true);
+      expect(populatedTempMem.pageCount).toBeGreaterThan(0);
+      expect(populatedTempMem.estimatedMemoryBytes).toBe(
+        (populatedTempMem.pageCount ?? 0) * (populatedTempMem.pageSize ?? 0),
+      );
+
+      await fileAdapter.rawQuery("ATTACH DATABASE ':memory:' AS attached_mem");
+      await fileAdapter.executeQuery(
+        "CREATE TABLE attached_mem.items (id INTEGER PRIMARY KEY, label TEXT) STRICT",
+      );
+      await fileAdapter.executeQuery(
+        "INSERT INTO attached_mem.items (label) VALUES ('mem-1')",
+      );
+      const attachedInMemory = (await fileTools.get("sqlite_memory_usage")?.({
+        database: "attached_mem",
+      })) as {
+        success: boolean;
+        estimatedMemoryBytes?: number;
+        pageCount?: number;
+        pageSize?: number;
+      };
+      expect(attachedInMemory.success).toBe(true);
+      expect(attachedInMemory.pageCount).toBeGreaterThan(0);
+      expect(attachedInMemory.estimatedMemoryBytes).toBe(
+        (attachedInMemory.pageCount ?? 0) * (attachedInMemory.pageSize ?? 0),
+      );
+
+      const attachedInMemoryStats = (await fileTools.get(
+        "sqlite_database_stats",
+      )?.({
+        database: "attached_mem",
+      })) as {
+        success: boolean;
+        stats?: { dbSizeBytes: number; journalMode: string };
+      };
+      expect(attachedInMemoryStats.success).toBe(true);
+      expect(attachedInMemoryStats.stats?.journalMode.toLowerCase()).toBe(
+        "memory",
+      );
+      expect(attachedInMemoryStats.stats?.dbSizeBytes).toBe(
+        (attachedInMemory.pageCount ?? 0) * (attachedInMemory.pageSize ?? 0),
       );
     } finally {
       await fileAdapter.disconnect();
