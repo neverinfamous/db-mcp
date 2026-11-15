@@ -106,7 +106,7 @@ export const JSON_EXTRACT_ALIAS_GROUPS: readonly AliasGroup[] = [
   },
 ] as const;
 
-const extractSafeTopLevelRecord = (
+export const extractSafeTopLevelRecord = (
   rawVal: unknown,
   singleMapKeys: readonly string[] = [],
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT => {
@@ -342,7 +342,7 @@ const INSPECT_PATH_KEYS = [
   "array_path",
 ] as const;
 
-function isPlainRecord(val: unknown): val is Record<string, unknown> {
+export function isPlainRecord(val: unknown): val is Record<string, unknown> {
   if (typeof val !== "object" || val === null) {
     return false;
   }
@@ -350,7 +350,7 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-function hasDirtyContainer(val: unknown): boolean {
+export function hasDirtyContainer(val: unknown): boolean {
   if (typeof val !== "object" || val === null) {
     return false;
   }
@@ -389,7 +389,7 @@ function hasDirtyContainer(val: unknown): boolean {
   return false;
 }
 
-function normalizeCleanMapCondition(val: unknown): unknown {
+export function normalizeCleanMapCondition(val: unknown): unknown {
   const tag = Object.prototype.toString.call(val);
   if (val instanceof Map || tag === "[object Map]") {
     const map = val as Map<unknown, unknown>;

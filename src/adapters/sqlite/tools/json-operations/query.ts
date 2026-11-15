@@ -21,22 +21,18 @@ import {
   JsonKeysSchema,
   JsonKeysValidationSchema,
   JsonEachSchema,
+  JsonEachValidationSchema,
   preprocessJsonKeysInput,
+  preprocessJsonEachInput,
   unwrapCleanJsonTupleOrMap,
 } from "../../schemas/json.js";
-import { resolveAliases } from "../../types.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
 import {
-  unwrapJsonTupleOrMapParams,
-  resolveConditionsPolymorphism,
   validateJsonKeysPath,
   validateJsonEachPath,
-  unwrapSinglePathParam,
-  unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
@@ -176,51 +172,26 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(unwrapJsonTupleOrMapParams(params, "each"), {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                field: "column",
-                jsonColumn: "column",
-                dataColumn: "column",
-                jsonPath: "path",
-                arrayPath: "path",
-                objectPath: "path",
-                targetPath: "path",
-                selectPath: "path",
-                selectPaths: "path",
-                paths: "path",
-                expr: "path",
-                expression: "path",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                maxResults: "limit",
-                maxRows: "limit",
-                topK: "limit",
-                skip: "offset",
-                pageOffset: "offset",
-              }),
-            ),
-          ),
-          ["table", "column"],
-        );
-        aliasedParams = unwrapSinglePathParam(aliasedParams);
-        aliasedParams = await resolveAttachedSchemaPositionalShift(
-          adapter,
-          aliasedParams,
-          "path",
-        );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-        );
-        input = JsonEachSchema.parse(aliasedParams);
+        const unwrapped = unwrapCleanJsonTupleOrMap(params, "each");
+        if (typeof unwrapped === "symbol") {
+          input = JsonEachValidationSchema.parse(unwrapped);
+        } else {
+          const pre = preprocessJsonEachInput(unwrapped);
+          if (typeof pre === "symbol") {
+            input = JsonEachValidationSchema.parse(pre);
+          } else {
+            let aliasedParams = await resolveAttachedSchemaPositionalShift(
+              adapter,
+              pre,
+              "path",
+            );
+            aliasedParams = await resolveDottedTableColumnParam(
+              adapter,
+              aliasedParams,
+            );
+            input = JsonEachValidationSchema.parse(aliasedParams);
+          }
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

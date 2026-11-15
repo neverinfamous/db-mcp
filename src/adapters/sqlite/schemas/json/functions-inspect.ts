@@ -17,12 +17,12 @@ export {
   preprocessJsonInspectInput,
 };
 
-const extractPathFieldSchema = z.preprocess(
+export const extractPathFieldSchema = z.preprocess(
   coerceNullableStringPreservingBlank,
   z.string().optional(),
 );
 
-const extractConditionsFieldSchema = z.preprocess(
+export const extractConditionsFieldSchema = z.preprocess(
   coerceOptionalExtractConditions,
   z
     .array(WhereConditionSchema)
@@ -30,12 +30,12 @@ const extractConditionsFieldSchema = z.preprocess(
     .optional(),
 );
 
-const extractLimitFieldSchema = z.preprocess(
+export const extractLimitFieldSchema = z.preprocess(
   coerceAnalyzeSampleSize,
   z.number().int().min(1).max(10000).optional(),
 );
 
-const extractOffsetFieldSchema = z.preprocess(
+export const extractOffsetFieldSchema = z.preprocess(
   coerceAnalyzeSampleSize,
   z.number().int().min(0).optional(),
 );
@@ -64,7 +64,7 @@ type JsonReadPathFieldKey =
   | "arrayPath"
   | "array_path";
 
-function buildJsonReadPathFields(
+export function buildJsonReadPathFields(
   pathDescription: string,
   pathAliasLabel: string,
 ): Record<JsonReadPathFieldKey, typeof extractPathFieldSchema> {
@@ -89,7 +89,7 @@ function buildJsonReadPathFields(
   };
 }
 
-const sharedJsonReadFilterAndPageFields = {
+export const sharedJsonReadFilterAndPageFields = {
   conditions: extractConditionsFieldSchema.describe(
     "Optional WHERE conditions",
   ),

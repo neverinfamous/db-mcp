@@ -1,0 +1,1244 @@
+/**
+ * Dual-schema MCP registration, preprocessing edge cases, E2E InMemoryTransport,
+ * Native/WASM backend parity, and Code Mode tests for `sqlite_json_each` and
+ * `sqlite_json_group_array`.
+ */
+
+import { describe, it, expect, afterEach } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import type { RequestContext } from "../../../../../src/types/index.js";
+import {
+  JsonEachSchema,
+  JsonEachPostPreprocessSchema,
+  JsonEachValidationSchema,
+  JsonGroupArraySchema,
+  JsonGroupArrayPostPreprocessSchema,
+  JsonGroupArrayValidationSchema,
+  preprocessJsonEachInput,
+  preprocessJsonGroupArrayInput,
+  unwrapCleanJsonTupleOrMap,
+} from "../../../../../src/adapters/sqlite/schemas/json.js";
+import { INVALID_JSON_CORE_INPUT } from "../../../../../src/adapters/sqlite/schemas/json/core-preprocess.js";
+import {
+  JSON_GROUP_ARRAY_ALLOW_EXPRESSIONS_ALIASES,
+  JSON_GROUP_ARRAY_GROUP_BY_ALIASES,
+  JSON_GROUP_ARRAY_LIMIT_ALIASES,
+  JSON_GROUP_ARRAY_OFFSET_ALIASES,
+  JSON_GROUP_ARRAY_VALUE_COLUMN_ALIASES,
+} from "../../../../../src/adapters/sqlite/schemas/json/aggregations-preprocess.js";
+import {
+  JSON_MERGE_COLUMN_ALIASES,
+  JSON_MERGE_CONDITIONS_ALIASES,
+  JSON_MERGE_SCHEMA_ALIASES,
+  JSON_MERGE_TABLE_ALIASES,
+  JSON_MERGE_WHERE_ALIASES,
+} from "../../../../../src/adapters/sqlite/schemas/json/validate-merge-preprocess.js";
+
+type BackendKind = "native" | "wasm";
+
+async function createBackendAdapter(
+  backend: BackendKind,
+): Promise<{ adapter: SqliteAdapterType; cleanup: () => Promise<void> }> {
+  const adapter =
+    backend === "native"
+      ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+      : new SqliteAdapter();
+  await adapter.connect({
+    type: "sqlite",
+    filePath: ":memory:",
+  });
+  return {
+    adapter,
+    cleanup: async () => {
+      await adapter.disconnect();
+    },
+  };
+}
+
+async function createMcpPair(adapter: SqliteAdapterType): Promise<{
+  client: Client;
+  server: McpServer;
+  close: () => Promise<void>;
+}> {
+  const server = new McpServer({
+    name: "json-part9-mcp-test",
+    version: "1.0.0",
+  });
+  applyErrorPatch(server);
+  adapter.registerTools(server, parseToolFilter("json"));
+
+  const client = new Client({ name: "json-part9-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await Promise.all([
+    server.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+
+  return {
+    client,
+    server,
+    close: async () => {
+      await client.close();
+      await server.close();
+    },
+  };
+}
+
+function extractToolPayload(response: unknown): Record<string, unknown> {
+  if (!isRecord(response) || !Array.isArray(response["content"])) {
+    throw new Error(`Unexpected tool response: ${JSON.stringify(response)}`);
+  }
+  const first = response["content"][0];
+  if (!isRecord(first) || typeof first["text"] !== "string") {
+    throw new Error(`Missing text content: ${JSON.stringify(response)}`);
+  }
+  const rawText = first["text"].replace(
+    /[\s\S]*<database_output>\n?([\s\S]*?)\n?<\/database_output>[\s\S]*/,
+    "$1",
+  );
+  const parsed: unknown = JSON.parse(rawText);
+  if (!isRecord(parsed)) {
+    throw new Error(`Expected JSON object payload, got: ${rawText}`);
+  }
+  return parsed;
+}
+
+function collectSchemaKeys(node: unknown, targetKey: string): unknown[] {
+  const matches: unknown[] = [];
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      matches.push(...collectSchemaKeys(item, targetKey));
+    }
+    return matches;
+  }
+  if (isRecord(node)) {
+    for (const [k, v] of Object.entries(node)) {
+      if (k === targetKey) {
+        matches.push(v);
+      }
+      matches.push(...collectSchemaKeys(v, targetKey));
+    }
+  }
+  return matches;
+}
+
+function hasNullTypeNode(node: unknown): boolean {
+  if (Array.isArray(node)) {
+    return node.some(hasNullTypeNode);
+  }
+  if (isRecord(node)) {
+    const t = node["type"];
+    if (t === "null" || (Array.isArray(t) && t.includes("null"))) {
+      return true;
+    }
+    return Object.values(node).some(hasNullTypeNode);
+  }
+  return false;
+}
+
+async function seedPart9Fixtures(
+  adapter: SqliteAdapterType,
+  backend: BackendKind,
+): Promise<void> {
+  await adapter.executeWriteQuery(`
+    CREATE TABLE docs_tbl (
+      id INTEGER PRIMARY KEY,
+      category TEXT NOT NULL,
+      doc TEXT NOT NULL,
+      tags TEXT
+    );
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO docs_tbl (id, category, doc, tags) VALUES
+      (1, 'alpha', '{"title":"First","active":true,"disabled":false,"empty":null,"nested":{"level1":{"level2":"deep"}},"big":"9007199254740993"}', '["sqlite","json"]'),
+      (2, 'alpha', '{"title":"Second","nested":{"num":42}}', '["alpha","beta","gamma"]'),
+      (3, 'beta', 'not valid json', '[]'),
+      (9007199254740995, 'big', '{"bigNum":-9007199254740995,"flag":true}', '["last"]');
+  `);
+
+  await adapter.executeWriteQuery(`
+    CREATE TABLE events_tbl (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      event_type TEXT NOT NULL,
+      meta TEXT
+    );
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO events_tbl (id, user_id, event_type, meta) VALUES
+      (1, 10, 'click', '{"author":"Alice","kind":"article"}'),
+      (2, 20, 'login', '{"author":"Bob","kind":"article"}'),
+      (3, 30, 'click', '{"author":"Carol","kind":"video"}'),
+      (4, 40, 'purchase', '{"author":"Alice","kind":"article"}'),
+      (5, 50, 'click', '{"author":"Eve","kind":"podcast"}');
+  `);
+
+  await adapter.executeWriteQuery(`
+    CREATE TABLE strict_docs (
+      id INTEGER PRIMARY KEY,
+      doc_text TEXT,
+      doc_blob BLOB,
+      num_col INTEGER,
+      gen_col TEXT GENERATED ALWAYS AS (json_extract(doc_text, '$.items')) VIRTUAL
+    ) STRICT;
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO strict_docs (id, doc_text, doc_blob, num_col)
+    VALUES (1, '{"items":[1,2]}', jsonb('{"items":["b1"],"author":"Zoe"}'), 10);
+  `);
+
+  await adapter.executeWriteQuery(`
+    CREATE TABLE "dot.docs" (
+      id INTEGER PRIMARY KEY,
+      "my.col" TEXT,
+      cat TEXT
+    );
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO "dot.docs" (id, "my.col", cat) VALUES
+      (1, '{"a":1,"b":2}', 'g1'),
+      (2, '{"c":3}', 'g1'),
+      (3, '{"d":4}', 'g2');
+  `);
+
+  await adapter.executeWriteQuery(`
+    CREATE TABLE kv_without_rowid (
+      k TEXT PRIMARY KEY,
+      payload TEXT NOT NULL
+    ) WITHOUT ROWID;
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO kv_without_rowid (k, payload) VALUES ('k1', '{"a":1,"tags":["x","y"]}');
+  `);
+
+  await adapter.executeWriteQuery(`
+    CREATE VIEW v_docs_alpha AS
+    SELECT id, doc, tags FROM docs_tbl WHERE category = 'alpha';
+  `);
+
+  if (backend === "native") {
+    await adapter.executeWriteQuery(`
+      CREATE VIRTUAL TABLE fts_docs USING fts5(title, body);
+    `);
+    await adapter.executeWriteQuery(`
+      INSERT INTO fts_docs (title, body) VALUES ('t1', '{"items":[1]}');
+    `);
+  }
+
+  const attachTool = adapter
+    .getToolDefinitions()
+    .find((t) => t.name === "sqlite_attach_database");
+  if (attachTool === undefined) {
+    throw new Error("Expected sqlite_attach_database tool definition");
+  }
+  const attachRes = await attachTool.handler(
+    { path: ":memory:", alias: "aux" },
+    {
+      timestamp: new Date(),
+      requestId: "attach-aux-p9",
+      scopes: ["read", "write", "admin"],
+    },
+  );
+  if (!isRecord(attachRes) || attachRes["success"] !== true) {
+    throw new Error("Failed to attach aux database");
+  }
+  await adapter.executeWriteQuery(`
+    CREATE TABLE aux.ext_docs (
+      id INTEGER PRIMARY KEY,
+      grp TEXT NOT NULL,
+      payload TEXT NOT NULL
+    );
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO aux.ext_docs (id, grp, payload) VALUES
+      (1, 'A', '{"k":"v1","items":["aux1"]}'),
+      (2, 'A', '{"k":"v2"}');
+  `);
+}
+
+const EXPECTED_EACH_PROPS = [
+  "table",
+  ...JSON_MERGE_TABLE_ALIASES,
+  "schema",
+  ...JSON_MERGE_SCHEMA_ALIASES,
+  "column",
+  ...JSON_MERGE_COLUMN_ALIASES,
+  "path",
+  "jsonPath",
+  "json_path",
+  "selectPath",
+  "select_path",
+  "selectPaths",
+  "select_paths",
+  "paths",
+  "expr",
+  "expression",
+  "targetPath",
+  "target_path",
+  "objectPath",
+  "object_path",
+  "arrayPath",
+  "array_path",
+  "conditions",
+  ...JSON_MERGE_CONDITIONS_ALIASES,
+  "whereClause",
+  ...JSON_MERGE_WHERE_ALIASES,
+  "limit",
+  ...JSON_GROUP_ARRAY_LIMIT_ALIASES,
+  "offset",
+  ...JSON_GROUP_ARRAY_OFFSET_ALIASES,
+] as const;
+
+const EXPECTED_GROUP_ARRAY_PROPS = [
+  "table",
+  ...JSON_MERGE_TABLE_ALIASES,
+  "schema",
+  ...JSON_MERGE_SCHEMA_ALIASES,
+  "valueColumn",
+  ...JSON_GROUP_ARRAY_VALUE_COLUMN_ALIASES,
+  "groupByColumn",
+  ...JSON_GROUP_ARRAY_GROUP_BY_ALIASES,
+  "allowExpressions",
+  ...JSON_GROUP_ARRAY_ALLOW_EXPRESSIONS_ALIASES,
+  "conditions",
+  ...JSON_MERGE_CONDITIONS_ALIASES,
+  "whereClause",
+  ...JSON_MERGE_WHERE_ALIASES,
+  "limit",
+  ...JSON_GROUP_ARRAY_LIMIT_ALIASES,
+  "offset",
+  ...JSON_GROUP_ARRAY_OFFSET_ALIASES,
+] as const;
+
+afterEach(() => {
+  clearToolScopes();
+});
+
+describe("Dual-schema MCP registration contracts (each & group_array)", () => {
+  it("JsonEachSchema and JsonGroupArraySchema emit strict JSON Schema with zero defaults, zero nulls, descriptions, and all aliases", () => {
+    for (const entry of [
+      {
+        name: "JsonEachSchema",
+        schema: JsonEachSchema,
+        expectedKeys: EXPECTED_EACH_PROPS,
+      },
+      {
+        name: "JsonGroupArraySchema",
+        schema: JsonGroupArraySchema,
+        expectedKeys: EXPECTED_GROUP_ARRAY_PROPS,
+      },
+    ] as const) {
+      expect(entry.schema instanceof z.ZodObject, entry.name).toBe(true);
+      const jsonSchema = z.toJSONSchema(entry.schema);
+      expect(jsonSchema["type"], entry.name).toBe("object");
+      expect(jsonSchema["additionalProperties"], entry.name).toBe(false);
+      expect(jsonSchema["required"], entry.name).toBeUndefined();
+      expect(collectSchemaKeys(jsonSchema, "default"), entry.name).toEqual([]);
+      expect(hasNullTypeNode(jsonSchema), entry.name).toBe(false);
+
+      const props = jsonSchema["properties"];
+      expect(isRecord(props), `${entry.name} properties`).toBe(true);
+      if (isRecord(props)) {
+        for (const key of entry.expectedKeys) {
+          const prop = props[key];
+          expect(isRecord(prop), `${entry.name} missing prop ${key}`).toBe(true);
+          if (isRecord(prop)) {
+            expect(
+              typeof prop["description"],
+              `${entry.name}.${key} should have description`,
+            ).toBe("string");
+            expect(
+              String(prop["description"] ?? "").length,
+              `${entry.name}.${key} non-empty description`,
+            ).toBeGreaterThan(0);
+          }
+        }
+        if (entry.name === "JsonEachSchema" && isRecord(props["path"])) {
+          expect(props["path"]["description"]).toBe(
+            "Path to expand (defaults to $)",
+          );
+        }
+      }
+
+      expect(entry.schema.safeParse({}).success, `${entry.name} {}`).toBe(true);
+      expect(
+        entry.schema.safeParse({
+          table: "docs_tbl",
+          bogusParam: true,
+        }).success,
+        `${entry.name} rejects unknown`,
+      ).toBe(false);
+    }
+
+    expect(
+      JsonEachSchema.safeParse({
+        table: "docs_tbl.doc",
+        path: null,
+        whereClause: null,
+        where: "   ",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      JsonGroupArraySchema.safeParse({
+        table: "events_tbl",
+        valueColumn: "user_id",
+        groupByColumn: null,
+        allowExpressions: null,
+        whereClause: null,
+        where: "   ",
+        limit: null,
+        offset: null,
+      }).success,
+    ).toBe(true);
+  });
+
+  it("preprocessors are idempotent, preserve _rawConditionMap, unpack option-conditions, coerce booleans/ints, and reject dirty containers", () => {
+    const eachRaw = {
+      tbl: ["docs"],
+      db: "aux",
+      col: ["doc"],
+      array_path: "  $.nested  ",
+      max_results: "5",
+      page_offset: 1n,
+      where_clause: null,
+    };
+    const eachOnce = preprocessJsonEachInput(eachRaw);
+    expect(eachOnce).toEqual({
+      table: "aux.docs",
+      column: "doc",
+      path: "  $.nested  ",
+      limit: "5",
+      offset: 1n,
+    });
+    expect(preprocessJsonEachInput(eachOnce)).toEqual(eachOnce);
+    expect(JsonEachPostPreprocessSchema.parse(eachOnce)).toEqual({
+      table: "aux.docs",
+      column: "doc",
+      path: "$.nested",
+      limit: 5,
+      offset: 1,
+    });
+
+    const eachSqlCond = JsonEachValidationSchema.parse({
+      table: "docs",
+      column: "tags",
+      filter: "id <= 2",
+    });
+    expect(eachSqlCond).toMatchObject({
+      table: "docs",
+      column: "tags",
+      whereClause: "id <= 2",
+      limit: 100,
+      offset: 0,
+    });
+
+    const eachUnpacked = preprocessJsonEachInput({
+      table: "docs",
+      conditions: { col: "tags", jsonPath: "$.items" },
+    });
+    expect(eachUnpacked).toEqual({
+      table: "docs",
+      column: "tags",
+      path: "$.items",
+    });
+
+    const gaRaw = {
+      tableName: ["events_tbl"],
+      database: new Set(["main"]),
+      valColumn: ["user_id"],
+      group: ["event_type"],
+      allowExpression: "yes",
+      max_rows: "15",
+      skip: 2n,
+      where_clause: null,
+    };
+    const gaOnce = preprocessJsonGroupArrayInput(gaRaw);
+    expect(gaOnce).toEqual({
+      table: "main.events_tbl",
+      valueColumn: "user_id",
+      groupByColumn: "event_type",
+      allowExpressions: "yes",
+      limit: "15",
+      offset: 2n,
+    });
+    expect(preprocessJsonGroupArrayInput(gaOnce)).toEqual(gaOnce);
+    expect(JsonGroupArrayPostPreprocessSchema.parse(gaOnce)).toEqual({
+      table: "main.events_tbl",
+      valueColumn: "user_id",
+      groupByColumn: "event_type",
+      allowExpressions: true,
+      limit: 15,
+      offset: 2,
+    });
+
+    const gaSwapped = preprocessJsonGroupArrayInput({
+      schema: "events_tbl",
+      table: "main",
+      col: "user_id",
+      allowExpressions: "0",
+      offset: -0,
+    });
+    expect(JsonGroupArrayValidationSchema.parse(gaSwapped)).toEqual({
+      table: "main.events_tbl",
+      valueColumn: "user_id",
+      allowExpressions: false,
+      limit: 100,
+      offset: 0,
+    });
+
+    const gaUnpacked = preprocessJsonGroupArrayInput({
+      table: "events_tbl",
+      conditions: { col: "user_id", groupBy: "event_type", topK: "3" },
+    });
+    expect(JsonGroupArrayPostPreprocessSchema.parse(gaUnpacked)).toEqual({
+      table: "events_tbl",
+      valueColumn: "user_id",
+      groupByColumn: "event_type",
+      allowExpressions: false,
+      limit: 3,
+      offset: 0,
+    });
+
+    const condArr = [{ column: "id", operator: "=", value: 1 }];
+    Object.defineProperty(condArr, "_rawConditionMap", {
+      value: { id: 1 },
+      enumerable: false,
+    });
+    const gaWithRaw = preprocessJsonGroupArrayInput({
+      table: "events_tbl",
+      valueColumn: "user_id",
+      conditions: condArr,
+    });
+    expect(isRecord(gaWithRaw)).toBe(true);
+    if (isRecord(gaWithRaw) && Array.isArray(gaWithRaw["conditions"])) {
+      expect(Reflect.get(gaWithRaw["conditions"], "_rawConditionMap")).toEqual({
+        id: 1,
+      });
+    }
+
+    const sym = Symbol("extra");
+    const dirtyArr = Object.assign(["events_tbl"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["user_id"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["id", 1]]), { [sym]: 1 });
+    const protoObj = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+
+    for (const bad of [
+      null,
+      [],
+      "events_tbl",
+      new Date(),
+      /rx/,
+      { [sym]: 1 },
+      protoObj,
+      { table: dirtyArr, valueColumn: "user_id" },
+      { table: "events_tbl", valueColumn: dirtySet },
+      { table: "events_tbl", valueColumn: "user_id", conditions: dirtyMap },
+      { table: "events_tbl", valueColumn: "user_id", allowExpressions: {} },
+      { table: "events_tbl", valueColumn: "user_id", limit: {} },
+    ]) {
+      expect(preprocessJsonGroupArrayInput(bad)).toBe(INVALID_JSON_CORE_INPUT);
+      expect(JsonGroupArrayValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+    }
+
+    for (const badEach of [
+      null,
+      [],
+      new Date(),
+      protoObj,
+      { [sym]: 1 },
+      { table: dirtyArr, column: "doc" },
+      { table: "docs_tbl", column: "doc", path: dirtySet },
+    ]) {
+      expect(preprocessJsonEachInput(badEach)).toBe(INVALID_JSON_CORE_INPUT);
+      expect(JsonEachValidationSchema.safeParse(badEach).success).toBe(false);
+    }
+
+    for (const badGaValues of [
+      { table: "events_tbl", valueColumn: "user_id", conditions: [] },
+      { table: "events_tbl", valueColumn: "user_id", whereClause: "   " },
+      { table: "events_tbl", valueColumn: "user_id", groupByColumn: "   " },
+      { table: "events_tbl", valueColumn: "user_id", allowExpressions: "" },
+      {
+        table: "events_tbl",
+        valueColumn: "user_id",
+        allowExpressions: "invalid",
+      },
+      { table: "events_tbl", valueColumn: "user_id", limit: 0 },
+      { table: "events_tbl", valueColumn: "user_id", limit: 10001 },
+      { table: "events_tbl", valueColumn: "user_id", limit: 2.5 },
+      { table: "events_tbl", valueColumn: "user_id", limit: "" },
+      { table: "events_tbl", valueColumn: "user_id", limit: "0x10" },
+      { table: "events_tbl", valueColumn: "user_id", offset: -1 },
+      { table: "events_tbl", valueColumn: "user_id", offset: 1.5 },
+      { table: "events_tbl", valueColumn: "user_id", unknownExtra: 1 },
+    ]) {
+      expect(JsonGroupArrayValidationSchema.safeParse(badGaValues).success).toBe(
+        false,
+      );
+    }
+
+    for (const badTuple of [
+      [],
+      new Set(),
+      Object.assign(["docs_tbl", "doc"], { extra: 1 }),
+      { table: Object.assign(new Set(["docs_tbl", "doc"]), { extra: 1 }) },
+      Object.assign(new Map([["table", "docs_tbl"]]), { [sym]: 1 }),
+      new Set([new Date()]),
+      protoObj,
+    ]) {
+      expect(unwrapCleanJsonTupleOrMap(badTuple, "each")).toBe(
+        INVALID_JSON_CORE_INPUT,
+      );
+      expect(unwrapCleanJsonTupleOrMap(badTuple, "groupArray")).toBe(
+        INVALID_JSON_CORE_INPUT,
+      );
+    }
+  });
+});
+
+describe.each(["native", "wasm"] as const)(
+  "E2E sqlite_json_each & sqlite_json_group_array (%s)",
+  (backend) => {
+    it("enforces live MCP schemas, executes happy paths/edge cases/domain errors, and maintains Code Mode parity", async () => {
+      const { adapter, cleanup } = await createBackendAdapter(backend);
+      await seedPart9Fixtures(adapter, backend);
+      const pair = await createMcpPair(adapter);
+
+      try {
+        // 1. Live tools/list JSON Schema audit
+        const listed = await pair.client.listTools();
+        for (const toolName of [
+          "sqlite_json_each",
+          "sqlite_json_group_array",
+        ] as const) {
+          const toolEntry = listed.tools.find((t) => t.name === toolName);
+          expect(toolEntry, `Missing ${toolName} in tools/list`).toBeDefined();
+          if (toolEntry) {
+            expect(toolEntry.inputSchema.additionalProperties).toBe(false);
+            expect(toolEntry.inputSchema.required).toBeUndefined();
+            expect(collectSchemaKeys(toolEntry.inputSchema, "default")).toEqual(
+              [],
+            );
+            expect(hasNullTypeNode(toolEntry.inputSchema)).toBe(false);
+          }
+        }
+
+        // 2. Empty object {} reaches handler and returns structured VALIDATION_ERROR; unknown key fails .strict()
+        for (const toolName of [
+          "sqlite_json_each",
+          "sqlite_json_group_array",
+        ] as const) {
+          const emptyRes = extractToolPayload(
+            await pair.client.callTool({ name: toolName, arguments: {} }),
+          );
+          expect(emptyRes).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
+          });
+
+          const strictRes = await pair.client.callTool({
+            name: toolName,
+            arguments: { table: "docs_tbl", bogusParam: true },
+          });
+          expect(strictRes.isError).toBe(true);
+          expect(extractToolPayload(strictRes)).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+        }
+
+        // 3. sqlite_json_each happy paths & edge cases
+        const eachNested = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_each",
+            arguments: {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.nested.level1",
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+          }),
+        );
+        expect(eachNested).toMatchObject({
+          success: true,
+          rowCount: 1,
+          elements: [
+            { row_id: 1, key: "level2", value: "deep", type: "text" },
+          ],
+        });
+
+        const eachTypes = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_each",
+            arguments: {
+              tableName: "docs_tbl",
+              col: "doc",
+              where: "id = 1",
+              maxResults: 6,
+            },
+          }),
+        );
+        expect(eachTypes["success"]).toBe(true);
+        expect(eachTypes["elements"]).toEqual([
+          { row_id: 1, key: "title", value: "First", type: "text" },
+          { row_id: 1, key: "active", value: true, type: "true" },
+          { row_id: 1, key: "disabled", value: false, type: "false" },
+          { row_id: 1, key: "empty", value: null, type: "null" },
+          {
+            row_id: 1,
+            key: "nested",
+            value: { level1: { level2: "deep" } },
+            type: "object",
+          },
+          { row_id: 1, key: "big", value: "9007199254740993", type: "text" },
+        ]);
+
+        const eachBigIntRow = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_each",
+            arguments: {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.bigNum",
+              conditions: [{ column: "category", operator: "=", value: "big" }],
+            },
+          }),
+        );
+        expect(eachBigIntRow).toMatchObject({
+          success: true,
+          rowCount: 1,
+          elements: [
+            {
+              row_id: "9007199254740995",
+              key: null,
+              value: "-9007199254740995",
+              type: "integer",
+            },
+          ],
+        });
+
+        const eachLastArray = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_each",
+            arguments: {
+              tbl: "docs_tbl",
+              field: "tags",
+              array_path: "$[#-1]",
+              whereClause: "id = 2",
+              limit: "2",
+              offset: 0,
+            },
+          }),
+        );
+        expect(eachLastArray).toMatchObject({
+          success: true,
+          rowCount: 1,
+          elements: [{ row_id: 2, key: null, value: "gamma", type: "text" }],
+        });
+
+        // STRICT table JSONB blob + generated column + dot.docs + WITHOUT ROWID + view + aux DB
+        const eachJsonb = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_each",
+            arguments: {
+              table: "strict_docs",
+              column: "doc_blob",
+              path: "$.items",
+            },
+          }),
+        );
+        expect(eachJsonb).toMatchObject({
+          success: true,
+          rowCount: 1,
+          elements: [{ row_id: 1, key: 0, value: "b1", type: "text" }],
+        });
+
+        const eachGenCol = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_each",
+            arguments: { table: "strict_docs", column: "gen_col" },
+          }),
+        );
+        expect(eachGenCol).toMatchObject({
+          success: true,
+          rowCount: 2,
+          elements: [
+            { row_id: 1, key: 0, value: 1, type: "integer" },
+            { row_id: 1, key: 1, value: 2, type: "integer" },
+          ],
+        });
+
+        const eachWithoutRowid = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_each",
+            arguments: { table: "kv_without_rowid", column: "payload" },
+          }),
+        );
+        expect(eachWithoutRowid).toMatchObject({
+          success: true,
+          rowCount: 2,
+          elements: [
+            { key: "a", value: 1, type: "integer" },
+            { key: "tags", value: ["x", "y"], type: "array" },
+          ],
+        });
+        expect(
+          Array.isArray(eachWithoutRowid["elements"]) &&
+            eachWithoutRowid["elements"].every(
+              (el) => isRecord(el) && !Object.hasOwn(el, "row_id"),
+            ),
+        ).toBe(true);
+
+        const eachView = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_each",
+            arguments: {
+              table: "v_docs_alpha",
+              column: "tags",
+              limit: 2,
+              offset: 1,
+            },
+          }),
+        );
+        expect(eachView).toMatchObject({
+          success: true,
+          rowCount: 2,
+          elements: [
+            { key: 1, value: "json", type: "text" },
+            { key: 0, value: "alpha", type: "text" },
+          ],
+        });
+        expect(
+          Array.isArray(eachView["elements"]) &&
+            eachView["elements"].every(
+              (el) => isRecord(el) && !Object.hasOwn(el, "row_id"),
+            ),
+        ).toBe(true);
+
+        const eachDotAndAux = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_each",
+            arguments: {
+              schema: "aux",
+              table: "ext_docs",
+              column: "payload",
+              path: "$.items",
+            },
+          }),
+        );
+        expect(eachDotAndAux).toMatchObject({
+          success: true,
+          rowCount: 1,
+          elements: [{ row_id: 1, key: 0, value: "aux1", type: "text" }],
+        });
+
+        const eachDotted = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_each",
+            arguments: {
+              table: "dot.docs",
+              column: "my.col",
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+          }),
+        );
+        expect(eachDotted).toMatchObject({
+          success: true,
+          rowCount: 2,
+          elements: [
+            { row_id: 1, key: "a", value: 1, type: "integer" },
+            { row_id: 1, key: "b", value: 2, type: "integer" },
+          ],
+        });
+
+        // 4. sqlite_json_group_array happy paths & edge cases
+        const gaGrouped = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_group_array",
+            arguments: {
+              tableName: "events_tbl",
+              valColumn: "user_id",
+              groupBy: "event_type",
+              conditions: [
+                { column: "event_type", operator: "IN", value: ["click", "login"] },
+              ],
+            },
+          }),
+        );
+        expect(gaGrouped).toMatchObject({
+          success: true,
+          rowCount: 2,
+          rows: [
+            { event_type: "click", array_result: [10, 30, 50] },
+            { event_type: "login", array_result: [20] },
+          ],
+        });
+
+        const gaExpressions = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_group_array",
+            arguments: {
+              table: "events_tbl",
+              column: "json_extract(meta, '$.author')",
+              groupColumn: "json_extract(meta, '$.kind')",
+              allowExpression: true,
+              conditions: [{ column: "id", operator: "<=", value: 3 }],
+              limit: 2,
+              offset: 1,
+            },
+          }),
+        );
+        expect(gaExpressions).toMatchObject({
+          success: true,
+          rowCount: 2,
+          rows: [
+            { group_val: "article", array_result: ["Bob"] },
+            { group_val: "video", array_result: ["Carol"] },
+          ],
+        });
+
+        const gaAux = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_group_array",
+            arguments: {
+              db: "aux",
+              table: "ext_docs",
+              valueColumn: "id",
+              groupByColumn: "grp",
+            },
+          }),
+        );
+        expect(gaAux).toMatchObject({
+          success: true,
+          rowCount: 1,
+          rows: [{ grp: "A", array_result: [1, 2] }],
+        });
+
+        const gaDotted = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_group_array",
+            arguments: {
+              table: "dot.docs",
+              valueColumn: "my.col",
+              groupByColumn: "dot.docs.cat",
+            },
+          }),
+        );
+        expect(gaDotted).toMatchObject({
+          success: true,
+          rowCount: 2,
+          rows: [
+            { cat: "g1", array_result: ['{"a":1,"b":2}', '{"c":3}'] },
+            { cat: "g2", array_result: ['{"d":4}'] },
+          ],
+        });
+
+        const gaEmptyFilter = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_group_array",
+            arguments: {
+              table: "events_tbl",
+              valueColumn: "user_id",
+              where: "event_type = 'none'",
+            },
+          }),
+        );
+        expect(gaEmptyFilter).toMatchObject({
+          success: true,
+          rowCount: 1,
+          rows: [{ array_result: [] }],
+        });
+
+        // 5. Domain & validation errors
+        const negativeCases = [
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "missing_tbl", column: "doc" },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "missing_col" },
+            code: "COLUMN_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: {
+              table: "kv_without_rowid",
+              column: "payload",
+              conditions: [{ column: "rowid", operator: "=", value: 1 }],
+            },
+            code: "COLUMN_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", whereClause: "   " },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              whereClause: "1=1; DROP TABLE docs_tbl",
+            },
+            code: "UNSAFE_WHERE_CLAUSE",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "missing_tbl", valueColumn: "user_id" },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl", valueColumn: "missing_col" },
+            code: "COLUMN_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "events_tbl",
+              valueColumn: "json_extract(meta, '$.author')",
+              allowExpressions: false,
+            },
+            code: "INVALID_IDENTIFIER",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "events_tbl",
+              valueColumn: "COUNT(*)",
+              allowExpressions: true,
+            },
+            code: "INVALID_EXPRESSION",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "events_tbl",
+              valueColumn: "(SELECT 1)",
+              allowExpressions: true,
+            },
+            code: "INVALID_EXPRESSION",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "events_tbl",
+              valueColumn: "user_id",
+              groupByColumn: "COUNT(*)",
+              allowExpressions: true,
+            },
+            code: "INVALID_EXPRESSION",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "events_tbl",
+              valueColumn: "user_id",
+              groupByColumn: "   ",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "events_tbl",
+              valueColumn: "user_id",
+              whereClause: "   ",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "events_tbl",
+              valueColumn: "user_id",
+              whereClause: "1=1; DROP TABLE events_tbl",
+            },
+            code: "UNSAFE_WHERE_CLAUSE",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "strict_docs",
+              valueColumn: "id",
+              groupByColumn: "doc_blob",
+            },
+            code: "JSON_PARSE_ERROR",
+          },
+        ];
+
+        for (const tc of negativeCases) {
+          const res = extractToolPayload(
+            await pair.client.callTool({
+              name: tc.tool,
+              arguments: tc.args,
+            }),
+          );
+          expect(res["success"], `${tc.tool} ${tc.code}`).toBe(false);
+          expect(res["code"], `${tc.tool} expected ${tc.code}`).toBe(tc.code);
+        }
+
+        for (const badPath of [
+          "",
+          "   ",
+          "missing_dollar",
+          "$.a[*]",
+          "$[-1]",
+          "$[#]",
+        ]) {
+          const res = extractToolPayload(
+            await pair.client.callTool({
+              name: "sqlite_json_each",
+              arguments: {
+                table: "docs_tbl",
+                column: "doc",
+                path: badPath,
+              },
+            }),
+          );
+          expect(res).toMatchObject({
+            success: false,
+            code: "INVALID_JSON_PATH",
+          });
+        }
+
+        if (backend === "native") {
+          const ftsEach = extractToolPayload(
+            await pair.client.callTool({
+              name: "sqlite_json_each",
+              arguments: {
+                table: "fts_docs",
+                column: "body",
+                path: "$.items",
+              },
+            }),
+          );
+          expect(ftsEach).toMatchObject({
+            success: true,
+            rowCount: 1,
+            elements: [{ key: 0, value: 1, type: "integer" }],
+          });
+        }
+
+        // 6. Direct handler container safety & Code Mode parity
+        const tools = adapter.getToolDefinitions();
+        const eachTool = tools.find((t) => t.name === "sqlite_json_each");
+        const gaTool = tools.find((t) => t.name === "sqlite_json_group_array");
+        expect(eachTool).toBeDefined();
+        expect(gaTool).toBeDefined();
+
+        const ctx: RequestContext = {
+          timestamp: new Date(),
+          requestId: "part9-direct-ctx",
+        };
+        if (eachTool && gaTool) {
+          const dirtyEachTuple = await eachTool.handler(
+            Object.assign(["docs_tbl", "doc"], { extra: 1 }),
+            ctx,
+          );
+          expect(dirtyEachTuple).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const dirtyGaTuple = await gaTool.handler(
+            Object.assign(["events_tbl", "user_id"], { extra: 1 }),
+            ctx,
+          );
+          expect(dirtyGaTuple).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const cleanEachTuple = await eachTool.handler(
+            ["docs_tbl", "doc", "$.nested.level1", { id: 1 }],
+            ctx,
+          );
+          expect(cleanEachTuple).toEqual({
+            success: true,
+            rowCount: 1,
+            elements: [
+              { row_id: 1, key: "level2", value: "deep", type: "text" },
+            ],
+          });
+
+          const cleanGaTuple = await gaTool.handler(
+            ["events_tbl", "user_id", "event_type", { id: 1 }],
+            ctx,
+          );
+          expect(cleanGaTuple).toEqual({
+            success: true,
+            rowCount: 1,
+            rows: [{ event_type: "click", array_result: [10] }],
+          });
+        }
+
+        const api = createSqliteApi(tools);
+        const cmEach = await api.json.each(
+          "docs_tbl",
+          "doc",
+          "$.nested.level1",
+          { id: 1 },
+        );
+        expect(cmEach).toEqual({
+          success: true,
+          rowCount: 1,
+          elements: [
+            { row_id: 1, key: "level2", value: "deep", type: "text" },
+          ],
+        });
+
+        const cmEachAux = await api.json.each("aux", "ext_docs", "payload", "$.items");
+        expect(cmEachAux).toEqual({
+          success: true,
+          rowCount: 1,
+          elements: [{ row_id: 1, key: 0, value: "aux1", type: "text" }],
+        });
+
+        const cmGa = await api.json.groupArray(
+          "events_tbl",
+          "user_id",
+          "event_type",
+          [{ column: "event_type", operator: "IN", value: ["click", "login"] }],
+        );
+        expect(cmGa).toEqual({
+          success: true,
+          rowCount: 2,
+          rows: [
+            { event_type: "click", array_result: [10, 30, 50] },
+            { event_type: "login", array_result: [20] },
+          ],
+        });
+
+        const cmGaAux = await api.json.groupArray("aux", "ext_docs", "id", "grp");
+        expect(cmGaAux).toEqual({
+          success: true,
+          rowCount: 1,
+          rows: [{ grp: "A", array_result: [1, 2] }],
+        });
+      } finally {
+        await pair.close();
+        await cleanup();
+      }
+    });
+  },
+);

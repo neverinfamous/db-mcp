@@ -26,18 +26,16 @@ import {
 import {
   JsonGroupArrayOutputSchema,
   JsonGroupArraySchema,
+  JsonGroupArrayValidationSchema,
+  preprocessJsonGroupArrayInput,
+  unwrapCleanJsonTupleOrMap,
 } from "../../schemas/json.js";
-import { resolveAliases } from "../../types.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
 import {
-  unwrapJsonTupleOrMapParams,
-  resolveConditionsPolymorphism,
   isRowidAlias,
-  unwrapSingleStringFields,
   resolveNormalizedConditions,
 } from "./helpers.js";
 import {
@@ -67,42 +65,21 @@ export function createJsonGroupArrayTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const aliasedParams = await resolveGroupArrayTableAndColumns(
-          adapter,
-          unwrapSingleStringFields(
-            preprocessTableParams(
-              resolveConditionsPolymorphism(
-                resolveAliases(
-                  unwrapJsonTupleOrMapParams(params, "groupArray"),
-                  {
-                    tableName: "table",
-                  name: "table",
-                  tbl: "table",
-                  column: "valueColumn",
-                  columnName: "valueColumn",
-                  col: "valueColumn",
-                  valColumn: "valueColumn",
-                  value: "valueColumn",
-                  groupBy: "groupByColumn",
-                  groupColumn: "groupByColumn",
-                  group: "groupByColumn",
-                  allowExpression: "allowExpressions",
-                  expressions: "allowExpressions",
-                  condition: "conditions",
-                  filter: "conditions",
-                  where: "whereClause",
-                  maxResults: "limit",
-                  maxRows: "limit",
-                  topK: "limit",
-                  skip: "offset",
-                  pageOffset: "offset",
-                }),
-              ),
-            ),
-            ["table", "valueColumn", "groupByColumn"],
-          ),
-        );
-        input = JsonGroupArraySchema.parse(aliasedParams);
+        const unwrapped = unwrapCleanJsonTupleOrMap(params, "groupArray");
+        if (typeof unwrapped === "symbol") {
+          input = JsonGroupArrayValidationSchema.parse(unwrapped);
+        } else {
+          const pre = preprocessJsonGroupArrayInput(unwrapped);
+          if (typeof pre === "symbol") {
+            input = JsonGroupArrayValidationSchema.parse(pre);
+          } else {
+            const aliasedParams = await resolveGroupArrayTableAndColumns(
+              adapter,
+              pre,
+            );
+            input = JsonGroupArrayValidationSchema.parse(aliasedParams);
+          }
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
