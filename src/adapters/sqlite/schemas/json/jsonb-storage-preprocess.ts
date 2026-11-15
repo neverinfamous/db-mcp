@@ -100,7 +100,7 @@ const CONDITION_INPUT_KEYS = new Set<string>([
 const isBinaryOrDateValue = (val: unknown): boolean =>
   val instanceof Date || ArrayBuffer.isView(val);
 
-const hasDeepDirtyOrProto = (
+export const hasDeepDirtyOrProto = (
   val: unknown,
   allowBinaryOrDate: boolean,
   seen = new Set<unknown>(),
@@ -265,9 +265,9 @@ const unpackSchemaTableTuple = (target: Record<string, unknown>): void => {
   }
 };
 
-const prepareJsonbOrStorageRecord = (
+export const prepareJsonbOrStorageRecord = (
   rawVal: unknown,
-  methodName: "jsonbConvert" | "storageInfo",
+  methodName: "jsonbConvert" | "storageInfo" | "normalizeColumn" | "securityScan",
   aliasGroups: readonly AliasGroup[],
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT => {
   if (rawVal === INVALID_JSON_CORE_INPUT) {
@@ -365,7 +365,7 @@ const normalizeFilterSlot = (rawVal: unknown, marker: unknown): unknown => {
   return normalizeCleanMapCondition(sanitized);
 };
 
-const finalizePostShiftFilterAndContainers = (
+export const finalizePostShiftFilterAndContainers = (
   safe: Record<string, unknown>,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT => {
   const incomingRawMap: unknown = Array.isArray(safe["conditions"])

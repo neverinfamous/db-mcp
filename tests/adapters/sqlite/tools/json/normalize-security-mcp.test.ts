@@ -1,0 +1,960 @@
+/**
+ * End-to-End Dual-Schema + MCP Protocol + Code Mode Parity Tests
+ * for `sqlite_json_normalize_column` and `sqlite_json_security_scan`.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  JSONB_COLUMN_ALIASES,
+  JSONB_CONDITIONS_ALIASES,
+  JSONB_CONVERT_VERSION_ALIASES,
+  JSONB_SCHEMA_ALIASES,
+  JSONB_TABLE_ALIASES,
+  JSONB_WHERE_ALIASES,
+  JSON_NORMALIZE_FORMAT_ALIASES,
+  JSON_STORAGE_SAMPLE_SIZE_ALIASES,
+  JsonNormalizeColumnPostPreprocessSchema,
+  JsonNormalizeColumnSchema,
+  JsonNormalizeColumnValidationSchema,
+  JsonSecurityScanPostPreprocessSchema,
+  JsonSecurityScanSchema,
+  JsonSecurityScanValidationSchema,
+  preprocessJsonNormalizeColumnInput,
+  preprocessJsonSecurityScanInput,
+} from "../../../../../src/adapters/sqlite/schemas/json.js";
+import { INVALID_JSON_CORE_INPUT } from "../../../../../src/adapters/sqlite/schemas/json/core-preprocess.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+
+function extractToolPayload(res: unknown): Record<string, unknown> {
+  if (isRecord(res)) {
+    if (isRecord(res["structuredContent"])) {
+      return res["structuredContent"];
+    }
+    const content = res["content"];
+    if (Array.isArray(content)) {
+      for (const item of content) {
+        if (isRecord(item) && typeof item["text"] === "string") {
+          const trimmed = item["text"].trim();
+          if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            const parsed: unknown = JSON.parse(trimmed);
+            if (isRecord(parsed)) {
+              return parsed;
+            }
+          }
+        }
+      }
+    }
+  }
+  return {};
+}
+
+function collectSchemaKeys(
+  node: unknown,
+  keyName: string,
+  out: string[] = [],
+): string[] {
+  if (!isRecord(node) && !Array.isArray(node)) {
+    return out;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      collectSchemaKeys(item, keyName, out);
+    }
+    return out;
+  }
+  for (const [k, v] of Object.entries(node)) {
+    if (k === keyName) {
+      out.push(String(v));
+    }
+    collectSchemaKeys(v, keyName, out);
+  }
+  return out;
+}
+
+function hasNullTypeNode(node: unknown): boolean {
+  if (!isRecord(node) && !Array.isArray(node)) {
+    return false;
+  }
+  if (Array.isArray(node)) {
+    return node.some(hasNullTypeNode);
+  }
+  const t = node["type"];
+  if (
+    t === "null" ||
+    (Array.isArray(t) && t.some((item) => item === "null"))
+  ) {
+    return true;
+  }
+  for (const v of Object.values(node)) {
+    if (hasNullTypeNode(v)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assertAllPropertiesDescribed(props: unknown): void {
+  expect(isRecord(props)).toBe(true);
+  if (!isRecord(props)) {
+    return;
+  }
+  for (const [propName, propDef] of Object.entries(props)) {
+    expect(isRecord(propDef), `${propName} should be a schema object`).toBe(
+      true,
+    );
+    if (isRecord(propDef)) {
+      expect(
+        typeof propDef["description"] === "string" &&
+          propDef["description"].trim().length > 0,
+        `${propName} should have a non-empty description`,
+      ).toBe(true);
+    }
+  }
+}
+
+const tempDirs: string[] = [];
+const openAdapters: Array<SqliteAdapter | NativeSqliteAdapter> = [];
+
+async function createBackendAdapter(backend: "native" | "wasm"): Promise<{
+  adapter: SqliteAdapter | NativeSqliteAdapter;
+  cleanup: () => Promise<void>;
+}> {
+  if (backend === "wasm") {
+    const adapter = new SqliteAdapter();
+    await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    openAdapters.push(adapter);
+    return {
+      adapter,
+      cleanup: async () => {
+        await adapter.disconnect();
+      },
+    };
+  }
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-norm-sec-"));
+  tempDirs.push(tmpDir);
+  const dbPath = path.join(tmpDir, "test.db");
+  const adapter = new NativeSqliteAdapter();
+  await adapter.connect({ type: "sqlite", connectionString: dbPath });
+  openAdapters.push(adapter);
+  return {
+    adapter,
+    cleanup: async () => {
+      await adapter.disconnect();
+    },
+  };
+}
+
+const openPairs: Array<{
+  client: Client;
+  server: McpServer;
+}> = [];
+
+async function createMcpPair(adapter: SqliteAdapter | NativeSqliteAdapter): Promise<{
+  client: Client;
+  server: McpServer;
+}> {
+  const server = new McpServer({ name: "test-server", version: "1.0.0" });
+  applyErrorPatch(server);
+  const filterConfig = parseToolFilter("json");
+  adapter.registerTools(server, filterConfig);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test-client", version: "1.0.0" });
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  openPairs.push({ client, server });
+  return { client, server };
+}
+
+afterEach(async () => {
+  while (openPairs.length > 0) {
+    const pair = openPairs.pop();
+    if (pair) {
+      await pair.client.close();
+      await pair.server.close();
+    }
+  }
+  while (openAdapters.length > 0) {
+    const adapter = openAdapters.pop();
+    if (adapter) {
+      await adapter.disconnect();
+    }
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  clearToolScopes();
+});
+
+describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () => {
+  it("exposes pure .strict() registration JSON Schemas with zero defaults, null types, or required fields", () => {
+    for (const schema of [JsonNormalizeColumnSchema, JsonSecurityScanSchema]) {
+      for (const ioMode of [undefined, "input" as const]) {
+        const jsonSchema =
+          ioMode === "input"
+            ? z.toJSONSchema(schema, { io: "input" })
+            : z.toJSONSchema(schema);
+        expect(jsonSchema.type).toBe("object");
+        expect(jsonSchema.additionalProperties).toBe(false);
+        expect(jsonSchema.required).toBeUndefined();
+        expect(collectSchemaKeys(jsonSchema, "default")).toEqual([]);
+        expect(hasNullTypeNode(jsonSchema)).toBe(false);
+        assertAllPropertiesDescribed(jsonSchema["properties"]);
+      }
+
+      expect(schema.safeParse({}).success).toBe(true);
+      expect(
+        schema.safeParse({ table: "docs", column: "doc", bogusKey: 1 }).success,
+      ).toBe(false);
+    }
+
+    const normProps = z.toJSONSchema(JsonNormalizeColumnSchema, { io: "input" })[
+      "properties"
+    ];
+    expect(isRecord(normProps)).toBe(true);
+    if (isRecord(normProps)) {
+      expect(normProps["outputFormat"]).toMatchObject({
+        type: "string",
+        enum: ["preserve", "text", "jsonb"],
+      });
+      for (const alias of [
+        ...JSONB_TABLE_ALIASES,
+        ...JSONB_SCHEMA_ALIASES,
+        ...JSONB_COLUMN_ALIASES,
+        ...JSON_NORMALIZE_FORMAT_ALIASES,
+        ...JSONB_CONDITIONS_ALIASES,
+        ...JSONB_WHERE_ALIASES,
+        ...JSONB_CONVERT_VERSION_ALIASES,
+      ]) {
+        expect(Object.hasOwn(normProps, alias)).toBe(true);
+      }
+    }
+
+    const secProps = z.toJSONSchema(JsonSecurityScanSchema, { io: "input" })[
+      "properties"
+    ];
+    expect(isRecord(secProps)).toBe(true);
+    if (isRecord(secProps)) {
+      expect(secProps["sampleSize"]).toMatchObject({
+        type: "number",
+      });
+      for (const alias of [
+        ...JSONB_TABLE_ALIASES,
+        ...JSONB_SCHEMA_ALIASES,
+        ...JSONB_COLUMN_ALIASES,
+        ...JSON_STORAGE_SAMPLE_SIZE_ALIASES,
+        ...JSONB_CONDITIONS_ALIASES,
+        ...JSONB_WHERE_ALIASES,
+      ]) {
+        expect(Object.hasOwn(secProps, alias)).toBe(true);
+      }
+    }
+  });
+
+  it("validates preprocess idempotency, _rawConditionMap preservation, alias normalization, and strict rejections", () => {
+    const condArr = [{ column: "id", operator: "=", value: 1 }];
+    Object.defineProperty(condArr, "_rawConditionMap", {
+      value: { id: 1 },
+      enumerable: false,
+      configurable: true,
+    });
+
+    const normSamples: readonly unknown[] = [
+      {
+        table_name: "docs",
+        db: "main",
+        column_name: "data",
+        format: ' "TEXT" ',
+        condition: condArr,
+        expected_version: 2n,
+      },
+      {
+        table: ["main", "docs"],
+        col: new Set(["data"]),
+        mode: new Set(["jsonb"]),
+        filter: { status: "active" },
+        version: "3",
+      },
+      new Map<string, unknown>([
+        ["tbl", "docs"],
+        ["data_column", "data"],
+        ["output_format", null],
+        ["where", "id > 0"],
+      ]),
+      {
+        collectionName: "docs",
+        jsonColumn: "data",
+        target_format: "",
+      },
+    ];
+
+    for (const raw of normSamples) {
+      const once = preprocessJsonNormalizeColumnInput(raw);
+      const twice = preprocessJsonNormalizeColumnInput(once);
+      expect(once).not.toBe(INVALID_JSON_CORE_INPUT);
+      expect(twice).toEqual(once);
+      expect(JsonNormalizeColumnPostPreprocessSchema.safeParse(once).success).toBe(
+        true,
+      );
+      expect(JsonNormalizeColumnValidationSchema.safeParse(raw).success).toBe(
+        true,
+      );
+    }
+
+    const withRawNorm = preprocessJsonNormalizeColumnInput({
+      table: "docs",
+      column: "data",
+      conditions: condArr,
+    });
+    expect(isRecord(withRawNorm)).toBe(true);
+    if (isRecord(withRawNorm) && Array.isArray(withRawNorm["conditions"])) {
+      expect(Reflect.get(withRawNorm["conditions"], "_rawConditionMap")).toEqual(
+        { id: 1 },
+      );
+    }
+
+    expect(
+      JsonNormalizeColumnValidationSchema.parse({
+        table: "docs",
+        column: "data",
+        format: "",
+      }).outputFormat,
+    ).toBe("preserve");
+
+    const secSamples: readonly unknown[] = [
+      {
+        tbl: "docs",
+        alias: "main",
+        field: "data",
+        max_results: "25",
+        condition: condArr,
+      },
+      {
+        table: ["main", "docs"],
+        column: "data",
+        limit: 10n,
+        where_clause: "id > 0",
+      },
+      new Map<string, unknown>([
+        ["name", new Set(["docs"])],
+        ["json_column", "data"],
+        ["sample", null],
+        ["filter", { kind: "event" }],
+      ]),
+    ];
+
+    for (const raw of secSamples) {
+      const once = preprocessJsonSecurityScanInput(raw);
+      const twice = preprocessJsonSecurityScanInput(once);
+      expect(once).not.toBe(INVALID_JSON_CORE_INPUT);
+      expect(twice).toEqual(once);
+      expect(JsonSecurityScanPostPreprocessSchema.safeParse(once).success).toBe(
+        true,
+      );
+      expect(JsonSecurityScanValidationSchema.safeParse(raw).success).toBe(
+        true,
+      );
+    }
+
+    class CustomBox {
+      table = "docs";
+      column = "data";
+    }
+    const dirtyArr = Object.assign(["docs", "data"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["docs"]), { extra: 1 });
+    const dirtyMap = Object.assign(
+      new Map([
+        ["table", "docs"],
+        ["column", "data"],
+      ]),
+      { extra: 1 },
+    );
+    const symObj: Record<string | symbol, unknown> = {
+      table: "docs",
+      column: "data",
+      [Symbol("secret")]: 1,
+    };
+    const protoObj = JSON.parse(
+      '{"table":"docs","column":"data","__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    const badShared: readonly unknown[] = [
+      {},
+      { table: "   ", column: "data" },
+      { table: "docs", column: "   " },
+      { table: "docs", column: "data", targetPath: "$.a" },
+      { table: "docs", column: "data", conditions: [] },
+      { table: "docs", column: "data", whereClause: "   " },
+      { table: "docs", column: "data", conditions: new Date() },
+      new Date(),
+      /docs/,
+      new Uint8Array([1, 2]),
+      new CustomBox(),
+      dirtyArr,
+      dirtySet,
+      dirtyMap,
+      symObj,
+      protoObj,
+      "docs",
+      123,
+    ];
+
+    for (const bad of [
+      ...badShared,
+      { table: "docs", column: "data", outputFormat: "xml" },
+      { table: "docs", column: "data", outputFormat: 123 },
+      { table: "docs", column: "data", outputFormat: [] },
+      { table: "docs", column: "data", expectedVersion: 0 },
+      { table: "docs", column: "data", expectedVersion: 1.5 },
+      { table: "docs", column: "data", expectedVersion: "0x10" },
+    ]) {
+      expect(
+        JsonNormalizeColumnValidationSchema.safeParse(bad).success,
+      ).toBe(false);
+    }
+
+    for (const bad of [
+      ...badShared,
+      { table: "docs", column: "data", sampleSize: 0 },
+      { table: "docs", column: "data", sampleSize: 10001 },
+      { table: "docs", column: "data", sampleSize: 1.5 },
+      { table: "docs", column: "data", sampleSize: "0xff" },
+      { table: "docs", column: "data", sampleSize: true },
+      { table: "docs", column: "data", sampleSize: [] },
+    ]) {
+      expect(JsonSecurityScanValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+    }
+  });
+
+  for (const backend of ["native", "wasm"] as const) {
+    it(`executes full MCP wire lifecycle, aliases, edge tables, OCC, error contracts, and Code Mode parity (${backend})`, async () => {
+      const { adapter } = await createBackendAdapter(backend);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE p12_docs (id INTEGER PRIMARY KEY, doc TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO p12_docs (id, doc) VALUES
+          (1, '{"z": 1, "password": "s1", "q": "SELECT * FROM users WHERE 1=1"}'),
+          (2, '{"a": 2, "bio": "<script>alert(1)</script>", "cmd": "; cat /etc/passwd"}'),
+          (3, '{"safe": true, "count": 42}'),
+          (4, '{malformed'),
+          (5, NULL)`,
+      );
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE "dot.test" ("my.col" TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.test" ("my.col") VALUES ('{"z":9,"a":1,"token":"t1"}')`,
+      );
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE p12_without_rowid (k TEXT PRIMARY KEY, data TEXT) WITHOUT ROWID`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO p12_without_rowid (k, data) VALUES ('k1', '{"z": 2, "a": 1}')`,
+      );
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE p12_occ (id INTEGER PRIMARY KEY, doc TEXT, _version INTEGER NOT NULL DEFAULT 1)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO p12_occ (id, doc, _version) VALUES (1, '{"b":2,"a":1}', 1), (2, '{"d":4,"c":3}', 2)`,
+      );
+
+      await adapter.executeWriteQuery(
+        `CREATE VIEW p12_view AS SELECT id, doc FROM p12_docs`,
+      );
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE p12_plain (id INTEGER PRIMARY KEY, label TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO p12_plain (id, label) VALUES (1, 'Widget')`,
+      );
+
+      const attachTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_attach_database");
+      expect(attachTool).toBeDefined();
+      if (attachTool) {
+        const attachRes = await attachTool.handler(
+          { path: ":memory:", alias: "auxdb" },
+          {
+            timestamp: new Date(),
+            requestId: "attach-aux-p12",
+            scopes: ["read", "write", "admin"],
+          },
+        );
+        expect(attachRes).toMatchObject({ success: true });
+      }
+      await adapter.executeWriteQuery(
+        `CREATE TABLE auxdb.ext_docs (id INTEGER PRIMARY KEY, payload TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO auxdb.ext_docs (id, payload) VALUES (1, '{"z":1,"a":2,"api_key":"k1"}')`,
+      );
+
+      const pair = await createMcpPair(adapter);
+
+      // 1. tools/list JSON Schema metadata check
+      const listRes = await pair.client.listTools();
+      for (const toolName of [
+        "sqlite_json_normalize_column",
+        "sqlite_json_security_scan",
+      ]) {
+        const listed = listRes.tools.find((t) => t.name === toolName);
+        expect(listed).toBeDefined();
+        if (listed) {
+          expect(listed.inputSchema.additionalProperties).toBe(false);
+          expect(listed.inputSchema.required).toBeUndefined();
+          expect(collectSchemaKeys(listed.inputSchema, "default")).toEqual([]);
+          expect(hasNullTypeNode(listed.inputSchema)).toBe(false);
+          assertAllPropertiesDescribed(listed.inputSchema.properties);
+        }
+      }
+
+      // 2. sqlite_json_security_scan happy paths, filters, dotted, WITHOUT ROWID, view, attached
+      const scanFull = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_security_scan",
+          arguments: { table_name: "p12_docs", data_column: "doc" },
+        }),
+      );
+      expect(scanFull).toMatchObject({
+        success: true,
+        scannedRows: 5,
+        riskLevel: "high",
+      });
+      const issues = scanFull["issues"];
+      expect(Array.isArray(issues)).toBe(true);
+      if (Array.isArray(issues)) {
+        const types = new Set(
+          issues.map((item) => (isRecord(item) ? String(item["type"]) : "")),
+        );
+        expect(types.has("sensitive_key")).toBe(true);
+        expect(types.has("sql_injection_pattern")).toBe(true);
+        expect(types.has("xss_pattern")).toBe(true);
+        expect(types.has("cmd_injection_pattern")).toBe(true);
+        expect(types.has("malformed_json")).toBe(true);
+      }
+
+      const scanSafeRow = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_security_scan",
+          arguments: {
+            table: "p12_docs",
+            column: "doc",
+            filter: { id: 3 },
+            max_results: "1",
+          },
+        }),
+      );
+      expect(scanSafeRow).toMatchObject({
+        success: true,
+        scannedRows: 1,
+        riskLevel: "low",
+      });
+      expect(scanSafeRow["issues"]).toBeUndefined();
+
+      const scanPlain = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_security_scan",
+          arguments: {
+            table: "p12_plain",
+            column: "label",
+            limit: 5,
+          },
+        }),
+      );
+      expect(scanPlain).toMatchObject({
+        success: true,
+        scannedRows: 1,
+        riskLevel: "medium",
+      });
+
+      const scanDotted = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_security_scan",
+          arguments: {
+            table: "dot.test",
+            column: "my.col",
+          },
+        }),
+      );
+      expect(scanDotted).toMatchObject({
+        success: true,
+        scannedRows: 1,
+        riskLevel: "medium",
+      });
+
+      const scanWithoutRowid = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_security_scan",
+          arguments: {
+            table: "p12_without_rowid",
+            column: "data",
+          },
+        }),
+      );
+      expect(scanWithoutRowid).toMatchObject({
+        success: true,
+        scannedRows: 1,
+        riskLevel: "low",
+      });
+
+      const scanView = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_security_scan",
+          arguments: {
+            table: "p12_view",
+            column: "doc",
+            where: "id = 3",
+          },
+        }),
+      );
+      expect(scanView).toMatchObject({
+        success: true,
+        scannedRows: 1,
+        riskLevel: "low",
+      });
+
+      const scanAttached = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_security_scan",
+          arguments: {
+            schema: "auxdb",
+            table: "ext_docs",
+            column: "payload",
+          },
+        }),
+      );
+      expect(scanAttached).toMatchObject({
+        success: true,
+        scannedRows: 1,
+        riskLevel: "medium",
+      });
+
+      // 3. sqlite_json_normalize_column happy paths, filters, OCC, dotted, WITHOUT ROWID, attached
+      const normFiltered = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_normalize_column",
+          arguments: {
+            table_name: "p12_docs",
+            col: "doc",
+            condition: [{ column: "id", operator: "=", value: 1 }],
+            format: ' "TEXT" ',
+          },
+        }),
+      );
+      expect(normFiltered).toMatchObject({
+        success: true,
+        normalized: 1,
+        total: 1,
+        outputFormat: "text",
+      });
+
+      // Idempotent second pass with preserve default
+      const normPreserveRepeat = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_normalize_column",
+          arguments: {
+            table: "p12_docs",
+            column: "doc",
+            whereClause: "id = 1",
+          },
+        }),
+      );
+      expect(normPreserveRepeat).toMatchObject({
+        success: true,
+        normalized: 0,
+        unchanged: 1,
+        outputFormat: "preserve",
+      });
+
+      const normDotted = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_normalize_column",
+          arguments: { table: "dot.test", column: "my.col" },
+        }),
+      );
+      expect(normDotted).toMatchObject({
+        success: true,
+        normalized: 1,
+        total: 1,
+      });
+
+      const normWithoutRowid = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_normalize_column",
+          arguments: { table: "p12_without_rowid", column: "data" },
+        }),
+      );
+      expect(normWithoutRowid).toMatchObject({
+        success: true,
+        normalized: 1,
+        total: 1,
+      });
+
+      const normAttached = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_normalize_column",
+          arguments: {
+            db: "auxdb",
+            table: "ext_docs",
+            column: "payload",
+          },
+        }),
+      );
+      expect(normAttached).toMatchObject({
+        success: true,
+        normalized: 1,
+        total: 1,
+      });
+
+      // OCC version conflict vs match
+      const occConflict = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_normalize_column",
+          arguments: {
+            table: "p12_occ",
+            column: "doc",
+            filter: { id: 1 },
+            version: 99,
+          },
+        }),
+      );
+      expect(occConflict).toMatchObject({
+        success: false,
+        code: "CONFLICT_ERROR",
+      });
+
+      const occOk = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_normalize_column",
+          arguments: {
+            table: "p12_occ",
+            column: "doc",
+            filter: { id: 1 },
+            expected_version: 1,
+          },
+        }),
+      );
+      expect(occOk).toMatchObject({
+        success: true,
+        normalized: 1,
+      });
+
+      // Format conversion to jsonb works on native SQLite 3.53+ (or structured VALIDATION_ERROR on older WASM)
+      const jsonbConv = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_normalize_column",
+          arguments: {
+            table: "p12_docs",
+            column: "doc",
+            filter: { id: 3 },
+            target_format: "jsonb",
+          },
+        }),
+      );
+      expect(typeof jsonbConv["success"]).toBe("boolean");
+
+      // 4. Structured domain errors over MCP wire (no raw -32602 leaks for validation/missing targets)
+      const domainErrorCases: ReadonlyArray<{
+        name: string;
+        args: Record<string, unknown>;
+        expectedCode: string;
+      }> = [
+        { name: "sqlite_json_security_scan", args: {}, expectedCode: "VALIDATION_ERROR" },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs", column: "doc", sampleSize: 0 },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs", column: "doc", sampleSize: 10001 },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs", column: "doc", conditions: [] },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs", column: "doc", whereClause: "   " },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: {
+            table: "p12_docs",
+            column: "doc",
+            whereClause: "1=1; DROP TABLE p12_docs",
+          },
+          expectedCode: "UNSAFE_WHERE_CLAUSE",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: {
+            table: "p12_docs",
+            column: "doc",
+            whereClause: "1=1; DROP TABLE p12_docs",
+          },
+          expectedCode: "UNSAFE_WHERE_CLAUSE",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "missing_tbl", column: "doc" },
+          expectedCode: "TABLE_NOT_FOUND",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs", column: "missing_col" },
+          expectedCode: "COLUMN_NOT_FOUND",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: {},
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", column: "doc", expectedVersion: 0 },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", column: "doc", conditions: [] },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", column: "doc", whereClause: "   " },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_view", column: "doc" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "sqlite_master", column: "sql" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_occ", column: "_version" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", column: "doc", expectedVersion: 1 },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "missing_tbl", column: "doc" },
+          expectedCode: "TABLE_NOT_FOUND",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", column: "missing_col" },
+          expectedCode: "COLUMN_NOT_FOUND",
+        },
+      ];
+
+      for (const tc of domainErrorCases) {
+        const res = extractToolPayload(
+          await pair.client.callTool({
+            name: tc.name,
+            arguments: tc.args,
+          }),
+        );
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe(tc.expectedCode);
+      }
+
+      // Unknown keys rejected by .strict()
+      const strictMcpRes = await pair.client.callTool({
+        name: "sqlite_json_normalize_column",
+        arguments: {
+          table: "p12_docs",
+          column: "doc",
+          targetPath: "$.a",
+        },
+      });
+      expect(strictMcpRes.isError).toBe(true);
+
+      // 5. Code Mode positional API parity
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const jsonApi = api.json as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const cmScanAttached = await jsonApi["securityScan"]?.(
+        "auxdb",
+        "ext_docs",
+        "payload",
+        5,
+      );
+      expect(cmScanAttached).toMatchObject({
+        success: true,
+        scannedRows: 1,
+        riskLevel: "medium",
+      });
+
+      const cmNormAttached = await jsonApi["normalize"]?.(
+        "auxdb",
+        "ext_docs",
+        "payload",
+        "text",
+      );
+      expect(cmNormAttached).toMatchObject({
+        success: true,
+        outputFormat: "text",
+      });
+
+      const cmSetNorm = await jsonApi["normalizeColumn"]?.({
+        schema: new Set(["auxdb"]),
+        tableName: ["ext_docs"],
+        columnName: new Set(["payload"]),
+        targetFormat: new Set(["preserve"]),
+      });
+      expect(cmSetNorm).toMatchObject({
+        success: true,
+        outputFormat: "preserve",
+      });
+
+      const cmInvalidFmt = await jsonApi["normalizeColumn"]?.(
+        "p12_docs",
+        "doc",
+        "bogus",
+      );
+      expect(cmInvalidFmt).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+    });
+  }
+});

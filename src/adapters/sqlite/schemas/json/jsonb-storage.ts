@@ -15,22 +15,22 @@ import {
   preprocessJsonbConvertInput,
 } from "./jsonb-storage-preprocess.js";
 
-const OptionalJsonbConditionsReg = z.preprocess(
+export const OptionalJsonbConditionsReg = z.preprocess(
   coerceJsonbConditionsReg,
   z.union([z.array(WhereConditionSchema), z.string()]).optional(),
 );
 
-const OptionalJsonbWhereReg = z.preprocess(
+export const OptionalJsonbWhereReg = z.preprocess(
   coerceJsonbWhereReg,
   z.union([z.string(), z.array(WhereConditionSchema)]).optional(),
 );
 
-const OptionalJsonbExpectedVersionReg = z.preprocess(
+export const OptionalJsonbExpectedVersionReg = z.preprocess(
   coerceJsonbExpectedVersion,
   z.number().optional(),
 );
 
-const OptionalStorageSampleSizeReg = z.preprocess(
+export const OptionalStorageSampleSizeReg = z.preprocess(
   coerceAnalyzeSampleSize,
   z.number().optional(),
 );

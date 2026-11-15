@@ -9,6 +9,9 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import {
   JsonNormalizeColumnOutputSchema,
   JsonNormalizeColumnSchema,
+  JsonNormalizeColumnValidationSchema,
+  prepareJsonNormalizeForShift,
+  type JsonNormalizeColumnInput,
 } from "../../schemas/json.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -27,17 +30,12 @@ import {
   ConflictError,
 } from "../../../../utils/errors/index.js";
 import { isJsonbSupported } from "../../json-utils.js";
-import { resolveAliases } from "../../types.js";
 import {
-  unwrapJsonTupleOrMapParams,
-  resolveConditionsPolymorphism,
-  unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -67,45 +65,24 @@ export function createJsonNormalizeColumnTool(
     annotations: write("Normalize JSON Column"),
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
-      let input;
+      let input: JsonNormalizeColumnInput;
       try {
-        const aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          await resolveAttachedSchemaPositionalShift(
+        const pre = prepareJsonNormalizeForShift(params);
+        if (typeof pre === "symbol") {
+          input = JsonNormalizeColumnValidationSchema.parse(pre);
+        } else {
+          const shifted = await resolveAttachedSchemaPositionalShift(
             adapter,
-            unwrapSingleStringFields(
-              preprocessTableParams(
-                resolveConditionsPolymorphism(
-                  resolveAliases(
-                    unwrapJsonTupleOrMapParams(params, "normalizeColumn"),
-                    {
-                    tableName: "table",
-                    name: "table",
-                    tbl: "table",
-                    collection: "table",
-                    collectionName: "table",
-                    columnName: "column",
-                    col: "column",
-                    jsonColumn: "column",
-                    field: "column",
-                    dataColumn: "column",
-                    format: "outputFormat",
-                    targetFormat: "outputFormat",
-                    mode: "outputFormat",
-                    condition: "conditions",
-                    filter: "conditions",
-                    where: "whereClause",
-                    version: "expectedVersion",
-                  }),
-                ),
-              ),
-              ["table", "column", "outputFormat"],
-            ),
+            pre,
             "outputFormat",
-          ),
-          "outputFormat",
-        );
-        input = JsonNormalizeColumnSchema.parse(aliasedParams);
+          );
+          const dotted = await resolveDottedTableColumnParam(
+            adapter,
+            shifted,
+            "outputFormat",
+          );
+          input = JsonNormalizeColumnValidationSchema.parse(dotted);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

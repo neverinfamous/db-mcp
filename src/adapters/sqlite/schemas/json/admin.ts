@@ -1,6 +1,18 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { coerceAnalyzeSampleSize } from "./admin-collection-coercers.js";
+import { sharedJsonTableAndColumnRegistrationFields } from "./core.js";
+import {
+  OptionalJsonbConditionsReg,
+  OptionalJsonbWhereReg,
+  OptionalStorageSampleSizeReg,
+} from "./jsonb-storage.js";
+import {
+  JSON_SECURITY_SCAN_ALIAS_GROUPS,
+  prepareJsonSecurityScanForShift,
+  preprocessJsonSecurityScanInput,
+} from "./normalize-security-preprocess.js";
 import {
   VALIDATE_JSON_ALIAS_GROUPS,
   preprocessValidateJsonInput,
@@ -25,25 +37,6 @@ export {
   type AnalyzeJsonSchemaInput,
   type CreateJsonCollectionInput,
 } from "./admin-collection.js";
-
-const coerceNumber = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "bigint") {
-    const num = Number(val);
-    return Number.isSafeInteger(num) ? num : val;
-  }
-  if (typeof val === "number") {
-    return Object.is(val, -0) ? 0 : val;
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim().replace(/^["'`]|["'`]$/g, "").trim();
-    if (trimmed === "") return undefined;
-    if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return val;
-    const num = Number(trimmed);
-    return isNaN(num) ? val : Object.is(num, -0) ? 0 : num;
-  }
-  return val;
-};
 
 export interface JsonPropertySchemaType {
   type: string;
@@ -201,57 +194,117 @@ export const ValidateJsonValidationSchema = z.preprocess(
   ValidateJsonPostPreprocessSchema,
 );
 
-export const JsonSecurityScanSchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("JSON column to scan for security issues"),
-  sampleSize: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int()
-      .min(1)
-      .max(10000)
-      .optional()
-      .default(100)
+export {
+  JSON_SECURITY_SCAN_ALIAS_GROUPS,
+  prepareJsonSecurityScanForShift,
+  preprocessJsonSecurityScanInput,
+};
+
+/**
+ * [BOUNDARY] Pure `.strict()` MCP registration schema for `sqlite_json_security_scan`.
+ * Exposes all documented aliases and descriptions with zero top-level
+ * preprocessors, zero `.default(...)` injectors, and zero `null` schema types.
+ */
+export const JsonSecurityScanSchema = z
+  .object({
+    ...sharedJsonTableAndColumnRegistrationFields,
+    sampleSize: OptionalStorageSampleSizeReg.describe(
+      "Number of rows to sample (default: 100, min: 1, max: 10000)",
+    ),
+    sample: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
+    sample_size: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
+    limit: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
+    maxRows: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
+    max_rows: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
+    maxResults: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
+    max_results: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
+    topK: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
+    top_k: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
+    conditions: OptionalJsonbConditionsReg.describe(
+      "Optional WHERE conditions (condition objects or equality map)",
+    ),
+    condition: OptionalJsonbConditionsReg.describe("Alias for conditions"),
+    filter: OptionalJsonbConditionsReg.describe("Alias for conditions"),
+    whereClause: OptionalJsonbWhereReg.describe(
+      "Optional SQL WHERE clause (deprecated; prefer conditions)",
+    ),
+    where: OptionalJsonbWhereReg.describe("Alias for whereClause"),
+    where_clause: OptionalJsonbWhereReg.describe("Alias for whereClause"),
+  })
+  .strict();
+
+/** Canonical strict post-preprocess contract for `sqlite_json_security_scan`. */
+export const JsonSecurityScanPostPreprocessSchema = z
+  .object({
+    table: z
+      .string({
+        error: (issue) =>
+          issue.input === undefined
+            ? "Table name is required"
+            : "Table name must be a string",
+      })
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
+    schema: z.string().optional().describe("Optional database schema"),
+    column: z
+      .string({
+        error: (issue) =>
+          issue.input === undefined
+            ? "Column name is required"
+            : "Column name must be a string",
+      })
+      .min(1, "Column name is required")
+      .refine((c) => c.trim().length > 0, {
+        message: "Column name cannot be empty",
+      })
+      .describe("JSON column to scan for security issues"),
+    sampleSize: z
+      .preprocess(
+        coerceAnalyzeSampleSize,
+        z
+          .number({ error: () => "sampleSize must be an integer" })
+          .int("sampleSize must be an integer")
+          .min(1, "sampleSize must be at least 1")
+          .max(10000, "sampleSize must be at most 10000")
+          .optional()
+          .default(100),
+      )
       .describe("Number of rows to sample"),
-  ),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided")
-        .optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .nullable()
-    .transform((v) => v ?? undefined)
-    .describe("Deprecated: Use conditions instead"),
-});
+    conditions: z
+      .preprocess(
+        normalizeConditions,
+        z
+          .array(WhereConditionSchema)
+          .min(1, "conditions cannot be empty when provided")
+          .optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    whereClause: z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional()
+      .describe("Deprecated: Use conditions instead"),
+  })
+  .strict();
+
+/** Handler-side validation schema for `sqlite_json_security_scan`. */
+export const JsonSecurityScanValidationSchema = z.preprocess(
+  preprocessJsonSecurityScanInput,
+  JsonSecurityScanPostPreprocessSchema,
+);
 
 // JsonValidatePathInput is re-exported above from ./validate-merge.js
 
 export type ValidateJsonInput = z.infer<typeof ValidateJsonValidationSchema>;
 
-export type JsonSecurityScanInput = z.infer<typeof JsonSecurityScanSchema>;
+export type JsonSecurityScanInput = z.infer<
+  typeof JsonSecurityScanPostPreprocessSchema
+>;
 
 export {
   JSON_STORAGE_INFO_ALIAS_GROUPS,

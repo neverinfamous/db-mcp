@@ -3,6 +3,9 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import {
   JsonSecurityScanOutputSchema,
   JsonSecurityScanSchema,
+  JsonSecurityScanValidationSchema,
+  prepareJsonSecurityScanForShift,
+  type JsonSecurityScanInput,
 } from "../../schemas/json.js";
 /**
  * JSON Security Scan Tool
@@ -21,17 +24,12 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { resolveAliases } from "../../types.js";
 import {
-  unwrapJsonTupleOrMapParams,
-  resolveConditionsPolymorphism,
-  unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -101,47 +99,25 @@ export function createJsonSecurityScanTool(
     requiredScopes: ["read"],
     annotations: readOnly("JSON Security Scan"),
     handler: async (params: unknown, _context: RequestContext) => {
-      let input;
+      let input: JsonSecurityScanInput;
 
       try {
-        const aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          await resolveAttachedSchemaPositionalShift(
+        const pre = prepareJsonSecurityScanForShift(params);
+        if (typeof pre === "symbol") {
+          input = JsonSecurityScanValidationSchema.parse(pre);
+        } else {
+          const shifted = await resolveAttachedSchemaPositionalShift(
             adapter,
-            unwrapSingleStringFields(
-              preprocessTableParams(
-                resolveConditionsPolymorphism(
-                  resolveAliases(
-                    unwrapJsonTupleOrMapParams(params, "securityScan"),
-                    {
-                    tableName: "table",
-                    name: "table",
-                    tbl: "table",
-                    collection: "table",
-                    collectionName: "table",
-                    columnName: "column",
-                    col: "column",
-                    jsonColumn: "column",
-                    field: "column",
-                    dataColumn: "column",
-                    sample: "sampleSize",
-                    limit: "sampleSize",
-                    maxRows: "sampleSize",
-                    maxResults: "sampleSize",
-                    topK: "sampleSize",
-                    condition: "conditions",
-                    filter: "conditions",
-                    where: "whereClause",
-                  }),
-                ),
-              ),
-              ["table", "column"],
-            ),
+            pre,
             "sampleSize",
-          ),
-          "sampleSize",
-        );
-        input = JsonSecurityScanSchema.parse(aliasedParams);
+          );
+          const dotted = await resolveDottedTableColumnParam(
+            adapter,
+            shifted,
+            "sampleSize",
+          );
+          input = JsonSecurityScanValidationSchema.parse(dotted);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

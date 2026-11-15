@@ -1097,11 +1097,10 @@ describe("JSON Operations Tools - Utility", () => {
   });
 
   describe("sqlite_json_normalize_column", () => {
-    it("should report normalization analysis", async () => {
+    it("should normalize JSON column with default preserve format", async () => {
       const result = (await tools.get("sqlite_json_normalize_column")?.({
         table: "json_docs",
         column: "data",
-        targetPath: "$.name",
       })) as {
         success: boolean;
         suggestions?: unknown[];
@@ -1111,11 +1110,11 @@ describe("JSON Operations Tools - Utility", () => {
       expect(result.success).toBe(true);
     });
 
-    it("should handle array paths", async () => {
+    it("should normalize JSON column with explicit preserve outputFormat", async () => {
       const result = (await tools.get("sqlite_json_normalize_column")?.({
         table: "json_docs",
         column: "data",
-        targetPath: "$.tags",
+        outputFormat: "preserve",
       })) as {
         success: boolean;
       };
