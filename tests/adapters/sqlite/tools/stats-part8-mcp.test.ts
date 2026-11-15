@@ -21,6 +21,7 @@ import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { createWindowRankTool } from "../../../../src/adapters/sqlite/tools/stats/window/rank.js";
 import { createWindowLagLeadTool } from "../../../../src/adapters/sqlite/tools/stats/window/lag-lead.js";
 import { asSqliteAdapter } from "../../../../src/adapters/sqlite-native/adapter-capabilities.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -133,6 +134,7 @@ describe("Stats Tools Part 8 (Window Rank & Lag/Lead MCP Transport)", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -525,6 +527,102 @@ describe("Stats Tools Part 8 (Window Rank & Lag/Lead MCP Transport)", () => {
     );
     expect(isRecord(wasmLagDbErr) ? wasmLagDbErr["code"] : "").toBe(
       "DATABASE_NOT_FOUND",
+    );
+  });
+
+  it("should reject invalid sort direction modifiers in both rank and lag_lead over MCP and WASM handlers", async () => {
+    for (const toolName of ["sqlite_window_rank", "sqlite_stats_windowRank"]) {
+      for (const badArgs of [
+        { table: "ranked_sales", orderBy: "score", direction: "INVALID_DIR" },
+        {
+          table: "ranked_sales",
+          orderBy: "score",
+          orderDirection: "ASC; DROP TABLE ranked_sales",
+        },
+        { table: "ranked_sales", orderBy: "score", sortOrder: "ASC NULLS" },
+        { table: "ranked_sales", orderBy: "score", dir: '""' },
+      ]) {
+        const res = await callMcp(toolName, badArgs);
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
+
+      const blankRes = await callMcp(toolName, {
+        table: "ranked_sales",
+        orderBy: "score",
+        direction: "   ",
+      });
+      expect(blankRes["success"]).toBe(true);
+    }
+
+    for (const toolName of [
+      "sqlite_window_lag_lead",
+      "sqlite_stats_windowLagLead",
+    ]) {
+      for (const badArgs of [
+        {
+          table: "ranked_sales",
+          column: "score",
+          orderBy: "id",
+          orderDirection: "INVALID_DIR",
+        },
+        {
+          table: "ranked_sales",
+          column: "score",
+          orderBy: "id",
+          sortOrder: "ASC; DROP TABLE ranked_sales",
+        },
+        {
+          table: "ranked_sales",
+          column: "score",
+          orderBy: "id",
+          orderDirection: "ASC NULLS",
+        },
+        {
+          table: "ranked_sales",
+          column: "score",
+          orderBy: "id",
+          sortOrder: '""',
+        },
+      ]) {
+        const res = await callMcp(toolName, badArgs);
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
+
+      const blankRes = await callMcp(toolName, {
+        table: "ranked_sales",
+        column: "score",
+        orderBy: "id",
+        orderDirection: "   ",
+      });
+      expect(blankRes["success"]).toBe(true);
+    }
+
+    const sqliteAdapter = asSqliteAdapter(adapter);
+    const statsRankTool = createWindowRankTool(sqliteAdapter);
+    const statsLagTool = createWindowLagLeadTool(sqliteAdapter);
+    const ctx = { timestamp: new Date(), requestId: "part8-dir-parity" };
+
+    const wasmRankInvalidDir = await statsRankTool.handler(
+      { table: "ranked_sales", orderBy: "score", sortOrder: "INVALID_DIR" },
+      ctx,
+    );
+    expect(isRecord(wasmRankInvalidDir) ? wasmRankInvalidDir["code"] : "").toBe(
+      "VALIDATION_ERROR",
+    );
+
+    const wasmLagInvalidDir = await statsLagTool.handler(
+      {
+        table: "ranked_sales",
+        column: "score",
+        orderBy: "id",
+        orderDirection: "ASC NULLS",
+      },
+      ctx,
+    );
+    expect(isRecord(wasmLagInvalidDir) ? wasmLagInvalidDir["code"] : "").toBe(
+      "VALIDATION_ERROR",
     );
   });
 });

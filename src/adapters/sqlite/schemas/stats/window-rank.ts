@@ -288,7 +288,19 @@ export function preprocessWindowRankPreSplit(raw: unknown): unknown {
       ) {
         return INVALID_STATS_INPUT;
       }
-      resolvedDir ??= dv;
+      const trimmed = dv.trim();
+      const clean = trimmed.replace(/^["'`]|["'`]$/g, "").trim();
+      if (
+        trimmed !== "" &&
+        !/^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
+          clean,
+        )
+      ) {
+        return INVALID_STATS_INPUT;
+      }
+      if (clean !== "") {
+        resolvedDir ??= clean;
+      }
     }
     Reflect.deleteProperty(obj, dirKey);
   }

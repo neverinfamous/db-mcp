@@ -322,6 +322,14 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
       new ArrayBuffer(4),
       { table: new Date(), orderBy: "price" },
       { table: "sales", orderBy: "price", rankType: new Date() },
+      { table: "sales", orderBy: "price", direction: "INVALID_DIR" },
+      {
+        table: "sales",
+        orderBy: "price",
+        orderDirection: "ASC; DROP TABLE sales",
+      },
+      { table: "sales", orderBy: "price", sortOrder: "ASC NULLS" },
+      { table: "sales", orderBy: "price", dir: '""' },
     ]) {
       expect(WindowRankValidationSchema.safeParse(badRank).success).toBe(false);
     }
@@ -369,6 +377,30 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
         orderBy: "id",
         defaultValue: new Date(),
       },
+      {
+        table: "sales",
+        column: "price",
+        orderBy: "id",
+        orderDirection: "INVALID_DIR",
+      },
+      {
+        table: "sales",
+        column: "price",
+        orderBy: "id",
+        sortOrder: "ASC; DROP TABLE sales",
+      },
+      {
+        table: "sales",
+        column: "price",
+        orderBy: "id",
+        orderDirection: "ASC NULLS",
+      },
+      {
+        table: "sales",
+        column: "price",
+        orderBy: "id",
+        sortOrder: '""',
+      },
       { table: "sales", column: "price", orderBy: "id", unknownKey: 1 },
       new Date(),
       /regex/,
@@ -395,5 +427,21 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
         direction: "invalid_dir",
       }).success,
     ).toBe(false);
+
+    const blankRankDir = WindowRankValidationSchema.parse({
+      table: "sales",
+      orderBy: "price",
+      direction: "   ",
+    });
+    expect(blankRankDir.orderBy).toBe("price");
+
+    const blankLagOrderDir = WindowLagLeadValidationSchema.parse({
+      table: "sales",
+      column: "price",
+      orderBy: "id",
+      orderDirection: "   ",
+      sortOrder: "  ",
+    });
+    expect(blankLagOrderDir.orderBy).toBe("id");
   });
 });
