@@ -9,11 +9,14 @@ import { getUniqueColumnNames } from "./helpers.js";
 import { parseJsonValue, isJsonbSupported } from "../../json-utils.js";
 import {
   JsonQuerySchema,
+  JsonQueryValidationSchema,
   JsonValidatePathSchema,
   JsonQueryOutputSchema,
   JsonValidatePathOutputSchema,
-  type JsonQueryInput,
+  type JsonQueryValidationInput,
 } from "../../schemas/json.js";
+import { INVALID_JSON_CORE_INPUT } from "../../schemas/json/core-preprocess.js";
+import { preprocessJsonQueryInput } from "../../schemas/json/select-query-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -35,7 +38,6 @@ import { quoteTableColumn } from "../core/convenience.js";
 import { validateColumnExists } from "../column-validation.js";
 import { Buffer } from "node:buffer";
 import {
-  resolveConditionsPolymorphism,
   resolveDottedTableColumnParam,
   resolveNormalizedConditions,
   unwrapSinglePathParam,
@@ -61,53 +63,34 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("JSON Query"),
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
-      let input: JsonQueryInput;
+      let input: JsonQueryValidationInput;
       try {
-        const queryAliasMap = {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          columnName: "column",
-          col: "column",
-          field: "column",
-          jsonColumn: "column",
-          dataColumn: "column",
-          filters: "filterPaths",
-          paths: "selectPaths",
-          path: "selectPaths",
-          selectPath: "selectPaths",
-          jsonPath: "selectPaths",
-          jsonPaths: "selectPaths",
-          keys: "selectPaths",
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-          maxResults: "limit",
-          maxRows: "limit",
-          topK: "limit",
-          skip: "offset",
-          pageOffset: "offset",
-        } as const;
-        let aliasedParams: unknown = preprocessTableParams(
-          unwrapSingleStringFields(
-            resolveAliases(
-              resolveConditionsPolymorphism(
-                resolveAliases(params, queryAliasMap),
-              ),
-              queryAliasMap,
-            ),
-            ["table"],
-          ),
-        );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-          "selectPaths",
-        );
-        aliasedParams = resolveConditionsPolymorphism(
-          unwrapSingleStringFields(aliasedParams, ["table", "column"]),
-        );
-        input = JsonQuerySchema.parse(aliasedParams);
+        const preprocessed = preprocessJsonQueryInput(params);
+        if (preprocessed === INVALID_JSON_CORE_INPUT) {
+          input = JsonQueryValidationSchema.parse(params);
+        } else {
+          const canPreprocessTable =
+            (preprocessed["table"] === undefined ||
+              typeof preprocessed["table"] === "string") &&
+            (preprocessed["column"] === undefined ||
+              typeof preprocessed["column"] === "string") &&
+            (preprocessed["schema"] === undefined ||
+              typeof preprocessed["schema"] === "string");
+          let aliasedParams: unknown = preprocessed;
+          if (canPreprocessTable) {
+            aliasedParams = preprocessTableParams(aliasedParams);
+            aliasedParams = await resolveDottedTableColumnParam(
+              adapter,
+              aliasedParams,
+              "selectPaths",
+            );
+            aliasedParams = unwrapSingleStringFields(aliasedParams, [
+              "table",
+              "column",
+            ]);
+          }
+          input = JsonQueryValidationSchema.parse(aliasedParams);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

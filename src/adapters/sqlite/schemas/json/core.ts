@@ -72,7 +72,7 @@ const optionalJsonRegConditions = z.preprocess(
   z.union([z.array(WhereConditionSchema), z.string()]).optional(),
 );
 
-const sharedJsonTableAndColumnRegistrationFields = {
+export const sharedJsonTableAndColumnRegistrationFields = {
   table: optionalJsonRegString.describe("Table name"),
   tableName: optionalJsonRegString.describe("Legacy alias for table"),
   table_name: optionalJsonRegString.describe("Alias for table"),
@@ -165,28 +165,6 @@ export const JsonInsertValidationSchema = z.preprocess(
   preprocessJsonInsertInput,
   JsonInsertPostPreprocessSchema,
 );
-
-const coerceDecimalInteger = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "string") {
-    val = val.trim().replace(/^["'`]|["'`]$/g, "").trim();
-  }
-  if (typeof val === "bigint") {
-    const num = Number(val);
-    return Number.isSafeInteger(num) ? num : val;
-  }
-  if (typeof val === "number") {
-    return Object.is(val, -0) ? 0 : val;
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed === "") return undefined;
-    if (!/^-?\d+$/.test(trimmed)) return val;
-    const num = Number(trimmed);
-    return isNaN(num) ? val : num;
-  }
-  return val;
-};
 
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_json_update`.
@@ -324,159 +302,7 @@ export function splitTopLevelCommaPaths(input: string): string[] {
   return parts;
 }
 
-const coercePathsArray = (val: unknown): unknown => {
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    val = Array.from(val as Iterable<unknown>);
-  }
-  if (val === null) return undefined;
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          return parsed.map((item: unknown) =>
-            typeof item === "string" && item.trim().startsWith("$")
-              ? item.trim()
-              : item,
-          );
-        }
-      } catch {
-        // Fall through to single path string
-      }
-    }
-    if (trimmed.includes(",")) {
-      const parts = splitTopLevelCommaPaths(trimmed);
-      if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
-        return parts;
-      }
-    }
-    return [trimmed.startsWith("$") ? trimmed : val];
-  }
-  if (Array.isArray(val)) {
-    return val.map((item: unknown) =>
-      typeof item === "string" && item.trim().startsWith("$")
-        ? item.trim()
-        : item,
-    );
-  }
-  return val;
-};
-
-export const JsonSelectSchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("JSON column name"),
-  paths: z
-    .preprocess(coercePathsArray, z.array(z.string()).max(100).optional())
-    .describe("JSON paths to extract"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided")
-        .optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)")
-    .nullable()
-    .transform((v) => v ?? undefined),
-  offset: z.preprocess(
-    coerceDecimalInteger,
-    z.number().int().min(0).optional().default(0),
-  ),
-  limit: z.preprocess(
-    coerceDecimalInteger,
-    z.number().int().min(1).max(10000).optional().default(100),
-  ),
-});
-
-export const JsonQuerySchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("JSON column name"),
-  filterPaths: z
-    .preprocess((val) => {
-      if (typeof val === "string") {
-        try {
-          if (val.trim() === "") return undefined;
-          return JSON.parse(val) as unknown;
-        } catch {
-          return val;
-        }
-      }
-      return val;
-    }, z.preprocess((v): unknown => (v instanceof Map || Object.prototype.toString.call(v) === "[object Map]" ? Object.fromEntries(v as Iterable<[string, unknown]>) : v !== null && typeof v === "object" && (v instanceof Set || Object.prototype.toString.call(v) === "[object Set]") ? Array.from(v as Iterable<unknown>) : v), z.record(z.string(), z.unknown(), { message: "filterPaths must be a JSON object" }).nullable().transform((v) => v ?? undefined).optional()))
-    .optional()
-    .describe("Path-value filters"),
-  selectPaths: z
-    .preprocess(coercePathsArray, z.array(z.string()).max(100).optional())
-    .describe("Paths to select"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided")
-        .optional(),
-    )
-    .describe("Optional WHERE conditions to combine with filterPaths"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Optional SQL WHERE clause for complex conditions (e.g. using json_extract)")
-    .nullable()
-    .transform((v) => v ?? undefined),
-  offset: z.preprocess(
-    coerceDecimalInteger,
-    z.number().int().min(0).optional().default(0),
-  ),
-  limit: z.preprocess(
-    coerceDecimalInteger,
-    z.number().int().min(1).max(10000).optional().default(100),
-  ),
-});
-
 export type JsonInsertInput = z.infer<typeof JsonInsertPostPreprocessSchema>;
 
 export type JsonUpdateInput = z.infer<typeof JsonUpdatePostPreprocessSchema>;
-
-export type JsonSelectInput = z.infer<typeof JsonSelectSchema>;
-
-export type JsonQueryInput = z.infer<typeof JsonQuerySchema>;
 

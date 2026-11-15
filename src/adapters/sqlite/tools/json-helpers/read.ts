@@ -10,8 +10,11 @@ import { parseJsonValue, isJsonbSupported } from "../../json-utils.js";
 import {
   JsonSelectOutputSchema,
   JsonSelectSchema,
-  type JsonSelectInput,
+  JsonSelectValidationSchema,
+  type JsonSelectValidationInput,
 } from "../../schemas/json.js";
+import { INVALID_JSON_CORE_INPUT } from "../../schemas/json/core-preprocess.js";
+import { preprocessJsonSelectInput } from "../../schemas/json/select-query-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -20,7 +23,6 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import {
   preprocessTableParams,
   resolveConvenienceTableTarget,
@@ -30,7 +32,6 @@ import { quoteTableColumn } from "../core/convenience.js";
 import { validateColumnExists } from "../column-validation.js";
 import { Buffer } from "node:buffer";
 import {
-  resolveConditionsPolymorphism,
   resolveDottedTableColumnParam,
   resolveNormalizedConditions,
   unwrapSingleStringFields,
@@ -70,53 +71,35 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("JSON Select"),
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
-      let input: JsonSelectInput;
+      let input: JsonSelectValidationInput;
 
       try {
-        const selectAliasMap = {
-          tableName: "table",
-          name: "table",
-          tbl: "table",
-          columnName: "column",
-          col: "column",
-          field: "column",
-          jsonColumn: "column",
-          dataColumn: "column",
-          path: "paths",
-          selectPaths: "paths",
-          selectPath: "paths",
-          jsonPath: "paths",
-          jsonPaths: "paths",
-          keys: "paths",
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-          maxResults: "limit",
-          maxRows: "limit",
-          topK: "limit",
-          skip: "offset",
-          pageOffset: "offset",
-        } as const;
-        let aliasedParams: unknown = preprocessTableParams(
-          unwrapSingleStringFields(
-            resolveAliases(
-              resolveConditionsPolymorphism(
-                resolveAliases(params, selectAliasMap),
-              ),
-              selectAliasMap,
-            ),
-            ["table"],
-          ),
-        );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-          "paths",
-        );
-        aliasedParams = resolveConditionsPolymorphism(
-          unwrapSingleStringFields(aliasedParams, ["table", "column"]),
-        );
-        input = JsonSelectSchema.parse(aliasedParams);
+        const preprocessed = preprocessJsonSelectInput(params);
+        if (preprocessed === INVALID_JSON_CORE_INPUT) {
+          input = JsonSelectValidationSchema.parse(params);
+        } else {
+          const canPreprocessTable =
+            (preprocessed["table"] === undefined ||
+              typeof preprocessed["table"] === "string") &&
+            (preprocessed["column"] === undefined ||
+              typeof preprocessed["column"] === "string") &&
+            (preprocessed["schema"] === undefined ||
+              typeof preprocessed["schema"] === "string");
+          let aliasedParams: unknown = preprocessed;
+          if (canPreprocessTable) {
+            aliasedParams = preprocessTableParams(aliasedParams);
+            aliasedParams = await resolveDottedTableColumnParam(
+              adapter,
+              aliasedParams,
+              "paths",
+            );
+            aliasedParams = unwrapSingleStringFields(aliasedParams, [
+              "table",
+              "column",
+            ]);
+          }
+          input = JsonSelectValidationSchema.parse(aliasedParams);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
