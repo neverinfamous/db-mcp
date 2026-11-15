@@ -1933,6 +1933,63 @@ describe("Introspection Schema Tools", () => {
       expect(sqlRes.summary.totalRisks).toBe(3);
       expect(sqlRes.summary.highestRisk).toBe("medium");
     });
+
+    it("detects ALTER TABLE risks with $ and non-ASCII column identifiers", async () => {
+      const result = (await tools.get("sqlite_migration_risks")?.({
+        statements: [
+          "ALTER TABLE departments RENAME col$1 TO col$2",
+          "ALTER TABLE departments RENAME café TO coffee",
+          "ALTER TABLE departments DROP $col",
+          "ALTER TABLE departments ALTER $col TYPE TEXT",
+          "ALTER TABLE departments MODIFY café TEXT",
+          "ALTER TABLE departments DROP CONSTRAINT fk_1",
+        ],
+      })) as {
+        success: boolean;
+        risks: { statement: string; riskLevel: string; category: string; description: string }[];
+        summary: { totalStatements: number; totalRisks: number; highestRisk: string };
+      };
+
+      expect(result.success).toBe(true);
+      expect(result.summary.totalStatements).toBe(6);
+      expect(result.summary.highestRisk).toBe("critical");
+
+      const renameDollar = result.risks.find((r) =>
+        r.statement.includes("RENAME col$1 TO col$2"),
+      );
+      expect(renameDollar?.riskLevel).toBe("medium");
+      expect(renameDollar?.category).toBe("alter_limitation");
+
+      const renameUnicode = result.risks.find((r) =>
+        r.statement.includes("RENAME café TO coffee"),
+      );
+      expect(renameUnicode?.riskLevel).toBe("medium");
+      expect(renameUnicode?.category).toBe("alter_limitation");
+
+      const dropDollar = result.risks.find((r) =>
+        r.statement.includes("DROP $col"),
+      );
+      expect(dropDollar?.riskLevel).toBe("high");
+      expect(dropDollar?.category).toBe("alter_limitation");
+
+      const alterDollar = result.risks.find((r) =>
+        r.statement.includes("ALTER $col TYPE TEXT"),
+      );
+      expect(alterDollar?.riskLevel).toBe("critical");
+      expect(alterDollar?.category).toBe("alter_limitation");
+
+      const modifyUnicode = result.risks.find((r) =>
+        r.statement.includes("MODIFY café TEXT"),
+      );
+      expect(modifyUnicode?.riskLevel).toBe("critical");
+      expect(modifyUnicode?.category).toBe("alter_limitation");
+
+      const dropConstraint = result.risks.find((r) =>
+        r.statement.includes("DROP CONSTRAINT fk_1"),
+      );
+      expect(dropConstraint?.riskLevel).toBe("critical");
+      expect(dropConstraint?.category).toBe("alter_limitation");
+    });
   });
 
   // ===========================================================================

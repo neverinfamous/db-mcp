@@ -162,7 +162,7 @@ function evaluateAlterTableRisks(
   const topLevelAlterAction = collapseParenthesizedGroups(alterAction);
 
   if (
-    /^(?:MODIFY|CHANGE|ALTER)\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(
+    /^(?:MODIFY|CHANGE|ALTER)\s+(?:COLUMN\s+)?(?:[A-Za-z0-9_$\u0080-\uFFFF]+|["'`[\]])/i.test(
       topLevelAlterAction,
     )
   ) {
@@ -182,7 +182,7 @@ function evaluateAlterTableRisks(
       "SQLite does not support dropping constraints (DROP CONSTRAINT, DROP PRIMARY KEY, DROP FOREIGN KEY) via ALTER TABLE.",
       "Create a new table without the constraint, copy data, drop old, and rename.",
     );
-  } else if (/^DROP\s+(?:COLUMN\s+)?(?:\w+|["'`[\]])/i.test(topLevelAlterAction)) {
+  } else if (/^DROP\s+(?:COLUMN\s+)?(?:[A-Za-z0-9_$\u0080-\uFFFF]+|["'`[\]])/i.test(topLevelAlterAction)) {
     addRisk(
       "high", "alter_limitation",
       "ALTER TABLE DROP COLUMN requires SQLite 3.35.0+. Older versions will fail.",
@@ -192,7 +192,7 @@ function evaluateAlterTableRisks(
 
   if (
     /^RENAME\s+COLUMN\b/i.test(topLevelAlterAction) ||
-    /^RENAME\s+(?!\bTO\b)(?:["'`[\]\w]+)\s+TO\b/i.test(topLevelAlterAction)
+    /^RENAME\s+(?!\bTO\b)(?:["'`[\]A-Za-z0-9_$\u0080-\uFFFF]+)\s+TO\b/i.test(topLevelAlterAction)
   ) {
     addRisk(
       "medium", "alter_limitation",
