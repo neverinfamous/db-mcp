@@ -465,6 +465,10 @@ describe("Stats Tools Part 9 (Window Running Total & Moving Average MCP Transpor
       ["sqlite_window_running_total", { table: "ledger", column: "amount", orderBy: "id; DROP TABLE ledger" }, "NATIVE_WINDOW_INVALID_ORDERBY"],
       ["sqlite_window_moving_avg", { table: "ledger", column: "amount", orderBy: "id", partitionBy: "dept || 'x'" }, "NATIVE_WINDOW_INVALID_PARTITIONBY"],
       ["sqlite_window_running_total", { table: "ledger", column: "amount", orderBy: "id", whereClause: "1=1; DROP TABLE ledger" }, "UNSAFE_WHERE_CLAUSE"],
+      ["sqlite_window_running_total", { table: "ledger", column: "amount", orderBy: "id", direction: "INVALID" }, "VALIDATION_ERROR"],
+      ["sqlite_window_running_total", { table: "ledger", column: "amount", orderBy: "id", dir: "SIDEWAYS" }, "VALIDATION_ERROR"],
+      ["sqlite_window_moving_avg", { table: "ledger", column: "amount", orderBy: "id", orderDirection: "SIDEWAYS" }, "VALIDATION_ERROR"],
+      ["sqlite_window_moving_avg", { table: "ledger", column: "amount", orderBy: "id", dir: '""' }, "VALIDATION_ERROR"],
     ];
     for (const [toolName, args, expectedCode] of errorCases) {
       expect((await callMcp(toolName, args))["code"]).toBe(expectedCode);
@@ -478,6 +482,18 @@ describe("Stats Tools Part 9 (Window Running Total & Moving Average MCP Transpor
     }
 
     // 4. Shared/WASM schema & alias parity
+    const wasmRtDirErr = await statsRtTool.handler(
+      { table: "ledger", column: "amount", orderBy: "id", direction: "INVALID" },
+      ctx,
+    );
+    expect(isRecord(wasmRtDirErr) ? wasmRtDirErr["code"] : "").toBe("VALIDATION_ERROR");
+
+    const wasmMaDirErr = await statsMaTool.handler(
+      { table: "ledger", column: "amount", orderBy: "id", dir: "SIDEWAYS" },
+      ctx,
+    );
+    expect(isRecord(wasmMaDirErr) ? wasmMaDirErr["code"] : "").toBe("VALIDATION_ERROR");
+
     const wasmRtDbErr = await statsRtTool.handler(
       { schema: "nonexistent_db", table: "ledger", column: "amount", orderBy: "id" },
       ctx,

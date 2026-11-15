@@ -304,10 +304,55 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", column: "amount", orderBy: "id", offset: -1 },
       { table: "sales", column: "amount", orderBy: "id", selectColumns: [] },
       { table: "sales", column: "amount", orderBy: "id", extraUnknown: 1 },
+      { table: "sales", column: "amount", orderBy: "id", direction: "INVALID" },
+      {
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+        orderDirection: "ASC; DROP TABLE sales",
+      },
+      {
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+        sortOrder: "ASC NULLS",
+      },
+      { table: "sales", column: "amount", orderBy: "id", dir: "SIDEWAYS" },
+      { table: "sales", column: "amount", orderBy: "id", dir: '""' },
+      { table: "sales", column: "amount", direction: "INVALID" },
     ]) {
       expect(
         WindowRunningTotalValidationSchema.safeParse(invalidRt).success,
       ).toBe(false);
+    }
+
+    for (const [validDirInput, expectedOrderBy] of [
+      [{ table: "sales.amount", orderBy: "id", dir: "'asc'" }, "id ASC"],
+      [
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          direction: "DESC NULLS LAST",
+        },
+        "id DESC NULLS LAST",
+      ],
+      [
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          orderDirection: "NULLS FIRST",
+        },
+        "id NULLS FIRST",
+      ],
+    ] as const) {
+      expect(
+        WindowRunningTotalValidationSchema.parse(validDirInput).orderBy,
+      ).toBe(expectedOrderBy);
+      expect(
+        WindowMovingAvgValidationSchema.parse(validDirInput).orderBy,
+      ).toBe(expectedOrderBy);
     }
 
     for (const invalidMa of [
@@ -321,6 +366,14 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", column: "amount", orderBy: "id", limit: 1001 },
       { table: "sales", column: "amount", orderBy: "id", offset: -2 },
       { table: "sales", column: "amount", orderBy: "id", selectColumns: [] },
+      { table: "sales", column: "amount", orderBy: "id", direction: "INVALID" },
+      {
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+        orderDirection: "SIDEWAYS",
+      },
+      { table: "sales", column: "amount", orderBy: "id", dir: '""' },
       { table: "sales", column: "amount", orderBy: "id", bogusProp: true },
     ]) {
       expect(WindowMovingAvgValidationSchema.safeParse(invalidMa).success).toBe(

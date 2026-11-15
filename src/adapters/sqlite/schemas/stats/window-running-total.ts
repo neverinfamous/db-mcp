@@ -144,14 +144,17 @@ export const WINDOW_RUNNING_TOTAL_ALIAS_MAP: Readonly<Record<string, string>> = 
   skip: "offset",
 };
 
-const isOrderDirectionModifier = (v: unknown): boolean =>
-  typeof v === "string" &&
-  /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
-    v
-      .trim()
-      .replace(/^["'`]|["'`]$/g, "")
-      .trim(),
-  );
+const CUMULATIVE_ORDER_DIRECTION_RE =
+  /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i;
+
+const normalizeOrderDirection = (
+  dv: string,
+): string | typeof INVALID_STATS_INPUT | undefined => {
+  const trimmed = dv.trim();
+  if (trimmed === "") return undefined;
+  const clean = trimmed.replace(/^["'`]|["'`]$/g, "").trim();
+  return CUMULATIVE_ORDER_DIRECTION_RE.test(clean) ? clean : INVALID_STATS_INPUT;
+};
 
 export function wasCumulativeSelectColumnsSingleString(
   raw: unknown,
@@ -268,8 +271,12 @@ export function preprocessCumulativeWindowPreSplit(
       ) {
         return INVALID_STATS_INPUT;
       }
-      if (dirKey !== "dir" ? dv.trim() !== "" : isOrderDirectionModifier(dv)) {
-        resolvedDir ??= dv;
+      const normalizedDir = normalizeOrderDirection(dv);
+      if (normalizedDir === INVALID_STATS_INPUT) {
+        return INVALID_STATS_INPUT;
+      }
+      if (normalizedDir !== undefined) {
+        resolvedDir ??= normalizedDir;
       }
     }
     Reflect.deleteProperty(obj, dirKey);
