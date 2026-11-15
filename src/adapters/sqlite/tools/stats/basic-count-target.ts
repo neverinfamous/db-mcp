@@ -135,6 +135,12 @@ export async function assertDynamicNumericColumn(
       typeof r["name"] === "string" &&
       r["name"].toLowerCase() === resolvedCol.toLowerCase(),
   );
+  if (
+    matchedRow === undefined &&
+    /^(rowid|_rowid_|oid)$/i.test(resolvedCol)
+  ) {
+    return;
+  }
   const declType =
     typeof matchedRow?.["type"] === "string"
       ? matchedRow["type"].trim().toLowerCase()
@@ -256,6 +262,12 @@ export async function assertGroupByDynamicNumericColumn(
       typeof r["name"] === "string" &&
       r["name"].toLowerCase() === resolvedCol.toLowerCase(),
   );
+  if (
+    matchedRow === undefined &&
+    /^(rowid|_rowid_|oid)$/i.test(resolvedCol)
+  ) {
+    return;
+  }
   const declType =
     typeof matchedRow?.["type"] === "string"
       ? matchedRow["type"].trim().toLowerCase()

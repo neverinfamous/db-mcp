@@ -14,6 +14,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import {
   createTestAdapter,
@@ -130,6 +131,7 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -314,6 +316,30 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
     expect(isRecord(ftsNumOk["stats"]) ? ftsNumOk["stats"]["avg"] : null).toBe(
       20,
     );
+
+    await adapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE empty_docs_fts USING fts5(title, body)",
+    );
+
+    const emptyFtsTextErr = await callMcp("sqlite_stats_basic", {
+      table: "empty_docs_fts",
+      column: "title",
+    });
+    expect(emptyFtsTextErr["success"]).toBe(false);
+    expect(emptyFtsTextErr["code"]).toBe("VALIDATION_ERROR");
+
+    for (const rowidCol of ["rowid", "_rowid_", "oid"]) {
+      const emptyFtsRowidOk = await callMcp("sqlite_stats_basic", {
+        table: "empty_docs_fts",
+        column: rowidCol,
+      });
+      expect(emptyFtsRowidOk["success"]).toBe(true);
+      expect(
+        isRecord(emptyFtsRowidOk["stats"])
+          ? emptyFtsRowidOk["stats"]["count"]
+          : null,
+      ).toBe(0);
+    }
 
     await adapter.executeWriteQuery(
       "CREATE VIEW v_sales_expr AS SELECT UPPER(product) AS upper_prod, price * 2 AS doubled_price FROM sales",
