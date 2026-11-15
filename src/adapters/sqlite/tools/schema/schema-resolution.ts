@@ -231,7 +231,7 @@ export async function resolveExplicitSchema(
         : `Invalid schema name '${rawSchemaInput}': must be a non-empty string without null bytes`;
     throw new ValidationError(errorMsg);
   }
-  const rawSchema = unquoteIdentifier(rawSchemaInput).trim();
+  const rawSchema = unquoteIdentifier(rawSchemaInput.trim()).trim();
   const schemas = await getDatabaseSchemas(adapter);
   const matched = schemas.find(
     (s) => s.toLowerCase() === rawSchema.toLowerCase(),

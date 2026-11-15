@@ -68,7 +68,7 @@ export async function resolveSwappedSchemaAndTable(
         );
         let shouldSwap = (checkRes.rows?.length ?? 0) > 0;
         if (!shouldSwap) {
-          const unquotedTbl = unquoteIdentifier(rawTableInput);
+          const unquotedTbl = unquoteIdentifier(rawTableInput.trim());
           const mainRes = await adapter.executeReadQuery(
             "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
             [unquotedTbl],
@@ -92,8 +92,8 @@ export async function resolveSwappedSchemaAndTable(
       } catch (swappedErr: unknown) {
         if (swappedErr instanceof ResourceNotFoundError) {
           try {
-            const unquotedSchemaAsTbl = unquoteIdentifier(rawSchemaInput);
-            const unquotedTbl = unquoteIdentifier(rawTableInput);
+            const unquotedSchemaAsTbl = unquoteIdentifier(rawSchemaInput.trim());
+            const unquotedTbl = unquoteIdentifier(rawTableInput.trim());
             const sMain = await adapter.executeReadQuery(
               "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
               [unquotedSchemaAsTbl],

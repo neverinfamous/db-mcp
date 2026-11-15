@@ -100,8 +100,9 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
             );
           }
 
-          const entirelyQuoted = isEntirelyQuotedIdentifier(input.table.trim());
-          const parsed = parseTableReference(input.table);
+          const trimmedTableInput = input.table.trim();
+          const entirelyQuoted = isEntirelyQuotedIdentifier(trimmedTableInput);
+          const parsed = parseTableReference(trimmedTableInput);
           const knownSchemas = await getDatabaseSchemas(adapter);
           const hasKnownTableSchema =
             !entirelyQuoted &&
@@ -115,7 +116,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
             parsed.schema !== undefined &&
             parsed.schema.toLowerCase() !== schemaPrefix.toLowerCase()
           ) {
-            const literalCandidate = `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(input.table))}`;
+            const literalCandidate = `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(trimmedTableInput))}`;
             try {
               const resolvedLiteral = await validateTableExists(adapter, literalCandidate);
               actualTableName = resolvedLiteral.table;
@@ -123,7 +124,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
             } catch {
               if (schemaPrefix.toLowerCase() === "temp") {
                 try {
-                  const resolvedMain = await validateTableExists(adapter, input.table);
+                  const resolvedMain = await validateTableExists(adapter, trimmedTableInput);
                   actualTableName = resolvedMain.table;
                 } catch (err: unknown) {
                   return formatHandlerError(err);
@@ -139,8 +140,8 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           } else {
             const tableRefToValidate =
               schemaPrefix !== null && !hasKnownTableSchema
-                ? `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(input.table))}`
-                : input.table;
+                ? `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(trimmedTableInput))}`
+                : trimmedTableInput;
             const rawTableForError = input.table;
             const normalizeTableNotFoundError = (err: unknown): unknown =>
               err instanceof ResourceNotFoundError && err.code === "TABLE_NOT_FOUND"
@@ -160,7 +161,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
               const resolved = await validateTableExists(adapter, tableRefToValidate);
               actualTableName = resolved.table;
               resolvedTableSchema = resolved.schema;
-              const unquotedRawTable = unquoteIdentifier(input.table.trim());
+              const unquotedRawTable = unquoteIdentifier(trimmedTableInput);
               if (
                 schemaPrefix !== null ||
                 (!entirelyQuoted &&
@@ -180,7 +181,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                 !hasKnownTableSchema
               ) {
                 try {
-                  const resolvedFallback = await validateTableExists(adapter, input.table);
+                  const resolvedFallback = await validateTableExists(adapter, trimmedTableInput);
                   actualTableName = resolvedFallback.table;
                 } catch {
                   return formatHandlerError(normalizeTableNotFoundError(error));
@@ -190,7 +191,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                 entirelyQuoted
               ) {
                 const parsedUnquoted = parseTableReference(
-                  unquoteIdentifier(input.table.trim()),
+                  unquoteIdentifier(trimmedTableInput),
                 );
                 const unquotedSchemaMatched =
                   parsedUnquoted.schema !== undefined &&
@@ -231,7 +232,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                     ),
                   );
                 } else if (schemaPrefix === null && parsed.schema === undefined) {
-                  const cleanTarget = unquoteIdentifier(input.table.trim()).trim();
+                  const cleanTarget = unquoteIdentifier(trimmedTableInput).trim();
                   const matchedDb = knownSchemas.find(
                     (s) => s.toLowerCase() === cleanTarget.toLowerCase(),
                   );
@@ -249,7 +250,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                 schemaPrefix === null &&
                 parsed.schema === undefined
               ) {
-                const cleanTarget = unquoteIdentifier(input.table.trim()).trim();
+                const cleanTarget = unquoteIdentifier(trimmedTableInput).trim();
                 const matchedDb = knownSchemas.find(
                   (s) => s.toLowerCase() === cleanTarget.toLowerCase(),
                 );

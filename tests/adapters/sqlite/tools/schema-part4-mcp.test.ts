@@ -22,6 +22,7 @@ import {
   ListTriggersValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -137,6 +138,7 @@ describe("Schema Tools Part 4 (Drop Index & List Triggers MCP Contract)", () => 
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -413,6 +415,131 @@ describe("Schema Tools Part 4 (Drop Index & List Triggers MCP Contract)", () => 
       }),
     );
     expect(tempScoped["count"]).toBe(1);
+  });
+
+  it("handles padded and quoted table/schema parameters in sqlite_list_triggers and sqlite_drop_index", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE _tmp_pad_orders (id INTEGER PRIMARY KEY, status TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "dot.pad_orders" (id INTEGER PRIMARY KEY, status TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER tr_pad_main AFTER INSERT ON _tmp_pad_orders BEGIN SELECT 1; END",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TRIGGER tr_pad_temp AFTER INSERT ON _tmp_pad_orders BEGIN SELECT 1; END",
+    );
+    await adapter.executeWriteQuery(
+      'CREATE TRIGGER tr_pad_dot AFTER INSERT ON "dot.pad_orders" BEGIN SELECT 1; END',
+    );
+
+    const paddedSchemaOnly = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { schema: ' "main" ' },
+      }),
+    );
+    expect(paddedSchemaOnly["success"]).toBe(true);
+    const schemaTriggerNames = Array.isArray(paddedSchemaOnly["triggers"])
+      ? paddedSchemaOnly["triggers"].map((t) =>
+          isRecord(t) ? t["name"] : undefined,
+        )
+      : [];
+    expect(schemaTriggerNames).toContain("tr_pad_main");
+    expect(schemaTriggerNames).toContain("tr_pad_dot");
+    expect(schemaTriggerNames).not.toContain("tr_pad_temp");
+
+    const paddedSchemaWithTable = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { table: "_tmp_pad_orders", schema: ' "main" ' },
+      }),
+    );
+    expect(paddedSchemaWithTable["count"]).toBe(1);
+    const firstPadTable = Array.isArray(paddedSchemaWithTable["triggers"])
+      ? paddedSchemaWithTable["triggers"][0]
+      : undefined;
+    expect(isRecord(firstPadTable) && firstPadTable["name"]).toBe("tr_pad_main");
+
+    const paddedTable = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { table: " _tmp_pad_orders ", schema: "main" },
+      }),
+    );
+    expect(paddedTable["count"]).toBe(1);
+
+    const paddedDotted = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { table: ' "dot.pad_orders" ', schema: "main" },
+      }),
+    );
+    expect(paddedDotted["count"]).toBe(1);
+    const firstDotted = Array.isArray(paddedDotted["triggers"])
+      ? paddedDotted["triggers"][0]
+      : undefined;
+    expect(isRecord(firstDotted) && firstDotted["name"]).toBe("tr_pad_dot");
+
+    const paddedQualified = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { table: ' "main"."_tmp_pad_orders" ' },
+      }),
+    );
+    expect(paddedQualified["count"]).toBe(1);
+    const firstQualified = Array.isArray(paddedQualified["triggers"])
+      ? paddedQualified["triggers"][0]
+      : undefined;
+    expect(isRecord(firstQualified) && firstQualified["name"]).toBe(
+      "tr_pad_main",
+    );
+
+    const paddedQualifiedWithSchema = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { table: ' "main"."_tmp_pad_orders" ', schema: "main" },
+      }),
+    );
+    expect(paddedQualifiedWithSchema["count"]).toBe(1);
+
+    const paddedSwapped = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { table: ' "main" ', schema: ' "_tmp_pad_orders" ' },
+      }),
+    );
+    expect(paddedSwapped["count"]).toBe(1);
+    const firstSwapped = Array.isArray(paddedSwapped["triggers"])
+      ? paddedSwapped["triggers"][0]
+      : undefined;
+    expect(isRecord(firstSwapped) && firstSwapped["name"]).toBe("tr_pad_main");
+
+    const paddedMissingDb = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { table: ' "missing_db_xyz"."_tmp_pad_orders" ' },
+      }),
+    );
+    expect(paddedMissingDb["success"]).toBe(false);
+    expect(paddedMissingDb["code"]).toBe("DATABASE_NOT_FOUND");
+    expect(
+      isRecord(paddedMissingDb["details"]) &&
+        paddedMissingDb["details"]["resourceName"],
+    ).toBe("missing_db_xyz");
+
+    const paddedDropIdx = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_drop_index",
+        arguments: {
+          indexName: "missing_idx_xyz",
+          schema: ' "main" ',
+          ifExists: true,
+        },
+      }),
+    );
+    expect(paddedDropIdx["success"]).toBe(true);
   });
 
   it("should enforce autoindex, SpatiaLite, shadow-table, missing-resource, and strict validation errors over MCP", async () => {
