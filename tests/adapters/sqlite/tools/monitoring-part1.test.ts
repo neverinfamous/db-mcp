@@ -11,10 +11,38 @@ import {
   WalSizeSchema,
 } from "../../../../src/adapters/sqlite/schemas/monitoring.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
+import { isRecord } from "../../../../src/utils/type-guards.js";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+
+function extractToolPayload(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  if (isRecord(callResult.structuredContent)) {
+    return callResult.structuredContent;
+  }
+  const content = Array.isArray(callResult.content) ? callResult.content : [];
+  const first: unknown = content[0];
+  if (isRecord(first) && typeof first["text"] === "string") {
+    const raw = first["text"];
+    const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+      raw,
+    );
+    const jsonText = match?.[1] ?? raw;
+    try {
+      const parsed: unknown = JSON.parse(jsonText);
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      return { rawText: raw };
+    }
+  }
+  return {};
+}
 
 describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
   let adapter: TestAdapter;
@@ -40,6 +68,7 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await adapter.disconnect();
   });
 
@@ -106,18 +135,52 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
         arguments: { extra: true },
       });
       expect(mcpLocksErr.isError).toBe(true);
+      expect(extractToolPayload(mcpLocksErr)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
 
       const mcpWalRes = await client.callTool({
         name: "sqlite_wal_size",
         arguments: { database: "  temp  " },
       });
       expect(mcpWalRes.isError).toBeUndefined();
+      expect(extractToolPayload(mcpWalRes)).toMatchObject({
+        success: true,
+        walSizeBytes: 0,
+      });
 
       const mcpWalErr = await client.callTool({
         name: "sqlite_wal_size",
         arguments: { database: "" },
       });
       expect(mcpWalErr.isError).toBe(true);
+      expect(extractToolPayload(mcpWalErr)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+
+      const mcpWalNotFound = await client.callTool({
+        name: "sqlite_wal_size",
+        arguments: { database: "nonexistent_db" },
+      });
+      expect(extractToolPayload(mcpWalNotFound)).toMatchObject({
+        success: false,
+        code: "DATABASE_NOT_FOUND",
+        category: "resource",
+      });
+
+      const mcpWalInvalidIdent = await client.callTool({
+        name: "sqlite_wal_size",
+        arguments: { database: "main.sub" },
+      });
+      expect(extractToolPayload(mcpWalInvalidIdent)).toMatchObject({
+        success: false,
+        code: "INVALID_IDENTIFIER",
+        category: "validation",
+      });
     } finally {
       await client.close();
       await mcpServer.close();

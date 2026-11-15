@@ -288,7 +288,7 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
 | `sqlite_active_locks` | `sqlite.monitoring.activeLocks` | Check for active locks on the database using PRAGMA lock_status. |
-| `sqlite_wal_size` | `sqlite.monitoring.walSize` | Check the size of the Write-Ahead Log (WAL) file and checkpoint status. |
+| `sqlite_wal_size` | `sqlite.monitoring.walSize` | Check the size of the Write-Ahead Log (WAL) file. |
 | `sqlite_memory_usage` | `sqlite.monitoring.memoryUsage` | Get estimated memory usage based on page size and cache size. |
 | `sqlite_database_stats` | `sqlite.monitoring.databaseStats` | Get general database statistics and compilation info. |
 | `sqlite_pragma_compile_options` | `sqlite.monitoring.pragmaCompileOptions` | Get the compile-time options used to build SQLite. Use the filter parameter to reduce output (~50+ options by default). |
