@@ -8,6 +8,9 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import {
   JsonSetOutputSchema,
   JsonArrayAppendSchema,
+  JsonArrayAppendValidationSchema,
+  preprocessJsonArrayAppendInput,
+  unwrapCleanJsonTupleOrMap,
 } from "../../schemas/json.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -27,19 +30,14 @@ import {
   ConflictError,
 } from "../../../../utils/errors/index.js";
 import { serializeJson } from "../json-helpers/helpers.js";
-import { resolveAliases } from "../../types.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
 import { quoteTableColumn } from "../core/convenience.js";
 import {
-  unwrapJsonTupleOrMapParams,
   findInvalidJsonJsValue,
-  resolveConditionsPolymorphism,
   unwrapSinglePathParam,
-  unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
@@ -100,50 +98,28 @@ export function createJsonArrayAppendTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(
-                unwrapJsonTupleOrMapParams(params, "arrayAppend"),
-                {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                field: "column",
-                jsonColumn: "column",
-                dataColumn: "column",
-                jsonPath: "path",
-                arrayPath: "path",
-                targetPath: "path",
-                objectPath: "path",
-                paths: "path",
-                newValue: "value",
-                data: "value",
-                item: "value",
-                element: "value",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                version: "expectedVersion",
-              }),
-            ),
-          ),
-          ["table", "column"],
-        );
-        aliasedParams = await resolveAttachedSchemaPositionalShift(
-          adapter,
-          aliasedParams,
-          "path",
-        );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-          "value",
-        );
-        aliasedParams = unwrapSinglePathParam(aliasedParams);
-        input = JsonArrayAppendSchema.parse(aliasedParams);
+        const unwrapped = unwrapCleanJsonTupleOrMap(params, "arrayAppend");
+        if (typeof unwrapped === "symbol") {
+          input = JsonArrayAppendValidationSchema.parse(unwrapped);
+        } else {
+          const pre = preprocessJsonArrayAppendInput(unwrapped);
+          if (typeof pre === "symbol") {
+            input = JsonArrayAppendValidationSchema.parse(pre);
+          } else {
+            let aliasedParams = await resolveAttachedSchemaPositionalShift(
+              adapter,
+              pre,
+              "path",
+            );
+            aliasedParams = await resolveDottedTableColumnParam(
+              adapter,
+              aliasedParams,
+              "value",
+            );
+            aliasedParams = unwrapSinglePathParam(aliasedParams);
+            input = JsonArrayAppendValidationSchema.parse(aliasedParams);
+          }
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -183,7 +159,11 @@ export function createJsonArrayAppendTool(
         const safeTable = resolvedTarget.safeTable;
         if (
           unquoteIdentifier(
-            quoteTableColumn(input.column, resolvedTarget.table),
+            quoteTableColumn(
+              input.column,
+              resolvedTarget.table,
+              resolvedTarget.schema,
+            ),
           ).toLowerCase() === "_version"
         ) {
           throw new ValidationError(
@@ -212,6 +192,13 @@ export function createJsonArrayAppendTool(
           [resolvedTarget.table, resolvedTarget.schema],
         );
         const resolvedTableRow = tableTypeInfo.rows?.[0];
+        const tableType = resolvedTableRow?.["type"];
+        if (tableType === "virtual" || tableType === "shadow") {
+          throw new ValidationError(
+            `Cannot modify JSON in a ${tableType} table`,
+            "VALIDATION_ERROR",
+          );
+        }
         const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
         const colXInfo = await adapter.executeReadQuery(
           "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",

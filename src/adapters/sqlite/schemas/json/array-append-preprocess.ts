@@ -1,0 +1,259 @@
+/**
+ * Dual-Schema preprocessing and container sanitization for
+ * `sqlite_json_array_append` (and shared clean tuple/Map unwrapping for
+ * `sqlite_json_array_append` and `sqlite_json_keys`).
+ */
+
+import { isPlainZeroArgObject } from "../../../../codemode/normalization/primitives.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  resolveConditionsPolymorphism,
+  unwrapJsonTupleOrMapParams,
+} from "../../tools/json-operations/helpers.js";
+import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
+import {
+  copySafePlainRecord,
+  extractSafeMapRecord,
+} from "../core/upsert-and-batch-coercion.js";
+import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
+import {
+  JSON_SET_PATH_ALIASES,
+  JSON_SET_VALUE_ALIASES,
+  isDirtySequence,
+  movePayloadAliasesPreservingNull,
+  normalizeCleanPathContainer,
+  normalizeSharedSetRemoveFields,
+  trimDollarString,
+} from "./set-remove-preprocess.js";
+import {
+  JSON_MERGE_COLUMN_ALIASES,
+  JSON_MERGE_CONDITIONS_ALIASES,
+  JSON_MERGE_WHERE_ALIASES,
+  extractCleanTopLevelRecord,
+  isMapLike,
+  isSetLike,
+  moveAliasesIntoCanonical,
+  sanitizeFilterField,
+} from "./validate-merge-preprocess.js";
+
+/** JSON path aliases mapped into canonical `path` for `sqlite_json_array_append`. */
+export const JSON_ARRAY_APPEND_PATH_ALIASES = [
+  ...JSON_SET_PATH_ALIASES,
+  "paths",
+] as const;
+
+/** Value aliases mapped into canonical `value` for `sqlite_json_array_append` (preserving JSON `null`). */
+export const JSON_ARRAY_APPEND_VALUE_ALIASES = [
+  ...JSON_SET_VALUE_ALIASES,
+  "item",
+  "element",
+] as const;
+
+const isCleanWrappedSingleElement = (val: unknown): boolean => {
+  if (val === null || typeof val !== "object") {
+    return true;
+  }
+  if (
+    Object.getOwnPropertySymbols(val).length > 0 ||
+    Object.hasOwn(val, "__proto__")
+  ) {
+    return false;
+  }
+  if (isDisallowedValueObject(val)) {
+    return false;
+  }
+  if (Array.isArray(val) || isSetLike(val)) {
+    if (isDirtySequence(val)) {
+      return false;
+    }
+    const items = Array.isArray(val) ? val : Array.from(val);
+    if (items.length === 1) {
+      return isCleanWrappedSingleElement(items[0]);
+    }
+    return true;
+  }
+  if (isMapLike(val)) {
+    return typeof extractSafeMapRecord(val) !== "symbol";
+  }
+  if (isPlainZeroArgObject(val) && isRecord(val)) {
+    return typeof copySafePlainRecord(val) !== "symbol";
+  }
+  return false;
+};
+
+const hasDirtyNestedContainers = (items: readonly unknown[]): boolean => {
+  for (const item of items) {
+    if (Array.isArray(item) || isSetLike(item)) {
+      if (isDirtySequence(item)) {
+        return true;
+      }
+    } else if (isMapLike(item)) {
+      if (typeof extractSafeMapRecord(item) === "symbol") {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+/**
+ * [BOUNDARY] Safely unwrap clean positional Array/Set tuples, Maps, and
+ * single-key `{ table: Array | Set | Map }` wrappers before schema preprocessing,
+ * returning `INVALID_JSON_CORE_INPUT` on dirty containers or own `__proto__`.
+ */
+export const unwrapCleanJsonTupleOrMap = (
+  rawVal: unknown,
+  methodName: "arrayAppend" | "keys",
+): unknown => {
+  if (rawVal === null || typeof rawVal !== "object") {
+    return rawVal;
+  }
+  if (
+    Object.getOwnPropertySymbols(rawVal).length > 0 ||
+    Object.hasOwn(rawVal, "__proto__")
+  ) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  if (isMapLike(rawVal)) {
+    const safeMap = extractSafeMapRecord(rawVal);
+    return typeof safeMap === "symbol" ? INVALID_JSON_CORE_INPUT : safeMap;
+  }
+  if (Array.isArray(rawVal) || isSetLike(rawVal)) {
+    if (isDirtySequence(rawVal)) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    const items = Array.isArray(rawVal) ? rawVal : Array.from(rawVal);
+    if (items.length === 0) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    if (items.length === 1 && !isCleanWrappedSingleElement(items[0])) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    if (items.length > 1 && hasDirtyNestedContainers(items)) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    return unwrapJsonTupleOrMapParams(rawVal, methodName);
+  }
+  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+    return rawVal;
+  }
+  const safe = copySafePlainRecord(rawVal);
+  if (typeof safe === "symbol") {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  const keys = Object.keys(safe);
+  if (keys.length === 1 && keys[0] === "table") {
+    const tblVal = safe["table"];
+    if (isMapLike(tblVal)) {
+      const safeMap = extractSafeMapRecord(tblVal);
+      return typeof safeMap === "symbol" ? INVALID_JSON_CORE_INPUT : safeMap;
+    }
+    if (Array.isArray(tblVal) || isSetLike(tblVal)) {
+      if (isDirtySequence(tblVal)) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+      const items = Array.isArray(tblVal) ? tblVal : Array.from(tblVal);
+      if (items.length === 0) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+      if (items.length === 1 && !isCleanWrappedSingleElement(items[0])) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+      if (items.length > 1 && hasDirtyNestedContainers(items)) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+      return unwrapJsonTupleOrMapParams(safe, methodName);
+    }
+  }
+  return safe;
+};
+
+/**
+ * [BOUNDARY] Idempotent preprocessor for `sqlite_json_array_append`.
+ * Preserves `value: null`, unpacks option-object `conditions` when `column` is
+ * omitted, normalizes documented aliases and JSON-encoded single-element path
+ * strings, and rejects dirty containers or own `__proto__`.
+ */
+export const preprocessJsonArrayAppendInput = (rawVal: unknown): unknown => {
+  const extracted = extractCleanTopLevelRecord(rawVal);
+  if (typeof extracted === "symbol") {
+    return INVALID_JSON_CORE_INPUT;
+  }
+
+  moveAliasesIntoCanonical(
+    extracted,
+    "conditions",
+    JSON_MERGE_CONDITIONS_ALIASES,
+  );
+  moveAliasesIntoCanonical(extracted, "whereClause", JSON_MERGE_WHERE_ALIASES);
+
+  for (const filterKey of ["conditions", "whereClause"] as const) {
+    if (Object.hasOwn(extracted, filterKey)) {
+      const rawFilter = extracted[filterKey];
+      if (
+        (Array.isArray(rawFilter) || isSetLike(rawFilter)) &&
+        isDirtySequence(rawFilter)
+      ) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+      const sanitized = sanitizeFilterField(rawFilter);
+      if (sanitized === INVALID_JSON_CORE_INPUT) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+      extracted[filterKey] = sanitized;
+    }
+  }
+
+  const hasAnyColumnField =
+    Object.hasOwn(extracted, "column") ||
+    JSON_MERGE_COLUMN_ALIASES.some((alias) => Object.hasOwn(extracted, alias));
+  if (!hasAnyColumnField && isRecord(extracted["conditions"])) {
+    const unpacked = resolveConditionsPolymorphism(extracted);
+    if (isRecord(unpacked)) {
+      for (const key of Object.keys(extracted)) {
+        if (!Object.hasOwn(unpacked, key)) {
+          Reflect.deleteProperty(extracted, key);
+        }
+      }
+      Object.assign(extracted, unpacked);
+    }
+  }
+
+  movePayloadAliasesPreservingNull(
+    extracted,
+    "value",
+    JSON_ARRAY_APPEND_VALUE_ALIASES,
+  );
+  moveAliasesIntoCanonical(extracted, "path", JSON_ARRAY_APPEND_PATH_ALIASES);
+
+  if (
+    !normalizeSharedSetRemoveFields(extracted) ||
+    !normalizeCleanPathContainer(extracted)
+  ) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+
+  if (typeof extracted["path"] === "string") {
+    const trimmed = extracted["path"].trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+          Array.isArray(parsed) &&
+          parsed.length === 1 &&
+          typeof parsed[0] === "string"
+        ) {
+          extracted["path"] = trimDollarString(parsed[0]);
+        }
+      } catch {
+        // Leave non-JSON bracketed strings for path validation
+      }
+    }
+  }
+
+  if (Object.hasOwn(extracted, "value") && extracted["value"] === undefined) {
+    Reflect.deleteProperty(extracted, "value");
+  }
+
+  return extracted;
+};

@@ -15,6 +15,7 @@ import {
   preprocessJsonRemoveInput,
   preprocessJsonSetInput,
 } from "./set-remove-preprocess.js";
+import { preprocessJsonArrayAppendInput } from "./array-append-preprocess.js";
 
 export const JsonExtractOutputSchema = z
   .object({
@@ -320,6 +321,53 @@ export const JsonRemoveValidationSchema = z.preprocess(
   JsonRemovePostPreprocessSchema,
 );
 
+/**
+ * [BOUNDARY] Pure `.strict()` MCP registration schema for `sqlite_json_array_append`.
+ * Exposes all documented table/column/path/value/filter/version aliases
+ * without top-level `z.preprocess`, `.refine()`, or field-level `.default()`.
+ */
+export const JsonArrayAppendSchema = z
+  .object({
+    ...sharedJsonTableAndColumnRegistrationFields,
+    ...sharedMutationPathRegistrationFields,
+    path: optionalSetRemoveRegString.describe("Path to array (defaults to $)"),
+    paths: optionalSetRemoveRegString.describe("Alias for path"),
+    value: z.unknown().optional().describe("Value to append"),
+    newValue: z.unknown().optional().describe("Alias for value"),
+    new_value: z.unknown().optional().describe("Alias for value"),
+    data: z.unknown().optional().describe("Alias for value"),
+    item: z.unknown().optional().describe("Alias for value"),
+    element: z.unknown().optional().describe("Alias for value"),
+    ...sharedMutationWhereAndVersionRegistrationFields,
+  })
+  .strict();
+
+/** Post-preprocess handler validation schema for `sqlite_json_array_append`. */
+export const JsonArrayAppendPostPreprocessSchema = z
+  .object({
+    ...sharedMutationPostPreprocessFields,
+    path: z
+      .string()
+      .optional()
+      .describe("Path to array (defaults to $)"),
+    value: z.unknown().optional().describe("Value to append"),
+  })
+  .strict()
+  .refine((data) => data.value !== undefined, {
+    message: "Missing required parameter: value",
+    path: ["value"],
+  });
+
+/** Full Dual-Schema validation entrypoint for `sqlite_json_array_append` handler. */
+export const JsonArrayAppendValidationSchema = z.preprocess(
+  preprocessJsonArrayAppendInput,
+  JsonArrayAppendPostPreprocessSchema,
+);
+
 export type JsonSetInput = z.infer<typeof JsonSetValidationSchema>;
 
 export type JsonRemoveInput = z.infer<typeof JsonRemoveValidationSchema>;
+
+export type JsonArrayAppendInput = z.infer<
+  typeof JsonArrayAppendValidationSchema
+>;

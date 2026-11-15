@@ -13,11 +13,22 @@ export {
   JsonRemovePostPreprocessSchema,
   JsonRemoveValidationSchema,
   type JsonRemoveInput,
+  JsonArrayAppendSchema,
+  JsonArrayAppendPostPreprocessSchema,
+  JsonArrayAppendValidationSchema,
+  type JsonArrayAppendInput,
 } from "./functions-crud.js";
 export * from "./set-remove-preprocess.js";
 export {
+  JSON_ARRAY_APPEND_PATH_ALIASES,
+  JSON_ARRAY_APPEND_VALUE_ALIASES,
+  preprocessJsonArrayAppendInput,
+  unwrapCleanJsonTupleOrMap,
+} from "./array-append-preprocess.js";
+export {
   JSON_ARRAY_LENGTH_ALIAS_GROUPS,
   JSON_EXTRACT_ALIAS_GROUPS,
+  JSON_KEYS_ALIAS_GROUPS,
   JSON_TYPE_ALIAS_GROUPS,
   JsonArrayLengthPostPreprocessSchema,
   JsonArrayLengthSchema,
@@ -25,16 +36,19 @@ export {
   JsonExtractPostPreprocessSchema,
   JsonExtractSchema,
   JsonExtractValidationSchema,
+  JsonKeysPostPreprocessSchema,
+  JsonKeysSchema,
+  JsonKeysValidationSchema,
   JsonTypePostPreprocessSchema,
   JsonTypeSchema,
   JsonTypeValidationSchema,
   preprocessJsonArrayLengthInput,
   preprocessJsonExtractInput,
+  preprocessJsonKeysInput,
   preprocessJsonTypeInput,
   type JsonArrayLengthInput,
   type JsonExtractInput,
+  type JsonKeysInput,
   type JsonTypeInput,
-  JsonArrayAppendSchema,
-  JsonKeysSchema,
 } from "./functions-inspect.js";
 

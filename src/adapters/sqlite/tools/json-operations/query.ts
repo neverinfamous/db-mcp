@@ -19,7 +19,10 @@ import {
   JsonKeysOutputSchema,
   JsonEachOutputSchema,
   JsonKeysSchema,
+  JsonKeysValidationSchema,
   JsonEachSchema,
+  preprocessJsonKeysInput,
+  unwrapCleanJsonTupleOrMap,
 } from "../../schemas/json.js";
 import { resolveAliases } from "../../types.js";
 import {
@@ -54,51 +57,26 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
 
       try {
-        let aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(unwrapJsonTupleOrMapParams(params, "keys"), {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                field: "column",
-                jsonColumn: "column",
-                dataColumn: "column",
-                jsonPath: "path",
-                arrayPath: "path",
-                objectPath: "path",
-                targetPath: "path",
-                selectPath: "path",
-                selectPaths: "path",
-                paths: "path",
-                expr: "path",
-                expression: "path",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                maxResults: "limit",
-                maxRows: "limit",
-                topK: "limit",
-                skip: "offset",
-                pageOffset: "offset",
-              }),
-            ),
-          ),
-          ["table", "column"],
-        );
-        aliasedParams = unwrapSinglePathParam(aliasedParams);
-        aliasedParams = await resolveAttachedSchemaPositionalShift(
-          adapter,
-          aliasedParams,
-          "path",
-        );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-        );
-        input = JsonKeysSchema.parse(aliasedParams);
+        const unwrapped = unwrapCleanJsonTupleOrMap(params, "keys");
+        if (typeof unwrapped === "symbol") {
+          input = JsonKeysValidationSchema.parse(unwrapped);
+        } else {
+          const pre = preprocessJsonKeysInput(unwrapped);
+          if (typeof pre === "symbol") {
+            input = JsonKeysValidationSchema.parse(pre);
+          } else {
+            let aliasedParams = await resolveAttachedSchemaPositionalShift(
+              adapter,
+              pre,
+              "path",
+            );
+            aliasedParams = await resolveDottedTableColumnParam(
+              adapter,
+              aliasedParams,
+            );
+            input = JsonKeysValidationSchema.parse(aliasedParams);
+          }
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

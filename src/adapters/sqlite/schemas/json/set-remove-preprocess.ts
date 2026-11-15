@@ -77,7 +77,7 @@ const SET_ENTRY_ALLOWED_KEYS = new Set([
   ...JSON_SET_VALUE_ALIASES,
 ]);
 
-const trimDollarString = (val: unknown): unknown =>
+export const trimDollarString = (val: unknown): unknown =>
   typeof val === "string" && val.trim().startsWith("$") ? val.trim() : val;
 
 const hasSparseHole = (arr: readonly unknown[]): boolean => {
@@ -89,7 +89,7 @@ const hasSparseHole = (arr: readonly unknown[]): boolean => {
   return false;
 };
 
-const isDirtySequence = (val: unknown): boolean => {
+export const isDirtySequence = (val: unknown): boolean => {
   if (Array.isArray(val)) {
     const items: readonly unknown[] = val;
     return (
@@ -107,7 +107,7 @@ const isDirtySequence = (val: unknown): boolean => {
   return false;
 };
 
-const movePayloadAliasesPreservingNull = (
+export const movePayloadAliasesPreservingNull = (
   target: Record<string, unknown>,
   canonical: string,
   aliases: readonly string[],
@@ -279,7 +279,7 @@ export const coerceRemovePathsValidation = (val: unknown): unknown => {
   return typeof coerced === "symbol" ? INVALID_JSON_CORE_INPUT : coerced;
 };
 
-const normalizeSharedSetRemoveFields = (
+export const normalizeSharedSetRemoveFields = (
   extracted: Record<string, unknown>,
 ): boolean => {
   moveAliasesIntoCanonical(extracted, "table", JSON_MERGE_TABLE_ALIASES);
@@ -355,7 +355,7 @@ const normalizeSharedSetRemoveFields = (
   return true;
 };
 
-const normalizeCleanPathContainer = (
+export const normalizeCleanPathContainer = (
   extracted: Record<string, unknown>,
 ): boolean => {
   if (!Object.hasOwn(extracted, "path")) {
