@@ -15,6 +15,7 @@ import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import {
   QueryPlanOutputSchema,
   QueryPlanSchema,
+  QueryPlanValidationSchema,
 } from "../../../schemas/introspection.js";
 import { mapStrictAliases } from "../graph/helpers.js";
 import {
@@ -67,16 +68,18 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
           values: "parameters",
           args: "parameters",
         });
-        const input = QueryPlanSchema.parse(mappedParams);
+        const input = QueryPlanValidationSchema.parse(mappedParams);
         const isBlankOrQuotedEmpty = (s: string | undefined): boolean =>
           s === undefined ||
           s.trim().replace(/^([`"'])(.*)\1$/, "$2").trim() === "";
+        const sqlVal = input.sql?.trim() ?? "";
+        const queryVal = input.query?.trim() ?? "";
         const sql =
-          (!isBlankOrQuotedEmpty(input.sql)
-            ? input.sql.trim()
-            : !isBlankOrQuotedEmpty(input.query)
-              ? input.query?.trim()
-              : input.sql.trim() || input.query?.trim()) ?? "";
+          !isBlankOrQuotedEmpty(sqlVal)
+            ? sqlVal
+            : !isBlankOrQuotedEmpty(queryVal)
+              ? queryVal
+              : sqlVal || queryVal;
         const safeQuery = stripLeadingExplainAndComments(sql);
 
         if (!sql || !safeQuery) {

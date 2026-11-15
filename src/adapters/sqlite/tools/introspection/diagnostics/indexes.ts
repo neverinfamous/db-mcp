@@ -11,7 +11,11 @@ import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
-import { IndexAuditOutputSchema, IndexAuditSchema } from "../../../schemas/introspection.js";
+import {
+  IndexAuditOutputSchema,
+  IndexAuditSchema,
+  IndexAuditValidationSchema,
+} from "../../../schemas/introspection.js";
 import { mapStrictAliases } from "../graph/helpers.js";
 import {
   stripLeadingExplainAndComments,
@@ -100,7 +104,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
           exclude_system_tables: "excludeSystemTables", severity: "minSeverity", min_severity: "minSeverity",
           recommend_composite: "recommendComposite", queries: "queriesToAnalyze", queries_to_analyze: "queriesToAnalyze",
         });
-        const input = IndexAuditSchema.parse(mappedParams);
+        const input = IndexAuditValidationSchema.parse(mappedParams);
         const excludeSystem = input.excludeSystemTables !== false;
 
         let schemaPrefix = "main.";
@@ -196,7 +200,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             const parsedQueriesFromTable =
               (input.queriesToAnalyze === undefined || input.queriesToAnalyze.length === 0) &&
               (rawTrimmed.startsWith("[") || rawTrimmed.startsWith("{"))
-                ? IndexAuditSchema.safeParse({ queriesToAnalyze: rawTrimmed })
+                ? IndexAuditValidationSchema.safeParse({ queriesToAnalyze: rawTrimmed })
                 : undefined;
             if (
               resolved.response["code"] === "TABLE_NOT_FOUND" &&

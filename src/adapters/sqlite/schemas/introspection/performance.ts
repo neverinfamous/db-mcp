@@ -118,22 +118,34 @@ const coerceSingleString = (val: unknown): unknown => {
   return arr?.length === 1 && typeof arr[0] === "string" ? arr[0] : val;
 };
 
+// [INVARIANT]: Keep top-level registration schemas as pure z.object(...).strict()
+// with zero .default(...) injectors so McpServer.normalizeObjectSchema() emits full
+// JSON Schema properties in tools/list without mutating alias payloads during pre-parse.
 export const QueryPlanSchema = z
   .object({
     sql: z
-      .preprocess(coerceSingleString, z.string().default(""))
-      .describe("SQL query to analyze (SELECT/WITH/UPDATE/DELETE/INSERT/REPLACE/VALUES)"),
+      .preprocess(coerceSingleString, z.string().optional())
+      .describe(
+        "SQL query to analyze (SELECT/WITH/UPDATE/DELETE/INSERT/REPLACE/VALUES)",
+      ),
     query: z
       .preprocess(coerceSingleString, z.string().optional())
       .describe("Legacy alias for sql"),
     parameters: z
       .preprocess(
         coerceBindParams,
-        z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional(),
+        z
+          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+          .optional(),
       )
       .describe("Optional parameters to bind to the query"),
   })
   .strict();
+
+export const QueryPlanValidationSchema = z.preprocess(
+  (val: unknown) => (val === undefined ? {} : val),
+  QueryPlanSchema,
+);
 
 export type QueryPlanInput = z.infer<typeof QueryPlanSchema>;
 
@@ -228,8 +240,8 @@ const coerceQueriesToAnalyze = (val: unknown): unknown => {
   return val;
 };
 
-// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({})
-// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
+// [INVARIANT]: Keep top-level schemas as pure z.object(...).strict() without trailing .default({})
+// or field-level .default(...) so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
 export const IndexAuditSchema = z
   .object({
     table: z
@@ -273,6 +285,11 @@ export const IndexAuditSchema = z
       .describe("Queries to analyze using EXPLAIN QUERY PLAN (used if recommendComposite is true, max 50). Can be string or {sql, parameters}."),
   })
   .strict();
+
+export const IndexAuditValidationSchema = z.preprocess(
+  (val: unknown) => (val === undefined ? {} : val),
+  IndexAuditSchema,
+);
 
 export type IndexAuditInput = z.infer<typeof IndexAuditSchema>;
 
