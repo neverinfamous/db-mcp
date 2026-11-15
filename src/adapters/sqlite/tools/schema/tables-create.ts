@@ -9,7 +9,6 @@ import type {
 } from "../../../../types/index.js";
 import { idempotent } from "../../../../utils/annotations.js";
 import {
-  quoteIdentifier,
   parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
@@ -30,7 +29,7 @@ import {
   getDatabaseSchemas,
   databaseNotFoundError,
   dottedNameSuggestion,
-  isEntirelyQuotedIdentifier,
+  parseAndValidateTableRef,
 } from "./system-filters.js";
 import {
   buildColumnDefinitions,
@@ -104,53 +103,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
       let parsed: { schema?: string; table: string };
       let rawUnquotedTable: string;
       try {
-        rawUnquotedTable = unquoteIdentifier(input.table);
-        if (rawUnquotedTable.trim() === "") {
-          throw new Error("Identifier cannot be empty or whitespace");
-        }
-        quoteSingleIdentifier(rawUnquotedTable);
-        quoteIdentifier(input.table);
-
-        const trimmedInputTable = input.table.trim();
-        const entirelyQuoted = isEntirelyQuotedIdentifier(trimmedInputTable);
-        parsed = parseTableReference(input.table);
-        if (parsed.schema?.trim() === "") {
-          if (
-            parsed.schema === "" &&
-            trimmedInputTable.startsWith(".") &&
-            rawUnquotedTable.slice(1).trim() !== "" &&
-            (entirelyQuoted ||
-              (!/^[.\s]+$/.test(rawUnquotedTable) &&
-                !rawUnquotedTable.endsWith(".") &&
-                !rawUnquotedTable.includes("..")))
-          ) {
-            parsed = { table: rawUnquotedTable };
-          } else {
-            throw new Error("Schema or table name cannot be empty");
-          }
-        } else if (
-          parsed.schema !== undefined &&
-          !entirelyQuoted &&
-          /^[.\s]+$/.test(parsed.schema)
-        ) {
-          throw new Error("Schema or table name cannot be empty");
-        }
-        const dotIdx =
-          parsed.schema !== undefined ? trimmedInputTable.indexOf(".") : -1;
-        const tablePartQuoted =
-          dotIdx >= 0 &&
-          isEntirelyQuotedIdentifier(trimmedInputTable.slice(dotIdx + 1).trim());
-        if (
-          parsed.table.trim() === "" ||
-          (!entirelyQuoted &&
-            !tablePartQuoted &&
-            (/^[.\s]+$/.test(parsed.table) ||
-              (parsed.schema !== undefined && parsed.table.startsWith(".")) ||
-              parsed.table.endsWith(".") ||
-              parsed.table.includes("..")))
-        ) {
-          throw new Error("Table name cannot be empty or whitespace");
-        }
+        ({ parsed, rawUnquotedTable } = parseAndValidateTableRef(input.table));
       } catch (err: unknown) {
         const truncatedTable =
           input.table.length > 50

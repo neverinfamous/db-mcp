@@ -22,6 +22,7 @@ import {
   ListTablesValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -110,6 +111,7 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -561,5 +563,78 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
 
     const undefList = await directTools.get("sqlite_list_tables")?.(undefined);
     expect(isRecord(undefList) && undefList["success"]).toBe(true);
+  });
+
+  it("handles padded quoted/schema-qualified table names, sqlite_ bypass, and NUL search bytes", async () => {
+    const createWsQuoted = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_table",
+        arguments: {
+          table: '  "_tmp_ws_q"  ',
+          columns: [{ name: "id", type: "INTEGER", primaryKey: true }],
+        },
+      }),
+    );
+    expect(createWsQuoted["success"]).toBe(true);
+    expect(createWsQuoted["sql"]).toContain('"_tmp_ws_q"');
+
+    const descWsQuoted = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_describe_table",
+        arguments: { table: '  "_tmp_ws_q"  ' },
+      }),
+    );
+    expect(descWsQuoted["success"]).toBe(true);
+
+    const createWsDot = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_table",
+        arguments: {
+          table: "main . _tmp_ws_dot",
+          columns: [{ name: "id", type: "INTEGER", primaryKey: true }],
+        },
+      }),
+    );
+    expect(createWsDot["success"]).toBe(true);
+    expect(createWsDot["sql"]).toContain('"main"."_tmp_ws_dot"');
+
+    const descWsDot = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_describe_table",
+        arguments: { table: "main . _tmp_ws_dot" },
+      }),
+    );
+    expect(descWsDot["success"]).toBe(true);
+
+    const sqliteBypass = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_table",
+        arguments: {
+          table: '  "sqlite_bypass"  ',
+          columns: [{ name: "id", type: "INTEGER", primaryKey: true }],
+        },
+      }),
+    );
+    expect(sqliteBypass["success"]).toBe(false);
+    expect(sqliteBypass["code"]).toBe("VALIDATION_ERROR");
+
+    const directNulSearch = await directTools.get("sqlite_list_tables")?.({
+      search: "test\x00bad",
+    });
+    expect(isRecord(directNulSearch) && directNulSearch["success"]).toBe(
+      false,
+    );
+    expect(isRecord(directNulSearch) && directNulSearch["code"]).toBe(
+      "VALIDATION_ERROR",
+    );
+
+    const mcpNulSearch = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_tables",
+        arguments: { search: "test\x00bad" },
+      }),
+    );
+    expect(mcpNulSearch["success"]).toBe(false);
+    expect(mcpNulSearch["code"]).toBe("VALIDATION_ERROR");
   });
 });
