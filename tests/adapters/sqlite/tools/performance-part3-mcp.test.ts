@@ -21,11 +21,42 @@ import {
   DetectSchemaRisksValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/performance.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
+import { collectVirtualAndShadowTables } from "../../../../src/adapters/sqlite/tools/introspection/diagnostics/helpers.js";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect(
+    "default" in node,
+    `Unexpected "default" property at ${path}`,
+  ).toBe(false);
+  expect(
+    node["type"] === "null",
+    `Unexpected "null" type at ${path}`,
+  ).toBe(false);
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Unexpected nullable type array at ${path}`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -182,6 +213,7 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -416,6 +448,194 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
 
       const undefRes = await directTools.get(toolName)?.(undefined);
       expect(isRecord(undefRes) && undefRes["success"]).toBe(true);
+    }
+  });
+
+  it("exposes zero defaults and zero null types on JSON Schemas and handles empty-string alias fallbacks", async () => {
+    for (const schema of [DetectBloatSchema, DetectSchemaRisksSchema]) {
+      const jsonSchema = z.toJSONSchema(schema);
+      assertNoDefaultOrNullSchema(jsonSchema);
+    }
+
+    const listed = await client.listTools();
+    for (const toolName of [
+      "sqlite_detect_bloat_risk",
+      "sqlite_detect_schema_risks",
+    ]) {
+      const listedTool = listed.tools.find((t) => t.name === toolName);
+      expect(listedTool).toBeDefined();
+      assertNoDefaultOrNullSchema(listedTool?.inputSchema);
+    }
+
+    for (const validationSchema of [
+      DetectBloatValidationSchema,
+      DetectSchemaRisksValidationSchema,
+    ]) {
+      const parsed = validationSchema.parse({
+        maxTables: '""',
+        maxResults: 2,
+      });
+      expect(parsed.limit).toBe(2);
+    }
+
+    for (const toolName of [
+      "sqlite_detect_bloat_risk",
+      "sqlite_detect_schema_risks",
+    ]) {
+      const res = await directTools.get(toolName)?.({
+        maxTables: '""',
+        maxResults: 2,
+        includeZeroRisk: true,
+      });
+      expect(isRecord(res) && res["success"]).toBe(true);
+      if (isRecord(res)) {
+        const tables = Array.isArray(res["tables"]) ? res["tables"] : [];
+        expect(tables.length).toBeLessThanOrEqual(2);
+      }
+    }
+  });
+
+  it("reports empty database cleanly with zero tables analyzed", async () => {
+    const emptyAdapter = createTestAdapter();
+    await emptyAdapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    try {
+      const context = { scopes: ["read", "write", "admin"] };
+      const tools = new Map<string, (params: unknown) => Promise<unknown>>();
+      for (const def of emptyAdapter.getToolDefinitions()) {
+        tools.set(def.name, (p) => def.handler(p, context as never));
+      }
+
+      for (const toolName of [
+        "sqlite_detect_bloat_risk",
+        "sqlite_detect_schema_risks",
+      ]) {
+        const res = await tools.get(toolName)?.({ includeZeroRisk: true });
+        expect(isRecord(res) && res["success"]).toBe(true);
+        if (isRecord(res)) {
+          expect(res["totalAnalyzed"]).toBe(0);
+          expect(res["highRiskCount"]).toBe(0);
+          expect(res["tables"]).toEqual([]);
+        }
+      }
+    } finally {
+      await emptyAdapter.disconnect();
+    }
+  });
+
+  it("scores critical schema risk (>= 80) accurately over MCP", async () => {
+    const extraCols = Array.from(
+      { length: 37 },
+      (_, idx) => `c_${String(idx)} TEXT`,
+    ).join(", ");
+    await adapter.executeWriteQuery(
+      `CREATE TABLE critical_unindexed (
+        r1 INTEGER REFERENCES parent_entities(id),
+        r2 INTEGER REFERENCES parent_entities(id),
+        r3 INTEGER REFERENCES parent_entities(id),
+        ${extraCols}
+      )`,
+    );
+    await adapter.executeWriteQuery(
+      `WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM seq WHERE x < 1001)
+       INSERT INTO critical_unindexed (r1, r2, r3, c_0)
+       SELECT 1, 1, 1, 'row_' || x FROM seq`,
+    );
+
+    const mcpRes = await client.callTool({
+      name: "sqlite_detect_schema_risks",
+      arguments: { limit: 10 },
+    });
+    expect(mcpRes.isError).not.toBe(true);
+    const payload = extractToolPayload(mcpRes);
+    expect(payload["success"]).toBe(true);
+    const tables = Array.isArray(payload["tables"]) ? payload["tables"] : [];
+    const critical = tables.find(
+      (t) => isRecord(t) && t["name"] === "critical_unindexed",
+    );
+    expect(isRecord(critical)).toBe(true);
+    if (isRecord(critical)) {
+      expect(critical["riskScore"]).toBe(90);
+      expect(critical["riskLevel"]).toBe("critical");
+      expect(critical["columnCount"]).toBe(40);
+      expect(critical["hasPrimaryKey"]).toBe(false);
+    }
+  });
+
+  it("excludes geopoly shadow tables and comment-wrapped virtual table definitions", async () => {
+    const stubAdapter = {
+      executeReadQuery: () =>
+        Promise.resolve({
+          rows: [
+          {
+            name: "zone_geo",
+            sql: "CREATE /* lead */ VIRTUAL TABLE zone_geo USING /* mod */ geopoly(name)",
+          },
+          {
+            name: "zone_geo_node",
+            sql: "CREATE TABLE zone_geo_node(nodeno INTEGER PRIMARY KEY, data BLOB)",
+          },
+          {
+            name: "zone_geo_parent",
+            sql: "CREATE TABLE zone_geo_parent(nodeno INTEGER PRIMARY KEY, parentnode INTEGER)",
+          },
+          {
+            name: "zone_geo_rowid",
+            sql: "CREATE TABLE zone_geo_rowid(rowid INTEGER PRIMARY KEY, nodeno)",
+          },
+          {
+            name: "docs_comment",
+            sql: "CREATE VIRTUAL TABLE docs_comment /* c */ USING /* c */ fts5(title)",
+          },
+          {
+            name: "docs_comment_data",
+            sql: "CREATE TABLE docs_comment_data(id INTEGER PRIMARY KEY, block BLOB)",
+          },
+        ],
+      }),
+    } as unknown as Parameters<typeof collectVirtualAndShadowTables>[0];
+
+    const { virtualTables, shadowTables } =
+      await collectVirtualAndShadowTables(stubAdapter);
+    expect(virtualTables.has("zone_geo")).toBe(true);
+    expect(virtualTables.has("docs_comment")).toBe(true);
+    expect(shadowTables.has("zone_geo_node")).toBe(true);
+    expect(shadowTables.has("zone_geo_parent")).toBe(true);
+    expect(shadowTables.has("zone_geo_rowid")).toBe(true);
+    expect(shadowTables.has("docs_comment_data")).toBe(true);
+
+    const compileRes = await adapter.executeReadQuery("PRAGMA compile_options");
+    const hasGeopoly = (compileRes.rows ?? []).some((r) =>
+      String(Object.values(r)[0] ?? "").includes("ENABLE_GEOPOLY"),
+    );
+    if (hasGeopoly) {
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE poly_zones USING geopoly(zone_name)",
+      );
+      for (const toolName of [
+        "sqlite_detect_bloat_risk",
+        "sqlite_detect_schema_risks",
+      ]) {
+        const mcpRes = await client.callTool({
+          name: toolName,
+          arguments: { includeZeroRisk: true, limit: 100 },
+        });
+        expect(mcpRes.isError).not.toBe(true);
+        const payload = extractToolPayload(mcpRes);
+        const tables = Array.isArray(payload["tables"])
+          ? payload["tables"]
+          : [];
+        const names = tables
+          .filter(isRecord)
+          .map((t) => String(t["name"] ?? ""));
+        expect(names).not.toContain("poly_zones");
+        expect(names).not.toContain("poly_zones_node");
+        expect(names).not.toContain("poly_zones_parent");
+        expect(names).not.toContain("poly_zones_rowid");
+      }
     }
   });
 });

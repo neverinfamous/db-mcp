@@ -212,9 +212,12 @@ export const unwrapRiskDetectorInput = (val: unknown): unknown => {
       v === null ||
       (typeof v === "string" && unquoteRiskStr(v) === "");
     if (isEmptyVal(out["limit"])) {
-      const fallbackLimit =
-        out["maxTables"] ?? out["maxResults"] ?? out["maxRows"];
-      if (!isEmptyVal(fallbackLimit)) {
+      const fallbackLimit = [
+        out["maxTables"],
+        out["maxResults"],
+        out["maxRows"],
+      ].find((v) => !isEmptyVal(v));
+      if (fallbackLimit !== undefined) {
         out["limit"] = fallbackLimit;
       }
     }

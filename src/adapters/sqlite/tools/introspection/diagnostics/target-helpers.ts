@@ -102,13 +102,14 @@ export async function collectVirtualAndShadowTables(
     );
     for (const row of sqlResult.rows ?? []) {
       const sql = rowStringOrNull(row, "sql");
+      const cleanedSql = sql !== null ? stripSqlComments(sql).trimStart() : null;
       if (
-        sql !== null &&
-        /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(stripLeadingComments(sql))
+        cleanedSql !== null &&
+        /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(cleanedSql)
       ) {
         const v = rowString(row, "name");
         virtualTables.add(v);
-        const moduleName = extractVirtualTableModule(sql).toLowerCase();
+        const moduleName = extractVirtualTableModule(cleanedSql).toLowerCase();
         if (moduleName.startsWith("fts")) {
           for (const s of [
             "_data",
@@ -122,7 +123,11 @@ export async function collectVirtualAndShadowTables(
           ]) {
             shadowTables.add(`${v}${s}`);
           }
-        } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
+        } else if (
+          moduleName === "rtree" ||
+          moduleName === "rtree_i32" ||
+          moduleName === "geopoly"
+        ) {
           for (const s of ["_node", "_parent", "_rowid"]) {
             shadowTables.add(`${v}${s}`);
           }
