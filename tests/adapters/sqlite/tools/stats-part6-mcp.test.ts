@@ -19,6 +19,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import type { RequestContext } from "../../../../src/types/index.js";
 import {
   createTestAdapter,
@@ -146,6 +147,7 @@ describe("Stats Tools Part 6 (Outliers & Regression MCP Transport)", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -493,6 +495,21 @@ describe("Stats Tools Part 6 (Outliers & Regression MCP Transport)", () => {
       yColumn: "y",
     });
     expect(dynReg["code"]).toBe("STATS_INSUFFICIENT_SAMPLE");
+
+    // Empty FTS5 virtual table: rowid returns STATS_INSUFFICIENT_SAMPLE while text columns return VALIDATION_ERROR
+    await adapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE docs_fts_empty USING fts5(title, score UNINDEXED)",
+    );
+    const ftsEmptyRowid = await callMcp("sqlite_stats_outliers", {
+      table: "docs_fts_empty",
+      column: "rowid",
+    });
+    expect(ftsEmptyRowid["code"]).toBe("STATS_INSUFFICIENT_SAMPLE");
+    const ftsEmptyText = await callMcp("sqlite_stats_outliers", {
+      table: "docs_fts_empty",
+      column: "title",
+    });
+    expect(ftsEmptyText["code"]).toBe("VALIDATION_ERROR");
   });
 
   it("should enforce DATABASE_NOT_FOUND, INVALID_IDENTIFIER, TABLE_NOT_FOUND, COLUMN_NOT_FOUND, UNSAFE_WHERE_CLAUSE, and non-plain object rejection", async () => {
