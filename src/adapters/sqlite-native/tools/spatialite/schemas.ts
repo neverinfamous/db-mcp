@@ -6,7 +6,6 @@
 
 import { z } from "zod";
 import {
-  coerceGeometryData,
   coerceNumber,
   coerceOptionalString,
   coerceSingleString,
@@ -47,100 +46,12 @@ export {
   SpatialAnalysisValidationSchema,
 } from "./query-analysis-schemas.js";
 
-export const SpatialIndexSchema = z
-  .object({
-    tableName: z.string().describe("Name of the spatial table"),
-    geometryColumn: z.preprocess(
-      coerceOptionalString,
-      z
-        .string()
-        .optional()
-        .meta({ default: "geom" })
-        .describe("Geometry column name"),
-    ),
-    action: z.preprocess(
-      coerceOptionalString,
-      z
-        .string()
-        .optional()
-        .meta({ default: "create" })
-        .describe("Action to perform: create, drop, check"),
-    ),
-  })
-  .loose();
-
-// [INVARIANT]: Keep top-level schema as z.object(...) so McpServer.normalizeObjectSchema()
-// emits full JSON Schema properties in tools/list, and use .meta({ default }) instead of
-// .default() so SDK validateToolInput() does not overwrite omitted distance/srid before handler runs.
-export const GeometryTransformSchema = z
-  .object({
-    operation: z
-      .string()
-      .describe(
-        "Geometry operation: buffer, intersection, union, difference, centroid, envelope, simplify",
-      ),
-    geometry1: z.preprocess(
-      coerceGeometryData,
-      z
-        .string()
-        .max(50000, "WKT geometry exceeds maximum length of 50,000 characters")
-        .describe("First geometry (WKT, EWKT, or GeoJSON)"),
-    ),
-    geometry2: z.preprocess(
-      (val: unknown): unknown => {
-        if (val === null) return undefined;
-        if (
-          val instanceof Set ||
-          Object.prototype.toString.call(val) === "[object Set]"
-        ) {
-          const arr = Array.from(val as Iterable<unknown>);
-          if (arr.length === 0) return undefined;
-        }
-        if (Array.isArray(val) && val.length === 0) return undefined;
-        const coerced = coerceGeometryData(val);
-        if (typeof coerced === "string" && coerced.trim() === "") {
-          return undefined;
-        }
-        return coerced;
-      },
-      z
-        .string()
-        .max(50000, "WKT geometry exceeds maximum length of 50,000 characters")
-        .optional()
-        .describe(
-          "Second geometry for binary operations (intersection, union, difference)",
-        ),
-    ),
-    distance: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .optional()
-        .meta({ default: 0.001 })
-        .describe("Distance for buffer or simplify tolerance"),
-    ),
-    srid: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .int()
-        .min(-1)
-        .max(9999999)
-        .optional()
-        .meta({ default: 4326 })
-        .describe("SRID for geometry (default: 4326)"),
-    ),
-    simplifyTolerance: z.preprocess(
-      coerceNumber,
-      z
-        .number()
-        .optional()
-        .describe(
-          "For buffer or simplify operations: ST_Simplify tolerance to reduce vertices (0 disables buffer auto-simplification)",
-        ),
-    ),
-  })
-  .loose();
+export {
+  SpatialIndexSchema,
+  SpatialIndexValidationSchema,
+  GeometryTransformSchema,
+  GeometryTransformValidationSchema,
+} from "./index-transform-schemas.js";
 
 const coerceAdditionalData = (val: unknown): unknown => {
   if (val === null || val === undefined) return undefined;

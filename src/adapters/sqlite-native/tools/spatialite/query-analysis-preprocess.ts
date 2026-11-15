@@ -80,7 +80,7 @@ const TARGET_GEOMETRY_COLUMN_ALIASES = [
 
 const SCHEMA_ALIASES = ["database", "db", "alias"] as const;
 
-function hasForbiddenContainerKey(rawVal: unknown): boolean {
+export function hasForbiddenContainerKey(rawVal: unknown): boolean {
   if (typeof rawVal !== "object" || rawVal === null) {
     return false;
   }
@@ -106,7 +106,7 @@ function hasForbiddenContainerKey(rawVal: unknown): boolean {
   return false;
 }
 
-function extractSafeSpatialRecord(rawVal: unknown): unknown {
+export function extractSafeSpatialRecord(rawVal: unknown): unknown {
   if (hasForbiddenContainerKey(rawVal)) {
     return INVALID_CORE_QUERY_INPUT;
   }
@@ -137,12 +137,12 @@ function unwrapIfStringAlias(val: unknown): unknown {
   return typeof unwrapped === "string" ? unwrapped : val;
 }
 
-interface AliasResolutionOptions {
+export interface AliasResolutionOptions {
   unwrapSingleString?: boolean;
   stripIfEmpty?: boolean;
 }
 
-function resolveAliasGroup(
+export function resolveAliasGroup(
   record: Record<string, unknown>,
   canonical: string,
   aliases: readonly string[],

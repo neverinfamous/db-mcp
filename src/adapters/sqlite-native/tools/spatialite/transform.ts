@@ -2,7 +2,6 @@ import type { RequestContext, ToolDefinition } from "../../../../types/index.js"
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { SpatialiteTransformOutputSchema } from "../../../sqlite/schemas/index.js";
-import { resolveAliases } from "../../../sqlite/types.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { ensureSpatialite } from "./loader.js";
 import {
@@ -11,8 +10,11 @@ import {
 } from "./import-helpers.js";
 import { rowStringOrNull } from "../../../../utils/row-accessors.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { coerceSingleString } from "./schema-coercers.js";
-import { GeometryTransformSchema, VALID_OPERATIONS } from "./schemas.js";
+import {
+  GeometryTransformSchema,
+  GeometryTransformValidationSchema,
+  VALID_OPERATIONS,
+} from "./schemas.js";
 
 interface PreparedGeometryInput {
   sqlExpr: string;
@@ -135,76 +137,9 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        let rawParams: unknown = params;
-        if (
-          rawParams instanceof Set ||
-          Object.prototype.toString.call(rawParams) === "[object Set]"
-        ) {
-          const setArr = Array.from(rawParams as Iterable<unknown>);
-          if (setArr.length === 1) rawParams = setArr[0];
-        } else if (Array.isArray(rawParams) && rawParams.length === 1) {
-          rawParams = rawParams[0];
-        }
-        const aliased = resolveAliases(rawParams, {
-          op: "operation",
-          type: "operation",
-          action: "operation",
-          mode: "operation",
-          geometry: "geometry1",
-          geom: "geometry1",
-          geom1: "geometry1",
-          wkt: "geometry1",
-          wkt1: "geometry1",
-          geojson: "geometry1",
-          geojson1: "geometry1",
-          geom2: "geometry2",
-          wkt2: "geometry2",
-          geojson2: "geometry2",
-          other: "geometry2",
-          target: "geometry2",
-          otherGeometry: "geometry2",
-          targetGeometry: "geometry2",
-          radius: "distance",
-          width: "distance",
-          tolerance: "distance",
-          epsg: "srid",
-          crs: "srid",
-          srs: "srid",
-          simplify: "simplifyTolerance",
-        });
-        if (isRecord(aliased) && aliased["operation"] !== undefined) {
-          const unwrappedOp = coerceSingleString(aliased["operation"]);
-          if (typeof unwrappedOp === "string") {
-            aliased["operation"] = unwrappedOp;
-          }
-        }
-        if (
-          isRecord(aliased) &&
-          aliased["simplifyTolerance"] === undefined &&
-          aliased["distance"] !== undefined &&
-          isRecord(rawParams) &&
-          rawParams["tolerance"] !== undefined &&
-          (rawParams["distance"] !== undefined ||
-            rawParams["radius"] !== undefined ||
-            rawParams["width"] !== undefined)
-        ) {
-          aliased["simplifyTolerance"] = rawParams["tolerance"];
-        }
-        const rawSridVal = isRecord(aliased)
-          ? coerceSingleString(aliased["srid"])
-          : undefined;
-        const sridWasExplicit =
-          rawSridVal !== undefined &&
-          rawSridVal !== null &&
-          !(typeof rawSridVal === "string" && rawSridVal.trim() === "");
-        const rawDistVal = isRecord(aliased)
-          ? coerceSingleString(aliased["distance"])
-          : undefined;
-        const distanceWasExplicit =
-          rawDistVal !== undefined &&
-          rawDistVal !== null &&
-          !(typeof rawDistVal === "string" && rawDistVal.trim() === "");
-        const input = GeometryTransformSchema.parse(aliased);
+        const input = GeometryTransformValidationSchema.parse(params);
+        const sridWasExplicit = input.srid !== undefined;
+        const distanceWasExplicit = input.distance !== undefined;
         const effectiveSrid = input.srid ?? 4326;
         const effectiveDistance = input.distance ?? 0.001;
 
@@ -414,9 +349,14 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
 
           if (g1Invalid || g2Invalid) {
             const g1Trunc = input.geometry1.length > 50 ? input.geometry1.substring(0, 50) + "..." : input.geometry1;
+            const g1Format = input.geometry1.trim().startsWith("{") ? "GeoJSON" : "WKT";
+            const g2Raw = input.geometry2 ?? "";
+            const g2Trunc = g2Raw.length > 50 ? g2Raw.substring(0, 50) + "..." : g2Raw;
+            const g2Format = g2Raw.trim().startsWith("{") ? "GeoJSON" : "WKT";
+            const binFormat = g1Format === g2Format ? g1Format : "WKT or GeoJSON";
             const errorMsg = binaryOps.includes(normalizedOp)
-              ? `Invalid geometry: Could not parse '${g1Trunc}' or '${input.geometry2 && input.geometry2.length > 50 ? input.geometry2.substring(0, 50) + "..." : input.geometry2}' as WKT`
-              : `Invalid geometry: '${g1Trunc}' could not be parsed as WKT`;
+              ? `Invalid geometry: Could not parse '${g1Trunc}' or '${g2Trunc}' as ${binFormat}`
+              : `Invalid geometry: '${g1Trunc}' could not be parsed as ${g1Format}`;
 
             throw new ValidationError(
               errorMsg,

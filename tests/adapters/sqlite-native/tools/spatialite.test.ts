@@ -573,10 +573,11 @@ describe("SpatiaLite Tools", () => {
       expect(r5.code).toBe("TABLE_NOT_FOUND");
     });
 
-    it("should preserve omitted geometryColumn and loose schema fields across MCP SDK pre-parse", async () => {
+    it("should preserve omitted geometryColumn and strict alias schema fields across MCP SDK pre-parse", async () => {
       const jsonSchema = z.toJSONSchema(SpatialIndexSchema, { io: "input" });
       expect(jsonSchema.type).toBe("object");
-      expect(jsonSchema.required).toEqual(["tableName"]);
+      expect(jsonSchema.required).toBeUndefined();
+      expect(jsonSchema.additionalProperties).toBe(false);
 
       const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
         success: boolean;
@@ -666,7 +667,8 @@ describe("SpatiaLite Tools", () => {
         io: "input",
       });
       expect(jsonSchema.type).toBe("object");
-      expect(jsonSchema.required).toEqual(["operation", "geometry1"]);
+      expect(jsonSchema.required).toBeUndefined();
+      expect(jsonSchema.additionalProperties).toBe(false);
       expect(
         jsonSchema.properties !== undefined &&
           "operation" in jsonSchema.properties &&
