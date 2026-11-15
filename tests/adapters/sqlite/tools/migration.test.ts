@@ -13,6 +13,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   MigrationInitSchema,
   MigrationRecordSchema,
+  MigrationApplySchema,
+  MigrationRollbackSchema,
   MigrationHistorySchema,
   MigrationStatusSchema,
 } from "../../../../src/adapters/sqlite/schemas/migration.js";
@@ -808,6 +810,303 @@ describe("Migration Tools", () => {
       };
       expect(status.counts.total).toBe(1);
       expect(status.counts.rolledBack).toBe(1);
+    });
+
+    it("should register apply and rollback MCP schemas and handle dryRun/savepoint/validation via InMemoryTransport", async () => {
+      const applyJsonSchema = z.toJSONSchema(MigrationApplySchema, {
+        io: "input",
+      });
+      const rollbackJsonSchema = z.toJSONSchema(MigrationRollbackSchema, {
+        io: "input",
+      });
+
+      expect(applyJsonSchema.additionalProperties).toBe(false);
+      expect(applyJsonSchema.required).toEqual(["version"]);
+      expect(rollbackJsonSchema.additionalProperties).toBe(false);
+
+      const mcpServer = new McpServer({ name: "test", version: "1.0.0" });
+      applyErrorPatch(mcpServer);
+      adapter.registerTools(mcpServer, {
+        raw: "migration,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["migration"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "test-client", version: "1.0.0" });
+      await mcpServer.connect(serverTransport);
+      await client.connect(clientTransport);
+
+      const getFirstText = (content: unknown): string => {
+        if (!Array.isArray(content) || content.length === 0) return "";
+        const first: unknown = content[0];
+        if (
+          typeof first === "object" &&
+          first !== null &&
+          "text" in first &&
+          typeof first.text === "string"
+        ) {
+          return first.text;
+        }
+        return "";
+      };
+
+      try {
+        const listed = await client.listTools();
+        const applyTool = listed.tools.find(
+          (t) => t.name === "sqlite_migration_apply",
+        );
+        const rollbackTool = listed.tools.find(
+          (t) => t.name === "sqlite_migration_rollback",
+        );
+
+        expect(applyTool).toBeDefined();
+        expect(applyTool?.inputSchema.additionalProperties).toBe(false);
+        expect(applyTool?.inputSchema.required).toEqual(["version"]);
+        expect(applyTool?.inputSchema.properties).toHaveProperty("sql");
+        expect(applyTool?.inputSchema.properties).toHaveProperty("migrationSql");
+        expect(applyTool?.inputSchema.properties).toHaveProperty("rollbackSql");
+
+        expect(rollbackTool).toBeDefined();
+        expect(rollbackTool?.inputSchema.additionalProperties).toBe(false);
+        expect(rollbackTool?.inputSchema.properties).toHaveProperty("id");
+        expect(rollbackTool?.inputSchema.properties).toHaveProperty("version");
+        expect(rollbackTool?.inputSchema.properties).toHaveProperty("dryRun");
+
+        await client.callTool({
+          name: "sqlite_migration_init",
+          arguments: {},
+        });
+
+        // Happy path apply
+        const applyOk = await client.callTool({
+          name: "sqlite_migration_apply",
+          arguments: {
+            version: "1.0.0-mcp-apply",
+            sql: "CREATE TABLE mcp_app_t (id INTEGER PRIMARY KEY) STRICT;",
+            rollbackSql: "DROP TABLE mcp_app_t;",
+          },
+        });
+        expect(applyOk.isError).toBeUndefined();
+        expect(
+          (
+            applyOk.structuredContent as {
+              success?: boolean;
+              statementsExecuted?: number;
+              record?: { status?: string };
+            }
+          )?.record?.status,
+        ).toBe("applied");
+
+        // Failing multi-statement apply records failed status and rolls back DDL
+        const applyFail = await client.callTool({
+          name: "sqlite_migration_apply",
+          arguments: {
+            version: "1.0.1-mcp-fail",
+            sql: "CREATE TABLE mcp_fail_t (id INTEGER PRIMARY KEY) STRICT; INSERT INTO nonexistent_tbl VALUES (1);",
+            rollbackSql: "DROP TABLE IF EXISTS mcp_fail_t;",
+          },
+        });
+        expect(applyFail.isError).toBeUndefined();
+        expect(applyFail.structuredContent).toMatchObject({
+          success: false,
+          code: "MIGRATION_EXECUTION_FAILED",
+          category: "domain",
+        });
+        const failTableCheck = await adapter.executeReadQuery(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mcp_fail_t'",
+        );
+        expect(failTableCheck.rows?.length ?? 0).toBe(0);
+
+        // dryRun rollback on failed migration must warn with "would be marked" and keep status failed
+        const dryFailRollback = await client.callTool({
+          name: "sqlite_migration_rollback",
+          arguments: {
+            version: "1.0.1-mcp-fail",
+            dryRun: true,
+          },
+        });
+        expect(dryFailRollback.isError).toBeUndefined();
+        expect(
+          dryFailRollback.structuredContent as {
+            success?: boolean;
+            dryRun?: boolean;
+            rollbackSql?: string | null;
+            warning?: string;
+          },
+        ).toMatchObject({
+          success: true,
+          dryRun: true,
+          rollbackSql: null,
+          warning:
+            "Migration was failed — would be marked as rolled_back without executing rollback SQL",
+        });
+        const failedStatusRow = await adapter.executeReadQuery(
+          "SELECT status FROM _mcp_migrations WHERE version = '1.0.1-mcp-fail'",
+        );
+        expect(failedStatusRow.rows?.[0]?.["status"]).toBe("failed");
+
+        // Retry same failed version transitions to applied
+        const applyRetry = await client.callTool({
+          name: "sqlite_migration_apply",
+          arguments: {
+            version: "1.0.1-mcp-fail",
+            sql: "CREATE TABLE mcp_fail_t (id INTEGER PRIMARY KEY) STRICT;",
+            rollbackSql: "DROP TABLE mcp_fail_t;",
+          },
+        });
+        expect(applyRetry.isError).toBeUndefined();
+        expect(
+          (
+            applyRetry.structuredContent as {
+              record?: { status?: string };
+            }
+          )?.record?.status,
+        ).toBe("applied");
+
+        // Apply validation errors via MCP SDK
+        const applyLongVersion = await client.callTool({
+          name: "sqlite_migration_apply",
+          arguments: {
+            version: `v${"0".repeat(100)}`,
+            sql: "CREATE TABLE mcp_never (id INTEGER PRIMARY KEY) STRICT;",
+          },
+        });
+        expect(applyLongVersion.isError).toBe(true);
+        expect(getFirstText(applyLongVersion.content)).toContain(
+          "VALIDATION_ERROR",
+        );
+
+        const applyExtraProp = await client.callTool({
+          name: "sqlite_migration_apply",
+          arguments: {
+            version: "1.0.99-extra",
+            sql: "CREATE TABLE mcp_never2 (id INTEGER PRIMARY KEY) STRICT;",
+            extraField: true,
+          },
+        });
+        expect(applyExtraProp.isError).toBe(true);
+        expect(getFirstText(applyExtraProp.content)).toContain(
+          "VALIDATION_ERROR",
+        );
+
+        // Recorded-only migration: dryRun=true warns without mutating; dryRun=false marks rolled_back
+        await client.callTool({
+          name: "sqlite_migration_record",
+          arguments: {
+            version: "1.0.2-mcp-rec",
+            migrationSql:
+              "CREATE TABLE mcp_rec_only (id INTEGER PRIMARY KEY) STRICT;",
+          },
+        });
+
+        const dryRecRollback = await client.callTool({
+          name: "sqlite_migration_rollback",
+          arguments: {
+            version: "1.0.2-mcp-rec",
+            dryRun: true,
+          },
+        });
+        expect(dryRecRollback.isError).toBeUndefined();
+        expect(
+          dryRecRollback.structuredContent as {
+            success?: boolean;
+            dryRun?: boolean;
+            rollbackSql?: string | null;
+            warning?: string;
+          },
+        ).toMatchObject({
+          success: true,
+          dryRun: true,
+          rollbackSql: null,
+          warning:
+            "Migration was recorded — would be marked as rolled_back without executing rollback SQL",
+        });
+        const recStatusRow = await adapter.executeReadQuery(
+          "SELECT status FROM _mcp_migrations WHERE version = '1.0.2-mcp-rec'",
+        );
+        expect(recStatusRow.rows?.[0]?.["status"]).toBe("recorded");
+
+        const actualRecRollback = await client.callTool({
+          name: "sqlite_migration_rollback",
+          arguments: {
+            version: "1.0.2-mcp-rec",
+            dryRun: false,
+          },
+        });
+        expect(actualRecRollback.isError).toBeUndefined();
+        expect(
+          actualRecRollback.structuredContent as {
+            success?: boolean;
+            dryRun?: boolean;
+            warning?: string;
+            record?: { status?: string };
+          },
+        ).toMatchObject({
+          success: true,
+          dryRun: false,
+          warning:
+            "Migration was recorded — marked as rolled_back without executing rollback SQL",
+        });
+        expect(
+          (
+            actualRecRollback.structuredContent as {
+              record?: { status?: string };
+            }
+          )?.record?.status,
+        ).toBe("rolled_back");
+
+        // Rollback savepoint atomicity when second statement fails
+        await client.callTool({
+          name: "sqlite_migration_apply",
+          arguments: {
+            version: "1.0.3-mcp-rbfail",
+            sql: "CREATE TABLE mcp_rb_1 (id INTEGER PRIMARY KEY) STRICT;",
+            rollbackSql:
+              "DROP TABLE mcp_rb_1; DROP TABLE nonexistent_rb_tbl;",
+          },
+        });
+        const rbFail = await client.callTool({
+          name: "sqlite_migration_rollback",
+          arguments: {
+            version: "1.0.3-mcp-rbfail",
+          },
+        });
+        expect(rbFail.isError).toBeUndefined();
+        expect(rbFail.structuredContent).toMatchObject({
+          success: false,
+          code: "ROLLBACK_EXECUTION_FAILED",
+          category: "domain",
+        });
+
+        const rb1StillExists = await adapter.executeReadQuery(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mcp_rb_1'",
+        );
+        expect(rb1StillExists.rows?.length).toBe(1);
+
+        // Rollback validation errors (handler-side cross-field and SDK-level id type check)
+        const rbEmpty = await client.callTool({
+          name: "sqlite_migration_rollback",
+          arguments: {},
+        });
+        expect(rbEmpty.isError).toBeUndefined();
+        expect(rbEmpty.structuredContent).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+
+        const rbBadId = await client.callTool({
+          name: "sqlite_migration_rollback",
+          arguments: { id: "not-a-number" },
+        });
+        expect(rbBadId.isError).toBe(true);
+        expect(getFirstText(rbBadId.content)).toContain("VALIDATION_ERROR");
+      } finally {
+        await client.close();
+        await mcpServer.close();
+      }
     });
   });
 });

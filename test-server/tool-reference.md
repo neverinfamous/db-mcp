@@ -240,7 +240,7 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 | :--- | :--- | :--- |
 | `sqlite_migration_init` | `sqlite.migration.init` | Initialize the migration tracking system by creating the _mcp_migrations table. Safe to call multiple times — idempotent. |
 | `sqlite_migration_record` | `sqlite.migration.record` | Record a migration that was applied externally (not executed by this tool). Uses SHA-256 hashing for dedup — duplicate SQL blocks are rejected. |
-| `sqlite_migration_apply` | `sqlite.migration.apply` | Execute migration SQL and record it atomically. If the SQL fails, no record is created. Uses SHA-256 hashing for dedup. |
+| `sqlite_migration_apply` | `sqlite.migration.apply` | Execute migration SQL and record it atomically. If the SQL fails, partial changes are rolled back and a tracking record is created with status 'failed'. Uses SHA-256 hashing for dedup. |
 | `sqlite_migration_rollback` | `sqlite.migration.rollback` | Roll back a migration by ID or version. Requires that rollback SQL was recorded with the migration. Supports dry-run mode to preview the rollback SQL without executing. |
 | `sqlite_migration_history` | `sqlite.migration.history` | Query migration history with optional filters by status and source system. Supports pagination. |
 | `sqlite_migration_status` | `sqlite.migration.status` | Get a summary of migration tracking state — latest version, counts by status, and unique source systems. |

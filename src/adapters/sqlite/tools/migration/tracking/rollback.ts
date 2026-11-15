@@ -110,7 +110,7 @@ export function createMigrationRollbackTool(
               dryRun: true,
               rollbackSql: null,
               warning:
-                `Migration was ${currentStatus} — marked as rolled_back without executing rollback SQL`,
+                `Migration was ${currentStatus} — would be marked as rolled_back without executing rollback SQL`,
             };
           }
 
