@@ -1,0 +1,974 @@
+/**
+ * Dual-schema MCP registration, preprocessing edge cases, E2E InMemoryTransport,
+ * Native/WASM backend parity, and Code Mode tests for `sqlite_json_diff`.
+ */
+
+import { describe, it, expect, afterEach } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import type { RequestContext } from "../../../../../src/types/index.js";
+import {
+  JsonDiffSchema,
+  JsonDiffPostPreprocessSchema,
+  JsonDiffValidationSchema,
+  JSON_DIFF_TABLE_ALIASES,
+  JSON_DIFF_SCHEMA_ALIASES,
+  JSON_DIFF_COLUMN_ALIASES,
+  JSON_DIFF_PATH1_ALIASES,
+  JSON_DIFF_PATH2_ALIASES,
+  JSON_DIFF_PATHS_ALIASES,
+  JSON_DIFF_CONDITIONS_ALIASES,
+  JSON_DIFF_WHERE_ALIASES,
+  JSON_DIFF_LIMIT_ALIASES,
+  JSON_DIFF_OFFSET_ALIASES,
+  JSON_DIFF_ONLY_DIFF_ALIASES,
+  prepareJsonDiffForShift,
+  preprocessJsonDiffInput,
+} from "../../../../../src/adapters/sqlite/schemas/json.js";
+import { INVALID_JSON_CORE_INPUT } from "../../../../../src/adapters/sqlite/schemas/json/core-preprocess.js";
+
+type BackendKind = "native" | "wasm";
+
+const EXPECTED_DIFF_PROPS = [
+  "table",
+  ...JSON_DIFF_TABLE_ALIASES,
+  "schema",
+  ...JSON_DIFF_SCHEMA_ALIASES,
+  "column",
+  ...JSON_DIFF_COLUMN_ALIASES,
+  "path1",
+  ...JSON_DIFF_PATH1_ALIASES,
+  "path2",
+  ...JSON_DIFF_PATH2_ALIASES,
+  "paths",
+  ...JSON_DIFF_PATHS_ALIASES,
+  "conditions",
+  ...JSON_DIFF_CONDITIONS_ALIASES,
+  "whereClause",
+  ...JSON_DIFF_WHERE_ALIASES,
+  "limit",
+  ...JSON_DIFF_LIMIT_ALIASES,
+  "offset",
+  ...JSON_DIFF_OFFSET_ALIASES,
+  "onlyDifferences",
+  ...JSON_DIFF_ONLY_DIFF_ALIASES,
+] as const;
+
+async function createBackendAdapter(
+  backend: BackendKind,
+): Promise<{ adapter: SqliteAdapterType; cleanup: () => Promise<void> }> {
+  const adapter =
+    backend === "native"
+      ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+      : new SqliteAdapter();
+  await adapter.connect({
+    type: "sqlite",
+    filePath: ":memory:",
+  });
+  return {
+    adapter,
+    cleanup: async () => {
+      await adapter.disconnect();
+    },
+  };
+}
+
+async function createMcpPair(adapter: SqliteAdapterType): Promise<{
+  client: Client;
+  server: McpServer;
+  close: () => Promise<void>;
+}> {
+  const server = new McpServer({
+    name: "json-diff-mcp-test",
+    version: "1.0.0",
+  });
+  applyErrorPatch(server);
+  adapter.registerTools(server, parseToolFilter("json"));
+
+  const client = new Client({ name: "json-diff-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await Promise.all([
+    server.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+
+  return {
+    client,
+    server,
+    close: async () => {
+      await client.close();
+      await server.close();
+    },
+  };
+}
+
+function extractToolPayload(response: unknown): Record<string, unknown> {
+  if (!isRecord(response) || !Array.isArray(response["content"])) {
+    throw new Error(`Unexpected tool response: ${JSON.stringify(response)}`);
+  }
+  const first = response["content"][0];
+  if (!isRecord(first) || typeof first["text"] !== "string") {
+    throw new Error(`Missing text content: ${JSON.stringify(response)}`);
+  }
+  const rawText = first["text"].replace(
+    /[\s\S]*<database_output>\n?([\s\S]*?)\n?<\/database_output>[\s\S]*/,
+    "$1",
+  );
+  const parsed: unknown = JSON.parse(rawText);
+  if (!isRecord(parsed)) {
+    throw new Error(`Expected JSON object payload, got: ${rawText}`);
+  }
+  return parsed;
+}
+
+function collectSchemaKeys(node: unknown, targetKey: string): unknown[] {
+  const matches: unknown[] = [];
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      matches.push(...collectSchemaKeys(item, targetKey));
+    }
+    return matches;
+  }
+  if (isRecord(node)) {
+    for (const [k, v] of Object.entries(node)) {
+      if (k === targetKey) {
+        matches.push(v);
+      }
+      matches.push(...collectSchemaKeys(v, targetKey));
+    }
+  }
+  return matches;
+}
+
+function hasNullTypeNode(node: unknown): boolean {
+  if (Array.isArray(node)) {
+    return node.some(hasNullTypeNode);
+  }
+  if (isRecord(node)) {
+    const t = node["type"];
+    if (t === "null" || (Array.isArray(t) && t.includes("null"))) {
+      return true;
+    }
+    return Object.values(node).some(hasNullTypeNode);
+  }
+  return false;
+}
+
+function expectRecord(val: unknown): Record<string, unknown> {
+  if (!isRecord(val)) {
+    throw new Error(`Expected plain record, got: ${JSON.stringify(val)}`);
+  }
+  return val;
+}
+
+async function seedDiffFixtures(adapter: SqliteAdapterType): Promise<void> {
+  await adapter.executeWriteQuery(`
+    CREATE TABLE diff_docs (
+      id INTEGER PRIMARY KEY,
+      category TEXT NOT NULL,
+      doc TEXT NOT NULL
+    );
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO diff_docs (id, category, doc) VALUES
+      (1, 'same', '{"before":{"x":1,"y":[10,20]},"after":{"y":[10,20],"x":1},"big":9007199254740993,"bigSame":9007199254740993}'),
+      (2, 'diff', '{"before":{"v":1,"items":[1,2]},"after":{"v":"1","items":[1,3]},"big":9007199254740993,"bigSame":9007199254740992}'),
+      (3, 'nulls', '{"before":null,"after":null,"flagA":true,"flagB":false}'),
+      (4, 'missing', '{"before":"only_before"}');
+  `);
+
+  await adapter.executeWriteQuery(`
+    CREATE TABLE diff_jsonb_docs (
+      id INTEGER PRIMARY KEY,
+      doc BLOB NOT NULL
+    );
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO diff_jsonb_docs (id, doc) VALUES
+      (1, jsonb('{"before":{"k":"v"},"after":{"k":"v"}}')),
+      (2, jsonb('{"before":{"k":1},"after":{"k":2}}'));
+  `);
+
+  await adapter.executeWriteQuery(`
+    CREATE VIEW diff_view AS
+    SELECT id, category, doc FROM diff_docs WHERE id <= 3;
+  `);
+
+  await adapter.executeWriteQuery(`
+    CREATE TABLE diff_kv (
+      k TEXT PRIMARY KEY,
+      payload TEXT NOT NULL
+    ) WITHOUT ROWID;
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO diff_kv (k, payload) VALUES
+      ('row-a', '{"before":1,"after":2}');
+  `);
+
+  await adapter.executeWriteQuery(`
+    CREATE TABLE "dot.diff" (
+      id INTEGER PRIMARY KEY,
+      "my.doc" TEXT NOT NULL
+    );
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO "dot.diff" (id, "my.doc") VALUES
+      (1, '{"before":"alpha","after":"beta"}');
+  `);
+
+  await adapter.executeWriteQuery(`
+    CREATE TABLE bad_json_docs (
+      id INTEGER PRIMARY KEY,
+      doc TEXT NOT NULL
+    );
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO bad_json_docs (id, doc) VALUES (1, '{not valid json');
+  `);
+
+  const attachTool = adapter
+    .getToolDefinitions()
+    .find((t) => t.name === "sqlite_attach_database");
+  if (attachTool === undefined) {
+    throw new Error("Expected sqlite_attach_database tool definition");
+  }
+  const attachRes = await attachTool.handler(
+    { path: ":memory:", alias: "aux_diff" },
+    {
+      timestamp: new Date(),
+      requestId: "attach-aux-diff",
+    } as RequestContext,
+  );
+  if (!isRecord(attachRes) || attachRes["success"] !== true) {
+    throw new Error(`Attach failed: ${JSON.stringify(attachRes)}`);
+  }
+
+  await adapter.executeWriteQuery(`
+    CREATE TABLE aux_diff.aux_docs (
+      id INTEGER PRIMARY KEY,
+      doc TEXT NOT NULL
+    );
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO aux_diff.aux_docs (id, doc) VALUES
+      (1, '{"before":10,"after":20}'),
+      (2, '{"before":30,"after":30}');
+  `);
+  await adapter.executeWriteQuery(`
+    CREATE TABLE aux_diff."aux.dot_docs" (
+      id INTEGER PRIMARY KEY,
+      doc TEXT NOT NULL
+    );
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO aux_diff."aux.dot_docs" (id, doc) VALUES
+      (1, '{"before":"x","after":"y"}');
+  `);
+}
+
+afterEach(() => {
+  clearToolScopes();
+});
+
+describe("Dual-schema MCP registration contract (sqlite_json_diff)", () => {
+  it("JsonDiffSchema emits pure strict JSON Schema with zero defaults, zero nulls, descriptions, and all aliases", () => {
+    expect(JsonDiffSchema instanceof z.ZodObject).toBe(true);
+    expect(JsonDiffPostPreprocessSchema instanceof z.ZodObject).toBe(true);
+
+    for (const jsonSchema of [
+      z.toJSONSchema(JsonDiffSchema),
+      z.toJSONSchema(JsonDiffSchema, { io: "input" }),
+    ]) {
+      expect(jsonSchema["type"]).toBe("object");
+      expect(jsonSchema["additionalProperties"]).toBe(false);
+      expect(jsonSchema["required"]).toBeUndefined();
+      expect(collectSchemaKeys(jsonSchema, "default")).toEqual([]);
+      expect(hasNullTypeNode(jsonSchema)).toBe(false);
+
+      const props = jsonSchema["properties"];
+      expect(isRecord(props)).toBe(true);
+      if (isRecord(props)) {
+        for (const key of EXPECTED_DIFF_PROPS) {
+          const prop = props[key];
+          expect(isRecord(prop), `missing prop ${key}`).toBe(true);
+          if (isRecord(prop)) {
+            expect(
+              typeof prop["description"],
+              `${key} description type`,
+            ).toBe("string");
+            expect(
+              String(prop["description"] ?? "").length,
+              `${key} non-empty description`,
+            ).toBeGreaterThan(0);
+          }
+        }
+      }
+    }
+
+    expect(JsonDiffSchema.safeParse({}).success).toBe(true);
+    expect(
+      JsonDiffSchema.safeParse({
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+        limit: 0,
+        offset: -1,
+        conditions: [],
+        whereClause: "   ",
+      }).success,
+    ).toBe(true);
+    expect(
+      JsonDiffSchema.safeParse({
+        table: "diff_docs",
+        conditions: null,
+        whereClause: null,
+        schema: null,
+        limit: null,
+        offset: null,
+        onlyDifferences: null,
+        paths: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      JsonDiffSchema.safeParse({
+        table: "diff_docs",
+        unknownFlag: true,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("preprocessJsonDiffInput is idempotent and enforces alias promotion, paths splitting, coercion, and dirty/proto rejection", () => {
+    const rawAliasInput = {
+      tbl: "diff_docs",
+      database: "aux_diff",
+      col: "doc",
+      paths: "$.before, $.after",
+      filter: { category: "diff" },
+      where: null,
+      maxRows: "10",
+      skip: 2n,
+      diffOnly: "yes",
+    };
+
+    const once = preprocessJsonDiffInput(rawAliasInput);
+    const twice = preprocessJsonDiffInput(once);
+    expect(twice).toEqual(once);
+    expect(once).toEqual({
+      table: "aux_diff.diff_docs",
+      column: "doc",
+      path1: "$.before",
+      path2: "$.after",
+      conditions: { category: "diff" },
+      limit: 10,
+      offset: 2,
+      onlyDifferences: true,
+    });
+
+    const parsed = JsonDiffValidationSchema.parse(rawAliasInput);
+    expect(parsed.conditions).toEqual([
+      { column: "category", operator: "=", value: "diff" },
+    ]);
+    expect(parsed.limit).toBe(10);
+    expect(parsed.offset).toBe(2);
+    expect(parsed.onlyDifferences).toBe(true);
+    expect(parsed.path1).toBe("$.before");
+    expect(parsed.path2).toBe("$.after");
+
+    // Clean Set, JSON array string, Map, and positional tuples
+    expect(
+      JsonDiffValidationSchema.parse({
+        table: "diff_docs",
+        column: "doc",
+        paths: new Set(["  $.before  ", "  $.after  "]),
+        only_differences: 1n,
+      }),
+    ).toMatchObject({
+      table: "diff_docs",
+      column: "doc",
+      path1: "$.before",
+      path2: "$.after",
+      onlyDifferences: true,
+    });
+
+    const mapParsed = JsonDiffValidationSchema.parse(
+      new Map<string, unknown>([
+        ["table", "diff_docs"],
+        ["column", "doc"],
+        ["paths", '["$.a","$.b"]'],
+        ["onlyDifferences", "off"],
+        ["offset", -0],
+      ]),
+    );
+    expect(mapParsed).toMatchObject({
+      table: "diff_docs",
+      column: "doc",
+      path1: "$.a",
+      path2: "$.b",
+      onlyDifferences: false,
+      offset: 0,
+    });
+    expect(Object.is(mapParsed.offset, 0)).toBe(true);
+
+    expect(
+      JsonDiffValidationSchema.parse([
+        "diff_docs",
+        "doc",
+        "$.before",
+        "$.after",
+      ]),
+    ).toMatchObject({
+      table: "diff_docs",
+      column: "doc",
+      path1: "$.before",
+      path2: "$.after",
+    });
+
+    // Rejects wrong paths length cleanly via Zod
+    const badPathsLen1 = JsonDiffValidationSchema.safeParse({
+      table: "diff_docs",
+      column: "doc",
+      paths: ["$.onlyOne"],
+    });
+    expect(badPathsLen1.success).toBe(false);
+
+    const badPathsLen3 = JsonDiffValidationSchema.safeParse({
+      table: "diff_docs",
+      column: "doc",
+      paths: ["$.a", "$.b", "$.c"],
+    });
+    expect(badPathsLen3.success).toBe(false);
+
+    // Rejects invalid coercions cleanly
+    for (const invalidInput of [
+      { table: "t", column: "c", path1: "$.a", path2: "$.b", limit: "" },
+      { table: "t", column: "c", path1: "$.a", path2: "$.b", limit: "0x10" },
+      { table: "t", column: "c", path1: "$.a", path2: "$.b", limit: 1.5 },
+      { table: "t", column: "c", path1: "$.a", path2: "$.b", offset: "1.2" },
+      {
+        table: "t",
+        column: "c",
+        path1: "$.a",
+        path2: "$.b",
+        onlyDifferences: "",
+      },
+      {
+        table: "t",
+        column: "c",
+        path1: "$.a",
+        path2: "$.b",
+        onlyDifferences: "maybe",
+      },
+      { table: "t", column: "c", path1: "$.a", path2: "$.b", schema: "   " },
+    ]) {
+      expect(
+        JsonDiffValidationSchema.safeParse(invalidInput).success,
+        JSON.stringify(invalidInput),
+      ).toBe(false);
+    }
+
+    // Dirty container, non-plain prototype, own Symbol, and own __proto__ guards
+    const dirtyArr = Object.assign(["$.a", "$.b"], { extraProp: 1 });
+    const symObj: Record<string | symbol, unknown> = {
+      table: "t",
+      column: "c",
+      path1: "$.a",
+      path2: "$.b",
+      [Symbol("secret")]: true,
+    };
+    const protoObj = JSON.parse(
+      '{"table":"t","column":"c","path1":"$.a","path2":"$.b","__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    for (const dirtyInput of [
+      new Date(),
+      /abc/,
+      new Uint8Array([1, 2]),
+      { table: "t", column: "c", paths: dirtyArr },
+      symObj,
+      protoObj,
+      { table: "t", column: "c", path1: "$.a", path2: "$.b", extraKey: 1 },
+    ]) {
+      const pre = prepareJsonDiffForShift(dirtyInput);
+      const res = JsonDiffValidationSchema.safeParse(pre);
+      expect(res.success).toBe(false);
+      if (dirtyInput !== null && typeof dirtyInput === "object" && !("extraKey" in dirtyInput)) {
+        expect(pre).toBe(INVALID_JSON_CORE_INPUT);
+      }
+    }
+
+    // Allows Date bind values legitimately inside conditions
+    const dateCond = JsonDiffValidationSchema.safeParse({
+      table: "diff_docs",
+      column: "doc",
+      path1: "$.before",
+      path2: "$.after",
+      conditions: [{ column: "created_at", operator: ">", value: new Date() }],
+    });
+    expect(dateCond.success).toBe(true);
+  });
+});
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "E2E MCP InMemoryTransport + Code Mode parity (%s)",
+  (backend) => {
+    it("handles tools/list metadata, happy paths, aliases, attached DBs, JSONB, WITHOUT ROWID, structured domain errors, and Code Mode", async () => {
+      const { adapter, cleanup } = await createBackendAdapter(backend);
+      await seedDiffFixtures(adapter);
+      const mcp = await createMcpPair(adapter);
+
+      try {
+        // 1. tools/list wire schema check
+        const listRes = await mcp.client.listTools();
+        const diffToolMeta = listRes.tools.find(
+          (t) => t.name === "sqlite_json_diff",
+        );
+        expect(diffToolMeta).toBeDefined();
+        if (diffToolMeta !== undefined) {
+          expect(diffToolMeta.inputSchema.additionalProperties).toBe(false);
+          expect(diffToolMeta.inputSchema.required).toBeUndefined();
+          expect(collectSchemaKeys(diffToolMeta.inputSchema, "default")).toEqual(
+            [],
+          );
+          expect(hasNullTypeNode(diffToolMeta.inputSchema)).toBe(false);
+          const props = diffToolMeta.inputSchema.properties;
+          expect(isRecord(props)).toBe(true);
+          if (isRecord(props)) {
+            for (const key of EXPECTED_DIFF_PROPS) {
+              expect(isRecord(props[key]), `tools/list missing ${key}`).toBe(
+                true,
+              );
+            }
+          }
+        }
+
+        // 2. Canonical happy paths: key-order-insensitive objects, type mismatch, 64-bit ints, nulls, missing paths
+        const allRes = extractToolPayload(
+          await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "  $.before  ",
+              path2: "  $.after  ",
+            },
+          }),
+        );
+        expect(allRes).toMatchObject({
+          success: true,
+          rowCount: 4,
+        });
+        const diffs = allRes["diffs"];
+        expect(Array.isArray(diffs)).toBe(true);
+        if (Array.isArray(diffs)) {
+          expect(diffs[0]).toMatchObject({ rowid: 1, identical: true });
+          expect(diffs[1]).toMatchObject({ rowid: 2, identical: false });
+          expect(diffs[2]).toMatchObject({ rowid: 3, identical: true });
+          expect(diffs[3]).toMatchObject({
+            rowid: 4,
+            path1Value: "only_before",
+            identical: false,
+          });
+        }
+
+        // onlyDifferences + limit: 1000 clamping + BigInt precision + JSONB + View + WITHOUT ROWID + Dotted table/col
+        const diffOnlyRes = extractToolPayload(
+          await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: {
+              tbl: "diff_docs",
+              col: "doc",
+              paths: ["$.before", "$.after"],
+              diffOnly: "true",
+              maxRows: "1000",
+            },
+          }),
+        );
+        expect(diffOnlyRes["success"]).toBe(true);
+        expect(diffOnlyRes["rowCount"]).toBe(2);
+
+        const bigIntRes = extractToolPayload(
+          await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: {
+              tableName: "diff_docs",
+              columnName: "doc",
+              firstPath: "$.big",
+              secondPath: "$.bigSame",
+              filter: { id: 2 },
+            },
+          }),
+        );
+        expect(bigIntRes).toMatchObject({
+          success: true,
+          rowCount: 1,
+          diffs: [
+            {
+              rowid: 2,
+              path1Value: "9007199254740993",
+              path2Value: "9007199254740992",
+              identical: false,
+            },
+          ],
+        });
+
+        const jsonbRes = extractToolPayload(
+          await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: {
+              table: "diff_jsonb_docs",
+              column: "doc",
+              paths: "$.before, $.after",
+              only_differences: 1,
+            },
+          }),
+        );
+        expect(jsonbRes).toMatchObject({
+          success: true,
+          rowCount: 1,
+          diffs: [{ rowid: 2, path1Value: { k: 1 }, path2Value: { k: 2 }, identical: false }],
+        });
+
+        const viewRes = extractToolPayload(
+          await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: {
+              table: "diff_view",
+              column: "doc",
+              p1: "$.flagA",
+              p2: "$.flagB",
+              where: "id = 3",
+            },
+          }),
+        );
+        expect(viewRes).toMatchObject({
+          success: true,
+          rowCount: 1,
+          diffs: [{ rowid: 3, path1Value: true, path2Value: false, identical: false }],
+        });
+
+        const withoutRowidRes = extractToolPayload(
+          await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: {
+              table: "diff_kv",
+              column: "payload",
+              path1: "$.before",
+              path2: "$.after",
+            },
+          }),
+        );
+        expect(withoutRowidRes).toMatchObject({
+          success: true,
+          rowCount: 1,
+          diffs: [{ rowid: "row-a", path1Value: 1, path2Value: 2, identical: false }],
+        });
+
+        const dottedRes = extractToolPayload(
+          await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: {
+              table: "dot.diff",
+              column: "my.doc",
+              paths: '["$.before","$.after"]',
+            },
+          }),
+        );
+        expect(dottedRes).toMatchObject({
+          success: true,
+          rowCount: 1,
+          diffs: [
+            {
+              rowid: 1,
+              path1Value: "alpha",
+              path2Value: "beta",
+              identical: false,
+            },
+          ],
+        });
+
+        // Attached DB via explicit schema / database aliases + null optional params
+        const auxRes = extractToolPayload(
+          await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: {
+              schema: "aux_diff",
+              table: "aux_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              conditions: null,
+              whereClause: null,
+              limit: null,
+              offset: null,
+              onlyDifferences: null,
+              paths: null,
+            },
+          }),
+        );
+        expect(auxRes).toMatchObject({
+          success: true,
+          rowCount: 2,
+        });
+
+        const auxDotRes = extractToolPayload(
+          await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: {
+              db: "aux_diff",
+              table: "aux.dot_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+            },
+          }),
+        );
+        expect(auxDotRes).toMatchObject({
+          success: true,
+          rowCount: 1,
+          diffs: [{ rowid: 1, path1Value: "x", path2Value: "y", identical: false }],
+        });
+
+        // 3. Structured domain & validation errors over MCP (must NOT leak raw SDK -32602 frames)
+        const negativeCases: {
+          label: string;
+          args: Record<string, unknown>;
+          code: string;
+        }[] = [
+          { label: "empty {}", args: {}, code: "VALIDATION_ERROR" },
+          {
+            label: "limit: 0",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              limit: 0,
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "offset: -1",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              offset: -1,
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "limit float",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              limit: 1.5,
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "empty conditions",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              conditions: [],
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "blank whereClause",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              whereClause: "   ",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "paths len 1",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              paths: ["$.before"],
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "blank schema",
+            args: {
+              schema: "   ",
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "missing table",
+            args: {
+              table: "nonexistent_tbl",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+            },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            label: "missing column",
+            args: {
+              table: "diff_docs",
+              column: "missing_col",
+              path1: "$.before",
+              path2: "$.after",
+            },
+            code: "COLUMN_NOT_FOUND",
+          },
+          {
+            label: "rowid on WITHOUT ROWID",
+            args: {
+              table: "diff_kv",
+              column: "payload",
+              path1: "$.before",
+              path2: "$.after",
+              conditions: [{ column: "rowid", operator: "=", value: 1 }],
+            },
+            code: "COLUMN_NOT_FOUND",
+          },
+          {
+            label: "wildcard json path",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$[*]",
+              path2: "$.after",
+            },
+            code: "INVALID_JSON_PATH",
+          },
+          {
+            label: "no dollar json path",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "before",
+              path2: "$.after",
+            },
+            code: "INVALID_JSON_PATH",
+          },
+          {
+            label: "unsafe whereClause",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              whereClause: "1=1; DROP TABLE diff_docs",
+            },
+            code: "UNSAFE_WHERE_CLAUSE",
+          },
+          {
+            label: "malformed json",
+            args: {
+              table: "bad_json_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+            },
+            code: "MALFORMED_JSON",
+          },
+        ];
+
+        for (const tc of negativeCases) {
+          const callRes = await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: tc.args,
+          });
+          expect(callRes.isError ?? false, `${tc.label} isError`).toBe(false);
+          const payload = extractToolPayload(callRes);
+          expect(payload["success"], `${tc.label} success`).toBe(false);
+          expect(payload["code"], `${tc.label} code`).toBe(tc.code);
+          expect(typeof payload["recoverable"], `${tc.label} recoverable`).toBe(
+            "boolean",
+          );
+        }
+
+        // 4. Genuine unknown key still rejected by MCP .strict() registration
+        const unknownKeyRes = await mcp.client.callTool({
+          name: "sqlite_json_diff",
+          arguments: {
+            table: "diff_docs",
+            column: "doc",
+            path1: "$.before",
+            path2: "$.after",
+            bogusUnknownKey: 123,
+          },
+        });
+        expect(unknownKeyRes.isError).toBe(true);
+
+        // 5. Code Mode parity (positional, Set paths, schema-first & swapped attached DB, table.column)
+        const api = createSqliteApi(adapter.getToolDefinitions());
+        const cmPos = expectRecord(
+          await api.json.diff(
+            "diff_docs",
+            "doc",
+            "$.before",
+            "$.after",
+            { id: 2 },
+            true,
+            5,
+            0,
+          ),
+        );
+        expect(cmPos["rowCount"]).toBe(1);
+
+        const cmSchemaFirst = expectRecord(
+          await api.json.diff(
+            "aux_diff",
+            "aux_docs",
+            "doc",
+            new Set(["$.before", "$.after"]),
+          ),
+        );
+        expect(cmSchemaFirst["rowCount"]).toBe(2);
+
+        const cmSwappedDotted = expectRecord(
+          await api.json.diff("aux.dot_docs", "aux_diff", "doc", [
+            "$.before",
+            "$.after",
+          ]),
+        );
+        expect(cmSwappedDotted).toMatchObject({
+          success: true,
+          rowCount: 1,
+          diffs: [{ rowid: 1, path1Value: "x", path2Value: "y", identical: false }],
+        });
+
+        const cmDottedCol = expectRecord(
+          await api.json.diff("diff_docs.doc", "$.before", "$.after", true),
+        );
+        expect(cmDottedCol["rowCount"]).toBe(2);
+      } finally {
+        await mcp.close();
+        await cleanup();
+      }
+    });
+  },
+);

@@ -17,25 +17,23 @@ import {
 } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { isJsonbSupported } from "../../json-utils.js";
-import { resolveAliases } from "../../types.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import {
-  unwrapJsonTupleOrMapParams,
-  resolveConditionsPolymorphism,
-  unwrapSingleStringFields,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
-import { JsonDiffSchema, JsonDiffOutputSchema } from "../../schemas/json.js";
+import {
+  JsonDiffSchema,
+  JsonDiffValidationSchema,
+  JsonDiffOutputSchema,
+  prepareJsonDiffForShift,
+} from "../../schemas/json.js";
 import {
   validateJsonDiffPath,
   isDeepEqual,
-  splitTopLevelCommaPaths,
   parseDiffSideValue,
   extractDiffRowId,
 } from "./diff-helpers.js";
@@ -53,43 +51,6 @@ export {
 /** Hard cap to prevent OOM on large tables */
 export const MAX_LIMIT = 100;
 
-const DIFF_ALIAS_MAP = {
-  tableName: "table",
-  name: "table",
-  tbl: "table",
-  columnName: "column",
-  col: "column",
-  jsonColumn: "column",
-  dataColumn: "column",
-  field: "column",
-  firstPath: "path1",
-  leftPath: "path1",
-  sourcePath: "path1",
-  fromPath: "path1",
-  pathA: "path1",
-  p1: "path1",
-  secondPath: "path2",
-  rightPath: "path2",
-  targetPath: "path2",
-  toPath: "path2",
-  pathB: "path2",
-  p2: "path2",
-  path: "paths",
-  jsonPath: "paths",
-  jsonPaths: "paths",
-  comparePaths: "paths",
-  condition: "conditions",
-  filter: "conditions",
-  where: "whereClause",
-  diffOnly: "onlyDifferences",
-  differencesOnly: "onlyDifferences",
-  maxRows: "limit",
-  maxResults: "limit",
-  topK: "limit",
-  skip: "offset",
-  pageOffset: "offset",
-} as const;
-
 export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_json_diff",
@@ -102,55 +63,12 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("JSON Diff"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        let aliasedParams = preprocessTableParams(
-          resolveConditionsPolymorphism(
-            resolveAliases(
-              unwrapJsonTupleOrMapParams(params, "diff"),
-              DIFF_ALIAS_MAP,
-            ),
-          ),
-        );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          unwrapSingleStringFields(aliasedParams, ["table", "column", "path1", "path2"]),
-        );
-        if (isRecord(aliasedParams)) {
-          const nextParams: Record<string, unknown> = { ...aliasedParams };
-          if (
-            nextParams["path1"] === undefined &&
-            nextParams["path2"] === undefined &&
-            nextParams["paths"] !== undefined
-          ) {
-            let pathsVal: unknown = nextParams["paths"];
-            if (
-              pathsVal instanceof Set ||
-              Object.prototype.toString.call(pathsVal) === "[object Set]"
-            ) {
-              pathsVal = Array.from(pathsVal as Iterable<unknown>);
-            }
-            if (typeof pathsVal === "string") {
-              const trimmed = pathsVal.trim();
-              if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-                try {
-                  pathsVal = JSON.parse(trimmed) as unknown;
-                } catch {
-                  // fall through
-                }
-              } else if (trimmed.includes(",")) {
-                pathsVal = splitTopLevelCommaPaths(trimmed).filter((s) => s.length > 0);
-              }
-            }
-            if (Array.isArray(pathsVal) && pathsVal.length === 2) {
-              nextParams["path1"] = pathsVal[0];
-              nextParams["path2"] = pathsVal[1];
-            }
-          }
-          aliasedParams = preprocessTableParams(
-            unwrapSingleStringFields(nextParams, ["table", "column", "path1", "path2"]),
-          );
-        }
-
-        const input = JsonDiffSchema.parse(aliasedParams);
+        const pre = prepareJsonDiffForShift(params);
+        const aliasedParams =
+          typeof pre === "symbol"
+            ? pre
+            : await resolveDottedTableColumnParam(adapter, pre);
+        const input = JsonDiffValidationSchema.parse(aliasedParams);
 
         const effectiveLimit = Math.min(input.limit, MAX_LIMIT);
         if (effectiveLimit < 1) {

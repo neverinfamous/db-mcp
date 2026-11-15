@@ -16,54 +16,7 @@ import {
   preprocessJsonNormalizeColumnInput,
 } from "./normalize-security-preprocess.js";
 
-const coerceDecimalInteger = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "bigint") {
-    const num = Number(val);
-    return Number.isSafeInteger(num) ? num : val;
-  }
-  if (typeof val === "number") {
-    return Object.is(val, -0) ? 0 : val;
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim().replace(/^["'`]|["'`]$/g, "").trim();
-    if (trimmed === "") return undefined;
-    if (!/^-?\d+$/.test(trimmed)) return val;
-    const num = Number(trimmed);
-    return isNaN(num) ? val : Object.is(num, -0) ? 0 : num;
-  }
-  return val;
-};
 
-const coerceBoolean = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
-  if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^["'`]|["'`]$/g, "")
-      .trim()
-      .toLowerCase();
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
-    if (lower === "") return undefined;
-  }
-  return val;
-};
-
-const JsonDiffEntrySchema = z.object({
-  rowid: z.union([z.number(), z.string()]).optional(),
-  path1Value: z.unknown().optional(),
-  path2Value: z.unknown().optional(),
-  identical: z.boolean(),
-});
 
 export const JsonMergeOutputSchema = z
   .object({
@@ -114,88 +67,33 @@ export {
   type JsonMergeInput,
 } from "./validate-merge.js";
 
-export const JsonDiffSchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("JSON column name"),
-  path1: z
-    .string()
-    .transform((v) => (v.trim().startsWith("$") ? v.trim() : v))
-    .describe("First JSON path to compare (e.g., $.before)"),
-  path2: z
-    .string()
-    .transform((v) => (v.trim().startsWith("$") ? v.trim() : v))
-    .describe("Second JSON path to compare (e.g., $.after)"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided")
-        .optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .nullable()
-    .transform((v) => v ?? undefined)
-    .describe("Deprecated: Use conditions instead"),
-  limit: z.preprocess(
-    coerceDecimalInteger,
-    z
-      .number()
-      .int()
-      .min(1, "limit must be at least 1")
-      .optional()
-      .default(50)
-      .describe("Maximum rows to compare (default: 50, max: 100)"),
-  ),
-  offset: z.preprocess(
-    coerceDecimalInteger,
-    z
-      .number()
-      .int()
-      .min(0, "offset must be at least 0")
-      .optional()
-      .default(0)
-      .describe("Number of matching rows to skip (default: 0)"),
-  ),
-  onlyDifferences: z.preprocess(
-    coerceBoolean,
-    z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe("Only return rows where the values differ"),
-  ),
-});
-
-export const JsonDiffOutputSchema = z
-  .object({
-    success: z.boolean(),
-    rowCount: z.number().optional(),
-    diffs: z.array(JsonDiffEntrySchema).optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
+export {
+  JsonDiffSchema,
+  JsonDiffPostPreprocessSchema,
+  JsonDiffValidationSchema,
+  JsonDiffOutputSchema,
+  type JsonDiffInput,
+} from "./diff.js";
+export {
+  JSON_DIFF_TABLE_ALIASES,
+  JSON_DIFF_SCHEMA_ALIASES,
+  JSON_DIFF_COLUMN_ALIASES,
+  JSON_DIFF_PATH1_ALIASES,
+  JSON_DIFF_PATH2_ALIASES,
+  JSON_DIFF_PATHS_ALIASES,
+  JSON_DIFF_CONDITIONS_ALIASES,
+  JSON_DIFF_WHERE_ALIASES,
+  JSON_DIFF_LIMIT_ALIASES,
+  JSON_DIFF_OFFSET_ALIASES,
+  JSON_DIFF_ONLY_DIFF_ALIASES,
+  JSON_DIFF_ALIAS_GROUPS,
+} from "./diff-aliases.js";
+export {
+  prepareJsonDiffForShift,
+  preprocessJsonDiffInput,
+} from "./diff-preprocess.js";
 
 // JsonMergeInput is re-exported above from ./validate-merge.js
-
-export type JsonDiffInput = z.infer<typeof JsonDiffSchema>;
 
 export {
   JSON_PRETTY_JSON_ALIASES,
