@@ -12,6 +12,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { createWindowRowNumberTool } from "../../../../src/adapters/sqlite/tools/stats/window/row-number.js";
 import { asSqliteAdapter } from "../../../../src/adapters/sqlite-native/adapter-capabilities.js";
 import {
@@ -118,6 +119,7 @@ describe("Stats Tools Part 7 (Hypothesis & Window RowNumber MCP Transport)", () 
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();

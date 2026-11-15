@@ -335,24 +335,26 @@ export function preprocessWindowRowNumberPreSplit(raw: unknown): unknown {
   for (const dirKey of ROW_NUMBER_DIRECTION_KEYS) {
     const dv = obj[dirKey];
     if (dv !== undefined && dv !== null) {
-      if (
-        dv === INVALID_STATS_INPUT ||
-        typeof dv !== "string" ||
-        isNonPlainStatsObject(dv)
-      ) {
+      if (dv === INVALID_STATS_INPUT || typeof dv !== "string" || isNonPlainStatsObject(dv)) {
         return INVALID_STATS_INPUT;
       }
-      resolvedDir ??= dv;
+      const trimmed = dv.trim();
+      const clean = trimmed.replace(/^["'`]|["'`]$/g, "").trim();
+      if (trimmed !== "" && !/^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(clean)) {
+        return INVALID_STATS_INPUT;
+      }
+      if (clean !== "") resolvedDir ??= clean;
     }
     Reflect.deleteProperty(obj, dirKey);
   }
   if (resolvedDir !== undefined) {
-    obj["orderBy"] = appendOrderDirection(obj["orderBy"], resolvedDir);
+    if (isUnsetIdent(obj["orderBy"])) {
+      obj["direction"] = resolvedDir;
+    } else {
+      obj["orderBy"] = appendOrderDirection(obj["orderBy"], resolvedDir);
+    }
   }
-  if (
-    typeof obj["partitionBy"] === "string" &&
-    obj["partitionBy"].trim() === ""
-  ) {
+  if (typeof obj["partitionBy"] === "string" && obj["partitionBy"].trim() === "") {
     Reflect.deleteProperty(obj, "partitionBy");
   }
 
@@ -372,6 +374,10 @@ export function preprocessWindowRowNumberInput(raw: unknown): unknown {
       obj["table"] = split.table;
       obj["orderBy"] = split.column;
     }
+  }
+  if (obj["direction"] !== undefined) {
+    obj["orderBy"] = appendOrderDirection(obj["orderBy"], obj["direction"]);
+    Reflect.deleteProperty(obj, "direction");
   }
   return obj;
 }

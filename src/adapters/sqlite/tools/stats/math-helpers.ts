@@ -27,29 +27,136 @@ export function normalCDF(x: number): number {
   return 0.5 * (1.0 + sign * y);
 }
 
-/**
- * Approximate t-distribution p-value (two-tailed)
- */
-export function tDistPValue(t: number, df: number): number {
-  if (!Number.isFinite(t) || !Number.isFinite(df) || df <= 0) return 1;
-  if (df > 30) {
-    return 2 * (1 - normalCDF(Math.abs(t)));
+const LANCZOS_COEFFS: readonly number[] = [
+  0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+  771.32342877765313, -176.61502916214059, 12.507343278686905,
+  -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7,
+];
+
+function lnGamma(z: number): number {
+  if (z < 0.5) {
+    return Math.log(Math.PI / Math.sin(Math.PI * z)) - lnGamma(1 - z);
   }
-  const x = df / (df + t * t);
-  const p = Math.pow(x, df / 2) * 0.5;
-  return Math.min(1, Math.max(0, 2 * p));
+  const x = z - 1;
+  let ag = LANCZOS_COEFFS[0] ?? 1;
+  for (let i = 1; i < LANCZOS_COEFFS.length; i++) {
+    ag += (LANCZOS_COEFFS[i] ?? 0) / (x + i);
+  }
+  const t = x + 7.5;
+  return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(ag);
+}
+
+function betaCF(a: number, b: number, x: number): number {
+  const maxIter = 400;
+  const eps = 3e-14;
+  const fpMin = 1e-300;
+  const qab = a + b;
+  const qap = a + 1;
+  const qam = a - 1;
+  let c = 1;
+  let d = 1 - (qab * x) / qap;
+  if (Math.abs(d) < fpMin) d = fpMin;
+  d = 1 / d;
+  let h = d;
+  for (let m = 1; m <= maxIter; m++) {
+    const m2 = 2 * m;
+    let aa = (m * (b - m) * x) / ((qam + m2) * (a + m2));
+    d = 1 + aa * d;
+    if (Math.abs(d) < fpMin) d = fpMin;
+    c = 1 + aa / c;
+    if (Math.abs(c) < fpMin) c = fpMin;
+    d = 1 / d;
+    h *= d * c;
+    aa = (-(a + m) * (qab + m) * x) / ((a + m2) * (qap + m2));
+    d = 1 + aa * d;
+    if (Math.abs(d) < fpMin) d = fpMin;
+    c = 1 + aa / c;
+    if (Math.abs(c) < fpMin) c = fpMin;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) <= eps) break;
+  }
+  return h;
+}
+
+function regularizedGammaQ(s: number, x: number): number {
+  if (x <= 0) return 1;
+  const lnPrefactor = -x + s * Math.log(x) - lnGamma(s);
+  const fpMin = 1e-300;
+  if (x < s + 1) {
+    let ap = s;
+    let sum = 1 / s;
+    let del = sum;
+    for (let n = 1; n <= 500; n++) {
+      ap += 1;
+      del *= x / ap;
+      sum += del;
+      if (Math.abs(del) <= Math.abs(sum) * 1e-14) break;
+    }
+    const p = sum * Math.exp(lnPrefactor);
+    return Number.isFinite(p) ? Math.min(1, Math.max(0, 1 - p)) : 1;
+  }
+  let b = x + 1 - s;
+  let c = 1 / fpMin;
+  let d = Math.abs(b) < fpMin ? 1 / fpMin : 1 / b;
+  let h = d;
+  for (let i = 1; i <= 500; i++) {
+    const an = -i * (i - s);
+    b += 2;
+    d = an * d + b;
+    if (Math.abs(d) < fpMin) d = fpMin;
+    c = b + an / c;
+    if (Math.abs(c) < fpMin) c = fpMin;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) <= 1e-14) break;
+  }
+  const q = h * Math.exp(lnPrefactor);
+  return Number.isFinite(q) ? Math.min(1, Math.max(0, q)) : 0;
 }
 
 /**
- * Approximate chi-square p-value
+ * Compute Student's t-distribution two-tailed p-value via regularized incomplete beta
+ */
+export function tDistPValue(t: number, df: number): number {
+  if (!Number.isFinite(t) || !Number.isFinite(df) || df <= 0) return 1;
+  if (t === 0) return 1;
+  if (df > 10000) {
+    return Math.min(1, Math.max(0, 2 * (1 - normalCDF(Math.abs(t)))));
+  }
+  const t2 = t * t;
+  const x = df / (df + t2);
+  if (x <= 0) return 0;
+  const oneMinusX = t2 / (df + t2);
+  if (oneMinusX <= 0) return 1;
+  const a = df / 2;
+  const b = 0.5;
+  const bt = Math.exp(
+    lnGamma(a + b) - lnGamma(a) - lnGamma(b) + a * Math.log(x) + b * Math.log(oneMinusX),
+  );
+  const p =
+    x < (a + 1) / (a + b + 2)
+      ? (bt * betaCF(a, b, x)) / a
+      : 1 - (bt * betaCF(b, a, oneMinusX)) / b;
+  return Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : 0;
+}
+
+/**
+ * Compute chi-square upper-tail p-value
  */
 export function chiSquarePValue(chiSquare: number, df: number): number {
   if (!Number.isFinite(chiSquare) || !Number.isFinite(df) || df <= 0 || chiSquare < 0) return 1;
+  if (chiSquare === 0) return 1;
   if (df === 1) {
-    return 2 * (1 - normalCDF(Math.sqrt(chiSquare)));
+    return Math.min(1, Math.max(0, 2 * (1 - normalCDF(Math.sqrt(chiSquare)))));
+  }
+  if (df <= 500) {
+    return regularizedGammaQ(df / 2, chiSquare / 2);
   }
   const z = (Math.pow(chiSquare / df, 1 / 3) - (1 - 2 / (9 * df))) / Math.sqrt(2 / (9 * df));
-  return 1 - normalCDF(z);
+  return Math.min(1, Math.max(0, 1 - normalCDF(z)));
 }
 
 // Matrix utility functions for polynomial regression
