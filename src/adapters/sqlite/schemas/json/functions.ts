@@ -11,7 +11,11 @@ export {
   type JsonRemoveInput,
 } from "./functions-crud.js";
 export {
+  JSON_EXTRACT_ALIAS_GROUPS,
+  JsonExtractPostPreprocessSchema,
   JsonExtractSchema,
+  JsonExtractValidationSchema,
+  preprocessJsonExtractInput,
   type JsonExtractInput,
   JsonTypeSchema,
   JsonArrayLengthSchema,

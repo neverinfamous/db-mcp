@@ -1,6 +1,10 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import {
+  VALIDATE_JSON_ALIAS_GROUPS,
+  preprocessValidateJsonInput,
+} from "./validate-extract-preprocess.js";
 
 // AnalyzeJsonSchemaSchema and CreateJsonCollectionSchema are defined in ./admin-collection.js
 export {
@@ -153,9 +157,49 @@ export {
   type JsonValidatePathInput,
 } from "./validate-merge.js";
 
-export const ValidateJsonSchema = z.object({
-  json: z.unknown().describe("JSON string, object, or buffer to validate"),
-});
+export {
+  VALIDATE_JSON_ALIAS_GROUPS,
+  preprocessValidateJsonInput,
+};
+
+const validateJsonAliasFields = {
+  data: z.unknown().optional().describe("Alias for json: JSON input to validate"),
+  value: z.unknown().optional().describe("Alias for json: JSON value to validate"),
+  text: z.unknown().optional().describe("Alias for json: JSON text string to validate"),
+  str: z.unknown().optional().describe("Alias for json: JSON string to validate"),
+  input: z.unknown().optional().describe("Alias for json: JSON input to validate"),
+  doc: z.unknown().optional().describe("Alias for json: JSON document to validate"),
+  document: z.unknown().optional().describe("Alias for json: JSON document to validate"),
+};
+
+/**
+ * Pure `.strict()` ZodObject registration schema for `sqlite_json_valid`.
+ * Accepts optional canonical `json` and its aliases so `{}` reaches the
+ * handler for structured domain validation while rejecting unknown keys.
+ */
+export const ValidateJsonSchema = z
+  .object({
+    json: z
+      .unknown()
+      .optional()
+      .describe("JSON string, object, or buffer to validate"),
+    ...validateJsonAliasFields,
+  })
+  .strict();
+
+export const ValidateJsonPostPreprocessSchema = z
+  .object({
+    json: z.unknown().refine((val) => val !== undefined, {
+      message: "Missing required parameter: json",
+    }),
+  })
+  .strict();
+
+/** Handler-side validation schema for `sqlite_json_valid`. */
+export const ValidateJsonValidationSchema = z.preprocess(
+  preprocessValidateJsonInput,
+  ValidateJsonPostPreprocessSchema,
+);
 
 export const JsonSecurityScanSchema = z.object({
   table: z
@@ -205,7 +249,7 @@ export const JsonSecurityScanSchema = z.object({
 
 // JsonValidatePathInput is re-exported above from ./validate-merge.js
 
-export type ValidateJsonInput = z.infer<typeof ValidateJsonSchema>;
+export type ValidateJsonInput = z.infer<typeof ValidateJsonValidationSchema>;
 
 export type JsonSecurityScanInput = z.infer<typeof JsonSecurityScanSchema>;
 

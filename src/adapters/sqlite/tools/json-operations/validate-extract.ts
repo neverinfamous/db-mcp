@@ -7,9 +7,14 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   ValidateJsonSchema,
+  ValidateJsonValidationSchema,
   JsonExtractSchema,
+  JsonExtractValidationSchema,
   JsonValidOutputSchema,
   JsonExtractOutputSchema,
+  preprocessJsonExtractInput,
+  preprocessValidateJsonInput,
+  type JsonExtractInput,
 } from "../../schemas/json.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -23,9 +28,7 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { serializeJson } from "../json-helpers/helpers.js";
-import { resolveAliases } from "../../types.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -33,9 +36,6 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import {
   toBinaryOrStringInput,
   findInvalidJsonJsValue,
-  resolveConditionsPolymorphism,
-  unwrapSinglePathParam,
-  unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
@@ -96,19 +96,10 @@ export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
 
       try {
-        const aliasedParams = resolveAliases(
+        const pre = preprocessValidateJsonInput(
           normalizeSingleJsonInputParam(params),
-          {
-            data: "json",
-            value: "json",
-            text: "json",
-            str: "json",
-            input: "json",
-            doc: "json",
-            document: "json",
-          },
         );
-        if (!isRecord(aliasedParams) || aliasedParams["json"] === undefined) {
+        if (isRecord(pre) && pre["json"] === undefined) {
           throw new ValidationError(
             "Missing required parameter: json",
             "VALIDATION_ERROR",
@@ -117,7 +108,7 @@ export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
             },
           );
         }
-        input = ValidateJsonSchema.parse(aliasedParams);
+        input = ValidateJsonValidationSchema.parse(pre);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -205,53 +196,23 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("JSON Extract"),
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
-      let input;
+      let input: JsonExtractInput;
       try {
-        let aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(params, {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                field: "column",
-                jsonColumn: "column",
-                dataColumn: "column",
-                jsonPath: "path",
-                selectPath: "path",
-                selectPaths: "path",
-                paths: "path",
-                expr: "path",
-                expression: "path",
-                targetPath: "path",
-                objectPath: "path",
-                arrayPath: "path",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                maxResults: "limit",
-                maxRows: "limit",
-                topK: "limit",
-                skip: "offset",
-                pageOffset: "offset",
-              }),
-            ),
-          ),
-          ["table", "column"],
-        );
-        aliasedParams = unwrapSinglePathParam(aliasedParams);
-        aliasedParams = await resolveAttachedSchemaPositionalShift(
-          adapter,
-          aliasedParams,
-          "path",
-        );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-        );
-        input = JsonExtractSchema.parse(aliasedParams);
+        const pre = preprocessJsonExtractInput(params);
+        if (typeof pre === "symbol") {
+          input = JsonExtractValidationSchema.parse(pre);
+        } else {
+          let aliasedParams = await resolveAttachedSchemaPositionalShift(
+            adapter,
+            pre,
+            "path",
+          );
+          aliasedParams = await resolveDottedTableColumnParam(
+            adapter,
+            aliasedParams,
+          );
+          input = JsonExtractValidationSchema.parse(aliasedParams);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
