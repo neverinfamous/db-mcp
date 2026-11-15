@@ -23,7 +23,11 @@ import {
 import {
   JsonGroupObjectOutputSchema,
   JsonGroupObjectSchema,
+  JsonGroupObjectValidationSchema,
+  preprocessJsonGroupObjectInput,
+  unwrapCleanJsonTupleOrMap,
 } from "../../schemas/json.js";
+import { INVALID_JSON_CORE_INPUT } from "../../schemas/json/core-preprocess.js";
 import { resolveAliases } from "../../types.js";
 import {
   preprocessTableParams,
@@ -32,7 +36,6 @@ import {
 } from "../core/convenience-schemas.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
-  unwrapJsonTupleOrMapParams,
   resolveConditionsPolymorphism,
   isRowidAlias,
   unwrapSingleStringFields,
@@ -94,7 +97,12 @@ export function createJsonGroupObjectTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const rawParams = unwrapJsonTupleOrMapParams(params, "groupObject");
+        const rawParams = preprocessJsonGroupObjectInput(
+          unwrapCleanJsonTupleOrMap(params, "groupObject"),
+        );
+        if (rawParams === INVALID_JSON_CORE_INPUT) {
+          JsonGroupObjectValidationSchema.parse(rawParams);
+        }
         const hasKeyCol =
           isRecord(rawParams) &&
           (rawParams["keyColumn"] !== undefined ||
@@ -155,7 +163,7 @@ export function createJsonGroupObjectTool(
             ["table", "keyColumn", "valueColumn", "groupByColumn", "aggregateFunction"],
           ),
         );
-        input = JsonGroupObjectSchema.parse(aliasedParams);
+        input = JsonGroupObjectValidationSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

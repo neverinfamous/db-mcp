@@ -183,9 +183,15 @@ export const JsonDiffOutputSchema = z
 
 export type JsonDiffInput = z.infer<typeof JsonDiffSchema>;
 
-export const JsonPrettySchema = z.object({
-  json: z.unknown().describe("JSON string, object, or buffer to pretty print"),
-});
+export {
+  JSON_PRETTY_JSON_ALIASES,
+  JSON_PRETTY_ALIAS_GROUPS,
+  JsonPrettySchema,
+  JsonPrettyPostPreprocessSchema,
+  JsonPrettyValidationSchema,
+  preprocessJsonPrettyInput,
+  type JsonPrettyInput,
+} from "./pretty-preprocess.js";
 
 export const JsonbConvertSchema = z.object({
   table: z

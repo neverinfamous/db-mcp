@@ -18,9 +18,11 @@ import {
 import {
   JsonPrettyOutputSchema,
   JsonPrettySchema,
+  JsonPrettyValidationSchema,
+  preprocessJsonPrettyInput,
 } from "../../schemas/json.js";
+import { INVALID_JSON_CORE_INPUT } from "../../schemas/json/core-preprocess.js";
 import { Buffer } from "node:buffer";
-import { resolveAliases } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isDateObject, serializeJson } from "../json-helpers/helpers.js";
 import {
@@ -37,34 +39,8 @@ export {
 } from "./normalize-column-batch.js";
 export { createJsonNormalizeColumnTool } from "./normalize-column.js";
 
-const JSON_INPUT_OPTION_KEYS = new Set([
-  "json",
-  "data",
-  "value",
-  "text",
-  "str",
-  "input",
-  "doc",
-  "document",
-]);
-
 export function normalizeSingleJsonInputParam(params: unknown): unknown {
-  if (
-    isRecord(params) &&
-    toBinaryOrStringInput(params) === undefined &&
-    Object.keys(params).length > 1
-  ) {
-    return { json: params };
-  }
-  if (
-    isRecord(params) &&
-    toBinaryOrStringInput(params) === undefined &&
-    Object.keys(params).length === 1 &&
-    !Object.keys(params).some((k) => JSON_INPUT_OPTION_KEYS.has(k))
-  ) {
-    return { json: params };
-  }
-  return params;
+  return preprocessJsonPrettyInput(params);
 }
 
 export async function hasOccVersionColumn(
@@ -123,19 +99,13 @@ export function createJsonPrettyTool(adapter?: SqliteAdapter): ToolDefinition {
       let input;
 
       try {
-        const aliasedParams = resolveAliases(
-          normalizeSingleJsonInputParam(params),
-          {
-            data: "json",
-            value: "json",
-            text: "json",
-            str: "json",
-            input: "json",
-            doc: "json",
-            document: "json",
-          },
-        );
-        if (!isRecord(aliasedParams) || aliasedParams["json"] === undefined) {
+        const preprocessed = preprocessJsonPrettyInput(params);
+        if (
+          preprocessed !== INVALID_JSON_CORE_INPUT &&
+          isRecord(preprocessed) &&
+          preprocessed["json"] === undefined &&
+          Object.keys(preprocessed).length === 0
+        ) {
           throw new ValidationError(
             "Missing required parameter: json",
             "VALIDATION_ERROR",
@@ -144,7 +114,7 @@ export function createJsonPrettyTool(adapter?: SqliteAdapter): ToolDefinition {
             },
           );
         }
-        input = JsonPrettySchema.parse(aliasedParams);
+        input = JsonPrettyValidationSchema.parse(preprocessed);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

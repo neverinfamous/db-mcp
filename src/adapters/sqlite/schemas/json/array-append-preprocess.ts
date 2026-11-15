@@ -103,7 +103,7 @@ const hasDirtyNestedContainers = (items: readonly unknown[]): boolean => {
  */
 export const unwrapCleanJsonTupleOrMap = (
   rawVal: unknown,
-  methodName: "arrayAppend" | "keys" | "each" | "groupArray",
+  methodName: "arrayAppend" | "keys" | "each" | "groupArray" | "groupObject",
 ): unknown => {
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
