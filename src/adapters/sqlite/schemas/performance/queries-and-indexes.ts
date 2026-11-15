@@ -131,13 +131,13 @@ export const coerceBoolean = (val: unknown): unknown => {
 // Performance Query & Index Inputs
 // =============================================================================
 
-// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({}) or z.preprocess()
-// so McpServer.normalizeObjectSchema() preserves properties and additionalProperties: false in tools/list.
-// Defaulting `query` to "" allows MCP callers to supply documented `sql`/`statement` aliases without failing pre-handler validation.
+// [INVARIANT]: Keep top-level registration schemas as pure .strict() ZodObjects with zero .default(...)
+// so McpServer.normalizeObjectSchema() preserves properties, additionalProperties: false, and alias payloads in tools/list.
+// Companion *ValidationSchema exports apply handler-side defaults after alias normalization.
 export const ExplainQuerySchema = z
   .object({
     query: z
-      .preprocess(nullToUndefined, z.string().default(""))
+      .preprocess(nullToUndefined, z.string().optional())
       .describe("The SQL query to explain"),
     sql: z
       .preprocess(nullToUndefined, z.string().optional())
@@ -163,12 +163,18 @@ export const ExplainQuerySchema = z
       .describe("Alias for parameters"),
   })
   .strict();
-export type ExplainQueryInput = z.infer<typeof ExplainQuerySchema>;
+
+export const ExplainQueryValidationSchema = ExplainQuerySchema.extend({
+  query: z
+    .preprocess(nullToUndefined, z.string().default(""))
+    .describe("The SQL query to explain"),
+}).strict();
+export type ExplainQueryInput = z.infer<typeof ExplainQueryValidationSchema>;
 
 export const QueryCostSchema = z
   .object({
     query: z
-      .preprocess(nullToUndefined, z.string().default(""))
+      .preprocess(nullToUndefined, z.string().optional())
       .describe("The SQL query to estimate cost for"),
     sql: z
       .preprocess(nullToUndefined, z.string().optional())
@@ -194,7 +200,13 @@ export const QueryCostSchema = z
       .describe("Alias for parameters"),
   })
   .strict();
-export type QueryCostInput = z.infer<typeof QueryCostSchema>;
+
+export const QueryCostValidationSchema = QueryCostSchema.extend({
+  query: z
+    .preprocess(nullToUndefined, z.string().default(""))
+    .describe("The SQL query to estimate cost for"),
+}).strict();
+export type QueryCostInput = z.infer<typeof QueryCostValidationSchema>;
 
 const unwrapIndexHitRateInput = (val: unknown): unknown => {
   if (val === null || val === undefined) return {};

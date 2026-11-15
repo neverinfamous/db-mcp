@@ -12,8 +12,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   ExplainQuerySchema,
+  ExplainQueryValidationSchema,
   QueryCostSchema,
+  QueryCostValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/performance.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import {
   createTestAdapter,
@@ -83,14 +86,40 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
   });
 
+  function assertNoDefaultOrNullSchema(node: unknown): void {
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        assertNoDefaultOrNullSchema(item);
+      }
+      return;
+    }
+    if (!isRecord(node)) {
+      return;
+    }
+    expect(Object.prototype.hasOwnProperty.call(node, "default")).toBe(false);
+    const schemaType = node["type"];
+    expect(schemaType).not.toBe("null");
+    if (Array.isArray(schemaType)) {
+      expect(schemaType).not.toContain("null");
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key !== "description") {
+        assertNoDefaultOrNullSchema(value);
+      }
+    }
+  }
+
   it("should expose full MCP JSON Schema properties and additionalProperties: false without requiring query when aliases exist", async () => {
     expect(ExplainQuerySchema._zod.def.type).toBe("object");
     expect(QueryCostSchema._zod.def.type).toBe("object");
+    expect(ExplainQueryValidationSchema._zod.def.type).toBe("object");
+    expect(QueryCostValidationSchema._zod.def.type).toBe("object");
 
     for (const schema of [ExplainQuerySchema, QueryCostSchema]) {
       const jsonSchema = z.toJSONSchema(schema, { io: "input" });
@@ -101,6 +130,15 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
         jsonSchema.properties !== undefined &&
           Object.keys(jsonSchema.properties).sort(),
       ).toEqual(["parameters", "params", "query", "sql", "statement"]);
+      assertNoDefaultOrNullSchema(jsonSchema);
+
+      const aliasPayload = { statement: "SELECT 1", params: [1] };
+      const parsedOnce = schema.parse(aliasPayload);
+      expect(parsedOnce).toEqual(aliasPayload);
+      expect(schema.parse(parsedOnce)).toEqual(aliasPayload);
+      expect(
+        Object.prototype.hasOwnProperty.call(parsedOnce, "query"),
+      ).toBe(false);
     }
 
     const listed = await client.listTools();
@@ -109,6 +147,7 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
       expect(tool).toBeDefined();
       expect(tool?.inputSchema.additionalProperties).toBe(false);
       expect(tool?.inputSchema.required).toBeUndefined();
+      assertNoDefaultOrNullSchema(tool?.inputSchema);
 
       const props = tool?.inputSchema.properties;
       expect(props).toBeDefined();
@@ -251,6 +290,30 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
       const rawRes = await def?.handler(undefined, ctx);
       expect(isRecord(rawRes) && rawRes["success"]).toBe(false);
       expect(isRecord(rawRes) && rawRes["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Wrong field types over MCP tools/call return structured VALIDATION_ERROR
+    for (const toolName of ["sqlite_explain_query", "sqlite_query_cost"]) {
+      const invalidCases: Record<string, unknown>[] = [
+        { query: 123 },
+        { query: "SELECT 1", parameters: 42 },
+      ];
+      for (const args of invalidCases) {
+        const result = await client.callTool({
+          name: toolName,
+          arguments: args,
+        });
+        const firstContent = Array.isArray(result.content)
+          ? result.content[0]
+          : undefined;
+        const text =
+          isRecord(firstContent) && typeof firstContent["text"] === "string"
+            ? firstContent["text"]
+            : "";
+        const parsed: unknown = JSON.parse(text);
+        expect(isRecord(parsed) && parsed["success"]).toBe(false);
+        expect(isRecord(parsed) && parsed["code"]).toBe("VALIDATION_ERROR");
+      }
     }
   });
 });

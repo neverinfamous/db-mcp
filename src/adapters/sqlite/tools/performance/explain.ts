@@ -7,7 +7,9 @@ import {
   PerformanceExplainQueryOutputSchema,
   PerformanceQueryCostOutputSchema,
   ExplainQuerySchema,
+  ExplainQueryValidationSchema,
   QueryCostSchema,
+  QueryCostValidationSchema,
 } from "../../schemas/performance.js";
 import {
   stripLeadingExplainAndComments,
@@ -72,7 +74,9 @@ export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Explain Query"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = ExplainQuerySchema.parse(normalizeExplainParams(params));
+        const input = ExplainQueryValidationSchema.parse(
+          normalizeExplainParams(params),
+        );
 
         const cleanSql = cleanAndNormalizeExplainSql(input.query);
         if (cleanSql.length === 0) {
@@ -121,7 +125,9 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Query Cost"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = QueryCostSchema.parse(normalizeExplainParams(params));
+        const input = QueryCostValidationSchema.parse(
+          normalizeExplainParams(params),
+        );
 
         const cleanSql = cleanAndNormalizeExplainSql(input.query);
         if (cleanSql.length === 0) {
