@@ -1,8 +1,26 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+
+// AnalyzeJsonSchemaSchema and CreateJsonCollectionSchema are defined in ./admin-collection.js
+export {
+  ANALYZE_SCHEMA_ALIAS_GROUPS,
+  AnalyzeJsonSchemaPostPreprocessSchema,
+  AnalyzeJsonSchemaSchema,
+  AnalyzeJsonSchemaValidationSchema,
+  CREATE_COLLECTION_ALIAS_GROUPS,
+  CreateJsonCollectionPostPreprocessSchema,
+  CreateJsonCollectionSchema,
+  CreateJsonCollectionValidationSchema,
+  INVALID_JSON_CORE_INPUT,
+  coerceAnalyzeSampleSize,
+  coerceCreateCollectionBoolean,
+  coerceCreateCollectionIndexes,
+  preprocessAnalyzeJsonSchemaInput,
+  preprocessCreateJsonCollectionInput,
+  type AnalyzeJsonSchemaInput,
+  type CreateJsonCollectionInput,
+} from "./admin-collection.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
@@ -19,22 +37,6 @@ const coerceNumber = (val: unknown): unknown => {
     if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return val;
     const num = Number(trimmed);
     return isNaN(num) ? val : Object.is(num, -0) ? 0 : num;
-  }
-  return val;
-};
-
-const coerceOptionalString = (val: unknown): unknown =>
-  val === null ? undefined : val;
-
-const coerceBoolean = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (val === 1 || val === 1n) return true;
-  if (val === 0 || val === 0n) return false;
-  if (typeof val === "string") {
-    const lower = val.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
-    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") return true;
-    if (lower === "false" || lower === "0" || lower === "no" || lower === "off") return false;
-    if (lower === "") return undefined;
   }
   return val;
 };
@@ -155,236 +157,6 @@ export const ValidateJsonSchema = z.object({
   json: z.unknown().describe("JSON string, object, or buffer to validate"),
 });
 
-export const AnalyzeJsonSchemaSchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("JSON column to analyze"),
-  sampleSize: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .int()
-      .min(1)
-      .max(10000)
-      .optional()
-      .default(100)
-      .describe("Number of rows to sample"),
-  ),
-});
-
-const coerceIndexItem = (item: unknown): unknown => {
-  if (typeof item === "string") return { path: item };
-  if (item instanceof Map || Object.prototype.toString.call(item) === "[object Map]") {
-    item = Object.fromEntries(item as Iterable<[unknown, unknown]>);
-  }
-  if (isRecord(item)) {
-    const normalized: Record<string, unknown> = { ...item };
-    if (normalized["name"] === null) delete normalized["name"];
-    if (normalized["indexName"] === null) delete normalized["indexName"];
-    if (!("path" in normalized) || normalized["path"] === undefined) {
-      const aliasPath =
-        normalized["jsonPath"] ?? normalized["field"] ?? normalized["expr"] ??
-        normalized["expression"] ?? normalized["column"];
-      if (aliasPath !== undefined) {
-        normalized["path"] = aliasPath;
-      } else {
-        const [k, v] = Object.entries(normalized)[0] ?? [];
-        if (Object.keys(normalized).length === 1 && k?.trim().startsWith("$")) {
-          return typeof v === "string" && v.trim() !== "" ? { path: k, name: v } : { path: k };
-        }
-      }
-    }
-    if ((!("name" in normalized) || normalized["name"] === undefined) && normalized["indexName"] !== undefined) {
-      normalized["name"] = normalized["indexName"];
-    }
-    return normalized;
-  }
-  return item;
-};
-
-const splitCsvJsonPaths = (input: string): string[] => {
-  const parts: string[] = [];
-  let current = "";
-  let inDouble = false;
-  let inSingle = false;
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i] ?? "";
-    if (ch === "\\" && (inDouble || inSingle) && i + 1 < input.length) {
-      current += ch + (input[i + 1] ?? "");
-      i++;
-      continue;
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-    } else if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-    } else if (ch === "," && !inDouble && !inSingle) {
-      if (current.trim().length > 0) parts.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-  if (current.trim().length > 0) parts.push(current.trim());
-  return parts;
-};
-
-const coerceCollectionIndexes = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    val = Array.from(val as Iterable<unknown>);
-  }
-  if (typeof val === "string" && val.includes(",")) {
-    const parts = splitCsvJsonPaths(val.trim());
-    if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
-      return parts.map((path) => ({ path }));
-    }
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim().replace(/^["'`]|["'`]$/g, "").trim();
-    if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed) || isRecord(parsed)) {
-          return coerceCollectionIndexes(parsed);
-        }
-      } catch {
-        // Fall through to treat as single path string
-      }
-    }
-    if (
-      !trimmed.includes('"') &&
-      !trimmed.includes("'") &&
-      trimmed.includes(",")
-    ) {
-      const parts = trimmed
-        .split(",")
-        .map((p) => p.trim())
-        .filter((p) => p.length > 0);
-      if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
-        return parts.map((path) => ({ path }));
-      }
-    }
-    return [{ path: val }];
-  }
-  if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
-    val = Object.fromEntries(val as Iterable<[unknown, unknown]>);
-  }
-  if (isRecord(val)) {
-    const coerced = coerceIndexItem(val);
-    if (isRecord(coerced) && "path" in coerced) {
-      return [coerced];
-    }
-    const entries = Object.entries(val);
-    if (
-      entries.length > 0 &&
-      entries.every(([k]) => k.trim().startsWith("$"))
-    ) {
-      return entries.map(([path, nameVal]) =>
-        typeof nameVal === "string" && nameVal.trim() !== ""
-          ? { path, name: nameVal }
-          : { path },
-      );
-    }
-  }
-  if (Array.isArray(val)) {
-    return val.map((item: unknown) => coerceIndexItem(item));
-  }
-  return val;
-};
-
-export const CreateJsonCollectionSchema = z
-  .object({
-    tableName: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Collection table name"),
-    idColumn: z.preprocess(coerceOptionalString, z
-      .string()
-      .min(1, "idColumn cannot be empty")
-      .refine((c) => c.trim().length > 0, {
-        message: "idColumn cannot be empty",
-      })
-      .optional()
-      .default("id")
-      .describe("ID column name")),
-    dataColumn: z.preprocess(coerceOptionalString, z
-      .string()
-      .min(1, "dataColumn cannot be empty")
-      .refine((c) => c.trim().length > 0, {
-        message: "dataColumn cannot be empty",
-      })
-      .optional()
-      .default("data")
-      .describe("JSON data column name")),
-    timestamps: z
-      .preprocess(coerceBoolean, z.boolean().optional().default(true))
-      .describe("Add created_at/updated_at columns"),
-    indexes: z
-      .preprocess(
-        coerceCollectionIndexes,
-        z
-          .array(
-            z.object({
-              path: z.string().transform((v) => (v.trim().startsWith("$") ? v.trim() : v)).describe("JSON path to index (e.g., $.name)"),
-              name: z
-                .string()
-                .min(1, "Index name cannot be empty")
-                .refine((n) => n.trim().length > 0, {
-                  message: "Index name cannot be empty",
-                })
-                .optional()
-                .describe("Index name (auto-generated if omitted)").transform((n) => n?.trim()),
-            }),
-          )
-          .optional(),
-      )
-      .describe("JSON path indexes to create"),
-  })
-  .refine(
-    (data) =>
-      unquoteIdentifier(data.idColumn).trim().toLowerCase() !==
-      unquoteIdentifier(data.dataColumn).trim().toLowerCase(),
-    {
-      message: "idColumn and dataColumn cannot have the same name",
-      path: ["dataColumn"],
-    },
-  )
-  .refine(
-    (data) => {
-      if (!data.timestamps) return true;
-      const reserved = ["created_at", "updated_at"];
-      const normId = unquoteIdentifier(data.idColumn).trim().toLowerCase();
-      const normData = unquoteIdentifier(data.dataColumn).trim().toLowerCase();
-      return !reserved.includes(normId) && !reserved.includes(normData);
-    },
-    {
-      message:
-        "idColumn and dataColumn cannot be named 'created_at' or 'updated_at' when timestamps are enabled",
-      path: ["idColumn"],
-    },
-  );
-
 export const JsonSecurityScanSchema = z.object({
   table: z
     .string()
@@ -434,12 +206,6 @@ export const JsonSecurityScanSchema = z.object({
 // JsonValidatePathInput is re-exported above from ./validate-merge.js
 
 export type ValidateJsonInput = z.infer<typeof ValidateJsonSchema>;
-
-export type AnalyzeJsonSchemaInput = z.infer<typeof AnalyzeJsonSchemaSchema>;
-
-export type CreateJsonCollectionInput = z.infer<
-  typeof CreateJsonCollectionSchema
->;
 
 export type JsonSecurityScanInput = z.infer<typeof JsonSecurityScanSchema>;
 

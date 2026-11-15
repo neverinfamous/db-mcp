@@ -1,0 +1,727 @@
+/**
+ * Dual-Schema Registration, Preprocessor Guards, MCP InMemoryTransport,
+ * and Code Mode Parity Tests for `sqlite_json_analyze_schema` and
+ * `sqlite_create_json_collection`.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  ANALYZE_SCHEMA_ALIAS_GROUPS,
+  AnalyzeJsonSchemaSchema,
+  AnalyzeJsonSchemaValidationSchema,
+  CREATE_COLLECTION_ALIAS_GROUPS,
+  CreateJsonCollectionSchema,
+  CreateJsonCollectionValidationSchema,
+  INVALID_JSON_CORE_INPUT,
+  coerceAnalyzeSampleSize,
+  coerceCreateCollectionBoolean,
+  coerceCreateCollectionIndexes,
+  preprocessAnalyzeJsonSchemaInput,
+  preprocessCreateJsonCollectionInput,
+} from "../../../../../src/adapters/sqlite/schemas/json.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
+
+function assertNoDefaultsOrNullTypes(node: unknown, pointer = "root"): void {
+  if (!isRecord(node)) {
+    if (Array.isArray(node)) {
+      node.forEach((item, index) => {
+        assertNoDefaultsOrNullTypes(item, `${pointer}[${index}]`);
+      });
+    }
+    return;
+  }
+  expect(
+    Object.hasOwn(node, "default"),
+    `${pointer} must not declare default`,
+  ).toBe(false);
+  expect(node["type"], `${pointer} must not emit type: "null"`).not.toBe(
+    "null",
+  );
+  if (Array.isArray(node["type"])) {
+    expect(node["type"]).not.toContain("null");
+  }
+  for (const [k, v] of Object.entries(node)) {
+    assertNoDefaultsOrNullTypes(v, `${pointer}.${k}`);
+  }
+}
+
+function assertAllPropertiesDescribed(
+  props: unknown,
+  pointer = "properties",
+): void {
+  expect(isRecord(props)).toBe(true);
+  if (!isRecord(props)) return;
+  for (const [propName, propDef] of Object.entries(props)) {
+    expect(
+      isRecord(propDef),
+      `${pointer}.${propName} must be an object`,
+    ).toBe(true);
+    if (!isRecord(propDef)) continue;
+    const desc = propDef["description"];
+    expect(
+      typeof desc === "string" && desc.trim().length > 0,
+      `${pointer}.${propName} must have a non-empty description`,
+    ).toBe(true);
+    if (isRecord(propDef["items"]) && isRecord(propDef["items"]["properties"])) {
+      assertAllPropertiesDescribed(
+        propDef["items"]["properties"],
+        `${pointer}.${propName}.items.properties`,
+      );
+    }
+  }
+}
+
+function parseToolResult(result: unknown): Record<string, unknown> {
+  if (!isRecord(result)) {
+    throw new Error("Expected MCP tool result record");
+  }
+  if (isRecord(result["structuredContent"])) {
+    return result["structuredContent"];
+  }
+  const content = result["content"];
+  if (Array.isArray(content)) {
+    for (const part of content) {
+      if (isRecord(part) && part["type"] === "text" && typeof part["text"] === "string") {
+        const parsed: unknown = JSON.parse(part["text"]);
+        if (isRecord(parsed)) {
+          return parsed;
+        }
+      }
+    }
+  }
+  throw new Error("Could not parse tool response JSON");
+}
+
+async function createBackendAdapter(backend: "native" | "wasm"): Promise<{
+  adapter: SqliteAdapter | NativeSqliteAdapter;
+  cleanup: () => Promise<void>;
+}> {
+  if (backend === "native") {
+    const tempDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "db-mcp-schema-coll-native-"),
+    );
+    const adapter = new NativeSqliteAdapter();
+    await adapter.connect({
+      type: "sqlite",
+      connectionString: path.join(tempDir, "test.db"),
+    });
+    return {
+      adapter,
+      cleanup: async () => {
+        await adapter.disconnect();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      },
+    };
+  }
+  const adapter = new SqliteAdapter();
+  await adapter.connect({
+    type: "sqlite",
+    connectionString: ":memory:",
+  });
+  return {
+    adapter,
+    cleanup: async () => {
+      await adapter.disconnect();
+    },
+  };
+}
+
+async function createMcpPair(
+  adapter: SqliteAdapter | NativeSqliteAdapter,
+): Promise<{
+  mcpServer: McpServer;
+  client: Client;
+  close: () => Promise<void>;
+}> {
+  const mcpServer = new McpServer({
+    name: "db-mcp-schema-coll-test",
+    version: "1.0.0",
+  });
+  applyErrorPatch(mcpServer);
+  adapter.registerTools(mcpServer, parseToolFilter("json"));
+
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  const client = new Client({
+    name: "schema-coll-test-client",
+    version: "1.0.0",
+  });
+
+  await Promise.all([
+    mcpServer.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+
+  return {
+    mcpServer,
+    client,
+    close: async () => {
+      await client.close();
+      await mcpServer.close();
+    },
+  };
+}
+
+afterEach(() => {
+  clearToolScopes();
+});
+
+describe("Dual-Schema Registration Contracts (AnalyzeJsonSchema & CreateJsonCollection)", () => {
+  it("exports pure top-level strict ZodObjects with zero defaults, zero null types, and full descriptions", () => {
+    expect(AnalyzeJsonSchemaSchema).toBeInstanceOf(z.ZodObject);
+    expect(CreateJsonCollectionSchema).toBeInstanceOf(z.ZodObject);
+
+    const analyzeJson = z.toJSONSchema(AnalyzeJsonSchemaSchema);
+    expect(analyzeJson["type"]).toBe("object");
+    expect(analyzeJson["additionalProperties"]).toBe(false);
+    expect(analyzeJson["required"]).toBeUndefined();
+    assertNoDefaultsOrNullTypes(analyzeJson, "AnalyzeJsonSchemaSchema");
+    assertAllPropertiesDescribed(analyzeJson["properties"], "AnalyzeJsonSchema");
+
+    const createJson = z.toJSONSchema(CreateJsonCollectionSchema);
+    expect(createJson["type"]).toBe("object");
+    expect(createJson["additionalProperties"]).toBe(false);
+    expect(createJson["required"]).toBeUndefined();
+    assertNoDefaultsOrNullTypes(createJson, "CreateJsonCollectionSchema");
+    assertAllPropertiesDescribed(createJson["properties"], "CreateJsonCollection");
+
+    if (isRecord(analyzeJson["properties"]) && isRecord(analyzeJson["properties"]["sampleSize"])) {
+      expect(analyzeJson["properties"]["sampleSize"]["type"]).toBe("integer");
+    }
+    if (isRecord(createJson["properties"])) {
+      const tsProp = createJson["properties"]["timestamps"];
+      const idxProp = createJson["properties"]["indexes"];
+      expect(isRecord(tsProp) ? tsProp["type"] : undefined).toBe("boolean");
+      expect(isRecord(idxProp) ? idxProp["type"] : undefined).toBe("array");
+    }
+  });
+
+  it("accepts all documented aliases and empty objects at registration while rejecting unknown keys", () => {
+    expect(AnalyzeJsonSchemaSchema.safeParse({}).success).toBe(true);
+    expect(CreateJsonCollectionSchema.safeParse({}).success).toBe(true);
+
+    for (const group of ANALYZE_SCHEMA_ALIAS_GROUPS) {
+      for (const alias of group.aliases) {
+        const sampleVal = group.canonical === "sampleSize" ? 10 : "val";
+        expect(
+          AnalyzeJsonSchemaSchema.safeParse({ [alias]: sampleVal }).success,
+          `Analyze alias ${alias} must pass registration`,
+        ).toBe(true);
+      }
+    }
+
+    for (const group of CREATE_COLLECTION_ALIAS_GROUPS) {
+      for (const alias of group.aliases) {
+        const sampleVal =
+          group.canonical === "timestamps"
+            ? false
+            : group.canonical === "indexes"
+              ? ["$.a"]
+              : "val";
+        expect(
+          CreateJsonCollectionSchema.safeParse({ [alias]: sampleVal }).success,
+          `CreateCollection alias ${alias} must pass registration`,
+        ).toBe(true);
+      }
+    }
+
+    expect(
+      AnalyzeJsonSchemaSchema.safeParse({ table: "t", column: "c", extraBad: 1 })
+        .success,
+    ).toBe(false);
+    expect(
+      CreateJsonCollectionSchema.safeParse({ tableName: "t", extraBad: 1 })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe("Preprocessors & Coercers: Idempotency, Precedence, and Dirty-Container Guards", () => {
+  it("keeps preprocessors idempotent and honors canonical precedence over aliases", () => {
+    const analyzeSamples: unknown[] = [
+      { tableName: "docs", column_name: "doc", limit: "25", db: "temp" },
+      { table: ["temp", "docs"], field: '["doc"]', max_results: 50n },
+      { table: new Map<unknown, unknown>([["collection", "docs"], ["col", "doc"]]) },
+      { table: ["docs", "doc", 12] },
+    ];
+    for (const sample of analyzeSamples) {
+      const once = preprocessAnalyzeJsonSchemaInput(sample);
+      const twice = preprocessAnalyzeJsonSchemaInput(once);
+      expect(twice).toEqual(once);
+    }
+
+    const collSamples: unknown[] = [
+      {
+        collection_name: "items",
+        pk: "item_id",
+        json_column: "payload",
+        with_timestamps: "false",
+        indexed_paths: "$.a, $.b",
+        database: "temp",
+      },
+      { tableName: ["temp", "items"], idColumn: new Set(["id"]), timestamps: 0n },
+      { tableName: new Map<unknown, unknown>([["name", "items"], ["paths", "$.k"]]) },
+    ];
+    for (const sample of collSamples) {
+      const once = preprocessCreateJsonCollectionInput(sample);
+      const twice = preprocessCreateJsonCollectionInput(once);
+      expect(twice).toEqual(once);
+    }
+
+    // Explicit canonical wins over alias (even when null/empty)
+    const analyzePref = preprocessAnalyzeJsonSchemaInput({
+      table: "canonical_tbl",
+      tableName: "alias_tbl",
+      column: "",
+      columnName: "alias_col",
+      sampleSize: 7,
+      limit: 99,
+    });
+    expect(isRecord(analyzePref)).toBe(true);
+    if (isRecord(analyzePref)) {
+      expect(analyzePref["table"]).toBe("canonical_tbl");
+      expect(analyzePref["column"]).toBe("");
+      expect(analyzePref["sampleSize"]).toBe(7);
+      expect(Object.hasOwn(analyzePref, "tableName")).toBe(false);
+      expect(Object.hasOwn(analyzePref, "columnName")).toBe(false);
+      expect(Object.hasOwn(analyzePref, "limit")).toBe(false);
+    }
+
+    const collPref = preprocessCreateJsonCollectionInput({
+      tableName: null,
+      table: "alias_tbl",
+      idColumn: "cid",
+      pk: "alias_pk",
+    });
+    expect(isRecord(collPref)).toBe(true);
+    if (isRecord(collPref)) {
+      expect(collPref["tableName"]).toBeNull();
+      expect(collPref["idColumn"]).toBe("cid");
+      expect(Object.hasOwn(collPref, "table")).toBe(false);
+      expect(Object.hasOwn(collPref, "pk")).toBe(false);
+    }
+  });
+
+  it("rejects non-plain objects, dirty containers, Symbol keys, and own __proto__", () => {
+    class CustomBox {
+      table = "docs";
+      column = "doc";
+    }
+    const dirtyArr = Object.assign(["docs"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["docs"]), { extra: 1 });
+    const dirtyMap = Object.assign(
+      new Map<unknown, unknown>([["table", "docs"], ["column", "doc"]]),
+      { extra: 1 },
+    );
+    const symbolRecord: Record<string | symbol, unknown> = {
+      table: "docs",
+      column: "doc",
+      [Symbol("s")]: 1,
+    };
+    const protoJson: unknown = JSON.parse(
+      '{"table":"docs","column":"doc","__proto__":{"polluted":true}}',
+    );
+    const collProtoJson: unknown = JSON.parse(
+      '{"tableName":"docs","__proto__":{"polluted":true}}',
+    );
+
+    const invalidAnalyzeInputs: unknown[] = [
+      null,
+      undefined,
+      "docs",
+      123,
+      ["docs", "doc"],
+      new Date(),
+      new Map([["table", "docs"]]),
+      new Set(["docs"]),
+      new CustomBox(),
+      symbolRecord,
+      protoJson,
+      { table: dirtyArr, column: "doc" },
+      { table: dirtySet, column: "doc" },
+      { table: dirtyMap },
+      { table: ["a", "b"], schema: "main", column: "doc" },
+      { table: ["a", "b", 10, "extra"] },
+    ];
+    for (const bad of invalidAnalyzeInputs) {
+      expect(preprocessAnalyzeJsonSchemaInput(bad)).toBe(INVALID_JSON_CORE_INPUT);
+      expect(AnalyzeJsonSchemaValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+    }
+
+    const dirtyIdxArr = Object.assign(["$.a"], { extra: 1 });
+    const dirtyIdxSet = Object.assign(new Set(["$.a"]), { extra: 1 });
+    const dirtyIdxMap = Object.assign(new Map([["$.a", "idx_a"]]), { extra: 1 });
+    const invalidCollInputs: unknown[] = [
+      null,
+      undefined,
+      "coll",
+      ["coll"],
+      new Map([["tableName", "coll"]]),
+      new CustomBox(),
+      collProtoJson,
+      { tableName: dirtyArr },
+      { tableName: dirtySet },
+      { tableName: dirtyMap },
+      { tableName: ["a", "b"], schema: "temp" },
+      { tableName: "coll", indexes: dirtyIdxArr },
+      { tableName: "coll", indexes: dirtyIdxSet },
+      { tableName: "coll", indexes: dirtyIdxMap },
+      { tableName: "coll", indexes: [{ path: "$.a", unknownField: 1 }] },
+    ];
+    for (const bad of invalidCollInputs) {
+      expect(CreateJsonCollectionValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("enforces strict coercer edges for sampleSize, timestamps, and indexes", () => {
+    expect(coerceAnalyzeSampleSize(" 42 ")).toBe(42);
+    expect(coerceAnalyzeSampleSize(42n)).toBe(42);
+    expect(coerceAnalyzeSampleSize(-0)).toBe(0);
+    expect(coerceAnalyzeSampleSize("0x10")).toBe("0x10");
+    expect(coerceAnalyzeSampleSize("")).toBe("");
+    expect(coerceAnalyzeSampleSize("   ")).toBe("   ");
+    expect(coerceAnalyzeSampleSize(true)).toBe(INVALID_JSON_CORE_INPUT);
+
+    for (const badSample of ["", "   ", "0x10", "0b10", "NaN", NaN, Infinity, 1.5, 0, 10001, -0, true]) {
+      expect(
+        AnalyzeJsonSchemaValidationSchema.safeParse({
+          table: "docs",
+          column: "doc",
+          sampleSize: badSample,
+        }).success,
+      ).toBe(false);
+    }
+
+    expect(coerceCreateCollectionBoolean('"false"')).toBe(false);
+    expect(coerceCreateCollectionBoolean("yes")).toBe(true);
+    expect(coerceCreateCollectionBoolean(0n)).toBe(false);
+    expect(coerceCreateCollectionBoolean(1n)).toBe(true);
+    expect(coerceCreateCollectionBoolean("")).toBe("");
+    expect(coerceCreateCollectionBoolean({})).toBe(INVALID_JSON_CORE_INPUT);
+
+    expect(
+      coerceCreateCollectionIndexes('{"$.a": "idx_a", "$.b": null}'),
+    ).toEqual([{ path: "$.a", name: "idx_a" }, { path: "$.b" }]);
+    expect(
+      coerceCreateCollectionIndexes('{"$.__proto__": "idx_ok"}'),
+    ).toEqual([{ path: "$.__proto__", name: "idx_ok" }]);
+    expect(
+      CreateJsonCollectionValidationSchema.safeParse({
+        tableName: "coll",
+        indexes: '{"__proto__": 1}',
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe.each(["native", "wasm"] as const)(
+  "MCP InMemoryTransport & Code Mode Parity (%s backend)",
+  (backend) => {
+    it("round-trips tools/list, happy paths, edge cases, aliases, domain errors, and Code Mode", async () => {
+      const { adapter, cleanup } = await createBackendAdapter(backend);
+      const pair = await createMcpPair(adapter);
+
+      try {
+        // Seed tables, views, WITHOUT ROWID, dotted identifiers, plain text, dates, attached DB
+        await adapter.executeScript(`
+          CREATE TABLE docs (id INTEGER PRIMARY KEY, doc TEXT, tags TEXT);
+          INSERT INTO docs (id, doc, tags) VALUES
+            (1, '{"name":"Alice","born":"2024-02-29","items":[{"sku":"A1","qty":2},{"sku":"B2"}]}', '["x","y"]'),
+            (2, '{"name":"Bob","born":"2026-02-29","items":[{"sku":"C3"}]}', '["z"]'),
+            (3, NULL, NULL);
+
+          CREATE VIEW docs_view AS SELECT id, doc FROM docs WHERE id <= 2;
+
+          CREATE TABLE kv_docs (k TEXT PRIMARY KEY, payload TEXT) WITHOUT ROWID;
+          INSERT INTO kv_docs (k, payload) VALUES ('k1', '{"ok":true}'), ('k2', '{"ok":false}');
+
+          CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, "my.col" TEXT);
+          INSERT INTO "dot.test" (id, "my.col") VALUES (1, '{"nested":1}');
+
+          CREATE TABLE plain_articles (id INTEGER PRIMARY KEY, title TEXT);
+          INSERT INTO plain_articles (id, title) VALUES (1, 'not valid json');
+
+          ATTACH DATABASE ':memory:' AS aux_mem;
+          CREATE TABLE aux_mem.aux_docs (id INTEGER PRIMARY KEY, body TEXT);
+          INSERT INTO aux_mem.aux_docs (id, body) VALUES (1, '{"source":"aux"}');
+        `);
+
+        // 1. Live tools/list JSON Schema contract
+        const listed = await pair.client.listTools();
+        const analyzeTool = listed.tools.find(
+          (t) => t.name === "sqlite_json_analyze_schema",
+        );
+        const createCollTool = listed.tools.find(
+          (t) => t.name === "sqlite_create_json_collection",
+        );
+        expect(analyzeTool).toBeDefined();
+        expect(createCollTool).toBeDefined();
+        if (analyzeTool) {
+          expect(analyzeTool.inputSchema.additionalProperties).toBe(false);
+          expect(analyzeTool.inputSchema.required).toBeUndefined();
+          assertNoDefaultsOrNullTypes(analyzeTool.inputSchema, "tools/list.analyze");
+          assertAllPropertiesDescribed(analyzeTool.inputSchema.properties);
+        }
+        if (createCollTool) {
+          expect(createCollTool.inputSchema.additionalProperties).toBe(false);
+          expect(createCollTool.inputSchema.required).toBeUndefined();
+          assertNoDefaultsOrNullTypes(createCollTool.inputSchema, "tools/list.createColl");
+          assertAllPropertiesDescribed(createCollTool.inputSchema.properties);
+        }
+
+        // 2. sqlite_json_analyze_schema MCP happy paths & edge cases
+        const analyzeOk = parseToolResult(
+          await pair.client.callTool({
+            name: "sqlite_json_analyze_schema",
+            arguments: { table: "docs", column: "doc" },
+          }),
+        );
+        expect(analyzeOk["success"]).toBe(true);
+        const schemaObj = analyzeOk["schema"];
+        expect(isRecord(schemaObj)).toBe(true);
+        if (isRecord(schemaObj)) {
+          expect(schemaObj["type"]).toBe("object");
+          expect(schemaObj["nullCount"]).toBe(1);
+          const props = schemaObj["properties"];
+          expect(isRecord(props)).toBe(true);
+          if (isRecord(props)) {
+            expect(isRecord(props["name"]) ? props["name"]["type"] : undefined).toBe(
+              "string",
+            );
+            // 2024-02-29 is valid ISO calendar date, 2026-02-29 is invalid -> mixed date+string = mixed
+            expect(isRecord(props["born"]) ? props["born"]["type"] : undefined).toBe(
+              "mixed",
+            );
+          }
+        }
+
+        // Root array, view, WITHOUT ROWID, dotted table+column, attached schema, and aliases
+        const analyzeTags = parseToolResult(
+          await pair.client.callTool({
+            name: "sqlite_json_analyze_schema",
+            arguments: {
+              collectionName: "docs",
+              column_name: '["tags"]',
+              max_results: "2",
+            },
+          }),
+        );
+        expect(analyzeTags["success"]).toBe(true);
+        expect(
+          isRecord(analyzeTags["schema"]) ? analyzeTags["schema"]["type"] : undefined,
+        ).toBe("array");
+
+        for (const reqArgs of [
+          { table: "docs_view", column: "doc", sampleSize: 1 },
+          { table: "kv_docs", column: "payload", sampleSize: 10000 },
+          { tableName: "dot.test", field: "my.col" },
+          { schema: "aux_mem", table: "aux_docs", column: "body" },
+        ]) {
+          const res = parseToolResult(
+            await pair.client.callTool({
+              name: "sqlite_json_analyze_schema",
+              arguments: reqArgs,
+            }),
+          );
+          expect(res["success"]).toBe(true);
+        }
+
+        // 3. sqlite_json_analyze_schema MCP structured validation & domain errors
+        for (const badCall of [
+          { args: {}, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "   ", column: "doc" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: "doc", sampleSize: 0 }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: "doc", sampleSize: 10001 }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: "doc", bogusParam: 1 }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "no_such_table", column: "doc" }, expectedCode: "TABLE_NOT_FOUND" },
+          { args: { table: "docs", column: "no_such_col" }, expectedCode: "COLUMN_NOT_FOUND" },
+          { args: { table: "plain_articles", column: "title" }, expectedCode: "MALFORMED_JSON" },
+        ]) {
+          const mcpRaw = await pair.client.callTool({
+            name: "sqlite_json_analyze_schema",
+            arguments: badCall.args,
+          });
+          const parsed = parseToolResult(mcpRaw);
+          expect(parsed["success"]).toBe(false);
+          expect(parsed["code"]).toBe(badCall.expectedCode);
+        }
+
+        // 4. sqlite_create_json_collection MCP happy paths & aliases
+        const collOk = parseToolResult(
+          await pair.client.callTool({
+            name: "sqlite_create_json_collection",
+            arguments: {
+              collection_name: "mcp_coll_1",
+              pk: "doc_id",
+              data_column: "payload",
+              with_timestamps: "true",
+              index_paths: [{ path: "$.title" }, { path: "$.meta.code", name: "idx_mcp_code" }],
+            },
+          }),
+        );
+        expect(collOk["success"]).toBe(true);
+        expect(collOk["indexCount"]).toBe(2);
+
+        const collTempOk = parseToolResult(
+          await pair.client.callTool({
+            name: "sqlite_create_json_collection",
+            arguments: {
+              db: "temp",
+              tableName: "mcp_temp_coll",
+              timestamps: false,
+              indexes: "$.alpha, $.beta",
+            },
+          }),
+        );
+        expect(collTempOk["success"]).toBe(true);
+        expect(collTempOk["indexCount"]).toBe(2);
+
+        // 5. sqlite_create_json_collection MCP structured validation & domain errors
+        for (const badColl of [
+          { args: {}, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: "   " }, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: "bad_eq", idColumn: "ID", dataColumn: "id" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: "bad_ts", idColumn: "created_at", timestamps: true }, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: "bad_idx_name", indexes: [{ path: "$.a", name: "" }] }, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: "bad_extra", bogusParam: 1 }, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: "mcp_coll_1" }, expectedCode: "TABLE_EXISTS" },
+          { args: { tableName: "docs_view" }, expectedCode: "TABLE_EXISTS" },
+          { args: { tableName: "bad_path1", indexes: "name" }, expectedCode: "INVALID_JSON_PATH" },
+          { args: { tableName: "bad_path2", indexes: "$.tags[*]" }, expectedCode: "INVALID_JSON_PATH" },
+          { args: { tableName: "dup_path", indexes: ["$.a", "$.a"] }, expectedCode: "VALIDATION_ERROR" },
+          {
+            args: {
+              tableName: "dup_idx_name",
+              indexes: [
+                { path: "$.a", name: "IDX_DUP" },
+                { path: "$.b", name: "idx_dup" },
+              ],
+            },
+            expectedCode: "INDEX_CREATION_FAILED",
+          },
+          { args: { tableName: "sqlite_reserved_tbl" }, expectedCode: "VALIDATION_ERROR" },
+          {
+            args: {
+              tableName: "reserved_idx_tbl",
+              indexes: [{ path: "$.a", name: "sqlite_bad_idx" }],
+            },
+            expectedCode: "VALIDATION_ERROR",
+          },
+          {
+            args: { schema: "no_such_schema_xyz", tableName: "coll_x" },
+            expectedCode: "DATABASE_NOT_FOUND",
+          },
+        ]) {
+          const mcpRaw = await pair.client.callTool({
+            name: "sqlite_create_json_collection",
+            arguments: badColl.args,
+          });
+          const parsed = parseToolResult(mcpRaw);
+          expect(
+            parsed["success"],
+            `Expected failure for ${JSON.stringify(badColl.args)}`,
+          ).toBe(false);
+          expect(parsed["code"]).toBe(badColl.expectedCode);
+        }
+
+        // 6. Direct handler dirty-container/proto rejection + Code Mode parity across native and wasm
+        const jsonTools = adapter.getToolDefinitions().filter((t) =>
+          t.name === "sqlite_json_analyze_schema" ||
+          t.name === "sqlite_create_json_collection",
+        );
+        const analyzeHandler = jsonTools.find(
+          (t) => t.name === "sqlite_json_analyze_schema",
+        )?.handler;
+        const collHandler = jsonTools.find(
+          (t) => t.name === "sqlite_create_json_collection",
+        )?.handler;
+        expect(analyzeHandler).toBeDefined();
+        expect(collHandler).toBeDefined();
+        if (analyzeHandler && collHandler) {
+          const ctx = {
+            scopes: ["read", "write", "admin"],
+            timestamp: new Date(),
+            requestId: "schema-coll-mcp-test",
+          };
+          const dirtyAnalyze = await analyzeHandler(
+            { table: Object.assign(["docs"], { extra: 1 }), column: "doc" },
+            ctx,
+          );
+          expect(isRecord(dirtyAnalyze) ? dirtyAnalyze["code"] : undefined).toBe(
+            "VALIDATION_ERROR",
+          );
+          const dirtyColl = await collHandler(
+            {
+              tableName: "coll_dirty_idx",
+              indexes: Object.assign(["$.a"], { extra: 1 }),
+            },
+            ctx,
+          );
+          expect(isRecord(dirtyColl) ? dirtyColl["code"] : undefined).toBe(
+            "VALIDATION_ERROR",
+          );
+        }
+
+        const sqliteApi = createSqliteApi(adapter.getToolDefinitions());
+        const cmColl: unknown = await sqliteApi.json.createJsonCollection(
+          "cm_coll_parity",
+          {
+            idColumn: "cid",
+            dataColumn: "cdata",
+            timestamps: false,
+            indexes: { "$.kind": "idx_cm_kind" },
+          },
+        );
+        expect(isRecord(cmColl)).toBe(true);
+        if (isRecord(cmColl)) {
+          expect(cmColl["success"]).toBe(true);
+          expect(cmColl["indexCount"]).toBe(1);
+        }
+
+        await adapter.executeWriteQuery(
+          `INSERT INTO cm_coll_parity (cid, cdata) VALUES ('1', '{"kind":"widget","born":"2024-02-29"}'), ('2', '{"kind":"gadget","born":"2025-02-28"}')`,
+        );
+        const cmAnalyze: unknown = await sqliteApi.json.analyzeSchema(
+          "cm_coll_parity",
+          "cdata",
+          10,
+        );
+        expect(isRecord(cmAnalyze)).toBe(true);
+        if (isRecord(cmAnalyze)) {
+          expect(cmAnalyze["success"]).toBe(true);
+          const cmSchema = cmAnalyze["schema"];
+          expect(isRecord(cmSchema)).toBe(true);
+          if (isRecord(cmSchema) && isRecord(cmSchema["properties"])) {
+            expect(
+              isRecord(cmSchema["properties"]["born"])
+                ? cmSchema["properties"]["born"]["type"]
+                : undefined,
+            ).toBe("date");
+          }
+        }
+
+        await adapter.executeScript("DETACH DATABASE aux_mem;");
+      } finally {
+        await pair.close();
+        await cleanup();
+      }
+    });
+  },
+);

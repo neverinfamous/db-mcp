@@ -6,7 +6,9 @@
  */
 
 import {
-  CreateJsonCollectionSchema,
+  CreateJsonCollectionValidationSchema,
+  INVALID_JSON_CORE_INPUT,
+  preprocessCreateJsonCollectionInput,
   type CreateJsonCollectionInput,
 } from "../../schemas/json.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -17,8 +19,6 @@ import {
 } from "../../../../utils/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
-import { unwrapSingleStringFields } from "../json-operations/helpers.js";
 import { databaseNotFoundError } from "../schema/system-filters.js";
 
 function formatQualifiedCollectionTable(schema: string, table: string): string {
@@ -37,62 +37,10 @@ export async function parseCollectionInputParams(
   input: CreateJsonCollectionInput;
   unwrappedParams: unknown;
 }> {
-  let params = rawParams;
-  if (isRecord(params) && Object.keys(params).length === 1) {
-    const singleVal = params["tableName"] ?? params["table"];
-    if (
-      singleVal instanceof Map ||
-      Object.prototype.toString.call(singleVal) === "[object Map]"
-    ) {
-      params = Object.fromEntries(singleVal as Iterable<[unknown, unknown]>);
-    }
+  const unwrappedParams = preprocessCreateJsonCollectionInput(rawParams);
+  if (unwrappedParams === INVALID_JSON_CORE_INPUT) {
+    CreateJsonCollectionValidationSchema.parse(unwrappedParams);
   }
-  const resolvedObj = resolveAliases(params, {
-    table: "tableName",
-    table_name: "tableName",
-    tbl: "tableName",
-    name: "tableName",
-    collection: "tableName",
-    collectionName: "tableName",
-    collection_name: "tableName",
-    database: "schema",
-    db: "schema",
-    alias: "schema",
-    id: "idColumn",
-    idCol: "idColumn",
-    id_column: "idColumn",
-    pk: "idColumn",
-    primaryKey: "idColumn",
-    primary_key: "idColumn",
-    data: "dataColumn",
-    dataCol: "dataColumn",
-    data_column: "dataColumn",
-    column: "dataColumn",
-    columnName: "dataColumn",
-    column_name: "dataColumn",
-    jsonColumn: "dataColumn",
-    json_column: "dataColumn",
-    col: "dataColumn",
-    timestamp: "timestamps",
-    withTimestamps: "timestamps",
-    with_timestamps: "timestamps",
-    includeTimestamps: "timestamps",
-    include_timestamps: "timestamps",
-    index: "indexes",
-    paths: "indexes",
-    indexPaths: "indexes",
-    index_paths: "indexes",
-    indexedPaths: "indexes",
-    indexed_paths: "indexes",
-    path: "indexes",
-    jsonPath: "indexes",
-  });
-  const unwrappedParams = unwrapSingleStringFields(resolvedObj, [
-    "tableName",
-    "idColumn",
-    "dataColumn",
-    "schema",
-  ]);
   let aliasedParams: unknown = unwrappedParams;
   if (isRecord(unwrappedParams)) {
     const rawSchemaVal = unwrappedParams["schema"];
@@ -220,7 +168,7 @@ export async function parseCollectionInputParams(
       }
     }
   }
-  const input = CreateJsonCollectionSchema.parse(aliasedParams);
+  const input = CreateJsonCollectionValidationSchema.parse(aliasedParams);
   return { input, unwrappedParams };
 }
 

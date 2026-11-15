@@ -5,7 +5,13 @@
  */
 
 import { isJsonbSupported } from "../../json-utils.js";
-import { AnalyzeJsonSchemaSchema, AnalyzeJsonSchemaOutputSchema } from "../../schemas/json.js";
+import {
+  AnalyzeJsonSchemaOutputSchema,
+  AnalyzeJsonSchemaSchema,
+  AnalyzeJsonSchemaValidationSchema,
+  INVALID_JSON_CORE_INPUT,
+  preprocessAnalyzeJsonSchemaInput,
+} from "../../schemas/json.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
@@ -15,9 +21,7 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -27,30 +31,9 @@ import { Buffer } from "node:buffer";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
   findInvalidJsonJsValue,
-  resolveConditionsPolymorphism,
   resolveDottedTableColumnParam,
-  unwrapSingleStringFields,
 } from "../json-operations/helpers.js";
 import { collectNestedObjects } from "./read-filters.js";
-
-const ANALYZE_SCHEMA_ALIAS_MAP = {
-  tableName: "table",
-  name: "table",
-  tbl: "table",
-  collection: "table",
-  collectionName: "table",
-  columnName: "column",
-  col: "column",
-  field: "column",
-  jsonColumn: "column",
-  dataColumn: "column",
-  limit: "sampleSize",
-  sample: "sampleSize",
-  maxRows: "sampleSize",
-  maxResults: "sampleSize",
-  topK: "sampleSize",
-  sample_size: "sampleSize",
-} as const;
 
 export function inferStringFormat(str: string): string {
   const isoDateTimeMatch =
@@ -163,33 +146,10 @@ export function createAnalyzeJsonSchemaTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        let initialParams = params;
-        if (isRecord(initialParams) && Object.keys(initialParams).length === 1) {
-          const tblVal = initialParams["table"];
-          if (
-            tblVal instanceof Map ||
-            Object.prototype.toString.call(tblVal) === "[object Map]"
-          ) {
-            initialParams = Object.fromEntries(
-              tblVal as Iterable<[unknown, unknown]>,
-            );
-          } else if (Array.isArray(tblVal) && tblVal.length >= 3) {
-            const tupleItems: unknown[] = tblVal;
-            initialParams = {
-              table: tupleItems[0],
-              column: tupleItems[1],
-              sampleSize: tupleItems[2],
-            };
-          }
+        let aliasedParams: unknown = preprocessAnalyzeJsonSchemaInput(params);
+        if (aliasedParams === INVALID_JSON_CORE_INPUT) {
+          AnalyzeJsonSchemaValidationSchema.parse(aliasedParams);
         }
-        let aliasedParams: unknown = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(initialParams, ANALYZE_SCHEMA_ALIAS_MAP),
-            ),
-          ),
-          ["table", "column"],
-        );
         if (
           isRecord(aliasedParams) &&
           typeof aliasedParams["table"] === "string" &&
@@ -242,8 +202,7 @@ export function createAnalyzeJsonSchemaTool(
           aliasedParams,
           "sampleSize",
         );
-        aliasedParams = unwrapSingleStringFields(aliasedParams, ["table", "column"]);
-        input = AnalyzeJsonSchemaSchema.parse(aliasedParams);
+        input = AnalyzeJsonSchemaValidationSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
