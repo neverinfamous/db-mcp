@@ -140,12 +140,16 @@ export const JsonSecurityScanOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const JsonValidatePathSchema = z.object({
-  path: z
-    .string()
-    .transform((v) => (v.trim().startsWith("$") ? v.trim() : v))
-    .describe("JSON path to validate"),
-});
+// JsonValidatePathSchema, validation schemas, and JsonValidatePathInput are defined in ./validate-merge.js
+export {
+  preprocessJsonValidatePathInput,
+} from "./validate-merge-preprocess.js";
+export {
+  JsonValidatePathSchema,
+  JsonValidatePathPostPreprocessSchema,
+  JsonValidatePathValidationSchema,
+  type JsonValidatePathInput,
+} from "./validate-merge.js";
 
 export const ValidateJsonSchema = z.object({
   json: z.unknown().describe("JSON string, object, or buffer to validate"),
@@ -427,7 +431,7 @@ export const JsonSecurityScanSchema = z.object({
     .describe("Deprecated: Use conditions instead"),
 });
 
-export type JsonValidatePathInput = z.infer<typeof JsonValidatePathSchema>;
+// JsonValidatePathInput is re-exported above from ./validate-merge.js
 
 export type ValidateJsonInput = z.infer<typeof ValidateJsonSchema>;
 

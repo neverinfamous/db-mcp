@@ -89,82 +89,16 @@ export const JsonNormalizeColumnOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const JsonMergeSchema = z.object({
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  column: z
-    .string()
-    .min(1, "Column name is required")
-    .refine((c) => c.trim().length > 0, {
-      message: "Column name cannot be empty",
-    })
-    .describe("JSON column name"),
-  mergeData: z
-    .preprocess((val) => {
-      if (
-        val instanceof Map ||
-        Object.prototype.toString.call(val) === "[object Map]"
-      ) {
-        return Object.fromEntries(val as Iterable<[string, unknown]>);
-      }
-      if (typeof val === "string") {
-        try {
-          const parsed = JSON.parse(val) as unknown;
-          if (
-            typeof parsed === "object" &&
-            parsed !== null &&
-            !Array.isArray(parsed)
-          ) {
-            return parsed;
-          }
-        } catch {
-          return val;
-        }
-      }
-      return val;
-    }, z.record(z.string(), z.unknown()))
-    .describe("JSON object to merge"),
-  conditions: z
-    .preprocess(
-      normalizeConditions,
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided")
-        .optional(),
-    )
-    .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .nullable()
-    .transform((v) => v ?? undefined)
-    .describe("Deprecated: Use conditions instead"),
-  deep: z.preprocess(
-    coerceBoolean,
-    z.boolean().optional().default(false).describe("Deep merge"),
-  ),
-  expectedVersion: z.preprocess(
-    coerceDecimalInteger,
-    z
-      .number()
-      .int({ message: "Must be an integer" })
-      .min(1, { message: "expectedVersion must be at least 1" })
-      .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
-        message:
-          "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
-      })
-      .optional()
-      .describe("Expected version for optimistic concurrency control"),
-  ),
-});
+// JsonMergeSchema, validation schemas, and JsonMergeInput are defined in ./validate-merge.js
+export {
+  preprocessJsonMergeInput,
+} from "./validate-merge-preprocess.js";
+export {
+  JsonMergeSchema,
+  JsonMergePostPreprocessSchema,
+  JsonMergeValidationSchema,
+  type JsonMergeInput,
+} from "./validate-merge.js";
 
 export const JsonDiffSchema = z.object({
   table: z
@@ -245,7 +179,7 @@ export const JsonDiffOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export type JsonMergeInput = z.infer<typeof JsonMergeSchema>;
+// JsonMergeInput is re-exported above from ./validate-merge.js
 
 export type JsonDiffInput = z.infer<typeof JsonDiffSchema>;
 

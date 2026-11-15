@@ -11,9 +11,11 @@ import {
   JsonQuerySchema,
   JsonQueryValidationSchema,
   JsonValidatePathSchema,
+  JsonValidatePathValidationSchema,
   JsonQueryOutputSchema,
   JsonValidatePathOutputSchema,
   type JsonQueryValidationInput,
+  type JsonValidatePathInput,
 } from "../../schemas/json.js";
 import { INVALID_JSON_CORE_INPUT } from "../../schemas/json/core-preprocess.js";
 import { preprocessJsonQueryInput } from "../../schemas/json/select-query-preprocess.js";
@@ -28,7 +30,6 @@ import {
   validateJsonPath,
 } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import {
   preprocessTableParams,
   resolveConvenienceTableTarget,
@@ -40,7 +41,6 @@ import { Buffer } from "node:buffer";
 import {
   resolveDottedTableColumnParam,
   resolveNormalizedConditions,
-  unwrapSinglePathParam,
   unwrapSingleStringFields,
 } from "../json-operations/helpers.js";
 import {
@@ -299,26 +299,9 @@ export function createJsonValidatePathTool(): ToolDefinition {
     requiredScopes: ["read"],
     annotations: readOnly("Validate JSON Path"),
     handler: (params: unknown, _context: RequestContext) => {
-      let input;
+      let input: JsonValidatePathInput;
       try {
-        const aliasedParams = unwrapSinglePathParam(
-          resolveAliases(params, {
-            jsonPath: "path",
-            json_path: "path",
-            paths: "path",
-            selectPath: "path",
-            select_path: "path",
-            targetPath: "path",
-            target_path: "path",
-            objectPath: "path",
-            object_path: "path",
-            arrayPath: "path",
-            array_path: "path",
-            expr: "path",
-            expression: "path",
-          }),
-        );
-        input = JsonValidatePathSchema.parse(aliasedParams);
+        input = JsonValidatePathValidationSchema.parse(params);
       } catch (error: unknown) {
         return Promise.resolve(formatHandlerError(error));
       }

@@ -8,6 +8,8 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import {
   JsonMergeOutputSchema,
   JsonMergeSchema,
+  JsonMergeValidationSchema,
+  preprocessJsonMergeInput,
   type JsonMergeInput,
 } from "../../schemas/json.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -20,7 +22,6 @@ import {
   ValidationError,
   ConflictError,
 } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import {
   preprocessTableParams,
   resolveConvenienceTableTarget,
@@ -39,32 +40,6 @@ import {
   unwrapSingleStringFields,
 } from "../json-operations/helpers.js";
 import { validateColumnExists } from "../column-validation.js";
-
-const MERGE_ALIAS_MAP = {
-  tableName: "table",
-  name: "table",
-  tbl: "table",
-  columnName: "column",
-  col: "column",
-  field: "column",
-  jsonColumn: "column",
-  dataColumn: "column",
-  merge_data: "mergeData",
-  data: "mergeData",
-  patch: "mergeData",
-  value: "mergeData",
-  values: "mergeData",
-  object: "mergeData",
-  json: "mergeData",
-  doc: "mergeData",
-  document: "mergeData",
-  condition: "conditions",
-  filter: "conditions",
-  where: "whereClause",
-  version: "expectedVersion",
-  deepMerge: "deep",
-  recursive: "deep",
-} as const;
 
 export function validateNoNullByteKeys(val: unknown, seen = new WeakSet()): void {
   if (val === null || typeof val !== "object" || ArrayBuffer.isView(val)) {
@@ -121,17 +96,22 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input: JsonMergeInput;
       try {
-        let aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(resolveAliases(params, MERGE_ALIAS_MAP)),
-          ["table", "column"],
-        );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-          "mergeData",
-        );
-        aliasedParams = resolveConditionsPolymorphism(aliasedParams);
-        input = JsonMergeSchema.parse(aliasedParams);
+        const pre = preprocessJsonMergeInput(params);
+        if (typeof pre === "symbol") {
+          input = JsonMergeValidationSchema.parse(pre);
+        } else {
+          let aliasedParams = unwrapSingleStringFields(
+            preprocessTableParams(pre),
+            ["table", "column"],
+          );
+          aliasedParams = await resolveDottedTableColumnParam(
+            adapter,
+            aliasedParams,
+            "mergeData",
+          );
+          aliasedParams = resolveConditionsPolymorphism(aliasedParams);
+          input = JsonMergeValidationSchema.parse(aliasedParams);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
