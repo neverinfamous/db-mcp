@@ -8,6 +8,8 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import {
   JsonRemoveOutputSchema,
   JsonRemoveSchema,
+  JsonRemoveValidationSchema,
+  preprocessJsonRemoveInput,
   splitTopLevelCommaPaths,
 } from "../../schemas/json.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -24,14 +26,11 @@ import {
   ValidationError,
   ConflictError,
 } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
 import { quoteTableColumn } from "../core/convenience.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import {
   resolveConditionsPolymorphism,
   unwrapSingleStringFields,
@@ -57,71 +56,27 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(
-              resolveAliases(params, {
-                tableName: "table",
-                name: "table",
-                tbl: "table",
-                columnName: "column",
-                col: "column",
-                field: "column",
-                jsonColumn: "column",
-                dataColumn: "column",
-                jsonPath: "path",
-                targetPath: "path",
-                objectPath: "path",
-                arrayPath: "path",
-                jsonPaths: "paths",
-                keys: "paths",
-                condition: "conditions",
-                filter: "conditions",
-                where: "whereClause",
-                version: "expectedVersion",
-              }),
-            ),
-          ),
-          ["table", "column"],
-        );
-        aliasedParams = await resolveAttachedSchemaPositionalShift(
-          adapter,
-          aliasedParams,
-          "path",
-        );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-          "paths",
-        );
-        if (
-          isRecord(aliasedParams) &&
-          (aliasedParams["path"] instanceof Set ||
-            Object.prototype.toString.call(aliasedParams["path"]) ===
-              "[object Set]")
-        ) {
-          aliasedParams = {
-            ...aliasedParams,
-            path: Array.from(aliasedParams["path"] as Iterable<unknown>),
-          };
+        const pre = preprocessJsonRemoveInput(params);
+        if (typeof pre === "symbol") {
+          input = JsonRemoveValidationSchema.parse(pre);
+        } else {
+          let aliasedParams = await resolveAttachedSchemaPositionalShift(
+            adapter,
+            resolveConditionsPolymorphism(pre),
+            "path",
+          );
+          aliasedParams = await resolveDottedTableColumnParam(
+            adapter,
+            aliasedParams,
+            "paths",
+          );
+          aliasedParams = unwrapSingleStringFields(aliasedParams, [
+            "table",
+            "column",
+          ]);
+          aliasedParams = resolveConditionsPolymorphism(aliasedParams);
+          input = JsonRemoveValidationSchema.parse(aliasedParams);
         }
-        if (isRecord(aliasedParams) && Array.isArray(aliasedParams["path"])) {
-          const pathArr = aliasedParams["path"];
-          if (pathArr.length === 1 && typeof pathArr[0] === "string") {
-            aliasedParams = {
-              ...aliasedParams,
-              path: pathArr[0],
-            };
-          } else if (aliasedParams["paths"] === undefined) {
-            const rest: Record<string, unknown> = {
-              ...aliasedParams,
-              paths: pathArr,
-            };
-            delete rest["path"];
-            aliasedParams = rest;
-          }
-        }
-        input = JsonRemoveSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -184,7 +139,7 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         const safeTable = resolvedTarget.safeTable;
         if (
           unquoteIdentifier(
-            quoteTableColumn(input.column, resolvedTarget.table),
+            quoteTableColumn(input.column, resolvedTarget.table, resolvedTarget.schema),
           ).toLowerCase() === "_version"
         ) {
           throw new ValidationError(
@@ -213,6 +168,13 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
           [resolvedTarget.table, resolvedTarget.schema],
         );
         const resolvedTableRow = tableTypeInfo.rows?.[0];
+        const tableType = resolvedTableRow?.["type"];
+        if (tableType === "virtual" || tableType === "shadow") {
+          throw new ValidationError(
+            `Cannot remove JSON from a ${tableType} table`,
+            "VALIDATION_ERROR",
+          );
+        }
         const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
         const colXInfo = await adapter.executeReadQuery(
           "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",

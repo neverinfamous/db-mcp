@@ -5,7 +5,12 @@
  */
 
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { JsonSetOutputSchema, JsonSetSchema } from "../../schemas/json.js";
+import {
+  JsonSetOutputSchema,
+  JsonSetSchema,
+  JsonSetValidationSchema,
+  preprocessJsonSetInput,
+} from "../../schemas/json.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
@@ -18,9 +23,7 @@ import {
   ConflictError,
 } from "../../../../utils/errors/index.js";
 import { serializeJson } from "../json-helpers/helpers.js";
-import { resolveAliases } from "../../types.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
@@ -38,30 +41,6 @@ import {
 import { validateNoNullByteKeys } from "../json-helpers/merge.js";
 
 export { validateNoNullByteKeys };
-
-const SET_ALIAS_MAP = {
-  tableName: "table",
-  name: "table",
-  tbl: "table",
-  columnName: "column",
-  col: "column",
-  field: "column",
-  jsonColumn: "column",
-  dataColumn: "column",
-  jsonPath: "path",
-  targetPath: "path",
-  objectPath: "path",
-  arrayPath: "path",
-  newValue: "value",
-  data: "value",
-  set: "sets",
-  updates: "sets",
-  entries: "sets",
-  condition: "conditions",
-  filter: "conditions",
-  where: "whereClause",
-  version: "expectedVersion",
-} as const;
 
 export function validateJsonMutationPath(path: string, toolName: string): void {
   validateJsonPath(path);
@@ -171,24 +150,28 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        let aliasedParams = unwrapSingleStringFields(
-          preprocessTableParams(
-            resolveConditionsPolymorphism(resolveAliases(params, SET_ALIAS_MAP)),
-          ),
-          ["table", "column"],
-        );
-        aliasedParams = await resolveAttachedSchemaPositionalShift(
-          adapter,
-          aliasedParams,
-          "path",
-        );
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-          "sets",
-        );
-        aliasedParams = coercePathFieldToSets(aliasedParams);
-        input = JsonSetSchema.parse(aliasedParams);
+        const pre = preprocessJsonSetInput(params);
+        if (typeof pre === "symbol") {
+          input = JsonSetValidationSchema.parse(pre);
+        } else {
+          let aliasedParams = await resolveAttachedSchemaPositionalShift(
+            adapter,
+            resolveConditionsPolymorphism(pre),
+            "path",
+          );
+          aliasedParams = await resolveDottedTableColumnParam(
+            adapter,
+            aliasedParams,
+            "sets",
+          );
+          aliasedParams = unwrapSingleStringFields(aliasedParams, [
+            "table",
+            "column",
+          ]);
+          aliasedParams = coercePathFieldToSets(aliasedParams);
+          aliasedParams = resolveConditionsPolymorphism(aliasedParams);
+          input = JsonSetValidationSchema.parse(aliasedParams);
+        }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -225,7 +208,7 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
         const safeTable = resolvedTarget.safeTable;
         if (
           unquoteIdentifier(
-            quoteTableColumn(input.column, resolvedTarget.table),
+            quoteTableColumn(input.column, resolvedTarget.table, resolvedTarget.schema),
           ).toLowerCase() === "_version"
         ) {
           throw new ValidationError(
@@ -253,7 +236,15 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
           "SELECT type, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
           [resolvedTarget.table, resolvedTarget.schema],
         );
-        const isStrict = Number(tableTypeInfo.rows?.[0]?.["strict"] ?? 0) === 1;
+        const resolvedTableRow = tableTypeInfo.rows?.[0];
+        const tableType = resolvedTableRow?.["type"];
+        if (tableType === "virtual" || tableType === "shadow") {
+          throw new ValidationError(
+            `Cannot modify JSON in a ${tableType} table`,
+            "VALIDATION_ERROR",
+          );
+        }
+        const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
         const colXInfo = await adapter.executeReadQuery(
           "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",
           [resolvedTarget.table, resolvedTarget.schema, unquoteIdentifier(safeColumn)],

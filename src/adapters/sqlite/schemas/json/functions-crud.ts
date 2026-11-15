@@ -1,9 +1,20 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { isRecord } from "../../../../utils/type-guards.js";
-import { splitTopLevelCommaPaths } from "./core.js";
-import { coerceDecimalInteger } from "./functions-inspect.js";
+import { coerceOptionalExpectedVersion } from "../core/upsert-and-batch-coercion.js";
+import { sharedJsonTableAndColumnRegistrationFields } from "./core.js";
+import {
+  coerceOptionalJsonRegistrationConditions,
+  coerceOptionalJsonRegistrationString,
+} from "./core-preprocess.js";
+import { coerceNullableWhereString } from "./select-query-preprocess.js";
+import {
+  coerceRemovePathsRegistration,
+  coerceRemovePathsValidation,
+  coerceSetsValidation,
+  preprocessJsonRemoveInput,
+  preprocessJsonSetInput,
+} from "./set-remove-preprocess.js";
 
 export const JsonExtractOutputSchema = z
   .object({
@@ -55,215 +66,182 @@ export const JsonKeysOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const coercePathsArray = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    val = Array.from(val as Iterable<unknown>);
-  }
-  if (Array.isArray(val)) {
-    return val.map((item: unknown): unknown =>
-      typeof item === "string" && item.trim().startsWith("$")
-        ? item.trim()
-        : item,
-    );
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          return parsed.map((item: unknown): unknown =>
-            typeof item === "string" && item.trim().startsWith("$")
-              ? item.trim()
-              : item,
-          );
-        }
-      } catch {
-        // Fall through to single path string
-      }
-    }
-    if (
-      trimmed.length > 0 &&
-      trimmed.startsWith("$") &&
-      trimmed.includes(",")
-    ) {
-      const parts = splitTopLevelCommaPaths(trimmed);
-      if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
-        return parts;
-      }
-    }
-    return [trimmed.startsWith("$") ? trimmed : val];
-  }
-  return val;
+const optionalSetRemoveRegString = z.preprocess(
+  coerceOptionalJsonRegistrationString,
+  z.string().optional(),
+);
+
+const optionalSetRemoveRegConditions = z.preprocess(
+  coerceOptionalJsonRegistrationConditions,
+  z.union([z.array(WhereConditionSchema), z.string()]).optional(),
+);
+
+const optionalSetRemoveRegWhere = z.preprocess(
+  coerceNullableWhereString,
+  z.string().optional(),
+);
+
+const optionalSetRemoveExpectedVersion = z.preprocess(
+  coerceOptionalExpectedVersion,
+  z
+    .number()
+    .int({ message: "Must be an integer" })
+    .min(1, { message: "expectedVersion must be at least 1" })
+    .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
+      message:
+        "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+    })
+    .optional(),
+);
+
+const SetItemRegistrationSchema = z
+  .object({
+    path: z.string().describe("JSON path to set (e.g., '$.key')"),
+    value: z.unknown().describe("JSON value to set at this path"),
+  })
+  .strict();
+
+const SetItemValidationSchema = z
+  .object({
+    path: z.string().min(1, "Path is required in sets item"),
+    value: z.unknown(),
+  })
+  .strict()
+  .refine((item) => item.value !== undefined, {
+    message: "Value is required in sets item",
+    path: ["value"],
+  });
+
+const optionalSetRegSets = z.preprocess(
+  coerceSetsValidation,
+  z.array(SetItemRegistrationSchema).optional(),
+);
+
+const optionalRemoveRegPaths = z.preprocess(
+  coerceRemovePathsRegistration,
+  z.union([z.array(z.string()), z.string()]).optional(),
+);
+
+const sharedMutationPathRegistrationFields = {
+  path: optionalSetRemoveRegString.describe("JSON path (e.g., '$.key')"),
+  jsonPath: optionalSetRemoveRegString.describe("Alias for path"),
+  json_path: optionalSetRemoveRegString.describe("Alias for path"),
+  targetPath: optionalSetRemoveRegString.describe("Alias for path"),
+  target_path: optionalSetRemoveRegString.describe("Alias for path"),
+  objectPath: optionalSetRemoveRegString.describe("Alias for path"),
+  object_path: optionalSetRemoveRegString.describe("Alias for path"),
+  arrayPath: optionalSetRemoveRegString.describe("Alias for path"),
+  array_path: optionalSetRemoveRegString.describe("Alias for path"),
 };
 
-export const normalizeSetEntry = (item: unknown): unknown => {
-  if (!isRecord(item)) return item;
-  const pathVal = item["path"] ?? item["jsonPath"];
-  const hasValue =
-    "value" in item || "newValue" in item || "data" in item;
-  const valueVal =
-    "value" in item
-      ? item["value"]
-      : "newValue" in item
-        ? item["newValue"]
-        : item["data"];
-  if (typeof pathVal === "string" && hasValue) {
-    const trimmedPath = pathVal.trim();
-    return {
-      path: trimmedPath.startsWith("$") ? trimmedPath : pathVal,
-      value: valueVal,
-    };
-  }
-  return item;
+const sharedMutationWhereAndVersionRegistrationFields = {
+  conditions: optionalSetRemoveRegConditions.describe(
+    "Optional WHERE conditions",
+  ),
+  condition: z.unknown().optional().describe("Alias for conditions"),
+  filter: z.unknown().optional().describe("Alias for conditions"),
+  whereClause: optionalSetRemoveRegWhere.describe(
+    "Deprecated: Use conditions instead",
+  ),
+  where_clause: optionalSetRemoveRegWhere.describe("Alias for whereClause"),
+  where: z.unknown().optional().describe("Alias for whereClause or conditions"),
+  expectedVersion: optionalSetRemoveExpectedVersion.describe(
+    "Expected version for optimistic concurrency control",
+  ),
+  expected_version: optionalSetRemoveExpectedVersion.describe(
+    "Alias for expectedVersion",
+  ),
+  version: optionalSetRemoveExpectedVersion.describe(
+    "Alias for expectedVersion",
+  ),
 };
 
-export const coerceSetsArray = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    val = Array.from(val as Iterable<unknown>);
-  } else if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
-    val = Object.fromEntries(val as Iterable<[string, unknown]>);
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (
-      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
-      (trimmed.startsWith("{") && trimmed.endsWith("}"))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        return coerceSetsArray(parsed);
-      } catch {
-        return val;
-      }
-    }
-  }
-  if (Array.isArray(val)) {
-    return val.map(normalizeSetEntry);
-  }
-  if (isRecord(val)) {
-    const keys = Object.keys(val);
-    const allowedSingleKeys = new Set([
-      "path",
-      "jsonPath",
-      "value",
-      "newValue",
-      "data",
-    ]);
-    if (
-      (typeof val["path"] === "string" ||
-        typeof val["jsonPath"] === "string") &&
-      ("value" in val || "newValue" in val || "data" in val) &&
-      keys.every((k) => allowedSingleKeys.has(k))
-    ) {
-      return [normalizeSetEntry(val)];
-    }
-    const entries = Object.entries(val);
-    if (
-      entries.length > 0 &&
-      entries.every(([k]) => k.trim().startsWith("$"))
-    ) {
-      return entries.map(([path, value]) => ({
-        path: path.trim().startsWith("$") ? path.trim() : path,
-        value,
-      }));
-    }
-  }
-  return val;
+const sharedMutationPostPreprocessFields = {
+  table: z
+    .string({
+      error: (issue) =>
+        issue.input === undefined
+          ? "Table name is required"
+          : "Table name must be a string",
+    })
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  schema: z.string().optional().describe("Optional database schema"),
+  column: z
+    .string({
+      error: (issue) =>
+        issue.input === undefined
+          ? "Column name is required"
+          : "Column name must be a string",
+    })
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column name"),
+  conditions: z
+    .preprocess(
+      normalizeConditions,
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
+    )
+    .describe("Optional WHERE conditions"),
+  whereClause: z
+    .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+  expectedVersion: optionalSetRemoveExpectedVersion.describe(
+    "Expected version for optimistic concurrency control",
+  ),
 };
 
+/**
+ * [BOUNDARY] Pure `.strict()` MCP registration schema for `sqlite_json_set`.
+ * Exposes all documented table/column/path/value/sets/filter/version aliases
+ * without top-level `z.preprocess`, `.refine()`, or field-level `.default()`.
+ */
 export const JsonSetSchema = z
   .object({
-    table: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    column: z
-      .string()
-      .min(1, "Column name is required")
-      .refine((c) => c.trim().length > 0, {
-        message: "Column name cannot be empty",
-      })
-      .describe("JSON column name"),
+    ...sharedJsonTableAndColumnRegistrationFields,
+    ...sharedMutationPathRegistrationFields,
+    path: optionalSetRemoveRegString.describe("JSON path (use 'sets' for multiple)"),
+    value: z.unknown().optional().describe("Value to set"),
+    newValue: z.unknown().optional().describe("Alias for value"),
+    new_value: z.unknown().optional().describe("Alias for value"),
+    data: z.unknown().optional().describe("Alias for value"),
+    sets: optionalSetRegSets.describe("Multiple path/value pairs to set"),
+    set: optionalSetRegSets.describe("Alias for sets"),
+    updates: optionalSetRegSets.describe("Alias for sets"),
+    entries: optionalSetRegSets.describe("Alias for sets"),
+    ...sharedMutationWhereAndVersionRegistrationFields,
+  })
+  .strict();
+
+/** Post-preprocess handler validation schema for `sqlite_json_set`. */
+export const JsonSetPostPreprocessSchema = z
+  .object({
+    ...sharedMutationPostPreprocessFields,
     path: z
-      .preprocess(
-        (v) =>
-          v === null
-            ? undefined
-            : typeof v === "string" && v.trim().startsWith("$")
-              ? v.trim()
-              : v,
-        z.string().optional(),
-      )
+      .string()
+      .optional()
       .describe("JSON path (use 'sets' for multiple)"),
     value: z.unknown().optional().describe("Value to set"),
     sets: z
-      .preprocess(
-        coerceSetsArray,
-        z
-          .array(
-            z
-              .object({
-                path: z.string(),
-                value: z.unknown(),
-              })
-              .refine((s) => s.value !== undefined, {
-                message: "Each set entry must include a value",
-                path: ["value"],
-              }),
-          )
-          .min(1, "sets array cannot be empty when provided")
-          .max(200, "sets array cannot exceed 200 entries")
-          .optional(),
-      )
+      .array(SetItemValidationSchema)
+      .min(1, "sets array cannot be empty when provided")
+      .max(200, "sets array cannot exceed 200 entries")
+      .optional()
       .describe("Multiple path/value pairs to set"),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z
-          .array(WhereConditionSchema)
-          .min(1, "conditions cannot be empty when provided")
-          .optional(),
-      )
-      .describe("Optional WHERE conditions"),
-    whereClause: z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
-      .nullable()
-      .optional()
-      .transform((v) => v ?? undefined)
-      .describe("Deprecated: Use conditions instead"),
-    expectedVersion: z.preprocess(
-      coerceDecimalInteger,
-      z
-        .number()
-        .int({ message: "Must be an integer" })
-        .min(1, { message: "expectedVersion must be at least 1" })
-        .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
-          message:
-            "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
-        })
-        .optional()
-        .describe("Expected version for optimistic concurrency control"),
-    ),
   })
+  .strict()
   .refine(
     (data) => {
       if (data.path !== undefined && data.value === undefined) return false;
@@ -280,38 +258,43 @@ export const JsonSetSchema = z
     },
   );
 
+/** Full Dual-Schema validation entrypoint for `sqlite_json_set` handler. */
+export const JsonSetValidationSchema = z.preprocess(
+  preprocessJsonSetInput,
+  JsonSetPostPreprocessSchema,
+);
+
+/**
+ * [BOUNDARY] Pure `.strict()` MCP registration schema for `sqlite_json_remove`.
+ * Exposes all documented table/column/path/paths/filter/version aliases
+ * without top-level `z.preprocess`, `.refine()`, or field-level `.default()`.
+ */
 export const JsonRemoveSchema = z
   .object({
-    table: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    column: z
-      .string()
-      .min(1, "Column name is required")
-      .refine((c) => c.trim().length > 0, {
-        message: "Column name cannot be empty",
-      })
-      .describe("JSON column name"),
+    ...sharedJsonTableAndColumnRegistrationFields,
+    ...sharedMutationPathRegistrationFields,
+    path: optionalSetRemoveRegString.describe(
+      "JSON path to remove (use 'paths' for multiple)",
+    ),
+    paths: optionalRemoveRegPaths.describe("Multiple JSON paths to remove"),
+    jsonPaths: optionalRemoveRegPaths.describe("Alias for paths"),
+    json_paths: optionalRemoveRegPaths.describe("Alias for paths"),
+    keys: optionalRemoveRegPaths.describe("Alias for paths"),
+    ...sharedMutationWhereAndVersionRegistrationFields,
+  })
+  .strict();
+
+/** Post-preprocess handler validation schema for `sqlite_json_remove`. */
+export const JsonRemovePostPreprocessSchema = z
+  .object({
+    ...sharedMutationPostPreprocessFields,
     path: z
       .string()
       .optional()
-      .nullable()
-      .optional()
-      .transform((v) =>
-        v === null || v === undefined
-          ? undefined
-          : v.trim().startsWith("$")
-            ? v.trim()
-            : v,
-      )
       .describe("JSON path to remove (use 'paths' for multiple)"),
     paths: z
       .preprocess(
-        coercePathsArray,
+        coerceRemovePathsValidation,
         z
           .array(z.string())
           .min(1, "paths array cannot be empty when provided")
@@ -319,52 +302,24 @@ export const JsonRemoveSchema = z
           .optional(),
       )
       .describe("Multiple JSON paths to remove"),
-    conditions: z
-      .preprocess(
-        normalizeConditions,
-        z
-          .array(WhereConditionSchema)
-          .min(1, "conditions cannot be empty when provided")
-          .optional(),
-      )
-      .describe("Optional WHERE conditions"),
-    whereClause: z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
-      .nullable()
-      .optional()
-      .transform((v) => v ?? undefined)
-      .describe("Deprecated: Use conditions instead"),
-    expectedVersion: z.preprocess(
-      coerceDecimalInteger,
-      z
-        .number()
-        .int({ message: "Must be an integer" })
-        .min(1, { message: "expectedVersion must be at least 1" })
-        .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
-          message:
-            "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
-        })
-        .optional()
-        .describe("Expected version for optimistic concurrency control"),
-    ),
   })
+  .strict()
   .refine(
-    (data) => {
-      return (
-        data.path !== undefined ||
-        (data.paths !== undefined && data.paths.length > 0)
-      );
-    },
+    (data) =>
+      data.path !== undefined ||
+      (data.paths !== undefined && data.paths.length > 0),
     {
       message: "Must provide either path or a non-empty paths array",
       path: ["paths"],
     },
   );
 
-export type JsonSetInput = z.infer<typeof JsonSetSchema>;
+/** Full Dual-Schema validation entrypoint for `sqlite_json_remove` handler. */
+export const JsonRemoveValidationSchema = z.preprocess(
+  preprocessJsonRemoveInput,
+  JsonRemovePostPreprocessSchema,
+);
 
-export type JsonRemoveInput = z.infer<typeof JsonRemoveSchema>;
+export type JsonSetInput = z.infer<typeof JsonSetValidationSchema>;
+
+export type JsonRemoveInput = z.infer<typeof JsonRemoveValidationSchema>;

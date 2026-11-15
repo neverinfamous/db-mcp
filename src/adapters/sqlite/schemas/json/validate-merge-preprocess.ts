@@ -65,7 +65,7 @@ export const JSON_MERGE_VERSION_ALIASES = ["version", "expected_version"] as con
 /** Deep-merge flag aliases mapped into canonical `deep` for `sqlite_json_merge`. */
 export const JSON_MERGE_DEEP_ALIASES = ["deepMerge", "deep_merge", "recursive"] as const;
 
-const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
+export const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
   typeof val === "object" &&
   val !== null &&
   (val instanceof Set ||
@@ -73,7 +73,7 @@ const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
   Symbol.iterator in val &&
   typeof Reflect.get(val, Symbol.iterator) === "function";
 
-const isMapLike = (val: unknown): val is object & Iterable<[unknown, unknown]> =>
+export const isMapLike = (val: unknown): val is object & Iterable<[unknown, unknown]> =>
   typeof val === "object" &&
   val !== null &&
   (val instanceof Map ||
@@ -85,7 +85,7 @@ const isMapLike = (val: unknown): val is object & Iterable<[unknown, unknown]> =
  * Move aliases into `canonical`, preserving `null`-free canonical precedence.
  * Always deletes every consumed alias key so `.strict()` schemas never see stray keys.
  */
-const moveAliasesIntoCanonical = (
+export const moveAliasesIntoCanonical = (
   target: Record<string, unknown>,
   canonical: string,
   aliases: readonly string[],
@@ -111,7 +111,7 @@ const moveAliasesIntoCanonical = (
  * Unwrap clean single-element string Array/Set values and reject dirty containers.
  * Multi-element or non-string containers are returned as arrays for standard Zod errors.
  */
-const unwrapSingleStringContainer = (val: unknown): unknown => {
+export const unwrapSingleStringContainer = (val: unknown): unknown => {
   if (Array.isArray(val)) {
     if (
       hasExtraContainerProperties(val, true) ||
@@ -197,7 +197,7 @@ export const coerceOptionalJsonMergeBoolean = (val: unknown): unknown => {
   return val;
 };
 
-const sanitizeFilterField = (val: unknown): unknown => {
+export const sanitizeFilterField = (val: unknown): unknown => {
   if (
     val === undefined ||
     val === null ||
@@ -269,7 +269,7 @@ const sanitizeFilterField = (val: unknown): unknown => {
   return INVALID_JSON_CORE_INPUT;
 };
 
-const extractCleanTopLevelRecord = (
+export const extractCleanTopLevelRecord = (
   rawVal: unknown,
 ): Record<string, unknown> | symbol => {
   if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
