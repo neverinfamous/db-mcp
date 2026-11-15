@@ -64,9 +64,10 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(new ValidationError(`Invalid trigger name '${truncatedName}': ${reason}`));
       }
 
-      let rawUnquotedTrigger = unquoteIdentifier(input.name);
-      let entirelyQuoted = isEntirelyQuotedIdentifier(input.name.trim());
-      let parsed = parseTableReference(input.name);
+      const trimmedTriggerInput = input.name.trim();
+      let rawUnquotedTrigger = unquoteIdentifier(trimmedTriggerInput);
+      let entirelyQuoted = isEntirelyQuotedIdentifier(trimmedTriggerInput);
+      let parsed = parseTableReference(trimmedTriggerInput);
       let actualTriggerName = entirelyQuoted || parsed.schema === "" ? rawUnquotedTrigger : parsed.table;
       let schemaPrefix =
         !entirelyQuoted && parsed.schema !== undefined && parsed.schema !== ""

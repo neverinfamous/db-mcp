@@ -152,17 +152,18 @@ export function createCreateTriggerTool(
       }
 
       // Validate table name
+      const trimmedTableInput = input.table.trim();
       let quotedTable: string;
       try {
         validateTargetIdentifier(input.table, "Table");
-        quotedTable = quoteIdentifier(input.table);
+        quotedTable = quoteIdentifier(trimmedTableInput);
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error);
         const truncatedTable = input.table.length > 50 ? input.table.substring(0, 50) + "..." : input.table;
         return { ...formatHandlerError(new ValidationError(`Invalid table name '${truncatedTable}': ${msg}`)), sql: "" };
       }
 
-      const parsedTable = parseTableReference(input.table);
+      const parsedTable = parseTableReference(trimmedTableInput);
       const targetSchemaCandidate = triggerSchema ?? explicitSchema;
       const explicitTargetSchema =
         targetSchemaCandidate !== undefined &&
@@ -240,7 +241,7 @@ export function createCreateTriggerTool(
         };
       }
 
-      const entirelyQuotedTable = isEntirelyQuotedIdentifier(input.table.trim());
+      const entirelyQuotedTable = isEntirelyQuotedIdentifier(trimmedTableInput);
       const schemaPrefix: string | null =
         parsedTable.schema !== undefined &&
         parsedTable.schema !== "" &&

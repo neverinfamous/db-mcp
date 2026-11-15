@@ -211,9 +211,10 @@ export async function resolveTriggerNameAndSchema(
   rawUnquotedTrigger: string;
   unquotedTriggeredCandidate: string | undefined;
 }> {
-  const rawUnquotedTrigger = unquoteIdentifier(name);
-  const entirelyQuotedTrigger = isEntirelyQuotedIdentifier(name.trim());
-  const parsedName = parseTableReference(name);
+  const trimmedName = name.trim();
+  const rawUnquotedTrigger = unquoteIdentifier(trimmedName);
+  const entirelyQuotedTrigger = isEntirelyQuotedIdentifier(trimmedName);
+  const parsedName = parseTableReference(trimmedName);
   const parsedUnquotedName = entirelyQuotedTrigger ? parseTableReference(rawUnquotedTrigger) : undefined;
   let actualTriggerName = parsedName.schema === "" ? rawUnquotedTrigger : parsedName.table;
   let triggerSchema = parsedName.schema !== undefined && parsedName.schema !== "" ? parsedName.schema : undefined;

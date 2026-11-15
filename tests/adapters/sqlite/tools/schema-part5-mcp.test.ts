@@ -17,6 +17,7 @@ import {
   DropTriggerValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -120,6 +121,7 @@ describe("Schema Tools Part 5 (Create Trigger & Drop Trigger MCP Contract)", () 
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -603,5 +605,95 @@ describe("Schema Tools Part 5 (Create Trigger & Drop Trigger MCP Contract)", () 
       const dropBad = await directTools.get("sqlite_drop_trigger")?.(bad);
       expect(isRecord(dropBad) && dropBad["code"]).toBe("VALIDATION_ERROR");
     }
+  });
+
+  it("should normalize padded quoted trigger, table, and schema identifiers in create_trigger and drop_trigger", async () => {
+    const createOuterQuoted = await callMcp("sqlite_create_trigger", {
+      name: ' "main._tmp_pad_tr_outer" ',
+      table: ' "main"."orders" ',
+      schema: ' "main" ',
+      timing: "AFTER",
+      event: "INSERT",
+      body: "INSERT INTO audit_log(event_type, tier, qty_delta) VALUES ('pad_ins', NEW.sku, NEW.qty);",
+    });
+    expect(createOuterQuoted["success"]).toBe(true);
+    expect(String(createOuterQuoted["sql"])).toContain('"main"."_tmp_pad_tr_outer"');
+    expect(String(createOuterQuoted["sql"])).toContain('"main"."orders"');
+
+    const outerCheck = await adapter.executeReadQuery(
+      "SELECT name, tbl_name FROM sqlite_master WHERE type='trigger' AND name = ?",
+      ["_tmp_pad_tr_outer"],
+    );
+    expect(outerCheck.rows?.length).toBe(1);
+
+    await adapter.executeWriteQuery(
+      "INSERT INTO orders (id, sku, status, qty) VALUES (901, 'PAD-SKU', 'new', 3)",
+    );
+    const auditRes = await adapter.executeReadQuery(
+      "SELECT event_type, tier, qty_delta FROM audit_log WHERE tier = 'PAD-SKU'",
+    );
+    expect(auditRes.rows).toEqual([{ event_type: "pad_ins", tier: "PAD-SKU", qty_delta: 3 }]);
+
+    const createPaddedSingle = await callMcp("sqlite_create_trigger", {
+      name: ' "_tmp_pad_tr_single" ',
+      table: ' "dot.orders" ',
+      timing: "BEFORE",
+      event: "UPDATE",
+      columns: ["val"],
+      body: "SELECT 1;",
+    });
+    expect(createPaddedSingle["success"]).toBe(true);
+    expect(String(createPaddedSingle["sql"])).toContain('"_tmp_pad_tr_single"');
+    expect(String(createPaddedSingle["sql"])).toContain('"dot.orders"');
+
+    const singleCheck = await adapter.executeReadQuery(
+      "SELECT name, tbl_name FROM sqlite_master WHERE type='trigger' AND name = ?",
+      ["_tmp_pad_tr_single"],
+    );
+    expect(singleCheck.rows?.length).toBe(1);
+
+    const reservedCreate = await callMcp("sqlite_create_trigger", {
+      name: ' "main.sqlite_pad" ',
+      table: "orders",
+      event: "INSERT",
+      body: "SELECT 1;",
+    });
+    expect(reservedCreate["code"]).toBe("RESERVED_NAME");
+
+    const reservedDrop = await callMcp("sqlite_drop_trigger", {
+      name: ' "main.sqlite_pad" ',
+      ifExists: true,
+    });
+    expect(reservedDrop["code"]).toBe("RESERVED_NAME");
+
+    const systemDrop = await callMcp("sqlite_drop_trigger", {
+      name: ' "main.ggs_pad" ',
+      ifExists: true,
+    });
+    expect(systemDrop["code"]).toBe("SYSTEM_TRIGGER_PROTECTED");
+
+    const mismatchDrop = await callMcp("sqlite_drop_trigger", {
+      name: ' "temp._tmp_pad_tr_outer" ',
+      schema: ' "main" ',
+      ifExists: true,
+    });
+    expect(mismatchDrop["code"]).toBe("VALIDATION_ERROR");
+
+    const dropOuter = await callMcp("sqlite_drop_trigger", {
+      name: ' "main._tmp_pad_tr_outer" ',
+      schema: ' "main" ',
+    });
+    expect(dropOuter["success"]).toBe(true);
+
+    const dropSingle = await callMcp("sqlite_drop_trigger", {
+      name: ' "main"."_tmp_pad_tr_single" ',
+      schema: ' "main" ',
+    });
+    expect(dropSingle["success"]).toBe(true);
+
+    const remaining = await adapter.executeReadQuery(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('_tmp_pad_tr_outer', '_tmp_pad_tr_single')",
+    );
+    expect(remaining.rows?.length ?? 0).toBe(0);
   });
 });
