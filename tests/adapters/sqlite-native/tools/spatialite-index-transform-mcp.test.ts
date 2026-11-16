@@ -623,6 +623,22 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
         )) as Record<string, unknown>;
         expect(cmTx["success"]).toBe(true);
         expect(String(cmTx["result"])).toContain("POINT(1 1)");
+
+        // Existing literal dotted table must return VALIDATION_ERROR rather than splitting into table='dot' TABLE_NOT_FOUND
+        await adapter.executeWriteQuery(
+          'CREATE TABLE "dot.test" ("my.col" TEXT)',
+        );
+        const dottedRes = parseMcpTextJson(
+          await client.callTool({
+            name: "sqlite_spatialite_index",
+            arguments: {
+              tableName: "dot.test",
+              action: "check",
+            },
+          }),
+        );
+        expect(dottedRes["success"]).toBe(false);
+        expect(dottedRes["code"]).toBe("VALIDATION_ERROR");
       } finally {
         await close();
       }

@@ -39,6 +39,7 @@ import {
 import {
   getKnownSchemas,
   getSpatialTableColumnNames,
+  literalTableExists,
 } from "./analysis-targets.js";
 import {
   normalizeSpatialColumnName,
@@ -101,7 +102,11 @@ export function createSpatialIndexTool(
 
         let tableName = normalizeSpatialTableName(rawTableInput);
         const parsedTableRef = parseTableReference(tableName);
-        if (parsedTableRef.schema !== undefined && parsedTableRef.schema.toLowerCase() !== "main") {
+        if (
+          parsedTableRef.schema !== undefined &&
+          parsedTableRef.schema.toLowerCase() !== "main" &&
+          !(await literalTableExists(adapter, tableName))
+        ) {
           const schemaLower = parsedTableRef.schema.toLowerCase();
           const knownSchemas =
             schemaLower === "temp"
