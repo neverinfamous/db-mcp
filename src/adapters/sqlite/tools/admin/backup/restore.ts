@@ -20,14 +20,16 @@ import {
   RestoreValidationSchema,
 } from "../../../schemas/admin.js";
 import {
+  assertNoActiveTransaction,
+  runAttachedIntegrityCheck,
+} from "./attached-check.js";
+import {
   stripSqlCommentsAndLiterals,
   validateDdl,
   qualifyMainDdl,
-  assertNoActiveTransaction,
   setNativeUnsafeMode,
   resolveRestoreSourcePath,
   restoreSystemTables,
-  runAttachedIntegrityCheck,
   copyContentlessFts5ShadowTables,
   quoteColumnIdentifier,
   hasTrailingLineComment,

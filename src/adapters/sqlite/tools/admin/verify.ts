@@ -30,7 +30,7 @@ import {
 import {
   assertNoActiveTransaction,
   runAttachedIntegrityCheck,
-} from "./backup/restore-helpers.js";
+} from "./backup/attached-check.js";
 
 export { createIndexStatsTool } from "./index-stats.js";
 
@@ -121,7 +121,9 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
           );
           if (!pathCheck.valid) {
             return {
-              ...formatHandlerError(new ValidationError(pathCheck.error)),
+              ...formatHandlerError(
+                new PermissionError(pathCheck.error, "SECURITY_ERROR"),
+              ),
               backupPath: input.backupPath,
             };
           }

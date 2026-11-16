@@ -4,7 +4,6 @@ import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import {
   ValidationError,
   PermissionError,
-  TransactionError,
 } from "../../../../../utils/errors/index.js";
 import {
   validateSameDirPath,
@@ -104,32 +103,6 @@ export function qualifyMainDdl(sql: string): string {
 }
 
 /**
- * Ensure no user transaction is currently active on the native SQLite connection.
- * Attaching and querying a backup inside an active transaction locks the attached
- * alias into the transaction and prevents DETACH DATABASE in finally.
- */
-export function assertNoActiveTransaction(
-  adapter: SqliteAdapter,
-  operation: "restore" | "verify",
-): void {
-  if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
-    const db: unknown = adapter.getDatabase();
-    if (
-      typeof db === "object" &&
-      db !== null &&
-      "inTransaction" in db &&
-      db.inTransaction === true
-    ) {
-      const msg =
-        operation === "restore"
-          ? "Cannot restore database while a transaction is active. Commit or rollback the transaction first."
-          : "Cannot verify backup while a transaction is active. Commit or rollback the transaction first.";
-      throw new TransactionError(msg, "TRANSACTION_CONFLICT");
-    }
-  }
-}
-
-/**
  * Toggle better-sqlite3 unsafeMode if available on the native database instance.
  */
 export function setNativeUnsafeMode(
@@ -192,7 +165,7 @@ export function resolveRestoreSourcePath(
       adapter.getConfiguredPath(),
     );
     if (!pathCheck.valid) {
-      throw new ValidationError(pathCheck.error);
+      throw new PermissionError(pathCheck.error, "SECURITY_ERROR");
     }
     resolvedPath = pathCheck.resolvedPath;
   }
@@ -264,52 +237,6 @@ export async function restoreSystemTables(
     } catch {
       // Ignore errors if system table doesn't exist in main or lacks columns
     }
-  }
-}
-
-/**
- * Run PRAGMA integrity_check on an attached backup schema, falling back to
- * PRAGMA quick_check if FTS4 contentless/external-content inverted index
- * validation throws "unable to validate the inverted index for FTS4 table".
- */
-export async function runAttachedIntegrityCheck(
-  adapter: SqliteAdapter,
-  alias: string,
-  maxErrors: number,
-): Promise<{ isOk: boolean; messages: string[] }> {
-  try {
-    const integrityResult = await adapter.executeQuery(
-      `PRAGMA ${alias}.integrity_check(${String(maxErrors)})`,
-    );
-    const messages = (integrityResult.rows ?? []).map((r) =>
-      rowString(r, "integrity_check"),
-    );
-    return {
-      isOk: messages.length === 1 && messages[0] === "ok",
-      messages,
-    };
-  } catch (e: unknown) {
-    const errMsg = e instanceof Error ? e.message : String(e);
-    if (/unable to validate the inverted index for FTS4 table/i.test(errMsg)) {
-      try {
-        const quickResult = await adapter.executeQuery(
-          `PRAGMA ${alias}.quick_check(${String(maxErrors)})`,
-        );
-        const quickMessages = (quickResult.rows ?? []).map((r) =>
-          rowString(r, "quick_check"),
-        );
-        return {
-          isOk: quickMessages.length === 1 && quickMessages[0] === "ok",
-          messages: quickMessages,
-        };
-      } catch (qe: unknown) {
-        return {
-          isOk: false,
-          messages: [qe instanceof Error ? qe.message : String(qe)],
-        };
-      }
-    }
-    return { isOk: false, messages: [errMsg] };
   }
 }
 

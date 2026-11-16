@@ -494,9 +494,21 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
         "Gadget",
       ]);
 
-      // Active transaction guard: sqlite_restore must fail cleanly without modifying data
+      // Active transaction guard: sqlite_verify_backup & sqlite_restore must fail cleanly without modifying data
       await adapter.rawQuery("BEGIN");
       try {
+        const verifyTxErrRes = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_verify_backup",
+            arguments: { backupPath: validBackupPath },
+          }),
+        );
+        expect(VerifyBackupOutputSchema.safeParse(verifyTxErrRes).success).toBe(
+          true,
+        );
+        expect(verifyTxErrRes["success"]).toBe(false);
+        expect(verifyTxErrRes["code"]).toBe("TRANSACTION_CONFLICT");
+
         const txErrRes = extractJsonRecord(
           await mcp.client.callTool({
             name: "sqlite_restore",
@@ -606,6 +618,150 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
       expect(codeRestore).toMatchObject({ success: true });
     } finally {
       await mcp.close();
+    }
+  });
+
+  it("verifies and restores real contentless FTS4 backups while still catching corruption and same-dir security errors", async () => {
+    const fts4DbPath = path.join(tmpDir, "fts4-source.db");
+    const fts4CorruptPath = path.join(tmpDir, "fts4-corrupt-sibling.db");
+    const targetDbPath = path.join(tmpDir, "fts4-target.db");
+
+    const srcAdapter = new NativeSqliteAdapter();
+    await srcAdapter.connect({ type: "sqlite", filePath: fts4DbPath });
+    let corruptPages: number[] = [];
+    try {
+      await srcAdapter.rawQuery(
+        "CREATE VIRTUAL TABLE docs_cl_fts4 USING fts4(content='', body)",
+      );
+      await srcAdapter.rawQuery(
+        "INSERT INTO docs_cl_fts4(docid, body) VALUES (1, 'contentless fts4 restore guide')",
+      );
+      await srcAdapter.rawQuery(
+        "CREATE TABLE big_tbl (id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL)",
+      );
+      await srcAdapter.rawQuery("CREATE INDEX idx_big ON big_tbl(code)");
+      for (let i = 1; i <= 350; i++) {
+        await srcAdapter.executeWriteQuery(
+          "INSERT INTO big_tbl (name, code) VALUES (?, ?)",
+          [`Item ${i} ${"x".repeat(60)}`, `C_${String(i).padStart(4, "0")}`],
+        );
+      }
+      const pageRows = await srcAdapter.executeReadQuery(
+        "SELECT DISTINCT pageno FROM dbstat WHERE name IN ('big_tbl', 'idx_big') AND pageno > 1 ORDER BY pageno DESC LIMIT 2",
+      );
+      corruptPages = (pageRows.rows ?? [])
+        .map((r) => Number(r["pageno"]))
+        .filter((n) => Number.isFinite(n) && n > 1);
+    } finally {
+      await srcAdapter.disconnect();
+    }
+
+    const corruptBuf = fs.readFileSync(fts4DbPath);
+    for (const pageno of corruptPages) {
+      const off = (pageno - 1) * 4096 + 100;
+      if (corruptBuf.length > off + 256) {
+        corruptBuf.fill(0x5a, off, off + 256);
+      }
+    }
+    fs.writeFileSync(fts4CorruptPath, corruptBuf);
+
+    const targetAdapter = new NativeSqliteAdapter();
+    await targetAdapter.connect({ type: "sqlite", filePath: targetDbPath });
+    try {
+      // 1. Verify same-dir fallback (allowedIoRoots === undefined) returns SECURITY_ERROR
+      const origRoots = targetAdapter.getAllowedIoRoots();
+      targetAdapter.getAllowedIoRoots = () => undefined;
+      const sameDirMcp = await createConnectedMcp(targetAdapter);
+      try {
+        for (const [toolName, pathKey] of [
+          ["sqlite_verify_backup", "backupPath"],
+          ["sqlite_restore", "sourcePath"],
+        ] as const) {
+          for (const badPath of [
+            "../outside.db",
+            `file:///${fts4DbPath.replaceAll("\\", "/")}`,
+          ]) {
+            const secRes = extractJsonRecord(
+              await sameDirMcp.client.callTool({
+                name: toolName,
+                arguments: { [pathKey]: badPath },
+              }),
+            );
+            expect(secRes["success"]).toBe(false);
+            expect(secRes["code"]).toBe("SECURITY_ERROR");
+          }
+        }
+      } finally {
+        await sameDirMcp.close();
+        targetAdapter.getAllowedIoRoots = () => origRoots;
+      }
+
+      // 2. Verify & restore real contentless FTS4 backup with allowedIoRoots
+      const mcp = await createConnectedMcp(targetAdapter, [tmpDir]);
+      try {
+        const verifyHealthy = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_verify_backup",
+            arguments: { backupPath: fts4DbPath },
+          }),
+        );
+        expect(VerifyBackupOutputSchema.safeParse(verifyHealthy).success).toBe(
+          true,
+        );
+        expect(verifyHealthy).toMatchObject({
+          success: true,
+          valid: true,
+          integrity: "ok",
+        });
+
+        const restoreHealthy = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_restore",
+            arguments: { sourcePath: fts4DbPath },
+          }),
+        );
+        expect(RestoreOutputSchema.safeParse(restoreHealthy).success).toBe(
+          true,
+        );
+        expect(restoreHealthy["success"]).toBe(true);
+
+        const matchRes = await targetAdapter.executeReadQuery(
+          "SELECT docid FROM docs_cl_fts4 WHERE docs_cl_fts4 MATCH 'contentless'",
+        );
+        expect(matchRes.rows).toEqual([{ docid: 1 }]);
+
+        // 3. Contentless FTS4 must NOT mask real corruption in sibling tables
+        const verifyCorrupt = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_verify_backup",
+            arguments: { backupPath: fts4CorruptPath },
+          }),
+        );
+        expect(VerifyBackupOutputSchema.safeParse(verifyCorrupt).success).toBe(
+          true,
+        );
+        expect(verifyCorrupt).toMatchObject({
+          success: true,
+          valid: false,
+          integrity: "errors_found",
+        });
+
+        const restoreCorrupt = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_restore",
+            arguments: { sourcePath: fts4CorruptPath },
+          }),
+        );
+        expect(RestoreOutputSchema.safeParse(restoreCorrupt).success).toBe(
+          true,
+        );
+        expect(restoreCorrupt["success"]).toBe(false);
+        expect(restoreCorrupt["code"]).toBe("CORRUPT_BACKUP");
+      } finally {
+        await mcp.close();
+      }
+    } finally {
+      await targetAdapter.disconnect();
     }
   });
 });
