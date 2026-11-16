@@ -43,9 +43,10 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: VectorDeleteOutputSchema,
     requiredScopes: ["write"],
     annotations: destructive("Delete Vectors"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       let explicitSchema: string | undefined;
       try {
+        const isCodeMode = context.isCodeMode === true;
         explicitSchema = extractExplicitVectorSchema(
           params,
           (p) => unwrapVectorTupleOrMapParams(p, "delete", "table"),
@@ -122,7 +123,7 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
             await adapter.executeReadQuery(checkSql, []);
             await verifyIdColumnExists();
           } catch (error: unknown) {
-            if (await tryResolveAttachedSwap()) {
+            if (isCodeMode && (await tryResolveAttachedSwap())) {
               const checkSql = `SELECT ${idColumn} FROM ${table} LIMIT 0`;
               await adapter.executeReadQuery(checkSql, []);
               await verifyIdColumnExists();
@@ -165,7 +166,11 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
                 dbNames.find((n) => n.toLowerCase() === name.toLowerCase());
 
               const dbFromTable = findDb(resolvedTable.table);
-              const dbFromFirstId = findDb(firstIdRaw);
+              const dbFromFirstId =
+                firstIdRaw.toLowerCase() !== "main" &&
+                firstIdRaw.toLowerCase() !== "temp"
+                  ? findDb(firstIdRaw)
+                  : undefined;
               let targetSchema: string | undefined;
               let targetTable: string | undefined;
               if (dbFromTable !== undefined) {
@@ -305,8 +310,12 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           }
         };
 
-        await tryResolveLeadingAttachedSchemaFromIds();
-        await tryResolveLeadingIdColFromIds();
+        // [INVARIANT] Only run Code Mode positional schema-in-ids / idColumn-in-ids
+        // heuristics when invoked via Code Mode; direct MCP calls pass explicit named
+        // `ids` where elements like `"main"` or `"tag"` must be matched literally first.
+        if (isCodeMode) {
+          await tryResolveLeadingAttachedSchemaFromIds();
+        }
 
         // Parameterized to prevent SQL injection, using json_each to bypass variables limit
         const buildDeleteSql = (): string =>
@@ -326,7 +335,11 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           }
           result = await adapter.executeWriteQuery(buildDeleteSql(), sqlParams);
         } catch (error: unknown) {
-          if ((await tryResolveAttachedSwap()) || (await tryResolveLeadingIdColFromIds())) {
+          if (
+            isCodeMode &&
+            ((await tryResolveAttachedSwap()) ||
+              (await tryResolveLeadingIdColFromIds()))
+          ) {
             if (
               expandedIds.some(
                 (v) =>
@@ -344,7 +357,7 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
         if (result.rowsAffected === 0) {
           try {
             await verifyIdColumnExists();
-            if (await tryResolveLeadingIdColFromIds()) {
+            if (isCodeMode && (await tryResolveLeadingIdColFromIds())) {
               result = await adapter.executeWriteQuery(
                 buildDeleteSql(),
                 sqlParams,
@@ -352,8 +365,9 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } catch (error: unknown) {
             if (
-              (await tryResolveAttachedSwap()) ||
-              (await tryResolveLeadingIdColFromIds())
+              isCodeMode &&
+              ((await tryResolveAttachedSwap()) ||
+                (await tryResolveLeadingIdColFromIds()))
             ) {
               await verifyIdColumnExists();
               result = await adapter.executeWriteQuery(

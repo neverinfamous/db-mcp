@@ -8,6 +8,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
@@ -117,6 +118,7 @@ describe("Vector Part 3 Dual Schema, Strict Validation & Domain Audit", () => {
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
+    clearToolScopes();
   });
 
   it("exposes pure ZodObject .strict() schemas with documented aliases and no required array in tools/list", async () => {
@@ -597,5 +599,89 @@ describe("Vector Part 3 Dual Schema, Strict Validation & Domain Audit", () => {
       await api.vector.delete({ table: "domain_part3", values: "1" }),
     );
     expect(cmDeleteSingle).toEqual({ success: true, deleted: 1 });
+  });
+
+  it("does not misinterpret literal IDs colliding with column or schema names in direct MCP get/delete or Code Mode array IDs", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE collision_part3 (id TEXT PRIMARY KEY, vector TEXT NOT NULL, tag TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO collision_part3 (id, vector, tag) VALUES ('tag', '[1, 0]', 'alpha'), ('main', '[0, 1]', 'beta'), ('doc_a', '[1, 1]', 'gamma'), ('doc_b', '[0.5, 0.5]', 'delta'), ('doc_c', '[0.2, 0.8]', 'epsilon'), ('survivor', '[0.9, 0.1]', 'keep_me')",
+    );
+
+    // Direct MCP get with missing vectorColumn / idColumn when id matches a column name ('tag')
+    const missingVecCol = await callMcp("sqlite_vector_get", {
+      table: "collision_part3",
+      vectorColumn: "missing_vec",
+      id: "tag",
+    });
+    expect(missingVecCol.parsed["success"]).toBe(false);
+    expect(missingVecCol.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    const missingIdCol = await callMcp("sqlite_vector_get", {
+      table: "collision_part3",
+      idColumn: "missing_id",
+      id: "tag",
+    });
+    expect(missingIdCol.parsed["success"]).toBe(false);
+    expect(missingIdCol.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+    // Direct MCP delete where leading/trailing/schema-named IDs match column or database names
+    const delColNameFirst = await callMcp("sqlite_vector_delete", {
+      table: "collision_part3",
+      ids: ["tag", "doc_a"],
+    });
+    expect(delColNameFirst.isError).toBe(false);
+    expect(delColNameFirst.parsed).toEqual({ success: true, deleted: 2 });
+
+    const delSchemaNameFirst = await callMcp("sqlite_vector_delete", {
+      table: "collision_part3",
+      ids: ["main", "doc_b"],
+    });
+    expect(delSchemaNameFirst.isError).toBe(false);
+    expect(delSchemaNameFirst.parsed).toEqual({ success: true, deleted: 2 });
+
+    // Non-matching IDs starting with a column name must NOT fall back to deleting by that column
+    const delNoFalseFallback = await callMcp("sqlite_vector_delete", {
+      table: "collision_part3",
+      ids: ["tag", "keep_me"],
+    });
+    expect(delNoFalseFallback.isError).toBe(false);
+    expect(delNoFalseFallback.parsed).toEqual({ success: true, deleted: 0 });
+
+    const survivorCheck = await callMcp("sqlite_vector_get", {
+      table: "collision_part3",
+      id: "survivor",
+    });
+    expect(survivorCheck.isError).toBe(false);
+    expect(survivorCheck.parsed["id"]).toBe("survivor");
+
+    // Trailing column-name ID in 2-element direct delete
+    await adapter.executeWriteQuery(
+      "INSERT INTO collision_part3 (id, vector, tag) VALUES ('tag', '[1, 0]', 'alpha')",
+    );
+    const delColNameLast = await callMcp("sqlite_vector_delete", {
+      table: "collision_part3",
+      ids: ["doc_c", "tag"],
+    });
+    expect(delColNameLast.isError).toBe(false);
+    expect(delColNameLast.parsed).toEqual({ success: true, deleted: 2 });
+
+    // Code Mode explicit arrays with schema/column-name IDs
+    await adapter.executeWriteQuery(
+      "INSERT INTO collision_part3 (id, vector, tag) VALUES ('tag', '[1, 0]', 'alpha'), ('main', '[0, 1]', 'beta'), ('doc_a', '[1, 1]', 'gamma')",
+    );
+    const api = createSqliteApi(
+      adapter.getToolDefinitions() as ToolDefinition[],
+    );
+    const cmDelCol = asRecord(
+      await api.vector.delete("collision_part3", ["tag", "doc_a"]),
+    );
+    expect(cmDelCol).toEqual({ success: true, deleted: 2 });
+
+    const cmDelMain = asRecord(
+      await api.vector.delete("collision_part3", ["main", "survivor"]),
+    );
+    expect(cmDelMain).toEqual({ success: true, deleted: 2 });
   });
 });

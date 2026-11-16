@@ -59,9 +59,10 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: VectorGetOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Get Vector"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       let explicitSchema: string | undefined;
       try {
+        const isCodeMode = context.isCodeMode === true;
         explicitSchema = extractExplicitVectorSchema(
           params,
           (p) => unwrapVectorTupleOrMapParams(p, "get", "table"),
@@ -138,7 +139,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
                   k !== vectorAlias &&
                   k.toLowerCase() === state.rawIdCol.toLowerCase(),
               ));
-          if (missingExpectedCols) {
+          if (missingExpectedCols && isCodeMode) {
             if (
               state.resolvedTable.schema === undefined &&
               (await tryApplySwappedTarget(adapter, state))
@@ -155,9 +156,13 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
             }
           }
         } catch (error: unknown) {
+          // [INVARIANT] Only apply positional swap / custom-column heuristics in Code Mode;
+          // direct MCP calls supply explicit named fields, so missing columns must report
+          // VALIDATION_ERROR / COLUMN_NOT_FOUND rather than swapping `id` into column slots.
           const recovered =
-            (await tryApplySwappedTarget(adapter, state)) ||
-            (await tryApplyCustomGetColumns(adapter, state));
+            isCodeMode &&
+            ((await tryApplySwappedTarget(adapter, state)) ||
+              (await tryApplyCustomGetColumns(adapter, state)));
           if (recovered) {
             try {
               result = await runGetLookup(adapter, state);
