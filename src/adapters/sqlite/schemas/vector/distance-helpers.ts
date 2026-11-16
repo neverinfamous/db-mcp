@@ -270,12 +270,14 @@ export const coerceDistanceOptionsRecord = (
     }
   }
   fillSingleFallbackVectorKey(resolved);
+  // [INVARIANT] Require at least one distance option key so empty `{}` slots
+  // (e.g. `{ vector1: {}, vector2: "[[1, 2], [3, 4]]" }` or `{ vector1: {}, vector2: [1, 2] }`)
+  // are rejected on the failing field instead of being discarded and shifting `vector2`.
   if (
     resolved["vector1"] !== undefined ||
     resolved["vector2"] !== undefined ||
     resolved["vectors"] !== undefined ||
-    resolved["metric"] !== undefined ||
-    Object.keys(candidate).length === 0
+    resolved["metric"] !== undefined
   ) {
     return resolved;
   }

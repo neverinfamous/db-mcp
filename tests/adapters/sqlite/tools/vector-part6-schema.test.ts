@@ -8,6 +8,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
@@ -136,6 +137,7 @@ describe("Vector Part 6 (sqlite_vector_distance) Dual Schema, 11-Tool Sweep & Do
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -373,9 +375,13 @@ describe("Vector Part 6 (sqlite_vector_distance) Dual Schema, 11-Tool Sweep & Do
       expect(errRes.parsed["category"]).toBe("validation");
     }
 
-    // Validation rejections caught inside VectorDistanceValidationSchema (empty / conflicting aliases)
+    // Validation rejections caught inside VectorDistanceValidationSchema (empty / conflicting aliases / empty objects)
     const handlerRejectCases: Record<string, unknown>[] = [
       {},
+      { vector1: {}, vector2: [1, 2] },
+      { vector1: [1, 2], vector2: {} },
+      { vector1: {}, vector2: "[[1, 2], [3, 4]]" },
+      { vector1: {}, vector2: { vector1: [1, 2], vector2: [3, 4] } },
       { vector1: [1, 2], v1: [3, 4], vector2: [5, 6] },
       { v1: [1, 2], vec1: [3, 4], v2: [5, 6] },
       { vector1: [1, 2], vector2: [3, 4], metric: "dot", distanceMetric: "cosine" },
@@ -389,6 +395,20 @@ describe("Vector Part 6 (sqlite_vector_distance) Dual Schema, 11-Tool Sweep & Do
       expect(errRes.parsed["code"]).toBe("VALIDATION_ERROR");
       expect(errRes.parsed["category"]).toBe("validation");
     }
+
+    const emptyV1Err = await callMcp("sqlite_vector_distance", {
+      vector1: {},
+      vector2: [1, 2],
+    });
+    expect(String(emptyV1Err.parsed["error"])).toContain("vector1");
+    expect(String(emptyV1Err.parsed["error"])).not.toContain("vector2");
+
+    const emptyV2Err = await callMcp("sqlite_vector_distance", {
+      vector1: [1, 2],
+      vector2: {},
+    });
+    expect(String(emptyV2Err.parsed["error"])).toContain("vector2");
+    expect(String(emptyV2Err.parsed["error"])).toContain("received object");
   });
 
   it("enforces strict non-plain, dirty container, Symbol, __proto__, Map key, and binary field boundaries while preserving coercion", async () => {
@@ -463,6 +483,9 @@ describe("Vector Part 6 (sqlite_vector_distance) Dual Schema, 11-Tool Sweep & Do
       { vector1: [1, 2], vector2: [3, 4], extraKey: 1 },
       { vectors: [[1, 2], [3, 4], "cosine"], extraKey: 1 },
       { vector1: { v1: [1, 2], v2: [3, 4] }, extraKey: 1 },
+      { vector1: {}, vector2: [1, 2] },
+      { vector1: [1, 2], vector2: {} },
+      { vector1: {}, vector2: "[[1, 2], [3, 4]]" },
       [[1, 2], [3, 4], "cosine", "extraPositional"],
     ];
 
@@ -566,6 +589,22 @@ describe("Vector Part 6 (sqlite_vector_distance) Dual Schema, 11-Tool Sweep & Do
     )) as Record<string, unknown>;
     expect(cmExtraArg["success"]).toBe(false);
     expect(cmExtraArg["code"]).toBe("VALIDATION_ERROR");
+
+    const cmLeadingEmptyObj = (await api.vector.distance(
+      {},
+      [1, 2],
+      [3, 4],
+    )) as Record<string, unknown>;
+    expect(cmLeadingEmptyObj["success"]).toBe(false);
+    expect(cmLeadingEmptyObj["code"]).toBe("VALIDATION_ERROR");
+
+    const cmTrailingEmptyObj = (await api.vector.distance(
+      [1, 2],
+      [3, 4],
+      {},
+    )) as Record<string, unknown>;
+    expect(cmTrailingEmptyObj["success"]).toBe(false);
+    expect(cmTrailingEmptyObj["code"]).toBe("VALIDATION_ERROR");
 
     const cmZeroCosine = (await api.vector.distance([0, 0], [1, 0])) as Record<
       string,
