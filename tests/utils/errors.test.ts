@@ -274,6 +274,20 @@ describe("Pattern-based suggestions", () => {
 
     expect(error.suggestion).toContain("wait before retrying");
   });
+
+  it("should map unknown database errors with embedded quotes or apostrophes to DATABASE_NOT_FOUND", () => {
+    for (const msg of [
+      'unknown database "missing_db"',
+      'unknown database "a""b"',
+      "unknown database \"a'b\"",
+      "no such database: 'x''y'",
+    ]) {
+      const error = new DbMcpError(msg, "DB_QUERY_FAILED", ErrorCategory.QUERY);
+      expect(error.code).toBe("DATABASE_NOT_FOUND");
+      expect(error.category).toBe(ErrorCategory.RESOURCE);
+      expect(error.suggestion).toContain("Database alias not found");
+    }
+  });
 });
 
 // =============================================================================

@@ -90,12 +90,23 @@ export function translateSqliteError(
     )
       resourceType = "database";
 
+    const rawMatchedName = match.match?.[2] ?? match.match?.[1];
+    const quoteChar = match.match?.[1];
+    const resourceName =
+      rawMatchedName !== undefined
+        ? quoteChar === '"'
+          ? rawMatchedName.replace(/""/g, '"')
+          : quoteChar === "'"
+            ? rawMatchedName.replace(/''/g, "'")
+            : rawMatchedName
+        : "unknown";
+
     throw new ResourceNotFoundError(
       improvedMessage,
       match?.code ?? "RESOURCE_NOT_FOUND",
       {
         resourceType,
-        resourceName: match.match?.[2] ?? match.match?.[1] ?? "unknown",
+        resourceName,
         details,
         suggestion: match.suggestion,
         cause: error instanceof Error ? error : undefined,

@@ -317,7 +317,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern:
-      /(?:no such database|unknown database)(?:[:\s]+(['"]?)([^'"]+?)\1)?$/i,
+      /(?:no such database|unknown database)(?:[:\s]+(['"]?)(.+?)\1)?$/i,
     suggestion:
       "Database alias not found. Check if the database was attached or if the alias is correct.",
     category: ErrorCategory.RESOURCE,

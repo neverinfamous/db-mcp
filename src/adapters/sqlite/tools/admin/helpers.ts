@@ -10,6 +10,7 @@ import {
   type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import {
+  InvalidIdentifierError,
   parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
@@ -103,13 +104,34 @@ export function buildAdminSchemaSearchOrder(dbNames: string[]): string[] {
   return searchOrder;
 }
 
+function quoteSchemaPartOrThrow(value: string, originalInput: string): void {
+  try {
+    quoteSingleIdentifier(value);
+  } catch (e: unknown) {
+    const reason =
+      e instanceof InvalidIdentifierError
+        ? e.reason
+        : e instanceof Error
+          ? e.message
+          : String(e);
+    throw new ValidationError(
+      `Invalid schema identifier "${originalInput}": ${reason}`,
+      "INVALID_IDENTIFIER",
+      {
+        suggestion:
+          "Specify a valid schema name (e.g., 'main', 'temp', or an attached database alias).",
+      },
+    );
+  }
+}
+
 /**
  * Validate and normalize an admin schema/database identifier, rejecting empty,
  * whitespace-only, null-byte, or unquoted dot-bounded names.
  */
 export function validateAdminSchemaIdentifier(schemaInput: string): string {
   const trimmed = schemaInput.trim();
-  quoteSingleIdentifier(trimmed);
+  quoteSchemaPartOrThrow(trimmed, schemaInput);
 
   if (!isQuotedIdent(trimmed) && trimmed.includes(".")) {
     throw new ValidationError(
@@ -123,7 +145,7 @@ export function validateAdminSchemaIdentifier(schemaInput: string): string {
   }
 
   const clean = unquoteIdentifier(trimmed).trim();
-  quoteSingleIdentifier(clean);
+  quoteSchemaPartOrThrow(clean, schemaInput);
   return clean;
 }
 
@@ -367,11 +389,20 @@ export function enrichAdminResourceError(
     const errDbMatch =
       response.code === "DATABASE_NOT_FOUND" &&
       typeof response.error === "string"
-        ? /unknown database\s+["']([^"']+)["']/i.exec(response.error)
+        ? /unknown database\s+(['"]?)(.+?)\1$/i.exec(response.error)
         : null;
+    const rawErrDb = errDbMatch?.[2]?.trim();
+    const unescapedErrDb =
+      rawErrDb !== undefined && rawErrDb !== ""
+        ? errDbMatch?.[1] === '"'
+          ? rawErrDb.replace(/""/g, '"')
+          : errDbMatch?.[1] === "'"
+            ? rawErrDb.replace(/''/g, "'")
+            : rawErrDb
+        : undefined;
     const dbResource =
-      errDbMatch?.[1] !== undefined && errDbMatch[1].trim() !== ""
-        ? errDbMatch[1].trim()
+      unescapedErrDb !== undefined && unescapedErrDb !== ""
+        ? unescapedErrDb
         : schemaParam !== undefined
           ? unquoteIdentifier(schemaParam.trim()).trim()
           : target !== undefined

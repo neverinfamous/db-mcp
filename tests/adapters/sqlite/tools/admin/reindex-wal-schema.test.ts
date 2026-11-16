@@ -594,6 +594,45 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
       }),
     });
     expect(
+      await callMcp("sqlite_reindex", {
+        target: "test_orders",
+        schema: 'a"b',
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+      category: "resource",
+      details: expect.objectContaining({
+        resourceType: "database",
+        resourceName: 'a"b',
+      }),
+    });
+    expect(
+      await callMcp("sqlite_reindex", {
+        target: "test_orders",
+        schema: "a'b",
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+      category: "resource",
+      details: expect.objectContaining({
+        resourceType: "database",
+        resourceName: "a'b",
+      }),
+    });
+    expect(
+      await callMcp("sqlite_reindex", {
+        target: "test_orders",
+        schema: '""',
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+      category: "validation",
+      suggestion: expect.stringMatching(/schema/i),
+    });
+    expect(
       await callMcp("sqlite_reindex", { target: "main." }),
     ).toMatchObject({
       success: false,
@@ -700,6 +739,41 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
       details: expect.objectContaining({
         resourceName: "missing_db",
       }),
+    });
+    expect(
+      await callMcp("sqlite_wal", {
+        action: "status",
+        schema: 'a"b',
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+      category: "resource",
+      details: expect.objectContaining({
+        resourceType: "database",
+        resourceName: 'a"b',
+      }),
+    });
+    expect(
+      await callMcp("sqlite_wal", {
+        action: "status",
+        schema: "a'b",
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+      category: "resource",
+      details: expect.objectContaining({
+        resourceType: "database",
+        resourceName: "a'b",
+      }),
+    });
+    expect(
+      await callMcp("sqlite_wal", { action: "status", schema: '""' }),
+    ).toMatchObject({
+      success: false,
+      code: "INVALID_IDENTIFIER",
+      suggestion: expect.stringMatching(/schema/i),
     });
     expect(
       await callMcp("sqlite_wal", { action: "status", schema: "main." }),
@@ -947,6 +1021,34 @@ describe("MCP Transport End-to-End (WASM SqliteAdapter — sqlite_reindex & sqli
       code: "VALIDATION_ERROR",
       category: "validation",
       recoverable: false,
+    });
+    expect(
+      await callMcp("sqlite_reindex", {
+        target: "wasm_items",
+        schema: 'a"b',
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+      category: "resource",
+      details: expect.objectContaining({
+        resourceType: "database",
+        resourceName: 'a"b',
+      }),
+    });
+    expect(
+      await callMcp("sqlite_wal", {
+        action: "status",
+        schema: 'a"b',
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+      category: "resource",
+      details: expect.objectContaining({
+        resourceType: "database",
+        resourceName: 'a"b',
+      }),
     });
   });
 });
