@@ -32,6 +32,7 @@ import {
 } from "./fts-utils.js";
 import {
   isPlainRecord,
+  isPositionalFtsMatchOrHeadlineInput,
   resolveFtsTableOrQualifiedColumn,
   buildFtsSelectColumns,
 } from "./fts-search-helpers.js";
@@ -51,12 +52,15 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let rawTableName = "";
       let createSql = "";
+      let resolvedTarget: { schema: string; table: string } | undefined;
       try {
+        const isPositionalFts = isPositionalFtsMatchOrHeadlineInput(params);
         // Support attached-DB 3-arg positional call: ftsMatchInfo("attached_db", "fts_tbl", "query")
         // or swapped 3-arg positional call: ftsMatchInfo("fts_tbl", "main", "query")
         // where Code Mode mapped (schema, table, query) -> (table, query, format: query)
         let effectiveParams: unknown = params;
         if (
+          isPositionalFts &&
           isPlainRecord(params) &&
           params["schema"] === undefined &&
           typeof params["table"] === "string" &&
@@ -178,7 +182,11 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
           let unshiftedRes:
             | Awaited<ReturnType<typeof resolveFtsTableOrQualifiedColumn>>
             | undefined;
-          if (input.schema !== undefined && isPlainRecord(effectiveParams)) {
+          if (
+            isPositionalFts &&
+            input.schema !== undefined &&
+            isPlainRecord(effectiveParams)
+          ) {
             try {
               unshiftedRes = await resolveFtsTableOrQualifiedColumn(
                 adapter,
@@ -190,7 +198,11 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
               unshiftedRes = undefined;
             }
           }
-          if (unshiftedRes !== undefined && isPlainRecord(effectiveParams)) {
+          if (
+            isPositionalFts &&
+            unshiftedRes !== undefined &&
+            isPlainRecord(effectiveParams)
+          ) {
             const thirdArgStr = input.query;
             const pragmaS = unshiftedRes.resolved.schema
               ? `${quoteSingleIdentifier(unshiftedRes.resolved.schema)}.`
@@ -251,6 +263,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
             resolved = unshiftedRes.resolved;
             createSql = unshiftedRes.createSql;
           } else if (
+            isPositionalFts &&
             input.schema === undefined &&
             isPlainRecord(effectiveParams) &&
             typeof effectiveParams["format"] === "string" &&
@@ -303,6 +316,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         rawTableName = resolved.displayTable;
+        resolvedTarget = { schema: resolved.schema, table: resolved.table };
         const safeTableBaseName = quoteSingleIdentifier(resolved.table);
         const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
 
@@ -315,14 +329,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and resolve columns if specified
         let canonicalColumns: string[] | undefined;
-        if (input.columns) {
-          if (input.columns.length === 0) {
-            return {
-              success: true,
-              rowCount: 0,
-              results: [],
-            };
-          }
+        if (input.columns && input.columns.length > 0) {
           const effectiveTableSchema = resolved.schema || "main";
           let hasWildcardAll = false;
           const resolvedCols: string[] = [];
@@ -377,6 +384,14 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
               `bm25Weights length (${String(input.bm25Weights.length)}) does not match FTS table columns count (${String(validColumnsSearch.length)})`
             );
           }
+        }
+
+        if (input.columns?.length === 0) {
+          return {
+            success: true,
+            rowCount: 0,
+            results: [],
+          };
         }
 
         const rankAlias = input.format === "bm25" ? "bm25" : "rank";
@@ -453,7 +468,13 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
           return formatHandlerError(createFts5UnavailableError());
         }
         return formatHandlerError(
-          await handleFtsQueryError(error, adapter, rawTableName, createSql),
+          await handleFtsQueryError(
+            error,
+            adapter,
+            rawTableName,
+            createSql,
+            resolvedTarget,
+          ),
         );
       }
     },

@@ -111,6 +111,7 @@ export async function handleFtsQueryError(
   adapter: SqliteAdapter,
   tableName: string,
   createSql?: string,
+  resolvedTarget?: { schema: string; table: string },
 ): Promise<unknown> {
   if (err instanceof Error) {
     if (err.message.includes("fts5: syntax error")) {
@@ -131,13 +132,22 @@ export async function handleFtsQueryError(
       );
     }
     const dotParts = splitUnquotedDots(tableName.trim());
-    const hasSchemaPrefix = dotParts.length === 2 && dotParts[0] !== "" && dotParts[1] !== "";
-    const schemaPrefix = hasSchemaPrefix
-      ? `${quoteSingleIdentifier(unquoteIdentifier(dotParts[0] ?? "main"))}.`
-      : "";
-    const ftsBaseName = hasSchemaPrefix
-      ? unquoteIdentifier(dotParts[1] ?? tableName.trim())
-      : unquoteIdentifier(tableName.trim());
+    const hasSchemaPrefix =
+      resolvedTarget !== undefined
+        ? resolvedTarget.schema !== ""
+        : dotParts.length === 2 && dotParts[0] !== "" && dotParts[1] !== "";
+    const schemaPrefix = resolvedTarget
+      ? resolvedTarget.schema !== ""
+        ? `${quoteSingleIdentifier(resolvedTarget.schema)}.`
+        : ""
+      : hasSchemaPrefix
+        ? `${quoteSingleIdentifier(unquoteIdentifier(dotParts[0] ?? "main"))}.`
+        : "";
+    const ftsBaseName = resolvedTarget
+      ? resolvedTarget.table
+      : hasSchemaPrefix
+        ? unquoteIdentifier(dotParts[1] ?? tableName.trim())
+        : unquoteIdentifier(tableName.trim());
     // Check if an external content table is missing a column referenced by FTS5 (SQLite aliases the content table as 'T')
     const extColMatch = /(?:no such column:\s*T\.([^\r\n]+?)(?:$|\r?\n|\s+-\s+)|Column 'T\.([^']+)'(?:\s+not found)?)/i.exec(
       err.message,

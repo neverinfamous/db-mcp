@@ -123,6 +123,29 @@ describe("Text Part 10 MCP End-to-End Integration", () => {
       INSERT INTO aux.aux_fts (rowid, heading, summary) VALUES
         (1, 'Attached SQLite', 'Cross-schema attached FTS5 search document.')
     `);
+    await adapter.executeWriteQuery(`
+      CREATE VIRTUAL TABLE keyword_fts USING fts5(title, body)
+    `);
+    await adapter.executeWriteQuery(`
+      INSERT INTO keyword_fts (rowid, title, body) VALUES
+        (1, 'Schema Notes', 'Querying main and aux schemas in body text.')
+    `);
+    await adapter.executeWriteQuery(`
+      CREATE TABLE aux.aux_ext_src (id INTEGER PRIMARY KEY, heading TEXT, summary TEXT)
+    `);
+    await adapter.executeWriteQuery(`
+      INSERT INTO aux.aux_ext_src (id, heading, summary) VALUES (1, 'Ext', 'Broken column')
+    `);
+    await adapter.executeWriteQuery(`
+      CREATE VIRTUAL TABLE aux.aux_ext_broken_fts USING fts5(heading, summary, content='aux_ext_src', content_rowid='id')
+    `);
+    await adapter.executeWriteQuery(`
+      INSERT INTO aux.aux_ext_broken_fts (rowid, heading, summary) SELECT id, heading, summary FROM aux.aux_ext_src
+    `);
+    await adapter.executeWriteQuery(`DROP TABLE aux.aux_ext_src`);
+    await adapter.executeWriteQuery(`
+      CREATE TABLE aux.aux_ext_src (id INTEGER PRIMARY KEY, heading TEXT)
+    `);
 
     mcpServer = new McpServer({
       name: "text-part10-test-server",
@@ -291,6 +314,14 @@ describe("Text Part 10 MCP End-to-End Integration", () => {
     expect(unclosedQuote.data["success"]).toBe(true);
     expect(unclosedQuote.data["rowCount"]).toBe(0);
 
+    const emptyCols = await callToolJson(client, "sqlite_fts_match_info", {
+      table: "articles_fts",
+      query: "SQLite",
+      columns: [],
+    });
+    expect(emptyCols.data["success"]).toBe(true);
+    expect(emptyCols.data["rowCount"]).toBe(0);
+
     // Strict unknown key rejection via MCP SDK
     const unknownKey = await callToolJson(client, "sqlite_fts_match_info", {
       table: "articles_fts",
@@ -323,6 +354,23 @@ describe("Text Part 10 MCP End-to-End Integration", () => {
         "VALIDATION_ERROR",
       ],
       [
+        {
+          table: "articles_fts",
+          query: "SQLite",
+          columns: [],
+          bm25Weights: [1],
+        },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { table: "articles_fts", query: "SQLite", format: "title" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { table: "SQLite", schema: "articles_fts", query: "bm25" },
+        "DATABASE_NOT_FOUND",
+      ],
+      [
         { table: "articles_fts", query: "SQLite", bm25Weights: [1] },
         "VALIDATION_ERROR",
       ],
@@ -337,6 +385,10 @@ describe("Text Part 10 MCP End-to-End Integration", () => {
       [
         { table: "articles_fts", schema: "aux", query: "SQLite" },
         "TABLE_NOT_FOUND",
+      ],
+      [
+        { table: "aux_ext_broken_fts", schema: "aux", query: "Ext" },
+        "COLUMN_NOT_FOUND",
       ],
     ];
     for (const [args, expectedCode] of errChecks) {
@@ -476,6 +528,52 @@ describe("Text Part 10 MCP End-to-End Integration", () => {
       expect(aliasRows[0]["headline"]).toBe("<em>Attached</em> SQLite");
     }
 
+    // Named queries matching schema names ('main', 'aux') with explicit column must not trigger positional swapping
+    const mainKeywordRes = await callToolJson(client, "sqlite_fts_headline", {
+      table: "keyword_fts",
+      query: "main",
+      column: "body",
+    });
+    expect(mainKeywordRes.data["success"]).toBe(true);
+    expect(mainKeywordRes.data["rowCount"]).toBe(1);
+    const mainKwRows = mainKeywordRes.data["results"];
+    if (Array.isArray(mainKwRows) && isRecord(mainKwRows[0])) {
+      expect(mainKwRows[0]["headline"]).toBe(
+        "Querying <b>main</b> and aux schemas in body text.",
+      );
+    }
+
+    const mainKeywordStartSelRes = await callToolJson(
+      client,
+      "sqlite_fts_headline",
+      {
+        table: "keyword_fts",
+        query: "main",
+        column: "body",
+        startSel: "<mark>",
+      },
+    );
+    expect(mainKeywordStartSelRes.data["success"]).toBe(true);
+    const mainStartRows = mainKeywordStartSelRes.data["results"];
+    if (Array.isArray(mainStartRows) && isRecord(mainStartRows[0])) {
+      expect(mainStartRows[0]["headline"]).toBe(
+        "Querying <mark>main</b> and aux schemas in body text.",
+      );
+    }
+
+    const auxKeywordRes = await callToolJson(client, "sqlite_fts_headline", {
+      table: "keyword_fts",
+      query: "aux",
+      column: "body",
+    });
+    expect(auxKeywordRes.data["success"]).toBe(true);
+    const auxKwRows = auxKeywordRes.data["results"];
+    if (Array.isArray(auxKwRows) && isRecord(auxKwRows[0])) {
+      expect(auxKwRows[0]["headline"]).toBe(
+        "Querying main and <b>aux</b> schemas in body text.",
+      );
+    }
+
     // Strict unknown key rejection via MCP SDK
     const unknownKey = await callToolJson(client, "sqlite_fts_headline", {
       table: "articles_fts",
@@ -502,6 +600,14 @@ describe("Text Part 10 MCP End-to-End Integration", () => {
         { table: "articles_fts", query: "SQLite", column: "nope" },
         "COLUMN_NOT_FOUND",
       ],
+      [
+        { table: "keyword_fts", query: "main", column: "nonexistent_col" },
+        "COLUMN_NOT_FOUND",
+      ],
+      [
+        { table: "keyword_fts", query: "aux", column: "nonexistent_col" },
+        "COLUMN_NOT_FOUND",
+      ],
       [{ table: "regular_users", query: "Alice" }, "VALIDATION_ERROR"],
       [{ table: "missing_fts", query: "SQLite" }, "TABLE_NOT_FOUND"],
       [{ table: "articles_fts_data", query: "SQLite" }, "SHADOW_TABLE_PROTECTED"],
@@ -517,6 +623,10 @@ describe("Text Part 10 MCP End-to-End Integration", () => {
       [
         { table: "articles_fts", schema: "aux", query: "SQLite" },
         "TABLE_NOT_FOUND",
+      ],
+      [
+        { table: "aux_ext_broken_fts", schema: "aux", query: "Ext" },
+        "COLUMN_NOT_FOUND",
       ],
     ];
     for (const [args, expectedCode] of errChecks) {

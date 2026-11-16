@@ -9,6 +9,7 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { isPositionalFtsSearchPayload } from "../../../../codemode/normalization/groups/text/fts-create-and-search.js";
+import { isPositionalFtsMatchOrHeadlinePayload } from "../../../../codemode/normalization/groups/text/fts-match-and-headline.js";
 import {
   resolveFtsTableTarget,
   verifyFts5Table,
@@ -61,20 +62,7 @@ const EXPLICIT_FTS_QUERY_OR_COLUMN_KEYS = [
   "fields",
 ] as const;
 
-/**
- * Determine whether `params` originated from an unlabelled positional/tuple
- * `ftsSearch` call where `args[1]`/`args[2]` could be `(schema, query)` instead
- * of named `{ query, columns }` fields.
- */
-export function isPositionalFtsSearchInput(params: unknown): boolean {
-  if (isPositionalFtsSearchPayload(params)) {
-    return !(
-      isPlainRecord(params) &&
-      (Array.isArray(params["columns"]) ||
-        params["columns"] instanceof Set ||
-        Object.prototype.toString.call(params["columns"]) === "[object Set]")
-    );
-  }
+function isTupleOrNestedTuplePositionalInput(params: unknown): boolean {
   const directTuple = unwrapTupleCandidate(params);
   if (directTuple !== undefined) {
     return directTuple.length >= 3 && typeof directTuple[2] === "string";
@@ -98,6 +86,34 @@ export function isPositionalFtsSearchInput(params: unknown): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Determine whether `params` originated from an unlabelled positional/tuple
+ * `ftsSearch` call where `args[1]`/`args[2]` could be `(schema, query)` instead
+ * of named `{ query, columns }` fields.
+ */
+export function isPositionalFtsSearchInput(params: unknown): boolean {
+  if (isPositionalFtsSearchPayload(params)) {
+    return !(
+      isPlainRecord(params) &&
+      (Array.isArray(params["columns"]) ||
+        params["columns"] instanceof Set ||
+        Object.prototype.toString.call(params["columns"]) === "[object Set]")
+    );
+  }
+  return isTupleOrNestedTuplePositionalInput(params);
+}
+
+/**
+ * Determine whether `params` originated from an unlabelled positional/tuple
+ * `ftsMatchInfo` or `ftsHeadline` call.
+ */
+export function isPositionalFtsMatchOrHeadlineInput(params: unknown): boolean {
+  return (
+    isPositionalFtsMatchOrHeadlinePayload(params) ||
+    isTupleOrNestedTuplePositionalInput(params)
+  );
 }
 
 export function splitUnquotedDots(ref: string): string[] {

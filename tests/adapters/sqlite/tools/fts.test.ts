@@ -2293,6 +2293,31 @@ describe("FTS Tools", () => {
           "title"
         ],
       ).toBeDefined();
+
+      // Named options & trailing options calls must not trigger positional schema/column swapping
+      const namedBadFormat = await textApi["ftsMatchInfo"]?.({
+        table: "articles_fts",
+        query: "SQLite",
+        format: "title",
+      });
+      expect(namedBadFormat?.["success"]).toBe(false);
+      expect(namedBadFormat?.["code"]).toBe("VALIDATION_ERROR");
+
+      const trailingBadFormat = await textApi["ftsMatchInfo"]?.(
+        "articles_fts",
+        "SQLite",
+        { format: "title" },
+      );
+      expect(trailingBadFormat?.["success"]).toBe(false);
+      expect(trailingBadFormat?.["code"]).toBe("VALIDATION_ERROR");
+
+      const namedMainQueryCol = await textApi["ftsHeadline"]?.({
+        table: "articles_fts",
+        query: "main",
+        column: "nonexistent_col",
+      });
+      expect(namedMainQueryCol?.["success"]).toBe(false);
+      expect(namedMainQueryCol?.["code"]).toBe("COLUMN_NOT_FOUND");
     });
   });
 });

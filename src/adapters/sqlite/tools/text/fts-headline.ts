@@ -30,6 +30,7 @@ import {
 } from "./fts-utils.js";
 import {
   isPlainRecord,
+  isPositionalFtsMatchOrHeadlineInput,
   resolveFtsTableOrQualifiedColumn,
   buildFtsSelectColumns,
   loadFtsTableTargetContext,
@@ -53,12 +54,15 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       let rawTableName = "";
       let createSql = "";
+      let resolvedTarget: { schema: string; table: string } | undefined;
       try {
+        const isPositionalFts = isPositionalFtsMatchOrHeadlineInput(params);
         let input: ReturnType<typeof FtsHeadlineValidationSchema.parse>;
         try {
           input = FtsHeadlineValidationSchema.parse(params);
         } catch (parseErr: unknown) {
           if (
+            isPositionalFts &&
             isPlainRecord(params) &&
             params["schema"] === undefined &&
             typeof params["table"] === "string" &&
@@ -124,6 +128,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           // Support attached-DB 3/4-arg positional call:
           // ftsHeadline("attached_db", "fts_tbl", "query", ["col"])
           if (
+            isPositionalFts &&
             input.schema === undefined &&
             typeof effectiveColumn === "string" &&
             effectiveColumn.trim() !== ""
@@ -190,11 +195,16 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           createSql,
         );
         rawTableName = targetCtx.resolved.displayTable;
+        resolvedTarget = { schema: resolved.schema, table: resolved.table };
 
         // Determine column index for highlight/snippet (default: 0, or '*' / 'table.*' for all-columns default)
         let columnIndex = 0;
         let snippetColumnIndex = -1;
-        if (effectiveColumn !== undefined && input.schema === undefined) {
+        if (
+          isPositionalFts &&
+          effectiveColumn !== undefined &&
+          input.schema === undefined
+        ) {
           const swappedCtx = await trySwapSecondArgAsFtsSchema(
             adapter,
             input.table,
@@ -203,6 +213,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           if (swappedCtx !== undefined) {
             targetCtx = swappedCtx;
             resolved = swappedCtx.resolved;
+            resolvedTarget = { schema: resolved.schema, table: resolved.table };
             rawTableName = resolved.displayTable;
             createSql = swappedCtx.createSql;
             input.schema = resolved.schema;
@@ -242,6 +253,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
             snippetColumnIndex = resolvedCol.colIdx;
           } catch (colErr: unknown) {
             if (
+              isPositionalFts &&
               colErr instanceof ResourceNotFoundError &&
               input.schema === undefined &&
               effectiveColumn !== undefined
@@ -254,6 +266,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
                 colErr,
               );
               resolved = targetCtx.resolved;
+              resolvedTarget = { schema: resolved.schema, table: resolved.table };
               rawTableName = resolved.displayTable;
               createSql = targetCtx.createSql;
               input.schema = resolved.schema;
@@ -362,7 +375,13 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
           return formatHandlerError(createFts5UnavailableError());
         }
         return formatHandlerError(
-          await handleFtsQueryError(error, adapter, rawTableName, createSql),
+          await handleFtsQueryError(
+            error,
+            adapter,
+            rawTableName,
+            createSql,
+            resolvedTarget,
+          ),
         );
       }
     },

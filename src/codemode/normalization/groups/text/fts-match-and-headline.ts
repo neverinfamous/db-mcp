@@ -16,6 +16,14 @@ const FTS_COL_KEYS = [
 ];
 const hasAnyKey = (obj: Record<string, unknown>, keys: readonly string[]): boolean =>
   keys.some((k) => k in obj);
+const isOptionsObjOrMap = (v: unknown): boolean =>
+  isRecord(v) || v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
+const POSITIONAL_FTS_MH_PAYLOADS = new WeakSet();
+export const markPositionalFtsMatchOrHeadlinePayload = (obj: object): void => {
+  POSITIONAL_FTS_MH_PAYLOADS.add(obj);
+};
+export const isPositionalFtsMatchOrHeadlinePayload = (val: unknown): boolean =>
+  typeof val === "object" && val !== null && POSITIONAL_FTS_MH_PAYLOADS.has(val);
 
 export function normalizeTextFtsMatchAndHeadline(
   state: PositionalNormalizationState,
@@ -228,6 +236,7 @@ export function normalizeTextFtsMatchAndHeadline(
           }
         }
         effectiveParamMapping = dynamicMapping;
+        if (!isOptionsObjOrMap(args[2])) markPositionalFtsMatchOrHeadlinePayload(state.result);
       }
     }
   }
@@ -473,6 +482,7 @@ export function normalizeTextFtsMatchAndHeadline(
           }
         }
         effectiveParamMapping = dynamicMapping;
+        if (!isOptionsObjOrMap(args[2])) markPositionalFtsMatchOrHeadlinePayload(state.result);
       }
     }
   }
