@@ -17,40 +17,58 @@ import {
   preprocessTextToolParams,
 } from "./helpers-preprocess-core.js";
 
+function resolveQualifiedSearchTableSplit(
+  result: Record<string, unknown>,
+): { resolvedTable: string; resolvedCol: string } | undefined {
+  if (typeof result["table"] !== "string") {
+    return undefined;
+  }
+  const rawTblTrimmed = result["table"].trim();
+  let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+  if (
+    dotParts.length === 1 &&
+    unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+  ) {
+    dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+      (p) => p !== "",
+    );
+  }
+  // [INVARIANT] Never misinterpret an explicit `schema.table` prefix as `table.column`.
+  const explicitSchema =
+    typeof result["schema"] === "string"
+      ? unquoteIdentifier(result["schema"].trim()).toLowerCase()
+      : "";
+  const isQualifiedTableCol =
+    (dotParts.length === 2 &&
+      dotParts[0] !== undefined &&
+      dotParts[1] !== undefined &&
+      !["main", "temp"].includes(
+        unquoteIdentifier(dotParts[0]).toLowerCase(),
+      ) &&
+      (explicitSchema === "" ||
+        unquoteIdentifier(dotParts[0]).toLowerCase() !== explicitSchema)) ||
+    (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
+  if (!isQualifiedTableCol || !dotParts[0] || !dotParts[1]) {
+    return undefined;
+  }
+  return {
+    resolvedTable:
+      dotParts.length === 2 ? dotParts[0] : dotParts.slice(0, -1).join("."),
+    resolvedCol:
+      dotParts.length === 2 ? dotParts[1] : (dotParts[dotParts.length - 1] ?? ""),
+  };
+}
+
 /**
  * Preprocess parameters for sqlite_fuzzy_match.
  */
 export function preprocessFuzzyParams(params: unknown): unknown {
   const unwrapped = unwrapTextTupleOrMapParams(params, "fuzzyMatch");
   const result = preprocessTextToolParams(unwrapped, FUZZY_PARAM_ALIASES);
-  if (isRecord(result) && typeof result["table"] === "string") {
-    const rawTblTrimmed = result["table"].trim();
-    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
-    if (
-      dotParts.length === 1 &&
-      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
-    ) {
-      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
-        (p) => p !== "",
-      );
-    }
-    const isQualifiedTableCol =
-      (dotParts.length === 2 &&
-        dotParts[0] !== undefined &&
-        dotParts[1] !== undefined &&
-        !["main", "temp"].includes(
-          unquoteIdentifier(dotParts[0]).toLowerCase(),
-        )) ||
-      (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
-    if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
-      const resolvedTable =
-        dotParts.length === 2
-          ? dotParts[0]
-          : dotParts.slice(0, -1).join(".");
-      const resolvedCol =
-        dotParts.length === 2
-          ? dotParts[1]
-          : (dotParts[dotParts.length - 1] ?? "");
+  if (isRecord(result)) {
+    const split = resolveQualifiedSearchTableSplit(result);
+    if (split !== undefined) {
+      const { resolvedTable, resolvedCol } = split;
       if (result["column"] === undefined || result["column"] === null) {
         result["table"] = resolvedTable;
         result["column"] = resolvedCol;
@@ -92,34 +110,10 @@ export function preprocessFuzzyParams(params: unknown): unknown {
 export function preprocessPhoneticParams(params: unknown): unknown {
   const unwrapped = unwrapTextTupleOrMapParams(params, "phoneticMatch");
   const result = preprocessTextToolParams(unwrapped, PHONETIC_PARAM_ALIASES);
-  if (isRecord(result) && typeof result["table"] === "string") {
-    const rawTblTrimmed = result["table"].trim();
-    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
-    const wasOuterQuoted =
-      dotParts.length === 1 &&
-      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed;
-    if (wasOuterQuoted) {
-      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
-        (p) => p !== "",
-      );
-    }
-    const isQualifiedTableCol =
-      (dotParts.length === 2 &&
-        dotParts[0] !== undefined &&
-        dotParts[1] !== undefined &&
-        !["main", "temp"].includes(
-          unquoteIdentifier(dotParts[0]).toLowerCase(),
-        )) ||
-      (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
-    if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
-      const resolvedTable =
-        dotParts.length === 2
-          ? dotParts[0]
-          : dotParts.slice(0, -1).join(".");
-      const resolvedCol =
-        dotParts.length === 2
-          ? dotParts[1]
-          : (dotParts[dotParts.length - 1] ?? "");
+  if (isRecord(result)) {
+    const split = resolveQualifiedSearchTableSplit(result);
+    if (split !== undefined) {
+      const { resolvedTable, resolvedCol } = split;
       if (result["column"] === undefined || result["column"] === null) {
         result["table"] = resolvedTable;
         result["column"] = resolvedCol;
@@ -147,19 +141,6 @@ export function preprocessPhoneticParams(params: unknown): unknown {
           result["includeRowData"] === null)
       ) {
         result["includeRowData"] = result["search"];
-        result["search"] = result["column"];
-        result["table"] = resolvedTable;
-        result["column"] = resolvedCol;
-      } else if (
-        (dotParts.length >= 3 || !wasOuterQuoted) &&
-        typeof result["column"] === "string" &&
-        typeof result["search"] === "string" &&
-        /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i.test(
-          result["search"].trim(),
-        ) &&
-        (result["algorithm"] === undefined || result["algorithm"] === null)
-      ) {
-        result["algorithm"] = result["search"];
         result["search"] = result["column"];
         result["table"] = resolvedTable;
         result["column"] = resolvedCol;

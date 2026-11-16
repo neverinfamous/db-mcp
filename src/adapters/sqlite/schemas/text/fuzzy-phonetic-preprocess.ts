@@ -21,15 +21,93 @@ export const INVALID_FUZZY_PHONETIC_INPUT = Symbol(
   "INVALID_FUZZY_PHONETIC_INPUT",
 );
 
+const isSetLike = (val: unknown): val is Iterable<unknown> =>
+  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
+
+const isMapLike = (val: unknown): val is Iterable<[unknown, unknown]> =>
+  val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
+
+/**
+ * Registration-layer number coercer for `sqlite_fuzzy_match` and `sqlite_phonetic_match`.
+ * Unwraps single-item arrays/Sets, converts `null`/blank strings to `undefined`,
+ * `-0` to `0`, and finite numeric strings/BigInts to `number` while preserving floats
+ * and out-of-range numbers so handler validation returns structured `VALIDATION_ERROR`.
+ */
+export function coerceSearchRegNumber(rawVal: unknown): unknown {
+  let val = rawVal;
+  if (isSetLike(val)) {
+    const arr = Array.from(val);
+    val = arr.length === 1 ? arr[0] : val;
+  } else if (Array.isArray(val) && val.length === 1) {
+    val = (val as unknown[])[0];
+  }
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (typeof val === "number") {
+    if (!Number.isFinite(val)) {
+      return String(val);
+    }
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    const num = Number(val);
+    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : String(val);
+  }
+  if (typeof val === "string") {
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
+    if (trimmed === "") {
+      return undefined;
+    }
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) {
+      return val;
+    }
+    const num = Number(trimmed);
+    if (!Number.isFinite(num)) {
+      return val;
+    }
+    return Object.is(num, -0) ? 0 : num;
+  }
+  return val;
+}
+
+/**
+ * Registration-layer `conditions` preprocessor for `sqlite_fuzzy_match` and
+ * `sqlite_phonetic_match`. Converts `null` to `undefined`, rejects non-plain objects,
+ * unwraps `Set`/`Map`, and preserves arrays (including `[]`), object maps, and
+ * SQL/JSON strings so handler validation emits structured `VALIDATION_ERROR`.
+ */
+export function coerceSearchConditionsReg(val: unknown): unknown {
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (hasNonPlainObjectValue(val)) {
+    return INVALID_FUZZY_PHONETIC_INPUT;
+  }
+  if (isSetLike(val)) {
+    return Array.from(val);
+  }
+  if (isMapLike(val)) {
+    return Object.fromEntries(val);
+  }
+  return val;
+}
+
 const COMMON_CONSUMED_ALIASES = [
   "tableName",
+  "table_name",
   "name",
   "tbl",
   "columnName",
+  "column_name",
   "col",
   "field",
   "columns",
   "columnNames",
+  "column_names",
   "cols",
   "fields",
   "database",
@@ -37,37 +115,51 @@ const COMMON_CONSUMED_ALIASES = [
   "alias",
   "query",
   "searchTerm",
+  "search_term",
   "term",
   "pattern",
   "text",
   "value",
   "maxResults",
+  "max_results",
   "maxRows",
+  "max_rows",
   "topK",
+  "top_k",
   "skip",
   "condition",
   "filter",
   "where",
+  "where_clause",
 ] as const;
 
 const FUZZY_CONSUMED_ALIASES = [
   "distance",
+  "max_distance",
   "maxDist",
+  "max_dist",
   "editDistance",
+  "edit_distance",
   "threshold",
   "tokenized",
   "splitWords",
+  "split_words",
 ] as const;
 
 const PHONETIC_CONSUMED_ALIASES = [
   "algo",
   "phoneticAlgorithm",
+  "phonetic_algorithm",
   "method",
   "type",
   "mode",
+  "include_row_data",
   "includeRow",
+  "include_row",
   "returnRowData",
+  "return_row_data",
   "fullRow",
+  "full_row",
 ] as const;
 
 function omitKeys(

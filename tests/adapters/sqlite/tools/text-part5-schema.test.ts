@@ -78,14 +78,17 @@ function assertJsonSchemaHygiene(
 const COMMON_KEYS = [
   "table",
   "tableName",
+  "table_name",
   "name",
   "tbl",
   "column",
   "columnName",
+  "column_name",
   "col",
   "field",
   "columns",
   "columnNames",
+  "column_names",
   "cols",
   "fields",
   "schema",
@@ -95,6 +98,7 @@ const COMMON_KEYS = [
   "search",
   "query",
   "searchTerm",
+  "search_term",
   "term",
   "pattern",
   "text",
@@ -103,11 +107,15 @@ const COMMON_KEYS = [
   "condition",
   "filter",
   "whereClause",
+  "where_clause",
   "where",
   "limit",
   "maxResults",
+  "max_results",
   "maxRows",
+  "max_rows",
   "topK",
+  "top_k",
   "offset",
   "skip",
 ] as const;
@@ -118,13 +126,17 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
       assertJsonSchemaHygiene(FuzzyMatchSchema, [
         ...COMMON_KEYS,
         "maxDistance",
+        "max_distance",
         "distance",
         "maxDist",
+        "max_dist",
         "editDistance",
+        "edit_distance",
         "threshold",
         "tokenize",
         "tokenized",
         "splitWords",
+        "split_words",
       ]);
     });
 
@@ -134,13 +146,18 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         "algorithm",
         "algo",
         "phoneticAlgorithm",
+        "phonetic_algorithm",
         "method",
         "type",
         "mode",
         "includeRowData",
+        "include_row_data",
         "includeRow",
+        "include_row",
         "returnRowData",
+        "return_row_data",
         "fullRow",
+        "full_row",
       ]);
     });
 
@@ -224,6 +241,61 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
           column: "c",
           search: "s",
           unknownProp: 1,
+        }).success,
+      ).toBe(false);
+    });
+
+    it("accepts snake_case, boundary numbers, and polymorphic conditions on registration schemas so handler emits structured errors", () => {
+      expect(
+        FuzzyMatchSchema.safeParse({
+          table_name: "products",
+          column_name: "name",
+          search_term: "lap",
+          max_distance: 101,
+          split_words: false,
+          max_results: 0,
+          offset: -1,
+          conditions: "price > 10",
+        }).success,
+      ).toBe(true);
+
+      expect(
+        FuzzyMatchSchema.safeParse({
+          table: "products",
+          column: "name",
+          search: "lap",
+          conditions: [],
+        }).success,
+      ).toBe(true);
+
+      expect(
+        FuzzyMatchSchema.safeParse({
+          table: "products",
+          column: "name",
+          search: "lap",
+          conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+        }).success,
+      ).toBe(true);
+
+      expect(
+        PhoneticMatchSchema.safeParse({
+          table_name: "users",
+          column_name: "username",
+          search_term: "jon",
+          phonetic_algorithm: "metaphone",
+          include_row_data: true,
+          top_k: 1001,
+          where_clause: "id > 0",
+          conditions: { active: 1 },
+        }).success,
+      ).toBe(true);
+
+      expect(
+        FuzzyMatchSchema.safeParse({
+          table: "products",
+          column: "name",
+          search: "lap",
+          conditions: [new Date()],
         }).success,
       ).toBe(false);
     });

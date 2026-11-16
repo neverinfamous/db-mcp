@@ -11,6 +11,8 @@
 import { z } from "zod";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
+  coerceSearchConditionsReg,
+  coerceSearchRegNumber,
   preprocessFuzzyToolInput,
   preprocessPhoneticToolInput,
 } from "./fuzzy-phonetic-preprocess.js";
@@ -35,37 +37,62 @@ const SearchBooleanOptional = z.preprocess(
   coerceBoolean,
   z.boolean().optional(),
 );
-const SearchLimitOptional = z.preprocess(
-  coerceNumber,
-  z.number().int().min(1).max(1000).optional(),
+const SearchRegNumberOptional = z.preprocess(
+  coerceSearchRegNumber,
+  z.number().optional(),
 );
-const SearchOffsetOptional = z.preprocess(
-  coerceNumber,
-  z.number().int().min(0).optional(),
+const SearchConditionRegItemSchema = z.looseObject({
+  column: z
+    .string()
+    .optional()
+    .describe("Column name or expression to apply the condition against"),
+  operator: z
+    .string()
+    .optional()
+    .describe("SQL operator to use for the condition"),
+  value: z
+    .unknown()
+    .optional()
+    .describe("Value to compare against. Use arrays for IN/NOT IN operators"),
+  isExpression: z
+    .boolean()
+    .optional()
+    .describe(
+      "If true, the column is treated as an expression (e.g., json_extract(...)) and is not quoted",
+    ),
+});
+const SearchRegConditionsOptional = z.preprocess(
+  coerceSearchConditionsReg,
+  z
+    .union([
+      z.array(SearchConditionRegItemSchema),
+      z.record(z.string(), z.unknown()),
+      z.string(),
+    ])
+    .optional(),
 );
-const SearchConditionsOptional = z.preprocess(
+const SearchConditionsPostOptional = z.preprocess(
   normalizeConditions,
   z
     .array(WhereConditionSchema)
     .min(1, "conditions cannot be empty when provided")
     .optional(),
 );
-const FuzzyMaxDistanceOptional = z.preprocess(
-  coerceNumber,
-  z.number().int().min(0).max(100).optional(),
-);
 
 const SearchToolRegistrationBaseFields = {
   table: SearchStringOptional.describe("Table name"),
   tableName: SearchStringOptional.describe("Legacy alias for table"),
+  table_name: SearchStringOptional.describe("Alias for table"),
   name: SearchStringOptional.describe("Alias for table"),
   tbl: SearchStringOptional.describe("Alias for table"),
   column: SearchStringOptional.describe("Column to search"),
   columnName: SearchStringOptional.describe("Legacy alias for column"),
+  column_name: SearchStringOptional.describe("Alias for column"),
   col: SearchStringOptional.describe("Alias for column"),
   field: SearchStringOptional.describe("Alias for column"),
   columns: SearchColumnListOptional.describe("Alias for column"),
   columnNames: SearchColumnListOptional.describe("Alias for column"),
+  column_names: SearchColumnListOptional.describe("Alias for column"),
   cols: SearchColumnListOptional.describe("Alias for column"),
   fields: SearchColumnListOptional.describe("Alias for column"),
   schema: SearchStringOptional.describe(
@@ -77,20 +104,25 @@ const SearchToolRegistrationBaseFields = {
   search: SearchStringOptional.describe("Search string (max 1000 characters)"),
   query: SearchStringOptional.describe("Alias for search"),
   searchTerm: SearchStringOptional.describe("Alias for search"),
+  search_term: SearchStringOptional.describe("Alias for search"),
   term: SearchStringOptional.describe("Alias for search"),
   pattern: SearchStringOptional.describe("Alias for search"),
   text: SearchStringOptional.describe("Alias for search"),
   value: SearchStringOptional.describe("Alias for search"),
-  conditions: SearchConditionsOptional.describe("Optional WHERE conditions"),
+  conditions: SearchRegConditionsOptional.describe("Optional WHERE conditions"),
   condition: z.unknown().optional().describe("Alias for conditions"),
   filter: z.unknown().optional().describe("Alias for conditions"),
   whereClause: SearchStringOptional.describe("Deprecated: Use conditions instead"),
+  where_clause: SearchStringOptional.describe("Alias for whereClause"),
   where: z.unknown().optional().describe("Alias for whereClause or conditions"),
-  maxResults: SearchLimitOptional.describe("Alias for limit"),
-  maxRows: SearchLimitOptional.describe("Alias for limit"),
-  topK: SearchLimitOptional.describe("Alias for limit"),
-  offset: SearchOffsetOptional.describe("Offset for pagination"),
-  skip: SearchOffsetOptional.describe("Alias for offset"),
+  maxResults: SearchRegNumberOptional.describe("Alias for limit"),
+  max_results: SearchRegNumberOptional.describe("Alias for limit"),
+  maxRows: SearchRegNumberOptional.describe("Alias for limit"),
+  max_rows: SearchRegNumberOptional.describe("Alias for limit"),
+  topK: SearchRegNumberOptional.describe("Alias for limit"),
+  top_k: SearchRegNumberOptional.describe("Alias for limit"),
+  offset: SearchRegNumberOptional.describe("Offset for pagination"),
+  skip: SearchRegNumberOptional.describe("Alias for offset"),
 };
 
 /**
@@ -101,19 +133,23 @@ const SearchToolRegistrationBaseFields = {
 export const FuzzyMatchSchema = z
   .object({
     ...SearchToolRegistrationBaseFields,
-    maxDistance: FuzzyMaxDistanceOptional.describe(
+    maxDistance: SearchRegNumberOptional.describe(
       "Maximum Levenshtein distance (default: 3, range: 0-100)",
     ),
-    distance: FuzzyMaxDistanceOptional.describe("Alias for maxDistance"),
-    maxDist: FuzzyMaxDistanceOptional.describe("Alias for maxDistance"),
-    editDistance: FuzzyMaxDistanceOptional.describe("Alias for maxDistance"),
-    threshold: FuzzyMaxDistanceOptional.describe("Alias for maxDistance"),
+    max_distance: SearchRegNumberOptional.describe("Alias for maxDistance"),
+    distance: SearchRegNumberOptional.describe("Alias for maxDistance"),
+    maxDist: SearchRegNumberOptional.describe("Alias for maxDistance"),
+    max_dist: SearchRegNumberOptional.describe("Alias for maxDistance"),
+    editDistance: SearchRegNumberOptional.describe("Alias for maxDistance"),
+    edit_distance: SearchRegNumberOptional.describe("Alias for maxDistance"),
+    threshold: SearchRegNumberOptional.describe("Alias for maxDistance"),
     tokenize: SearchBooleanOptional.describe(
       "Split column values into words and match against tokens (default: true). Set false to match entire column value.",
     ),
     tokenized: SearchBooleanOptional.describe("Alias for tokenize"),
     splitWords: SearchBooleanOptional.describe("Alias for tokenize"),
-    limit: SearchLimitOptional.describe(
+    split_words: SearchBooleanOptional.describe("Alias for tokenize"),
+    limit: SearchRegNumberOptional.describe(
       "Maximum number of matches to return (default: 10, max: 1000)",
     ),
   })
@@ -132,20 +168,32 @@ export const PhoneticMatchSchema = z
     ),
     algo: SearchStringOptional.describe("Alias for algorithm"),
     phoneticAlgorithm: SearchStringOptional.describe("Alias for algorithm"),
+    phonetic_algorithm: SearchStringOptional.describe("Alias for algorithm"),
     method: SearchStringOptional.describe("Alias for algorithm"),
     type: SearchStringOptional.describe("Alias for algorithm"),
     mode: SearchStringOptional.describe("Alias for algorithm"),
     includeRowData: SearchBooleanOptional.describe(
       "Include full row data in results (default: false)",
     ),
+    include_row_data: SearchBooleanOptional.describe(
+      "Alias for includeRowData",
+    ),
     includeRow: SearchBooleanOptional.describe("Alias for includeRowData"),
+    include_row: SearchBooleanOptional.describe("Alias for includeRowData"),
     returnRowData: SearchBooleanOptional.describe("Alias for includeRowData"),
+    return_row_data: SearchBooleanOptional.describe("Alias for includeRowData"),
     fullRow: SearchBooleanOptional.describe("Alias for includeRowData"),
-    limit: SearchLimitOptional.describe(
+    full_row: SearchBooleanOptional.describe("Alias for includeRowData"),
+    limit: SearchRegNumberOptional.describe(
       "Maximum number of matches to return (default: 100, max: 1000)",
     ),
   })
   .strict();
+
+const SearchOffsetOptional = z.preprocess(
+  coerceNumber,
+  z.number().int().min(0).optional(),
+);
 
 const SearchPostPreprocessBaseFields = {
   table: z
@@ -167,7 +215,7 @@ const SearchPostPreprocessBaseFields = {
     .string()
     .max(1000, "Search string is too long")
     .describe("Search string"),
-  conditions: SearchConditionsOptional.describe("Optional WHERE conditions"),
+  conditions: SearchConditionsPostOptional.describe("Optional WHERE conditions"),
   whereClause: z
     .preprocess(
       nullToUndefined,

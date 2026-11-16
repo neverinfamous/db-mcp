@@ -12,7 +12,7 @@
  *   `TABLE_NOT_FOUND`, `COLUMN_NOT_FOUND`, `UNSAFE_WHERE_CLAUSE`, `VALIDATION_ERROR`)
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -20,6 +20,7 @@ import {
   isJsonbSupported,
   setJsonbSupported,
 } from "../../../../src/adapters/sqlite/json-utils.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import type { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
@@ -150,7 +151,20 @@ describe("Text Part 5 MCP End-to-End Integration", () => {
       "CREATE TABLE aux_db.aux_items (id INTEGER PRIMARY KEY, title TEXT)",
     );
     await adapter.executeWriteQuery(
-      "INSERT INTO aux_db.aux_items (id, title) VALUES (1, 'Metaphone'), (2, 'Telephone'), (3, 'Metafon')",
+      "INSERT INTO aux_db.aux_items (id, title) VALUES (1, 'Metaphone'), (2, 'Telephone'), (3, 'Metafon'), (4, 'soundex')",
+    );
+
+    await adapter.executeWriteQuery(
+      `CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, "my.col" TEXT)`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO "dot.test" (id, "my.col") VALUES (1, 'soundex'), (2, 'metaphone')`,
+    );
+    await adapter.executeWriteQuery(
+      `CREATE TABLE "adv.t5.dot" (id INTEGER PRIMARY KEY, "col.sub" TEXT)`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO "adv.t5.dot" (id, "col.sub") VALUES (1, 'soundex')`,
     );
 
     mcpServer = new McpServer({ name: "db-mcp-test", version: "1.0.0" });
@@ -170,7 +184,12 @@ describe("Text Part 5 MCP End-to-End Integration", () => {
     await client.connect(clientTransport);
   });
 
+  afterEach(() => {
+    clearToolScopes();
+  });
+
   afterAll(async () => {
+    clearToolScopes();
     if (client !== undefined) await client.close();
     if (mcpServer !== undefined) await mcpServer.close();
     if (adapter !== undefined) await adapter.disconnect();
@@ -446,8 +465,109 @@ describe("Text Part 5 MCP End-to-End Integration", () => {
         search: "laptop",
         maxDistance: 101,
       });
-      expect(badDist.isError).toBe(true);
+      expect(badDist.isError).toBe(false);
+      expect(badDist.data["success"]).toBe(false);
       expect(badDist.data["code"]).toBe("VALIDATION_ERROR");
+      expect(badDist.data["recoverable"]).toBe(false);
+
+      // snake_case & polymorphic SQL string conditions over MCP
+      const fuzzySnake = await callToolJson(client, "sqlite_fuzzy_match", {
+        table_name: "products",
+        column_name: "name",
+        search_term: "lamp",
+        max_distance: 1,
+        split_words: true,
+        max_results: 5,
+        conditions: "price > 20 AND price < 100",
+      });
+      expect(fuzzySnake.isError).toBe(false);
+      expect(fuzzySnake.data["success"]).toBe(true);
+      expect(fuzzySnake.data["matchCount"]).toBe(1);
+
+      // Structured handler VALIDATION_ERROR for boundary/condition/missing-search calls
+      const fuzzyValidationCases: readonly [string, Record<string, unknown>][] =
+        [
+          ["empty {}", {}],
+          [
+            "maxDistance: -1",
+            { table: "products", column: "name", search: "lap", maxDistance: -1 },
+          ],
+          [
+            "maxDistance: 1.5",
+            { table: "products", column: "name", search: "lap", maxDistance: 1.5 },
+          ],
+          [
+            "limit: 0",
+            { table: "products", column: "name", search: "lap", limit: 0 },
+          ],
+          [
+            "limit: 1001",
+            { table: "products", column: "name", search: "lap", limit: 1001 },
+          ],
+          [
+            "limit: 1.5",
+            { table: "products", column: "name", search: "lap", limit: 1.5 },
+          ],
+          [
+            "offset: -1",
+            { table: "products", column: "name", search: "lap", offset: -1 },
+          ],
+          [
+            "offset: 1.5",
+            { table: "products", column: "name", search: "lap", offset: 1.5 },
+          ],
+          [
+            "search > 1000 chars",
+            { table: "products", column: "name", search: "x".repeat(1001) },
+          ],
+          [
+            "conditions: []",
+            { table: "products", column: "name", search: "lap", conditions: [] },
+          ],
+          [
+            "conditions: empty string",
+            { table: "products", column: "name", search: "lap", conditions: "" },
+          ],
+          [
+            "conditions: invalid op",
+            {
+              table: "products",
+              column: "name",
+              search: "lap",
+              conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+            },
+          ],
+          [
+            "conditions: null + whitespace where",
+            {
+              table: "products",
+              column: "name",
+              search: "lap",
+              conditions: null,
+              where: "   ",
+            },
+          ],
+          [
+            "explicit attached schema missing search",
+            { schema: "aux_db", table: "aux_items", column: "title" },
+          ],
+          [
+            "explicit missing schema missing search",
+            { schema: "nonexistent_db", table: "products", column: "name" },
+          ],
+        ];
+
+      for (const [label, args] of fuzzyValidationCases) {
+        const res = await callToolJson(client, "sqlite_fuzzy_match", args);
+        expect(res.isError, `fuzzy ${label} isError`).toBe(false);
+        expect(res.data["success"], `fuzzy ${label} success`).toBe(false);
+        expect(res.data["code"], `fuzzy ${label} code`).toBe(
+          "VALIDATION_ERROR",
+        );
+        expect(typeof res.data["recoverable"], `fuzzy ${label} recoverable`).toBe(
+          "boolean",
+        );
+      }
 
       const unknownKey = await callToolJson(client, "sqlite_fuzzy_match", {
         table: "products",
@@ -632,6 +752,126 @@ describe("Text Part 5 MCP End-to-End Integration", () => {
       });
       expect(unsafeWhere.data["success"]).toBe(false);
       expect(unsafeWhere.data["code"]).toBe("UNSAFE_WHERE_CLAUSE");
+
+      // Dotted tables and attached DBs searching literally for 'soundex'/'metaphone' without algorithm
+      for (const [label, args, expectedCount] of [
+        [
+          "2-part dotted table soundex",
+          { table: "dot.test", column: "my.col", search: "soundex" },
+          1,
+        ],
+        [
+          "3-part dotted table soundex",
+          { table: "adv.t5.dot", column: "col.sub", search: "soundex" },
+          1,
+        ],
+        [
+          "attached schema soundex",
+          {
+            schema: "aux_db",
+            table: "aux_items",
+            column: "title",
+            search: "soundex",
+          },
+          1,
+        ],
+        [
+          "qualified attached table metaphone",
+          { table: "aux_db.aux_items", column: "title", search: "metaphone" },
+          2,
+        ],
+      ] as const) {
+        const res = await callToolJson(client, "sqlite_phonetic_match", args);
+        expect(res.isError, label).toBe(false);
+        expect(res.data["success"], label).toBe(true);
+        expect(res.data["matchCount"], label).toBe(expectedCount);
+      }
+
+      // snake_case & SQL-string conditions over MCP
+      const phoneticSnake = await callToolJson(client, "sqlite_phonetic_match", {
+        table_name: "products",
+        column_name: "description",
+        search_term: "John",
+        phonetic_algorithm: "metaphone",
+        include_row_data: true,
+        max_results: 5,
+        conditions: "price < 50",
+      });
+      expect(phoneticSnake.isError).toBe(false);
+      expect(phoneticSnake.data["success"]).toBe(true);
+      expect(phoneticSnake.data["matchCount"]).toBe(1);
+
+      // Missing schema matching real table name with search:'soundex' -> DATABASE_NOT_FOUND
+      const missingSchemaSoundex = await callToolJson(
+        client,
+        "sqlite_phonetic_match",
+        {
+          schema: "products",
+          table: "articles",
+          column: "body",
+          search: "soundex",
+        },
+      );
+      expect(missingSchemaSoundex.isError).toBe(false);
+      expect(missingSchemaSoundex.data["success"]).toBe(false);
+      expect(missingSchemaSoundex.data["code"]).toBe("DATABASE_NOT_FOUND");
+
+      // Boundary & condition validation errors return structured handler payloads
+      for (const [label, args] of [
+        ["empty {}", {}],
+        [
+          "limit: 0",
+          { table: "products", column: "name", search: "Smith", limit: 0 },
+        ],
+        [
+          "limit: 1001",
+          { table: "products", column: "name", search: "Smith", limit: 1001 },
+        ],
+        [
+          "offset: -1",
+          { table: "products", column: "name", search: "Smith", offset: -1 },
+        ],
+        [
+          "search > 1000",
+          {
+            table: "products",
+            column: "name",
+            search: "x".repeat(1001),
+          },
+        ],
+        [
+          "conditions: []",
+          { table: "products", column: "name", search: "Smith", conditions: [] },
+        ],
+        [
+          "conditions: invalid op",
+          {
+            table: "products",
+            column: "name",
+            search: "Smith",
+            conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+          },
+        ],
+        [
+          "empty algorithm",
+          { table: "products", column: "name", search: "Smith", algorithm: "" },
+        ],
+        [
+          "explicit attached schema missing search",
+          { schema: "aux_db", table: "aux_items", column: "title" },
+        ],
+      ] as const) {
+        const res = await callToolJson(client, "sqlite_phonetic_match", args);
+        expect(res.isError, `phonetic ${label} isError`).toBe(false);
+        expect(res.data["success"], `phonetic ${label} success`).toBe(false);
+        expect(res.data["code"], `phonetic ${label} code`).toBe(
+          "VALIDATION_ERROR",
+        );
+        expect(
+          typeof res.data["recoverable"],
+          `phonetic ${label} recoverable`,
+        ).toBe("boolean");
+      }
     });
   });
 });

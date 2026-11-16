@@ -18,6 +18,7 @@ import {
   unwrapTextTupleOrMapParams,
 } from "./helpers-preprocess-core.js";
 import { validateTableExists, getTableColumnSet } from "./helpers-columns.js";
+import { tryResolvePhoneticAlgoFallback } from "./search-query.js";
 
 export function buildAttachedCandidateTable(
   schemaCandidate: string,
@@ -281,6 +282,7 @@ function formatTableCheckRef(tableCheck: { schema: string; table: string }): str
 export async function resolveSearchTableExists(
   adapter: SqliteAdapter,
   input: {
+    schema?: string | undefined;
     table: string;
     column: string;
     search: string;
@@ -470,20 +472,12 @@ export async function resolveSearchTableExists(
           // Fall through
         }
       }
-      if (
-        input.algorithm !== undefined &&
-        /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i.test(input.search.trim())
-      ) {
-        try {
-          const tableCheck = await validateTableExists(adapter, parsedTbl.schema);
-          input.algorithm = input.search;
-          input.search = input.column;
-          input.table = parsedTbl.schema;
-          input.column = parsedTbl.table;
-          return finishTableCheck(tableCheck);
-        } catch {
-          // Fall through
-        }
+      const algoFallbackCheck = await tryResolvePhoneticAlgoFallback(
+        adapter,
+        input,
+      );
+      if (algoFallbackCheck !== undefined) {
+        return finishTableCheck(algoFallbackCheck);
       }
     }
     throw err;
