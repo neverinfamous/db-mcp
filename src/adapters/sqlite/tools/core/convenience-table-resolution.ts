@@ -44,6 +44,7 @@ export async function findLiteralDottedTableSchema(
 export async function resolveConvenienceTableTarget(
   adapter: SqliteAdapter,
   tableName: string,
+  allowSwappedSchema = true,
 ): Promise<{ safeTable: string; schema: string; table: string }> {
   const trimmed = tableName.trim();
   const isQuoted =
@@ -123,30 +124,32 @@ export async function resolveConvenienceTableTarget(
             : `${quoteSingleIdentifier(foundSchema)}.${quoteSingleIdentifier(literalName)}`;
         return { safeTable, schema: foundSchema, table: literalName };
       }
-      let swappedMappedTable = parsed.schema;
-      if (swappedMappedTable.toLowerCase() === "sqlite_master")
-        swappedMappedTable = "sqlite_schema";
-      if (swappedMappedTable.toLowerCase() === "sqlite_temp_master")
-        swappedMappedTable = "sqlite_temp_schema";
-      const swappedCheck = await adapter.executeReadQuery(
-        `SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1`,
-        [swappedMappedTable, parsed.table],
-      );
-      if (swappedCheck.rows && swappedCheck.rows.length > 0) {
-        const rowSchema =
-          typeof swappedCheck.rows[0]?.["schema"] === "string"
-            ? swappedCheck.rows[0]["schema"]
-            : parsed.table;
-        const rowName =
-          typeof swappedCheck.rows[0]?.["name"] === "string" &&
-          !/^sqlite_(?:temp_)?master$/i.test(parsed.schema)
-            ? swappedCheck.rows[0]["name"]
-            : parsed.schema;
-        return {
-          safeTable: `${quoteSingleIdentifier(rowSchema)}.${quoteSingleIdentifier(rowName)}`,
-          schema: rowSchema,
-          table: rowName,
-        };
+      if (allowSwappedSchema) {
+        let swappedMappedTable = parsed.schema;
+        if (swappedMappedTable.toLowerCase() === "sqlite_master")
+          swappedMappedTable = "sqlite_schema";
+        if (swappedMappedTable.toLowerCase() === "sqlite_temp_master")
+          swappedMappedTable = "sqlite_temp_schema";
+        const swappedCheck = await adapter.executeReadQuery(
+          `SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1`,
+          [swappedMappedTable, parsed.table],
+        );
+        if (swappedCheck.rows && swappedCheck.rows.length > 0) {
+          const rowSchema =
+            typeof swappedCheck.rows[0]?.["schema"] === "string"
+              ? swappedCheck.rows[0]["schema"]
+              : parsed.table;
+          const rowName =
+            typeof swappedCheck.rows[0]?.["name"] === "string" &&
+            !/^sqlite_(?:temp_)?master$/i.test(parsed.schema)
+              ? swappedCheck.rows[0]["name"]
+              : parsed.schema;
+          return {
+            safeTable: `${quoteSingleIdentifier(rowSchema)}.${quoteSingleIdentifier(rowName)}`,
+            schema: rowSchema,
+            table: rowName,
+          };
+        }
       }
     }
     return {
@@ -225,6 +228,7 @@ export async function quoteConvenienceTable(
 export async function validateConvenienceTableExists(
   adapter: SqliteAdapter,
   tableName: string,
+  allowSwappedSchema = true,
 ): Promise<ErrorResponse | null> {
   const trimmed = tableName.trim();
   const isQuoted =
@@ -290,7 +294,7 @@ export async function validateConvenienceTableExists(
     if (schema && (await findLiteralDottedTableSchema(adapter, tableName)) !== null) {
       return null;
     }
-    if (schema) {
+    if (allowSwappedSchema && schema) {
       let swappedMappedTable = schema;
       if (swappedMappedTable.toLowerCase() === "sqlite_master")
         swappedMappedTable = "sqlite_schema";

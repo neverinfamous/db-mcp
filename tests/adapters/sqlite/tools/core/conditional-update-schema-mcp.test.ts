@@ -972,7 +972,60 @@ for (const backend of ["native", "wasm"] as const) {
         });
       }
 
-      // 9. Direct handler hardening checks & Code Mode parity
+      // 9. Deterministic direct MCP rejection of Code Mode swapping/positional inputs
+      expect(
+        ConditionalUpdateOutputSchema.parse(
+          await callMcp("sqlite_conditional_update", {
+            table: "items",
+            idColumn: "main",
+            rowId: 1,
+            data: { val: "x" },
+            expectedVersion: 3,
+          }),
+        ),
+      ).toMatchObject({ success: false, code: "COLUMN_NOT_FOUND" });
+
+      expect(
+        ConditionalUpdateOutputSchema.parse(
+          await callMcp("sqlite_conditional_update", {
+            table: "items",
+            idColumn: "no_col",
+            rowId: "name",
+            data: { val: "x" },
+            expectedVersion: 3,
+          }),
+        ),
+      ).toMatchObject({ success: false, code: "COLUMN_NOT_FOUND" });
+
+      for (const literalMissingTable of [
+        {
+          table: "main",
+          idColumn: "items",
+          rowId: 1,
+          data: { val: "x" },
+          expectedVersion: 3,
+        },
+        {
+          table: "items.id",
+          rowId: 1,
+          data: { val: "x" },
+          expectedVersion: 3,
+        },
+        {
+          table: "items.main",
+          rowId: 1,
+          data: { val: "x" },
+          expectedVersion: 3,
+        },
+      ]) {
+        expect(
+          ConditionalUpdateOutputSchema.parse(
+            await callMcp("sqlite_conditional_update", literalMissingTable),
+          ),
+        ).toMatchObject({ success: false, code: "TABLE_NOT_FOUND" });
+      }
+
+      // 10. Direct handler hardening checks & Code Mode parity
       const updateHandler = toolDefs.get("sqlite_conditional_update")?.handler;
       expect(updateHandler).toBeDefined();
 

@@ -37,11 +37,12 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: CheckVersionOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Check Version"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input: CheckVersionInput;
       try {
         input = CheckVersionValidationSchema.parse(
-          await preprocessVersioningParams(adapter, params, true),
+          await preprocessVersioningParams(adapter, params, true, isCodeMode),
         );
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -57,11 +58,16 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
               table: combinedTable,
               conditions: rowIdStr,
             }),
+          isCodeMode,
         );
         input = targetRes.input;
         if (targetRes.validationError) return targetRes.validationError;
 
-        const target = await resolveConvenienceTableTarget(adapter, input.table);
+        const target = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         const { safeTable, schema, table } = target;
 
         if (/^sqlite_/i.test(table) || isSpatialiteSystemTable(table)) {
@@ -108,6 +114,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           target,
           pragmaRows,
           "check version on",
+          isCodeMode,
         );
         if (!whereRes.ok) return whereRes.errorResponse;
         const { whereSql, whereParams } = whereRes;

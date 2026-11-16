@@ -813,6 +813,38 @@ for (const backend of ["native", "wasm"] as const) {
         });
       }
 
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", {
+            table: "items",
+            idColumn: "main",
+            rowId: 1,
+          }),
+        ),
+      ).toMatchObject({ success: false, code: "COLUMN_NOT_FOUND" });
+
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", {
+            table: "items",
+            idColumn: "no_col",
+            rowId: "name",
+          }),
+        ),
+      ).toMatchObject({ success: false, code: "COLUMN_NOT_FOUND" });
+
+      for (const literalMissingTable of [
+        { table: "main", idColumn: "items", rowId: 1 },
+        { table: "items.id", rowId: 1 },
+        { table: "items.main", rowId: 1 },
+      ]) {
+        expect(
+          CheckVersionOutputSchema.parse(
+            await callMcp("sqlite_check_version", literalMissingTable),
+          ),
+        ).toMatchObject({ success: false, code: "TABLE_NOT_FOUND" });
+      }
+
       // Direct handler hardening checks
       const disableHandler = toolDefs.get("sqlite_disable_versioning")?.handler;
       const checkHandler = toolDefs.get("sqlite_check_version")?.handler;

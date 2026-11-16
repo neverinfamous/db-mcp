@@ -44,6 +44,7 @@ export async function preprocessVersioningParams(
   adapter: SqliteAdapter,
   params: unknown,
   skipLegacyTablePreprocess = false,
+  isCodeMode = false,
 ): Promise<unknown> {
   const safeParams = extractTopLevelPlainRecord(params);
   if (typeof safeParams === "symbol") {
@@ -101,7 +102,7 @@ export async function preprocessVersioningParams(
           normalized = { ...rec, table: rec["schema"], schema: tableAsSchema };
         }
       }
-    } else if (typeof rec["table"] === "string" && rec["schema"] === undefined) {
+    } else if (isCodeMode && typeof rec["table"] === "string" && rec["schema"] === undefined) {
       const parsed = parseTableReference(rec["table"].trim());
       if (
         parsed.schema !== undefined &&
@@ -164,6 +165,8 @@ function applyCombinedTableToInput<T extends VersioningTargetInputBase>(
   return restInput;
 }
 
+// [INVARIANT] Positional/argument-swapping heuristics between table, schema, idColumn,
+// and rowId are gated behind `isCodeMode === true` so direct MCP calls validate literal inputs deterministically.
 export async function resolveVersioningTableTargetInput<
   T extends VersioningTargetInputBase,
 >(
@@ -171,13 +174,19 @@ export async function resolveVersioningTableTargetInput<
   rawParams: unknown,
   initialInput: T,
   parseWithConditions: (combinedTable: string, rowIdStr: string) => T,
+  isCodeMode = false,
 ): Promise<{
   input: T;
   validationError: ReturnType<typeof formatHandlerError> | null;
 }> {
   let input = initialInput;
-  let validationError = await validateConvenienceTableExists(adapter, input.table);
+  let validationError = await validateConvenienceTableExists(
+    adapter,
+    input.table,
+    isCodeMode,
+  );
   if (
+    isCodeMode &&
     validationError?.code === "TABLE_NOT_FOUND" &&
     input.idColumn !== undefined &&
     parseTableReference(input.table.trim()).schema === undefined
@@ -194,12 +203,13 @@ export async function resolveVersioningTableTargetInput<
     const unquotedTbl = matchedSchema !== undefined ? rawSecond : rawFirst;
     if (resolvedSchema !== undefined) {
       const combinedTable = formatQualifiedTableCandidate(resolvedSchema, unquotedTbl);
-      if ((await validateConvenienceTableExists(adapter, combinedTable)) === null) {
+      if ((await validateConvenienceTableExists(adapter, combinedTable, isCodeMode)) === null) {
         input = applyCombinedTableToInput(input, combinedTable, parseWithConditions);
         validationError = null;
       }
     }
   } else if (
+    isCodeMode &&
     validationError === null &&
     input.idColumn !== undefined &&
     parseTableReference(input.table.trim()).schema === undefined
@@ -210,7 +220,7 @@ export async function resolveVersioningTableTargetInput<
     if (matchedSchema !== undefined) {
       const unquotedTbl = unquoteIdentifier(input.table.trim()).trim();
       const combinedTable = formatQualifiedTableCandidate(matchedSchema, unquotedTbl);
-      if ((await validateConvenienceTableExists(adapter, combinedTable)) === null) {
+      if ((await validateConvenienceTableExists(adapter, combinedTable, isCodeMode)) === null) {
         const colCheck = await adapter
           .executeReadQuery(
             `SELECT 1 FROM pragma_table_xinfo(?, ?) WHERE hidden != 1 AND LOWER(name) = LOWER(?) LIMIT 1`,
@@ -223,6 +233,7 @@ export async function resolveVersioningTableTargetInput<
       }
     }
   } else if (
+    isCodeMode &&
     validationError?.code === "TABLE_NOT_FOUND" &&
     input.idColumn === undefined &&
     (input.rowId !== undefined || input.whereClause !== undefined)
@@ -348,6 +359,7 @@ export async function resolveVersioningRowTargetAndWhere(
   target: { safeTable: string; schema: string; table: string },
   pragmaRows: Record<string, unknown>[],
   operationVerb: "check version on" | "conditionally update",
+  isCodeMode = false,
 ): Promise<
   | { ok: true; whereSql: string; whereParams: unknown[] }
   | { ok: false; errorResponse: ReturnType<typeof formatHandlerError> }
@@ -387,7 +399,7 @@ export async function resolveVersioningRowTargetAndWhere(
     try {
       resolvedIdCol = await resolveConvenienceColumn(adapter, input.table, target, input.idColumn);
     } catch (err: unknown) {
-      if (typeof input.rowId === "string" && input.rowId.trim() !== "") {
+      if (isCodeMode && typeof input.rowId === "string" && input.rowId.trim() !== "") {
         try {
           resolvedIdCol = await resolveConvenienceColumn(adapter, input.table, target, input.rowId);
           input.rowId = input.idColumn;

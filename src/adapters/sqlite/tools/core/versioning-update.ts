@@ -46,11 +46,12 @@ export function createConditionalUpdateTool(
     outputSchema: ConditionalUpdateOutputSchema,
     requiredScopes: ["write"],
     annotations: write("Conditional Update"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input: ConditionalUpdateInput;
       try {
         input = ConditionalUpdateValidationSchema.parse(
-          await preprocessVersioningParams(adapter, params, true),
+          await preprocessVersioningParams(adapter, params, true, isCodeMode),
         );
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -68,6 +69,7 @@ export function createConditionalUpdateTool(
               conditions: rowIdStr,
               expectedVersion: input.expectedVersion,
             }),
+          isCodeMode,
         );
         input = targetRes.input;
         if (targetRes.validationError) return targetRes.validationError;
@@ -75,6 +77,7 @@ export function createConditionalUpdateTool(
         const target = await resolveConvenienceTableTarget(
           adapter,
           input.table,
+          isCodeMode,
         );
         const { safeTable, schema, table } = target;
 
@@ -201,6 +204,7 @@ export function createConditionalUpdateTool(
           target,
           pragmaRows,
           "conditionally update",
+          isCodeMode,
         );
         if (!whereRes.ok) return whereRes.errorResponse;
         const { whereSql, whereParams: normalizedWhereParams } = whereRes;
