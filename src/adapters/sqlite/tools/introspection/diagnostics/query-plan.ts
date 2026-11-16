@@ -253,7 +253,7 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
             ) {
               if (isCoveringSearch) {
                 coveringIndexes.push(indexName);
-              } else {
+              } else if (usingClause !== undefined) {
                 indexScans.push(indexName);
               }
             }

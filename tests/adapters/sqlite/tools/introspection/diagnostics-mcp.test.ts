@@ -420,6 +420,19 @@ describe("Introspection Diagnostics MCP Contract (Native)", () => {
       ]);
     }
 
+    // Bare `SEARCH <table>` without `USING` (e.g. unindexed MIN/MAX) must not fabricate indexScans
+    const bareSearchPlan = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_query_plan",
+        arguments: { sql: "SELECT MAX(notes) FROM orders WHERE customer_id = 1" },
+      }),
+    );
+    expect(bareSearchPlan["success"]).toBe(true);
+    if (isRecord(bareSearchPlan["analysis"])) {
+      expect(bareSearchPlan["analysis"]["indexScans"]).toEqual([]);
+      expect(bareSearchPlan["analysis"]["coveringIndexes"]).toEqual([]);
+    }
+
     // Empty `{}` passes registration schema and fails in handler with structured VALIDATION_ERROR
     const emptyRes = await client.callTool({
       name: "sqlite_query_plan",

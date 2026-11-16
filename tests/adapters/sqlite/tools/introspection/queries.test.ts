@@ -574,6 +574,19 @@ describe("Introspection Query Tools", () => {
       };
       expect(preParsedRes.success).toBe(true);
       expect(preParsedRes.analysis?.indexScans).toContain("employees");
+
+      const bareSearchPlan = (await tools.get("sqlite_query_plan")?.({
+        sql: "SELECT MAX(name) FROM employees WHERE dept_id = 1",
+      })) as {
+        success: boolean;
+        plan: { detail: string; scanType?: string; table?: string }[];
+        analysis: { indexScans: string[]; coveringIndexes: string[] };
+      };
+      expect(bareSearchPlan.success).toBe(true);
+      expect(bareSearchPlan.plan[0]?.scanType).toBe("search");
+      expect(bareSearchPlan.plan[0]?.table).toBe("employees");
+      expect(bareSearchPlan.analysis.indexScans).toEqual([]);
+      expect(bareSearchPlan.analysis.coveringIndexes).toEqual([]);
     });
   });
 });
