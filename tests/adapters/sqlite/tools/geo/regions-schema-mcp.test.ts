@@ -19,6 +19,8 @@ import {
   GeoClusterPostPreprocessSchema,
   GeoClusterSchema,
   GeoClusterValidationSchema,
+  preprocessGeoBoundingBoxInput,
+  preprocessGeoClusterInput,
 } from "../../../../../src/adapters/sqlite/schemas/geo.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
@@ -540,6 +542,61 @@ describe("sqlite_geo_bounding_box and sqlite_geo_cluster dual schemas", () => {
         "GeoClusterValidationSchema should reject invalid input",
       ).toBe(false);
     }
+
+    // Direct MCP preprocessing does not apply Code Mode table.latCol shifting
+    const directBboxMissingLon = preprocessGeoBoundingBoxInput(
+      {
+        table: "aux.locations",
+        latColumn: "latitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+      },
+      false,
+    );
+    expect(
+      GeoBoundingBoxPostPreprocessSchema.safeParse(directBboxMissingLon)
+        .success,
+    ).toBe(false);
+
+    const directClusterMissingLon = preprocessGeoClusterInput(
+      {
+        table: "aux.locations",
+        latColumn: "latitude",
+      },
+      false,
+    );
+    expect(
+      GeoClusterPostPreprocessSchema.safeParse(directClusterMissingLon).success,
+    ).toBe(false);
+
+    // Code Mode preprocessing preserves table.latCol shifting
+    const cmBboxShifted = preprocessGeoBoundingBoxInput(
+      {
+        table: "locations.latitude",
+        latColumn: "longitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+      },
+      true,
+    );
+    expect(
+      GeoBoundingBoxPostPreprocessSchema.safeParse(cmBboxShifted).success,
+    ).toBe(true);
+
+    const cmClusterShifted = preprocessGeoClusterInput(
+      {
+        table: "locations.latitude",
+        latColumn: "longitude",
+      },
+      true,
+    );
+    expect(
+      GeoClusterPostPreprocessSchema.safeParse(cmClusterShifted).success,
+    ).toBe(true);
   });
 });
 
@@ -792,7 +849,98 @@ for (const backend of ["native", "wasm"] as const) {
           expect(missingTbl["success"]).toBe(false);
           expect(missingTbl["code"]).toBe("TABLE_NOT_FOUND");
 
-          // 3. Direct handler hardening checks (Symbol, __proto__, non-plain Date)
+          // 3. Direct MCP must NOT apply Code Mode swapped (table, schema) or table.latCol heuristics
+          const directBboxSwappedTblSchema = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_bounding_box",
+              arguments: {
+                table: "locations.main",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+                minLat: 40,
+                maxLat: 41,
+                minLon: -75,
+                maxLon: -73,
+              },
+            }),
+          );
+          expect(directBboxSwappedTblSchema["success"]).toBe(false);
+          expect(directBboxSwappedTblSchema["code"]).toBe("TABLE_NOT_FOUND");
+
+          const directBboxSwappedLatColSchema = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_bounding_box",
+              arguments: {
+                table: "locations.latitude",
+                latColumn: "main",
+                lonColumn: "longitude",
+                minLat: 40,
+                maxLat: 41,
+                minLon: -75,
+                maxLon: -73,
+              },
+            }),
+          );
+          expect(directBboxSwappedLatColSchema["success"]).toBe(false);
+          expect(directBboxSwappedLatColSchema["code"]).toBe("TABLE_NOT_FOUND");
+
+          const directBboxMissingLon = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_bounding_box",
+              arguments: {
+                table: "aux.locations",
+                latColumn: "latitude",
+                minLat: 40,
+                maxLat: 41,
+                minLon: -75,
+                maxLon: -73,
+              },
+            }),
+          );
+          expect(directBboxMissingLon["success"]).toBe(false);
+          expect(directBboxMissingLon["code"]).toBe("VALIDATION_ERROR");
+
+          const directClusterSwappedTblSchema = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_cluster",
+              arguments: {
+                table: "locations.main",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+              },
+            }),
+          );
+          expect(directClusterSwappedTblSchema["success"]).toBe(false);
+          expect(directClusterSwappedTblSchema["code"]).toBe("TABLE_NOT_FOUND");
+
+          const directClusterSwappedLatColSchema = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_cluster",
+              arguments: {
+                table: "locations.latitude",
+                latColumn: "main",
+                lonColumn: "longitude",
+              },
+            }),
+          );
+          expect(directClusterSwappedLatColSchema["success"]).toBe(false);
+          expect(directClusterSwappedLatColSchema["code"]).toBe(
+            "TABLE_NOT_FOUND",
+          );
+
+          const directClusterMissingLon = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_cluster",
+              arguments: {
+                table: "aux.locations",
+                latColumn: "latitude",
+              },
+            }),
+          );
+          expect(directClusterMissingLon["success"]).toBe(false);
+          expect(directClusterMissingLon["code"]).toBe("VALIDATION_ERROR");
+
+          // 4. Direct handler hardening checks (Symbol, __proto__, non-plain Date)
           const toolDefs = adapter.getToolDefinitions();
           const bboxHandler = toolDefs.find(
             (t) => t.name === "sqlite_geo_bounding_box",
@@ -842,7 +990,7 @@ for (const backend of ["native", "wasm"] as const) {
             expect(cErr["code"]).toBe("VALIDATION_ERROR");
           }
 
-          // 4. Code Mode parity
+          // 5. Code Mode parity (isCodeMode === true keeps positional/swapped resolution)
           const api = createSqliteApi(toolDefs, ctx);
           const cmBbox = (await api.geo.boundingBox(
             "locations",
@@ -857,6 +1005,29 @@ for (const backend of ["native", "wasm"] as const) {
           expect(cmBbox["success"]).toBe(true);
           expect(cmBbox["rowCount"]).toBe(2);
 
+          const cmBboxSwapped = (await api.geo.boundingBox(
+            "locations.latitude",
+            "main",
+            "longitude",
+            40.6,
+            40.9,
+            -74.1,
+            -73.9,
+          )) as Record<string, unknown>;
+          expect(cmBboxSwapped["success"]).toBe(true);
+          expect(Number(cmBboxSwapped["rowCount"])).toBeGreaterThan(0);
+
+          const cmBboxShifted = (await api.geo.boundingBox({
+            table: "locations.latitude",
+            latColumn: "longitude",
+            minLat: 40.6,
+            maxLat: 40.9,
+            minLon: -74.1,
+            maxLon: -73.9,
+          })) as Record<string, unknown>;
+          expect(cmBboxShifted["success"]).toBe(true);
+          expect(Number(cmBboxShifted["rowCount"])).toBeGreaterThan(0);
+
           const cmCluster = (await api.geo.cluster(
             "locations.latitude",
             "longitude",
@@ -867,6 +1038,27 @@ for (const backend of ["native", "wasm"] as const) {
           expect(
             (cmCluster["clusters"] as Array<Record<string, unknown>>).length,
           ).toBeGreaterThanOrEqual(2);
+
+          const cmClusterSwapped = (await api.geo.cluster(
+            "locations.latitude",
+            "main",
+            "longitude",
+          )) as Record<string, unknown>;
+          expect(cmClusterSwapped["success"]).toBe(true);
+          expect(
+            (cmClusterSwapped["clusters"] as Array<Record<string, unknown>>)
+              .length,
+          ).toBeGreaterThan(0);
+
+          const cmClusterShifted = (await api.geo.cluster({
+            table: "locations.latitude",
+            latColumn: "longitude",
+          })) as Record<string, unknown>;
+          expect(cmClusterShifted["success"]).toBe(true);
+          expect(
+            (cmClusterShifted["clusters"] as Array<Record<string, unknown>>)
+              .length,
+          ).toBeGreaterThan(0);
         } finally {
           await close();
         }

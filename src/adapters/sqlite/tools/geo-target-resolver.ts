@@ -9,6 +9,11 @@ import {
   unquoteIdentifier,
 } from "../../../utils/identifiers.js";
 import { ResourceNotFoundError } from "../../../utils/errors/index.js";
+import {
+  buildWhereClause,
+  getWhereClause,
+  type WhereCondition,
+} from "../../../utils/where-clause.js";
 import { validateTableExists } from "./column-validation.js";
 import { validateGeoIdentifierSyntax } from "./geo-math.js";
 
@@ -400,4 +405,49 @@ export async function resolveGeoTableAndColumns(
     stripLon,
     resolveColumnSql,
   };
+}
+
+/**
+ * Parse geo tool input via Code Mode preprocessing or direct MCP strict validation.
+ */
+export function parseGeoInput<T>(
+  params: unknown,
+  isCodeMode: boolean,
+  postSchema: { parse: (val: unknown) => T },
+  preprocess: (val: unknown, codeMode: boolean) => unknown,
+  validationSchema: { parse: (val: unknown) => T },
+): T {
+  return isCodeMode
+    ? postSchema.parse(preprocess(params, true))
+    : validationSchema.parse(params);
+}
+
+/**
+ * Build an optional SQL AND filter clause from validated geo conditions/whereClause.
+ */
+export function buildGeoExtraWhere(
+  input: {
+    conditions?: WhereCondition[] | undefined;
+    whereClause?: string | undefined;
+  },
+  target: ResolvedGeoTarget,
+  queryParams: unknown[],
+): string {
+  if (input.conditions === undefined && input.whereClause === undefined) {
+    return "";
+  }
+  const normalizedConds = input.conditions?.map((cond) =>
+    cond.isExpression === true
+      ? cond
+      : { ...cond, column: target.resolveColumnSql(cond.column) },
+  );
+  const { sql: wSql, params: wParams } = buildWhereClause(
+    normalizedConds,
+    getWhereClause(input),
+  );
+  if (wSql === "") {
+    return "";
+  }
+  queryParams.push(...wParams);
+  return ` AND (${wSql})`;
 }

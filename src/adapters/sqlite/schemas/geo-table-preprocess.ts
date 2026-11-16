@@ -411,8 +411,13 @@ export const coerceGeoNumericSlots = (
 };
 
 /** Preprocess raw `sqlite_geo_bounding_box` parameters for `GeoBoundingBoxPostPreprocessSchema`. */
-export const preprocessGeoBoundingBoxInput = (rawVal: unknown): unknown => {
-  const safe = preprocessGeoTableCore(rawVal, GEO_BOUNDING_BOX_ALIAS_GROUPS);
+export const preprocessGeoBoundingBoxInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
+  const safe = preprocessGeoTableCore(rawVal, GEO_BOUNDING_BOX_ALIAS_GROUPS, {
+    allowTableColShift: isCodeMode,
+  });
   if (typeof safe === "symbol") {
     return safe;
   }
@@ -463,8 +468,13 @@ export const preprocessGeoBoundingBoxInput = (rawVal: unknown): unknown => {
 };
 
 /** Preprocess raw `sqlite_geo_cluster` parameters for `GeoClusterPostPreprocessSchema`. */
-export const preprocessGeoClusterInput = (rawVal: unknown): unknown => {
-  const safe = preprocessGeoTableCore(rawVal, GEO_CLUSTER_ALIAS_GROUPS);
+export const preprocessGeoClusterInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
+  const safe = preprocessGeoTableCore(rawVal, GEO_CLUSTER_ALIAS_GROUPS, {
+    allowTableColShift: isCodeMode,
+  });
   if (typeof safe === "symbol") {
     return safe;
   }

@@ -1,4 +1,3 @@
-import { buildWhereClause, getWhereClause } from "../../../utils/where-clause.js";
 /**
  * SQLite Geospatial Tools
  *
@@ -19,20 +18,26 @@ import {
   GeoNearbyPostPreprocessSchema,
   GeoNearbyValidationSchema,
   GeoBoundingBoxSchema,
+  GeoBoundingBoxPostPreprocessSchema,
   GeoBoundingBoxValidationSchema,
   GeoClusterSchema,
+  GeoClusterPostPreprocessSchema,
   GeoClusterValidationSchema,
   GeoDistanceOutputSchema,
   GeoWithinRadiusOutputSchema,
   GeoBoundingBoxOutputSchema,
   GeoClusterOutputSchema,
+  preprocessGeoBoundingBoxInput,
+  preprocessGeoClusterInput,
   preprocessGeoDistanceInput,
   preprocessGeoNearbyInput,
 } from "../schemas/geo.js";
 import { rowNumber } from "../../../utils/row-accessors.js";
 import {
   KM_PER_DEGREE_LAT,
+  buildGeoExtraWhere,
   haversineDistance,
+  parseGeoInput,
   requireCoordinate,
   requireNumber,
   parseCoordinateValue,
@@ -67,12 +72,13 @@ function createGeoDistanceTool(): ToolDefinition {
     annotations: readOnly("Geo Distance"),
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        const input =
-          _context.isCodeMode === true
-            ? GeoDistancePostPreprocessSchema.parse(
-                preprocessGeoDistanceInput(params, true),
-              )
-            : GeoDistanceValidationSchema.parse(params);
+        const input = parseGeoInput(
+          params,
+          _context.isCodeMode === true,
+          GeoDistancePostPreprocessSchema,
+          preprocessGeoDistanceInput,
+          GeoDistanceValidationSchema,
+        );
 
         const lat1 = requireCoordinate(input.lat1, "lat1", -90, 90);
         const lon1 = requireCoordinate(input.lon1, "lon1", -180, 180);
@@ -108,11 +114,13 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
     handler: async (params: unknown, _context: RequestContext) => {
       try {
         const isCodeMode = _context.isCodeMode === true;
-        const input = isCodeMode
-          ? GeoNearbyPostPreprocessSchema.parse(
-              preprocessGeoNearbyInput(params, true),
-            )
-          : GeoNearbyValidationSchema.parse(params);
+        const input = parseGeoInput(
+          params,
+          isCodeMode,
+          GeoNearbyPostPreprocessSchema,
+          preprocessGeoNearbyInput,
+          GeoNearbyValidationSchema,
+        );
         const queryParams: unknown[] = [];
 
         const radius = requireNumber(input.radius, "radius");
@@ -193,22 +201,7 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
           queryParams.push(minLon, maxLon);
         }
 
-        let extraWhere = "";
-        if (input.conditions !== undefined || input.whereClause !== undefined) {
-          const normalizedConds = input.conditions?.map((cond) =>
-            cond.isExpression === true
-              ? cond
-              : { ...cond, column: target.resolveColumnSql(cond.column) },
-          );
-          const { sql: wSql, params: wParams } = buildWhereClause(
-            normalizedConds,
-            getWhereClause(input),
-          );
-          if (wSql !== "") {
-            extraWhere = ` AND (${wSql})`;
-            queryParams.push(...wParams);
-          }
-        }
+        const extraWhere = buildGeoExtraWhere(input, target, queryParams);
 
         const sql = `SELECT ${target.selectCols} FROM ${target.safeTable}
                   WHERE ${numericCoordSqlFilter(target.safeLatCol)}
@@ -305,7 +298,14 @@ function createGeoBoundingBoxTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Geo Bounding Box"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = GeoBoundingBoxValidationSchema.parse(params);
+        const isCodeMode = _context.isCodeMode === true;
+        const input = parseGeoInput(
+          params,
+          isCodeMode,
+          GeoBoundingBoxPostPreprocessSchema,
+          preprocessGeoBoundingBoxInput,
+          GeoBoundingBoxValidationSchema,
+        );
         const queryParams: unknown[] = [];
 
         const minLat = requireCoordinate(input.minLat, "minLat", -90, 90);
@@ -325,7 +325,7 @@ function createGeoBoundingBoxTool(adapter: SqliteAdapter): ToolDefinition {
           input.returnColumns,
           false,
           condCols,
-          _context.isCodeMode === true,
+          isCodeMode,
         );
 
         let lonCondition = `CAST(${target.safeLonCol} AS REAL) BETWEEN ? AND ?`;
@@ -335,22 +335,7 @@ function createGeoBoundingBoxTool(adapter: SqliteAdapter): ToolDefinition {
 
         queryParams.push(minLat, maxLat, minLon, maxLon);
 
-        let extraWhere = "";
-        if (input.conditions !== undefined || input.whereClause !== undefined) {
-          const normalizedConds = input.conditions?.map((cond) =>
-            cond.isExpression === true
-              ? cond
-              : { ...cond, column: target.resolveColumnSql(cond.column) },
-          );
-          const { sql: wSql, params: wParams } = buildWhereClause(
-            normalizedConds,
-            getWhereClause(input),
-          );
-          if (wSql !== "") {
-            extraWhere = ` AND (${wSql})`;
-            queryParams.push(...wParams);
-          }
-        }
+        const extraWhere = buildGeoExtraWhere(input, target, queryParams);
 
         queryParams.push(input.limit);
 
@@ -389,7 +374,14 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Geo Cluster"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = GeoClusterValidationSchema.parse(params);
+        const isCodeMode = _context.isCodeMode === true;
+        const input = parseGeoInput(
+          params,
+          isCodeMode,
+          GeoClusterPostPreprocessSchema,
+          preprocessGeoClusterInput,
+          GeoClusterValidationSchema,
+        );
         const queryParams: unknown[] = [];
 
         const condCols = input.conditions
@@ -404,26 +396,11 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
           undefined,
           false,
           condCols,
-          _context.isCodeMode === true,
+          isCodeMode,
         );
 
-        const whereSection = (() => {
-          const normalizedConds = input.conditions?.map((cond) =>
-            cond.isExpression === true
-              ? cond
-              : { ...cond, column: target.resolveColumnSql(cond.column) },
-          );
-          const { sql: wSql, params: wParams } = buildWhereClause(
-            normalizedConds,
-            getWhereClause(input),
-          );
-          const validCoordsCond = `${numericCoordSqlFilter(target.safeLatCol)} AND ${numericCoordSqlFilter(target.safeLonCol)} AND CAST(${target.safeLatCol} AS REAL) BETWEEN -90 AND 90 AND CAST(${target.safeLonCol} AS REAL) BETWEEN -180 AND 180`;
-          if (wSql !== "") {
-            queryParams.push(...wParams);
-            return `WHERE ${validCoordsCond} AND (${wSql})`;
-          }
-          return `WHERE ${validCoordsCond}`;
-        })();
+        const extraWhere = buildGeoExtraWhere(input, target, queryParams);
+        const whereSection = `WHERE ${numericCoordSqlFilter(target.safeLatCol)} AND ${numericCoordSqlFilter(target.safeLonCol)} AND CAST(${target.safeLatCol} AS REAL) BETWEEN -90 AND 90 AND CAST(${target.safeLonCol} AS REAL) BETWEEN -180 AND 180${extraWhere}`;
 
         const sql = `
 WITH normalized_points AS (

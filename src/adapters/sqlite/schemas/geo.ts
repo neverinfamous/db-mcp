@@ -26,6 +26,8 @@ import { OptionalWhereConditionsSchema } from "./where.js";
 
 export {
   GEO_DISTANCE_ALIAS_MAP,
+  preprocessGeoBoundingBoxInput,
+  preprocessGeoClusterInput,
   preprocessGeoDistanceInput,
   preprocessGeoNearbyInput,
   splitQuotedCommaColumns,
@@ -243,7 +245,7 @@ export const GeoBoundingBoxPostPreprocessSchema = z
 
 /** Handler-side validation schema for `sqlite_geo_bounding_box` with alias/container preprocessing. */
 export const GeoBoundingBoxValidationSchema = z.preprocess(
-  preprocessGeoBoundingBoxInput,
+  (val) => preprocessGeoBoundingBoxInput(val, false),
   GeoBoundingBoxPostPreprocessSchema,
 );
 
@@ -293,7 +295,7 @@ export const GeoClusterPostPreprocessSchema = z
 
 /** Handler-side validation schema for `sqlite_geo_cluster` with alias/container preprocessing. */
 export const GeoClusterValidationSchema = z.preprocess(
-  preprocessGeoClusterInput,
+  (val) => preprocessGeoClusterInput(val, false),
   GeoClusterPostPreprocessSchema,
 );
 
