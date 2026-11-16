@@ -240,6 +240,11 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
           new Set(["main", "temp", ...extractNames(readDbs), ...writeDbNames]),
         );
 
+        const hasAttachedSchema = (candidate: string | undefined): boolean =>
+          candidate !== undefined &&
+          candidate !== "" &&
+          dbNames.some((n) => n.toLowerCase() === candidate.toLowerCase());
+
         let targetSchema: string | undefined;
         let actualTableName: string;
         let displayTable = input.tableName;
@@ -259,6 +264,17 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             if (swappedDb !== undefined) {
               targetSchema = swappedDb;
               const swappedParsed = parseTableReference(currentSchema);
+              if (
+                swappedParsed.schema !== undefined &&
+                swappedParsed.schema !== "" &&
+                swappedParsed.schema.toLowerCase() !== swappedDb.toLowerCase() &&
+                hasAttachedSchema(swappedParsed.schema)
+              ) {
+                throw new ValidationError(
+                  `Conflicting schema definitions: '${swappedDb}' vs '${swappedParsed.schema}'`,
+                  "VALIDATION_ERROR",
+                );
+              }
               actualTableName =
                 swappedParsed.schema?.toLowerCase() === swappedDb.toLowerCase()
                   ? unquoteIdentifier(swappedParsed.table.trim())
@@ -286,16 +302,30 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             }
           } else {
             targetSchema = matchedDb;
-            if (parsed.schema?.toLowerCase() === currentSchema.toLowerCase()) {
-              actualTableName = parsed.table;
-              displayTable = `${currentSchema}.${parsed.table}`;
-            } else if (
-              parsedUnquoted?.schema.toLowerCase() ===
-                currentSchema.toLowerCase() &&
-              parsedUnquoted.table.trim() !== ""
-            ) {
-              actualTableName = parsedUnquoted.table;
-              displayTable = `${currentSchema}.${parsedUnquoted.table}`;
+            const embeddedQual =
+              parsed.schema !== undefined && parsed.schema !== ""
+                ? { schema: parsed.schema, table: parsed.table }
+                : parsedUnquoted !== undefined &&
+                    parsedUnquoted.schema !== "" &&
+                    parsedUnquoted.table.trim() !== ""
+                  ? parsedUnquoted
+                  : undefined;
+            if (embeddedQual !== undefined) {
+              if (
+                embeddedQual.schema.toLowerCase() ===
+                currentSchema.toLowerCase()
+              ) {
+                actualTableName = embeddedQual.table;
+                displayTable = `${currentSchema}.${embeddedQual.table}`;
+              } else if (hasAttachedSchema(embeddedQual.schema)) {
+                throw new ValidationError(
+                  `Conflicting schema definitions: '${currentSchema}' vs '${embeddedQual.schema}'`,
+                  "VALIDATION_ERROR",
+                );
+              } else {
+                actualTableName = rawUnquotedTable;
+                displayTable = `${currentSchema}.${input.tableName}`;
+              }
             } else {
               actualTableName = rawUnquotedTable;
               displayTable = `${currentSchema}.${input.tableName}`;

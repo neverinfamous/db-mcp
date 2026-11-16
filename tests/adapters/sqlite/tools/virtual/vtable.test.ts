@@ -1206,6 +1206,50 @@ describe("createCsvTableTool", () => {
       'DROP TABLE IF EXISTS "main"."bad_csv"',
     );
   });
+
+  it("should reject conflicting schema definitions while allowing non-schema dotted table names under explicit schema", async () => {
+    vi.mocked(isCsvModuleAvailable).mockResolvedValue({
+      available: true,
+    } as any);
+
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({
+      rows: [{ name: "main" }, { name: "temp" }, { name: "ext_csv" }],
+    });
+    adapter.executeWriteQuery.mockImplementation((sql: string) => {
+      if (sql.includes("table_info")) {
+        return Promise.resolve({ rows: [{ name: "id" }] });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createCsvTableTool(adapter);
+
+    for (const conflicting of [
+      { tableName: "temp.conflict_csv", schema: "main" },
+      { tableName: '"ext_csv.conflict_oq"', schema: "temp" },
+      { tableName: "temp", schema: "main.conflict_swap" },
+    ]) {
+      const errRes = (await tool.handler(
+        { ...conflicting, filePath: "/absolute/path.csv" },
+        ctx,
+      )) as { success: boolean; code?: string; error?: string };
+      expect(errRes.success).toBe(false);
+      expect(errRes.code).toBe("VALIDATION_ERROR");
+      expect(errRes.error).toContain("Conflicting schema definitions");
+    }
+
+    const dottedOk = (await tool.handler(
+      {
+        tableName: "dot.csv_ok",
+        schema: "main",
+        filePath: "/absolute/path.csv",
+      },
+      ctx,
+    )) as { success: boolean; sql?: string };
+    expect(dottedOk.success).toBe(true);
+    expect(dottedOk.sql).toContain('CREATE VIRTUAL TABLE "main"."dot.csv_ok"');
+  });
 });
 
 // =============================================================================
