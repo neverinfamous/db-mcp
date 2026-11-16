@@ -8,6 +8,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
@@ -120,6 +121,7 @@ describe("Vector Part 5 Dual Schema, Strict Validation & Domain Audit", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -418,6 +420,41 @@ describe("Vector Part 5 Dual Schema, Strict Validation & Domain Audit", () => {
       expect(Number(normArr[1])).toBeCloseTo(Math.SQRT1_2, 10);
     }
     expect("originalMagnitude" in overflowVec.parsed).toBe(false);
+
+    // Subnormal vectors preserve full float64 unit-length precision without subnormal mag underflow
+    const subnormalEqual = await callMcp("sqlite_vector_normalize", {
+      vector: [Number.MIN_VALUE, Number.MIN_VALUE],
+    });
+    expect(subnormalEqual.isError).toBe(false);
+    assertNoUndefinedValues(subnormalEqual.parsed);
+    const subNormEq = subnormalEqual.parsed["normalized"];
+    expect(Array.isArray(subNormEq)).toBe(true);
+    if (Array.isArray(subNormEq)) {
+      expect(Number(subNormEq[0])).toBeCloseTo(Math.SQRT1_2, 14);
+      expect(Number(subNormEq[1])).toBeCloseTo(Math.SQRT1_2, 14);
+    }
+
+    const subnormalRatio = await callMcp("sqlite_vector_normalize", {
+      vector: [Number.MIN_VALUE, Number.MIN_VALUE * 2],
+    });
+    expect(subnormalRatio.isError).toBe(false);
+    const subNormRatio = subnormalRatio.parsed["normalized"];
+    expect(Array.isArray(subNormRatio)).toBe(true);
+    if (Array.isArray(subNormRatio)) {
+      expect(Number(subNormRatio[0])).toBeCloseTo(1 / Math.sqrt(5), 14);
+      expect(Number(subNormRatio[1])).toBeCloseTo(2 / Math.sqrt(5), 14);
+    }
+
+    const subnormalMid = await callMcp("sqlite_vector_normalize", {
+      vector: [1e-310, 1e-310],
+    });
+    expect(subnormalMid.isError).toBe(false);
+    const subNormMid = subnormalMid.parsed["normalized"];
+    expect(Array.isArray(subNormMid)).toBe(true);
+    if (Array.isArray(subNormMid)) {
+      expect(Number(subNormMid[0])).toBeCloseTo(Math.SQRT1_2, 14);
+      expect(Number(subNormMid[1])).toBeCloseTo(Math.SQRT1_2, 14);
+    }
 
     // Non-finite numbers rejected cleanly
     const nanDirect = await callDirect("sqlite_vector_normalize", {

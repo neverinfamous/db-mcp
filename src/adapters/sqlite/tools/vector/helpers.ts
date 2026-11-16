@@ -157,8 +157,10 @@ export function normalizeVector(v: number[]): number[] {
   const sqrtSum = Math.sqrt(sum);
   if (sqrtSum === 0 || Number.isNaN(sqrtSum)) return v;
 
+  // Avoid subnormal rounding loss in `max * sqrtSum` when all components are subnormal.
+  const minNormalFloat64 = 2 ** -1022;
   const mag = max * sqrtSum;
-  const useDirectMag = Number.isFinite(mag) && mag > 0;
+  const useDirectMag = Number.isFinite(mag) && max >= minNormalFloat64;
 
   return v.map((val) => {
     const res = useDirectMag ? (val ?? 0) / mag : (val ?? 0) / max / sqrtSum;
