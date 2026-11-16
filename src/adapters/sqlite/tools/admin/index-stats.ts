@@ -11,9 +11,11 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
+  parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import { isEntirelyQuotedIdentifier } from "../schema/system-filters.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
@@ -114,7 +116,8 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
               schemas = [resolved.schema];
               tableNameStr = resolved.table;
             } catch (err: unknown) {
-              const cleanTarget = unquoteIdentifier(targetTable.trim()).trim();
+              const trimmedTarget = targetTable.trim();
+              const cleanTarget = unquoteIdentifier(trimmedTarget).trim();
               const dbNames = await getAttachedDatabaseNames(adapter);
               const matchedAttachedDb = dbNames.find(
                 (n) =>
@@ -126,6 +129,31 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
                 schemas = [matchedAttachedDb];
                 tableNameStr = undefined;
               } else {
+                if (
+                  err instanceof ResourceNotFoundError &&
+                  !isEntirelyQuotedIdentifier(trimmedTarget)
+                ) {
+                  const parsed = parseTableReference(trimmedTarget);
+                  const schemaPrefix = parsed.schema;
+                  if (
+                    schemaPrefix !== undefined &&
+                    schemaPrefix !== "" &&
+                    !dbNames.some(
+                      (n) => n.toLowerCase() === schemaPrefix.toLowerCase(),
+                    )
+                  ) {
+                    throw new ResourceNotFoundError(
+                      `Database schema '${schemaPrefix}' does not exist`,
+                      "DATABASE_NOT_FOUND",
+                      {
+                        suggestion:
+                          "Run sqlite_pragma_database_list to see attached databases.",
+                        resourceType: "database",
+                        resourceName: schemaPrefix,
+                      },
+                    );
+                  }
+                }
                 throw err;
               }
             }
@@ -213,7 +241,7 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
                   sch.toLowerCase() === "temp"
                     ? "sqlite_temp_master"
                     : "sqlite_master";
-                return `SELECT '${sch.replace(/'/g, "''")}' as schema, name as "table" FROM ${quoteSingleIdentifier(sch)}.${master} WHERE type = 'table' AND sql LIKE '%WITHOUT%ROWID%'`;
+                return `SELECT '${sch.replace(/'/g, "''")}' as schema, name as "table" FROM ${quoteSingleIdentifier(sch)}.${master} WHERE type = 'table' AND UPPER(sql) LIKE '%WITHOUT%ROWID%'`;
               });
               if (wrQueries.length > 0) {
                 const wrRes = await adapter.executeQuery(

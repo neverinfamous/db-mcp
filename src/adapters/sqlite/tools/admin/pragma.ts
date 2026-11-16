@@ -90,10 +90,14 @@ export function createPragmaDatabaseListTool(
         // Normalize slashes and case for comparison — Windows SQLite returns backslashes and case might differ
         const normalize = (p: string): string =>
           p.replace(/\\/g, "/").toLowerCase();
+        const isNative =
+          typeof adapter.isNativeBackend === "function" &&
+          adapter.isNativeBackend();
         const mainDbRow = rows.find((r) => r?.["name"] === "main");
         const isMemory =
           configuredPath === ":memory:" && mainDbRow?.["file"] === "";
         const internalPathDiffers =
+          !isNative &&
           !isMemory &&
           configuredPath !== undefined &&
           mainDbRow !== undefined &&

@@ -464,6 +464,9 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
     // Negative / error paths
     const errorCases: Array<{ args: Record<string, unknown>; code: string }> = [
       { args: { table: "nonexistent_table_xyz" }, code: "TABLE_NOT_FOUND" },
+      { args: { table: '"no_such_db.orders"' }, code: "TABLE_NOT_FOUND" },
+      { args: { table: "no_such_db.orders" }, code: "DATABASE_NOT_FOUND" },
+      { args: { table: '"no_such_db"."orders"' }, code: "DATABASE_NOT_FOUND" },
       {
         args: { table: "orders'; DROP TABLE orders;--" },
         code: "TABLE_NOT_FOUND",
@@ -489,6 +492,78 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
       expect(errPayload["success"]).toBe(false);
       expect(errPayload["code"]).toBe(tc.code);
     }
+
+    const missingDbPrefixErr = parseMcpText(
+      await getClient().callTool({
+        name: "sqlite_index_stats",
+        arguments: { table: "no_such_db.orders" },
+      }),
+    );
+    expect(missingDbPrefixErr["details"]).toMatchObject({
+      resourceType: "database",
+      resourceName: "no_such_db",
+    });
+  });
+
+  it("avoids false WASM path notes in native mode and handles lowercase WITHOUT ROWID under case_sensitive_like", async () => {
+    const currentAdapter = getAdapter();
+    await currentAdapter.executeWriteQuery(
+      "CREATE TABLE lower_wr (k TEXT PRIMARY KEY, v INT) without rowid",
+    );
+    await currentAdapter.executeQuery("PRAGMA case_sensitive_like = ON");
+    try {
+      const wrRes = parseMcpText(
+        await getClient().callTool({
+          name: "sqlite_index_stats",
+          arguments: { excludeSystemIndexes: false },
+        }),
+      );
+      expect(wrRes["success"]).toBe(true);
+      expect(
+        (wrRes["indexes"] as Array<{ name: string }>).map((i) => i.name),
+      ).toContain("sqlite_autoindex_lower_wr_1");
+    } finally {
+      await currentAdapter.executeQuery("PRAGMA case_sensitive_like = OFF");
+    }
+
+    const dbListTool = currentAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_pragma_database_list");
+    expect(dbListTool).toBeDefined();
+
+    const pathSpy = vi
+      .spyOn(currentAdapter, "getConfiguredPath")
+      .mockReturnValue("./data/test.db");
+    const nativeSpy = vi
+      .spyOn(currentAdapter, "isNativeBackend")
+      .mockReturnValue(true);
+    const execSpy = vi
+      .spyOn(currentAdapter, "executeQuery")
+      .mockResolvedValue({
+        rows: [{ seq: 0, name: "main", file: "C:\\abs\\data\\test.db" }],
+      });
+
+    const nativeRelRes = (await dbListTool?.handler(
+      {},
+      { scopes: ["read"], timestamp: new Date(), requestId: "nat-rel" } as never,
+    )) as { success: boolean; note?: string };
+    expect(nativeRelRes.success).toBe(true);
+    expect(nativeRelRes.note).toBeUndefined();
+
+    nativeSpy.mockReturnValue(false);
+    execSpy.mockResolvedValue({
+      rows: [{ seq: 0, name: "main", file: "" }],
+    });
+    const wasmFileRes = (await dbListTool?.handler(
+      {},
+      { scopes: ["read"], timestamp: new Date(), requestId: "wasm-file" } as never,
+    )) as { success: boolean; note?: string };
+    expect(wasmFileRes.success).toBe(true);
+    expect(wasmFileRes.note).toContain("WASM virtual filesystem paths");
+
+    execSpy.mockRestore();
+    nativeSpy.mockRestore();
+    pathSpy.mockRestore();
   });
 
   it("preserves Code Mode API parity for indexStats and pragmaDatabaseList", async () => {
