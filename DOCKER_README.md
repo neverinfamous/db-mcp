@@ -14,7 +14,7 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 [![CI](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml)
 ![E2E](https://img.shields.io/badge/E2E-1192%20passing%20%C2%B7%200%20skipped-blue.svg)
 [![Benchmarks](https://img.shields.io/badge/Benchmarks-44_passed-brightgreen.svg)](https://github.com/neverinfamous/db-mcp/wiki/Performance-Tuning)
-[![Coverage](https://img.shields.io/badge/Coverage-81.78%25-yellowgreen.svg)](https://github.com/neverinfamous/db-mcp)
+[![Coverage](https://img.shields.io/badge/Coverage-81.77%25-yellowgreen.svg)](https://github.com/neverinfamous/db-mcp)
 
 **[GitHub](https://github.com/neverinfamous/db-mcp)** • **[Wiki](https://github.com/neverinfamous/db-mcp/wiki)** • **[Changelog](https://github.com/neverinfamous/db-mcp/blob/main/CHANGELOG.md)**
 
