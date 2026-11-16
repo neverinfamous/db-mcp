@@ -596,6 +596,72 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
       }),
     );
     expect(badJournal["success"]).toBe(false);
+
+    // Direct MCP calls must validate literal inputs deterministically without Code Mode swapping
+    const literalTempJournal = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "journal_mode", value: "temp" },
+      }),
+    );
+    expect(literalTempJournal["success"]).toBe(false);
+    expect(literalTempJournal["code"]).toBe("VALIDATION_ERROR");
+
+    const literalMainUserVersion = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "user_version", value: "main" },
+      }),
+    );
+    expect(literalMainUserVersion["success"]).toBe(false);
+    expect(literalMainUserVersion["code"]).toBe("SECURITY_ERROR");
+
+    const literalMainCacheSize = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "cache_size", value: "main" },
+      }),
+    );
+    expect(literalMainCacheSize["success"]).toBe(false);
+    expect(literalMainCacheSize["code"]).toBe("VALIDATION_ERROR");
+
+    // Empty-returning valid PRAGMAs (index_xinfo, mmap_size on temp/memory/WASM)
+    const emptyIndexXinfo = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "index_xinfo" },
+      }),
+    );
+    expect(emptyIndexXinfo["success"]).toBe(true);
+    expect(emptyIndexXinfo["value"]).toEqual([]);
+
+    const tempMmapRead = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "mmap_size", schema: "temp" },
+      }),
+    );
+    expect(tempMmapRead["success"]).toBe(true);
+    expect(tempMmapRead["value"]).toBeNull();
+
+    const tempMmapWrite = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "mmap_size", schema: "temp", value: 1048576 },
+      }),
+    );
+    expect(tempMmapWrite["success"]).toBe(true);
+    expect(tempMmapWrite["oldValue"]).toBeNull();
+    expect(tempMmapWrite["newValue"]).toBeNull();
+
+    const wasmMmapRead = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "mmap_size" },
+      }),
+    );
+    expect(wasmMmapRead["success"]).toBe(true);
+    expect(wasmMmapRead["value"]).toBeNull();
   });
 
   it("maintains Code Mode api.admin parity for pragmaOptimize and pragmaSettings", async () => {
@@ -617,6 +683,12 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
     expect(settingsRes).toMatchObject({
       success: true,
       newValue: -4000,
+    });
+
+    const swappedReadRes = await api.admin.pragmaSettings("cache_size", "temp");
+    expect(swappedReadRes).toMatchObject({
+      success: true,
+      pragma: "temp.cache_size",
     });
   });
 });

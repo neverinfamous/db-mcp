@@ -15,6 +15,7 @@ import { createTestAdapter, type TestAdapter } from "../utils/test-adapter.js";
 describe("Security: PRAGMA Operations", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -34,11 +35,19 @@ describe("Security: PRAGMA Operations", () => {
 
     // Get tools as a map
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
@@ -48,6 +57,14 @@ describe("Security: PRAGMA Operations", () => {
 
   function getTool(name: string) {
     const tool = tools.get(name);
+    if (!tool) {
+      throw new Error(`Tool ${name} not found`);
+    }
+    return tool;
+  }
+
+  function getCodeModeTool(name: string) {
+    const tool = codeModeTools.get(name);
     if (!tool) {
       throw new Error(`Tool ${name} not found`);
     }
@@ -369,10 +386,35 @@ describe("Security: PRAGMA Operations", () => {
       expect(Array.isArray(emptyFkCheck.value)).toBe(true);
     });
 
-    it("should resolve swapped attached-DB 3-arg and unknown-pragma parameters with canonical PRAGMA names", async () => {
+    it("should reject schema-named values literally on direct MCP calls without swapping", async () => {
+      const disallowedWriteSchemaVal = (await getTool("sqlite_pragma_settings")({
+        pragma: "user_version",
+        value: "main",
+      })) as { success: boolean; code?: string };
+      expect(disallowedWriteSchemaVal.success).toBe(false);
+      expect(disallowedWriteSchemaVal.code).toBe("SECURITY_ERROR");
+
+      const invalidJournalSchemaVal = (await getTool("sqlite_pragma_settings")({
+        pragma: "journal_mode",
+        value: "temp",
+      })) as { success: boolean; code?: string };
+      expect(invalidJournalSchemaVal.success).toBe(false);
+      expect(invalidJournalSchemaVal.code).toBe("VALIDATION_ERROR");
+
+      const invalidCacheSchemaVal = (await getTool("sqlite_pragma_settings")({
+        pragma: "cache_size",
+        value: "main",
+      })) as { success: boolean; code?: string };
+      expect(invalidCacheSchemaVal.success).toBe(false);
+      expect(invalidCacheSchemaVal.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("should resolve swapped attached-DB 3-arg and unknown-pragma parameters in Code Mode with canonical PRAGMA names", async () => {
       await adapter.rawQuery("ATTACH DATABASE ':memory:' AS test_pragma_sec");
       try {
-        const disallowedRotated = (await getTool("sqlite_pragma_settings")({
+        const disallowedRotated = (await getCodeModeTool(
+          "sqlite_pragma_settings",
+        )({
           pragma: "test_pragma_sec",
           value: "key",
           schema: "secret",
@@ -380,7 +422,7 @@ describe("Security: PRAGMA Operations", () => {
         expect(disallowedRotated.success).toBe(false);
         expect(disallowedRotated.error).toContain("test_pragma_sec.key");
 
-        const disallowedRotatedNumericStr = (await getTool(
+        const disallowedRotatedNumericStr = (await getCodeModeTool(
           "sqlite_pragma_settings",
         )({
           pragma: "test_pragma_sec",
@@ -392,7 +434,9 @@ describe("Security: PRAGMA Operations", () => {
           "test_pragma_sec.user_version",
         );
 
-        const unknownSwapped = (await getTool("sqlite_pragma_settings")({
+        const unknownSwapped = (await getCodeModeTool(
+          "sqlite_pragma_settings",
+        )({
           pragma: "test_pragma_sec",
           value: "unknown_pragma_xyz",
         })) as { success: boolean; error: string };

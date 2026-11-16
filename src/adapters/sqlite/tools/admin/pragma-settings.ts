@@ -123,7 +123,9 @@ export function createPragmaSettingsTool(
         let cleanPragmaName =
           (pragmaParts.length === 2 ? pragmaParts[1] : pragmaParts[0]) ?? "";
         let basePragmaName = cleanPragmaName.toLowerCase();
-        if (pragmaParts.length === 1) {
+        // [INVARIANT] Only apply positional/swapped (pragma, schema) or 3-arg rotation heuristics in Code Mode;
+        // direct MCP calls validate literal parameter bindings deterministically.
+        if (pragmaParts.length === 1 && _context.isCodeMode === true) {
           if (
             explicitSchema === undefined &&
             typeof targetValue === "string"
@@ -255,7 +257,9 @@ export function createPragmaSettingsTool(
 
           // Get old value first
           const oldResult = await adapter.executeQuery(`PRAGMA ${sqlPragma}`);
-          const oldValue = getPragmaValue(oldResult.rows, basePragmaName);
+          const oldValue =
+            getPragmaValue(oldResult.rows, basePragmaName) ??
+            (basePragmaName === "mmap_size" ? null : undefined);
 
           // skipValidation=true is passed here to bypass the strict regex checks in query-validation.ts
           // which normally block PRAGMA statements. This is safe because we've already enforced
@@ -267,7 +271,9 @@ export function createPragmaSettingsTool(
 
           // Verify new value
           const newResult = await adapter.executeQuery(`PRAGMA ${sqlPragma}`);
-          const newValue = getPragmaValue(newResult.rows, basePragmaName);
+          const newValue =
+            getPragmaValue(newResult.rows, basePragmaName) ??
+            (basePragmaName === "mmap_size" ? null : undefined);
 
           return {
             success: true,
@@ -307,8 +313,16 @@ export function createPragmaSettingsTool(
             });
           const value = getPragmaValue(result.rows, basePragmaName);
 
-          // SQLite returns 0 rows for unknown or write-only PRAGMAs
+          // SQLite returns 0 rows for unknown/write-only PRAGMAs, empty table/index inspections,
+          // and PRAGMA mmap_size on :memory:/temp/WASM databases without an mmap pager.
           if (value === undefined && (!result.rows || result.rows.length === 0)) {
+            if (basePragmaName === "mmap_size") {
+              return {
+                success: true,
+                pragma: canonicalPragma,
+                value: null,
+              };
+            }
             if (!ALLOWED_EMPTY_PRAGMAS.has(basePragmaName)) {
               throw new ValidationError(
                 `Unknown or write-only PRAGMA: '${canonicalPragma}'`,

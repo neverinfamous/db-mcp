@@ -30,6 +30,7 @@ export const ALLOWED_EMPTY_PRAGMAS = new Set([
   "foreign_key_list",
   "index_list",
   "index_info",
+  "index_xinfo",
   "table_info",
   "table_xinfo",
   "table_list",
@@ -319,7 +320,7 @@ export function validateAndFormatPragmaValue(
           },
         );
       }
-      return numVal;
+      return Object.is(numVal, -0) ? 0 : numVal;
     }
   }
 }
