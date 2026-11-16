@@ -46,7 +46,7 @@ export function createConstraintAnalysisTool(
     outputSchema: ConstraintAnalysisOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Constraint Analysis"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const input = ConstraintAnalysisSchema.parse(
           mapStrictAliases(params === undefined ? {} : params, {
@@ -71,7 +71,12 @@ export function createConstraintAnalysisTool(
             "Constraint analysis",
           );
           if (!resolved.ok) {
-            const swapped = coerceSwappedTableChecks(input.table, input.checks);
+            // [INVARIANT]: Only coerce swapped check names/wildcards from Code Mode
+            // positional args; direct MCP calls validate literal table names strictly.
+            const swapped =
+              context.isCodeMode === true
+                ? coerceSwappedTableChecks(input.table, input.checks)
+                : { coerced: false as const };
             if (swapped.coerced) {
               input.checks = swapped.checks;
               input.table = undefined;

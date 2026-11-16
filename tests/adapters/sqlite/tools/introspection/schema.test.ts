@@ -8,6 +8,9 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   CascadeSimulatorSchema,
   ConstraintAnalysisSchema,
@@ -16,14 +19,49 @@ import {
   SchemaSnapshotSchema,
   TopologicalSortSchema,
 } from "../../../../../src/adapters/sqlite/schemas/introspection.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
+import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { isRecord } from "../../../../../src/utils/type-guards.js";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../../utils/test-adapter.js";
 
+function parseMcpToolResponse(result: unknown): Record<string, unknown> {
+  if (!isRecord(result)) {
+    throw new Error("Unexpected MCP tool response shape");
+  }
+  if (isRecord(result["structuredContent"])) {
+    return result["structuredContent"];
+  }
+  if (!Array.isArray(result["content"])) {
+    throw new Error("Missing content in MCP tool response");
+  }
+  const first: unknown = result["content"][0];
+  if (
+    !isRecord(first) ||
+    first["type"] !== "text" ||
+    typeof first["text"] !== "string"
+  ) {
+    throw new Error("Missing text content in MCP tool response");
+  }
+  const match = /<database_output>\s*([\s\S]*?)\s*<\/database_output>/.exec(
+    first["text"],
+  );
+  const rawJson = match?.[1] ?? first["text"];
+  const parsed: unknown = JSON.parse(rawJson);
+  if (!isRecord(parsed)) {
+    throw new Error("Expected JSON object in MCP tool response text");
+  }
+  return parsed;
+}
+
 describe("Introspection Schema Tools", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -33,11 +71,16 @@ describe("Introspection Schema Tools", () => {
     });
 
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = { ...context, isCodeMode: true };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
 
     // Enable foreign keys (required for PRAGMA foreign_key_list)
@@ -73,6 +116,7 @@ describe("Introspection Schema Tools", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await adapter.disconnect();
   });
 
@@ -1197,8 +1241,18 @@ describe("Introspection Schema Tools", () => {
       expect(empRes.findings.some((f) => f.type === "unindexed_fk")).toBe(true);
       expect(empRes.findings.some((f) => f.type === "missing_fk")).toBe(false);
 
-      // Single string arg matching valid check name(s) when no table of that name exists
-      const checkFallbackRes = (await tools.get("sqlite_constraint_analysis")?.({
+      // Direct MCP calls validate literal table names strictly (no check-name swapping)
+      const directCheckNameRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "unindexed_fk",
+      })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(directCheckNameRes.success).toBe(false);
+      expect(directCheckNameRes.code).toBe("TABLE_NOT_FOUND");
+
+      // Code Mode (isCodeMode === true) preserves swapped check name(s) fallback
+      const checkFallbackRes = (await codeModeTools.get("sqlite_constraint_analysis")?.({
         table: "unindexed_fk",
       })) as {
         success: boolean;
@@ -1210,7 +1264,7 @@ describe("Introspection Schema Tools", () => {
         checkFallbackRes.findings.every((f) => f.type === "unindexed_fk"),
       ).toBe(true);
 
-      // Wildcard table fallback ("all" / "*") and user tables starting with "sqlite" + non-underscore
+      // Wildcard table fallback ("all" / "*") in Code Mode and user tables starting with "sqlite" + non-underscore
       await adapter.executeWriteQuery(
         `CREATE TABLE sqlite3_orders (
           id INTEGER PRIMARY KEY,
@@ -1226,7 +1280,16 @@ describe("Introspection Schema Tools", () => {
       expect(sqlite3FkRes.success).toBe(true);
       expect(sqlite3FkRes.findings.map((f) => f.type)).toEqual(["unindexed_fk"]);
 
-      const wildcardTableRes = (await tools.get("sqlite_constraint_analysis")?.({
+      const directWildcardRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "all",
+      })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(directWildcardRes.success).toBe(false);
+      expect(directWildcardRes.code).toBe("TABLE_NOT_FOUND");
+
+      const wildcardTableRes = (await codeModeTools.get("sqlite_constraint_analysis")?.({
         table: "all",
       })) as {
         success: boolean;
@@ -2007,6 +2070,106 @@ describe("Introspection Schema Tools", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();
+    });
+  });
+
+  // ===========================================================================
+  // MCP InMemoryTransport Registration & Code Mode Parity
+  // ===========================================================================
+
+  describe("MCP InMemoryTransport registration and isCodeMode gating", () => {
+    it("should validate literal inputs over MCP transport while keeping Code Mode parity", async () => {
+      const mcpServer = new McpServer({
+        name: "introspection-part3-test",
+        version: "1.0.0",
+      });
+      applyErrorPatch(mcpServer);
+      adapter.registerTools(mcpServer, parseToolFilter("introspection"));
+
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      const client = new Client({
+        name: "introspection-part3-client",
+        version: "1.0.0",
+      });
+
+      await Promise.all([
+        mcpServer.connect(serverTransport),
+        client.connect(clientTransport),
+      ]);
+
+      try {
+        // Direct MCP rejects check name passed as literal table name
+        const directSwappedCheck = parseMcpToolResponse(
+          await client.callTool({
+            name: "sqlite_constraint_analysis",
+            arguments: { table: "missing_pk" },
+          }),
+        );
+        expect(directSwappedCheck["success"]).toBe(false);
+        expect(directSwappedCheck["code"]).toBe("TABLE_NOT_FOUND");
+
+        // Direct MCP accepts valid table and check filters
+        const directValid = parseMcpToolResponse(
+          await client.callTool({
+            name: "sqlite_constraint_analysis",
+            arguments: { table: "employees", checks: ["unindexed_fk"] },
+          }),
+        );
+        expect(directValid["success"]).toBe(true);
+
+        // Direct MCP rejects unknown keys and invalid schema_diff endpoints with VALIDATION_ERROR
+        const directUnknownKey = parseMcpToolResponse(
+          await client.callTool({
+            name: "sqlite_constraint_analysis",
+            arguments: { unknownKey: true },
+          }),
+        );
+        expect(directUnknownKey["success"]).toBe(false);
+        expect(directUnknownKey["code"]).toBe("VALIDATION_ERROR");
+
+        const diffLive = parseMcpToolResponse(
+          await client.callTool({
+            name: "sqlite_schema_diff",
+            arguments: { baseline: "current", target: "current" },
+          }),
+        );
+        expect(diffLive["success"]).toBe(true);
+        expect(
+          (diffLive["summary"] as Record<string, unknown> | undefined)?.[
+            "severity"
+          ],
+        ).toBe("none");
+
+        const diffInvalid = parseMcpToolResponse(
+          await client.callTool({
+            name: "sqlite_schema_diff",
+            arguments: { baseline: "invalid", target: "current" },
+          }),
+        );
+        expect(diffInvalid["success"]).toBe(false);
+        expect(diffInvalid["code"]).toBe("VALIDATION_ERROR");
+
+        // Code Mode parity: positional check name & wildcard still resolve when isCodeMode === true
+        const api = createSqliteApi(adapter.getToolDefinitions(), {
+          timestamp: new Date(),
+          requestId: "introspection-part3-cm",
+          scopes: ["read", "write", "admin"],
+        });
+        const cmSingleCheck = (await api.introspection.constraintAnalysis(
+          "unindexed_fk",
+        )) as Record<string, unknown>;
+        expect(cmSingleCheck["success"]).toBe(true);
+        const cmFindings = cmSingleCheck["findings"] as Array<
+          Record<string, unknown>
+        >;
+        expect(cmFindings.length).toBeGreaterThan(0);
+        expect(cmFindings.every((f) => f["type"] === "unindexed_fk")).toBe(
+          true,
+        );
+      } finally {
+        await Promise.all([client.close(), mcpServer.close()]);
+      }
     });
   });
 });
