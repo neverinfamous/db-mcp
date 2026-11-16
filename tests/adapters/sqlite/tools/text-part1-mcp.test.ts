@@ -9,6 +9,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  isJsonbSupported,
+  setJsonbSupported,
+} from "../../../../src/adapters/sqlite/json-utils.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 import { createTestAdapter, type TestAdapter } from "../../../utils/test-adapter.js";
@@ -148,6 +153,17 @@ describe("Text Part 1 — MCP E2E (sqlite_regex_extract & sqlite_regex_match)", 
       [1, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com"],
     );
 
+    await adapter.executeWriteQuery(`
+      CREATE TABLE "mcp_dot.tbl" (
+        id INTEGER PRIMARY KEY,
+        "my.col" TEXT
+      )
+    `);
+    await adapter.executeWriteQuery(
+      `INSERT INTO "mcp_dot.tbl" (id, "my.col") VALUES (?, ?)`,
+      [1, "user@dot.dev"],
+    );
+
     mcpServer = new McpServer({ name: "test-text-part1", version: "1.0.0" });
     applyErrorPatch(mcpServer);
     adapter.registerTools(mcpServer, {
@@ -167,6 +183,7 @@ describe("Text Part 1 — MCP E2E (sqlite_regex_extract & sqlite_regex_match)", 
   });
 
   afterAll(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -580,5 +597,71 @@ describe("Text Part 1 — MCP E2E (sqlite_regex_extract & sqlite_regex_match)", 
     });
     expect(outOfRangeLimit.data["success"]).toBe(false);
     expect(outOfRangeLimit.data["code"]).toBe("VALIDATION_ERROR");
+
+    for (const invalidPatternCall of [
+      { table: "main.mcp_users", column: "email", pattern: "" },
+      { schema: "main", table: "mcp_users", column: "email", pattern: "" },
+      { table: "main.mcp_users", column: "email" },
+      { table: "mcp_dot.tbl", column: "my.col", pattern: "" },
+      { table: "mcp_dot.tbl", column: "my.col", regex: "" },
+      { table: "mcp_dot.tbl", column: "my.col" },
+    ]) {
+      const invalidExtract = await callToolJson(
+        "sqlite_regex_extract",
+        invalidPatternCall,
+      );
+      expect(invalidExtract.data["success"]).toBe(false);
+      expect(invalidExtract.data["code"]).toBe("VALIDATION_ERROR");
+
+      const invalidMatch = await callToolJson(
+        "sqlite_regex_match",
+        invalidPatternCall,
+      );
+      expect(invalidMatch.data["success"]).toBe(false);
+      expect(invalidMatch.data["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    const validDotted = await callToolJson("sqlite_regex_extract", {
+      table: "mcp_dot.tbl",
+      column: "my.col",
+      pattern: "@([a-z.]+)$",
+      groupIndex: 1,
+      includeRowData: false,
+    });
+    expect(validDotted.data["success"]).toBe(true);
+    expect(getMatches(validDotted.data).map((m) => m["extracted"])).toEqual([
+      "dot.dev",
+    ]);
+  });
+
+  it("handles SQLite < 3.45 / WASM fallback when isJsonbSupported() is false without invoking json_valid(col, 8)", async () => {
+    const originalJsonb = isJsonbSupported();
+    setJsonbSupported(false);
+    try {
+      const legacyExtractFull = await callToolJson("sqlite_regex_extract", {
+        table: "mcp_users",
+        column: "big_id",
+        pattern: "(\\d{4})$",
+        groupIndex: 1,
+        includeRowData: true,
+        limit: 2,
+      });
+      expect(legacyExtractFull.data["success"]).toBe(true);
+      const extractMatches = getMatches(legacyExtractFull.data);
+      expect(extractMatches.length).toBe(2);
+      expect(extractMatches[0]?.["big_id"]).toBe("9007199254740993");
+      expect(extractMatches[0]?.["extracted"]).toBe("0993");
+
+      const legacyMatchLite = await callToolJson("sqlite_regex_match", {
+        table: "mcp_users",
+        column: "email",
+        pattern: "^alice",
+        includeRowData: false,
+      });
+      expect(legacyMatchLite.data["success"]).toBe(true);
+      expect(getMatches(legacyMatchLite.data).length).toBe(1);
+    } finally {
+      setJsonbSupported(originalJsonb);
+    }
   });
 });

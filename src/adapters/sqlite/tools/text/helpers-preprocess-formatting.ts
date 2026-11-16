@@ -19,6 +19,25 @@ import {
   preprocessTextToolParams,
 } from "./helpers-preprocess-core.js";
 
+function isTupleOrWrappedTableInput(params: unknown): boolean {
+  const isSetLike = (v: unknown): v is Iterable<unknown> =>
+    v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+  const getCollectionLen = (v: unknown): number | undefined =>
+    Array.isArray(v) ? v.length : isSetLike(v) ? Array.from(v).length : undefined;
+  if (getCollectionLen(params) !== undefined) {
+    return true;
+  }
+  if (isRecord(params)) {
+    for (const key of ["table", "tableName", "table_name", "tbl"]) {
+      const len = getCollectionLen(params[key]);
+      if (len !== undefined && len > 1) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Preprocess parameters for regex tools (snake_case, aliases, conditions/whereClause polymorphism).
  */
@@ -26,14 +45,14 @@ export function preprocessRegexParams(
   params: unknown,
   methodName: "regexExtract" | "regexMatch" = "regexMatch",
 ): unknown {
+  const isPositionalTuple = isTupleOrWrappedTableInput(params);
   const unwrapped = unwrapTextTupleOrMapParams(params, methodName);
   const result = preprocessTextToolParams(unwrapped, REGEX_PARAM_ALIASES);
   if (
     isRecord(result) &&
+    isPositionalTuple &&
     (result["pattern"] === undefined ||
       result["pattern"] === null ||
-      (typeof result["pattern"] === "string" &&
-        result["pattern"].trim() === "") ||
       typeof result["pattern"] === "number" ||
       typeof result["pattern"] === "bigint" ||
       typeof result["pattern"] === "boolean") &&
@@ -51,7 +70,19 @@ export function preprocessRegexParams(
         (p) => p !== "",
       );
     }
+    const explicitSchema =
+      typeof result["schema"] === "string"
+        ? unquoteIdentifier(result["schema"].trim()).toLowerCase()
+        : "";
+    const firstPartLower = dotParts[0]
+      ? unquoteIdentifier(dotParts[0]).toLowerCase()
+      : "";
+    const isSchemaQualified =
+      dotParts.length === 2 &&
+      (["main", "temp"].includes(firstPartLower) ||
+        (explicitSchema !== "" && firstPartLower === explicitSchema));
     if (
+      !isSchemaQualified &&
       (dotParts.length === 2 || dotParts.length === 3) &&
       dotParts[0] &&
       dotParts[1]

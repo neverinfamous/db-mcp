@@ -533,6 +533,12 @@ describe("Text Part 1 — Strict Boundaries & Non-Plain Object Rejections", () =
         limit: 9007199254740993n,
       },
       { table: "test_users", column: "email", pattern: "a", conditions: [] },
+      { table: "main.test_users", column: "email", pattern: "" },
+      { schema: "main", table: "test_users", column: "email", pattern: "" },
+      { table: "main.test_users", column: "email" },
+      { table: "dot.test", column: "my.col", pattern: "" },
+      { table: "dot.test", column: "my.col", regex: "" },
+      { table: "dot.test", column: "my.col" },
     ];
 
     for (const invalid of invalidExtractInputs) {
@@ -542,6 +548,17 @@ describe("Text Part 1 — Strict Boundaries & Non-Plain Object Rejections", () =
           typeof v === "bigint" ? `${v.toString()}n` : v,
         ),
       ).toThrow();
+    }
+
+    for (const invalidMatch of [
+      { table: "main.test_users", column: "email", pattern: "" },
+      { schema: "main", table: "test_users", column: "email", pattern: "" },
+      { table: "main.test_users", column: "email" },
+      { table: "dot.test", column: "my.col", pattern: "" },
+      { table: "dot.test", column: "my.col", regex: "" },
+      { table: "dot.test", column: "my.col" },
+    ]) {
+      expect(() => RegexMatchValidationSchema.parse(invalidMatch)).toThrow();
     }
   });
 });

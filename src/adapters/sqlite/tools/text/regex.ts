@@ -7,6 +7,7 @@ import {
   resolveBareColumnName,
   buildRegexSelectSql,
   buildRegexWhereClause,
+  formatTextColumnValueExpr,
   sanitizeCleanRow,
   extractCellStringValues,
 } from "./helpers.js";
@@ -247,10 +248,9 @@ async function runChunkedRegexOperation(
   const regexColAlias = existingColumns.has("__mcp_regex_col__")
     ? "__mcp_internal_regex_col_99__"
     : "__mcp_regex_col__";
-  const colExpr = `CASE WHEN typeof(${quotedCol}) = 'blob' AND COALESCE(json_valid(${quotedCol}, 8), 0) = 1 THEN json(${quotedCol}) WHEN typeof(${quotedCol}) = 'integer' AND (${quotedCol} > 9007199254740991 OR ${quotedCol} < -9007199254740991) THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END`;
   const selectCols = input.includeRowData
-    ? `*, ${colExpr} AS ${regexColAlias}`
-    : `${colExpr} AS ${quotedCol}`;
+    ? `*, ${formatTextColumnValueExpr(quotedCol, regexColAlias)}`
+    : formatTextColumnValueExpr(quotedCol, quotedCol);
   let sql = await buildRegexSelectSql(adapter, table, tableCheck, selectCols);
 
   if (input.conditions || input.whereClause) {
