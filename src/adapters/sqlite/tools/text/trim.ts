@@ -27,7 +27,7 @@ import {
 import {
   VALID_TRIM_MODES,
   validateTableExists,
-  resolveTextValidateTableExists,
+  resolveTextTableTarget,
   validateColumnExists,
   getTableColumnSet,
   formatRegexTable,
@@ -38,6 +38,7 @@ import {
   truncateSurrogateSafe,
   buildAttachedCandidateTable,
 } from "./helpers.js";
+import { isJsonbSupported } from "../../json-utils.js";
 
 const DEFAULT_TRIM_WHITESPACE =
   " \t\n\r\x0b\x0c\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
@@ -98,6 +99,11 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
         const tryShiftSchemaTable = async (): Promise<
           { schema: string; table: string } | undefined
         > => {
+          // [INVARIANT] Explicit `schema` forbids table.column shifting so
+          // unknown schemas surface DATABASE_NOT_FOUND rather than TABLE_NOT_FOUND.
+          if (input.schema !== undefined) {
+            return undefined;
+          }
           let parsedTable = parseTableReference(effectiveTable);
           if (
             parsedTable.schema === undefined &&
@@ -246,12 +252,10 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
           const resolvedTarget = {
             table: effectiveTable,
             column: effectiveColumn,
+            schema: input.schema,
           };
           try {
-            tableCheck = await resolveTextValidateTableExists(
-              adapter,
-              resolvedTarget,
-            );
+            tableCheck = await resolveTextTableTarget(adapter, resolvedTarget);
             effectiveTable = resolvedTarget.table;
             effectiveColumn = resolvedTarget.column;
           } catch (err: unknown) {
@@ -310,7 +314,9 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
             trimFunc = "trim";
         }
 
-        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`;
+        const valExpr = isJsonbSupported()
+          ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END`
+          : column;
         const effectiveChars = effectiveCharacters ?? DEFAULT_TRIM_WHITESPACE;
         const trimExpr = `${trimFunc}(${valExpr}, ?) AS __mcp_trimmed__`;
         queryParams.push(effectiveChars);

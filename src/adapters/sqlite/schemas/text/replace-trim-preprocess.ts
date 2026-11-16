@@ -11,9 +11,82 @@ import {
   preprocessTrimParams,
 } from "../../tools/text/helpers-preprocess-formatting.js";
 import { preprocessTransformToolInput } from "./case-substring-preprocess.js";
+import { hasNonPlainObjectValue } from "./regex-preprocess.js";
 
 /** Sentinel emitted when input contains non-plain JS objects (`Date`, `RegExp`, TypedArray, `ArrayBuffer`). */
 export const INVALID_REPLACE_TRIM_INPUT = Symbol("INVALID_REPLACE_TRIM_INPUT");
+
+const isSetLike = (val: unknown): val is Iterable<unknown> =>
+  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
+
+const isMapLike = (val: unknown): val is Iterable<[unknown, unknown]> =>
+  val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
+
+/**
+ * Registration-layer number coercer for `sqlite_text_replace` and `sqlite_text_trim`.
+ * Coerces `null`/blank strings to `undefined`, single-item arrays/Sets, `-0` to `0`,
+ * and safe/finite integer strings/BigInts to `number` while preserving floats and
+ * out-of-range numbers so post-preprocess handler validation emits structured `VALIDATION_ERROR`.
+ */
+export function coerceReplaceTrimRegNumber(rawVal: unknown): unknown {
+  let val = rawVal;
+  if (isSetLike(val)) {
+    const arr = Array.from(val);
+    val = arr.length === 1 ? arr[0] : val;
+  } else if (Array.isArray(val) && val.length === 1) {
+    val = (val as unknown[])[0];
+  }
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (typeof val === "number") {
+    if (!Number.isFinite(val)) {
+      return String(val);
+    }
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    const num = Number(val);
+    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : String(val);
+  }
+  if (typeof val === "string") {
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim();
+    if (trimmed === "") {
+      return undefined;
+    }
+    if (!/^[+-]?\d+$/.test(trimmed)) {
+      return val;
+    }
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
+  }
+  return val;
+}
+
+/**
+ * Registration-layer `conditions` preprocessor for `sqlite_text_replace` and `sqlite_text_trim`.
+ * Converts `null` to `undefined`, rejects non-plain objects, unwraps `Set`/`Map`,
+ * and leaves arrays (including `[]`), object maps, and SQL/JSON strings intact
+ * so handler validation can normalize or emit structured `VALIDATION_ERROR`.
+ */
+export function coerceReplaceTrimConditionsReg(val: unknown): unknown {
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (hasNonPlainObjectValue(val)) {
+    return INVALID_REPLACE_TRIM_INPUT;
+  }
+  if (isSetLike(val)) {
+    return Array.from(val);
+  }
+  if (isMapLike(val)) {
+    return Object.fromEntries(val);
+  }
+  return val;
+}
 
 const BASE_REPLACE_TRIM_ALIASES_TO_DELETE: readonly string[] = [
   "tableName",

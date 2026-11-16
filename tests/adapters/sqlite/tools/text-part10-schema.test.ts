@@ -599,6 +599,77 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
       });
       expect(trimRegParsed["mode"]).toBeUndefined();
       expect(trimRegParsed["limit"]).toBeUndefined();
+
+      // Registration schemas must forward boundary/domain-invalid numbers and conditions
+      // variants to the handler rather than rejecting with raw MCP -32602 frames.
+      for (const regInput of [
+        { table: "users", column: "name", limit: 0 },
+        { table: "users", column: "name", limit: 10001 },
+        { table: "users", column: "name", limit: 1.5 },
+        { table: "users", column: "name", offset: -1 },
+        { table: "users", column: "name", offset: 1.5 },
+        { table: "users", column: "name", conditions: [] },
+        { table: "users", column: "name", conditions: "id = 1" },
+        { table: "users", column: "name", conditions: { id: 1 } },
+        {
+          table: "users",
+          column: "name",
+          conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+        },
+        {
+          table: "users",
+          column: "name",
+          conditions: [{ column: "", operator: "=", value: 1 }],
+        },
+      ]) {
+        expect(
+          TextTrimSchema.safeParse(regInput).success,
+          JSON.stringify(regInput),
+        ).toBe(true);
+      }
+
+      for (const regReplaceInput of [
+        {
+          table: "users",
+          column: "name",
+          search: "a",
+          replacement: "b",
+          expectedVersion: 1.5,
+        },
+        {
+          table: "users",
+          column: "name",
+          search: "a",
+          replacement: "b",
+          expectedVersion: Number.MAX_SAFE_INTEGER + 1,
+        },
+        {
+          table: "users",
+          column: "name",
+          search: "a",
+          replacement: "b",
+          conditions: [],
+        },
+        {
+          table: "users",
+          column: "name",
+          search: "a",
+          replacement: "b",
+          conditions: "id = 1",
+        },
+        {
+          table: "users",
+          column: "name",
+          search: "a",
+          replacement: "b",
+          conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+        },
+      ]) {
+        expect(
+          TextReplaceSchema.safeParse(regReplaceInput).success,
+          JSON.stringify(regReplaceInput),
+        ).toBe(true);
+      }
     });
 
     it("normalizes aliases, empty replacement preservation, unknown keys, non-plain guards, and idempotency", () => {

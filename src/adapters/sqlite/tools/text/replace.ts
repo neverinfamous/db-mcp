@@ -1,11 +1,12 @@
 import {
   validateTableExists,
-  resolveTextValidateTableExists,
+  resolveTextTableTarget,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
   buildRegexWhereClause,
 } from "./helpers.js";
+import { isJsonbSupported } from "../../json-utils.js";
 import { validateColumnExists } from "../column-validation.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -54,16 +55,22 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         let expectedVersion = input.expectedVersion;
 
         // Validate and quote identifiers, then verify target column exists in table schema
-        const resolvedTarget = { table: tableStr, column: columnStr };
+        const resolvedTarget = {
+          table: tableStr,
+          column: columnStr,
+          schema: input.schema,
+        };
         let tableCheck: Awaited<ReturnType<typeof validateTableExists>>;
         try {
-          tableCheck = await resolveTextValidateTableExists(
-            adapter,
-            resolvedTarget,
-          );
+          tableCheck = await resolveTextTableTarget(adapter, resolvedTarget);
           tableStr = resolvedTarget.table;
           columnStr = resolvedTarget.column;
         } catch (err: unknown) {
+          // [INVARIANT] Explicit `schema` forbids 5-arg positional fallback so
+          // unknown schemas surface DATABASE_NOT_FOUND rather than TABLE_NOT_FOUND.
+          if (input.schema !== undefined) {
+            throw err;
+          }
           let parsedTbl: ReturnType<typeof parseTableReference> | undefined;
           try {
             parsedTbl = parseTableReference(tableStr);
@@ -185,23 +192,32 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
           existingColumns,
         );
 
+        const jsonbSupported = isJsonbSupported();
         const isJsonbBlobExpr = `typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1`;
-        const valExpr = `CASE WHEN ${isJsonbBlobExpr} THEN json(${column}) ELSE ${column} END`;
-        const setExpr = `CASE WHEN ${isJsonbBlobExpr} THEN CASE WHEN COALESCE(json_valid(replace(json(${column}), ?, ?), 1), 0) = 1 THEN jsonb(replace(json(${column}), ?, ?)) ELSE replace(json(${column}), ?, ?) END ELSE replace(${column}, ?, ?) END`;
+        const valExpr = jsonbSupported
+          ? `CASE WHEN ${isJsonbBlobExpr} THEN json(${column}) ELSE ${column} END`
+          : column;
+        const setExpr = jsonbSupported
+          ? `CASE WHEN ${isJsonbBlobExpr} THEN CASE WHEN COALESCE(json_valid(replace(json(${column}), ?, ?), 1), 0) = 1 THEN jsonb(replace(json(${column}), ?, ?)) ELSE replace(json(${column}), ?, ?) END ELSE replace(${column}, ?, ?) END`
+          : `replace(${column}, ?, ?)`;
         const versionUpdate =
           expectedVersion !== undefined ? ", _version = _version + 1" : "";
 
         let sql = `UPDATE ${table} SET ${column} = ${setExpr}${versionUpdate}`;
-        queryParams.push(
-          searchStr,
-          replaceStr,
-          searchStr,
-          replaceStr,
-          searchStr,
-          replaceStr,
-          searchStr,
-          replaceStr,
-        );
+        if (jsonbSupported) {
+          queryParams.push(
+            searchStr,
+            replaceStr,
+            searchStr,
+            replaceStr,
+            searchStr,
+            replaceStr,
+            searchStr,
+            replaceStr,
+          );
+        } else {
+          queryParams.push(searchStr, replaceStr);
+        }
 
         const whereParts: string[] = [];
         if (whereSql !== "") {

@@ -13,11 +13,12 @@
  *   `SHADOW_TABLE_PROTECTED`, `DATABASE_NOT_FOUND`, `INVALID_IDENTIFIER`)
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 import { createTestAdapter } from "../../../utils/test-adapter.js";
@@ -148,6 +149,7 @@ describe("Text Part 10 MCP End-to-End Integration", () => {
     await client?.close();
     await mcpServer?.close();
     await adapter?.disconnect();
+    clearToolScopes();
   });
 
   it("exports complete tools/list JSON schemas for all 20 text-group tools", async () => {
@@ -559,5 +561,232 @@ describe("Text Part 10 MCP End-to-End Integration", () => {
       },
     );
     expect(replaceStrictReject.isError).toBe(true);
+  });
+});
+
+describe("sqlite_text_trim & sqlite_text_replace MCP boundary, schema, and domain errors", () => {
+  let adapter: SqliteAdapter | undefined;
+  let mcpServer: McpServer | undefined;
+  let client: Client | undefined;
+
+  beforeEach(async () => {
+    adapter = createTestAdapter();
+    await adapter.connect({ type: "sqlite", database: ":memory:" });
+    await adapter.executeWriteQuery(
+      "CREATE TABLE text_docs (id INTEGER PRIMARY KEY, title TEXT, body TEXT) STRICT",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO text_docs (id, title, body) VALUES (1, '  Doc One  ', 'Legacy SQLite text'), (2, '  Doc Two  ', 'Second row')",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TABLE text_occ (id INTEGER PRIMARY KEY, body TEXT, _version INTEGER NOT NULL DEFAULT 1) STRICT",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO text_occ (id, body, _version) VALUES (1, 'draft text', 1)",
+    );
+
+    mcpServer = new McpServer({
+      name: "text-replace-trim-boundary-server",
+      version: "1.0.0",
+    });
+    applyErrorPatch(mcpServer);
+    adapter.registerTools(mcpServer, {
+      raw: "text,-codemode",
+      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+      enabledGroups: new Set(["text"]),
+      excludedTools: new Set(),
+      includedTools: new Set(),
+    });
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    client = new Client({
+      name: "text-replace-trim-boundary-client",
+      version: "1.0.0",
+    });
+    await mcpServer.connect(serverTransport);
+    await client.connect(clientTransport);
+  });
+
+  afterEach(async () => {
+    clearToolScopes();
+    await client?.close();
+    await mcpServer?.close();
+    await adapter?.disconnect();
+  });
+
+  it("supports string/map conditions and enforces structured handler errors without raw -32602 leaks", async () => {
+    const trimStrCond = await callToolJson(client, "sqlite_text_trim", {
+      table: "text_docs",
+      column: "title",
+      conditions: "id = 1",
+    });
+    expect(trimStrCond.isError).toBe(false);
+    expect(trimStrCond.data).toMatchObject({
+      success: true,
+      rowCount: 1,
+      results: [{ rowid: 1, trimmed: "Doc One" }],
+    });
+
+    const replaceStrCond = await callToolJson(client, "sqlite_text_replace", {
+      table: "text_docs",
+      column: "body",
+      search: "Legacy",
+      replacement: "Modern",
+      conditions: "id = 1",
+    });
+    expect(replaceStrCond.isError).toBe(false);
+    expect(replaceStrCond.data).toMatchObject({
+      success: true,
+      rowsAffected: 1,
+    });
+
+    const trimNegativeCases: readonly [
+      string,
+      Record<string, unknown>,
+      string,
+    ][] = [
+      ["limit: 0", { table: "text_docs", column: "title", limit: 0 }, "VALIDATION_ERROR"],
+      ["limit: 10001", { table: "text_docs", column: "title", limit: 10001 }, "VALIDATION_ERROR"],
+      ["limit: 1.5", { table: "text_docs", column: "title", limit: 1.5 }, "VALIDATION_ERROR"],
+      ["offset: -1", { table: "text_docs", column: "title", offset: -1 }, "VALIDATION_ERROR"],
+      ["offset: 1.5", { table: "text_docs", column: "title", offset: 1.5 }, "VALIDATION_ERROR"],
+      ["conditions: []", { table: "text_docs", column: "title", conditions: [] }, "VALIDATION_ERROR"],
+      ["conditions: empty str", { table: "text_docs", column: "title", conditions: "" }, "VALIDATION_ERROR"],
+      [
+        "conditions invalid op",
+        {
+          table: "text_docs",
+          column: "title",
+          conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+        },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "conditions empty col",
+        {
+          table: "text_docs",
+          column: "title",
+          conditions: [{ column: "", operator: "=", value: 1 }],
+        },
+        "VALIDATION_ERROR",
+      ],
+      ["invalid mode", { table: "text_docs", column: "title", mode: "center" }, "VALIDATION_ERROR"],
+      ["missing schema", { table: "text_docs", schema: "missing_db", column: "title" }, "DATABASE_NOT_FOUND"],
+      ["blank schema", { table: "text_docs", schema: "", column: "title" }, "INVALID_IDENTIFIER"],
+      ["missing table", { table: "missing_tbl", column: "title" }, "TABLE_NOT_FOUND"],
+      ["missing column", { table: "text_docs", column: "missing_col" }, "COLUMN_NOT_FOUND"],
+    ];
+
+    for (const [label, args, expectedCode] of trimNegativeCases) {
+      const res = await callToolJson(client, "sqlite_text_trim", args);
+      expect(res.isError, `trim ${label} isError`).toBe(false);
+      expect(res.data["success"], `trim ${label} success`).toBe(false);
+      expect(res.data["code"], `trim ${label} code`).toBe(expectedCode);
+      expect(typeof res.data["recoverable"], `trim ${label} recoverable`).toBe(
+        "boolean",
+      );
+    }
+
+    const replaceNegativeCases: readonly [
+      string,
+      Record<string, unknown>,
+      string,
+    ][] = [
+      [
+        "conditions: []",
+        {
+          table: "text_docs",
+          column: "body",
+          search: "Modern",
+          replacement: "New",
+          conditions: [],
+        },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "conditions invalid op",
+        {
+          table: "text_docs",
+          column: "body",
+          search: "Modern",
+          replacement: "New",
+          conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+        },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "expectedVersion float",
+        {
+          table: "text_occ",
+          column: "body",
+          search: "draft",
+          replacement: "final",
+          expectedVersion: 1.5,
+        },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "expectedVersion > MAX_SAFE_INTEGER",
+        {
+          table: "text_occ",
+          column: "body",
+          search: "draft",
+          replacement: "final",
+          expectedVersion: Number.MAX_SAFE_INTEGER + 1,
+        },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "missing schema",
+        {
+          table: "text_docs",
+          schema: "missing_db",
+          column: "body",
+          search: "Modern",
+          replacement: "2",
+        },
+        "DATABASE_NOT_FOUND",
+      ],
+      [
+        "system table",
+        {
+          table: "sqlite_master",
+          column: "name",
+          search: "text",
+          replacement: "prod",
+        },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "empty search",
+        {
+          table: "text_docs",
+          column: "body",
+          search: "",
+          replacement: "x",
+        },
+        "VALIDATION_ERROR",
+      ],
+    ];
+
+    for (const [label, args, expectedCode] of replaceNegativeCases) {
+      const res = await callToolJson(client, "sqlite_text_replace", args);
+      expect(res.isError, `replace ${label} isError`).toBe(false);
+      expect(res.data["success"], `replace ${label} success`).toBe(false);
+      expect(res.data["code"], `replace ${label} code`).toBe(expectedCode);
+      expect(
+        typeof res.data["recoverable"],
+        `replace ${label} recoverable`,
+      ).toBe("boolean");
+    }
+
+    // Genuine unknown top-level key still rejected by MCP .strict() schema
+    const trimUnknown = await callToolJson(client, "sqlite_text_trim", {
+      table: "text_docs",
+      column: "title",
+      bogusUnknown: true,
+    });
+    expect(trimUnknown.isError).toBe(true);
   });
 });

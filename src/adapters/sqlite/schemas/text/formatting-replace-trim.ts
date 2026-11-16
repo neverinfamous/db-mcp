@@ -10,24 +10,59 @@
 import { z } from "zod";
 import {
   TextConditionsOptional,
-  TextLimitOptional,
-  TextNonNegativeIntOptional,
   TextStringOptional,
   TextStringOrArrayOptional,
   coerceNumber,
   nullToUndefined,
   sharedSplitConcatPostFields,
-  sharedSplitConcatRegistrationFields,
 } from "./formatting-split-concat.js";
 import {
-  TextSafeIntOptional,
   buildTransformColumnPostField,
   buildTransformColumnRegistrationFields,
 } from "./formatting-transforms.js";
 import {
+  coerceReplaceTrimConditionsReg,
+  coerceReplaceTrimRegNumber,
   preprocessReplaceToolInput,
   preprocessTrimToolInput,
 } from "./replace-trim-preprocess.js";
+
+const TextReplaceTrimRegNumberOptional = z.preprocess(
+  coerceReplaceTrimRegNumber,
+  z.number().optional(),
+);
+
+const TextConditionRegItemSchema = z.looseObject({
+  column: z
+    .string()
+    .optional()
+    .describe("Column name or expression to apply the condition against"),
+  operator: z
+    .string()
+    .optional()
+    .describe("SQL operator to use for the condition"),
+  value: z
+    .unknown()
+    .optional()
+    .describe("Value to compare against. Use arrays for IN/NOT IN operators"),
+  isExpression: z
+    .boolean()
+    .optional()
+    .describe(
+      "If true, the column is treated as an expression (e.g., json_extract(...)) and is not quoted",
+    ),
+});
+
+const TextReplaceTrimConditionsRegOptional = z.preprocess(
+  coerceReplaceTrimConditionsReg,
+  z
+    .union([
+      z.array(TextConditionRegItemSchema),
+      z.record(z.string(), z.unknown()),
+      z.string(),
+    ])
+    .optional(),
+);
 
 const sharedReplaceTrimTableAndWhereRegistrationFields = {
   table: TextStringOptional.describe("Table name"),
@@ -43,7 +78,9 @@ const sharedReplaceTrimTableAndWhereRegistrationFields = {
   alias: TextStringOptional.describe("Alias for schema"),
   column_name: TextStringOptional.describe("Alias for column"),
   column_names: TextStringOrArrayOptional.describe("Alias for column"),
-  conditions: TextConditionsOptional.describe("Optional WHERE conditions"),
+  conditions: TextReplaceTrimConditionsRegOptional.describe(
+    "Optional WHERE conditions",
+  ),
   condition: z.unknown().optional().describe("Alias for conditions"),
   filter: z.unknown().optional().describe("Alias for conditions"),
   whereClause: TextStringOptional.describe("Deprecated: Use conditions instead"),
@@ -77,11 +114,15 @@ export const TextReplaceSchema = z
     new_text: TextStringOptional.describe("Alias for replacement"),
     to: TextStringOptional.describe("Alias for replacement"),
     value: TextStringOptional.describe("Alias for replacement"),
-    expectedVersion: TextSafeIntOptional.describe(
+    expectedVersion: TextReplaceTrimRegNumberOptional.describe(
       "Expected row version for optimistic concurrency control",
     ),
-    expected_version: TextSafeIntOptional.describe("Alias for expectedVersion"),
-    version: TextSafeIntOptional.describe("Alias for expectedVersion"),
+    expected_version: TextReplaceTrimRegNumberOptional.describe(
+      "Alias for expectedVersion",
+    ),
+    version: TextReplaceTrimRegNumberOptional.describe(
+      "Alias for expectedVersion",
+    ),
   })
   .strict();
 
@@ -140,7 +181,6 @@ export const TextReplaceValidationSchema = z.preprocess(
  */
 export const TextTrimSchema = z
   .object({
-    ...sharedSplitConcatRegistrationFields,
     ...sharedReplaceTrimTableAndWhereRegistrationFields,
     ...buildTransformColumnRegistrationFields("Column to trim"),
     mode: TextStringOptional.describe(
@@ -158,11 +198,17 @@ export const TextTrimSchema = z
     char: TextStringOptional.describe("Alias for characters"),
     trimChars: TextStringOptional.describe("Alias for characters"),
     trim_chars: TextStringOptional.describe("Alias for characters"),
-    max_results: TextLimitOptional.describe("Alias for limit"),
-    max_rows: TextLimitOptional.describe("Alias for limit"),
-    top_k: TextLimitOptional.describe("Alias for limit"),
-    offset: TextNonNegativeIntOptional.describe("Offset for pagination"),
-    skip: TextNonNegativeIntOptional.describe("Alias for offset"),
+    limit: TextReplaceTrimRegNumberOptional.describe(
+      "Maximum number of rows to return",
+    ),
+    maxResults: TextReplaceTrimRegNumberOptional.describe("Alias for limit"),
+    max_results: TextReplaceTrimRegNumberOptional.describe("Alias for limit"),
+    maxRows: TextReplaceTrimRegNumberOptional.describe("Alias for limit"),
+    max_rows: TextReplaceTrimRegNumberOptional.describe("Alias for limit"),
+    topK: TextReplaceTrimRegNumberOptional.describe("Alias for limit"),
+    top_k: TextReplaceTrimRegNumberOptional.describe("Alias for limit"),
+    offset: TextReplaceTrimRegNumberOptional.describe("Offset for pagination"),
+    skip: TextReplaceTrimRegNumberOptional.describe("Alias for offset"),
   })
   .strict();
 
