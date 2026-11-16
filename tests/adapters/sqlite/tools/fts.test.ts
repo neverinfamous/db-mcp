@@ -1896,6 +1896,51 @@ describe("FTS Tools", () => {
         );
         expect(fsShadowColTerm?.["success"]).toBe(true);
         expect(fsShadowColTerm?.["rowCount"]).toBe(1);
+
+        // Named Code Mode & array-column calls must NOT treat query="main"|"aux_p10" as schema swap
+        await textApi["ftsCreate"]?.({
+          tableName: "schema_word_fts",
+          columns: ["title", "body"],
+        });
+        await adapter.executeWriteQuery(
+          `INSERT INTO schema_word_fts VALUES ('Body section', 'No schema word')`,
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO schema_word_fts VALUES ('Entry point', 'The main loop runs')`,
+        );
+        const namedMainSearch = await textApi["ftsSearch"]?.({
+          table: "schema_word_fts",
+          query: "main",
+          columns: ["body"],
+        });
+        expect(namedMainSearch?.["success"]).toBe(true);
+        expect(namedMainSearch?.["rowCount"]).toBe(1);
+        expect(
+          (namedMainSearch?.["results"] as Record<string, unknown>[])[0]?.[
+            "title"
+          ],
+        ).toBe("Entry point");
+
+        const posArrayMainSearch = await textApi["ftsSearch"]?.(
+          "schema_word_fts",
+          "main",
+          ["body"],
+        );
+        expect(posArrayMainSearch?.["success"]).toBe(true);
+        expect(posArrayMainSearch?.["rowCount"]).toBe(1);
+        expect(
+          (posArrayMainSearch?.["results"] as Record<string, unknown>[])[0]?.[
+            "title"
+          ],
+        ).toBe("Entry point");
+
+        const tupleSwappedShadow = (await tools.get("sqlite_fts_search")?.([
+          "articles_fts",
+          "aux_p10",
+          "title",
+        ])) as Record<string, unknown>;
+        expect(tupleSwappedShadow?.["success"]).toBe(true);
+        expect(tupleSwappedShadow?.["rowCount"]).toBe(1);
       } finally {
         await adapter.executeScript(`DETACH DATABASE aux_p10`);
       }

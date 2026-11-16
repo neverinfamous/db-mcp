@@ -33,6 +33,7 @@ import {
 } from "./fts-utils.js";
 import {
   isPlainRecord,
+  isPositionalFtsSearchInput,
   resolveFtsTableOrQualifiedColumn,
   buildFtsSelectColumns,
   loadFtsTableTargetContext,
@@ -59,11 +60,13 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
       let rawTableName = "";
       let createSql = "";
       try {
+        const isPositionalFts = isPositionalFtsSearchInput(params);
         let input: ReturnType<typeof FtsSearchValidationSchema.parse>;
         try {
           input = FtsSearchValidationSchema.parse(params ?? {});
         } catch (parseErr: unknown) {
           if (
+            isPositionalFts &&
             isPlainRecord(params) &&
             params["schema"] === undefined &&
             typeof params["table"] === "string" &&
@@ -107,7 +110,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
               : input.columns?.length === 1 && typeof input.columns[0] === "string"
                 ? input.columns[0]
                 : undefined;
-          if (input.schema === undefined && rawColsParam !== undefined && rawColsParam.trim() !== "") {
+          if (isPositionalFts && input.schema === undefined && rawColsParam !== undefined && rawColsParam.trim() !== "") {
             try {
               const shiftedRes = await resolveFtsTableOrQualifiedColumn(adapter, input.query, input.table, true);
               const shiftedInput = FtsSearchValidationSchema.parse({
@@ -151,7 +154,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Validate and resolve columns if specified
         let canonicalColumns: string[] | undefined;
-        if (input.columns?.length === 1 && input.schema === undefined) {
+        if (isPositionalFts && input.columns?.length === 1 && input.schema === undefined) {
           const swappedCtx = await trySwapSecondArgAsFtsSchema(adapter, input.table, input.query);
           if (swappedCtx !== undefined) {
             targetCtx = swappedCtx;
@@ -185,7 +188,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
                   resolveFtsColumn(col, targetCtx.validColumnsSearch, resolved.table, effectiveTableSchema).bareCol,
                 );
               } catch (colErr: unknown) {
-                if (colErr instanceof ResourceNotFoundError && input.schema === undefined && input.columns.length === 1) {
+                if (isPositionalFts && colErr instanceof ResourceNotFoundError && input.schema === undefined && input.columns.length === 1) {
                   targetCtx = await resolveSwappedSchemaFallbackContext(adapter, input.table, input.query, false, colErr);
                   resolved = targetCtx.resolved;
                   rawTableName = resolved.displayTable;

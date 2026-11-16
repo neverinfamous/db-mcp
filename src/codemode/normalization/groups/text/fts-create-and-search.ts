@@ -30,6 +30,18 @@ const toCamelRecord = (
   return result;
 };
 
+const POSITIONAL_FTS_SEARCH_PAYLOADS = new WeakSet();
+
+/** Mark positional multi-arg `ftsSearch` objects so only unlabelled calls swap schema/query. */
+export function markPositionalFtsSearchPayload(obj: object): void {
+  POSITIONAL_FTS_SEARCH_PAYLOADS.add(obj);
+}
+
+/** Check whether an object originated from positional `ftsSearch` mapping. */
+export function isPositionalFtsSearchPayload(val: unknown): boolean {
+  return typeof val === "object" && val !== null && POSITIONAL_FTS_SEARCH_PAYLOADS.has(val);
+}
+
 export function normalizeTextFtsCreateAndSearch(
   state: PositionalNormalizationState,
   methodName: string,
@@ -467,6 +479,9 @@ export function normalizeTextFtsCreateAndSearch(
           }
         }
         effectiveParamMapping = dynamicMapping;
+        if (!hasLeadingSchema && typeof args[2] === "string") {
+          markPositionalFtsSearchPayload(state.result);
+        }
       }
     }
   }

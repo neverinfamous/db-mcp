@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 import {
@@ -112,6 +113,17 @@ describe("Part 9 FTS Search & Rebuild MCP End-to-End", () => {
       CREATE VIRTUAL TABLE aux_db.aux_fts USING fts5(title, body);
       INSERT INTO aux_db.aux_fts (title, body) VALUES
         ('Aux FTS Item', 'Attached database search content');
+
+      CREATE VIRTUAL TABLE schema_word_fts USING fts5(title, body);
+      INSERT INTO schema_word_fts (rowid, title, body) VALUES
+        (1, 'Body guide', 'No match here'),
+        (2, 'Entry point', 'The main loop starts here'),
+        (3, 'Attached note', 'Search aux_db token here');
+
+      CREATE VIRTUAL TABLE temp.temp_word_fts USING fts5(title, body);
+      INSERT INTO temp.temp_word_fts (rowid, title, body) VALUES
+        (1, 'Body only', 'No match here'),
+        (2, 'Second entry', 'Matches temp token in body');
     `);
 
     const server = new McpServer({
@@ -144,6 +156,7 @@ describe("Part 9 FTS Search & Rebuild MCP End-to-End", () => {
     if (client !== undefined) await client.close();
     if (mcpServer !== undefined) await mcpServer.close();
     if (adapter !== undefined) await adapter.disconnect();
+    clearToolScopes();
   });
 
   it("exports non-erased strict tools/list schemas without required fields or defaults", async () => {
@@ -298,6 +311,72 @@ describe("Part 9 FTS Search & Rebuild MCP End-to-End", () => {
       });
       expect(missingCol.payload["success"]).toBe(false);
       expect(missingCol.payload["code"]).toBe("COLUMN_NOT_FOUND");
+    });
+
+    it("does not hijack named query/columns when query matches a SQLite schema name", async () => {
+      const mainArrayCol = await callMcpTool("sqlite_fts_search", {
+        table: "schema_word_fts",
+        query: "main",
+        columns: ["body"],
+      });
+      expect(mainArrayCol.payload["success"]).toBe(true);
+      expect(mainArrayCol.payload["rowCount"]).toBe(1);
+      const mainArrayRows = mainArrayCol.payload["results"] as Record<
+        string,
+        unknown
+      >[];
+      expect(mainArrayRows[0]?.["rowid"]).toBe(2);
+      expect(mainArrayRows[0]?.["title"]).toBe("Entry point");
+
+      const mainStringCol = await callMcpTool("sqlite_fts_search", {
+        table: "schema_word_fts",
+        query: "main",
+        columns: "body",
+      });
+      expect(mainStringCol.payload["success"]).toBe(true);
+      expect(mainStringCol.payload["rowCount"]).toBe(1);
+      const mainStringRows = mainStringCol.payload["results"] as Record<
+        string,
+        unknown
+      >[];
+      expect(mainStringRows[0]?.["rowid"]).toBe(2);
+
+      const tempQuery = await callMcpTool("sqlite_fts_search", {
+        table: "temp_word_fts",
+        query: "temp",
+        columns: ["body"],
+      });
+      expect(tempQuery.payload["success"]).toBe(true);
+      expect(tempQuery.payload["rowCount"]).toBe(1);
+      const tempRows = tempQuery.payload["results"] as Record<
+        string,
+        unknown
+      >[];
+      expect(tempRows[0]?.["rowid"]).toBe(2);
+
+      const auxQuery = await callMcpTool("sqlite_fts_search", {
+        table: "schema_word_fts",
+        query: "aux_db",
+        columns: ["body"],
+      });
+      expect(auxQuery.payload["success"]).toBe(true);
+      expect(auxQuery.payload["rowCount"]).toBe(1);
+
+      const mainBadCol = await callMcpTool("sqlite_fts_search", {
+        table: "schema_word_fts",
+        query: "main",
+        columns: ["nonexistent_col"],
+      });
+      expect(mainBadCol.payload["success"]).toBe(false);
+      expect(mainBadCol.payload["code"]).toBe("COLUMN_NOT_FOUND");
+
+      const namedMainTable = await callMcpTool("sqlite_fts_search", {
+        table: "main",
+        query: "schema_word_fts",
+        columns: "main",
+      });
+      expect(namedMainTable.payload["success"]).toBe(false);
+      expect(namedMainTable.payload["code"]).toBe("TABLE_NOT_FOUND");
     });
 
     it("handles malformed FTS5 queries, invalid cursor, empty query, regular/shadow/SpatiaLite tables, and explicit schema errors", async () => {

@@ -8,6 +8,7 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import { isPositionalFtsSearchPayload } from "../../../../codemode/normalization/groups/text/fts-create-and-search.js";
 import {
   resolveFtsTableTarget,
   verifyFts5Table,
@@ -25,6 +26,78 @@ export interface FtsTableTargetContext {
 
 export function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+function unwrapTupleCandidate(val: unknown): unknown[] | undefined {
+  if (Array.isArray(val)) {
+    return val.length === 1 ? unwrapTupleCandidate(val[0]) : val;
+  }
+  if (
+    val instanceof Set ||
+    Object.prototype.toString.call(val) === "[object Set]"
+  ) {
+    const arr = Array.from(val as Iterable<unknown>);
+    return arr.length === 1 ? unwrapTupleCandidate(arr[0]) : arr;
+  }
+  return undefined;
+}
+
+const EXPLICIT_FTS_QUERY_OR_COLUMN_KEYS = [
+  "query",
+  "search",
+  "searchTerm",
+  "search_term",
+  "term",
+  "q",
+  "text",
+  "match",
+  "columns",
+  "cols",
+  "columnNames",
+  "column_names",
+  "column",
+  "col",
+  "field",
+  "fields",
+] as const;
+
+/**
+ * Determine whether `params` originated from an unlabelled positional/tuple
+ * `ftsSearch` call where `args[1]`/`args[2]` could be `(schema, query)` instead
+ * of named `{ query, columns }` fields.
+ */
+export function isPositionalFtsSearchInput(params: unknown): boolean {
+  if (isPositionalFtsSearchPayload(params)) {
+    return !(
+      isPlainRecord(params) &&
+      (Array.isArray(params["columns"]) ||
+        params["columns"] instanceof Set ||
+        Object.prototype.toString.call(params["columns"]) === "[object Set]")
+    );
+  }
+  const directTuple = unwrapTupleCandidate(params);
+  if (directTuple !== undefined) {
+    return directTuple.length >= 3 && typeof directTuple[2] === "string";
+  }
+  if (isPlainRecord(params)) {
+    if (EXPLICIT_FTS_QUERY_OR_COLUMN_KEYS.some((k) => k in params)) {
+      return false;
+    }
+    for (const tblKey of [
+      "table",
+      "tableName",
+      "table_name",
+      "ftsTable",
+      "fts_table",
+      "tbl",
+    ]) {
+      const nestedTuple = unwrapTupleCandidate(params[tblKey]);
+      if (nestedTuple !== undefined && nestedTuple.length >= 3) {
+        return typeof nestedTuple[2] === "string";
+      }
+    }
+  }
+  return false;
 }
 
 export function splitUnquotedDots(ref: string): string[] {
