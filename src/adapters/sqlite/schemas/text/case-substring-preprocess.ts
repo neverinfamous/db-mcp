@@ -183,7 +183,7 @@ export function preprocessTransformToolInput(
   for (const [canonical, aliases] of config.stringAliases) {
     promoteMissingStringAlias(out, canonical, aliases);
   }
-  if (out["conditions"] === undefined) {
+  if (out["conditions"] === undefined || out["conditions"] === null) {
     promoteMissingStringAlias(out, "whereClause", ["where", "where_clause"]);
   }
   for (const [canonical, aliases] of config.valueAliases) {

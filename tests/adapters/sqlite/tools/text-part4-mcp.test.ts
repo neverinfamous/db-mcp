@@ -6,7 +6,7 @@
  * structured error handling over `McpServer` + `Client` + `InMemoryTransport` + `applyErrorPatch`.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -14,6 +14,7 @@ import {
   isJsonbSupported,
   setJsonbSupported,
 } from "../../../../src/adapters/sqlite/json-utils.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 import {
@@ -104,11 +105,24 @@ describe("Text Part 4 MCP End-to-End Tests (case & substring)", () => {
       CREATE TABLE mcp_blobs (
         id INTEGER PRIMARY KEY,
         raw_blob BLOB,
+        jdoc BLOB,
         big_int INTEGER
       )
     `);
     await adapter.executeWriteQuery(
-      "INSERT INTO mcp_blobs (id, raw_blob, big_int) VALUES (1, X'68656c6c6f', 9007199254740993)",
+      "INSERT INTO mcp_blobs (id, raw_blob, jdoc, big_int) VALUES (1, X'68656c6c6f', jsonb('{\"k\":\"Val\"}'), 9007199254740993)",
+    );
+
+    await adapter.executeWriteQuery(`
+      CREATE TABLE mcp_shadow (
+        id INTEGER PRIMARY KEY,
+        __mcp_rowid__ TEXT,
+        transformed TEXT,
+        substring TEXT
+      )
+    `);
+    await adapter.executeWriteQuery(
+      "INSERT INTO mcp_shadow (id, __mcp_rowid__, transformed, substring) VALUES (10, 'shadow_rid', 'AbCd', 'XyZ123')",
     );
 
     const longEmojiPrefix = `${"a".repeat(9999)}😀xyz`;
@@ -154,7 +168,12 @@ describe("Text Part 4 MCP End-to-End Tests (case & substring)", () => {
     ]);
   });
 
+  afterEach(() => {
+    clearToolScopes();
+  });
+
   afterAll(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -368,6 +387,46 @@ describe("Text Part 4 MCP End-to-End Tests (case & substring)", () => {
     expect(blobSub.data["success"]).toBe(true);
     expect(getResults(blobSub.data)).toEqual([{ rowid: 1, substring: "ell" }]);
 
+    const jbCase = await callToolJson("sqlite_text_case", {
+      table: "mcp_blobs",
+      column: "jdoc",
+      mode: "upper",
+    });
+    expect(jbCase.data["success"]).toBe(true);
+    expect(getResults(jbCase.data)).toEqual([
+      { rowid: 1, transformed: '{"K":"VAL"}' },
+    ]);
+
+    const jbSub = await callToolJson("sqlite_text_substring", {
+      table: "mcp_blobs",
+      column: "jdoc",
+      start: 2,
+      length: 5,
+    });
+    expect(jbSub.data["success"]).toBe(true);
+    expect(getResults(jbSub.data)).toEqual([{ rowid: 1, substring: '"k":"' }]);
+
+    const shadowCase = await callToolJson("sqlite_text_case", {
+      table: "mcp_shadow",
+      column: "transformed",
+      mode: "upper",
+    });
+    expect(shadowCase.data["success"]).toBe(true);
+    expect(getResults(shadowCase.data)).toEqual([
+      { rowid: 10, transformed: "ABCD" },
+    ]);
+
+    const shadowSub = await callToolJson("sqlite_text_substring", {
+      table: "mcp_shadow",
+      column: "substring",
+      start: 1,
+      length: 3,
+    });
+    expect(shadowSub.data["success"]).toBe(true);
+    expect(getResults(shadowSub.data)).toEqual([
+      { rowid: 10, substring: "XyZ" },
+    ]);
+
     const bigIntCase = await callToolJson("sqlite_text_case", {
       table: "mcp_blobs",
       column: "big_int",
@@ -402,8 +461,197 @@ describe("Text Part 4 MCP End-to-End Tests (case & substring)", () => {
       expect(getResults(legacySub.data)).toEqual([
         { rowid: 1, substring: "he" },
       ]);
+
+      const legacyJsonb = await callToolJson("sqlite_text_case", {
+        table: "mcp_blobs",
+        column: "jdoc",
+        mode: "upper",
+      });
+      expect(legacyJsonb.data["success"]).toBe(true);
     } finally {
       setJsonbSupported(originalJsonb);
+    }
+  });
+
+  it("supports snake_case aliases, string/map conditions, and handler VALIDATION_ERROR without raw -32602 leaks", async () => {
+    const snakeCaseRes = await callToolJson("sqlite_text_case", {
+      table_name: "mcp_users",
+      column_name: "email",
+      case_mode: "lower",
+      where_clause: "id > 0 AND id < 4",
+      max_results: 1,
+      skip: 1,
+    });
+    expect(snakeCaseRes.raw.isError).not.toBe(true);
+    expect(snakeCaseRes.data["success"]).toBe(true);
+    expect(getResults(snakeCaseRes.data)).toEqual([
+      { rowid: 2, transformed: "jane.smith@test.org" },
+    ]);
+
+    const snakeSubRes = await callToolJson("sqlite_text_substring", {
+      table_name: "mcp_users",
+      column_name: "username",
+      start_index: 1,
+      num_chars: 4,
+      conditions: "id = 1",
+      max_rows: 5,
+    });
+    expect(snakeSubRes.raw.isError).not.toBe(true);
+    expect(snakeSubRes.data["success"]).toBe(true);
+    expect(getResults(snakeSubRes.data)).toEqual([
+      { rowid: 1, substring: "john" },
+    ]);
+
+    const mapCondCase = await callToolJson("sqlite_text_case", {
+      table: "mcp_users",
+      column: "username",
+      mode: "upper",
+      conditions: { id: 1 },
+    });
+    expect(mapCondCase.raw.isError).not.toBe(true);
+    expect(mapCondCase.data["success"]).toBe(true);
+    expect(getResults(mapCondCase.data)).toEqual([
+      { rowid: 1, transformed: "JOHNDOE" },
+    ]);
+
+    const boundaryCases: readonly [
+      "sqlite_text_case" | "sqlite_text_substring",
+      string,
+      Record<string, unknown>,
+    ][] = [
+      [
+        "sqlite_text_case",
+        "limit: 0",
+        { table: "mcp_users", column: "username", mode: "upper", limit: 0 },
+      ],
+      [
+        "sqlite_text_case",
+        "limit: 10001",
+        { table: "mcp_users", column: "username", mode: "upper", limit: 10001 },
+      ],
+      [
+        "sqlite_text_case",
+        "limit: 1.5",
+        { table: "mcp_users", column: "username", mode: "upper", limit: 1.5 },
+      ],
+      [
+        "sqlite_text_case",
+        "offset: -1",
+        { table: "mcp_users", column: "username", mode: "upper", offset: -1 },
+      ],
+      [
+        "sqlite_text_case",
+        "offset: 1.5",
+        { table: "mcp_users", column: "username", mode: "upper", offset: 1.5 },
+      ],
+      [
+        "sqlite_text_case",
+        "conditions: []",
+        { table: "mcp_users", column: "username", mode: "upper", conditions: [] },
+      ],
+      [
+        "sqlite_text_case",
+        "conditions: empty str",
+        { table: "mcp_users", column: "username", mode: "upper", conditions: "" },
+      ],
+      [
+        "sqlite_text_case",
+        "conditions invalid op",
+        {
+          table: "mcp_users",
+          column: "username",
+          mode: "upper",
+          conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+        },
+      ],
+      [
+        "sqlite_text_case",
+        "conditions empty col",
+        {
+          table: "mcp_users",
+          column: "username",
+          mode: "upper",
+          conditions: [{ column: "", operator: "=", value: 1 }],
+        },
+      ],
+      [
+        "sqlite_text_case",
+        "conditions: null + blank where",
+        {
+          table: "mcp_users",
+          column: "username",
+          mode: "upper",
+          conditions: null,
+          where: "   ",
+        },
+      ],
+      [
+        "sqlite_text_substring",
+        "start: 1.5",
+        { table: "mcp_users", column: "username", start: 1.5 },
+      ],
+      [
+        "sqlite_text_substring",
+        "start > MAX_SAFE_INTEGER",
+        {
+          table: "mcp_users",
+          column: "username",
+          start: Number.MAX_SAFE_INTEGER + 1,
+        },
+      ],
+      [
+        "sqlite_text_substring",
+        "length: 2.5",
+        { table: "mcp_users", column: "username", start: 1, length: 2.5 },
+      ],
+      [
+        "sqlite_text_substring",
+        "length > MAX_SAFE_INTEGER",
+        {
+          table: "mcp_users",
+          column: "username",
+          start: 1,
+          length: Number.MAX_SAFE_INTEGER + 1,
+        },
+      ],
+      [
+        "sqlite_text_substring",
+        "limit: 0",
+        { table: "mcp_users", column: "username", start: 1, limit: 0 },
+      ],
+      [
+        "sqlite_text_substring",
+        "offset: -1",
+        { table: "mcp_users", column: "username", start: 1, offset: -1 },
+      ],
+      [
+        "sqlite_text_substring",
+        "conditions: []",
+        { table: "mcp_users", column: "username", start: 1, conditions: [] },
+      ],
+      [
+        "sqlite_text_substring",
+        "conditions invalid op",
+        {
+          table: "mcp_users",
+          column: "username",
+          start: 1,
+          conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+        },
+      ],
+    ];
+
+    for (const [toolName, label, args] of boundaryCases) {
+      const res = await callToolJson(toolName, args);
+      expect(res.raw.isError, `${toolName} ${label} isError`).not.toBe(true);
+      expect(res.data["success"], `${toolName} ${label} success`).toBe(false);
+      expect(res.data["code"], `${toolName} ${label} code`).toBe(
+        "VALIDATION_ERROR",
+      );
+      expect(
+        typeof res.data["recoverable"],
+        `${toolName} ${label} recoverable`,
+      ).toBe("boolean");
     }
   });
 

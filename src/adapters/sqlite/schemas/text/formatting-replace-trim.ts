@@ -11,82 +11,21 @@ import { z } from "zod";
 import {
   TextConditionsOptional,
   TextStringOptional,
-  TextStringOrArrayOptional,
   coerceNumber,
   nullToUndefined,
   sharedSplitConcatPostFields,
 } from "./formatting-split-concat.js";
 import {
+  TextTransformRegNumberOptional,
   buildTransformColumnPostField,
   buildTransformColumnRegistrationFields,
+  sharedTransformPaginationRegistrationFields,
+  sharedTransformTableAndWhereRegistrationFields,
 } from "./formatting-transforms.js";
 import {
-  coerceReplaceTrimConditionsReg,
-  coerceReplaceTrimRegNumber,
   preprocessReplaceToolInput,
   preprocessTrimToolInput,
 } from "./replace-trim-preprocess.js";
-
-const TextReplaceTrimRegNumberOptional = z.preprocess(
-  coerceReplaceTrimRegNumber,
-  z.number().optional(),
-);
-
-const TextConditionRegItemSchema = z.looseObject({
-  column: z
-    .string()
-    .optional()
-    .describe("Column name or expression to apply the condition against"),
-  operator: z
-    .string()
-    .optional()
-    .describe("SQL operator to use for the condition"),
-  value: z
-    .unknown()
-    .optional()
-    .describe("Value to compare against. Use arrays for IN/NOT IN operators"),
-  isExpression: z
-    .boolean()
-    .optional()
-    .describe(
-      "If true, the column is treated as an expression (e.g., json_extract(...)) and is not quoted",
-    ),
-});
-
-const TextReplaceTrimConditionsRegOptional = z.preprocess(
-  coerceReplaceTrimConditionsReg,
-  z
-    .union([
-      z.array(TextConditionRegItemSchema),
-      z.record(z.string(), z.unknown()),
-      z.string(),
-    ])
-    .optional(),
-);
-
-const sharedReplaceTrimTableAndWhereRegistrationFields = {
-  table: TextStringOptional.describe("Table name"),
-  tableName: TextStringOptional.describe("Legacy alias for table"),
-  table_name: TextStringOptional.describe("Alias for table"),
-  name: TextStringOptional.describe("Alias for table"),
-  tbl: TextStringOptional.describe("Alias for table"),
-  schema: TextStringOptional.describe(
-    "Optional database schema alias (e.g., 'main', 'temp', or attached database)",
-  ),
-  database: TextStringOptional.describe("Alias for schema"),
-  db: TextStringOptional.describe("Alias for schema"),
-  alias: TextStringOptional.describe("Alias for schema"),
-  column_name: TextStringOptional.describe("Alias for column"),
-  column_names: TextStringOrArrayOptional.describe("Alias for column"),
-  conditions: TextReplaceTrimConditionsRegOptional.describe(
-    "Optional WHERE conditions",
-  ),
-  condition: z.unknown().optional().describe("Alias for conditions"),
-  filter: z.unknown().optional().describe("Alias for conditions"),
-  whereClause: TextStringOptional.describe("Deprecated: Use conditions instead"),
-  where_clause: TextStringOptional.describe("Alias for whereClause"),
-  where: z.unknown().optional().describe("Alias for whereClause or conditions"),
-};
 
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_text_replace`.
@@ -96,7 +35,7 @@ const sharedReplaceTrimTableAndWhereRegistrationFields = {
  */
 export const TextReplaceSchema = z
   .object({
-    ...sharedReplaceTrimTableAndWhereRegistrationFields,
+    ...sharedTransformTableAndWhereRegistrationFields,
     ...buildTransformColumnRegistrationFields("Column to update"),
     search: TextStringOptional.describe("Text to search for"),
     searchPattern: TextStringOptional.describe("Legacy alias for search"),
@@ -114,13 +53,13 @@ export const TextReplaceSchema = z
     new_text: TextStringOptional.describe("Alias for replacement"),
     to: TextStringOptional.describe("Alias for replacement"),
     value: TextStringOptional.describe("Alias for replacement"),
-    expectedVersion: TextReplaceTrimRegNumberOptional.describe(
+    expectedVersion: TextTransformRegNumberOptional.describe(
       "Expected row version for optimistic concurrency control",
     ),
-    expected_version: TextReplaceTrimRegNumberOptional.describe(
+    expected_version: TextTransformRegNumberOptional.describe(
       "Alias for expectedVersion",
     ),
-    version: TextReplaceTrimRegNumberOptional.describe(
+    version: TextTransformRegNumberOptional.describe(
       "Alias for expectedVersion",
     ),
   })
@@ -181,7 +120,8 @@ export const TextReplaceValidationSchema = z.preprocess(
  */
 export const TextTrimSchema = z
   .object({
-    ...sharedReplaceTrimTableAndWhereRegistrationFields,
+    ...sharedTransformTableAndWhereRegistrationFields,
+    ...sharedTransformPaginationRegistrationFields,
     ...buildTransformColumnRegistrationFields("Column to trim"),
     mode: TextStringOptional.describe(
       "Trim mode: 'both', 'left', or 'right' (default: 'both')",
@@ -198,17 +138,6 @@ export const TextTrimSchema = z
     char: TextStringOptional.describe("Alias for characters"),
     trimChars: TextStringOptional.describe("Alias for characters"),
     trim_chars: TextStringOptional.describe("Alias for characters"),
-    limit: TextReplaceTrimRegNumberOptional.describe(
-      "Maximum number of rows to return",
-    ),
-    maxResults: TextReplaceTrimRegNumberOptional.describe("Alias for limit"),
-    max_results: TextReplaceTrimRegNumberOptional.describe("Alias for limit"),
-    maxRows: TextReplaceTrimRegNumberOptional.describe("Alias for limit"),
-    max_rows: TextReplaceTrimRegNumberOptional.describe("Alias for limit"),
-    topK: TextReplaceTrimRegNumberOptional.describe("Alias for limit"),
-    top_k: TextReplaceTrimRegNumberOptional.describe("Alias for limit"),
-    offset: TextReplaceTrimRegNumberOptional.describe("Offset for pagination"),
-    skip: TextReplaceTrimRegNumberOptional.describe("Alias for offset"),
   })
   .strict();
 

@@ -13,6 +13,10 @@ import {
   preprocessSubstringToolInput,
 } from "./case-substring-preprocess.js";
 import { preprocessNormalizeToolInput } from "./normalize-validate-preprocess.js";
+import {
+  coerceReplaceTrimConditionsReg,
+  coerceReplaceTrimRegNumber,
+} from "./replace-trim-preprocess.js";
 
 const TextSafeInt = z.preprocess(
   coerceNumber,
@@ -28,6 +32,81 @@ export const TextSafeIntOptional = z.preprocess(
     .max(Number.MAX_SAFE_INTEGER)
     .optional(),
 );
+
+export const TextTransformRegNumberOptional = z.preprocess(
+  coerceReplaceTrimRegNumber,
+  z.number().optional(),
+);
+
+const TextConditionRegItemSchema = z.looseObject({
+  column: z
+    .string()
+    .optional()
+    .describe("Column name or expression to apply the condition against"),
+  operator: z
+    .string()
+    .optional()
+    .describe("SQL operator to use for the condition"),
+  value: z
+    .unknown()
+    .optional()
+    .describe("Value to compare against. Use arrays for IN/NOT IN operators"),
+  isExpression: z
+    .boolean()
+    .optional()
+    .describe(
+      "If true, the column is treated as an expression (e.g., json_extract(...)) and is not quoted",
+    ),
+});
+
+export const TextTransformConditionsRegOptional = z.preprocess(
+  coerceReplaceTrimConditionsReg,
+  z
+    .union([
+      z.array(TextConditionRegItemSchema),
+      z.record(z.string(), z.unknown()),
+      z.string(),
+    ])
+    .optional(),
+);
+
+export const sharedTransformTableAndWhereRegistrationFields = {
+  table: TextStringOptional.describe("Table name"),
+  tableName: TextStringOptional.describe("Legacy alias for table"),
+  table_name: TextStringOptional.describe("Alias for table"),
+  name: TextStringOptional.describe("Alias for table"),
+  tbl: TextStringOptional.describe("Alias for table"),
+  schema: TextStringOptional.describe(
+    "Optional database schema alias (e.g., 'main', 'temp', or attached database)",
+  ),
+  database: TextStringOptional.describe("Alias for schema"),
+  db: TextStringOptional.describe("Alias for schema"),
+  alias: TextStringOptional.describe("Alias for schema"),
+  column_name: TextStringOptional.describe("Alias for column"),
+  column_names: TextStringOrArrayOptional.describe("Alias for column"),
+  conditions: TextTransformConditionsRegOptional.describe(
+    "Optional WHERE conditions",
+  ),
+  condition: z.unknown().optional().describe("Alias for conditions"),
+  filter: z.unknown().optional().describe("Alias for conditions"),
+  whereClause: TextStringOptional.describe("Deprecated: Use conditions instead"),
+  where_clause: TextStringOptional.describe("Alias for whereClause"),
+  where: z.unknown().optional().describe("Alias for whereClause or conditions"),
+};
+
+export const sharedTransformPaginationRegistrationFields = {
+  limit: TextTransformRegNumberOptional.describe(
+    "Maximum number of rows to return",
+  ),
+  maxResults: TextTransformRegNumberOptional.describe("Alias for limit"),
+  max_results: TextTransformRegNumberOptional.describe("Alias for limit"),
+  maxRows: TextTransformRegNumberOptional.describe("Alias for limit"),
+  max_rows: TextTransformRegNumberOptional.describe("Alias for limit"),
+  topK: TextTransformRegNumberOptional.describe("Alias for limit"),
+  top_k: TextTransformRegNumberOptional.describe("Alias for limit"),
+  offset: TextTransformRegNumberOptional.describe("Offset for pagination"),
+  skip: TextTransformRegNumberOptional.describe("Alias for offset"),
+};
 
 export function buildTransformColumnRegistrationFields(columnDescription: string): {
   column: typeof TextStringOptional;
@@ -87,6 +166,7 @@ export const TextSubstringOutputSchema = z
 
 const sharedCaseModeAliases = {
   caseMode: TextStringOptional.describe("Alias for mode"),
+  case_mode: TextStringOptional.describe("Alias for mode"),
   case: TextStringOptional.describe("Alias for mode"),
   type: TextStringOptional.describe("Alias for mode"),
   operation: TextStringOptional.describe("Alias for mode"),
@@ -104,7 +184,8 @@ const sharedCaseModeAliases = {
  */
 export const TextCaseSchema = z
   .object({
-    ...sharedSplitConcatRegistrationFields,
+    ...sharedTransformTableAndWhereRegistrationFields,
+    ...sharedTransformPaginationRegistrationFields,
     ...buildTransformColumnRegistrationFields("Column to transform"),
     mode: TextStringOptional.describe("Case transformation: 'upper' or 'lower'"),
     ...sharedCaseModeAliases,
@@ -125,19 +206,22 @@ export const TextCaseValidationSchema = z.preprocess(
 );
 
 const sharedSubstringStartAliases = {
-  startIndex: TextSafeIntOptional.describe("Alias for start"),
-  startPos: TextSafeIntOptional.describe("Alias for start"),
-  position: TextSafeIntOptional.describe("Alias for start"),
-  pos: TextSafeIntOptional.describe("Alias for start"),
-  from: TextSafeIntOptional.describe("Alias for start"),
-  index: TextSafeIntOptional.describe("Alias for start"),
+  startIndex: TextTransformRegNumberOptional.describe("Alias for start"),
+  start_index: TextTransformRegNumberOptional.describe("Alias for start"),
+  startPos: TextTransformRegNumberOptional.describe("Alias for start"),
+  start_pos: TextTransformRegNumberOptional.describe("Alias for start"),
+  position: TextTransformRegNumberOptional.describe("Alias for start"),
+  pos: TextTransformRegNumberOptional.describe("Alias for start"),
+  from: TextTransformRegNumberOptional.describe("Alias for start"),
+  index: TextTransformRegNumberOptional.describe("Alias for start"),
 };
 
 const sharedSubstringLengthAliases = {
-  len: TextSafeIntOptional.describe("Alias for length"),
-  count: TextSafeIntOptional.describe("Alias for length"),
-  size: TextSafeIntOptional.describe("Alias for length"),
-  numChars: TextSafeIntOptional.describe("Alias for length"),
+  len: TextTransformRegNumberOptional.describe("Alias for length"),
+  count: TextTransformRegNumberOptional.describe("Alias for length"),
+  size: TextTransformRegNumberOptional.describe("Alias for length"),
+  numChars: TextTransformRegNumberOptional.describe("Alias for length"),
+  num_chars: TextTransformRegNumberOptional.describe("Alias for length"),
 };
 
 /**
@@ -148,13 +232,14 @@ const sharedSubstringLengthAliases = {
  */
 export const TextSubstringSchema = z
   .object({
-    ...sharedSplitConcatRegistrationFields,
+    ...sharedTransformTableAndWhereRegistrationFields,
+    ...sharedTransformPaginationRegistrationFields,
     ...buildTransformColumnRegistrationFields("Column to extract from"),
-    start: TextSafeIntOptional.describe(
+    start: TextTransformRegNumberOptional.describe(
       "Start position (1-indexed; negative counts from end)",
     ),
     ...sharedSubstringStartAliases,
-    length: TextSafeIntOptional.describe(
+    length: TextTransformRegNumberOptional.describe(
       "Number of characters (omit for remainder; negative extracts before start)",
     ),
     ...sharedSubstringLengthAliases,

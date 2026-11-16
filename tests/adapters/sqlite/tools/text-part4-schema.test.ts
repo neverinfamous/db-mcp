@@ -36,14 +36,17 @@ function toJsonSchemaRecord(schema: z.ZodType): Record<string, unknown> {
 const COMMON_REGISTRATION_KEYS = [
   "table",
   "tableName",
+  "table_name",
   "name",
   "tbl",
   "column",
   "columnName",
+  "column_name",
   "col",
   "field",
   "columns",
   "columnNames",
+  "column_names",
   "cols",
   "fields",
   "schema",
@@ -54,11 +57,15 @@ const COMMON_REGISTRATION_KEYS = [
   "condition",
   "filter",
   "whereClause",
+  "where_clause",
   "where",
   "limit",
   "maxResults",
+  "max_results",
   "maxRows",
+  "max_rows",
   "topK",
+  "top_k",
   "offset",
   "skip",
 ] as const;
@@ -67,10 +74,19 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
   it("exports strict non-clobbering input JSON schemas for TextCaseSchema and TextSubstringSchema", () => {
     const caseJson = toJsonSchemaRecord(TextCaseSchema);
     const subJson = toJsonSchemaRecord(TextSubstringSchema);
+    const caseInputJson = z.toJSONSchema(TextCaseSchema, { io: "input" });
+    const subInputJson = z.toJSONSchema(TextSubstringSchema, { io: "input" });
+    expect(isRecord(caseInputJson) && isRecord(subInputJson)).toBe(true);
 
     for (const [label, json] of [
       ["TextCaseSchema", caseJson],
       ["TextSubstringSchema", subJson],
+      ...(isRecord(caseInputJson)
+        ? ([["TextCaseSchema(input)", caseInputJson]] as const)
+        : []),
+      ...(isRecord(subInputJson)
+        ? ([["TextSubstringSchema(input)", subInputJson]] as const)
+        : []),
     ] as const) {
       expect(json["type"], label).toBe("object");
       expect(json["additionalProperties"], label).toBe(false);
@@ -92,15 +108,11 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
                 propSchema["description"].trim().length > 0,
               `${label}.${propName} missing description`,
             ).toBe(true);
+            expect(
+              propSchema["default"],
+              `${label}.${propName} should not set JSON Schema default`,
+            ).toBeUndefined();
           }
-        }
-        const limitProp = props["limit"];
-        expect(isRecord(limitProp)).toBe(true);
-        if (isRecord(limitProp)) {
-          expect(
-            limitProp["default"],
-            `${label}.limit should not set JSON Schema default`,
-          ).toBeUndefined();
         }
       }
     }
@@ -112,6 +124,7 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
         ...COMMON_REGISTRATION_KEYS,
         "mode",
         "caseMode",
+        "case_mode",
         "case",
         "type",
         "operation",
@@ -134,7 +147,9 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
         ...COMMON_REGISTRATION_KEYS,
         "start",
         "startIndex",
+        "start_index",
         "startPos",
+        "start_pos",
         "position",
         "pos",
         "from",
@@ -144,11 +159,80 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
         "count",
         "size",
         "numChars",
+        "num_chars",
       ]) {
         expect(subProps[key], `TextSubstringSchema.${key}`).toBeDefined();
       }
       expect(subProps["mode"]).toBeUndefined();
       expect(subProps["delimiter"]).toBeUndefined();
+    }
+
+    // Registration schemas must forward boundary/domain-invalid numbers, conditions variants,
+    // and snake_case aliases to the handler rather than rejecting with raw MCP -32602 frames.
+    for (const regCaseInput of [
+      { table_name: "users", column_name: "name", case_mode: "upper" },
+      { table: "users", column: "name", mode: "upper", limit: 0 },
+      { table: "users", column: "name", mode: "upper", limit: 10001 },
+      { table: "users", column: "name", mode: "upper", limit: 1.5 },
+      { table: "users", column: "name", mode: "upper", offset: -1 },
+      { table: "users", column: "name", mode: "upper", offset: 1.5 },
+      { table: "users", column: "name", mode: "upper", conditions: [] },
+      { table: "users", column: "name", mode: "upper", conditions: "" },
+      { table: "users", column: "name", mode: "upper", conditions: "id = 1" },
+      { table: "users", column: "name", mode: "upper", conditions: { id: 1 } },
+      {
+        table: "users",
+        column: "name",
+        mode: "upper",
+        conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+      },
+      {
+        table: "users",
+        column: "name",
+        mode: "upper",
+        conditions: [{ column: "", operator: "=", value: 1 }],
+      },
+    ]) {
+      expect(
+        TextCaseSchema.safeParse(regCaseInput).success,
+        `TextCaseSchema ${JSON.stringify(regCaseInput)}`,
+      ).toBe(true);
+    }
+
+    for (const regSubInput of [
+      {
+        table_name: "users",
+        column_name: "name",
+        start_index: 1,
+        num_chars: 3,
+      },
+      { table: "users", column: "name", start: 1.5 },
+      { table: "users", column: "name", start: Number.MAX_SAFE_INTEGER + 1 },
+      { table: "users", column: "name", start: Number.MIN_SAFE_INTEGER - 1 },
+      { table: "users", column: "name", start: 1, length: 2.5 },
+      {
+        table: "users",
+        column: "name",
+        start: 1,
+        length: Number.MAX_SAFE_INTEGER + 1,
+      },
+      { table: "users", column: "name", start: 1, limit: 0 },
+      { table: "users", column: "name", start: 1, limit: 10001 },
+      { table: "users", column: "name", start: 1, offset: -1 },
+      { table: "users", column: "name", start: 1, conditions: [] },
+      { table: "users", column: "name", start: 1, conditions: "id = 1" },
+      { table: "users", column: "name", start: 1, conditions: { id: 1 } },
+      {
+        table: "users",
+        column: "name",
+        start: 1,
+        conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+      },
+    ]) {
+      expect(
+        TextSubstringSchema.safeParse(regSubInput).success,
+        `TextSubstringSchema ${JSON.stringify(regSubInput)}`,
+      ).toBe(true);
     }
   });
 
@@ -456,6 +540,13 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
       { table: "   ", column: "username", mode: "upper" },
       { table: "test_users", column: " ", mode: "upper" },
       { table: "test_users", column: "username", mode: "upper", whereClause: "   " },
+      {
+        table: "test_users",
+        column: "username",
+        mode: "upper",
+        conditions: null,
+        where: "   ",
+      },
       { table: "test_users", column: "username", mode: "upper", conditions: [] },
       { table: "test_users", column: "username", mode: "upper", limit: 0 },
       { table: "test_users", column: "username", mode: "upper", limit: 10001 },
