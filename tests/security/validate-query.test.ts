@@ -293,4 +293,66 @@ describe("DatabaseAdapter.validateQuery Security", () => {
       expect(() => adapter.testValidateQuery("   ", true)).not.toThrow();
     });
   });
+
+  describe("single-statement semicolon optimization and regression guards", () => {
+    it("should allow trailing semicolons and semicolons inside literals, identifiers, and comments", () => {
+      expect(() =>
+        adapter.testValidateQuery("SELECT * FROM users;   ", true),
+      ).not.toThrow();
+      expect(() =>
+        adapter.testValidateQuery(
+          "SELECT '; DROP TABLE users' FROM users",
+          true,
+        ),
+      ).not.toThrow();
+      expect(() =>
+        adapter.testValidateQuery('SELECT "a;b" FROM [c;d]', true),
+      ).not.toThrow();
+      expect(() =>
+        adapter.testValidateQuery("SELECT 1 -- ; DROP TABLE users", true),
+      ).not.toThrow();
+      expect(() =>
+        adapter.testValidateQuery("SELECT /* ; DROP TABLE users */ 1", true),
+      ).not.toThrow();
+    });
+
+    it("should reject stacked statements separated by internal semicolons", () => {
+      expect(() =>
+        adapter.testValidateQuery("SELECT 1; SELECT 2", true),
+      ).toThrow(/Multiple stacked statements/);
+      expect(() =>
+        adapter.testValidateQuery("SELECT 1; VALUES (2)", true),
+      ).toThrow(/Multiple stacked statements/);
+      expect(() =>
+        adapter.testValidateQuery("SELECT 1; END", true),
+      ).toThrow(/Multiple stacked statements/);
+    });
+
+    it("should allow single CREATE TRIGGER body semicolons in write mode and block trailing stacked DDL", () => {
+      expect(() =>
+        adapter.testValidateQuery(
+          "CREATE TRIGGER audit_ins AFTER INSERT ON items BEGIN INSERT INTO audit VALUES (NEW.id); END;",
+          false,
+        ),
+      ).not.toThrow();
+
+      expect(() =>
+        adapter.testValidateQuery(
+          "CREATE TRIGGER audit_ins AFTER INSERT ON items BEGIN INSERT INTO audit VALUES (NEW.id); END; DROP TABLE users",
+          false,
+        ),
+      ).toThrow(/Multiple stacked statements/);
+    });
+
+    it("should validate 200 deeply nested SELECT queries without PEG backtracking stalls", () => {
+      const deepQuery =
+        'SELECT COALESCE(CASE WHEN json_valid(ifnull(nullif(nullif(CAST("doc" AS TEXT), \'\'), X\'\'), \'{}\'), 9) = 1 THEN CAST("doc" AS TEXT) ELSE \'{}\' END, \'{}\') AS val FROM "docs_tbl" WHERE "id" = ?';
+      const start = performance.now();
+      for (let i = 0; i < 200; i++) {
+        adapter.testValidateQuery(deepQuery, true);
+      }
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(500);
+    });
+  });
 });

@@ -67,7 +67,15 @@ export default defineConfig({
     ],
     coverage: {
       provider: "v8",
-      exclude: ["**/__tests__/**", "**/node_modules/**"],
+      include: ["src/**/*.ts"],
+      exclude: [
+        "**/__tests__/**",
+        "**/tests/**",
+        "**/*.test.ts",
+        "**/*.spec.ts",
+        "**/*.d.ts",
+        "**/node_modules/**",
+      ],
       reporter: ["text", "html", "json-summary", "lcov"],
       reportsDirectory: ".test-output/coverage",
     },

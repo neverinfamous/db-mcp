@@ -129,31 +129,39 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
 
   const rootStmt = strippedAll.replace(/^[;\s]+/, "").trim();
 
+  // [INVARIANT]: `strippedAll` has already removed all string literals, quoted
+  // identifiers, and SQL comments, and `rootStmt` stripped leading semicolons.
+  // SQLite statements cannot be stacked without an internal `;` token, so skip
+  // the expensive PEG `sqliteParser` pass when no internal semicolon exists.
+  const hasInternalSemicolon = rootStmt.replace(/[;\s]+$/, "").includes(";");
+
   let ast: unknown = null;
   let parseError = false;
-  try {
-    ast = sqliteParser(rootStmt);
-  } catch {
-    parseError = true;
-  }
-
-  if (ast !== null && typeof ast === "object" && "statement" in ast) {
-    const stmt = ast.statement;
-    if (Array.isArray(stmt) && stmt.length > 1) {
-      throw new ValidationError(
-        "Multiple stacked statements are not allowed.",
-        "DB_DANGEROUS_PATTERN",
-      );
+  if (hasInternalSemicolon) {
+    try {
+      ast = sqliteParser(rootStmt);
+    } catch {
+      parseError = true;
     }
-  } else if (parseError) {
-    if (
-      !isSingleCreateTriggerStatement(rootStmt) &&
-      MULTIPLE_STMT_PATTERN.test(rootStmt)
-    ) {
-      throw new ValidationError(
-        "Multiple stacked statements are not allowed.",
-        "DB_DANGEROUS_PATTERN",
-      );
+
+    if (ast !== null && typeof ast === "object" && "statement" in ast) {
+      const stmt = ast.statement;
+      if (Array.isArray(stmt) && stmt.length > 1) {
+        throw new ValidationError(
+          "Multiple stacked statements are not allowed.",
+          "DB_DANGEROUS_PATTERN",
+        );
+      }
+    } else if (parseError) {
+      if (
+        !isSingleCreateTriggerStatement(rootStmt) &&
+        MULTIPLE_STMT_PATTERN.test(rootStmt)
+      ) {
+        throw new ValidationError(
+          "Multiple stacked statements are not allowed.",
+          "DB_DANGEROUS_PATTERN",
+        );
+      }
     }
   }
 
