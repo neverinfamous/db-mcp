@@ -23,7 +23,6 @@ import {
   normalizeWherePolymorphism,
   pickAliasValue,
   qualifyWithSchema,
-  splitUnquotedDots,
   unwrapSingleColumnValue,
 } from "./search-helpers.js";
 
@@ -402,13 +401,12 @@ export function preprocessHybridToolInput(rawVal: unknown): unknown {
   const rawFtsTable = unwrapSingleColumnValue(
     pickAliasValue(res["ftsTable"], res["fts"], res["ftsIndex"]),
   );
+  // Only qualify ftsTable from explicit `schema`; dotted `table` names like "dot.test"
+  // are disambiguated against real database schemas in resolveHybridFtsTable.
   const effectiveFtsSchema =
     typeof rawSchema === "string" && rawSchema.trim() !== ""
       ? rawSchema
-      : typeof table === "string" &&
-          splitUnquotedDots(table.trim()).length === 2
-        ? splitUnquotedDots(table.trim())[0]
-        : undefined;
+      : undefined;
   const ftsTable = qualifyWithSchema(effectiveFtsSchema, rawFtsTable);
 
   const rrfK = pickAliasValue(res["rrfK"], res["k"]);

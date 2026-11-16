@@ -517,6 +517,27 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
       expect(hybSwappedShadow4.success).toBe(true);
       expect(hybSwappedShadow4.results[0]?.rowid).toBe(1);
       expect(hybSwappedShadow4.results.some((r) => r.rowid === 99)).toBe(false);
+
+      // Shadowing main.att_docs_fts must not hijack unqualified ftsTable when table targets adv7_att
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE main.att_docs_fts USING fts5(title, content='att_docs', content_rowid='id')`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO main.att_docs_fts(rowid, title) VALUES (99, 'Laptop Shadow MainOnly')`,
+      );
+      const hybShadowFts = (await tools.get("sqlite_hybrid_search")?.({
+        table: "adv7_att.att_docs",
+        vectorColumn: "vec",
+        ftsTable: "att_docs_fts",
+        query: "Laptop",
+        queryVector: [1.0, 0.0, 0.0],
+      })) as {
+        success: boolean;
+        results: { rowid: number; ftsRank: number | null }[];
+      };
+      expect(hybShadowFts.success).toBe(true);
+      expect(hybShadowFts.results.some((r) => r.rowid === 99)).toBe(false);
+      expect(hybShadowFts.results.find((r) => r.rowid === 1)?.ftsRank).toBe(1);
     } finally {
       await tools.get("sqlite_detach_database")?.({ alias: "adv7_att" });
     }
@@ -778,8 +799,55 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
       )) as { success: boolean; matchCount: number };
       expect(hyb3VecOnly.success).toBe(true);
       expect(hyb3VecOnly.matchCount).toBe(3);
+
+      const hybDottedFtsInAttached = (await tools.get("sqlite_hybrid_search")?.({
+        table: 'aux_dot7."stress.adv"',
+        vectorColumn: "embedding",
+        ftsTable: "stress.adv_fts",
+        query: "quantum_computing",
+        queryVector: [1.0, 0.0, 0.0],
+      })) as {
+        success: boolean;
+        results: { rowid: string | number; ftsRank: number | null }[];
+      };
+      expect(hybDottedFtsInAttached.success).toBe(true);
+      expect(hybDottedFtsInAttached.results[0]?.rowid).toBe("9007199254740999");
+      expect(hybDottedFtsInAttached.results[0]?.ftsRank).toBe(1);
     } finally {
       await tools.get("sqlite_detach_database")?.({ alias: "aux_dot7" });
     }
+  });
+
+  it("should resolve unqualified ftsTable when main table name contains a dot", async () => {
+    await adapter.executeWriteQuery(
+      `CREATE TABLE "dot.hyb" (id INTEGER PRIMARY KEY, "my.vec" TEXT)`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO "dot.hyb" VALUES (1, '[1.0, 0.0, 0.0]'), (2, '[0.0, 1.0, 0.0]')`,
+    );
+    await adapter.executeWriteQuery(
+      `CREATE VIRTUAL TABLE plain_hyb_fts USING fts5(title)`,
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO plain_hyb_fts(rowid, title) VALUES (1, 'SQLite dotted table test')`,
+    );
+
+    const res = (await tools.get("sqlite_hybrid_search")?.({
+      table: "dot.hyb",
+      vectorColumn: "my.vec",
+      ftsTable: "plain_hyb_fts",
+      query: "SQLite",
+      queryVector: [1.0, 0.0, 0.0],
+    })) as {
+      success: boolean;
+      matchCount: number;
+      results: { rowid: number; ftsRank: number | null; vectorSimilarity: number | null }[];
+    };
+
+    expect(res.success).toBe(true);
+    expect(res.matchCount).toBe(2);
+    expect(res.results[0]?.rowid).toBe(1);
+    expect(res.results[0]?.ftsRank).toBe(1);
+    expect(res.results[0]?.vectorSimilarity).toBeCloseTo(1.0);
   });
 });

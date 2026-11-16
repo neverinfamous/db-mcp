@@ -13,6 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createAdvancedSearchTool } from "../../../../src/adapters/sqlite/tools/text/advanced-search.js";
 import { createHybridSearchTool } from "../../../../src/adapters/sqlite/tools/text/hybrid-search.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 import {
@@ -147,6 +148,13 @@ describe("Text Part 7 MCP End-to-End Tests (advanced_search & hybrid_search)", (
       INSERT INTO temp.temp_adv_fts(temp_adv_fts) VALUES ('rebuild')
     `);
 
+    await adapter.executeWriteQuery(`
+      CREATE TABLE "dot.mcp_hyb" (id INTEGER PRIMARY KEY, "my.vec" TEXT)
+    `);
+    await adapter.executeWriteQuery(`
+      INSERT INTO "dot.mcp_hyb" (id, "my.vec") VALUES (1, '[1.0, 0.0, 0.0, 0.0]')
+    `);
+
     mcpServer = new McpServer({
       name: "db-mcp-test-text-part7",
       version: "1.0.0",
@@ -172,6 +180,7 @@ describe("Text Part 7 MCP End-to-End Tests (advanced_search & hybrid_search)", (
   });
 
   afterAll(async () => {
+    clearToolScopes();
     if (client !== undefined) await client.close();
     if (mcpServer !== undefined) await mcpServer.close();
     if (adapter !== undefined) await adapter.disconnect();
@@ -607,6 +616,27 @@ describe("Text Part 7 MCP End-to-End Tests (advanced_search & hybrid_search)", (
     });
     expect(hybUnsafe["success"]).toBe(false);
     expect(hybUnsafe["code"]).toBe("UNSAFE_WHERE_CLAUSE");
+
+    // Dotted main table + unqualified ftsTable should resolve without misinterpreting table prefix as schema
+    const { data: hybDottedTable } = await callToolJson("sqlite_hybrid_search", {
+      table: "dot.mcp_hyb",
+      vectorColumn: "my.vec",
+      ftsTable: "mcp_hyb_docs_fts",
+      query: "SQLite",
+      queryVector: [1.0, 0.0, 0.0, 0.0],
+    });
+    expect(hybDottedTable["success"]).toBe(true);
+    expect(getRecordsArray(hybDottedTable, "results")[0]?.["rowid"]).toBe(1);
+    expect(getRecordsArray(hybDottedTable, "results")[0]?.["ftsRank"]).toBe(1);
+
+    // Shadow table as ftsTable -> SHADOW_TABLE_PROTECTED
+    const { data: hybShadow } = await callToolJson("sqlite_hybrid_search", {
+      table: "mcp_hyb_docs",
+      ftsTable: "mcp_hyb_docs_fts_data",
+      query: "SQLite",
+    });
+    expect(hybShadow["success"]).toBe(false);
+    expect(hybShadow["code"]).toBe("SHADOW_TABLE_PROTECTED");
   });
 
   it("rejects non-plain JS objects except TypedArray queryVector slots on direct handler calls", async () => {

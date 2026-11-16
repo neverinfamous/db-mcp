@@ -11,11 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  parseTableReference,
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   getErrorCode,
@@ -40,7 +36,6 @@ import {
 } from "./fts-utils.js";
 import { isJsonbSupported } from "../../json-utils.js";
 import {
-  buildAttachedCandidateTable,
   buildRegexSelectSql,
   extractRowId,
   formatRegexTable,
@@ -48,7 +43,10 @@ import {
   truncateSurrogateSafe,
   validateTableExists,
 } from "./helpers.js";
-import { resolveHybridSearchContext } from "./hybrid-search-resolution.js";
+import {
+  resolveHybridFtsTable,
+  resolveHybridSearchContext,
+} from "./hybrid-search-resolution.js";
 
 /**
  * Hybrid Search combining FTS and Vector similarity via RRF
@@ -114,21 +112,14 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
           let ftsCreateSql: string | undefined;
 
           if (rawFtsTable !== undefined) {
-            let ftsTableCheck: { schema: string; table: string };
-            try {
-              ftsTableCheck = await validateTableExists(adapter, rawFtsTable);
-            } catch (err: unknown) {
-              if (tableCheck.schema !== "" && parseTableReference(rawFtsTable).schema === undefined) {
-                const qualifiedFts = buildAttachedCandidateTable(
-                  tableCheck.schema,
-                  unquoteIdentifier(rawFtsTable),
-                );
-                ftsTableCheck = await validateTableExists(adapter, qualifiedFts);
-                rawFtsTable = qualifiedFts;
-              } else {
-                throw err;
-              }
-            }
+            const { ftsTableCheck, resolvedFtsRef } = await resolveHybridFtsTable(
+              adapter,
+              rawFtsTable,
+              tableCheck,
+              input.table,
+              input.schema,
+            );
+            rawFtsTable = resolvedFtsRef;
             ftsCreateSql = await verifyFts5Table(adapter, rawFtsTable, ftsTableCheck);
             resolvedFts = ftsTableCheck;
             ftsTableSql = formatRegexTable(rawFtsTable, ftsTableCheck);

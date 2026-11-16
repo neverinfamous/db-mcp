@@ -375,3 +375,60 @@ export async function resolveHybridSearchContext(
     bareVecCol,
   };
 }
+
+/**
+ * Resolve explicit `ftsTable`, preferring `tableCheck.schema` for unqualified or
+ * literal dotted names in attached/temp schemas without misinterpreting dotted
+ * `main` tables (e.g., `dot.test`) as schema prefixes.
+ */
+export async function resolveHybridFtsTable(
+  adapter: SqliteAdapter,
+  rawFtsTable: string,
+  tableCheck: { schema: string; table: string },
+  inputTable: string,
+  explicitSchema: string | undefined,
+): Promise<{
+  ftsTableCheck: { schema: string; table: string };
+  resolvedFtsRef: string;
+}> {
+  const parsedFts = parseTableReference(rawFtsTable);
+  const innerFts =
+    parsedFts.schema === undefined &&
+    unquoteIdentifier(rawFtsTable.trim()) !== rawFtsTable.trim()
+      ? parseTableReference(unquoteIdentifier(rawFtsTable.trim()))
+      : parsedFts;
+  let hasKnownSchemaPrefix = false;
+  if (innerFts.schema !== undefined && innerFts.schema !== "") {
+    const dbList = await adapter.executeReadQuery(
+      "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+      [innerFts.schema],
+    );
+    hasKnownSchemaPrefix = (dbList.rows ?? []).length > 0;
+  }
+
+  const explicitTableSchema = parseTableReference(inputTable).schema;
+  const shouldPreferTableSchema =
+    !hasKnownSchemaPrefix &&
+    tableCheck.schema !== "" &&
+    (explicitSchema !== undefined ||
+      tableCheck.schema.toLowerCase() !== "main" ||
+      explicitTableSchema?.toLowerCase() === "main");
+
+  if (shouldPreferTableSchema) {
+    const qualifiedFts = buildAttachedCandidateTable(
+      tableCheck.schema,
+      unquoteIdentifier(rawFtsTable.trim()),
+    );
+    try {
+      const ftsTableCheck = await validateTableExists(adapter, qualifiedFts);
+      return { ftsTableCheck, resolvedFtsRef: qualifiedFts };
+    } catch (err: unknown) {
+      if (explicitSchema !== undefined) {
+        throw err;
+      }
+    }
+  }
+
+  const ftsTableCheck = await validateTableExists(adapter, rawFtsTable);
+  return { ftsTableCheck, resolvedFtsRef: rawFtsTable };
+}
