@@ -586,24 +586,69 @@ describe("createSeriesTableTool", () => {
     expect(badDotSchema.success).toBe(false);
     expect(badDotSchema.code).toBe("INVALID_IDENTIFIER");
 
-    // Swapped { tableName: "ext_mem", schema: "rt_ext_swapped" }
+    const codeModeCtx = { ...ctx, isCodeMode: true };
+
+    // Direct MCP calls must validate literal parameters deterministically without swapping
+    const directTempMissingDb = (await rtreeTool.handler(
+      { tableName: "temp", schema: "nonexistent_db" },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directTempMissingDb.success).toBe(false);
+    expect(directTempMissingDb.code).toBe("DATABASE_NOT_FOUND");
+
+    const directSerTempMissingDb = (await seriesTool.handler(
+      { tableName: "temp", schema: "nonexistent_db", start: 1, stop: 3 },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directSerTempMissingDb.success).toBe(false);
+    expect(directSerTempMissingDb.code).toBe("DATABASE_NOT_FOUND");
+
+    const directAttachedTableLiteral = (await rtreeTool.handler(
+      { tableName: "ext_mem", idColumn: "literal_pk" },
+      ctx,
+    )) as { success: boolean; sql?: string; columns?: string[] };
+    expect(directAttachedTableLiteral.success).toBe(true);
+    expect(directAttachedTableLiteral.sql).toBe(
+      'CREATE VIRTUAL TABLE "ext_mem" USING rtree("literal_pk", minX, maxX, minY, maxY)',
+    );
+    expect(directAttachedTableLiteral.columns?.[0]).toBe("literal_pk");
+
+    const directAttachedColLiteral = (await seriesTool.handler(
+      { tableName: "ser_lit_col", start: 1, stop: 3, columnName: "ext_mem" },
+      ctx,
+    )) as { success: boolean; message?: string };
+    expect(directAttachedColLiteral.success).toBe(true);
+    expect(directAttachedColLiteral.message).toContain("Created series table 'ser_lit_col'");
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
+      'CREATE TABLE "ser_lit_col" ("ext_mem" INTEGER PRIMARY KEY) STRICT',
+    );
+
+    // Code Mode swapped { tableName: "ext_mem", schema: "rt_ext_swapped" }
     const swapRes = (await rtreeTool.handler(
       { tableName: "ext_mem", schema: "rt_ext_swapped", dimensions: 2 },
-      ctx,
+      codeModeCtx,
     )) as { success: boolean; sql?: string };
     expect(swapRes.success).toBe(true);
     expect(swapRes.sql).toContain('"ext_mem"."rt_ext_swapped"');
 
-    // Attached-DB 2-arg/3-arg shift where tableName="ext_mem", idColumn="rt_ext_shift", schema="node_id"
+    // Code Mode swapped conflicting schema { tableName: "ext_mem", schema: "main.rt_conflict" }
+    const swapConflictRes = (await rtreeTool.handler(
+      { tableName: "ext_mem", schema: "main.rt_conflict" },
+      codeModeCtx,
+    )) as { success: boolean; code?: string };
+    expect(swapConflictRes.success).toBe(false);
+    expect(swapConflictRes.code).toBe("VALIDATION_ERROR");
+
+    // Code Mode attached-DB 2-arg/3-arg shift where tableName="ext_mem", idColumn="rt_ext_shift", schema="node_id"
     const shiftRes = (await rtreeTool.handler(
       { tableName: "ext_mem", idColumn: "rt_ext_shift", schema: "node_id" },
-      ctx,
+      codeModeCtx,
     )) as { success: boolean; sql?: string; columns?: string[] };
     expect(shiftRes.success).toBe(true);
     expect(shiftRes.sql).toContain('"ext_mem"."rt_ext_shift"');
     expect(shiftRes.columns?.[0]).toBe("node_id");
 
-    // Swapped 4-arg attached DB where schema="rt_table_d", tableName="ext_mem", dimensions=3, idColumn="custom_id_d"
+    // Code Mode swapped 4-arg attached DB where schema="rt_table_d", tableName="ext_mem", dimensions=3, idColumn="custom_id_d"
     const swap4Res = (await rtreeTool.handler(
       {
         schema: "rt_table_d",
@@ -611,38 +656,38 @@ describe("createSeriesTableTool", () => {
         dimensions: 3,
         idColumn: "custom_id_d",
       },
-      ctx,
+      codeModeCtx,
     )) as { success: boolean; sql?: string; columns?: string[] };
     expect(swap4Res.success).toBe(true);
     expect(swap4Res.sql).toContain('"ext_mem"."rt_table_d"');
     expect(swap4Res.columns?.[0]).toBe("custom_id_d");
 
-    // Swapped 3-arg attached DB where tableName="rt_table_b", idColumn="ext_mem", schema="custom_id_b"
+    // Code Mode swapped 3-arg attached DB where tableName="rt_table_b", idColumn="ext_mem", schema="custom_id_b"
     const swap3ColDbRes = (await rtreeTool.handler(
       {
         tableName: "rt_table_b",
         idColumn: "ext_mem",
         schema: "custom_id_b",
       },
-      ctx,
+      codeModeCtx,
     )) as { success: boolean; sql?: string; columns?: string[] };
     expect(swap3ColDbRes.success).toBe(true);
     expect(swap3ColDbRes.sql).toContain('"ext_mem"."rt_table_b"');
     expect(swap3ColDbRes.columns?.[0]).toBe("custom_id_b");
 
-    // Swapped 2-arg attached DB where tableName="rt_table_2arg", idColumn="ext_mem"
+    // Code Mode swapped 2-arg attached DB where tableName="rt_table_2arg", idColumn="ext_mem"
     const swap2ColDbRes = (await rtreeTool.handler(
       {
         tableName: "rt_table_2arg",
         idColumn: "ext_mem",
       },
-      ctx,
+      codeModeCtx,
     )) as { success: boolean; sql?: string; columns?: string[] };
     expect(swap2ColDbRes.success).toBe(true);
     expect(swap2ColDbRes.sql).toContain('"ext_mem"."rt_table_2arg"');
     expect(swap2ColDbRes.columns?.[0]).toBe("id");
 
-    // Swapped 6-arg attached DB in createSeriesTable where tableName="s_tbl4", columnName="ext_mem", schema="val_col"
+    // Code Mode swapped 6-arg attached DB in createSeriesTable where tableName="s_tbl4", columnName="ext_mem", schema="val_col"
     const serSwapColDbRes = (await seriesTool.handler(
       {
         tableName: "s_tbl4",
@@ -652,7 +697,7 @@ describe("createSeriesTableTool", () => {
         columnName: "ext_mem",
         schema: "val_col",
       },
-      ctx,
+      codeModeCtx,
     )) as { success: boolean; message?: string };
     expect(serSwapColDbRes.success).toBe(true);
     expect(serSwapColDbRes.message).toContain("Created series table 'ext_mem.s_tbl4'");
@@ -660,7 +705,7 @@ describe("createSeriesTableTool", () => {
       'CREATE TABLE "ext_mem"."s_tbl4" ("val_col" INTEGER PRIMARY KEY) STRICT',
     );
 
-    // Swapped 5-arg attached DB in createSeriesTable where tableName="s_tbl5", columnName="ext_mem"
+    // Code Mode swapped 5-arg attached DB in createSeriesTable where tableName="s_tbl5", columnName="ext_mem"
     const serSwap5ColDbRes = (await seriesTool.handler(
       {
         tableName: "s_tbl5",
@@ -669,7 +714,7 @@ describe("createSeriesTableTool", () => {
         step: 1,
         columnName: "ext_mem",
       },
-      ctx,
+      codeModeCtx,
     )) as { success: boolean; message?: string };
     expect(serSwap5ColDbRes.success).toBe(true);
     expect(serSwap5ColDbRes.message).toContain("Created series table 'ext_mem.s_tbl5'");

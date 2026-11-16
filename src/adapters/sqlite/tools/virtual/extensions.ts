@@ -41,7 +41,7 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: CreateRtreeTableOutputSchema,
     requiredScopes: ["write"],
     annotations: idempotent("Create R-Tree Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const input = CreateRtreeTableValidationSchema.parse(params);
 
@@ -57,6 +57,7 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
         } = await resolveTargetTableName(adapter, input, {
           rawParams: params,
           isRtree: true,
+          isCodeMode: context.isCodeMode === true,
         });
 
         // Validate and sanitize identifiers with resolved table context
@@ -134,7 +135,7 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: CreateSeriesTableOutputSchema,
     requiredScopes: ["write"],
     annotations: idempotent("Create Series Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const input = CreateSeriesTableValidationSchema.parse(params);
 
@@ -151,6 +152,7 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
         } = await resolveTargetTableName(adapter, input, {
           rawParams: params,
           isRtree: false,
+          isCodeMode: context.isCodeMode === true,
         });
 
         // Validate and quote identifiers with resolved table context

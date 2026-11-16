@@ -762,5 +762,94 @@ describe("Admin Part 10 McpServer + InMemoryTransport (Native & WASM)", () => {
       expect(cmSeries["success"]).toBe(true);
       expect(cmSeries["rowCount"]).toBe(3);
     }
+
+    // Direct MCP literal validation vs Code Mode attached-DB swapping
+    const attachRes = await callToolJson(nativeClient, "sqlite_attach_database", {
+      filepath: ":memory:",
+      alias: "aux_part10",
+    });
+    expect(attachRes.data["success"]).toBe(true);
+    try {
+      const directTempNoDb = await callToolJson(
+        nativeClient,
+        "sqlite_create_rtree_table",
+        { tableName: "temp", schema: "missing_aux_db" },
+      );
+      expect(directTempNoDb.data["success"]).toBe(false);
+      expect(directTempNoDb.data["code"]).toBe("DATABASE_NOT_FOUND");
+
+      const directSerTempNoDb = await callToolJson(
+        nativeClient,
+        "sqlite_create_series_table",
+        {
+          tableName: "temp",
+          schema: "missing_aux_db",
+          start: 1,
+          stop: 3,
+        },
+      );
+      expect(directSerTempNoDb.data["success"]).toBe(false);
+      expect(directSerTempNoDb.data["code"]).toBe("DATABASE_NOT_FOUND");
+
+      const directSerLiteralCol = await callToolJson(
+        nativeClient,
+        "sqlite_create_series_table",
+        {
+          tableName: "ser_literal_aux",
+          start: 1,
+          stop: 3,
+          columnName: "aux_part10",
+        },
+      );
+      expect(directSerLiteralCol.data["success"]).toBe(true);
+      expect(String(directSerLiteralCol.data["message"])).toContain(
+        "Created series table 'ser_literal_aux'",
+      );
+
+      const directColCheck = await callToolJson(
+        nativeClient,
+        "sqlite_pragma_table_info",
+        { table: "ser_literal_aux" },
+      );
+      expect(directColCheck.data["success"]).toBe(true);
+      const cols = Array.isArray(directColCheck.data["columns"])
+        ? directColCheck.data["columns"]
+        : [];
+      const firstCol = cols[0];
+      expect(isRecord(firstCol) && firstCol["name"]).toBe("aux_part10");
+
+      const cmRtreeAux: unknown = await api.admin.createRtreeTable(
+        "rt_cm_swapped",
+        "aux_part10",
+      );
+      expect(isRecord(cmRtreeAux) && cmRtreeAux["success"]).toBe(true);
+      expect(
+        isRecord(cmRtreeAux) && String(cmRtreeAux["sql"]),
+      ).toContain('"aux_part10"."rt_cm_swapped"');
+
+      const cmRtreeConflict: unknown = await api.admin.createRtreeTable(
+        "aux_part10",
+        "main.rt_conflict",
+      );
+      expect(isRecord(cmRtreeConflict) && cmRtreeConflict["success"]).toBe(
+        false,
+      );
+      expect(isRecord(cmRtreeConflict) && cmRtreeConflict["code"]).toBe(
+        "VALIDATION_ERROR",
+      );
+
+      const cmSeriesAux: unknown = await api.admin.createSeriesTable(
+        "ser_cm_swapped",
+        "aux_part10",
+        1,
+        5,
+      );
+      expect(isRecord(cmSeriesAux) && cmSeriesAux["success"]).toBe(true);
+      expect(isRecord(cmSeriesAux) && cmSeriesAux["rowCount"]).toBe(5);
+    } finally {
+      await callToolJson(nativeClient, "sqlite_detach_database", {
+        alias: "aux_part10",
+      });
+    }
   });
 });
