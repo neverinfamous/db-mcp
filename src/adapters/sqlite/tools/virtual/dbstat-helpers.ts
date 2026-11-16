@@ -88,12 +88,57 @@ export interface ResolvedDbStatTarget {
   displayTable: string;
 }
 
+export function isDbStatSystemCatalogTable(
+  tableName: string,
+  dbName: string,
+): boolean {
+  const tableLower = tableName.toLowerCase();
+  const dbLower = dbName.toLowerCase();
+  if (
+    tableLower === "sqlite_temp_master" ||
+    tableLower === "sqlite_temp_schema"
+  ) {
+    return dbLower === "temp";
+  }
+  return tableLower === "sqlite_master" || tableLower === "sqlite_schema";
+}
+
+export async function checkDbStatTargetExists(
+  adapter: SqliteAdapter,
+  dbName: string,
+  tableName: string,
+  useReadQuery: boolean,
+): Promise<{ exists: boolean; objType: string }> {
+  if (isDbStatSystemCatalogTable(tableName, dbName)) {
+    return { exists: true, objType: "table" };
+  }
+  const schemaPrefix =
+    dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
+  const sql = `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}' COLLATE NOCASE`;
+  try {
+    const check = useReadQuery
+      ? await adapter.executeReadQuery(sql)
+      : await runDbStatCatalogQuery(adapter, sql);
+    const firstRow = check?.rows?.[0];
+    if (firstRow) {
+      return {
+        exists: true,
+        objType: rowString(firstRow, "type", "table"),
+      };
+    }
+  } catch {
+    // Table or schema lookup failed; report missing
+  }
+  return { exists: false, objType: "table" };
+}
+
 export async function resolveDbStatTarget(
   adapter: SqliteAdapter,
   input: DbStatInput,
   initialNormalizedSchema: string | undefined,
 ): Promise<ResolvedDbStatTarget> {
   let normalizedSchema = initialNormalizedSchema;
+  let hasExplicitSchema = normalizedSchema !== undefined;
   let dbName = normalizedSchema !== undefined ? normalizeDbName(normalizedSchema) : "main";
   let tableName = input.table;
   let effectiveTableInput = input.table;
@@ -234,6 +279,7 @@ export async function resolveDbStatTarget(
               : undefined;
 
           if (matchedSchemaDb !== undefined) {
+            hasExplicitSchema = true;
             dbName = normalizeDbName(matchedSchemaDb);
             tableName = parsed.table;
           } else {
@@ -258,6 +304,7 @@ export async function resolveDbStatTarget(
             }
             if (!foundInAttached) {
               if (parsed.schema !== undefined && parsed.schema !== "") {
+                hasExplicitSchema = true;
                 dbName = normalizeDbName(parsed.schema);
                 tableName = parsed.table;
               } else {
@@ -304,6 +351,7 @@ export async function resolveDbStatTarget(
             const matchedQuotedDb = attachedDbs.find((d) => d.toLowerCase() === parsedUnquoted.schema?.toLowerCase());
             if (matchedQuotedDb !== undefined) {
               quoteSingleIdentifier(parsedUnquoted.table.trim());
+              hasExplicitSchema = true;
               dbName = normalizeDbName(matchedQuotedDb);
               tableName = parsedUnquoted.table;
               effectiveTableInput = unquotedRaw;
@@ -313,7 +361,8 @@ export async function resolveDbStatTarget(
       }
       const lowerTable = tableName.toLowerCase();
       if (lowerTable === "sqlite_temp_master" || lowerTable === "sqlite_temp_schema") {
-        if (normalizedSchema === undefined && dbName === "main") dbName = "temp";
+        // [INVARIANT] Only auto-route bare sqlite_temp_* to `temp`; explicit `main.`/`ext.` requests must fail as missing.
+        if (!hasExplicitSchema && dbName === "main") dbName = "temp";
         tableName = lowerTable;
       } else if (lowerTable === "sqlite_master" || lowerTable === "sqlite_schema") {
         tableName = lowerTable;

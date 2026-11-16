@@ -17,15 +17,12 @@ import {
   DbStatValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/virtual/dbstat-and-vtable.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
-import {
-  createTestAdapter,
-  type TestAdapter,
-} from "../../../../utils/test-adapter.js";
 
 class CustomBox {
   table = "orders";
@@ -61,7 +58,7 @@ function parseToolResponse(result: unknown): Record<string, unknown> {
 }
 
 async function createMcpPair(
-  adapter: NativeSqliteAdapter | TestAdapter,
+  adapter: NativeSqliteAdapter | SqliteAdapter,
 ): Promise<{
   mcpServer: McpServer;
   client: Client;
@@ -289,15 +286,23 @@ describe("sqlite_dbstat dual schema", () => {
 });
 
 describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
-  let tempDir: string;
-  let nativeAdapter: NativeSqliteAdapter;
-  let wasmAdapter: TestAdapter;
+  let tempDir: string | undefined;
+  let nativeAdapter: NativeSqliteAdapter | undefined;
+  let wasmAdapter: SqliteAdapter | undefined;
   let nativeMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
   let wasmMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
 
   beforeAll(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "dbmcp-dbstat-"));
     const dbPath = path.join(tempDir, "dbstat-e2e.db");
+    const extDbPath = path.join(tempDir, "dbstat-ext.db");
+
+    const extInit = new NativeSqliteAdapter();
+    await extInit.connect({ type: "sqlite", filePath: extDbPath });
+    await extInit.executeWriteQuery(
+      "CREATE TABLE ext_items (id INTEGER PRIMARY KEY, label TEXT)",
+    );
+    await extInit.disconnect();
 
     nativeAdapter = new NativeSqliteAdapter();
     await nativeAdapter.connect({ type: "sqlite", filePath: dbPath });
@@ -310,9 +315,22 @@ describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
     await nativeAdapter.executeWriteQuery(
       "INSERT INTO orders (status) VALUES ('open'), ('closed')",
     );
+    await nativeAdapter.executeWriteQuery(
+      "CREATE VIEW orders_view AS SELECT id, status FROM orders",
+    );
+    await nativeAdapter.executeWriteQuery(
+      "CREATE TEMP TABLE temp_notes (id INTEGER PRIMARY KEY, note TEXT)",
+    );
     nativeMcp = await createMcpPair(nativeAdapter);
+    const attachRes = parseToolResponse(
+      await nativeMcp.client.callTool({
+        name: "sqlite_attach_database",
+        arguments: { filepath: extDbPath, alias: "ext" },
+      }),
+    );
+    expect(attachRes["success"]).toBe(true);
 
-    wasmAdapter = createTestAdapter();
+    wasmAdapter = new SqliteAdapter();
     await wasmAdapter.connect({
       type: "sqlite",
       connectionString: ":memory:",
@@ -335,8 +353,13 @@ describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
       nativeMcp !== undefined ? nativeMcp.close() : Promise.resolve(),
       wasmMcp !== undefined ? wasmMcp.close() : Promise.resolve(),
     ]);
-    await Promise.all([nativeAdapter.disconnect(), wasmAdapter.disconnect()]);
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    await Promise.all([
+      nativeAdapter !== undefined ? nativeAdapter.disconnect() : Promise.resolve(),
+      wasmAdapter !== undefined ? wasmAdapter.disconnect() : Promise.resolve(),
+    ]);
+    if (tempDir !== undefined) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   const requirePair = (
@@ -421,6 +444,97 @@ describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
       }),
     );
     expect(wasmRes["success"]).toBe(true);
+    expect(wasmRes["table"]).toBe("orders");
+    expect(wasmRes["rowCount"]).toBe(1);
+    expect(typeof wasmRes["note"]).toBe("string");
+
+    // Temp/system catalog & attached schema resolution
+    const tempTableRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { schema: "temp", table: "temp_notes" },
+      }),
+    );
+    expect(tempTableRes["success"]).toBe(true);
+
+    const bareTempSchemaRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "sqlite_temp_schema" },
+      }),
+    );
+    expect(bareTempSchemaRes["success"]).toBe(true);
+
+    const extSchemaRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { schema: "ext", table: "sqlite_schema" },
+      }),
+    );
+    expect(extSchemaRes["success"]).toBe(true);
+
+    const viewSummaryRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "orders_view", summarize: true },
+      }),
+    );
+    expect(viewSummaryRes["success"]).toBe(true);
+    expect(viewSummaryRes["objects"]).toEqual([
+      {
+        name: "orders_view",
+        pageCount: 0,
+        totalPayload: 0,
+        totalUnused: 0,
+        totalCells: 0,
+        maxPayload: 0,
+      },
+    ]);
+
+    const viewRawRes = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "orders_view", summarize: false },
+      }),
+    );
+    expect(viewRawRes["success"]).toBe(true);
+    expect(viewRawRes["rowCount"]).toBe(0);
+
+    // Explicit non-temp schemas must reject sqlite_temp_schema / sqlite_temp_master
+    for (const badTempArgs of [
+      { schema: "main", table: "sqlite_temp_schema" },
+      { schema: "main", table: "sqlite_temp_schema", summarize: false },
+      { table: "main.sqlite_temp_schema" },
+      { table: '"main.sqlite_temp_master"' },
+      { schema: "ext", table: "sqlite_temp_schema" },
+      { table: "ext.sqlite_temp_master", summarize: false },
+    ]) {
+      const tempErr = parseToolResponse(
+        await nativeClient.callTool({
+          name: "sqlite_dbstat",
+          arguments: badTempArgs,
+        }),
+      );
+      expect(tempErr["success"]).toBe(false);
+      expect(tempErr["code"]).toBe("TABLE_NOT_FOUND");
+    }
+
+    const wasmMainTempErr = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "main.sqlite_temp_schema" },
+      }),
+    );
+    expect(wasmMainTempErr["success"]).toBe(false);
+    expect(wasmMainTempErr["code"]).toBe("TABLE_NOT_FOUND");
+
+    const wasmBareTempRes = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "sqlite_temp_schema" },
+      }),
+    );
+    expect(wasmBareTempRes["success"]).toBe(true);
 
     const notFoundErr = parseToolResponse(
       await nativeClient.callTool({
@@ -468,6 +582,9 @@ describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
   });
 
   it("maintains Code Mode api.admin.dbstat parity", async () => {
+    if (nativeAdapter === undefined) {
+      throw new Error("Native adapter was not initialized");
+    }
     const api = createSqliteApi(nativeAdapter.getToolDefinitions());
 
     const defaultRes = await api.admin.dbstat();

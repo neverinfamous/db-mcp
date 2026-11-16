@@ -23,6 +23,7 @@ import {
   runDbStatCatalogQuery,
   resolveDbStatTarget,
   buildAllowedDbStatTablesSql,
+  checkDbStatTargetExists,
 } from "./dbstat-helpers.js";
 
 export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
@@ -82,6 +83,24 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
             ),
           );
         }
+      }
+
+      if (
+        (tableName === "sqlite_temp_master" ||
+          tableName === "sqlite_temp_schema") &&
+        dbName.toLowerCase() !== "temp"
+      ) {
+        return formatHandlerError(
+          new ResourceNotFoundError(
+            `Table '${displayTable}' not found`,
+            "TABLE_NOT_FOUND",
+            {
+              suggestion: "Run sqlite_list_tables to see available tables",
+              resourceType: "table",
+              resourceName: displayTable,
+            },
+          ),
+        );
       }
 
       try {
@@ -177,27 +196,12 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           }
 
           if (tableName !== undefined && tables.length === 0) {
-            const isSys =
-              ((tableName === "sqlite_master" || tableName === "sqlite_schema") &&
-                dbName.toLowerCase() === "main") ||
-              ((tableName === "sqlite_temp_master" ||
-                tableName === "sqlite_temp_schema" ||
-                tableName === "sqlite_master" ||
-                tableName === "sqlite_schema") &&
-                dbName.toLowerCase() === "temp");
-            let exists = isSys;
-            if (!exists) {
-              const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
-              try {
-                const tableCheck = await runDbStatCatalogQuery(
-                  adapter,
-                  `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}' COLLATE NOCASE`,
-                );
-                exists = !!(tableCheck?.rows && tableCheck.rows.length > 0);
-              } catch {
-                exists = false;
-              }
-            }
+            const { exists } = await checkDbStatTargetExists(
+              adapter,
+              dbName,
+              tableName,
+              false,
+            );
             if (!exists) {
               throw new ResourceNotFoundError(
                 `Table '${displayTable}' not found`,
@@ -278,27 +282,12 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
         const stats = result.rows ?? [];
 
         if (tableName !== undefined && stats.length === 0) {
-          const isSys =
-            ((tableName === "sqlite_master" || tableName === "sqlite_schema") &&
-              dbName.toLowerCase() === "main") ||
-            ((tableName === "sqlite_temp_master" ||
-              tableName === "sqlite_temp_schema" ||
-              tableName === "sqlite_master" ||
-              tableName === "sqlite_schema") &&
-              dbName.toLowerCase() === "temp");
-          let exists = isSys;
-          if (!exists) {
-            const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
-            try {
-              const tableCheck = await runDbStatCatalogQuery(
-                adapter,
-                `SELECT name FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${tableName.replace(/'/g, "''")}' COLLATE NOCASE`,
-              );
-              exists = !!(tableCheck?.rows && tableCheck.rows.length > 0);
-            } catch {
-              exists = false;
-            }
-          }
+          const { exists } = await checkDbStatTargetExists(
+            adapter,
+            dbName,
+            tableName,
+            false,
+          );
           if (!exists) {
             throw new ResourceNotFoundError(
               `Table '${displayTable}' not found`,
@@ -345,36 +334,17 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
 
           // If a specific table is requested, provide table-specific estimate
           if (typeof tableName === "string") {
-            const escapedTable = tableName.replace(/'/g, "''");
             const schemaPrefix =
               typeof dbName === "string" && dbName !== "main"
                 ? `${quoteSingleIdentifier(dbName)}.`
                 : "";
 
-            // Check if table exists
-            const isSys =
-              ((escapedTable === "sqlite_master" ||
-                escapedTable === "sqlite_schema") &&
-                dbName.toLowerCase() === "main") ||
-              ((escapedTable === "sqlite_temp_master" ||
-                escapedTable === "sqlite_temp_schema" ||
-                escapedTable === "sqlite_master" ||
-                escapedTable === "sqlite_schema") &&
-                dbName.toLowerCase() === "temp");
-            let exists = isSys;
-            let tableCheck: { rows?: Record<string, unknown>[] } = {};
-            if (!exists) {
-              try {
-                tableCheck = await adapter.executeReadQuery(
-                  `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'index', 'view') AND name='${escapedTable}' COLLATE NOCASE`,
-                );
-                exists = !!(tableCheck?.rows && tableCheck.rows.length > 0);
-              } catch {
-                exists = false;
-              }
-            } else {
-              tableCheck = { rows: [{ type: "table" }] };
-            }
+            const { exists, objType } = await checkDbStatTargetExists(
+              adapter,
+              dbName,
+              tableName,
+              true,
+            );
             if (!exists) {
               throw new ResourceNotFoundError(
                 `Table '${displayTable}' not found`,
@@ -387,7 +357,6 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
               );
             }
 
-            const objType = rowString(tableCheck.rows?.[0], "type", "table");
             let rowCount = 0;
             if (objType === "table") {
               // Get row count for the specific table
