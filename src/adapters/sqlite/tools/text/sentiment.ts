@@ -4,6 +4,7 @@ import {
   formatRegexTable,
   resolveBareColumnName,
   extractRowId,
+  formatTextColumnValueExpr,
   buildRegexSelectSql,
   buildRegexWhereClause,
   resolveTextValidateTableExists,
@@ -239,7 +240,7 @@ export function createTextSentimentTool(
           ? lowerColName
           : quoteSingleIdentifier(colName);
 
-        const valExpr = `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) ELSE ${column} END AS __mcp_sent_value__`;
+        const valExpr = formatTextColumnValueExpr(column, "__mcp_sent_value__");
         let sql = await buildRegexSelectSql(
           adapter,
           table,

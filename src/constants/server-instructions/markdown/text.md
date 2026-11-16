@@ -11,7 +11,7 @@ sqlite_fts_create({
   sourceTable: "articles",
   columns: ["title", "content"],
 });
-sqlite_fts_rebuild({ table: "articles_fts" }); // ⚠️ Required: populate index with existing data
+sqlite_fts_rebuild({ table: "articles_fts" }); // Optional: re-sync or optimize an existing FTS index (create already indexes existing rows)
 
 // FTS5 uses AND by default: "machine learning" = rows containing BOTH words
 // Use OR explicitly: "machine OR learning" for rows containing EITHER word
@@ -148,7 +148,7 @@ sqlite_hybrid_search({
 
 // Sentiment analysis — text analysis (can analyze raw text or database columns)
 sqlite_text_sentiment({ text: "This product is amazing and wonderful!" });
-// → { sentiment: "very_positive", score: 2, confidence: "medium" }
+// → { sentiment: "positive", score: 2, confidence: "medium" }
 
 sqlite_text_sentiment({ table: "articles", column: "body" }); // analyzes all rows in a column
 

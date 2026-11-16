@@ -13,6 +13,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createFtsCreateTool } from "../../../../src/adapters/sqlite/tools/text/fts-create.js";
 import { createTextSentimentTool } from "../../../../src/adapters/sqlite/tools/text/sentiment.js";
+import {
+  isJsonbSupported,
+  setJsonbSupported,
+} from "../../../../src/adapters/sqlite/json-utils.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 import {
@@ -143,6 +148,7 @@ describe("Text Part 8 MCP Protocol & Schema Tests", () => {
   });
 
   afterAll(async () => {
+    clearToolScopes();
     if (client !== undefined) await client.close();
     if (mcpServer !== undefined) await mcpServer.close();
     if (adapter !== undefined) await adapter.disconnect();
@@ -380,6 +386,29 @@ describe("Text Part 8 MCP Protocol & Schema Tests", () => {
       expect(unsafeWhere["success"]).toBe(false);
       expect(unsafeWhere["code"]).toBe("UNSAFE_WHERE_CLAUSE");
     });
+
+    it("guards json_valid(col, 8) when JSONB is unsupported (< 3.45)", async () => {
+      const activeClient = getClient();
+      const prevJsonb = isJsonbSupported();
+      setJsonbSupported(false);
+      try {
+        const res = extractJsonRecord(
+          await activeClient.callTool({
+            name: "sqlite_text_sentiment",
+            arguments: {
+              table: "reviews",
+              column: "body",
+              limit: 2,
+              returnWords: true,
+            },
+          }),
+        );
+        expect(res["success"]).toBe(true);
+        expect(res["rowCount"]).toBe(2);
+      } finally {
+        setJsonbSupported(prevJsonb);
+      }
+    });
   });
 
   describe("sqlite_fts_create over MCP", () => {
@@ -550,6 +579,66 @@ describe("Text Part 8 MCP Protocol & Schema Tests", () => {
         ctx,
       )) as Record<string, unknown>;
       expect(typedPrefixOk["success"]).toBe(true);
+    });
+
+    it("resolves dotted sourceTable in explicit schema even when shadowed by temp table", async () => {
+      const activeClient = getClient();
+      const activeAdapter = getAdapter();
+
+      await activeAdapter.executeWriteQuery(
+        `CREATE TABLE "dot.src" (id INTEGER PRIMARY KEY, "dot.col" TEXT)`,
+      );
+      await activeAdapter.executeWriteQuery(
+        `INSERT INTO "dot.src" ("dot.col") VALUES ('main dotted source row')`,
+      );
+      await activeAdapter.executeWriteQuery(
+        `CREATE TEMP TABLE "dot.src" (id INTEGER PRIMARY KEY, "dot.col" TEXT)`,
+      );
+      await activeAdapter.executeWriteQuery(
+        `INSERT INTO temp."dot.src" ("dot.col") VALUES ('temp dotted source row')`,
+      );
+
+      try {
+        const created = extractJsonRecord(
+          await activeClient.callTool({
+            name: "sqlite_fts_create",
+            arguments: {
+              schema: "main",
+              tableName: "dot_shadowed_main_fts",
+              sourceTable: "dot.src",
+              columns: ["dot.col"],
+              createTriggers: true,
+            },
+          }),
+        );
+        expect(created["success"]).toBe(true);
+        expect(created["tableName"]).toBe("dot_shadowed_main_fts");
+
+        const indexed = await activeAdapter.executeReadQuery(
+          `SELECT "dot.col" FROM main.dot_shadowed_main_fts WHERE dot_shadowed_main_fts MATCH 'main'`,
+        );
+        expect(indexed.rows?.length).toBe(1);
+
+        const crossSchemaErr = extractJsonRecord(
+          await activeClient.callTool({
+            name: "sqlite_fts_create",
+            arguments: {
+              schema: "main",
+              tableName: "dot_cross_schema_fts",
+              sourceTable: "temp.dot.src",
+              columns: ["dot.col"],
+            },
+          }),
+        );
+        expect(crossSchemaErr["success"]).toBe(false);
+        expect(crossSchemaErr["code"]).toBe("VALIDATION_ERROR");
+      } finally {
+        await activeAdapter.executeWriteQuery(`DROP TABLE IF EXISTS temp."dot.src"`);
+        await activeAdapter.executeWriteQuery(
+          `DROP TABLE IF EXISTS main.dot_shadowed_main_fts`,
+        );
+        await activeAdapter.executeWriteQuery(`DROP TABLE IF EXISTS main."dot.src"`);
+      }
     });
   });
 });

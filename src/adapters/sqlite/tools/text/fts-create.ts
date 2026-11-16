@@ -126,6 +126,7 @@ export function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           targetTableName,
           effectiveContentTable,
           targetTableBaseName,
+          knownSchemasLower,
         } = resolvedTarget;
         let { tSchema, safeTargetTable, effectiveTSchema } = resolvedTarget;
 
@@ -151,10 +152,11 @@ export function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
         if (effectiveContentTable) {
           let contentTableRefToValidate = effectiveContentTable;
           const preferredSchema = explicitSchema ?? tSchema;
-          if (
-            preferredSchema !== null &&
-            parseTableReference(effectiveContentTable).schema === undefined
-          ) {
+          const parsedContentRef = parseTableReference(effectiveContentTable);
+          const hasKnownContentSchemaPrefix =
+            parsedContentRef.schema !== undefined &&
+            knownSchemasLower.has(parsedContentRef.schema.toLowerCase());
+          if (preferredSchema !== null && !hasKnownContentSchemaPrefix) {
             const candidateBase = unquoteIdentifier(effectiveContentTable);
             const explicitCheck = await adapter.executeReadQuery(
               "SELECT name FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND LOWER(name) = LOWER(?)",
@@ -231,7 +233,11 @@ export function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
               ? `${quoteSingleIdentifier(cSchema)}.${quoteSingleIdentifier(baseContentName)}`
               : quoteSingleIdentifier(baseContentName);
 
-          if (!parseTableReference(resolvedContentTable).schema && tSchema) {
+          const parsedResolvedContent = parseTableReference(resolvedContentTable);
+          const hasKnownResolvedSchema =
+            parsedResolvedContent.schema !== undefined &&
+            knownSchemasLower.has(parsedResolvedContent.schema.toLowerCase());
+          if (!hasKnownResolvedSchema && tSchema) {
             resolvedContentTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(baseContentName)}`;
           }
 

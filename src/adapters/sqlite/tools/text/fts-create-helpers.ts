@@ -27,6 +27,7 @@ export interface ResolvedFtsCreateTarget {
   targetTableBaseName: string;
   safeTargetTable: string;
   effectiveTSchema: string;
+  knownSchemasLower: ReadonlySet<string>;
 }
 
 export async function resolveFtsCreateTarget(
@@ -223,6 +224,13 @@ export async function resolveFtsCreateTarget(
   }
 
   const effectiveTSchema = tSchema ?? "main";
+  const finalDbList = await adapter.executeReadQuery("PRAGMA database_list");
+  const knownSchemasLower = new Set<string>(["main", "temp"]);
+  for (const r of finalDbList.rows ?? []) {
+    if (typeof r["name"] === "string" && r["name"] !== "") {
+      knownSchemasLower.add(r["name"].toLowerCase());
+    }
+  }
 
   return {
     explicitSchema,
@@ -232,6 +240,7 @@ export async function resolveFtsCreateTarget(
     targetTableBaseName,
     safeTargetTable,
     effectiveTSchema,
+    knownSchemasLower,
   };
 }
 
