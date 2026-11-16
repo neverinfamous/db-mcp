@@ -31,6 +31,7 @@ export {
   needsQuoting,
   validateColumnType,
   parseTableReference,
+  splitDottedTableColumn,
   unquoteIdentifier,
 } from "./identifiers.js";
 

@@ -12,9 +12,11 @@ import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
 } from "../../../../codemode/normalization/primitives.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import {
+  splitDottedTableColumn,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 import { isArrayBuffer, isRecord } from "../../../../utils/type-guards.js";
-import { splitDottedTableColumn } from "../../tools/stats/numeric-helpers.js";
 import { coerceBoolean } from "./queries.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,

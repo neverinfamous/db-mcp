@@ -29,8 +29,10 @@ import {
   TRUNCATE_ALIAS_MAP,
   preprocessTruncateInput,
 } from "./truncate-preprocess.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { splitDottedTableColumn } from "../../tools/stats/numeric-helpers.js";
+import {
+  splitDottedTableColumn,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 
 export {
   COUNT_ALIAS_MAP,

@@ -29,6 +29,7 @@ export {
   quoteSingleIdentifier,
   unquoteIdentifier,
   parseTableReference,
+  splitDottedTableColumn,
 } from "./identifiers-quoting.js";
 
 // A list of SQLite reserved keywords that MUST be quoted if used as identifiers

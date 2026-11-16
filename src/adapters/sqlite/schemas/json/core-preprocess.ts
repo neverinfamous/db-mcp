@@ -8,8 +8,10 @@
  * JSON paths, and validates `otherColumns` / `expectedVersion` safely.
  */
 
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { splitDottedTableColumn } from "../../tools/stats/numeric-helpers.js";
+import {
+  splitDottedTableColumn,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
 import { normalizeConditions } from "../where.js";
 import {
   type AliasGroup,
