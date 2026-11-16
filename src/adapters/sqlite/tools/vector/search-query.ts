@@ -213,7 +213,8 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
-        let sql = `SELECT ${selectCols}, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table}`;
+        const baseSelectClause = `${selectCols}, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias}`;
+        let sql = `SELECT ${baseSelectClause} FROM ${table}`;
         let whereClausePart = "";
         if (input.conditions || input.whereClause) {
           const normalizedConditions = input.conditions
@@ -340,6 +341,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
           scoredRowIndices,
           vectorAlias,
           rawVectorCol.toLowerCase(),
+          baseSelectClause,
         );
 
         const results = limited.map((row) =>

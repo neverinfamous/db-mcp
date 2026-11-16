@@ -9,6 +9,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   VectorBatchStoreSchema,
@@ -120,6 +122,7 @@ describe("Vector Part 2 Dual Schema, Strict Validation & Domain Audit", () => {
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
+    clearToolScopes();
   });
 
   it("exposes pure ZodObject .strict() schemas with documented aliases and no required array in tools/list", async () => {
@@ -861,5 +864,101 @@ describe("Vector Part 2 Dual Schema, Strict Validation & Domain Audit", () => {
     expect(
       (cmSearch["rows"] as Record<string, unknown>[])[0]?.["id"],
     ).toBe(20);
+  });
+
+  it("terminates cleanly on unmatched quote metrics and preserves quoted metric normalization", async () => {
+    await callDirect("sqlite_vector_create_table", {
+      tableName: "quote_metric_vecs",
+      dimensions: 2,
+      idType: "INTEGER",
+    });
+    await callDirect("sqlite_vector_batch_store", {
+      table: "quote_metric_vecs",
+      items: [{ id: 1, vector: [1, 0] }],
+    });
+
+    for (const malformedMetric of ["'cosine", "`l2", "'euclidean", "`dot"]) {
+      const res = await callMcp("sqlite_vector_search", {
+        table: "quote_metric_vecs",
+        queryVector: [1, 0],
+        metric: malformedMetric,
+      });
+      expect(res.isError).toBe(true);
+      expect(res.parsed["success"]).toBe(false);
+      expect(res.parsed["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    const nestedQuoted = await callMcp("sqlite_vector_search", {
+      table: "quote_metric_vecs",
+      queryVector: [1, 0],
+      metric: "\"'l2'\"",
+    });
+    expect(nestedQuoted.isError).toBe(false);
+    expect(nestedQuoted.parsed["metric"]).toBe("euclidean");
+    expect(nestedQuoted.parsed["count"]).toBe(1);
+  });
+
+  it("recovers 64-bit unsafe integer columns in WASM without covering-index row misalignment", async () => {
+    const wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    try {
+      await wasmAdapter.executeWriteQuery(
+        "CREATE TABLE wasm_bigint_vecs (id INTEGER PRIMARY KEY, vector TEXT NOT NULL, big_val INTEGER, label TEXT)",
+      );
+      await wasmAdapter.executeWriteQuery(
+        "CREATE INDEX idx_wasm_big_val ON wasm_bigint_vecs (big_val)",
+      );
+      await wasmAdapter.executeWriteQuery(
+        "INSERT INTO wasm_bigint_vecs (id, vector, big_val, label) VALUES (1, '[1, 0, 0]', 9007199254740997, 'first'), (2, '[0, 1, 0]', 9007199254740993, 'second')",
+      );
+
+      const wasmSearch = wasmAdapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_vector_search");
+      expect(wasmSearch).toBeDefined();
+
+      const ctx = {
+        scopes: ["read", "write", "admin"],
+        timestamp: new Date(),
+        requestId: "wasm-bigint-test",
+      } as RequestContext;
+
+      const allColsRes = (await wasmSearch?.handler(
+        {
+          table: "wasm_bigint_vecs",
+          queryVector: [1, 0, 0],
+          limit: 10,
+        },
+        ctx,
+      )) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(allColsRes.success).toBe(true);
+      expect(allColsRes.rows[0]?.["id"]).toBe(1);
+      expect(allColsRes.rows[0]?.["big_val"]).toBe("9007199254740997");
+      expect(allColsRes.rows[0]?.["label"]).toBe("first");
+      expect(allColsRes.rows[1]?.["id"]).toBe(2);
+      expect(allColsRes.rows[1]?.["big_val"]).toBe("9007199254740993");
+      expect(allColsRes.rows[1]?.["label"]).toBe("second");
+
+      const projectedRes = (await wasmSearch?.handler(
+        {
+          table: "wasm_bigint_vecs",
+          queryVector: [0, 1, 0],
+          returnColumns: ["big_val"],
+          limit: 10,
+        },
+        ctx,
+      )) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(projectedRes.success).toBe(true);
+      expect(projectedRes.rows[0]?.["big_val"]).toBe("9007199254740993");
+      expect(projectedRes.rows[1]?.["big_val"]).toBe("9007199254740997");
+    } finally {
+      await wasmAdapter.disconnect();
+    }
   });
 });

@@ -478,8 +478,8 @@ export const normalizeVectorMetric = (val: unknown): unknown => {
     while (
       unquoted.length >= 2 &&
       ((unquoted.startsWith('"') && unquoted.endsWith('"')) ||
-        (unquoted.startsWith("'") && unquoted.startsWith("'")) ||
-        (unquoted.startsWith("`") && unquoted.startsWith("`")))
+        (unquoted.startsWith("'") && unquoted.endsWith("'")) ||
+        (unquoted.startsWith("`") && unquoted.endsWith("`")))
     ) {
       unquoted = stripOuterQuotes(unquoted);
     }

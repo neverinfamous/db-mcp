@@ -372,6 +372,7 @@ export async function recoverUnsafeIntTextColumns(
   rowIndices: WeakMap<Record<string, unknown>, number>,
   vectorAlias: string,
   expectedVectorCol: string,
+  baseSelectClause?: string,
 ): Promise<void> {
   const unsafeIntColSet = new Set<string>();
   for (const row of rows) {
@@ -399,8 +400,14 @@ export async function recoverUnsafeIntTextColumns(
           `CAST(${quoteSingleIdentifier(col)} AS TEXT) AS __mcp_u_${String(idx)}`,
       )
       .join(", ");
+    // [INVARIANT] Match the main query's SELECT column footprint so SQLite
+    // cannot pick a covering index scan in a different row order.
+    const selectClause =
+      baseSelectClause !== undefined
+        ? `${baseSelectClause}, ${selectTextCols}`
+        : selectTextCols;
     const textRes = await adapter.executeReadQuery(
-      `SELECT ${selectTextCols} FROM ${table}${whereClausePart}`,
+      `SELECT ${selectClause} FROM ${table}${whereClausePart}`,
       queryParams,
     );
     const textRows = textRes.rows ?? [];
