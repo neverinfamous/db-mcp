@@ -55,8 +55,9 @@ export function createSpatialTableTool(
     outputSchema: SpatialiteCreateTableOutputSchema,
     requiredScopes: ["write"],
     annotations: write("SpatiaLite Create Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
+        const isCodeMode = context.isCodeMode === true;
         const normalizedParams = normalizeSpatialTableObjectInput(params);
         const aliased = resolveAliases(normalizedParams, {
           table: "tableName",
@@ -110,7 +111,9 @@ export function createSpatialTableTool(
               );
             }
           }
-          deriveTableNameFromGeometryColumn(aliased, rawSchema);
+          if (isCodeMode) {
+            deriveTableNameFromGeometryColumn(aliased, rawSchema);
+          }
         }
         const rawGeometryColumnProvided =
           isRecord(aliased) &&
@@ -133,6 +136,7 @@ export function createSpatialTableTool(
               ? ["main", "temp"]
               : await getKnownSchemas(adapter);
           if (
+            isCodeMode &&
             !knownSchemas.includes(schemaLower) &&
             parsedTableRef.table.trim() !== "" &&
             !parsedTableRef.table.includes(".") &&

@@ -214,6 +214,13 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 | `sqlite_geo_nearby` | `sqlite.geo.nearby` | Find points within a radius of a center point. |
 | `sqlite_geo_bounding_box` | `sqlite.geo.boundingBox` | Find points within a rectangular bounding box. |
 | `sqlite_geo_cluster` | `sqlite.geo.cluster` | Cluster geographic points into grid cells. |
+| `sqlite_spatialite_load` | `sqlite.geo.spatialiteLoad` | Load SpatiaLite extension for geospatial capabilities. Required before using other spatial tools. |
+| `sqlite_spatialite_create_table` | `sqlite.geo.spatialiteCreateTable` | Create a spatial table with geometry column using SpatiaLite. |
+| `sqlite_spatialite_query` | `sqlite.geo.spatialiteQuery` | Execute spatial SQL queries using SpatiaLite functions (ST_Distance, ST_Within, etc.). |
+| `sqlite_spatialite_analyze` | `sqlite.geo.spatialiteAnalyze` | Perform spatial analysis: nearest neighbor, point in polygon, distance matrix, spatial_extent. For point_in_polygon, sourceTable should contain POINTs and targetTable should contain POLYGONs. |
+| `sqlite_spatialite_index` | `sqlite.geo.spatialiteIndex` | Create, drop, or check spatial R-Tree index on geometry column. |
+| `sqlite_spatialite_transform` | `sqlite.geo.spatialiteTransform` | Perform geometry operations: buffer, intersection, union, difference, centroid, envelope, simplify. |
+| `sqlite_spatialite_import` | `sqlite.geo.spatialiteImport` | Import geometry data from WKT or GeoJSON into a spatial table. |
 
 ---
 

@@ -513,21 +513,27 @@ describe("MCP E2E and Code Mode parity for sqlite_spatialite_load and sqlite_spa
           dimension: "XY",
         });
 
-        // Dotted "table.geomCol" shorthand (only works when MCP does NOT inject default geometryColumn!)
-        const dotDerived = parseToolResponse(
-          await client.callTool({
-            name: "sqlite_spatialite_create_table",
-            arguments: { tableName: "mcp_dot_tbl.shape" },
-          }),
-        );
-        expect(dotDerived).toMatchObject({
-          success: true,
-          tableName: "mcp_dot_tbl",
-          geometryColumn: "shape",
-          geometryType: "POINT",
-          dimension: "XY",
-          srid: 4326,
-        });
+        // Direct MCP calls must reject Code Mode dotted shorthand / unattached schema / omitted tableName
+        for (const gatedDirectArgs of [
+          { tableName: "mcp_dot_tbl.shape" },
+          { tableName: "aux.places" },
+          { geometryColumn: "places.geom" },
+          { tableName: "main", geometryColumn: "places.geom" },
+          { additionalColumns: [{ name: "places.label", type: "TEXT" }] },
+        ]) {
+          const directGatedRes = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_spatialite_create_table",
+              arguments: gatedDirectArgs,
+            }),
+          );
+          expect(directGatedRes).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
+          });
+        }
 
         // Full alias matrix + DECIMAL column + 3D dimension alias
         const polysCreated = parseToolResponse(
@@ -606,6 +612,31 @@ describe("MCP E2E and Code Mode parity for sqlite_spatialite_load and sqlite_spa
           geometryType: "POLYGON",
           dimension: "XYZ",
           srid: 3857,
+        });
+
+        // Code Mode retains dotted "table.geomCol" and omitted-tableName shorthands
+        const cmDotDerived = (await geoApi["spatialiteCreateTable"]?.({
+          tableName: "cm_dot_tbl.shape",
+        })) as Record<string, unknown>;
+        expect(cmDotDerived).toMatchObject({
+          success: true,
+          tableName: "cm_dot_tbl",
+          geometryColumn: "shape",
+          geometryType: "POINT",
+          dimension: "XY",
+          srid: 4326,
+        });
+
+        const cmGeomDerived = (await geoApi["spatialiteCreateTable"]?.({
+          geometryColumn: "cm_col_derived.geom",
+        })) as Record<string, unknown>;
+        expect(cmGeomDerived).toMatchObject({
+          success: true,
+          tableName: "cm_col_derived",
+          geometryColumn: "geom",
+          geometryType: "POINT",
+          dimension: "XY",
+          srid: 4326,
         });
       } finally {
         await close();

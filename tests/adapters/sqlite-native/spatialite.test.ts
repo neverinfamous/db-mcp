@@ -162,10 +162,11 @@ describe("createLoadSpatialiteTool", () => {
     adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
 
     const tool = createSpatialTableTool(adapter);
+    const codeModeCtx = { ...ctx, isCodeMode: true };
 
     const resSwappedType = (await tool.handler(
       normalizeParams("spatialiteCreateTable", ["POINT", "places_swap", 4326]),
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(resSwappedType.success).toBe(true);
     expect(resSwappedType.tableName).toBe("places_swap");
@@ -174,7 +175,7 @@ describe("createLoadSpatialiteTool", () => {
 
     const resSwappedSrid = (await tool.handler(
       normalizeParams("spatialiteCreateTable", [3857, "places_srid", "POLYGON"]),
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(resSwappedSrid.success).toBe(true);
     expect(resSwappedSrid.tableName).toBe("places_srid");
@@ -187,7 +188,7 @@ describe("createLoadSpatialiteTool", () => {
         new Set(["places_opt"]),
         "LINESTRING",
       ]),
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(resLeadOpt.success).toBe(true);
     expect(resLeadOpt.tableName).toBe("places_opt");
@@ -198,10 +199,21 @@ describe("createLoadSpatialiteTool", () => {
         geometryType: "POINT",
         additionalColumns: ["main.places_from_col.label TEXT"],
       },
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(resDerivedFromCols.success).toBe(true);
     expect(resDerivedFromCols.tableName).toBe("places_from_col");
+
+    // Non-Code-Mode handler calls must reject omitted tableName deterministically
+    const nonCodeModeDerivedErr = (await tool.handler(
+      {
+        geometryType: "POINT",
+        additionalColumns: ["main.places_from_col.label TEXT"],
+      },
+      ctx,
+    )) as any;
+    expect(nonCodeModeDerivedErr.success).toBe(false);
+    expect(nonCodeModeDerivedErr.code).toBe("VALIDATION_ERROR");
   });
 });
 
@@ -455,7 +467,8 @@ describe("createSpatialTableTool", () => {
     expect(tempPrefixRes.code).toBe("VALIDATION_ERROR");
     expect(tempPrefixRes.error).toContain("only supported in the 'main' schema");
 
-    // 6. 2-part/3-part table.geometryColumn shorthand & omitted-tableName derivation
+    // 6. Code Mode 2-part/3-part table.geometryColumn shorthand & omitted-tableName derivation
+    const codeModeCtx = { ...ctx, isCodeMode: true };
     adapter.executeReadQuery.mockImplementation((sql: string) => {
       if (sql.includes("sqlite_master")) return Promise.resolve({ rows: [] });
       if (sql.includes("AddGeometryColumn"))
@@ -470,7 +483,7 @@ describe("createSpatialTableTool", () => {
         tableName: "places_short2p.pt_geom",
         geometryType: "POLYGON",
       },
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(short2pRes.success).toBe(true);
     expect(short2pRes.tableName).toBe("places_short2p");
@@ -481,7 +494,7 @@ describe("createSpatialTableTool", () => {
         tableName: "main.places_short3p.pt_geom",
         geometryType: "POLYGON",
       },
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(short3pRes.success).toBe(true);
     expect(short3pRes.tableName).toBe("places_short3p");
@@ -492,11 +505,22 @@ describe("createSpatialTableTool", () => {
         geometryColumn: "main.places_omit.pt_geom",
         geometryType: "POINT",
       },
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(omitTblRes.success).toBe(true);
     expect(omitTblRes.tableName).toBe("places_omit");
     expect(omitTblRes.geometryColumn).toBe("pt_geom");
+
+    // Non-Code-Mode handler calls reject 2-part/3-part shorthands deterministically
+    for (const directShorthand of [
+      { tableName: "places_short2p.pt_geom", geometryType: "POLYGON" },
+      { tableName: "main.places_short3p.pt_geom", geometryType: "POLYGON" },
+      { geometryColumn: "main.places_omit.pt_geom", geometryType: "POINT" },
+    ]) {
+      const directErr = (await tool.handler(directShorthand, ctx)) as any;
+      expect(directErr.success).toBe(false);
+      expect(directErr.code).toBe("VALIDATION_ERROR");
+    }
 
     // 7. Idempotent check recognizes VIRTUAL/STORED generated additionalColumns via pragma_table_xinfo
     adapter.executeReadQuery.mockImplementation((sql: string) => {
