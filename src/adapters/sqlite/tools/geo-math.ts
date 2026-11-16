@@ -9,14 +9,15 @@ import {
   unquoteIdentifier,
 } from "../../../utils/identifiers.js";
 import { ValidationError } from "../../../utils/errors/index.js";
+import { DECIMAL_NUMBER_REGEX } from "../../../utils/type-guards.js";
+
+export { DECIMAL_NUMBER_REGEX };
 
 /** Earth radius in supported distance units */
 export const EARTH_RADIUS = { km: 6371, miles: 3959, meters: 6371000 } as const;
 
 /** Approximate km per degree of latitude */
 export const KM_PER_DEGREE_LAT = 111;
-
-export const DECIMAL_NUMBER_REGEX = /^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/;
 
 /**
  * Haversine formula for geodetic distance calculation.

@@ -36,3 +36,48 @@ export function isArrayBuffer(value: unknown): value is ArrayBuffer {
     Object.prototype.toString.call(value) === "[object ArrayBuffer]"
   );
 }
+
+/** Decimal/scientific numeric string pattern (rejects hex, octal, binary, NaN, Infinity). */
+export const DECIMAL_NUMBER_REGEX =
+  /^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/;
+
+/** Verify that a value is a plain object (null/Object prototype, including cross-realm Objects). */
+export function isPlainZeroArgObject(
+  val: unknown,
+): val is Record<string, unknown> {
+  if (!isRecord(val)) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(val);
+  if (proto === null || proto === Object.prototype) {
+    return true;
+  }
+  const protoParent: unknown = Object.getPrototypeOf(proto);
+  if (
+    protoParent === null &&
+    typeof proto === "object" &&
+    Object.prototype.toString.call(val) === "[object Object]" &&
+    "constructor" in proto
+  ) {
+    const ctor: unknown = proto.constructor;
+    return typeof ctor === "function" && ctor.name === "Object";
+  }
+  return false;
+}
+
+/** Detect extra own enumerable string keys (beyond array indices if permitted) or Symbol keys on a container/object. */
+export function hasExtraContainerProperties(
+  val: object,
+  allowArrayIndices: boolean,
+): boolean {
+  if (Object.getOwnPropertySymbols(val).length > 0) {
+    return true;
+  }
+  const keys = Object.keys(val);
+  if (!allowArrayIndices) {
+    return keys.length > 0;
+  }
+  return keys.some(
+    (k) => !/^(?:0|[1-9]\d*)$/.test(k) || Number(k) >= 4294967295,
+  );
+}

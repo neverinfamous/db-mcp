@@ -34,7 +34,7 @@ import {
   unwrapSingleCleanString,
 } from "./geo-coercion-helpers.js";
 
-const SHARED_GEO_TABLE_ALIAS_GROUPS: readonly AliasGroup[] = [
+export const SHARED_GEO_TABLE_ALIAS_GROUPS: readonly AliasGroup[] = [
   { canonical: "table", aliases: ["tableName", "table_name", "name", "tbl", "rel", "relation"] },
   { canonical: "schema", aliases: ["database", "db", "alias"] },
   { canonical: "latColumn", aliases: ["lat_column", "latCol", "lat_col", "latitudeColumn", "latitude_column"] },
@@ -43,12 +43,22 @@ const SHARED_GEO_TABLE_ALIAS_GROUPS: readonly AliasGroup[] = [
   { canonical: "whereClause", aliases: ["where_clause"] },
 ];
 
+export const GEO_RETURN_COLUMNS_ALIAS_GROUP: AliasGroup = {
+  canonical: "returnColumns",
+  aliases: ["return_columns", "selectColumns", "select_columns", "columns", "select", "cols", "fields", "columnNames", "column_names"],
+};
+
+export const GEO_LIMIT_ALIAS_GROUP: AliasGroup = {
+  canonical: "limit",
+  aliases: ["maxResults", "max_results", "maxRows", "max_rows", "topK", "top_k", "max"],
+};
+
 const GEO_BOUNDING_BOX_ALIAS_GROUPS: readonly AliasGroup[] = [
   ...SHARED_GEO_TABLE_ALIAS_GROUPS,
   ...BOUNDS_ALIAS_GROUPS,
   { canonical: "bounds", aliases: ["bbox", "boundingBox", "bounding_box"] },
-  { canonical: "returnColumns", aliases: ["return_columns", "selectColumns", "select_columns", "columns", "select", "cols", "fields", "columnNames", "column_names"] },
-  { canonical: "limit", aliases: ["maxResults", "max_results", "maxRows", "max_rows", "topK", "top_k", "max"] },
+  GEO_RETURN_COLUMNS_ALIAS_GROUP,
+  GEO_LIMIT_ALIAS_GROUP,
 ];
 
 const GEO_CLUSTER_ALIAS_GROUPS: readonly AliasGroup[] = [
@@ -111,10 +121,14 @@ const parseCoordTupleValue = (rawCoords: unknown): [string, string] | null => {
   return null;
 };
 
-const resolveCoordPairs = (safe: Record<string, unknown>): boolean => {
+const resolveCoordPairs = (
+  safe: Record<string, unknown>,
+  skipDirectColAliases = false,
+): boolean => {
   if (
-    !resolveStringColumnAliases(safe, ["lat", "latitude"], "latColumn") ||
-    !resolveStringColumnAliases(safe, ["lon", "lng", "longitude"], "lonColumn")
+    !skipDirectColAliases &&
+    (!resolveStringColumnAliases(safe, ["lat", "latitude"], "latColumn") ||
+      !resolveStringColumnAliases(safe, ["lon", "lng", "longitude"], "lonColumn"))
   ) {
     return false;
   }
@@ -200,7 +214,15 @@ const resolveCoordPairs = (safe: Record<string, unknown>): boolean => {
   return true;
 };
 
-const inferAndFoldTableAndSchema = (safe: Record<string, unknown>): boolean => {
+export interface InferGeoTableOptions {
+  skipDirectColAliases?: boolean;
+  allowTableColShift?: boolean;
+}
+
+const inferAndFoldTableAndSchema = (
+  safe: Record<string, unknown>,
+  options?: InferGeoTableOptions,
+): boolean => {
   if ("table" in safe) {
     const rawTable = safe["table"];
     if (rawTable === null || rawTable === undefined) {
@@ -241,7 +263,7 @@ const inferAndFoldTableAndSchema = (safe: Record<string, unknown>): boolean => {
     }
   }
 
-  if (!resolveCoordPairs(safe)) {
+  if (!resolveCoordPairs(safe, options?.skipDirectColAliases === true)) {
     return false;
   }
 
@@ -268,6 +290,7 @@ const inferAndFoldTableAndSchema = (safe: Record<string, unknown>): boolean => {
       }
     }
   } else if (
+    options?.allowTableColShift !== false &&
     typeof safe["table"] === "string" &&
     typeof safe["latColumn"] === "string" &&
     isUnsetOrBlank(safe["lonColumn"])
@@ -282,6 +305,7 @@ const inferAndFoldTableAndSchema = (safe: Record<string, unknown>): boolean => {
       safe["table"] = splitTbl.derivedTable;
     }
   } else if (
+    options?.allowTableColShift !== false &&
     typeof safe["table"] === "string" &&
     isUnsetOrBlank(safe["latColumn"]) &&
     typeof safe["lonColumn"] === "string"
@@ -306,9 +330,11 @@ const inferAndFoldTableAndSchema = (safe: Record<string, unknown>): boolean => {
   return true;
 };
 
-const preprocessGeoTableCore = (
+/** Core geo-table preprocessing shared across bounding box, cluster, and nearby tools. */
+export const preprocessGeoTableCore = (
   rawVal: unknown,
   aliasGroups: readonly AliasGroup[],
+  options?: InferGeoTableOptions & { beforeInfer?: (safe: Record<string, unknown>) => boolean },
 ): Record<string, unknown> | symbol => {
   const safe = extractTopLevelPlainRecord(rawVal);
   if (typeof safe === "symbol") {
@@ -349,14 +375,22 @@ const preprocessGeoTableCore = (
 
   moveAliasGroupsIntoCanonical(safe, aliasGroups);
 
-  if (!inferAndFoldTableAndSchema(safe) || !resolveFilterAliasesAndSyntax(safe)) {
+  if (options?.beforeInfer !== undefined && !options.beforeInfer(safe)) {
+    return INVALID_GEO_TABLE_INPUT;
+  }
+
+  if (
+    !inferAndFoldTableAndSchema(safe, options) ||
+    !resolveFilterAliasesAndSyntax(safe)
+  ) {
     return INVALID_GEO_TABLE_INPUT;
   }
 
   return safe;
 };
 
-const coerceGeoNumericSlots = (
+/** Coerce numeric slots in-place, deleting `null`/`undefined` and rejecting dirty inputs. */
+export const coerceGeoNumericSlots = (
   safe: Record<string, unknown>,
   keys: readonly string[],
 ): boolean => {

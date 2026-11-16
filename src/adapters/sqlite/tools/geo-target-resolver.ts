@@ -37,6 +37,7 @@ export async function resolveGeoTableAndColumns(
   returnColumns?: string[],
   includeCoordColsInSelect = false,
   conditionColumns?: string[],
+  isCodeMode = false,
 ): Promise<ResolvedGeoTarget> {
   validateGeoIdentifierSyntax(tableName, "table");
   validateGeoIdentifierSyntax(latColumn, "column");
@@ -56,9 +57,10 @@ export async function resolveGeoTableAndColumns(
 
   let tableCheck: { schema: string; table: string };
   try {
-    tableCheck = await validateTableExists(adapter, tableName);
+    tableCheck = await validateTableExists(adapter, tableName, isCodeMode);
   } catch (err: unknown) {
     if (
+      isCodeMode &&
       err instanceof ResourceNotFoundError &&
       tableName.includes(".") &&
       !latColumn.includes(".")

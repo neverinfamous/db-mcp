@@ -13,7 +13,11 @@ import { readOnly } from "../../../utils/annotations.js";
 import { formatHandlerError } from "../../../utils/errors/index.js";
 import {
   GeoDistanceSchema,
+  GeoDistancePostPreprocessSchema,
+  GeoDistanceValidationSchema,
   GeoNearbySchema,
+  GeoNearbyPostPreprocessSchema,
+  GeoNearbyValidationSchema,
   GeoBoundingBoxSchema,
   GeoBoundingBoxValidationSchema,
   GeoClusterSchema,
@@ -22,6 +26,8 @@ import {
   GeoWithinRadiusOutputSchema,
   GeoBoundingBoxOutputSchema,
   GeoClusterOutputSchema,
+  preprocessGeoDistanceInput,
+  preprocessGeoNearbyInput,
 } from "../schemas/geo.js";
 import { rowNumber } from "../../../utils/row-accessors.js";
 import {
@@ -32,8 +38,6 @@ import {
   parseCoordinateValue,
   numericCoordSqlFilter,
   resolveGeoTableAndColumns,
-  resolveGeoDistanceAliases,
-  resolveGeoTableAliases,
 } from "./geo-helpers.js";
 
 /**
@@ -63,8 +67,12 @@ function createGeoDistanceTool(): ToolDefinition {
     annotations: readOnly("Geo Distance"),
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveGeoDistanceAliases(params);
-        const input = GeoDistanceSchema.parse(aliasedParams);
+        const input =
+          _context.isCodeMode === true
+            ? GeoDistancePostPreprocessSchema.parse(
+                preprocessGeoDistanceInput(params, true),
+              )
+            : GeoDistanceValidationSchema.parse(params);
 
         const lat1 = requireCoordinate(input.lat1, "lat1", -90, 90);
         const lon1 = requireCoordinate(input.lon1, "lon1", -180, 180);
@@ -99,8 +107,12 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Geo Nearby"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const aliasedParams = resolveGeoTableAliases(params);
-        const input = GeoNearbySchema.parse(aliasedParams);
+        const isCodeMode = _context.isCodeMode === true;
+        const input = isCodeMode
+          ? GeoNearbyPostPreprocessSchema.parse(
+              preprocessGeoNearbyInput(params, true),
+            )
+          : GeoNearbyValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         const radius = requireNumber(input.radius, "radius");
@@ -129,6 +141,7 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
           input.returnColumns,
           true,
           condCols,
+          isCodeMode,
         );
 
         // Calculate rough bounding box for pre-filtering
@@ -312,6 +325,7 @@ function createGeoBoundingBoxTool(adapter: SqliteAdapter): ToolDefinition {
           input.returnColumns,
           false,
           condCols,
+          _context.isCodeMode === true,
         );
 
         let lonCondition = `CAST(${target.safeLonCol} AS REAL) BETWEEN ? AND ?`;
@@ -390,6 +404,7 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
           undefined,
           false,
           condCols,
+          _context.isCodeMode === true,
         );
 
         const whereSection = (() => {

@@ -1,20 +1,20 @@
-import { OptionalWhereConditionsSchema } from "./where.js";
-/**
- * Geospatial Tool Output and Input Schemas (7 tools)
- */
-
 import { z } from "zod";
 import { RowRecordSchema } from "./common.js";
 import { convenienceFilterFields } from "./core/convenience.js";
 import { ErrorFieldsMixin } from "./error-mixin.js";
+import { splitQuotedCommaColumns } from "./geo-coercion-helpers.js";
 import {
-  coerceGeoReturnColumns,
-  splitQuotedCommaColumns,
-} from "./geo-coercion-helpers.js";
+  GEO_DISTANCE_ALIAS_MAP,
+  preprocessGeoDistanceInput,
+} from "./geo-distance-preprocess.js";
+import { preprocessGeoNearbyInput } from "./geo-nearby-preprocess.js";
 import {
   geoBoundsFields,
   geoClusterSpecificFields,
+  geoDistanceFields,
   geoLimitFields,
+  geoNearbyCenterAndRadiusFields,
+  geoNearbyTableAndCoordFields,
   geoReturnColumnsFields,
   geoTableAndCoordFields,
 } from "./geo-table-fields.js";
@@ -22,8 +22,14 @@ import {
   preprocessGeoBoundingBoxInput,
   preprocessGeoClusterInput,
 } from "./geo-table-preprocess.js";
+import { OptionalWhereConditionsSchema } from "./where.js";
 
-export { splitQuotedCommaColumns };
+export {
+  GEO_DISTANCE_ALIAS_MAP,
+  preprocessGeoDistanceInput,
+  preprocessGeoNearbyInput,
+  splitQuotedCommaColumns,
+};
 
 /**
  * sqlite_geo_distance output
@@ -93,164 +99,92 @@ export const GeoClusterOutputSchema = z
 // Input Schemas
 // =============================================================================
 
-const unwrapSingleElement = (val: unknown): unknown => {
-  if (Array.isArray(val) && val.length === 1) return val[0];
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    const arr = Array.from(val as Iterable<unknown>);
-    if (arr.length === 1) return arr[0];
-  }
-  if (
-    ArrayBuffer.isView(val) &&
-    !(val instanceof DataView) &&
-    !(val instanceof Uint8Array) &&
-    !(typeof Buffer !== "undefined" && Buffer.isBuffer(val))
-  ) {
-    const arr = Array.from(val as unknown as ArrayLike<unknown>);
-    if (arr.length === 1) return arr[0];
-  }
-  return val;
-};
-
-/**
- * Coerce string-typed numbers to actual numbers, rejecting hex/binary/octal literals.
- */
-const coerceNumber = (rawVal: unknown): unknown => {
-  const val = unwrapSingleElement(rawVal);
-  if (typeof val === "number") {
-    return Object.is(val, -0) ? 0 : val;
-  }
-  if (typeof val === "bigint") {
-    if (
-      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
-      val <= BigInt(Number.MAX_SAFE_INTEGER)
-    ) {
-      return Number(val);
-    }
-    return val;
-  }
-  if (typeof val === "string") {
-    const trimmed = val
-      .trim()
-      .replace(/^["'`]+|["'`]+$/g, "")
-      .trim();
-    if (trimmed === "") return undefined;
-    if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(trimmed)) {
-      return val;
-    }
-    const num = Number(trimmed);
-    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
-  }
-  return val;
-};
-
-const coerceOptionalNumber = (rawVal: unknown): unknown => {
-  const val = unwrapSingleElement(rawVal);
-  if (val === null || val === undefined) return undefined;
-  return coerceNumber(val);
-};
-
-const coerceOptionalString = (rawVal: unknown): unknown => {
-  const val = unwrapSingleElement(rawVal);
-  return val === null ? undefined : val;
-};
-
-const coerceOptionalConditions = (val: unknown): unknown =>
-  val === null ? undefined : val;
-
-const UNIT_ALIASES: Record<string, string> = {
-  km: "km",
-  kms: "km",
-  kilometer: "km",
-  kilometers: "km",
-  kilometre: "km",
-  kilometres: "km",
-  miles: "miles",
-  mile: "miles",
-  mi: "miles",
-  meters: "meters",
-  meter: "meters",
-  metre: "meters",
-  metres: "meters",
-  m: "meters",
-};
-
-/**
- * Coerce empty string or null units to undefined, normalize common unit aliases,
- * and keep invalid units so Zod can reject them.
- */
-const coerceUnit = (rawVal: unknown): unknown => {
-  const val = unwrapSingleElement(rawVal);
-  if (val === null || val === undefined) return undefined;
-  if (typeof val === "string") {
-    const trimmed = val
-      .trim()
-      .replace(/^["'`]+|["'`]+$/g, "")
-      .trim()
-      .toLowerCase();
-    if (trimmed === "") return undefined;
-    return UNIT_ALIASES[trimmed] ?? trimmed;
-  }
-  return val;
-};
-
-export const GeoDistanceSchema = z.object({
-  lat1: z.preprocess(
-    coerceNumber,
-    z.number().min(-90).max(90).describe("Latitude of point 1"),
-  ),
-  lon1: z.preprocess(
-    coerceNumber,
-    z.number().min(-180).max(180).describe("Longitude of point 1"),
-  ),
-  lat2: z.preprocess(
-    coerceNumber,
-    z.number().min(-90).max(90).describe("Latitude of point 2"),
-  ),
-  lon2: z.preprocess(
-    coerceNumber,
-    z.number().min(-180).max(180).describe("Longitude of point 2"),
-  ),
-  unit: z.preprocess(
-    coerceUnit,
-    z.enum(["km", "miles", "meters"]).optional().default("km").describe("Unit of distance (km, miles, or meters)"),
-  ),
-});
-export type GeoDistanceInput = z.infer<typeof GeoDistanceSchema>;
-
-export const GeoNearbySchema = z.object({
-  table: z.string().describe("Table name"),
-  latColumn: z.string().describe("Latitude column"),
-  lonColumn: z.string().describe("Longitude column"),
-  centerLat: z.preprocess(
-    coerceNumber,
-    z.number().min(-90).max(90).describe("Center latitude"),
-  ),
-  centerLon: z.preprocess(
-    coerceNumber,
-    z.number().min(-180).max(180).describe("Center longitude"),
-  ),
-  radius: z.preprocess(coerceNumber, z.number().nonnegative().describe("Radius")),
-  unit: z.preprocess(
-    coerceUnit,
-    z.enum(["km", "miles", "meters"]).optional().default("km").describe("Unit of distance (km, miles, or meters)"),
-  ),
-  limit: z.preprocess(coerceOptionalNumber, z.number().int().nonnegative().optional().default(100).describe("Maximum number of results to return")),
-  returnColumns: z
-    .preprocess(coerceGeoReturnColumns, z.array(z.string()).optional())
-    .describe("Optional list of columns to return"),
-  conditions: z.preprocess(coerceOptionalConditions, OptionalWhereConditionsSchema).describe("Optional WHERE conditions"),
-  whereClause: z
-    .preprocess(coerceOptionalString, z.string().optional())
-    .describe("Optional SQL WHERE clause"),
-});
-export type GeoNearbyInput = z.infer<typeof GeoNearbySchema>;
-
 // [INVARIANT] Dual-schema MCP registration: keep top-level .strict() ZodObjects
 // without top-level z.preprocess, .refine(), or field-level .default(...) so
 // tools/list preserves full JSON Schema metadata and additionalProperties: false.
+
+/** MCP registration schema for `sqlite_geo_distance`. */
+export const GeoDistanceSchema = z
+  .object({
+    ...geoDistanceFields,
+  })
+  .strict();
+
+/** Canonical post-preprocessing schema for `sqlite_geo_distance`. */
+export const GeoDistancePostPreprocessSchema = z
+  .object({
+    lat1: z.number().min(-90).max(90).describe("Latitude of point 1"),
+    lon1: z.number().min(-180).max(180).describe("Longitude of point 1"),
+    lat2: z.number().min(-90).max(90).describe("Latitude of point 2"),
+    lon2: z.number().min(-180).max(180).describe("Longitude of point 2"),
+    unit: z
+      .enum(["km", "miles", "meters"])
+      .optional()
+      .default("km")
+      .describe("Unit of distance (km, miles, or meters)"),
+  })
+  .strict();
+
+/** Handler-side validation schema for `sqlite_geo_distance` with alias/container preprocessing. */
+export const GeoDistanceValidationSchema = z.preprocess(
+  (val) => preprocessGeoDistanceInput(val, false),
+  GeoDistancePostPreprocessSchema,
+);
+
+/** Validated `sqlite_geo_distance` input shape. */
+export type GeoDistanceInput = z.infer<typeof GeoDistancePostPreprocessSchema>;
+
+/** MCP registration schema for `sqlite_geo_nearby`. */
+export const GeoNearbySchema = z
+  .object({
+    ...geoNearbyTableAndCoordFields,
+    ...geoNearbyCenterAndRadiusFields,
+    ...geoLimitFields,
+    ...geoReturnColumnsFields,
+    ...convenienceFilterFields,
+  })
+  .strict();
+
+/** Canonical post-preprocessing schema for `sqlite_geo_nearby`. */
+export const GeoNearbyPostPreprocessSchema = z
+  .object({
+    table: z.string().describe("Table name"),
+    latColumn: z.string().describe("Latitude column"),
+    lonColumn: z.string().describe("Longitude column"),
+    centerLat: z.number().min(-90).max(90).describe("Center latitude"),
+    centerLon: z.number().min(-180).max(180).describe("Center longitude"),
+    radius: z.number().nonnegative().describe("Radius"),
+    unit: z
+      .enum(["km", "miles", "meters"])
+      .optional()
+      .default("km")
+      .describe("Unit of distance (km, miles, or meters)"),
+    limit: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .default(100)
+      .describe("Maximum number of results to return"),
+    returnColumns: z
+      .array(z.string())
+      .optional()
+      .describe("Optional list of columns to return"),
+    conditions: OptionalWhereConditionsSchema.describe(
+      "Optional WHERE conditions",
+    ),
+    whereClause: z.string().optional().describe("Optional SQL WHERE clause"),
+  })
+  .strict();
+
+/** Handler-side validation schema for `sqlite_geo_nearby` with alias/container preprocessing. */
+export const GeoNearbyValidationSchema = z.preprocess(
+  (val) => preprocessGeoNearbyInput(val, false),
+  GeoNearbyPostPreprocessSchema,
+);
+
+/** Validated `sqlite_geo_nearby` input shape. */
+export type GeoNearbyInput = z.infer<typeof GeoNearbyPostPreprocessSchema>;
 
 /** MCP registration schema for `sqlite_geo_bounding_box`. */
 export const GeoBoundingBoxSchema = z

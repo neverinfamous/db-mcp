@@ -6,21 +6,14 @@
  * while rejecting dirty containers and unknown keys.
  */
 
-import { isPlainZeroArgObject } from "../../../codemode/normalization/primitives.js";
-import { isArrayBuffer, isRecord } from "../../../utils/type-guards.js";
-import { DECIMAL_NUMBER_REGEX } from "../tools/geo-math.js";
 import {
   type AliasGroup,
   moveAliasGroupsIntoCanonical,
 } from "./core/convenience-preprocess.js";
 import {
-  copySafePlainRecord,
-  extractSafeMapRecord,
-} from "./core/upsert-and-batch-coercion.js";
-import {
   INVALID_GEO_TABLE_INPUT,
-  isCleanNumericTypedArray,
-  unwrapCleanArrayOrSet,
+  toCleanGeoObjectOrMapRecord,
+  toCleanGeoTupleArray,
 } from "./geo-coercion-helpers.js";
 
 /** Canonical and alias keys accepted inside `bounds` / `bbox` objects and at top level. */
@@ -69,92 +62,17 @@ const ALLOWED_CORNER_KEYS = new Set<string>([
   "longitude",
 ]);
 
-const toCleanTupleArray = (val: unknown): unknown[] | symbol | null => {
-  const arr = unwrapCleanArrayOrSet(val);
-  if (typeof arr === "symbol") {
-    return INVALID_GEO_TABLE_INPUT;
-  }
-  if (arr !== undefined) {
-    return arr;
-  }
-  if (isCleanNumericTypedArray(val)) {
-    return Array.from(val);
-  }
-  if (
-    typeof val === "object" &&
-    val !== null &&
-    (ArrayBuffer.isView(val) || isArrayBuffer(val))
-  ) {
-    return INVALID_GEO_TABLE_INPUT;
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) return Array.from<unknown>(parsed);
-      } catch {
-        // Fall through
-      }
-    }
-    if (trimmed.includes(",")) {
-      const parts = trimmed.split(",").map((p) => p.trim());
-      if (
-        parts.length >= 2 &&
-        parts.every((p) =>
-          DECIMAL_NUMBER_REGEX.test(p.replace(/^["'`]+|["'`]+$/g, "").trim()),
-        )
-      ) {
-        return parts;
-      }
-    }
-  }
-  return null;
-};
-
-const toCleanObjectOrMapRecord = (
-  val: unknown,
-): Record<string, unknown> | symbol | null => {
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (isRecord(parsed)) {
-          const safe = copySafePlainRecord(parsed);
-          return typeof safe === "symbol" ? INVALID_GEO_TABLE_INPUT : safe;
-        }
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }
-  if (typeof val !== "object" || val === null) {
-    return null;
-  }
-  const fromMap = extractSafeMapRecord(val);
-  if (fromMap !== undefined) {
-    return typeof fromMap === "symbol" ? INVALID_GEO_TABLE_INPUT : fromMap;
-  }
-  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
-    return INVALID_GEO_TABLE_INPUT;
-  }
-  const safe = copySafePlainRecord(val);
-  return typeof safe === "symbol" ? INVALID_GEO_TABLE_INPUT : safe;
-};
-
 const extractCleanCorner = (
   pt: unknown,
 ): [unknown, unknown] | symbol => {
-  const arr = toCleanTupleArray(pt);
+  const arr = toCleanGeoTupleArray(pt);
   if (typeof arr === "symbol") {
     return INVALID_GEO_TABLE_INPUT;
   }
   if (arr !== null) {
     return arr.length === 2 ? [arr[0], arr[1]] : INVALID_GEO_TABLE_INPUT;
   }
-  const rec = toCleanObjectOrMapRecord(pt);
+  const rec = toCleanGeoObjectOrMapRecord(pt);
   if (typeof rec === "symbol" || rec === null) {
     return INVALID_GEO_TABLE_INPUT;
   }
@@ -174,7 +92,7 @@ const extractCleanCorner = (
 export const extractCleanBounds = (
   rawBounds: unknown,
 ): Record<string, unknown> | symbol => {
-  const tuple = toCleanTupleArray(rawBounds);
+  const tuple = toCleanGeoTupleArray(rawBounds);
   if (typeof tuple === "symbol") {
     return INVALID_GEO_TABLE_INPUT;
   }
@@ -203,7 +121,7 @@ export const extractCleanBounds = (
     return INVALID_GEO_TABLE_INPUT;
   }
 
-  const boundsRec = toCleanObjectOrMapRecord(rawBounds);
+  const boundsRec = toCleanGeoObjectOrMapRecord(rawBounds);
   if (typeof boundsRec === "symbol" || boundsRec === null) {
     return INVALID_GEO_TABLE_INPUT;
   }

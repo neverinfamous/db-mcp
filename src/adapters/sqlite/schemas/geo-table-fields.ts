@@ -10,8 +10,12 @@ import { z } from "zod";
 import { convenienceTableFields } from "./core/convenience.js";
 import { coerceOptionalRegistrationString } from "./core/convenience-preprocess.js";
 import {
+  INVALID_GEO_TABLE_INPUT,
   coerceOptionalGeoRegistrationColumnList,
   coerceOptionalGeoRegistrationNumber,
+  coerceOptionalGeoRegistrationUnit,
+  isCleanNumericTypedArray,
+  unwrapCleanArrayOrSet,
 } from "./geo-coercion-helpers.js";
 
 const optionalGeoRegString = z.preprocess(
@@ -44,8 +48,46 @@ const optionalGeoRegGridSize = z.preprocess(
   z.number().positive().max(360).optional(),
 );
 
-/** Table, schema, and coordinate column registration fields shared across geo table tools. */
-export const geoTableAndCoordFields = {
+const optionalGeoRegNonNegNumber = z.preprocess(
+  coerceOptionalGeoRegistrationNumber,
+  z.number().nonnegative().optional(),
+);
+
+const optionalGeoRegUnit = z.preprocess(
+  coerceOptionalGeoRegistrationUnit,
+  z.enum(["km", "miles", "meters"]).optional(),
+);
+
+const coerceOptionalGeoRegistrationCoordOrCol = (val: unknown): unknown => {
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  const arr = unwrapCleanArrayOrSet(val);
+  if (typeof arr === "symbol") {
+    return INVALID_GEO_TABLE_INPUT;
+  }
+  if (arr !== undefined) {
+    return arr.length === 1 ? arr[0] : val;
+  }
+  if (isCleanNumericTypedArray(val)) {
+    const typed = Array.from(val);
+    return typed.length === 1 ? typed[0] : val;
+  }
+  return val;
+};
+
+const optionalGeoRegLatOrCol = z.preprocess(
+  coerceOptionalGeoRegistrationCoordOrCol,
+  z.union([z.string(), z.number().min(-90).max(90)]).optional(),
+);
+
+const optionalGeoRegLonOrCol = z.preprocess(
+  coerceOptionalGeoRegistrationCoordOrCol,
+  z.union([z.string(), z.number().min(-180).max(180)]).optional(),
+);
+
+/** Table, schema, and non-ambiguous coordinate column registration fields. */
+const geoTableAndCoordBaseFields = {
   ...convenienceTableFields,
   rel: optionalGeoRegString.describe("Alias for table"),
   relation: optionalGeoRegString.describe("Alias for table"),
@@ -55,8 +97,6 @@ export const geoTableAndCoordFields = {
   lat_col: optionalGeoRegString.describe("Alias for latColumn"),
   latitudeColumn: optionalGeoRegString.describe("Alias for latColumn"),
   latitude_column: optionalGeoRegString.describe("Alias for latColumn"),
-  lat: optionalGeoRegString.describe("Alias for latColumn"),
-  latitude: optionalGeoRegString.describe("Alias for latColumn"),
   lonColumn: optionalGeoRegString.describe("Longitude column"),
   lon_column: optionalGeoRegString.describe("Alias for lonColumn"),
   lonCol: optionalGeoRegString.describe("Alias for lonColumn"),
@@ -67,15 +107,132 @@ export const geoTableAndCoordFields = {
   lng_column: optionalGeoRegString.describe("Alias for lonColumn"),
   longitudeColumn: optionalGeoRegString.describe("Alias for lonColumn"),
   longitude_column: optionalGeoRegString.describe("Alias for lonColumn"),
-  lon: optionalGeoRegString.describe("Alias for lonColumn"),
-  lng: optionalGeoRegString.describe("Alias for lonColumn"),
-  longitude: optionalGeoRegString.describe("Alias for lonColumn"),
   coordColumns: optionalGeoRegColList.describe(
     "Coordinate column pair [latColumn, lonColumn]",
   ),
   coord_columns: optionalGeoRegColList.describe("Alias for coordColumns"),
   coordinates: optionalGeoRegColList.describe("Alias for coordColumns"),
   coords: optionalGeoRegColList.describe("Alias for coordColumns"),
+};
+
+/** Table, schema, and coordinate column registration fields shared across bounding-box/cluster tools. */
+export const geoTableAndCoordFields = {
+  ...geoTableAndCoordBaseFields,
+  lat: optionalGeoRegString.describe("Alias for latColumn"),
+  latitude: optionalGeoRegString.describe("Alias for latColumn"),
+  lon: optionalGeoRegString.describe("Alias for lonColumn"),
+  lng: optionalGeoRegString.describe("Alias for lonColumn"),
+  longitude: optionalGeoRegString.describe("Alias for lonColumn"),
+};
+
+/** Table, schema, and coordinate registration fields for `sqlite_geo_nearby`. */
+export const geoNearbyTableAndCoordFields = {
+  ...geoTableAndCoordBaseFields,
+  lat: optionalGeoRegLatOrCol.describe(
+    "Alias for latColumn (column name) or centerLat (latitude coordinate)",
+  ),
+  latitude: optionalGeoRegLatOrCol.describe(
+    "Alias for latColumn (column name) or centerLat (latitude coordinate)",
+  ),
+  lon: optionalGeoRegLonOrCol.describe(
+    "Alias for lonColumn (column name) or centerLon (longitude coordinate)",
+  ),
+  lng: optionalGeoRegLonOrCol.describe(
+    "Alias for lonColumn (column name) or centerLon (longitude coordinate)",
+  ),
+  longitude: optionalGeoRegLonOrCol.describe(
+    "Alias for lonColumn (column name) or centerLon (longitude coordinate)",
+  ),
+};
+
+/** Distance unit registration fields shared by `sqlite_geo_distance` and `sqlite_geo_nearby`. */
+export const geoUnitFields = {
+  unit: optionalGeoRegUnit.describe(
+    "Unit of distance: km (default), miles, or meters",
+  ),
+  units: optionalGeoRegUnit.describe("Alias for unit"),
+  distanceUnit: optionalGeoRegUnit.describe("Alias for unit"),
+  distance_unit: optionalGeoRegUnit.describe("Alias for unit"),
+};
+
+/** Registration fields for `sqlite_geo_distance`. */
+export const geoDistanceFields = {
+  lat1: optionalGeoRegLat.describe("Latitude of point 1 (-90 to 90)"),
+  lat_1: optionalGeoRegLat.describe("Alias for lat1"),
+  latitude1: optionalGeoRegLat.describe("Alias for lat1"),
+  latitude_1: optionalGeoRegLat.describe("Alias for lat1"),
+  lon1: optionalGeoRegLon.describe("Longitude of point 1 (-180 to 180)"),
+  lon_1: optionalGeoRegLon.describe("Alias for lon1"),
+  lng1: optionalGeoRegLon.describe("Alias for lon1"),
+  lng_1: optionalGeoRegLon.describe("Alias for lon1"),
+  longitude1: optionalGeoRegLon.describe("Alias for lon1"),
+  longitude_1: optionalGeoRegLon.describe("Alias for lon1"),
+  lat2: optionalGeoRegLat.describe("Latitude of point 2 (-90 to 90)"),
+  lat_2: optionalGeoRegLat.describe("Alias for lat2"),
+  latitude2: optionalGeoRegLat.describe("Alias for lat2"),
+  latitude_2: optionalGeoRegLat.describe("Alias for lat2"),
+  lon2: optionalGeoRegLon.describe("Longitude of point 2 (-180 to 180)"),
+  lon_2: optionalGeoRegLon.describe("Alias for lon2"),
+  lng2: optionalGeoRegLon.describe("Alias for lon2"),
+  lng_2: optionalGeoRegLon.describe("Alias for lon2"),
+  longitude2: optionalGeoRegLon.describe("Alias for lon2"),
+  longitude_2: optionalGeoRegLon.describe("Alias for lon2"),
+  points: z
+    .unknown()
+    .optional()
+    .describe("Point pair [[lat1, lon1], [lat2, lon2]] or [lat1, lon1, lat2, lon2]"),
+  coordinates: z.unknown().optional().describe("Alias for points"),
+  coords: z.unknown().optional().describe("Alias for points"),
+  pair: z.unknown().optional().describe("Alias for points"),
+  point1: z
+    .unknown()
+    .optional()
+    .describe("First point shorthand ([lat, lon] or { lat, lon })"),
+  point_1: z.unknown().optional().describe("Alias for point1"),
+  p1: z.unknown().optional().describe("Alias for point1"),
+  p_1: z.unknown().optional().describe("Alias for point1"),
+  from: z.unknown().optional().describe("Alias for point1"),
+  start: z.unknown().optional().describe("Alias for point1"),
+  origin: z.unknown().optional().describe("Alias for point1"),
+  source: z.unknown().optional().describe("Alias for point1"),
+  point2: z
+    .unknown()
+    .optional()
+    .describe("Second point shorthand ([lat, lon] or { lat, lon })"),
+  point_2: z.unknown().optional().describe("Alias for point2"),
+  p2: z.unknown().optional().describe("Alias for point2"),
+  p_2: z.unknown().optional().describe("Alias for point2"),
+  to: z.unknown().optional().describe("Alias for point2"),
+  end: z.unknown().optional().describe("Alias for point2"),
+  destination: z.unknown().optional().describe("Alias for point2"),
+  dest: z.unknown().optional().describe("Alias for point2"),
+  target: z.unknown().optional().describe("Alias for point2"),
+  ...geoUnitFields,
+};
+
+/** Center, radius, and unit registration fields for `sqlite_geo_nearby`. */
+export const geoNearbyCenterAndRadiusFields = {
+  centerLat: optionalGeoRegLat.describe("Center latitude (-90 to 90)"),
+  center_lat: optionalGeoRegLat.describe("Alias for centerLat"),
+  centerLatitude: optionalGeoRegLat.describe("Alias for centerLat"),
+  center_latitude: optionalGeoRegLat.describe("Alias for centerLat"),
+  centerLon: optionalGeoRegLon.describe("Center longitude (-180 to 180)"),
+  center_lon: optionalGeoRegLon.describe("Alias for centerLon"),
+  centerLng: optionalGeoRegLon.describe("Alias for centerLon"),
+  center_lng: optionalGeoRegLon.describe("Alias for centerLon"),
+  centerLongitude: optionalGeoRegLon.describe("Alias for centerLon"),
+  center_longitude: optionalGeoRegLon.describe("Alias for centerLon"),
+  center: z
+    .unknown()
+    .optional()
+    .describe("Center point shorthand ([lat, lon] or { lat, lon })"),
+  point: z.unknown().optional().describe("Alias for center"),
+  radius: optionalGeoRegNonNegNumber.describe("Search radius (>= 0)"),
+  rad: optionalGeoRegNonNegNumber.describe("Alias for radius"),
+  maxDistance: optionalGeoRegNonNegNumber.describe("Alias for radius"),
+  max_distance: optionalGeoRegNonNegNumber.describe("Alias for radius"),
+  distance: optionalGeoRegNonNegNumber.describe("Alias for radius"),
+  ...geoUnitFields,
 };
 
 /** Limit registration fields shared by geo table tools. */

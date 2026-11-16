@@ -63,6 +63,7 @@ export function validateIdentifierReference(ref: string): void {
 export async function validateTableExists(
   adapter: SqliteAdapter,
   tableName: string,
+  allowSwappedSchema = true,
 ): Promise<{ schema: string; table: string }> {
   validateIdentifierReference(tableName);
   const trimmedTableName = tableName.trim();
@@ -128,7 +129,11 @@ export async function validateTableExists(
     }
   }
 
-  if ((!tableCheck.rows || tableCheck.rows.length === 0) && schema !== null) {
+  if (
+    allowSwappedSchema &&
+    (!tableCheck.rows || tableCheck.rows.length === 0) &&
+    schema !== null
+  ) {
     // Fallback for swapped (table, schema) references (e.g. '"test_locations"."main"' or '"aux_tbl"."aux_db"')
     let swappedMappedTable = schema;
     if (swappedMappedTable.toLowerCase() === "sqlite_master")

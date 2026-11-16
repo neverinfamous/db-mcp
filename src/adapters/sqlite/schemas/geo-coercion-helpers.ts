@@ -5,17 +5,26 @@
  * tool preprocessing and Dual-Schema registration.
  */
 
-import { hasExtraContainerProperties } from "../../../codemode/normalization/primitives.js";
+import {
+  DECIMAL_NUMBER_REGEX,
+  hasExtraContainerProperties,
+  isArrayBuffer,
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../utils/type-guards.js";
 import {
   parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../utils/identifiers.js";
-import { DECIMAL_NUMBER_REGEX } from "../tools/geo-math.js";
 import {
   isDisallowedValueObject,
   isUnsetOrBlank,
 } from "./core/convenience-preprocess.js";
+import {
+  copySafePlainRecord,
+  extractSafeMapRecord,
+} from "./core/upsert-and-batch-coercion.js";
 
 /** Sentinel emitted when preprocessing detects disallowed non-plain objects or dirty containers. */
 export const INVALID_GEO_TABLE_INPUT = Symbol.for(
@@ -311,4 +320,135 @@ export const coerceOptionalGeoRegistrationColumnList = (
     return INVALID_GEO_TABLE_INPUT;
   }
   return coerceGeoReturnColumns(val);
+};
+
+/** Supported unit aliases normalized to canonical `km | miles | meters`. */
+export const GEO_UNIT_ALIASES: Record<string, "km" | "miles" | "meters"> = {
+  km: "km",
+  kms: "km",
+  kilometer: "km",
+  kilometers: "km",
+  kilometre: "km",
+  kilometres: "km",
+  miles: "miles",
+  mile: "miles",
+  mi: "miles",
+  meters: "meters",
+  meter: "meters",
+  metre: "meters",
+  metres: "meters",
+  m: "meters",
+};
+
+/** Coerce distance unit strings and clean 1-element containers, keeping invalid strings for Zod rejection. */
+export const coerceGeoUnit = (
+  rawVal: unknown,
+  blankAsUndefined: boolean,
+): unknown => {
+  const val = unwrapSingleCleanString(rawVal);
+  if (typeof val === "symbol") {
+    return INVALID_GEO_TABLE_INPUT;
+  }
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (typeof val === "string") {
+    const trimmed = val
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .trim()
+      .toLowerCase();
+    if (trimmed === "") {
+      return blankAsUndefined ? undefined : rawVal;
+    }
+    return GEO_UNIT_ALIASES[trimmed] ?? trimmed;
+  }
+  return val;
+};
+
+/** Coerce optional distance unit in MCP registration schemas (`null` and blank strings -> `undefined`). */
+export const coerceOptionalGeoRegistrationUnit = (val: unknown): unknown => {
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  return coerceGeoUnit(val, true);
+};
+
+/** Extract a clean tuple array from Array, Set, numeric TypedArray, JSON array, or numeric CSV. */
+export const toCleanGeoTupleArray = (
+  val: unknown,
+): unknown[] | symbol | null => {
+  const arr = unwrapCleanArrayOrSet(val);
+  if (typeof arr === "symbol") {
+    return INVALID_GEO_TABLE_INPUT;
+  }
+  if (arr !== undefined) {
+    return arr;
+  }
+  if (isCleanNumericTypedArray(val)) {
+    return Array.from(val);
+  }
+  if (
+    typeof val === "object" &&
+    val !== null &&
+    (ArrayBuffer.isView(val) || isArrayBuffer(val))
+  ) {
+    return INVALID_GEO_TABLE_INPUT;
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return Array.from<unknown>(parsed);
+      } catch {
+        // Fall through
+      }
+    }
+    if (trimmed.includes(",")) {
+      const parts = trimmed.split(",").map((p) => p.trim());
+      if (
+        parts.length >= 2 &&
+        parts.every((p) =>
+          DECIMAL_NUMBER_REGEX.test(p.replace(/^["'`]+|["'`]+$/g, "").trim()),
+        )
+      ) {
+        return parts;
+      }
+    }
+  }
+  return null;
+};
+
+/** Extract a clean plain record from a plain object, clean Map, or JSON object string. */
+export const toCleanGeoObjectOrMapRecord = (
+  val: unknown,
+): Record<string, unknown> | symbol | null => {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (isRecord(parsed)) {
+          const safe = copySafePlainRecord(parsed);
+          return typeof safe === "symbol" ? INVALID_GEO_TABLE_INPUT : safe;
+        }
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+  if (typeof val !== "object" || val === null) {
+    return null;
+  }
+  const fromMap = extractSafeMapRecord(val);
+  if (fromMap !== undefined) {
+    return typeof fromMap === "symbol" ? INVALID_GEO_TABLE_INPUT : fromMap;
+  }
+  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
+    return INVALID_GEO_TABLE_INPUT;
+  }
+  const safe = copySafePlainRecord(val);
+  return typeof safe === "symbol" ? INVALID_GEO_TABLE_INPUT : safe;
 };
