@@ -21,10 +21,10 @@ import {
 const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 
-const isSetValue = (v: unknown): v is Iterable<unknown> =>
+export const isSetValue = (v: unknown): v is Iterable<unknown> =>
   v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
 
-const isMapValue = (v: unknown): v is Map<unknown, unknown> =>
+export const isMapValue = (v: unknown): v is Map<unknown, unknown> =>
   v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
 
 export const unwrapSingleStatsValue = (v: unknown): unknown => {
@@ -84,7 +84,9 @@ export const coerceStatsBoolean = (rawVal: unknown): unknown => {
   return val;
 };
 
-function mapCleanMapEntries(mapVal: Map<unknown, unknown>): Record<string, unknown> {
+export function mapCleanMapEntries(
+  mapVal: Map<unknown, unknown>,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of mapVal.entries()) {
     const key = typeof k === "string" ? k : String(k);

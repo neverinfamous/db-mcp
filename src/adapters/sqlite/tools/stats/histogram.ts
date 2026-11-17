@@ -4,15 +4,16 @@ import {
   validateTableExists,
   formatStatTable,
   buildStatWhereClause,
-  unwrapStatsTupleOrMapParams,
-  resolveDottedTableAndColumn,
 } from "./helpers.js";
 import {
   assertDynamicNumericColumn,
   resolveDottedWithOptionalSchema,
   resolveExplicitStatsSchemaTarget,
 } from "./basic-count-target.js";
-import { splitDottedTableColumn } from "./basic.js";
+import {
+  prepareHistogramCodeModeCandidate,
+  recoverHistogramCodeModeTableTarget,
+} from "./histogram-recovery.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -20,22 +21,20 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { unwrapSingleStatsValue } from "../../schemas/stats/basic-count-preprocess.js";
+import { extractDirectDottedColumnContext } from "../../schemas/stats/groupby-hist-direct-preprocess.js";
 import {
   StatsHistogramOutputSchema,
   HistogramSchema,
   HistogramValidationSchema,
-  preprocessHistogramInput,
+  HistogramCodeModeValidationSchema,
+  preprocessHistogramDirectParams,
 } from "../../schemas/stats.js";
 import { rowNumber } from "../../../../utils/row-accessors.js";
 
@@ -51,101 +50,45 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsHistogramOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Histogram"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
-        const unwrappedRaw = unwrapStatsTupleOrMapParams(
-          params,
-          "statsHistogram",
-        );
-        const isUnsetStr = (v: unknown): boolean =>
-          v === undefined ||
-          v === null ||
-          (typeof v === "string" &&
-            v
-              .trim()
-              .replace(/^["'`[]|["'`\]]$/g, "")
-              .trim() === "");
         let unsplitTableOrColumnInput: string | undefined;
         let candidateParams: unknown = params;
 
-        if (isRecord(unwrappedRaw)) {
-          const pickFirstNonBlank = (keys: readonly string[]): unknown => {
-            for (const k of keys) {
-              const val = unwrapSingleStatsValue(unwrappedRaw[k]);
-              if (!isUnsetStr(val)) return val;
-            }
-            return undefined;
-          };
-          const rawTable = pickFirstNonBlank([
-            "table",
-            "tableName",
-            "tbl",
-            "name",
-            "table_name",
-          ]);
-          const rawCol = pickFirstNonBlank([
-            "column",
-            "columnName",
-            "col",
-            "field",
-            "valueColumn",
-            "targetColumn",
-            "column_name",
-            "value_column",
-            "target_column",
-          ]);
-          const rawSchema = pickFirstNonBlank([
-            "schema",
-            "database",
-            "db",
-            "alias",
-          ]);
-          if (
-            typeof rawTable === "string" &&
-            rawCol === undefined &&
-            rawTable.includes(".")
-          ) {
-            unsplitTableOrColumnInput = rawTable;
+        // [INVARIANT] Gate Code Mode positional, container, snake_case, and
+        // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
+        if (isCodeMode) {
+          const prepared = await prepareHistogramCodeModeCandidate(
+            adapter,
+            params,
+          );
+          candidateParams = prepared.candidateParams;
+          unsplitTableOrColumnInput = prepared.unsplitTableOrColumnInput;
+        } else {
+          const directPre = preprocessHistogramDirectParams(params);
+          candidateParams = directPre;
+          const { hasTable, schemaHint, dottedValueCol } =
+            extractDirectDottedColumnContext(params);
+          if (!hasTable && dottedValueCol !== undefined && isRecord(directPre)) {
             const split = await resolveDottedWithOptionalSchema(
               adapter,
-              rawTable,
-              rawSchema,
+              dottedValueCol,
+              schemaHint,
             );
             if (split !== null) {
-              const pre = preprocessHistogramInput(params);
-              if (isRecord(pre)) {
-                candidateParams = {
-                  ...pre,
-                  table: split.table,
-                  column: split.column,
-                };
-              }
-            }
-          } else if (
-            typeof rawCol === "string" &&
-            rawTable === undefined &&
-            rawCol.includes(".")
-          ) {
-            unsplitTableOrColumnInput = rawCol;
-            const split = await resolveDottedWithOptionalSchema(
-              adapter,
-              rawCol,
-              rawSchema,
-            );
-            if (split !== null) {
-              const pre = preprocessHistogramInput(params);
-              if (isRecord(pre)) {
-                candidateParams = {
-                  ...pre,
-                  table: split.table,
-                  column: split.column,
-                };
-              }
+              candidateParams = {
+                ...directPre,
+                table: split.table,
+                column: split.column,
+              };
             }
           }
         }
 
-        const input = HistogramValidationSchema.parse(candidateParams);
+        const input = isCodeMode
+          ? HistogramCodeModeValidationSchema.parse(candidateParams)
+          : HistogramValidationSchema.parse(candidateParams);
 
         let effectiveTable = input.table;
         let effectiveColumn = input.column;
@@ -157,6 +100,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
               input.schema,
               effectiveTable,
               effectiveColumn,
+              isCodeMode,
             );
             effectiveTable = explicitTarget.effectiveTable;
             if (explicitTarget.effectiveColumn !== undefined) {
@@ -165,6 +109,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
             tableCheck = explicitTarget.tableCheck;
           } catch (schemaErr: unknown) {
             if (
+              isCodeMode &&
               unsplitTableOrColumnInput !== undefined &&
               schemaErr instanceof ResourceNotFoundError &&
               schemaErr.code === "TABLE_NOT_FOUND"
@@ -176,6 +121,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
                   input.schema,
                   unsplitTableOrColumnInput,
                   "*",
+                  true,
                 );
                 unsplitExists = true;
               } catch {
@@ -191,139 +137,25 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           }
         } else {
           try {
-            tableCheck = await validateTableExists(adapter, effectiveTable);
-          } catch (tableErr: unknown) {
-          if (unsplitTableOrColumnInput !== undefined) {
-            let unsplitTableExists = false;
-            try {
-              await validateTableExists(adapter, unsplitTableOrColumnInput);
-              unsplitTableExists = true;
-            } catch {
-              // ignore
-            }
-            if (unsplitTableExists) {
-              throw new ValidationError(
-                "column: Invalid input: expected string, received undefined",
-              );
-            }
-          }
-          let recovered: { schema: string; table: string } | undefined;
-          if (!effectiveTable.includes(".") && effectiveColumn.includes(".")) {
-            const resolvedSchemaDotted = await resolveDottedTableAndColumn(
+            tableCheck = await validateTableExists(
               adapter,
-              `${unquoteIdentifier(effectiveTable)}.${effectiveColumn}`,
+              effectiveTable,
+              isCodeMode,
             );
-            if (resolvedSchemaDotted !== null) {
-              try {
-                recovered = await validateTableExists(
-                  adapter,
-                  resolvedSchemaDotted.table,
-                );
-                effectiveTable = resolvedSchemaDotted.table;
-                effectiveColumn = resolvedSchemaDotted.column;
-              } catch {
-                // ignore
-              }
+          } catch (tableErr: unknown) {
+            if (!isCodeMode) {
+              throw tableErr;
             }
-            const splitCol =
-              !recovered
-                ? (splitDottedTableColumn(effectiveColumn) ??
-                  splitDottedTableColumn(unquoteIdentifier(effectiveColumn)))
-                : null;
-            if (splitCol !== null) {
-              for (const candidate of [
-                `${effectiveTable}.${splitCol.table}`,
-                `${splitCol.table}.${effectiveTable}`,
-              ]) {
-                try {
-                  recovered = await validateTableExists(adapter, candidate);
-                  effectiveTable = candidate;
-                  effectiveColumn = splitCol.column;
-                  break;
-                } catch {
-                  // ignore
-                }
-              }
-            }
-          }
-          if (!recovered && effectiveTable.includes(".")) {
-            const splitTbl =
-              splitDottedTableColumn(effectiveTable) ??
-              splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-            const dotIdx = effectiveTable.indexOf(".");
-            const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
-            const partB =
-              splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
-            const swappedTbl = partA.includes(".")
-              ? `"${unquoteIdentifier(partB)}"."${unquoteIdentifier(partA).replace(/"/g, '""')}"`
-              : `${partB}.${partA}`;
-            try {
-              recovered = await validateTableExists(adapter, swappedTbl);
-              effectiveTable = swappedTbl;
-            } catch {
-              if (!effectiveColumn.includes(".")) {
-                const resolvedSwappedDotted = await resolveDottedTableAndColumn(
-                  adapter,
-                  `${unquoteIdentifier(effectiveColumn)}.${effectiveTable}`,
-                );
-                if (resolvedSwappedDotted !== null) {
-                  try {
-                    recovered = await validateTableExists(
-                      adapter,
-                      resolvedSwappedDotted.table,
-                    );
-                    effectiveTable = resolvedSwappedDotted.table;
-                    effectiveColumn = resolvedSwappedDotted.column;
-                  } catch {
-                    // ignore
-                  }
-                }
-                if (!recovered) {
-                  try {
-                    recovered = await validateTableExists(
-                      adapter,
-                      `${effectiveColumn}.${partA}`,
-                    );
-                    effectiveTable = `${effectiveColumn}.${partA}`;
-                    effectiveColumn = partB;
-                  } catch {
-                    // ignore
-                  }
-                }
-              }
-            }
-            if (!recovered) {
-              const split =
-                (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
-                splitDottedTableColumn(effectiveTable);
-              if (split !== null) {
-                let splitTableExists = false;
-                try {
-                  await validateTableExists(adapter, split.table);
-                  splitTableExists = true;
-                } catch {
-                  // ignore
-                }
-                if (splitTableExists) {
-                  await validateColumnExists(
-                    adapter,
-                    split.table,
-                    split.column,
-                  );
-                  await validateNumericColumn(
-                    adapter,
-                    split.table,
-                    split.column,
-                  );
-                  throw new ValidationError(
-                    `buckets: Invalid input '${effectiveColumn}' (expected integer between 1 and 100 or a valid WHERE clause)`,
-                  );
-                }
-              }
-            }
-          }
-          if (!recovered) throw tableErr;
-          tableCheck = recovered;
+            const recovered = await recoverHistogramCodeModeTableTarget(
+              adapter,
+              effectiveTable,
+              effectiveColumn,
+              unsplitTableOrColumnInput,
+              tableErr,
+            );
+            effectiveTable = recovered.effectiveTable;
+            effectiveColumn = recovered.effectiveColumn;
+            tableCheck = recovered.tableCheck;
           }
         }
         const resolvedCol = await validateColumnExists(

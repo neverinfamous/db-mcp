@@ -5,6 +5,7 @@ import {
   extractBareColumnName,
   VALID_STAT_TYPES,
   splitDottedTableColumn,
+  unwrapStatsTupleOrMapParams,
 } from "./helpers.js";
 import {
   resolveDottedWithOptionalSchema,
@@ -22,36 +23,91 @@ import {
 } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
+  INVALID_STATS_INPUT,
+  hasDeepDirtyStatsValue,
+} from "../../schemas/stats/basic-count-direct-preprocess.js";
+import { extractDirectDottedColumnContext } from "../../schemas/stats/groupby-hist-direct-preprocess.js";
+import {
   GroupByStatsValidationSchema,
-  preprocessGroupByStatsInput,
+  GroupByStatsCodeModeValidationSchema,
+  preprocessGroupByStatsDirectParams,
+  preprocessGroupByStatsCodeModeInput,
   type GroupByStatsInput,
 } from "../../schemas/stats.js";
 
 export type { GroupByStatsInput };
 
-export async function resolveGroupByInputAndTarget(
+const STAT_SYNONYMS: Record<string, (typeof VALID_STAT_TYPES)[number]> = {
+  mean: "avg",
+  average: "avg",
+  cnt: "count",
+  total: "sum",
+  minimum: "min",
+  maximum: "max",
+};
+
+const isUnsetStr = (v: unknown): boolean =>
+  v === undefined ||
+  v === null ||
+  (typeof v === "string" &&
+    v
+      .trim()
+      .replace(/^["'`[]|["'`\]]$/g, "")
+      .trim() === "");
+
+async function prepareGroupByCandidate(
   adapter: SqliteAdapter,
   params: unknown,
+  isCodeMode: boolean,
 ): Promise<{
-  input: GroupByStatsInput;
-  statType: (typeof VALID_STAT_TYPES)[number];
-  effectiveTable: string;
-  tableCheck: { schema: string; table: string };
-  resolvedGroupByCol: string;
-  resolvedValueCol: string;
-  requestedValueCol: string;
-  effectiveOrderBy: GroupByStatsInput["orderBy"];
-  effectiveOrderDirection: GroupByStatsInput["orderDirection"];
+  candidateParams: unknown;
+  unsplitTableOrColumnInput: string | undefined;
 }> {
-  const preNormalized = preprocessGroupByStatsInput(params);
-  const isUnsetStr = (v: unknown): boolean =>
-    v === undefined ||
-    v === null ||
-    (typeof v === "string" &&
-      v
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim() === "");
+  if (!isCodeMode) {
+    const directPre = preprocessGroupByStatsDirectParams(params);
+    let candidateParams: unknown = directPre;
+    const { hasTable, schemaHint, dottedValueCol, dottedGroupCol } =
+      extractDirectDottedColumnContext(params);
+    if (!hasTable && isRecord(directPre)) {
+      if (dottedValueCol !== undefined) {
+        const split = await resolveDottedWithOptionalSchema(
+          adapter,
+          dottedValueCol,
+          schemaHint,
+        );
+        if (split !== null) {
+          candidateParams = {
+            ...directPre,
+            table: split.table,
+            valueColumn: split.column,
+          };
+        }
+      } else if (dottedGroupCol !== undefined) {
+        const split = await resolveDottedWithOptionalSchema(
+          adapter,
+          dottedGroupCol,
+          schemaHint,
+        );
+        if (split !== null) {
+          candidateParams = {
+            ...directPre,
+            table: split.table,
+            groupByColumn: split.column,
+          };
+        }
+      }
+    }
+    return { candidateParams, unsplitTableOrColumnInput: undefined };
+  }
+
+  if (hasDeepDirtyStatsValue(params, true)) {
+    return {
+      candidateParams: INVALID_STATS_INPUT,
+      unsplitTableOrColumnInput: undefined,
+    };
+  }
+  const unwrapped = unwrapStatsTupleOrMapParams(params, "statsGroupBy");
+  const preNormalized = preprocessGroupByStatsCodeModeInput(unwrapped);
   let unsplitTableOrColumnInput: string | undefined;
   let candidateParams: unknown = preNormalized;
   if (isRecord(preNormalized) && isUnsetStr(preNormalized["table"])) {
@@ -97,26 +153,45 @@ export async function resolveGroupByInputAndTarget(
     }
     candidateParams = rec;
   }
-  const input = GroupByStatsValidationSchema.parse(candidateParams);
+  return { candidateParams, unsplitTableOrColumnInput };
+}
+
+export async function resolveGroupByInputAndTarget(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode = false,
+): Promise<{
+  input: GroupByStatsInput;
+  statType: (typeof VALID_STAT_TYPES)[number];
+  effectiveTable: string;
+  tableCheck: { schema: string; table: string };
+  resolvedGroupByCol: string;
+  resolvedValueCol: string;
+  requestedValueCol: string;
+  effectiveOrderBy: GroupByStatsInput["orderBy"];
+  effectiveOrderDirection: GroupByStatsInput["orderDirection"];
+}> {
+  const { candidateParams, unsplitTableOrColumnInput } =
+    await prepareGroupByCandidate(adapter, params, isCodeMode);
+
+  const input = isCodeMode
+    ? GroupByStatsCodeModeValidationSchema.parse(candidateParams)
+    : GroupByStatsValidationSchema.parse(candidateParams);
 
   const tableName = input.table;
   const rawValueCol = input.valueColumn;
   const groupByCol = input.groupByColumn;
   const rawStat = input.stat ?? "count";
-  const rawStatTrimmed = rawStat
-    .trim()
-    .replace(/^["'`]+|["'`]+$/g, "")
-    .trim()
-    .toLowerCase();
-  const statSynonyms: Record<string, (typeof VALID_STAT_TYPES)[number]> = {
-    mean: "avg",
-    average: "avg",
-    cnt: "count",
-    total: "sum",
-    minimum: "min",
-    maximum: "max",
-  };
-  const statType = statSynonyms[rawStatTrimmed] ?? rawStatTrimmed;
+  const statType = isCodeMode
+    ? (() => {
+        const trimmed = rawStat
+          .trim()
+          .replace(/^["'`]+|["'`]+$/g, "")
+          .trim()
+          .toLowerCase();
+        return STAT_SYNONYMS[trimmed] ?? trimmed;
+      })()
+    : rawStat;
 
   // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
   if (
@@ -139,6 +214,7 @@ export async function resolveGroupByInputAndTarget(
   let tableCheck: { schema: string; table: string };
   if (input.schema !== undefined) {
     const needsColFromTable =
+      isCodeMode &&
       effectiveTable.includes(".") &&
       ((effectiveGroupByCol === undefined && validStatType === "count") ||
         ((effectiveRawValueCol === undefined ||
@@ -151,9 +227,11 @@ export async function resolveGroupByInputAndTarget(
         input.schema,
         effectiveTable,
         needsColFromTable ? undefined : "*",
+        isCodeMode,
       );
       effectiveTable = explicitTarget.effectiveTable;
       if (
+        isCodeMode &&
         explicitTarget.effectiveColumn !== undefined &&
         explicitTarget.effectiveColumn !== "*"
       ) {
@@ -170,6 +248,7 @@ export async function resolveGroupByInputAndTarget(
       tableCheck = explicitTarget.tableCheck;
     } catch (schemaErr: unknown) {
       if (
+        isCodeMode &&
         unsplitTableOrColumnInput !== undefined &&
         schemaErr instanceof ResourceNotFoundError &&
         schemaErr.code === "TABLE_NOT_FOUND"
@@ -181,6 +260,7 @@ export async function resolveGroupByInputAndTarget(
             input.schema,
             unsplitTableOrColumnInput,
             "*",
+            true,
           );
           unsplitExists = true;
         } catch {
@@ -194,8 +274,15 @@ export async function resolveGroupByInputAndTarget(
     }
   } else {
     try {
-      tableCheck = await validateTableExists(adapter, effectiveTable);
+      tableCheck = await validateTableExists(
+        adapter,
+        effectiveTable,
+        isCodeMode,
+      );
     } catch (tableErr: unknown) {
+      if (!isCodeMode) {
+        throw tableErr;
+      }
       const recoveredTarget = await recoverGroupByTableTarget(
         adapter,
         {
@@ -257,6 +344,9 @@ export async function resolveGroupByInputAndTarget(
       colsToValidate,
     );
   } catch (colErr: unknown) {
+    if (!isCodeMode) {
+      throw colErr;
+    }
     const recoveredCols = await recoverGroupByColumns(
       adapter,
       {

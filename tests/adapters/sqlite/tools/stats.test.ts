@@ -188,10 +188,10 @@ describe("Statistics Tools", () => {
         name: "dot.tbl",
         col: "dot.tbl.price",
         by: "dot.tbl.grp",
-        statistic: " SUM ",
-        sort: " VALUE ",
-        order: " ASC ",
-        maxGroups: "2",
+        statistic: "sum",
+        sort: "value",
+        order: "asc",
+        maxGroups: 2,
       })) as {
         success: boolean;
         rowCount: number;
@@ -200,6 +200,46 @@ describe("Statistics Tools", () => {
       expect(qualRes.success).toBe(true);
       expect(qualRes.rowCount).toBe(2);
       expect(qualRes.results).toEqual([
+        { grp: "A", _mcp_stat_value: 30 },
+        { grp: "B", _mcp_stat_value: 30 },
+      ]);
+
+      const directCoercionErr = (await tools.get("sqlite_stats_group_by")?.({
+        name: "dot.tbl",
+        col: "dot.tbl.price",
+        by: "dot.tbl.grp",
+        statistic: " SUM ",
+        sort: " VALUE ",
+        order: " ASC ",
+        maxGroups: "2",
+      })) as { success: boolean; code?: string };
+      expect(directCoercionErr.success).toBe(false);
+      expect(directCoercionErr.code).toBe("VALIDATION_ERROR");
+
+      const { createSqliteApi } = await import("../../../../src/codemode/api.js");
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsGroupBy: (p: Record<string, unknown>) => Promise<{
+            success: boolean;
+            rowCount: number;
+            results: { grp: string; _mcp_stat_value: number }[];
+          }>;
+        };
+      };
+      const cmQualRes = await sqlite.stats.statsGroupBy({
+        name: "dot.tbl",
+        col: "dot.tbl.price",
+        by: "dot.tbl.grp",
+        statistic: " SUM ",
+        sort: " VALUE ",
+        order: " ASC ",
+        maxGroups: "2",
+      });
+      expect(cmQualRes.success).toBe(true);
+      expect(cmQualRes.rowCount).toBe(2);
+      expect(cmQualRes.results).toEqual([
         { grp: "A", _mcp_stat_value: 30 },
         { grp: "B", _mcp_stat_value: 30 },
       ]);

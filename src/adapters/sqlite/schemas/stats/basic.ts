@@ -41,7 +41,10 @@ export {
 export {
   GroupByStatsSchema,
   GroupByStatsValidationSchema,
+  GroupByStatsCodeModeValidationSchema,
   StatsGroupByOutputSchema,
+  preprocessGroupByStatsDirectParams,
+  preprocessGroupByStatsCodeModeInput,
   preprocessGroupByStatsInput,
   type GroupByStatsInput,
 } from "./groupby-and-histogram.js";

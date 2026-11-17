@@ -64,7 +64,7 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
       name: "dot.stats",
       col: "my.val",
       by: "my.cat",
-      stat: " sum ",
+      stat: "sum",
       filter: [{ column: "my.val", operator: ">=", value: 10 }],
     })) as {
       success: boolean;
@@ -75,6 +75,24 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     expect(dotGroupBy.statistic).toBe("sum");
     const groupA = dotGroupBy.results.find((r) => r["my.cat"] === "a");
     expect(groupA?.["_mcp_stat_value"]).toBe(30);
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-dot-cm",
+    });
+    const cmStats = api.createSandboxBindings()["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+    const cmDotGroupBy = (await cmStats["statsGroupBy"]?.({
+      name: "dot.stats",
+      col: "my.val",
+      by: "my.cat",
+      stat: " sum ",
+      filter: [{ column: "my.val", operator: ">=", value: 10 }],
+    })) as { success: boolean; statistic: string };
+    expect(cmDotGroupBy.success).toBe(true);
+    expect(cmDotGroupBy.statistic).toBe("sum");
 
     const dotHist = (await tools.get("sqlite_stats_histogram")?.({
       name: "dot.stats",
@@ -342,7 +360,7 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
       tbl: "sales",
       field: "sales.*",
       group: "category",
-      agg: "cnt",
+      agg: "count",
     })) as {
       success: boolean;
       statistic: string;
@@ -355,6 +373,24 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
         "_mcp_stat_value"
       ],
     ).toBe(3);
+
+    const apiStar = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-star-cnt",
+    });
+    const cmStarCnt = (await (
+      apiStar.createSandboxBindings()["stats"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >
+    )["statsGroupBy"]?.({
+      tbl: "sales",
+      field: "sales.*",
+      group: "category",
+      agg: "cnt",
+    })) as { success: boolean; statistic: string };
+    expect(cmStarCnt.success).toBe(true);
+    expect(cmStarCnt.statistic).toBe("count");
 
     const gbTableStarSum = (await tools.get("sqlite_stats_group_by")?.({
       table: "sales",
@@ -1028,24 +1064,24 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     expect(histBadType.success).toBe(false);
     expect(histBadType.error.split("expected string, received number").length - 1).toBe(2);
 
-    // 3. Swapped (table, schema) in direct object calls
-    const gbSwappedObj = (await tools.get("sqlite_stats_group_by")?.({
+    // 3. Swapped (table, schema) is rejected in direct object calls, accepted in Code Mode
+    const gbSwappedDirect = (await tools.get("sqlite_stats_group_by")?.({
       table: "main",
       schema: "sales",
       groupBy: "category",
       stat: "count",
-    })) as { success: boolean; rowCount: number };
-    expect(gbSwappedObj.success).toBe(true);
-    expect(gbSwappedObj.rowCount).toBe(3);
+    })) as { success: boolean; code?: string };
+    expect(gbSwappedDirect.success).toBe(false);
+    expect(gbSwappedDirect.code).toBe("DATABASE_NOT_FOUND");
 
-    const histSwappedObj = (await tools.get("sqlite_stats_histogram")?.({
+    const histSwappedDirect = (await tools.get("sqlite_stats_histogram")?.({
       table: "main",
       schema: "sales",
       column: "price",
       buckets: 2,
-    })) as { success: boolean; buckets: { count: number }[] };
-    expect(histSwappedObj.success).toBe(true);
-    expect(histSwappedObj.buckets.reduce((s, b) => s + b.count, 0)).toBe(5);
+    })) as { success: boolean; code?: string };
+    expect(histSwappedDirect.success).toBe(false);
+    expect(histSwappedDirect.code).toBe("DATABASE_NOT_FOUND");
 
     // 4. Code Mode swapped (table, schema) and 3-arg attached-DB positional calls
     const api = createSqliteApi(adapter.getToolDefinitions(), {
@@ -1057,6 +1093,24 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
       string,
       (...args: unknown[]) => Promise<unknown>
     >;
+
+    const gbSwappedObj = (await statsApi["statsGroupBy"]?.({
+      table: "main",
+      schema: "sales",
+      groupBy: "category",
+      stat: "count",
+    })) as { success: boolean; rowCount: number };
+    expect(gbSwappedObj.success).toBe(true);
+    expect(gbSwappedObj.rowCount).toBe(3);
+
+    const histSwappedObj = (await statsApi["statsHistogram"]?.({
+      table: "main",
+      schema: "sales",
+      column: "price",
+      buckets: 2,
+    })) as { success: boolean; buckets: { count: number }[] };
+    expect(histSwappedObj.success).toBe(true);
+    expect(histSwappedObj.buckets.reduce((s, b) => s + b.count, 0)).toBe(5);
 
     const gbSwappedPosMain = (await statsApi["statsGroupBy"]?.(
       "sales",

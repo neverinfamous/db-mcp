@@ -20,7 +20,10 @@ export { preprocessFrequencyInput };
 export {
   HistogramSchema,
   HistogramValidationSchema,
+  HistogramCodeModeValidationSchema,
   StatsHistogramOutputSchema,
+  preprocessHistogramDirectParams,
+  preprocessHistogramCodeModeInput,
   preprocessHistogramInput,
   type HistogramInput,
 } from "./groupby-and-histogram.js";

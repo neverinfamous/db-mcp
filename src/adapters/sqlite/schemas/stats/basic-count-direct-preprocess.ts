@@ -201,7 +201,7 @@ const DIRECT_STATS_ALIAS_MAP: Readonly<Record<string, string>> = {
   alias: "schema",
 };
 
-const stripBlankGroup = (
+export const stripBlankGroup = (
   rec: Record<string, unknown>,
   canonicalKey: string,
   aliasKeys: readonly string[],
@@ -229,7 +229,7 @@ function stripBlankStatsAliases(rec: Record<string, unknown>): void {
   stripBlankGroup(rec, "schema", ["database", "db", "alias"]);
 }
 
-function resolveDirectAliases(
+export function resolveDirectAliases(
   rec: Record<string, unknown>,
   aliasMap: Readonly<Record<string, string>>,
 ): void {
