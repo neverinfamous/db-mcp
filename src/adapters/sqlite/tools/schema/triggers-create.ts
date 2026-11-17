@@ -27,6 +27,7 @@ import { validateTriggerPseudoRowReferences } from "./trigger-reference-validati
 import {
   CreateTriggerSchema,
   CreateTriggerValidationSchema,
+  CreateTriggerCodeModeValidationSchema,
   CreateTriggerOutputSchema,
   splitTopLevelCommaColumns,
 } from "../../schemas/schema.js";
@@ -54,10 +55,15 @@ export function createCreateTriggerTool(
     outputSchema: CreateTriggerOutputSchema,
     requiredScopes: ["admin"],
     annotations: write("Create Trigger"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = CreateTriggerValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? CreateTriggerCodeModeValidationSchema.parse(params)
+          : CreateTriggerValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -67,6 +73,7 @@ export function createCreateTriggerTool(
         const schemaResolved = await resolveCreateTriggerExplicitSchema(
           adapter,
           input,
+          isCodeMode,
         );
         input = schemaResolved.input;
         explicitSchema = schemaResolved.explicitSchema;
@@ -174,11 +181,11 @@ export function createCreateTriggerTool(
       // Verify table exists (resolving literal dotted tables in explicitTargetSchema before reporting schema mismatch)
       let resolvedTable: { schema: string; table: string; tableRefToValidate: string };
       try {
-        resolvedTable = await resolveScopedTableRef(adapter, input.table, explicitTargetSchema);
+        resolvedTable = await resolveScopedTableRef(adapter, input.table, explicitTargetSchema, isCodeMode);
       } catch (error: unknown) {
         if (explicitTargetSchema !== undefined && error instanceof ResourceNotFoundError && error.code === "TABLE_NOT_FOUND") {
           try {
-            const elsewhere = await resolveScopedTableRef(adapter, input.table);
+            const elsewhere = await resolveScopedTableRef(adapter, input.table, undefined, isCodeMode);
             if (elsewhere.schema.toLowerCase() !== explicitTargetSchema.toLowerCase()) {
               return {
                 ...formatHandlerError(
@@ -299,6 +306,7 @@ export function createCreateTriggerTool(
             validated = await validateColumnsExist(adapter, tableRefToValidate, input.columns);
           } catch (colErr: unknown) {
             if (
+              isCodeMode &&
               colErr instanceof ResourceNotFoundError &&
               input.columns.some((c) => c.includes(","))
             ) {

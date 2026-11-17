@@ -345,9 +345,11 @@ export async function validateTriggerTargetType(
 export async function resolveCreateTriggerExplicitSchema(
   adapter: SqliteAdapter,
   rawInput: CreateTriggerInput,
+  isCodeMode = true,
 ): Promise<{ input: CreateTriggerInput; explicitSchema: string | undefined }> {
   let input = rawInput;
   if (
+    isCodeMode &&
     input.schema === undefined &&
     input.whenClause !== undefined &&
     input.when === undefined &&
@@ -375,7 +377,7 @@ export async function resolveCreateTriggerExplicitSchema(
     try {
       explicitSchema = await resolveExplicitSchema(adapter, rawInputSchema);
     } catch (error: unknown) {
-      if (error instanceof ResourceNotFoundError) {
+      if (isCodeMode && error instanceof ResourceNotFoundError) {
         let recovered = false;
         try {
           const swappedSchema = await resolveExplicitSchema(adapter, input.name);

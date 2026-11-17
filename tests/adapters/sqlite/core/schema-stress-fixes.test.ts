@@ -17,9 +17,19 @@ type ToolResult = {
 describe("Schema stress-test fixes", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<ToolResult>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<ToolResult>>;
 
   const call = async (name: string, params: unknown): Promise<ToolResult> => {
     const tool = tools.get(name);
+    if (tool === undefined) throw new Error(`missing tool ${name}`);
+    return tool(params);
+  };
+
+  const callCodeMode = async (
+    name: string,
+    params: unknown,
+  ): Promise<ToolResult> => {
+    const tool = codeModeTools.get(name);
     if (tool === undefined) throw new Error(`missing tool ${name}`);
     return tool(params);
   };
@@ -35,12 +45,19 @@ describe("Schema stress-test fixes", () => {
     adapter = createTestAdapter();
     await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
     tools = new Map();
+    codeModeTools = new Map();
     const context = { scopes: ["read", "write", "admin"] };
+    const cmContext = { scopes: ["read", "write", "admin"], isCodeMode: true };
     for (const tool of adapter.getToolDefinitions()) {
       tools.set(
         tool.name,
         async (params) =>
           (await tool.handler(params, context as never)) as ToolResult,
+      );
+      codeModeTools.set(
+        tool.name,
+        async (params) =>
+          (await tool.handler(params, cmContext as never)) as ToolResult,
       );
     }
   });
@@ -598,11 +615,22 @@ describe("Schema stress-test fixes", () => {
   });
 
   describe("createTrigger and dropTrigger edge cases", () => {
-    it("preserves schema prefix for outer-quoted schema.table when shadowed by temp table and coerces Set columns", async () => {
+    it("preserves schema prefix for outer-quoted schema.table when shadowed by temp table and gates Set columns behind isCodeMode", async () => {
       await adapter.executeWriteQuery("CREATE TABLE main.sh_tbl (id INTEGER, main_col TEXT)");
       await adapter.executeWriteQuery("CREATE TEMP TABLE sh_tbl (id INTEGER, temp_col TEXT)");
 
-      const res = await call("sqlite_create_trigger", {
+      const directSetRes = await call("sqlite_create_trigger", {
+        name: "tr_sh_main_direct_set",
+        table: '"main.sh_tbl"',
+        timing: "AFTER",
+        event: "UPDATE",
+        columns: new Set(["main_col", "MAIN_COL"]),
+        body: "SELECT NEW.main_col;",
+      });
+      expect(directSetRes.success).toBe(false);
+      expect(directSetRes.code).toBe("VALIDATION_ERROR");
+
+      const res = await callCodeMode("sqlite_create_trigger", {
         name: "tr_sh_main",
         table: '"main.sh_tbl"',
         timing: "AFTER",
@@ -613,6 +641,18 @@ describe("Schema stress-test fixes", () => {
       expect(res.success).toBe(true);
       expect(res.sql).toContain('"main"."sh_tbl"');
       expect(res.sql).toContain('UPDATE OF "main_col"');
+
+      const directOuterRes = await call("sqlite_create_trigger", {
+        name: "tr_sh_main_direct_arr",
+        table: '"main.sh_tbl"',
+        timing: "AFTER",
+        event: "UPDATE",
+        columns: ["main_col", "MAIN_COL"],
+        body: "SELECT NEW.main_col;",
+      });
+      expect(directOuterRes.success).toBe(true);
+      expect(directOuterRes.sql).toContain('"main"."sh_tbl"');
+      expect(directOuterRes.sql).toContain('UPDATE OF "main_col"');
 
       const mainTrigs = await adapter.executeReadQuery(
         "SELECT name FROM main.sqlite_master WHERE type = 'trigger' AND name = 'tr_sh_main'",
@@ -740,10 +780,21 @@ describe("Schema stress-test fixes", () => {
       expect(swapped.sql).toContain("WHEN NEW.val != OLD.val");
     });
 
-    it("recovers swapped temp schema/name on main tables, shadows CTE column lists, and prioritizes DATABASE_NOT_FOUND on dropTrigger", async () => {
+    it("recovers swapped temp schema/name on main tables in Code Mode while rejecting in direct mode, shadows CTE column lists, and prioritizes DATABASE_NOT_FOUND on dropTrigger", async () => {
       await adapter.executeWriteQuery("CREATE TABLE main_tr_tbl (id INTEGER, val TEXT)");
 
-      const swappedTemp = await call("sqlite_create_trigger", {
+      const directSwappedTemp = await call("sqlite_create_trigger", {
+        name: "temp",
+        schema: "tr_swapped_temp_main",
+        table: "main_tr_tbl",
+        timing: "AFTER",
+        event: "INSERT",
+        body: "WITH new(cte_col) AS NOT MATERIALIZED (SELECT 1) SELECT new.cte_col;",
+      });
+      expect(directSwappedTemp.success).toBe(false);
+      expect(directSwappedTemp.code).toBe("DATABASE_NOT_FOUND");
+
+      const swappedTemp = await callCodeMode("sqlite_create_trigger", {
         name: "temp",
         schema: "tr_swapped_temp_main",
         table: "main_tr_tbl",

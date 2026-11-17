@@ -26,6 +26,7 @@ import {
 import {
   DropTriggerSchema,
   DropTriggerValidationSchema,
+  DropTriggerCodeModeValidationSchema,
   DropTriggerOutputSchema,
 } from "../../schemas/schema.js";
 import { rowString } from "../../../../utils/row-accessors.js";
@@ -42,10 +43,15 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: DropTriggerOutputSchema,
     requiredScopes: ["admin"],
     annotations: destructive("Drop Trigger"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = DropTriggerValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? DropTriggerCodeModeValidationSchema.parse(params)
+          : DropTriggerValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -88,7 +94,12 @@ export function createDropTriggerTool(adapter: SqliteAdapter): ToolDefinition {
         const schemaArg = input.schema;
         let rawSchema = unquoteIdentifier(schemaArg.trim()).trim();
         let didSwap = false;
-        if (!isKnownSchema(rawSchema) && schemaPrefix === null && rawSchema !== "") {
+        if (
+          isCodeMode &&
+          !isKnownSchema(rawSchema) &&
+          schemaPrefix === null &&
+          rawSchema !== ""
+        ) {
           const triggerAsSchema = schemas.find(
             (s) => s.toLowerCase() === rawUnquotedTrigger.trim().toLowerCase(),
           );

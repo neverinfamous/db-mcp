@@ -429,29 +429,75 @@ describe("Core Tools - Triggers", () => {
       expect(res.sql).toContain('UPDATE OF "ts"\n');
     });
 
-    it("should preserve dotted column names in UPDATE OF and normalize INSTEAD_OF / single-string columns", async () => {
+    it("should preserve dotted column names in UPDATE OF and gate INSTEAD_OF / single-string columns behind isCodeMode", async () => {
       await adapter.executeWriteQuery(
         'CREATE TABLE dotted_col_tbl (id INTEGER, "my.col" TEXT)',
       );
-      const res = (await tools.get("sqlite_create_trigger")?.({
+      const directBadTiming = (await tools.get("sqlite_create_trigger")?.({
         trigger: "test_dotted_col_trig",
         table: "dotted_col_tbl",
         event: " update ",
         timing: " instead_of ",
         body: "SELECT 1;",
       })) as { success: boolean; code: string };
+      expect(directBadTiming.success).toBe(false);
+      expect(directBadTiming.code).toBe("VALIDATION_ERROR");
+
+      const directStrCol = (await tools.get("sqlite_create_trigger")?.({
+        trigger: "test_dotted_col_trig",
+        table: "dotted_col_tbl",
+        event: "UPDATE",
+        timing: "AFTER",
+        columns: "my.col",
+        body: "SELECT 1;",
+      })) as { success: boolean; code: string };
+      expect(directStrCol.success).toBe(false);
+      expect(directStrCol.code).toBe("VALIDATION_ERROR");
+
+      const directUpdateRes = (await tools.get("sqlite_create_trigger")?.({
+        trigger: "test_dotted_col_trig_direct",
+        table: "dotted_col_tbl",
+        event: "UPDATE",
+        timing: "AFTER",
+        columns: ["my.col"],
+        whenClause: 'WHEN NEW."my.col" IS NOT NULL',
+        body: "SELECT 1;",
+      })) as { success: boolean; sql: string };
+      expect(directUpdateRes.success).toBe(true);
+      expect(directUpdateRes.sql).toContain('UPDATE OF "my.col"');
+      expect(directUpdateRes.sql).toContain('WHEN NEW."my.col" IS NOT NULL');
+      expect(directUpdateRes.sql).not.toContain("WHEN WHEN");
+
+      const createDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_create_trigger");
+      const cmCtx = { scopes: ["read", "write", "admin"], isCodeMode: true } as never;
+
+      const res = (await createDef?.handler(
+        {
+          trigger: "test_dotted_col_trig",
+          table: "dotted_col_tbl",
+          event: " update ",
+          timing: " instead_of ",
+          body: "SELECT 1;",
+        },
+        cmCtx,
+      )) as { success: boolean; code: string };
       expect(res.success).toBe(false);
       expect(res.code).toBe("SQLITE_LIMITATION");
 
-      const updateRes = (await tools.get("sqlite_create_trigger")?.({
-        trigger: "test_dotted_col_trig",
-        table: "dotted_col_tbl",
-        event: " update ",
-        timing: " after ",
-        columns: "my.col",
-        whenClause: "WHEN NEW.\"my.col\" IS NOT NULL",
-        body: "SELECT 1;",
-      })) as { success: boolean; sql: string };
+      const updateRes = (await createDef?.handler(
+        {
+          trigger: "test_dotted_col_trig",
+          table: "dotted_col_tbl",
+          event: " update ",
+          timing: " after ",
+          columns: "my.col",
+          whenClause: 'WHEN NEW."my.col" IS NOT NULL',
+          body: "SELECT 1;",
+        },
+        cmCtx,
+      )) as { success: boolean; sql: string };
       expect(updateRes.success).toBe(true);
       expect(updateRes.sql).toContain('UPDATE OF "my.col"');
       expect(updateRes.sql).toContain('WHEN NEW."my.col" IS NOT NULL');
@@ -691,26 +737,59 @@ describe("Core Tools - Triggers", () => {
       expect(mismatchSchema.code).toBe("VALIDATION_ERROR");
     });
 
-    it("should coerce comma-separated and JSON-array columns, resolve shadowed schema types, and qualify attached DB triggers", async () => {
-      const csvCols = (await tools.get("sqlite_create_trigger")?.({
-        name: "trig_csv_cols",
+    it("should coerce comma-separated and JSON-array columns in Code Mode while rejecting them in direct mode, resolve shadowed schema types, and qualify attached DB triggers", async () => {
+      const directCsvCols = (await tools.get("sqlite_create_trigger")?.({
+        name: "trig_csv_cols_direct",
         table: "test_create",
         event: "UPDATE",
         timing: "AFTER",
         columns: "id, ts",
         body: "SELECT 1;",
-      })) as { success: boolean; sql: string };
-      expect(csvCols.success).toBe(true);
-      expect(csvCols.sql).toContain('UPDATE OF "id", "ts"');
+      })) as { success: boolean; code: string };
+      expect(directCsvCols.success).toBe(false);
+      expect(directCsvCols.code).toBe("VALIDATION_ERROR");
 
-      const jsonCols = (await tools.get("sqlite_create_trigger")?.({
-        name: "trig_json_cols",
+      const directJsonCols = (await tools.get("sqlite_create_trigger")?.({
+        name: "trig_json_cols_direct",
         table: "test_create",
         event: "UPDATE",
         timing: "AFTER",
         updateColumns: '["main.test_create.id", "ts"]',
         body: "SELECT 1;",
-      })) as { success: boolean; sql: string };
+      })) as { success: boolean; code: string };
+      expect(directJsonCols.success).toBe(false);
+      expect(directJsonCols.code).toBe("VALIDATION_ERROR");
+
+      const createDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_create_trigger");
+      const cmCtx = { scopes: ["read", "write", "admin"], isCodeMode: true } as never;
+
+      const csvCols = (await createDef?.handler(
+        {
+          name: "trig_csv_cols",
+          table: "test_create",
+          event: "UPDATE",
+          timing: "AFTER",
+          columns: "id, ts",
+          body: "SELECT 1;",
+        },
+        cmCtx,
+      )) as { success: boolean; sql: string };
+      expect(csvCols.success).toBe(true);
+      expect(csvCols.sql).toContain('UPDATE OF "id", "ts"');
+
+      const jsonCols = (await createDef?.handler(
+        {
+          name: "trig_json_cols",
+          table: "test_create",
+          event: "UPDATE",
+          timing: "AFTER",
+          updateColumns: '["main.test_create.id", "ts"]',
+          body: "SELECT 1;",
+        },
+        cmCtx,
+      )) as { success: boolean; sql: string };
       expect(jsonCols.success).toBe(true);
       expect(jsonCols.sql).toContain('UPDATE OF "id", "ts"');
 

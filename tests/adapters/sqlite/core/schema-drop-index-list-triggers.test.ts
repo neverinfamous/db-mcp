@@ -290,7 +290,14 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
     });
     expect(dropIdxSwapped.success).toBe(true);
 
-    const dropTrigSwapped = await call("sqlite_drop_trigger", {
+    const directDropTrigSwapped = await call("sqlite_drop_trigger", {
+      name: "main",
+      schema: "main.tr_sw_q",
+    });
+    expect(directDropTrigSwapped.success).toBe(false);
+    expect(directDropTrigSwapped.code).toBe("VALIDATION_ERROR");
+
+    const dropTrigSwapped = await callCodeMode("sqlite_drop_trigger", {
       name: "main",
       schema: "main.tr_sw_q",
     });
@@ -305,12 +312,53 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
     expect(badSwapped.code).toBe("VALIDATION_ERROR");
   });
 
-  it("handles createTrigger and dropTrigger Map/Set/Array unwrapping, blank aliases, and CSV inside column collections", async () => {
+  it("handles createTrigger and dropTrigger Map/Set/Array unwrapping and CSV inside column collections in Code Mode while rejecting containers in direct mode", async () => {
     await adapter.executeWriteQuery(
       "CREATE TABLE ct_wrap_tbl (id INTEGER PRIMARY KEY, val TEXT, extra TEXT)",
     );
 
-    const createFromMap = await call(
+    const directMap = await call(
+      "sqlite_create_trigger",
+      new Map<string, unknown>([
+        ["name", "tr_from_map"],
+        ["table", "ct_wrap_tbl"],
+        ["timing", "AFTER"],
+        ["event", "UPDATE"],
+        ["columns", new Set(["val, extra"])],
+        ["body", "SELECT NEW.val"],
+        ["temp", "yes"],
+      ]),
+    );
+    expect(directMap.success).toBe(false);
+    expect(directMap.code).toBe("VALIDATION_ERROR");
+
+    const directTuple = await call("sqlite_create_trigger", [
+      "tr_from_tuple",
+      "ct_wrap_tbl",
+      "AFTER",
+      "INSERT",
+      "SELECT NEW.val",
+    ]);
+    expect(directTuple.success).toBe(false);
+    expect(directTuple.code).toBe("VALIDATION_ERROR");
+
+    const directFieldSet = await call("sqlite_create_trigger", {
+      name: ["tr_blank_aliases"],
+      table: new Set(["ct_wrap_tbl"]),
+      event: "INSERT",
+      body: "SELECT NEW.val",
+    });
+    expect(directFieldSet.success).toBe(false);
+    expect(directFieldSet.code).toBe("VALIDATION_ERROR");
+
+    const directDropSet = await call(
+      "sqlite_drop_trigger",
+      new Set(["temp", "tr_from_map"]),
+    );
+    expect(directDropSet.success).toBe(false);
+    expect(directDropSet.code).toBe("VALIDATION_ERROR");
+
+    const createFromMap = await callCodeMode(
       "sqlite_create_trigger",
       new Map<string, unknown>([
         ["name", "tr_from_map"],
@@ -324,7 +372,7 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
     );
     expect(createFromMap.success).toBe(true);
 
-    const createFromTuple = await call("sqlite_create_trigger", [
+    const createFromTuple = await callCodeMode("sqlite_create_trigger", [
       "tr_from_tuple",
       "ct_wrap_tbl",
       "AFTER",
@@ -333,7 +381,7 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
     ]);
     expect(createFromTuple.success).toBe(true);
 
-    const createBlankAliases = await call("sqlite_create_trigger", {
+    const createBlankAliases = await callCodeMode("sqlite_create_trigger", {
       name: ["tr_blank_aliases"],
       triggerName: "",
       table: new Set(["ct_wrap_tbl"]),
@@ -345,7 +393,7 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
     });
     expect(createBlankAliases.success).toBe(true);
 
-    const dropFromSet = await call(
+    const dropFromSet = await callCodeMode(
       "sqlite_drop_trigger",
       new Set(["temp", "tr_from_map"]),
     );

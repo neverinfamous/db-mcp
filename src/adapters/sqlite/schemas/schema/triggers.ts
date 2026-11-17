@@ -4,10 +4,13 @@ import {
   coerceNullBoolean,
   nullToUndefined,
 } from "./tables-preprocess.js";
-import { preprocessListTriggersDirectParams } from "./triggers-direct-preprocess.js";
+import {
+  preprocessCreateTriggerDirectParams,
+  preprocessDropTriggerDirectParams,
+  preprocessListTriggersDirectParams,
+} from "./triggers-direct-preprocess.js";
 import {
   coerceNullTriggerColumns,
-  normalizeNullTriggerEvent,
   normalizeNullTriggerTiming,
   normalizeTriggerEvent,
   preprocessCreateTriggerInput,
@@ -17,7 +20,9 @@ import {
 } from "./triggers-preprocess.js";
 
 export {
+  preprocessCreateTriggerDirectParams,
   preprocessCreateTriggerInput,
+  preprocessDropTriggerDirectParams,
   preprocessDropTriggerInput,
   preprocessListTriggersDirectParams,
   preprocessListTriggersInput,
@@ -130,8 +135,8 @@ export const ListTriggersOutputSchema = z
 // =============================================================================
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
 export const CreateTriggerSchema = z
   .object({
     name: z
@@ -168,7 +173,7 @@ export const CreateTriggerSchema = z
       .describe("Alias for schema"),
     timing: z
       .preprocess(
-        normalizeNullTriggerTiming,
+        nullToUndefined,
         z.enum(["BEFORE", "AFTER", "INSTEAD OF"]).optional(),
       )
       .describe(
@@ -176,7 +181,7 @@ export const CreateTriggerSchema = z
       ),
     event: z
       .preprocess(
-        normalizeNullTriggerEvent,
+        nullToUndefined,
         z.enum(["INSERT", "UPDATE", "DELETE"]).optional(),
       )
       .describe("DML event that activates the trigger (INSERT, UPDATE, or DELETE)"),
@@ -198,21 +203,21 @@ export const CreateTriggerSchema = z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for body"),
     columns: z
-      .preprocess(coerceNullTriggerColumns, z.array(z.string()).optional())
+      .preprocess(nullToUndefined, z.array(z.string()).optional())
       .describe(
         "Specific columns for UPDATE triggers (e.g., ['name', 'email'] -> UPDATE OF name, email)",
       ),
     updateColumns: z
-      .preprocess(coerceNullTriggerColumns, z.array(z.string()).optional())
+      .preprocess(nullToUndefined, z.array(z.string()).optional())
       .describe("Alias for columns"),
     cols: z
-      .preprocess(coerceNullTriggerColumns, z.array(z.string()).optional())
+      .preprocess(nullToUndefined, z.array(z.string()).optional())
       .describe("Alias for columns"),
     column: z
-      .preprocess(coerceNullTriggerColumns, z.array(z.string()).optional())
+      .preprocess(nullToUndefined, z.array(z.string()).optional())
       .describe("Alias for columns"),
     col: z
-      .preprocess(coerceNullTriggerColumns, z.array(z.string()).optional())
+      .preprocess(nullToUndefined, z.array(z.string()).optional())
       .describe("Alias for columns"),
     whenClause: z
       .preprocess(nullToUndefined, z.string().optional())
@@ -230,23 +235,58 @@ export const CreateTriggerSchema = z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for whenClause"),
     forEachRow: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe(
         "FOR EACH ROW (default: true). SQLite only supports row-level triggers.",
       ),
     ifNotExists: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Add IF NOT EXISTS clause (default: true)"),
     temporary: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Create a temporary trigger in the temp schema (default: false)"),
     temp: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Alias for temporary"),
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_create_trigger`. */
 export const CreateTriggerValidationSchema = z.preprocess(
+  preprocessCreateTriggerDirectParams,
+  CreateTriggerSchema.extend({
+    name: z.string().describe("Trigger name"),
+    table: z.string().describe("Table or view the trigger is attached to"),
+    timing: z
+      .preprocess(
+        nullToUndefined,
+        z.enum(["BEFORE", "AFTER", "INSTEAD OF"]).optional().default("BEFORE"),
+      )
+      .describe("When the trigger fires relative to the event (default: BEFORE)"),
+    event: z
+      .preprocess(nullToUndefined, z.enum(["INSERT", "UPDATE", "DELETE"]))
+      .describe("DML event that activates the trigger"),
+    body: z
+      .string()
+      .describe(
+        "SQL statements to execute (e.g., \"INSERT INTO log(msg) VALUES ('row changed');\")",
+      ),
+    forEachRow: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(true))
+      .describe(
+        "FOR EACH ROW (default: true). SQLite only supports row-level triggers.",
+      ),
+    ifNotExists: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(true))
+      .describe("Add IF NOT EXISTS clause"),
+    temporary: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Create a temporary trigger (TEMP)"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_create_trigger`. */
+export const CreateTriggerCodeModeValidationSchema = z.preprocess(
   preprocessCreateTriggerInput,
   CreateTriggerSchema.extend({
     name: z.string().describe("Trigger name"),
@@ -265,6 +305,23 @@ export const CreateTriggerValidationSchema = z.preprocess(
       .describe(
         "SQL statements to execute (e.g., \"INSERT INTO log(msg) VALUES ('row changed');\")",
       ),
+    columns: z
+      .preprocess(coerceNullTriggerColumns, z.array(z.string()).optional())
+      .describe(
+        "Specific columns for UPDATE triggers (e.g., ['name', 'email'] -> UPDATE OF name, email)",
+      ),
+    updateColumns: z
+      .preprocess(coerceNullTriggerColumns, z.array(z.string()).optional())
+      .describe("Alias for columns"),
+    cols: z
+      .preprocess(coerceNullTriggerColumns, z.array(z.string()).optional())
+      .describe("Alias for columns"),
+    column: z
+      .preprocess(coerceNullTriggerColumns, z.array(z.string()).optional())
+      .describe("Alias for columns"),
+    col: z
+      .preprocess(coerceNullTriggerColumns, z.array(z.string()).optional())
+      .describe("Alias for columns"),
     forEachRow: z
       .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
       .describe(
@@ -276,6 +333,9 @@ export const CreateTriggerValidationSchema = z.preprocess(
     temporary: z
       .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
       .describe("Create a temporary trigger (TEMP)"),
+    temp: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Alias for temporary"),
   }).strict(),
 );
 
@@ -288,8 +348,8 @@ export const CreateTriggerOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
 export const DropTriggerSchema = z
   .object({
     name: z
@@ -319,21 +379,36 @@ export const DropTriggerSchema = z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for schema"),
     ifExists: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Add IF EXISTS clause (default: false)"),
     ignoreMissing: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Alias for ifExists"),
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_drop_trigger`. */
 export const DropTriggerValidationSchema = z.preprocess(
+  preprocessDropTriggerDirectParams,
+  DropTriggerSchema.extend({
+    name: z.string().describe("Trigger name to drop"),
+    ifExists: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Add IF EXISTS clause"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_drop_trigger`. */
+export const DropTriggerCodeModeValidationSchema = z.preprocess(
   preprocessDropTriggerInput,
   DropTriggerSchema.extend({
     name: z.string().describe("Trigger name to drop"),
     ifExists: z
       .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
       .describe("Add IF EXISTS clause"),
+    ignoreMissing: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Alias for ifExists"),
   }).strict(),
 );
 

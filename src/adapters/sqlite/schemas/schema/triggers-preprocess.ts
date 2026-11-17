@@ -5,7 +5,11 @@ import {
 } from "../../../../utils/type-guards.js";
 import { hasDeepDirtySchemaValue } from "./tables-direct-preprocess.js";
 import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
-import { INVALID_LIST_TRIGGERS_INPUT } from "./triggers-direct-preprocess.js";
+import {
+  INVALID_CREATE_TRIGGER_INPUT,
+  INVALID_DROP_TRIGGER_INPUT,
+  INVALID_LIST_TRIGGERS_INPUT,
+} from "./triggers-direct-preprocess.js";
 import {
   coerceBoolean,
   isNonPlainObject,
@@ -272,20 +276,21 @@ const CREATE_TRIGGER_ALIAS_MAP: Record<string, string> = {
 };
 
 export const preprocessCreateTriggerInput = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-create-trigger-input");
+  if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
+    return INVALID_CREATE_TRIGGER_INPUT;
   }
   const unwrapped = unwrapCreateTriggerParams(val);
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-create-trigger-input");
-  }
-  const resolved = resolveAliasesMoved(unwrapped, CREATE_TRIGGER_ALIAS_MAP);
   if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
   ) {
-    const rec: Record<string, unknown> = { ...resolved };
+    return INVALID_CREATE_TRIGGER_INPUT;
+  }
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, CREATE_TRIGGER_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
     stripNullFields(rec, [
       "name",
       "table",
@@ -388,8 +393,8 @@ const DROP_TRIGGER_ALIAS_MAP: Record<string, string> = {
 };
 
 export const preprocessDropTriggerInput = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-drop-trigger-input");
+  if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
+    return INVALID_DROP_TRIGGER_INPUT;
   }
   const unwrapped = unwrapDropObjectParams(val, "name", [
     "name",
@@ -398,16 +403,17 @@ export const preprocessDropTriggerInput = (val: unknown): unknown => {
     "trigger",
     "target",
   ]);
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-drop-trigger-input");
-  }
-  const resolved = resolveAliasesMoved(unwrapped, DROP_TRIGGER_ALIAS_MAP);
   if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
   ) {
-    const rec: Record<string, unknown> = { ...resolved };
+    return INVALID_DROP_TRIGGER_INPUT;
+  }
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, DROP_TRIGGER_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
     stripNullFields(rec, [
       "name",
       "schema",
