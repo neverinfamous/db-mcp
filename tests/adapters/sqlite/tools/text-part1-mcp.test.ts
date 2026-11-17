@@ -595,8 +595,103 @@ describe("Text Part 1 — MCP E2E (sqlite_regex_extract & sqlite_regex_match)", 
       pattern: "a",
       limit: 1001,
     });
+    expect(outOfRangeLimit.raw.isError).not.toBe(true);
     expect(outOfRangeLimit.data["success"]).toBe(false);
     expect(outOfRangeLimit.data["code"]).toBe("VALIDATION_ERROR");
+    expect(outOfRangeLimit.data["recoverable"]).toBe(false);
+
+    // Domain boundary inputs must reach handler validation and return structured domain errors
+    for (const [toolName, args] of [
+      ["sqlite_regex_extract", { table: "mcp_users", column: "email", pattern: "a", limit: 0 }],
+      ["sqlite_regex_extract", { table: "mcp_users", column: "email", pattern: "a", limit: 1.5 }],
+      ["sqlite_regex_match", { table: "mcp_users", column: "email", pattern: "a", offset: -1 }],
+      ["sqlite_regex_extract", { table: "mcp_users", column: "email", pattern: "a", groupIndex: -1 }],
+      ["sqlite_regex_match", { table: "mcp_users", column: "email", pattern: "a", flags: "gimsuygimsu" }],
+      ["sqlite_regex_match", { table: "mcp_users", column: "email", pattern: "a", conditions: [] }],
+      [
+        "sqlite_regex_match",
+        {
+          table: "mcp_users",
+          column: "email",
+          pattern: "a",
+          conditions: [{ column: "id", operator: "BOGUS", value: 1 }],
+        },
+      ],
+      [
+        "sqlite_regex_match",
+        {
+          table: "mcp_users",
+          column: "email",
+          pattern: "a",
+          conditions: [{ column: "", operator: "=", value: 1 }],
+        },
+      ],
+      ["sqlite_regex_match", { table: "mcp_users", column: "email", pattern: "a", whereClause: "" }],
+    ] as const) {
+      const boundaryRes = await callToolJson(toolName, args);
+      expect(boundaryRes.raw.isError, `${toolName} ${JSON.stringify(args)}`).not.toBe(true);
+      expect(boundaryRes.data["success"]).toBe(false);
+      expect(boundaryRes.data["code"]).toBe("VALIDATION_ERROR");
+      expect(boundaryRes.data["recoverable"]).toBe(false);
+    }
+
+    // Direct MCP must reject swapped schema/table, table.col->pattern shifts, and dotted table->col shifts
+    for (const [toolName, args, expectedCode] of [
+      [
+        "sqlite_regex_match",
+        { table: "mcp_users.main", column: "email", pattern: "alice" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_regex_match",
+        { schema: "mcp_users", table: "main", column: "email", pattern: "alice" },
+        "DATABASE_NOT_FOUND",
+      ],
+      [
+        "sqlite_regex_match",
+        { table: "mcp_users.email", column: "^alice", pattern: "i" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_regex_match",
+        { table: "mcp_users.email", column: "main", pattern: "@" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_regex_extract",
+        { table: "mcp_users.email", pattern: "@" },
+        "VALIDATION_ERROR",
+      ],
+    ] as const) {
+      const rejected = await callToolJson(toolName, args);
+      expect(rejected.raw.isError, `${toolName} ${JSON.stringify(args)}`).not.toBe(true);
+      expect(rejected.data["success"]).toBe(false);
+      expect(rejected.data["code"]).toBe(expectedCode);
+    }
+
+    const dottedSchemaExplicit = await callToolJson("sqlite_regex_extract", {
+      schema: "main",
+      table: "mcp_dot.tbl",
+      column: "my.col",
+      pattern: "@([a-z.]+)$",
+      groupIndex: 1,
+      includeRowData: false,
+    });
+    expect(dottedSchemaExplicit.data["success"]).toBe(true);
+    expect(
+      getMatches(dottedSchemaExplicit.data).map((m) => m["extracted"]),
+    ).toEqual(["dot.dev"]);
+
+    const omittedTableDottedCol = await callToolJson("sqlite_regex_extract", {
+      column: "mcp_dot.tbl.my.col",
+      pattern: "@([a-z.]+)$",
+      groupIndex: 1,
+      includeRowData: false,
+    });
+    expect(omittedTableDottedCol.data["success"]).toBe(true);
+    expect(
+      getMatches(omittedTableDottedCol.data).map((m) => m["extracted"]),
+    ).toEqual(["dot.dev"]);
 
     for (const invalidPatternCall of [
       { table: "main.mcp_users", column: "email", pattern: "" },

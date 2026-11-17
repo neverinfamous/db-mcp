@@ -47,7 +47,7 @@ sqlite_fts_headline({
 sqlite_regex_match({
   table: "logs",
   column: "message",
-  pattern: "ERROR:\\\\s+(\\\\w+)",
+  pattern: "ERROR:\\s+(\\w+)",
   flags: "i",
   invertMatch: false, // optionally return rows that do NOT match
 });

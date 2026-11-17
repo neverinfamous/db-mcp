@@ -619,9 +619,57 @@ describe("Text Regex Tools", () => {
         pattern: "@([a-z.]+)",
         flags: "i",
         groupIndex: 1,
+      })) as { success: boolean; code?: string };
+      expect(outerTblRes.success).toBe(false);
+      expect(outerTblRes.code).toBe("VALIDATION_ERROR");
+
+      const cmOuterTblRes = (await textApi["regexExtract"]?.({
+        table: '"cond_tbl.email"',
+        pattern: "@([a-z.]+)",
+        flags: "i",
+        groupIndex: 1,
       })) as { success: boolean; rowCount: number };
-      expect(outerTblRes.success).toBe(true);
-      expect(outerTblRes.rowCount).toBe(2);
+      expect(cmOuterTblRes.success).toBe(true);
+      expect(cmOuterTblRes.rowCount).toBe(2);
+
+      // Direct MCP must not swap schema/table or shift args, while Code Mode supports both
+      const directSwappedTbl = (await tools.get("sqlite_regex_match")?.({
+        table: "cond_tbl.main",
+        column: "email",
+        pattern: "^vip@",
+        flags: "i",
+      })) as { success: boolean; code?: string };
+      expect(directSwappedTbl.success).toBe(false);
+      expect(directSwappedTbl.code).toBe("TABLE_NOT_FOUND");
+
+      const directSwappedSchema = (await tools.get("sqlite_regex_match")?.({
+        schema: "cond_tbl",
+        table: "main",
+        column: "email",
+        pattern: "^vip@",
+        flags: "i",
+      })) as { success: boolean; code?: string };
+      expect(directSwappedSchema.success).toBe(false);
+      expect(directSwappedSchema.code).toBe("DATABASE_NOT_FOUND");
+
+      const cmSwappedTbl = (await textApi["regexMatch"]?.({
+        table: "cond_tbl.main",
+        column: "email",
+        pattern: "^vip@",
+        flags: "i",
+      })) as { success: boolean; rowCount: number };
+      expect(cmSwappedTbl.success).toBe(true);
+      expect(cmSwappedTbl.rowCount).toBe(1);
+
+      const cmSwappedSchema = (await textApi["regexMatch"]?.({
+        schema: "cond_tbl",
+        table: "main",
+        column: "email",
+        pattern: "^vip@",
+        flags: "i",
+      })) as { success: boolean; rowCount: number };
+      expect(cmSwappedSchema.success).toBe(true);
+      expect(cmSwappedSchema.rowCount).toBe(1);
 
       // 5. Alphanumeric pattern with invalid flags in 4-arg and 3-arg (2-part table.col) Code Mode calls should return INVALID_REGEX_PATTERN instead of TABLE_NOT_FOUND
       const cmBadFlags4Arg = (await textApi["regexMatch"]?.(

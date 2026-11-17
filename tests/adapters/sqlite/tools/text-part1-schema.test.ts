@@ -11,14 +11,17 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   INVALID_REGEX_INPUT,
+  RegexExtractCodeModeValidationSchema,
   RegexExtractPostPreprocessSchema,
   RegexExtractSchema,
   RegexExtractValidationSchema,
+  RegexMatchCodeModeValidationSchema,
   RegexMatchOutputSchema,
   RegexMatchPostPreprocessSchema,
   RegexMatchSchema,
   RegexMatchValidationSchema,
   RegexReplaceOutputSchema,
+  preprocessRegexDirectParams,
   preprocessRegexToolInput,
 } from "../../../../src/adapters/sqlite/schemas/text/regex.js";
 import { getTextTools } from "../../../../src/adapters/sqlite/tools/text/index.js";
@@ -227,9 +230,9 @@ describe("Text Part 1 — Alias Normalization & Validation Idempotency", () => {
       col: "status",
       database: "main",
       regexp: "(pending)",
-      captureGroup: "1",
-      returnRowData: "false",
-      maxRows: "10",
+      captureGroup: 1,
+      returnRowData: false,
+      maxRows: 10,
       filter: "total = 100",
     });
     expect(extractAltAliases).toEqual({
@@ -264,7 +267,19 @@ describe("Text Part 1 — Alias Normalization & Validation Idempotency", () => {
       whereClause: "id = 2",
     });
 
-    const matchSnakeCase = RegexMatchValidationSchema.parse({
+    const extractCodeModeCoerced = RegexExtractCodeModeValidationSchema.parse({
+      tbl: "test_orders",
+      col: "status",
+      database: "main",
+      regexp: "(pending)",
+      captureGroup: "1",
+      returnRowData: "false",
+      maxRows: "10",
+      filter: "total = 100",
+    });
+    expect(extractCodeModeCoerced).toEqual(extractAltAliases);
+
+    const matchSnakeCase = RegexMatchCodeModeValidationSchema.parse({
       table_name: "test_users",
       column_name: "email",
       expression: "test",
@@ -286,14 +301,42 @@ describe("Text Part 1 — Alias Normalization & Validation Idempotency", () => {
       whereClause: "id = 3",
     });
 
-    const columnArrayAlias = RegexMatchValidationSchema.parse({
+    expect(() =>
+      RegexMatchValidationSchema.parse({
+        table_name: "test_users",
+        column_name: "email",
+        expression: "test",
+      }),
+    ).toThrow();
+
+    expect(() =>
+      RegexExtractValidationSchema.parse({
+        tbl: "test_orders",
+        col: "status",
+        regexp: "(pending)",
+        captureGroup: "1",
+        returnRowData: "false",
+        maxRows: "10",
+      }),
+    ).toThrow();
+
+    const columnArrayDirect = RegexMatchValidationSchema.parse({
+      table: "test_users",
+      columns: ["email"],
+      pattern: ".*",
+      negate: true,
+    });
+    expect(columnArrayDirect.column).toBe("email");
+    expect(columnArrayDirect.invertMatch).toBe(true);
+
+    const columnArrayCodeMode = RegexMatchCodeModeValidationSchema.parse({
       table: "test_users",
       columns: ["email"],
       pattern: ".*",
       negate: 1,
     });
-    expect(columnArrayAlias.column).toBe("email");
-    expect(columnArrayAlias.invertMatch).toBe(true);
+    expect(columnArrayCodeMode.column).toBe("email");
+    expect(columnArrayCodeMode.invertMatch).toBe(true);
 
     const indexAlias = RegexExtractValidationSchema.parse({
       table: "test_users",
@@ -354,8 +397,56 @@ describe("Text Part 1 — Alias Normalization & Validation Idempotency", () => {
     });
   });
 
-  it("normalizes numbers, BigInt, -0, string booleans, blank flags, JSON conditions, and dotted table.column", () => {
-    const coerced = RegexExtractValidationSchema.parse({
+  it("normalizes numbers, BigInt, -0, string booleans, blank flags, JSON conditions, and dotted column gating", () => {
+    const directStrict = RegexExtractValidationSchema.parse({
+      table: "test_users",
+      column: "email",
+      pattern: "^(a)",
+      flags: "   ",
+      groupIndex: 0,
+      limit: 30,
+      offset: 0,
+      includeRowData: false,
+      conditions: [
+        { column: "id", operator: ">", value: 1 },
+        { column: "id", operator: "<", value: 10 },
+      ],
+    });
+    expect(directStrict.flags).toBeUndefined();
+    expect(directStrict.groupIndex).toBe(0);
+    expect(directStrict.limit).toBe(30);
+    expect(directStrict.offset).toBe(0);
+    expect(directStrict.includeRowData).toBe(false);
+    expect(directStrict.conditions).toEqual([
+      { column: "id", operator: ">", value: 1 },
+      { column: "id", operator: "<", value: 10 },
+    ]);
+
+    const directOmittedTableCol = RegexExtractValidationSchema.parse({
+      column: "test_users.email",
+      pattern: "^(a)",
+    });
+    expect(directOmittedTableCol.table).toBe("test_users");
+    expect(directOmittedTableCol.column).toBe("email");
+
+    expect(
+      preprocessRegexDirectParams(
+        { table: new Set(["test_users"]), column: "email", pattern: "a" },
+        "regexMatch",
+      ),
+    ).toBe(INVALID_REGEX_INPUT);
+
+    expect(() =>
+      RegexExtractValidationSchema.parse({
+        table: "test_users",
+        column: "email",
+        pattern: "^(a)",
+        limit: BigInt(30),
+        includeRowData: "FALSE",
+      }),
+    ).toThrow();
+
+    const coerced = RegexExtractCodeModeValidationSchema.parse({
       table: "test_users",
       column: "email",
       pattern: "^(a)",
@@ -377,7 +468,7 @@ describe("Text Part 1 — Alias Normalization & Validation Idempotency", () => {
       { column: "id", operator: "<", value: 10 },
     ]);
 
-    const singleSetCol = RegexMatchValidationSchema.parse({
+    const singleSetCol = RegexMatchCodeModeValidationSchema.parse({
       table: new Set(["test_users"]),
       columns: new Set(["email"]),
       pattern: "a",
@@ -560,5 +651,37 @@ describe("Text Part 1 — Strict Boundaries & Non-Plain Object Rejections", () =
     ]) {
       expect(() => RegexMatchValidationSchema.parse(invalidMatch)).toThrow();
     }
+
+    // Registration schemas must forward domain boundaries to handler validation
+    for (const boundaryPayload of [
+      { table: "test_users", column: "email", pattern: "a", limit: 0 },
+      { table: "test_users", column: "email", pattern: "a", limit: 1001 },
+      { table: "test_users", column: "email", pattern: "a", limit: 1.5 },
+      { table: "test_users", column: "email", pattern: "a", offset: -1 },
+      {
+        table: "test_users",
+        column: "email",
+        pattern: "a",
+        flags: "gimsuygimsu",
+      },
+      { table: "test_users", column: "email", pattern: "a", conditions: [] },
+      {
+        table: "test_users",
+        column: "email",
+        pattern: "a",
+        conditions: [{ column: "id", operator: "BOGUS", value: 1 }],
+      },
+    ]) {
+      expect(RegexMatchSchema.safeParse(boundaryPayload).success).toBe(true);
+      expect(RegexExtractSchema.safeParse(boundaryPayload).success).toBe(true);
+    }
+    expect(
+      RegexExtractSchema.safeParse({
+        table: "test_users",
+        column: "email",
+        pattern: "a",
+        groupIndex: -1,
+      }).success,
+    ).toBe(true);
   });
 });

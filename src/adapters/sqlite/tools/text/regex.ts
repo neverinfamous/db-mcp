@@ -1,7 +1,5 @@
 import type { WhereCondition } from "../../../../utils/where-clause.js";
 import {
-  validateColumnExists,
-  resolveTextTableTarget,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
@@ -33,10 +31,13 @@ import vm from "node:vm";
 import {
   RegexMatchOutputSchema,
   RegexExtractSchema,
-  RegexExtractValidationSchema,
   RegexMatchSchema,
-  RegexMatchValidationSchema,
 } from "../../schemas/text.js";
+import {
+  parseRegexExtractInput,
+  parseRegexMatchInput,
+  resolveRegexTarget,
+} from "./regex-target.js";
 
 export { createTextSplitTool } from "./split.js";
 
@@ -209,18 +210,23 @@ async function runChunkedRegexOperation(
     includeRowData?: boolean | undefined;
   },
   operation: "extract" | "match",
+  rawParams: unknown,
+  isCodeMode: boolean,
 ): Promise<{
   success: true;
   rowCount: number;
   matches: Record<string, unknown>[];
 }> {
   const queryParams: unknown[] = [];
-  const tableCheck = await resolveTextTableTarget(adapter, input);
-  const resolvedCol = await validateColumnExists(
+  const resolved = await resolveRegexTarget(
     adapter,
-    input.table,
-    input.column,
+    rawParams,
+    input,
+    isCodeMode,
   );
+  input.table = resolved.table;
+  input.column = resolved.column;
+  const { tableCheck, resolvedCol } = resolved;
 
   executeRegexSafely(
     input.pattern,
@@ -375,10 +381,17 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: RegexMatchOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Regex Extract"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = RegexExtractValidationSchema.parse(params);
-        return await runChunkedRegexOperation(adapter, input, "extract");
+        const isCodeMode = context.isCodeMode === true;
+        const input = parseRegexExtractInput(params, isCodeMode);
+        return await runChunkedRegexOperation(
+          adapter,
+          input,
+          "extract",
+          params,
+          isCodeMode,
+        );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -399,10 +412,17 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: RegexMatchOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Regex Match"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = RegexMatchValidationSchema.parse(params);
-        return await runChunkedRegexOperation(adapter, input, "match");
+        const isCodeMode = context.isCodeMode === true;
+        const input = parseRegexMatchInput(params, isCodeMode);
+        return await runChunkedRegexOperation(
+          adapter,
+          input,
+          "match",
+          params,
+          isCodeMode,
+        );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
