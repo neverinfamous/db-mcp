@@ -9,11 +9,13 @@
 
 import {
   applyConditionPolymorphism,
+  isSetOrMap,
+} from "../../../../utils/conditions-polymorphism.js";
+import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-  isSetOrMap,
-} from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,

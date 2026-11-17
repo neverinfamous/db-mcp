@@ -7,12 +7,12 @@
  * and rejecting dirty containers, own `__proto__`, and Symbol keys.
  */
 
+import { applyConditionPolymorphism } from "../../../../utils/conditions-polymorphism.js";
 import {
-  applyConditionPolymorphism,
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
@@ -281,21 +281,14 @@ export const coerceRemovePathsValidation = (val: unknown): unknown => {
 
 export const normalizeSharedSetRemoveFields = (
   extracted: Record<string, unknown>,
+  isCodeMode = false,
 ): boolean => {
   moveAliasesIntoCanonical(extracted, "table", JSON_MERGE_TABLE_ALIASES);
   moveAliasesIntoCanonical(extracted, "schema", JSON_MERGE_SCHEMA_ALIASES);
   moveAliasesIntoCanonical(extracted, "column", JSON_MERGE_COLUMN_ALIASES);
-  moveAliasesIntoCanonical(
-    extracted,
-    "conditions",
-    JSON_MERGE_CONDITIONS_ALIASES,
-  );
+  moveAliasesIntoCanonical(extracted, "conditions", JSON_MERGE_CONDITIONS_ALIASES);
   moveAliasesIntoCanonical(extracted, "whereClause", JSON_MERGE_WHERE_ALIASES);
-  moveAliasesIntoCanonical(
-    extracted,
-    "expectedVersion",
-    JSON_MERGE_VERSION_ALIASES,
-  );
+  moveAliasesIntoCanonical(extracted, "expectedVersion", JSON_MERGE_VERSION_ALIASES);
 
   for (const scalarKey of ["table", "schema", "column"] as const) {
     if (Object.hasOwn(extracted, scalarKey)) {
@@ -314,7 +307,7 @@ export const normalizeSharedSetRemoveFields = (
     typeof extracted["table"] === "string" &&
     typeof extracted["schema"] === "string"
   ) {
-    applySchemaToTable(extracted);
+    applySchemaToTable(extracted, isCodeMode);
     Reflect.deleteProperty(extracted, "schema");
   } else if (
     extracted["schema"] === undefined &&
@@ -404,10 +397,13 @@ export const normalizeCleanPathContainer = (
   return true;
 };
 
-const prepareSetRemoveBase = (extracted: Record<string, unknown>): boolean => {
+const prepareSetRemoveBase = (
+  extracted: Record<string, unknown>,
+  isCodeMode = false,
+): boolean => {
   moveAliasesIntoCanonical(extracted, "path", JSON_SET_PATH_ALIASES);
   return (
-    normalizeSharedSetRemoveFields(extracted) &&
+    normalizeSharedSetRemoveFields(extracted, isCodeMode) &&
     normalizeCleanPathContainer(extracted)
   );
 };
@@ -437,7 +433,10 @@ const applyOptionalFieldCoercion = (
  * Preserves `value: null`, normalizes documented aliases, converts `sets`
  * aliases/objects/Maps/Sets, and rejects dirty containers or own `__proto__`.
  */
-export const preprocessJsonSetInput = (rawVal: unknown): unknown => {
+export const preprocessJsonSetInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
   const extracted = extractCleanTopLevelRecord(rawVal);
   if (typeof extracted === "symbol") {
     return INVALID_JSON_CORE_INPUT;
@@ -445,7 +444,7 @@ export const preprocessJsonSetInput = (rawVal: unknown): unknown => {
 
   movePayloadAliasesPreservingNull(extracted, "value", JSON_SET_VALUE_ALIASES);
   moveAliasesIntoCanonical(extracted, "sets", JSON_SET_SETS_ALIASES);
-  if (!prepareSetRemoveBase(extracted)) {
+  if (!prepareSetRemoveBase(extracted, isCodeMode)) {
     return INVALID_JSON_CORE_INPUT;
   }
 
@@ -464,14 +463,17 @@ export const preprocessJsonSetInput = (rawVal: unknown): unknown => {
  * Normalizes documented aliases, handles clean multi-element `path` arrays/Sets
  * by moving them into `paths`, and rejects dirty containers or own `__proto__`.
  */
-export const preprocessJsonRemoveInput = (rawVal: unknown): unknown => {
+export const preprocessJsonRemoveInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
   const extracted = extractCleanTopLevelRecord(rawVal);
   if (typeof extracted === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
 
   moveAliasesIntoCanonical(extracted, "paths", JSON_REMOVE_PATHS_ALIASES);
-  if (!prepareSetRemoveBase(extracted)) {
+  if (!prepareSetRemoveBase(extracted, isCodeMode)) {
     return INVALID_JSON_CORE_INPUT;
   }
 
@@ -485,13 +487,7 @@ export const preprocessJsonRemoveInput = (rawVal: unknown): unknown => {
     Reflect.deleteProperty(extracted, "path");
   }
 
-  if (
-    !applyOptionalFieldCoercion(
-      extracted,
-      "paths",
-      coerceRemovePathsValidation,
-    )
-  ) {
+  if (!applyOptionalFieldCoercion(extracted, "paths", coerceRemovePathsValidation)) {
     return INVALID_JSON_CORE_INPUT;
   }
   return extracted;

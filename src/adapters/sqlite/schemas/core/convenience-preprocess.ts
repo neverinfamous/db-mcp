@@ -9,14 +9,15 @@
  */
 
 import {
-  hasExtraContainerProperties,
-  isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import {
   splitDottedTableColumn,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
-import { isArrayBuffer, isRecord } from "../../../../utils/type-guards.js";
+import {
+  hasExtraContainerProperties,
+  isArrayBuffer,
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { coerceBoolean } from "./queries.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,

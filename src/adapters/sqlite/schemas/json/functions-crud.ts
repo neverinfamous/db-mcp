@@ -261,7 +261,7 @@ export const JsonSetPostPreprocessSchema = z
 
 /** Full Dual-Schema validation entrypoint for `sqlite_json_set` handler. */
 export const JsonSetValidationSchema = z.preprocess(
-  preprocessJsonSetInput,
+  (val) => preprocessJsonSetInput(val, false),
   JsonSetPostPreprocessSchema,
 );
 
@@ -317,7 +317,7 @@ export const JsonRemovePostPreprocessSchema = z
 
 /** Full Dual-Schema validation entrypoint for `sqlite_json_remove` handler. */
 export const JsonRemoveValidationSchema = z.preprocess(
-  preprocessJsonRemoveInput,
+  (val) => preprocessJsonRemoveInput(val, false),
   JsonRemovePostPreprocessSchema,
 );
 

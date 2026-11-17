@@ -5,12 +5,12 @@
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import { coerceBoolean, coerceNumber } from "./queries.js";
 
 /** Sentinel emitted when preprocessing detects disallowed non-plain objects or dirty containers. */

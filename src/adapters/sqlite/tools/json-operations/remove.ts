@@ -7,6 +7,7 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   JsonRemoveOutputSchema,
+  JsonRemovePostPreprocessSchema,
   JsonRemoveSchema,
   JsonRemoveValidationSchema,
   preprocessJsonRemoveInput,
@@ -52,14 +53,15 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: JsonRemoveOutputSchema,
     requiredScopes: ["write"],
     annotations: write("JSON Remove"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
       let input;
       try {
-        const pre = preprocessJsonRemoveInput(params);
+        const pre = preprocessJsonRemoveInput(params, isCodeMode);
         if (typeof pre === "symbol") {
           input = JsonRemoveValidationSchema.parse(pre);
-        } else {
+        } else if (isCodeMode) {
           let aliasedParams = await resolveAttachedSchemaPositionalShift(
             adapter,
             resolveConditionsPolymorphism(pre),
@@ -75,7 +77,11 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
             "column",
           ]);
           aliasedParams = resolveConditionsPolymorphism(aliasedParams);
-          input = JsonRemoveValidationSchema.parse(aliasedParams);
+          input = JsonRemovePostPreprocessSchema.parse(
+            preprocessJsonRemoveInput(aliasedParams, true),
+          );
+        } else {
+          input = JsonRemovePostPreprocessSchema.parse(pre);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -86,7 +92,7 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.path !== undefined) {
           const trimmedPath = input.path.trim();
           let expanded = false;
-          if (trimmedPath.startsWith("[") && trimmedPath.endsWith("]")) {
+          if (isCodeMode && trimmedPath.startsWith("[") && trimmedPath.endsWith("]")) {
             try {
               const parsed: unknown = JSON.parse(trimmedPath);
               if (
@@ -104,7 +110,7 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
             } catch {
               // Fall through to single path string
             }
-          } else if (trimmedPath.includes(",")) {
+          } else if (isCodeMode && trimmedPath.includes(",")) {
             const parts = splitTopLevelCommaPaths(trimmedPath);
             if (parts.length > 1 && parts.every((p) => p.startsWith("$"))) {
               paths.push(...parts);
@@ -129,12 +135,14 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
         const tableError = await validateConvenienceTableExists(
           adapter,
           input.table,
+          isCodeMode,
         );
         if (tableError) return tableError;
 
         const resolvedTarget = await resolveConvenienceTableTarget(
           adapter,
           input.table,
+          isCodeMode,
         );
         const safeTable = resolvedTarget.safeTable;
         if (

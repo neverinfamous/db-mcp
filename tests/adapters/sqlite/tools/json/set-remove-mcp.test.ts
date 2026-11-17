@@ -393,6 +393,66 @@ describe("Dual-schema MCP registration contracts (set & remove)", () => {
       true,
     );
 
+    // Direct MCP (isCodeMode = false) preserves literal schema/table; Code Mode (true) allows main/temp swap
+    expect(
+      preprocessJsonSetInput({
+        schema: "docs",
+        table: "main",
+        column: "doc",
+        path: "$.a",
+        value: 1,
+      }),
+    ).toEqual({
+      table: "docs.main",
+      column: "doc",
+      path: "$.a",
+      value: 1,
+    });
+    expect(
+      preprocessJsonSetInput(
+        {
+          schema: "docs",
+          table: "main",
+          column: "doc",
+          path: "$.a",
+          value: 1,
+        },
+        true,
+      ),
+    ).toEqual({
+      table: "main.docs",
+      column: "doc",
+      path: "$.a",
+      value: 1,
+    });
+    expect(
+      preprocessJsonRemoveInput({
+        schema: "docs",
+        table: "main",
+        column: "doc",
+        path: "$.a",
+      }),
+    ).toEqual({
+      table: "docs.main",
+      column: "doc",
+      path: "$.a",
+    });
+    expect(
+      preprocessJsonRemoveInput(
+        {
+          schema: "docs",
+          table: "main",
+          column: "doc",
+          path: "$.a",
+        },
+        true,
+      ),
+    ).toEqual({
+      table: "main.docs",
+      column: "doc",
+      path: "$.a",
+    });
+
     // Dirty containers, own __proto__, Symbols, and non-plain top-level values rejected
     const sym = Symbol("extra");
     const dirtyArr = Object.assign(["docs"], { extra: 1 });
@@ -585,7 +645,8 @@ describe.each(["native", "wasm"] as const)(
           await pair.client.callTool({
             name: "sqlite_json_set",
             arguments: {
-              table: "docs.doc",
+              table: "docs",
+              column: "doc",
               path: "$.nullable",
               newValue: null,
               whereClause: null,
@@ -948,6 +1009,170 @@ describe.each(["native", "wasm"] as const)(
             },
             code: "UNSAFE_WHERE_CLAUSE",
           },
+          // Direct MCP must validate literal inputs strictly without Code Mode positional/swap heuristics
+          {
+            tool: "sqlite_json_set" as const,
+            args: {
+              table: "docs.doc",
+              path: "$.a",
+              value: 1,
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_set" as const,
+            args: {
+              column: "docs.doc",
+              path: "$.a",
+              value: 1,
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_set" as const,
+            args: {
+              table: "docs.doc",
+              column: "doc",
+              path: "$.a",
+              value: 1,
+            },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_set" as const,
+            args: {
+              schema: "docs",
+              table: "main",
+              column: "doc",
+              path: "$.a",
+              value: 1,
+            },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_set" as const,
+            args: {
+              table: "docs.main",
+              column: "doc",
+              path: "$.a",
+              value: 1,
+            },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_set" as const,
+            args: {
+              table: "auxdb",
+              column: "aux_docs",
+              path: "doc",
+              value: "$.a",
+            },
+            code: "INVALID_JSON_PATH",
+          },
+          {
+            tool: "sqlite_json_set" as const,
+            args: {
+              table: "docs",
+              column: "doc",
+              path: '[{"path":"$.a","value":1}]',
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_set" as const,
+            args: {
+              table: "docs",
+              column: "doc",
+              sets: [{ path: "$.a" }],
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_set" as const,
+            args: {
+              table: "docs",
+              column: "doc",
+              path: "$.a",
+              value: 1,
+              expectedVersion: 1,
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_set" as const,
+            args: {
+              table: "docs",
+              column: "doc",
+              path: "$.a",
+              value: 1,
+              expectedVersion: 0,
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_remove" as const,
+            args: {
+              table: "docs.doc",
+              path: "$.a",
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_remove" as const,
+            args: {
+              column: "docs.doc",
+              path: "$.a",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_remove" as const,
+            args: {
+              table: "docs.doc",
+              column: "doc",
+              path: "$.a",
+            },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_remove" as const,
+            args: {
+              schema: "docs",
+              table: "main",
+              column: "doc",
+              path: "$.a",
+            },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_remove" as const,
+            args: {
+              table: "docs.main",
+              column: "doc",
+              path: "$.a",
+            },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_remove" as const,
+            args: {
+              table: "auxdb",
+              column: "aux_docs",
+              path: "doc",
+            },
+            code: "INVALID_JSON_PATH",
+          },
+          {
+            tool: "sqlite_json_remove" as const,
+            args: {
+              table: "docs",
+              column: "doc",
+              path: "$.a, $.b",
+            },
+            code: "INVALID_JSON_PATH",
+          },
         ]) {
           const res = parseToolResponse(
             await pair.client.callTool({
@@ -959,7 +1184,7 @@ describe.each(["native", "wasm"] as const)(
           expect(res["code"]).toBe(guardCase.code);
         }
 
-        // 5. Code Mode parity (positional & payload preservation)
+        // 5. Code Mode parity (positional, dotted, swapped schema, attached DB, & payload preservation)
         const api = createSqliteApi(adapter.getToolDefinitions());
         const cmSet = (await api.json.set(
           "docs",
@@ -970,6 +1195,34 @@ describe.each(["native", "wasm"] as const)(
         )) as Record<string, unknown>;
         expect(cmSet).toMatchObject({ success: true, rowsAffected: 1 });
 
+        const cmDotSet = (await api.json.set({
+          table: "docs.doc",
+          path: "$.cm_dot",
+          value: 7,
+          conditions: { id: 1 },
+        })) as Record<string, unknown>;
+        expect(cmDotSet).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmSwappedSet = (await api.json.set(
+          "docs",
+          "main",
+          "doc",
+          "$.cm_swap",
+          8,
+          { id: 1 },
+        )) as Record<string, unknown>;
+        expect(cmSwappedSet).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmAuxSet = (await api.json.set(
+          "auxdb",
+          "aux_docs",
+          "doc",
+          "$.cm_aux",
+          9,
+          { id: 1 },
+        )) as Record<string, unknown>;
+        expect(cmAuxSet).toMatchObject({ success: true, rowsAffected: 1 });
+
         const cmDel = (await api.json.delete(
           "docs",
           "doc",
@@ -977,6 +1230,24 @@ describe.each(["native", "wasm"] as const)(
           { id: 1 },
         )) as Record<string, unknown>;
         expect(cmDel).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmSwappedRem = (await api.json.remove(
+          "docs",
+          "main",
+          "doc",
+          "$.cm_dot, $.cm_swap",
+          { id: 1 },
+        )) as Record<string, unknown>;
+        expect(cmSwappedRem).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmAuxRem = (await api.json.remove(
+          "auxdb",
+          "aux_docs",
+          "doc",
+          "$.cm_aux",
+          { id: 1 },
+        )) as Record<string, unknown>;
+        expect(cmAuxRem).toMatchObject({ success: true, rowsAffected: 1 });
       } finally {
         await pair.close();
         await cleanup();
