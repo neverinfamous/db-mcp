@@ -294,7 +294,7 @@ export const JsonSecurityScanPostPreprocessSchema = z
 
 /** Handler-side validation schema for `sqlite_json_security_scan`. */
 export const JsonSecurityScanValidationSchema = z.preprocess(
-  preprocessJsonSecurityScanInput,
+  (val) => preprocessJsonSecurityScanInput(val, false),
   JsonSecurityScanPostPreprocessSchema,
 );
 

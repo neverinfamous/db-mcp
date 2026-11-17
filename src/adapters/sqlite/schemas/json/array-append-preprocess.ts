@@ -105,7 +105,9 @@ type JsonTupleMethodName =
   | "groupObject"
   | "diff"
   | "jsonbConvert"
-  | "storageInfo";
+  | "storageInfo"
+  | "normalizeColumn"
+  | "securityScan";
 
 const unwrapCleanSingleItem = (
   single: unknown,

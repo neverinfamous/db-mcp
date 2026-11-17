@@ -2,9 +2,12 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 
 import {
   JsonSecurityScanOutputSchema,
+  JsonSecurityScanPostPreprocessSchema,
   JsonSecurityScanSchema,
   JsonSecurityScanValidationSchema,
   prepareJsonSecurityScanForShift,
+  preprocessJsonSecurityScanInput,
+  unwrapCleanJsonTupleOrMap,
   type JsonSecurityScanInput,
 } from "../../schemas/json.js";
 /**
@@ -28,6 +31,7 @@ import {
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
+  unwrapJsonTupleOrMapParams,
 } from "./helpers.js";
 import {
   resolveConvenienceTableTarget,
@@ -98,25 +102,46 @@ export function createJsonSecurityScanTool(
     outputSchema: JsonSecurityScanOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("JSON Security Scan"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input: JsonSecurityScanInput;
 
       try {
-        const pre = prepareJsonSecurityScanForShift(params);
-        if (typeof pre === "symbol") {
-          input = JsonSecurityScanValidationSchema.parse(pre);
+        if (isCodeMode) {
+          const unwrapped = unwrapCleanJsonTupleOrMap(
+            params,
+            "securityScan",
+            unwrapJsonTupleOrMapParams,
+          );
+          if (typeof unwrapped === "symbol") {
+            input = JsonSecurityScanValidationSchema.parse(unwrapped);
+          } else {
+            const pre = prepareJsonSecurityScanForShift(unwrapped, true);
+            if (typeof pre === "symbol") {
+              input = JsonSecurityScanValidationSchema.parse(pre);
+            } else {
+              const shifted = await resolveAttachedSchemaPositionalShift(
+                adapter,
+                pre,
+                "sampleSize",
+              );
+              const dotted = await resolveDottedTableColumnParam(
+                adapter,
+                shifted,
+                "sampleSize",
+              );
+              input = JsonSecurityScanPostPreprocessSchema.parse(
+                preprocessJsonSecurityScanInput(dotted, true),
+              );
+            }
+          }
         } else {
-          const shifted = await resolveAttachedSchemaPositionalShift(
-            adapter,
-            pre,
-            "sampleSize",
-          );
-          const dotted = await resolveDottedTableColumnParam(
-            adapter,
-            shifted,
-            "sampleSize",
-          );
-          input = JsonSecurityScanValidationSchema.parse(dotted);
+          const pre = preprocessJsonSecurityScanInput(params, false);
+          if (typeof pre === "symbol") {
+            input = JsonSecurityScanValidationSchema.parse(pre);
+          } else {
+            input = JsonSecurityScanPostPreprocessSchema.parse(pre);
+          }
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -126,12 +151,14 @@ export function createJsonSecurityScanTool(
         const tableError = await validateConvenienceTableExists(
           adapter,
           input.table,
+          isCodeMode,
         );
         if (tableError) return tableError;
 
         const resolvedTarget = await resolveConvenienceTableTarget(
           adapter,
           input.table,
+          isCodeMode,
         );
         const table = resolvedTarget.safeTable;
         const { safeColumn: column, normalizedConditions } =

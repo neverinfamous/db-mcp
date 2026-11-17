@@ -86,11 +86,13 @@ export const coerceNormalizeOutputFormat = (val: unknown): unknown => {
  */
 export const prepareJsonNormalizeForShift = (
   rawVal: unknown,
+  isCodeMode = false,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT => {
   const safe = prepareJsonbOrStorageRecord(
     rawVal,
     "normalizeColumn",
     JSON_NORMALIZE_ALIAS_GROUPS,
+    isCodeMode,
   );
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
@@ -120,11 +122,13 @@ export const prepareJsonNormalizeForShift = (
  */
 export const prepareJsonSecurityScanForShift = (
   rawVal: unknown,
+  isCodeMode = false,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT =>
   prepareJsonbOrStorageRecord(
     rawVal,
     "securityScan",
     JSON_SECURITY_SCAN_ALIAS_GROUPS,
+    isCodeMode,
   );
 
 /**
@@ -132,12 +136,13 @@ export const prepareJsonSecurityScanForShift = (
  */
 export const preprocessJsonNormalizeColumnInput = (
   rawVal: unknown,
+  isCodeMode = false,
 ): unknown => {
-  const safe = prepareJsonNormalizeForShift(rawVal);
+  const safe = prepareJsonNormalizeForShift(rawVal, isCodeMode);
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
-  const finalized = finalizePostShiftFilterAndContainers(safe);
+  const finalized = finalizePostShiftFilterAndContainers(safe, isCodeMode);
   if (typeof finalized === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -172,12 +177,15 @@ export const preprocessJsonNormalizeColumnInput = (
 /**
  * [BOUNDARY] Full idempotent preprocessor for `sqlite_json_security_scan`.
  */
-export const preprocessJsonSecurityScanInput = (rawVal: unknown): unknown => {
-  const safe = prepareJsonSecurityScanForShift(rawVal);
+export const preprocessJsonSecurityScanInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
+  const safe = prepareJsonSecurityScanForShift(rawVal, isCodeMode);
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
-  const finalized = finalizePostShiftFilterAndContainers(safe);
+  const finalized = finalizePostShiftFilterAndContainers(safe, isCodeMode);
   if (typeof finalized === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }

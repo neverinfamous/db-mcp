@@ -28,14 +28,17 @@ import {
   JsonSecurityScanValidationSchema,
   preprocessJsonNormalizeColumnInput,
   preprocessJsonSecurityScanInput,
+  unwrapCleanJsonTupleOrMap,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
 import { INVALID_JSON_CORE_INPUT } from "../../../../../src/adapters/sqlite/schemas/json/core-preprocess.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { unwrapJsonTupleOrMapParams } from "../../../../../src/adapters/sqlite/tools/json-operations/helpers.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import type { RequestContext } from "../../../../../src/types/index.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 
 function extractToolPayload(res: unknown): Record<string, unknown> {
@@ -284,18 +287,12 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
         expected_version: 2n,
       },
       {
-        table: ["main", "docs"],
+        table: ["docs"],
         col: new Set(["data"]),
         mode: new Set(["jsonb"]),
         filter: { status: "active" },
         version: "3",
       },
-      new Map<string, unknown>([
-        ["tbl", "docs"],
-        ["data_column", "data"],
-        ["output_format", null],
-        ["where", "id > 0"],
-      ]),
       {
         collectionName: "docs",
         jsonColumn: "data",
@@ -345,17 +342,11 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
         condition: condArr,
       },
       {
-        table: ["main", "docs"],
+        table: ["docs"],
         column: "data",
         limit: 10n,
         where_clause: "id > 0",
       },
-      new Map<string, unknown>([
-        ["name", new Set(["docs"])],
-        ["json_column", "data"],
-        ["sample", null],
-        ["filter", { kind: "event" }],
-      ]),
     ];
 
     for (const raw of secSamples) {
@@ -370,6 +361,125 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
         true,
       );
     }
+
+    // Direct MCP (isCodeMode = false, default) rejects tuples, Maps, [schema, table], Map/Set conditions,
+    // and preserves literal schema/table without swapping main/temp.
+    for (const directReject of [
+      ["docs", "data"],
+      new Map<string, unknown>([
+        ["tbl", "docs"],
+        ["data_column", "data"],
+      ]),
+      { table: ["main", "docs"], column: "data" },
+      {
+        table: "docs",
+        column: "data",
+        conditions: new Map<string, unknown>([["id", 1]]),
+      },
+      {
+        table: "docs",
+        column: "data",
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      },
+    ]) {
+      expect(preprocessJsonNormalizeColumnInput(directReject)).toBe(
+        INVALID_JSON_CORE_INPUT,
+      );
+      expect(preprocessJsonSecurityScanInput(directReject)).toBe(
+        INVALID_JSON_CORE_INPUT,
+      );
+      expect(
+        JsonNormalizeColumnValidationSchema.safeParse(directReject).success,
+      ).toBe(false);
+      expect(
+        JsonSecurityScanValidationSchema.safeParse(directReject).success,
+      ).toBe(false);
+    }
+
+    expect(
+      preprocessJsonNormalizeColumnInput({
+        schema: "docs",
+        table: "main",
+        column: "data",
+      }),
+    ).toEqual({
+      table: "docs.main",
+      column: "data",
+    });
+    expect(
+      preprocessJsonSecurityScanInput({
+        schema: "docs",
+        table: "main",
+        column: "data",
+      }),
+    ).toEqual({
+      table: "docs.main",
+      column: "data",
+    });
+
+    // Code Mode (isCodeMode = true) unwraps tuples, Maps, [schema, table], and swapped main/temp idempotently
+    const unwrappedNormTuple = unwrapCleanJsonTupleOrMap(
+      [["docs", "main"], new Set(["data"]), "text", new Map([["id", 1]]), 2n],
+      "normalizeColumn",
+      unwrapJsonTupleOrMapParams,
+    );
+    const cmNormOnce = preprocessJsonNormalizeColumnInput(
+      unwrappedNormTuple,
+      true,
+    );
+    expect(preprocessJsonNormalizeColumnInput(cmNormOnce, true)).toEqual(
+      cmNormOnce,
+    );
+    expect(JsonNormalizeColumnPostPreprocessSchema.parse(cmNormOnce)).toEqual({
+      table: "main.docs",
+      column: "data",
+      outputFormat: "text",
+      conditions: [{ column: "id", operator: "=", value: 1 }],
+      expectedVersion: 2,
+    });
+
+    const cmNormObjSetOnce = preprocessJsonNormalizeColumnInput(
+      {
+        table: ["docs", "main"],
+        column: new Set(["data"]),
+        outputFormat: new Set(["text"]),
+        conditions: new Map([["id", 1]]),
+        expectedVersion: 2n,
+      },
+      true,
+    );
+    expect(preprocessJsonNormalizeColumnInput(cmNormObjSetOnce, true)).toEqual(
+      cmNormObjSetOnce,
+    );
+    expect(
+      JsonNormalizeColumnPostPreprocessSchema.parse(cmNormObjSetOnce),
+    ).toEqual({
+      table: "main.docs",
+      column: "data",
+      outputFormat: "text",
+      conditions: [{ column: "id", operator: "=", value: 1 }],
+      expectedVersion: 2,
+    });
+
+    const cmSecMapPre = preprocessJsonSecurityScanInput(
+      new Map<string, unknown>([
+        ["name", new Set(["docs"])],
+        ["database", "main"],
+        ["json_column", "data"],
+        ["sample", null],
+        ["filter", { kind: "event" }],
+      ]),
+      true,
+    );
+    expect(preprocessJsonSecurityScanInput(cmSecMapPre, true)).toEqual(
+      cmSecMapPre,
+    );
+    expect(JsonSecurityScanPostPreprocessSchema.parse(cmSecMapPre)).toEqual({
+      table: "main.docs",
+      column: "data",
+      sampleSize: 100,
+      conditions: [{ column: "kind", operator: "=", value: "event" }],
+    });
 
     class CustomBox {
       table = "docs";
@@ -489,6 +599,21 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
       await adapter.executeWriteQuery(
         `INSERT INTO p12_plain (id, label) VALUES (1, 'Widget')`,
       );
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE p12_strict (id INTEGER PRIMARY KEY, text_doc TEXT, blob_doc BLOB, any_doc ANY, num_col INTEGER, gen_col TEXT GENERATED ALWAYS AS (json_extract(any_doc, '$.k')) VIRTUAL) STRICT`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO p12_strict (id, text_doc, blob_doc, any_doc, num_col) VALUES (1, '{"b":2,"a":1}', CAST('{"d":4,"c":3}' AS BLOB), '{"z":1,"k":"v"}', 42)`,
+      );
+      if (backend === "native") {
+        await adapter.executeWriteQuery(
+          `CREATE VIRTUAL TABLE p12_fts USING fts5(body)`,
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO p12_fts (body) VALUES ('{"a":1}')`,
+        );
+      }
 
       const attachTool = adapter
         .getToolDefinitions()
@@ -881,7 +1006,150 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
           args: { table: "p12_docs", column: "missing_col" },
           expectedCode: "COLUMN_NOT_FOUND",
         },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_strict", column: "text_doc", outputFormat: "jsonb" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_strict", column: "blob_doc", outputFormat: "text" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_strict", column: "num_col" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_strict", column: "gen_col" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        ...(backend === "native"
+          ? ([
+              {
+                name: "sqlite_json_normalize_column",
+                args: { table: "p12_fts", column: "body" },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                name: "sqlite_json_normalize_column",
+                args: { table: "p12_fts_data", column: "block" },
+                expectedCode: "VALIDATION_ERROR",
+              },
+            ] as const)
+          : []),
+        {
+          name: "sqlite_json_security_scan",
+          args: {
+            table: "p12_without_rowid",
+            column: "data",
+            conditions: { rowid: 1 },
+          },
+          expectedCode: "COLUMN_NOT_FOUND",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: {
+            table: "p12_without_rowid",
+            column: "data",
+            conditions: { rowid: 1 },
+          },
+          expectedCode: "COLUMN_NOT_FOUND",
+        },
+        // Direct MCP must validate literal inputs strictly without Code Mode positional/swap heuristics
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs.doc" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { column: "p12_docs.doc" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs.doc", column: "doc" },
+          expectedCode: "TABLE_NOT_FOUND",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { schema: "p12_docs", table: "main", column: "doc" },
+          expectedCode: "TABLE_NOT_FOUND",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs.main", column: "doc" },
+          expectedCode: "TABLE_NOT_FOUND",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "auxdb", column: "ext_docs", sampleSize: "payload" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: ["auxdb", "ext_docs"], column: "payload" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs.doc" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { column: "p12_docs.doc" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs.doc", column: "doc" },
+          expectedCode: "TABLE_NOT_FOUND",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { schema: "p12_docs", table: "main", column: "doc" },
+          expectedCode: "TABLE_NOT_FOUND",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs.main", column: "doc" },
+          expectedCode: "TABLE_NOT_FOUND",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: ["auxdb", "ext_docs"], column: "payload" },
+          expectedCode: "VALIDATION_ERROR",
+        },
       ];
+
+      // STRICT BLOB preserve-affinity normalization & STRICT ANY normalization over MCP wire
+      const strictBlobNorm = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_normalize_column",
+          arguments: { table: "p12_strict", column: "blob_doc" },
+        }),
+      );
+      expect(strictBlobNorm).toMatchObject({
+        success: true,
+        normalized: 1,
+        outputFormat: "preserve",
+      });
+
+      const strictAnyNorm = extractToolPayload(
+        await pair.client.callTool({
+          name: "sqlite_json_normalize_column",
+          arguments: { table: "p12_strict", column: "any_doc", outputFormat: "text" },
+        }),
+      );
+      expect(strictAnyNorm).toMatchObject({
+        success: true,
+        normalized: 1,
+        outputFormat: "text",
+      });
 
       for (const tc of domainErrorCases) {
         const res = extractToolPayload(
@@ -955,6 +1223,88 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
         success: false,
         code: "VALIDATION_ERROR",
       });
+
+      const cmDottedNorm = await jsonApi["normalizeColumn"]?.(
+        "p12_strict.text_doc",
+        "text",
+      );
+      expect(cmDottedNorm).toMatchObject({
+        success: true,
+        normalized: 1,
+        outputFormat: "text",
+      });
+
+      const cmTupleScan = await jsonApi["securityScan"]?.(["p12_docs", "doc", 2]);
+      expect(cmTupleScan).toMatchObject({
+        success: true,
+        scannedRows: 2,
+      });
+
+      // 6. Direct handler vs isCodeMode: true gating for tuples, Maps, and swaps
+      const tools = adapter.getToolDefinitions();
+      const normTool = tools.find(
+        (t) => t.name === "sqlite_json_normalize_column",
+      );
+      const scanTool = tools.find((t) => t.name === "sqlite_json_security_scan");
+      expect(normTool).toBeDefined();
+      expect(scanTool).toBeDefined();
+      const directCtx: RequestContext = {
+        timestamp: new Date(),
+        requestId: `p12-direct-${backend}`,
+      };
+      const cmCtx: RequestContext = { ...directCtx, isCodeMode: true };
+
+      if (normTool && scanTool) {
+        for (const directScanFail of [
+          ["p12_docs", "doc"],
+          new Map<string, unknown>([
+            ["table", "p12_docs"],
+            ["column", "doc"],
+          ]),
+          {
+            table: "p12_docs",
+            column: "doc",
+            conditions: new Map([["id", 3]]),
+          },
+          { schema: "p12_docs", table: "main", column: "doc" },
+          { table: "auxdb", column: "ext_docs", sampleSize: "payload" },
+        ]) {
+          expect(await scanTool.handler(directScanFail, directCtx)).toMatchObject({
+            success: false,
+          });
+          expect(await scanTool.handler(directScanFail, cmCtx)).toMatchObject({
+            success: true,
+          });
+        }
+
+        for (const directNormFail of [
+          ["p12_docs", "doc", "preserve", { id: 3 }],
+          new Map<string, unknown>([
+            ["table", "p12_docs"],
+            ["column", "doc"],
+            ["conditions", { id: 3 }],
+          ]),
+          {
+            table: "p12_docs",
+            column: "doc",
+            conditions: new Map([["id", 3]]),
+          },
+          {
+            schema: "p12_docs",
+            table: "main",
+            column: "doc",
+            conditions: { id: 3 },
+          },
+          { table: "auxdb", column: "ext_docs", outputFormat: "payload" },
+        ]) {
+          expect(await normTool.handler(directNormFail, directCtx)).toMatchObject({
+            success: false,
+          });
+          expect(await normTool.handler(directNormFail, cmCtx)).toMatchObject({
+            success: true,
+          });
+        }
+      }
     });
   }
 });

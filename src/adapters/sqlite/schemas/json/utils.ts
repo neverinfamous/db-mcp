@@ -250,7 +250,7 @@ export const JsonNormalizeColumnPostPreprocessSchema = z
 
 /** Handler-side validation schema for `sqlite_json_normalize_column`. */
 export const JsonNormalizeColumnValidationSchema = z.preprocess(
-  preprocessJsonNormalizeColumnInput,
+  (val) => preprocessJsonNormalizeColumnInput(val, false),
   JsonNormalizeColumnPostPreprocessSchema,
 );
 
