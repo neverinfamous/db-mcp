@@ -3,11 +3,12 @@
  *
  * End-to-end MCP protocol (`McpServer` + `InMemoryTransport`) and regression
  * tests for `sqlite_create_table` and `sqlite_list_tables`:
- * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, nested item schemas, field descriptions)
- * - Pre-parse alias idempotency (`tableName`, `name`, `tbl`, `database`, `temp`, `notNull`, `references`, `includeSystemTables`, `pattern`, `like`, `null` fallbacks)
+ * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, nested item schemas, field descriptions, zero defaults/nulls)
+ * - Pre-parse alias idempotency (`tableName`, `name`, `tbl`, `database`, `temp`, `nullable`, `targetTable`, `includeSystemTables`, `pattern`, `like`, `null` fallbacks)
  * - Angle-bracket CHECK constraints (`>`, `<`), `STRICT`, `WITHOUT ROWID`, composite PKs, FK actions, and generated columns over MCP
  * - FTS5, R-Tree shadow table, and SpatiaLite system table filtering + `exactOptionalPropertyTypes` (`rowCount` omitted when undefined)
- * - Structured `VALIDATION_ERROR` and domain error paths on unknown keys, invalid bounds/types, and non-plain objects (`Date`, `RegExp`, `Uint8Array`)
+ * - Strict `isCodeMode === true` gating (direct MCP rejects undocumented aliases, containers, swapped schema/table, dirty/proto objects)
+ * - Native & WASM E2E MCP + Code Mode parity
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
@@ -21,6 +22,10 @@ import {
   ListTablesSchema,
   ListTablesValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
@@ -28,6 +33,35 @@ import {
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect("default" in node, `Unexpected "default" property at ${path}`).toBe(
+    false,
+  );
+  expect(node["type"] === "null", `Unexpected "null" type at ${path}`).toBe(
+    false,
+  );
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Unexpected nullable type array at ${path}`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -122,6 +156,7 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
     expect(ListTablesSchema._zod.def.type).toBe("object");
 
     const createJsonSchema = z.toJSONSchema(CreateTableSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(createJsonSchema);
     expect(createJsonSchema.type).toBe("object");
     expect(createJsonSchema.additionalProperties).toBe(false);
     expect(createJsonSchema.required).toEqual(["columns"]);
@@ -188,6 +223,7 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
     }
 
     const listJsonSchema = z.toJSONSchema(ListTablesSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(listJsonSchema);
     expect(listJsonSchema.type).toBe("object");
     expect(listJsonSchema.additionalProperties).toBe(false);
     expect(listJsonSchema.required).toBeUndefined();
@@ -224,7 +260,7 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
       tableName: "alias_tbl",
       temp: true,
       ifNotExists: false,
-      columns: [{ name: "id", type: "INTEGER", notNull: true }],
+      columns: [{ name: "id", type: "INTEGER", nullable: false }],
     });
     const finalCreate = CreateTableValidationSchema.parse(preCreate);
     expect(finalCreate.table).toBe("alias_tbl");
@@ -246,6 +282,7 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
     const mcpCreate = listed.tools.find(
       (t) => t.name === "sqlite_create_table",
     );
+    assertNoDefaultOrNullSchema(mcpCreate?.inputSchema);
     expect(mcpCreate?.inputSchema.additionalProperties).toBe(false);
     expect(
       mcpCreate?.inputSchema.properties !== undefined
@@ -254,6 +291,7 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
     ).toEqual(expectedCreateProps);
 
     const mcpList = listed.tools.find((t) => t.name === "sqlite_list_tables");
+    assertNoDefaultOrNullSchema(mcpList?.inputSchema);
     expect(mcpList?.inputSchema.additionalProperties).toBe(false);
     expect(
       mcpList?.inputSchema.properties !== undefined
@@ -279,7 +317,7 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
             {
               name: "parent_id",
               type: "INTEGER",
-              notNull: true,
+              nullable: false,
             },
             {
               name: "price",
@@ -319,7 +357,8 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
           foreignKeys: [
             {
               column: "parent_id",
-              references: "parent_entities(id)",
+              targetTable: "parent_entities",
+              targetColumn: "id",
               onDelete: "CASCADE",
               onUpdate: "RESTRICT",
             },
@@ -637,4 +676,285 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
     expect(mcpNulSearch["success"]).toBe(false);
     expect(mcpNulSearch["code"]).toBe("VALIDATION_ERROR");
   });
+
+  it("should gate Code Mode heuristics behind isCodeMode: true and reject dirty/prototype inputs", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TABLE temp_gate_only (id INTEGER PRIMARY KEY)",
+    );
+
+    // Direct MCP rejects undocumented aliases, string/container coercions, and swaps
+    for (const badDirectCreate of [
+      {
+        table: "bad_not_null",
+        columns: [{ name: "id", type: "INTEGER", notNull: true }],
+      },
+      {
+        table: "bad_refs",
+        columns: [{ name: "pid", type: "INTEGER" }],
+        foreignKeys: [{ column: "pid", references: "parent_entities(id)" }],
+      },
+      {
+        table: "bad_str_cols",
+        columns: '[{"name":"id","type":"INTEGER"}]',
+      },
+      {
+        table: "bad_str_pk",
+        columns: [{ name: "id", type: "INTEGER" }],
+        primaryKey: "id",
+      },
+      {
+        table: "bad_str_bool",
+        columns: [{ name: "id", type: "INTEGER" }],
+        strict: "yes",
+      },
+      {
+        table_name: "bad_snake",
+        columns: [{ name: "id", type: "INTEGER" }],
+      },
+    ]) {
+      const mcpRes = await client.callTool({
+        name: "sqlite_create_table",
+        arguments: badDirectCreate as Record<string, unknown>,
+      });
+      const payload = extractToolPayload(mcpRes);
+      expect(payload["success"], JSON.stringify(badDirectCreate)).toBe(false);
+      expect(payload["code"]).toBe("VALIDATION_ERROR");
+
+      const directRes = (await directTools.get("sqlite_create_table")?.(
+        badDirectCreate,
+      )) as { success: boolean; code?: string };
+      expect(directRes.success).toBe(false);
+      expect(directRes.code).toBe("VALIDATION_ERROR");
+    }
+
+    const directSwapCreate = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_table",
+        arguments: {
+          table: "temp",
+          schema: "direct_no_swap",
+          columns: [{ name: "id", type: "INTEGER" }],
+        },
+      }),
+    );
+    expect(directSwapCreate["success"]).toBe(false);
+    expect(directSwapCreate["code"]).toBe("DATABASE_NOT_FOUND");
+
+    // Direct MCP does not swap schema/search or promote search:"temp" to schema:"temp"
+    const directSwapList = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_tables",
+        arguments: { schema: "parent_entities", search: "temp" },
+      }),
+    );
+    expect(directSwapList["success"]).toBe(false);
+    expect(directSwapList["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directSearchTemp = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_tables",
+        arguments: { search: "temp" },
+      }),
+    );
+    expect(directSearchTemp["success"]).toBe(true);
+    expect(directSearchTemp["count"]).toBe(0);
+
+    const directQualSearch = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_tables",
+        arguments: { search: "temp.temp_gate_only" },
+      }),
+    );
+    expect(directQualSearch["success"]).toBe(true);
+    expect(directQualSearch["count"]).toBe(0);
+
+    for (const badDirectList of [
+      { limit: "5" },
+      { excludeSystemTables: "true" },
+      { exclude_system: true },
+      { excludeSystemTables: [true] },
+    ]) {
+      const mcpRes = await client.callTool({
+        name: "sqlite_list_tables",
+        arguments: badDirectList as Record<string, unknown>,
+      });
+      const payload = extractToolPayload(mcpRes);
+      expect(payload["success"], JSON.stringify(badDirectList)).toBe(false);
+      expect(payload["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Dirty containers, Symbols, own __proto__, non-plain objects, and circular/RegExp defaultValue
+    const dirtyArr = Object.assign(["temp"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["temp"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["search", "temp"]]), { extra: 1 });
+    const symObj: Record<string | symbol, unknown> = { [Symbol("k")]: 1 };
+    const protoObj = JSON.parse(
+      '{"table":"proto_tbl","columns":[{"name":"id","type":"INTEGER"}],"__proto__":{"polluted":true}}',
+    ) as unknown;
+    const circularDef: Record<string, unknown> = {};
+    circularDef["self"] = circularDef;
+
+    for (const badObj of [
+      null,
+      new Error("boom"),
+      new URL("https://example.com"),
+      Object.create({ table: "x", columns: [{ name: "id", type: "INTEGER" }] }),
+      symObj,
+      protoObj,
+      dirtyArr,
+      dirtySet,
+      dirtyMap,
+      new Map([["table", "map_tbl"]]),
+      new Set(["temp"]),
+      ["temp"],
+    ]) {
+      for (const toolName of ["sqlite_create_table", "sqlite_list_tables"]) {
+        const res = (await directTools.get(toolName)?.(badObj)) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+    }
+
+    for (const badDef of [/regex/, new Error("def"), circularDef]) {
+      const res = (await directTools.get("sqlite_create_table")?.({
+        table: "bad_def_obj",
+        columns: [{ name: "id", type: "INTEGER", defaultValue: badDef }],
+      })) as { success: boolean; code?: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("VALIDATION_ERROR");
+    }
+
+    // Code Mode retains full flexibility while still blocking dirty/proto inputs
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    } as never);
+    const cmCreate = (await api.schema["createTable"]?.({
+      table: "temp",
+      schema: "cm_gate_tbl",
+      columns: new Set([{ col: "id", dataType: "INTEGER", pk: true, notNull: true }]),
+    })) as { success: boolean; sql?: string };
+    expect(cmCreate.success).toBe(true);
+    expect(cmCreate.sql).toContain('"temp"."cm_gate_tbl"');
+
+    const cmList = (await api.schema["listTables"]?.("temp", "cm_gate_%")) as {
+      success: boolean;
+      tables: { name: string }[];
+    };
+    expect(cmList.success).toBe(true);
+    expect(cmList.tables.map((t) => t.name)).toEqual(["cm_gate_tbl"]);
+
+    const createDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_create_table");
+    const listDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_list_tables");
+    for (const dirtyCm of [dirtyArr, dirtySet, dirtyMap, protoObj, symObj]) {
+      const r1 = (await createDef?.handler(dirtyCm, {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never)) as { success: boolean; code?: string };
+      expect(r1.success).toBe(false);
+      expect(r1.code).toBe("VALIDATION_ERROR");
+      const r2 = (await listDef?.handler(dirtyCm, {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never)) as { success: boolean; code?: string };
+      expect(r2.success).toBe(false);
+      expect(r2.code).toBe("VALIDATION_ERROR");
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
+  });
 });
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "Schema Tools Part 1 E2E MCP + Code Mode Parity (%s)",
+  (backend) => {
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    it("executes direct MCP calls and Code Mode positional calls consistently", async () => {
+      const adapter: SqliteAdapterType =
+        backend === "native"
+          ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+          : new SqliteAdapter();
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      try {
+        const server = new McpServer({
+          name: `schema1-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(server);
+        adapter.registerTools(server, {
+          raw: "schema,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["schema"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+        const client = new Client({ name: "parity-client", version: "1.0.0" });
+        const [ct, st] = InMemoryTransport.createLinkedPair();
+        await Promise.all([server.connect(st), client.connect(ct)]);
+
+        try {
+          const createDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_create_table",
+              arguments: {
+                table: "parity_items",
+                strict: true,
+                columns: [
+                  { name: "id", type: "INTEGER", primaryKey: true },
+                  { name: "label", type: "TEXT", nullable: false },
+                ],
+              },
+            }),
+          );
+          expect(createDirect["success"]).toBe(true);
+
+          const listDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_list_tables",
+              arguments: { search: "parity_%" },
+            }),
+          );
+          expect(listDirect["success"]).toBe(true);
+          expect(listDirect["count"]).toBe(1);
+
+          const api = createSqliteApi(adapter.getToolDefinitions(), {
+            scopes: ["read", "write", "admin"],
+            isCodeMode: true,
+          } as never);
+          const createCm = (await api.schema["createTable"]?.(
+            "temp",
+            "parity_cm",
+            [{ name: "id", type: "INTEGER", primaryKey: true }],
+            true,
+            true,
+          )) as { success: boolean; sql?: string };
+          expect(createCm.success).toBe(true);
+          expect(createCm.sql).toContain('"temp"."parity_cm"');
+
+          const listCm = (await api.schema["listTables"]?.(
+            "temp",
+            "parity_%",
+          )) as { success: boolean; count: number };
+          expect(listCm.success).toBe(true);
+          expect(listCm.count).toBe(1);
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      } finally {
+        await adapter.disconnect();
+      }
+    });
+  },
+);

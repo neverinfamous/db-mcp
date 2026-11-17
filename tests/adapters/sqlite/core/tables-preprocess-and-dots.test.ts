@@ -96,7 +96,20 @@ describe("Schema createTable and listTables Advanced Normalization", () => {
     })) as { success: boolean };
     expect(fromColMapPos.success).toBe(true);
 
-    const fromCsvPkAndJsonCols = (await tools.get("sqlite_create_table")?.({
+    const directCsvReject = (await tools.get("sqlite_create_table")?.({
+      table: ["temp", "csv_pk_tbl"],
+      columns: JSON.stringify([
+        { name: "org_id", type: "INTEGER" },
+        { name: "user_id", type: "INTEGER" },
+      ]),
+      primaryKey: "org_id, user_id",
+      checkConstraints: "org_id > 0",
+      strict: "yes",
+    })) as { success: boolean; code?: string };
+    expect(directCsvReject.success).toBe(false);
+    expect(directCsvReject.code).toBe("VALIDATION_ERROR");
+
+    const fromCsvPkAndJsonCols = (await api.schema.createTable({
       table: ["temp", "csv_pk_tbl"],
       columns: JSON.stringify([
         { name: "org_id", type: "INTEGER" },
@@ -112,8 +125,17 @@ describe("Schema createTable and listTables Advanced Normalization", () => {
     expect(fromCsvPkAndJsonCols.sql).toContain("STRICT");
   });
 
-  it("should recover swapped (table, schema) and (search, schema) when the table/search contains unquoted dots or wildcards", async () => {
-    const swappedCreate = (await tools.get("sqlite_create_table")?.({
+  it("should recover swapped (table, schema) and (search, schema) in Code Mode while rejecting swapped schema in direct mode", async () => {
+    const directSwappedCreate = (await tools.get("sqlite_create_table")?.({
+      schema: '"dot.swapped.tbl"',
+      table: "temp",
+      columns: [{ name: "id", type: "INTEGER", primaryKey: true }],
+    })) as { success: boolean; code?: string };
+    expect(directSwappedCreate.success).toBe(false);
+    expect(directSwappedCreate.code).toBe("DATABASE_NOT_FOUND");
+
+    const api = createSqliteApi(adapter.getToolDefinitions());
+    const swappedCreate = (await api.schema.createTable({
       schema: '"dot.swapped.tbl"',
       table: "temp",
       columns: [{ name: "id", type: "INTEGER", primaryKey: true }],
@@ -121,7 +143,21 @@ describe("Schema createTable and listTables Advanced Normalization", () => {
     expect(swappedCreate.success).toBe(true);
     expect(swappedCreate.sql).toContain('"temp"."dot.swapped.tbl"');
 
-    const swappedList = (await tools.get("sqlite_list_tables")?.({
+    const directSwappedList = (await tools.get("sqlite_list_tables")?.({
+      schema: "temp.dot.swapped.%",
+      search: "temp",
+    })) as { success: boolean; code?: string };
+    expect(directSwappedList.success).toBe(false);
+    expect(directSwappedList.code).toBe("VALIDATION_ERROR");
+
+    const directMissingDbList = (await tools.get("sqlite_list_tables")?.({
+      schema: "unattached_swapped_db",
+      search: "temp",
+    })) as { success: boolean; code?: string };
+    expect(directMissingDbList.success).toBe(false);
+    expect(directMissingDbList.code).toBe("DATABASE_NOT_FOUND");
+
+    const swappedList = (await api.schema.listTables({
       schema: "temp.dot.swapped.%",
       search: "temp",
     })) as { success: boolean; tables: { name: string }[] };

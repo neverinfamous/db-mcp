@@ -2,6 +2,7 @@ export {
   CreateTableOutputSchema,
   CreateTableSchema,
   CreateTableValidationSchema,
+  CreateTableCodeModeValidationSchema,
   type CreateTableInput,
 } from "./tables-create.js";
 export {
@@ -14,6 +15,7 @@ export {
   DropTableValidationSchema,
   ListTablesSchema,
   ListTablesValidationSchema,
+  ListTablesCodeModeValidationSchema,
   unwrapDescribeTableParams,
   unwrapDropTableParams,
   unwrapListTablesParams,

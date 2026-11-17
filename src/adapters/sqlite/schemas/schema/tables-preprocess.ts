@@ -1,10 +1,26 @@
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import {
   normalizeFkAction,
   preprocessCreateColumn,
 } from "./tables-create-preprocess.js";
+import {
+  INVALID_CREATE_TABLE_INPUT,
+  defineSafeProp,
+  hasDirtyCreateTableNode,
+  stripBlankTableAliases,
+  stripNullFields,
+} from "./tables-direct-preprocess.js";
 
-export { normalizeFkAction, preprocessCreateColumn };
+export {
+  normalizeFkAction,
+  preprocessCreateColumn,
+  stripBlankTableAliases,
+  stripNullFields,
+};
 
 export const coerceBoolean = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -49,27 +65,6 @@ export const isNonPlainObject = (val: unknown): boolean =>
   val instanceof ArrayBuffer ||
   Object.prototype.toString.call(val) === "[object ArrayBuffer]";
 
-export const stripNullFields = (
-  rec: Record<string, unknown>,
-  keys: readonly string[],
-): void => {
-  for (const k of keys) {
-    if (rec[k] === null) {
-      Reflect.deleteProperty(rec, k);
-    }
-  }
-};
-
-export const stripBlankTableAliases = (rec: Record<string, unknown>): void => {
-  if (typeof rec["table"] === "string" && rec["table"].trim() !== "") {
-    for (const k of ["tableName", "name", "tbl"]) {
-      if (typeof rec[k] === "string" && rec[k].trim() === "") {
-        Reflect.deleteProperty(rec, k);
-      }
-    }
-  }
-};
-
 export const isSetLike = (v: unknown): v is Iterable<unknown> =>
   v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
 
@@ -81,9 +76,20 @@ export const mapToRecord = (
 ): Record<string, unknown> => {
   const rec: Record<string, unknown> = {};
   for (const [k, v] of m.entries()) {
-    rec[String(k)] = v;
+    defineSafeProp(rec, String(k), v);
   }
   return rec;
+};
+
+const assignSafeProps = (
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+): void => {
+  for (const [k, v] of Object.entries(source)) {
+    if (k !== "__proto__") {
+      defineSafeProp(target, k, v);
+    }
+  }
 };
 
 export const cleanSchemaStr = (v: unknown): string =>
@@ -149,7 +155,7 @@ export const unwrapCreateTableParams = (val: unknown): unknown => {
         !Array.isArray(a) &&
         !isSetLike(a)
       ) {
-        Object.assign(
+        assignSafeProps(
           out,
           isMapLike(a) ? mapToRecord(a) : (a as Record<string, unknown>),
         );
@@ -172,14 +178,20 @@ export const unwrapCreateTableParams = (val: unknown): unknown => {
 };
 
 export const preprocessCreateTableInput = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-create-table-input");
+  if (isNonPlainObject(val) || hasDirtyCreateTableNode(val, true)) {
+    return INVALID_CREATE_TABLE_INPUT;
   }
   const unwrapped = unwrapCreateTableParams(val);
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-create-table-input");
+  if (
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
+  ) {
+    return INVALID_CREATE_TABLE_INPUT;
   }
-  const resolved = resolveAliasesMoved(unwrapped, {
+  const safeInput: Record<string, unknown> = {};
+  assignSafeProps(safeInput, unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, {
     tableName: "table",
     table_name: "table",
     name: "table",
@@ -280,7 +292,11 @@ export const preprocessCreateTableInput = (val: unknown): unknown => {
         (trimmedCols.startsWith("{") && trimmedCols.endsWith("}"))
       ) {
         try {
-          rec["columns"] = JSON.parse(trimmedCols) as unknown;
+          const parsedCols: unknown = JSON.parse(trimmedCols);
+          if (hasDirtyCreateTableNode(parsedCols, true, false)) {
+            return INVALID_CREATE_TABLE_INPUT;
+          }
+          rec["columns"] = parsedCols;
         } catch {
           // Leave for Zod validation
         }
@@ -407,7 +423,7 @@ export const unwrapListTablesParams = (val: unknown): unknown => {
         !Array.isArray(a) &&
         !isSetLike(a)
       ) {
-        Object.assign(
+        assignSafeProps(
           out,
           isMapLike(a) ? mapToRecord(a) : (a as Record<string, unknown>),
         );

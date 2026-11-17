@@ -332,10 +332,10 @@ describe("Core Tools - DDL", () => {
       }
     });
 
-    it("should accept referencesTable and referencesColumn aliases in foreignKeys", async () => {
+    it("should accept referencesTable and referencesColumn aliases in foreignKeys under Code Mode and reject them in direct mode", async () => {
       await adapter.executeWriteQuery("CREATE TABLE ref_parent (id INTEGER PRIMARY KEY)");
-      const res = (await tools.get("sqlite_create_table")?.({
-        name: "ref_child",
+      const directRes = (await tools.get("sqlite_create_table")?.({
+        name: "ref_child_direct",
         columns: [
           { name: "id", type: "INTEGER", primaryKey: true },
           { name: "p_id", type: "INTEGER" },
@@ -347,7 +347,30 @@ describe("Core Tools - DDL", () => {
             referencesColumn: "id",
           },
         ],
-      })) as { success: boolean; sql: string };
+      })) as { success: boolean; code?: string };
+      expect(directRes.success).toBe(false);
+      expect(directRes.code).toBe("VALIDATION_ERROR");
+
+      const createToolDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_create_table");
+      const res = (await createToolDef?.handler(
+        {
+          name: "ref_child",
+          columns: [
+            { name: "id", type: "INTEGER", primaryKey: true },
+            { name: "p_id", type: "INTEGER" },
+          ],
+          foreignKeys: [
+            {
+              column: "p_id",
+              referencesTable: "ref_parent",
+              referencesColumn: "id",
+            },
+          ],
+        },
+        { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+      )) as { success: boolean; sql: string };
       expect(res.success).toBe(true);
       expect(res.sql).toContain('REFERENCES "ref_parent"("id")');
     });

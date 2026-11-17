@@ -320,8 +320,24 @@ describe("Schema Tables Hardening", () => {
       expect(outOfRangeBigInt.code).toBe("VALIDATION_ERROR");
     });
 
-    it("should support explicit schema, temporary, and column/FK aliases in create_table", async () => {
-      const tempCreate = (await tools.get("sqlite_create_table")?.({
+    it("should support explicit schema, temporary, and column/FK aliases in Code Mode create_table while keeping direct mode strict", async () => {
+      const directUndocCol = (await tools.get("sqlite_create_table")?.({
+        table: "temp_scoped_direct_reject",
+        schema: "temp",
+        columns: [
+          {
+            col: "id",
+            dataType: "INTEGER",
+            pk: true,
+            notNull: true,
+          },
+        ],
+      })) as { success: boolean; code?: string };
+      expect(directUndocCol.success).toBe(false);
+      expect(directUndocCol.code).toBe("VALIDATION_ERROR");
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const tempCreate = (await api.schema.createTable({
         table: "temp_scoped_tbl",
         schema: "temp",
         columns: [

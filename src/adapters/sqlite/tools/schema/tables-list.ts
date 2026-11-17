@@ -23,6 +23,7 @@ import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 import {
   ListTablesSchema,
   ListTablesValidationSchema,
+  ListTablesCodeModeValidationSchema,
   ListTablesOutputSchema,
 } from "../../schemas/schema.js";
 import { collectVirtualAndShadowTables } from "../introspection/diagnostics/helpers.js";
@@ -48,10 +49,15 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: ListTablesOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("List Tables"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = ListTablesValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? ListTablesCodeModeValidationSchema.parse(params)
+          : ListTablesValidationSchema.parse(params);
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),
@@ -80,6 +86,7 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         } catch (error: unknown) {
           const rawSchemaTrimmed = unquoteIdentifier(input.schema.trim()).trim();
           if (
+            isCodeMode &&
             (error instanceof ResourceNotFoundError ||
               (error instanceof ValidationError && rawSchemaTrimmed !== "")) &&
             effectiveSearch !== undefined
@@ -108,7 +115,11 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         }
       }
 
-      if (explicitSchema === undefined && effectiveSearch !== undefined) {
+      if (
+        isCodeMode &&
+        explicitSchema === undefined &&
+        effectiveSearch !== undefined
+      ) {
         const trimmedSearch = effectiveSearch.trim();
         const entirelyQuotedSearch = isEntirelyQuotedIdentifier(trimmedSearch);
         const parsedSearch = parseTableReference(
@@ -230,7 +241,7 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
           if (ftsTables.has(rName) || isShadow) continue;
           const cols: { name: string; type: string }[] = [];
           try {
-            const xinfo = await adapter.executeQuery(
+            const xinfo = await adapter.executeReadQuery(
               `PRAGMA ${quoteSingleIdentifier(explicitSchema)}.table_xinfo(${quoteSingleIdentifier(rName)})`,
             );
             for (const cRow of xinfo.rows ?? []) {
@@ -274,7 +285,11 @@ export function createListTablesTool(adapter: SqliteAdapter): ToolDefinition {
         });
       }
 
-      if (explicitSchema !== undefined && effectiveSearch !== undefined) {
+      if (
+        isCodeMode &&
+        explicitSchema !== undefined &&
+        effectiveSearch !== undefined
+      ) {
         const trimmedEff = effectiveSearch.trim();
         const parsedSearch = parseTableReference(
           isEntirelyQuotedIdentifier(trimmedEff)

@@ -97,13 +97,32 @@ async function formatColumnDefaultValue(
     return `'${new Date(time).toISOString()}'`;
   }
 
+  if (
+    defaultValue instanceof RegExp ||
+    defaultValue instanceof Error ||
+    defaultValue instanceof URL ||
+    Object.prototype.toString.call(defaultValue) === "[object RegExp]" ||
+    Object.prototype.toString.call(defaultValue) === "[object Error]"
+  ) {
+    throw new ValidationError(
+      `Invalid defaultValue for column '${colName}': unsupported object type`,
+    );
+  }
+
   let toSerialize: unknown = defaultValue;
   if (defaultValue instanceof Set || Object.prototype.toString.call(defaultValue) === "[object Set]") {
     toSerialize = Array.from(defaultValue as Iterable<unknown>);
   } else if (defaultValue instanceof Map || Object.prototype.toString.call(defaultValue) === "[object Map]") {
     toSerialize = Object.fromEntries(defaultValue as Iterable<readonly [PropertyKey, unknown]>);
   }
-  const jsonStr = JSON.stringify(toSerialize) as string | undefined;
+  let jsonStr: string | undefined;
+  try {
+    jsonStr = JSON.stringify(toSerialize);
+  } catch (err: unknown) {
+    throw new ValidationError(
+      `Invalid defaultValue for column '${colName}': ${err instanceof Error ? err.message : "cannot serialize value"}`,
+    );
+  }
   if (jsonStr === undefined || jsonStr.includes("\x00")) {
     throw new ValidationError(`Invalid defaultValue for column '${colName}': cannot serialize value or contains null bytes`);
   }

@@ -9,6 +9,7 @@ import {
   unwrapCreateTableParams,
   preprocessCreateTableInput,
 } from "./tables-preprocess.js";
+import { preprocessCreateTableDirectParams } from "./tables-direct-preprocess.js";
 import {
   coerceCheckConstraintsField,
   coerceColumnsField,
@@ -41,23 +42,87 @@ export const CreateTableOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const CreateTableColumnSchema = z.preprocess(
+const COLUMN_TYPE_REGEX =
+  /^[a-zA-Z0-9_]+(?:[ \t]+[a-zA-Z0-9_]+)*(?:\s*(?:\(|\[)\s*[0-9]+(?:\s*,\s*[0-9]+)?\s*(?:\)|\]))?$/;
+
+const CreateTableColumnRegBaseShape = {
+  name: z.string().min(1, "Column name cannot be empty").describe("Column name"),
+  type: z
+    .string()
+    .regex(COLUMN_TYPE_REGEX, "Invalid data type format")
+    .describe(
+      "SQLite column data type (e.g., INTEGER, TEXT, REAL, BLOB, ANY)",
+    ),
+  nullable: z
+    .preprocess(nullToUndefined, z.boolean().optional())
+    .describe("Whether the column allows NULL values (default: true)"),
+  primaryKey: z
+    .preprocess(nullToUndefined, z.boolean().optional())
+    .describe(
+      "Whether this column is the single-column PRIMARY KEY (default: false)",
+    ),
+  autoIncrement: z
+    .preprocess(nullToUndefined, z.boolean().optional())
+    .describe(
+      "Enable AUTOINCREMENT on an INTEGER PRIMARY KEY column (default: false)",
+    ),
+  unique: z
+    .preprocess(nullToUndefined, z.boolean().optional())
+    .describe("Add a column-level UNIQUE constraint (default: false)"),
+  defaultValue: z
+    .unknown()
+    .optional()
+    .describe(
+      "Default column value (literal string, number, boolean, null, or SQL expression like 'CURRENT_TIMESTAMP')",
+    ),
+  check: z
+    .preprocess(
+      nullToUndefined,
+      z.string().min(1, "Check constraint cannot be empty").optional(),
+    )
+    .describe("Column-level CHECK constraint expression"),
+  generatedAs: z
+    .preprocess(
+      nullToUndefined,
+      z.string().min(1, "Generated expression cannot be empty").optional(),
+    )
+    .describe("Expression for generated column (e.g., 'price * quantity')"),
+  generatedType: z
+    .preprocess(nullToUndefined, z.enum(["VIRTUAL", "STORED"]).optional())
+    .describe("Type of generated column (defaults to VIRTUAL)"),
+};
+
+const CreateTableColumnRegSchema = z
+  .object(CreateTableColumnRegBaseShape)
+  .strict();
+
+const CreateTableColumnDirectSchema = z
+  .object({
+    ...CreateTableColumnRegBaseShape,
+    nullable: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(true))
+      .describe("Whether the column allows NULL values (default: true)"),
+    primaryKey: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe(
+        "Whether this column is the single-column PRIMARY KEY (default: false)",
+      ),
+    autoIncrement: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe(
+        "Enable AUTOINCREMENT on an INTEGER PRIMARY KEY column (default: false)",
+      ),
+    unique: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Add a column-level UNIQUE constraint (default: false)"),
+  })
+  .strict();
+
+const CreateTableColumnCodeModeSchema = z.preprocess(
   preprocessCreateColumn,
   z
     .object({
-      name: z
-        .string()
-        .min(1, "Column name cannot be empty")
-        .describe("Column name"),
-      type: z
-        .string()
-        .regex(
-          /^[a-zA-Z0-9_]+(?:[ \t]+[a-zA-Z0-9_]+)*(?:\s*(?:\(|\[)\s*[0-9]+(?:\s*,\s*[0-9]+)?\s*(?:\)|\]))?$/,
-          "Invalid data type format",
-        )
-        .describe(
-          "SQLite column data type (e.g., INTEGER, TEXT, REAL, BLOB, ANY)",
-        ),
+      ...CreateTableColumnRegBaseShape,
       nullable: z
         .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
         .describe("Whether the column allows NULL values (default: true)"),
@@ -74,29 +139,6 @@ const CreateTableColumnSchema = z.preprocess(
       unique: z
         .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
         .describe("Add a column-level UNIQUE constraint (default: false)"),
-      defaultValue: z
-        .unknown()
-        .optional()
-        .describe(
-          "Default column value (literal string, number, boolean, null, or SQL expression like 'CURRENT_TIMESTAMP')",
-        ),
-      check: z
-        .preprocess(
-          nullToUndefined,
-          z.string().min(1, "Check constraint cannot be empty").optional(),
-        )
-        .describe("Column-level CHECK constraint expression"),
-      generatedAs: z
-        .preprocess(
-          nullToUndefined,
-          z.string().min(1, "Generated expression cannot be empty").optional(),
-        )
-        .describe(
-          "Expression for generated column (e.g., 'price * quantity')",
-        ),
-      generatedType: z
-        .preprocess(nullToUndefined, z.enum(["VIRTUAL", "STORED"]).optional())
-        .describe("Type of generated column (defaults to VIRTUAL)"),
     })
     .strict(),
 );
@@ -109,7 +151,23 @@ const FkActionEnum = z.enum([
   "CASCADE",
 ]);
 
-const CreateTableForeignKeySchema = z.preprocess(
+const CreateTableForeignKeyRegSchema = z
+  .object({
+    column: z.string().min(1).describe("Local column name"),
+    targetTable: z.string().min(1).describe("Target table name"),
+    targetColumn: z
+      .preprocess(nullToUndefined, z.string().min(1).optional())
+      .describe("Target column name (defaults to primary key)"),
+    onDelete: z
+      .preprocess(nullToUndefined, FkActionEnum.optional())
+      .describe("Referential action on parent row DELETE"),
+    onUpdate: z
+      .preprocess(nullToUndefined, FkActionEnum.optional())
+      .describe("Referential action on parent key UPDATE"),
+  })
+  .strict();
+
+const CreateTableForeignKeyCodeModeSchema = z.preprocess(
   preprocessCreateForeignKey,
   z
     .object({
@@ -174,16 +232,103 @@ const CreateTableBaseObjectSchema = z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for schema"),
     temporary: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Create a temporary table in the temp schema (default: false)"),
     temp: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Alias for temporary"),
+    columns: z
+      .array(CreateTableColumnRegSchema)
+      .min(1, "At least one column definition is required")
+      .max(2000)
+      .describe("Column definitions"),
+    foreignKeys: z
+      .preprocess(
+        nullToUndefined,
+        z.array(CreateTableForeignKeyRegSchema).optional(),
+      )
+      .describe("Foreign key constraints"),
+    checkConstraints: z
+      .preprocess(
+        nullToUndefined,
+        z.array(z.string().min(1, "Check constraint cannot be empty")).optional(),
+      )
+      .describe("Table-level CHECK constraint expressions"),
+    primaryKey: z
+      .preprocess(
+        nullToUndefined,
+        z
+          .array(z.string().min(1, "Primary key column name cannot be empty"))
+          .optional(),
+      )
+      .describe("Table-level composite primary key (array of column names)"),
+    ifNotExists: z
+      .preprocess(nullToUndefined, z.boolean().optional())
+      .describe("Add IF NOT EXISTS clause (default: true)"),
+    strict: z
+      .preprocess(nullToUndefined, z.boolean().optional())
+      .describe(
+        "Create a STRICT table (SQLite 3.37+). Enforces column type checking instead of dynamic typing (default: false).",
+      ),
+    withoutRowid: z
+      .preprocess(nullToUndefined, z.boolean().optional())
+      .describe("Create a WITHOUT ROWID table (default: false)"),
+  })
+  .strict();
+
+// [INVARIANT] Registration schema must remain a top-level ZodObject (.strict())
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
+export const CreateTableSchema = CreateTableBaseObjectSchema.refine(
+  validatePkExclusivity,
+  PK_EXCLUSIVITY_ERROR,
+);
+
+/** Direct MCP handler validation schema for `sqlite_create_table`. */
+export const CreateTableValidationSchema = z.preprocess(
+  preprocessCreateTableDirectParams,
+  CreateTableBaseObjectSchema.extend({
+    table: z
+      .string()
+      .min(1, "Table name cannot be empty")
+      .describe("Name of the table to create"),
+    columns: z
+      .array(CreateTableColumnDirectSchema)
+      .min(1, "At least one column definition is required")
+      .max(2000)
+      .describe("Column definitions"),
+    temporary: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Create a temporary table in the temp schema"),
+    ifNotExists: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(true))
+      .describe("Add IF NOT EXISTS clause"),
+    strict: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe(
+        "Create a STRICT table (SQLite 3.37+). Enforces column type checking instead of dynamic typing.",
+      ),
+    withoutRowid: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Create a WITHOUT ROWID table"),
+  })
+    .strict()
+    .refine(validatePkExclusivity, PK_EXCLUSIVITY_ERROR),
+);
+
+/** Code Mode handler validation schema for `sqlite_create_table`. */
+export const CreateTableCodeModeValidationSchema = z.preprocess(
+  preprocessCreateTableInput,
+  CreateTableBaseObjectSchema.extend({
+    table: z
+      .string()
+      .min(1, "Table name cannot be empty")
+      .describe("Name of the table to create"),
     columns: z
       .preprocess(
         coerceColumnsField,
         z
-          .array(CreateTableColumnSchema)
+          .array(CreateTableColumnCodeModeSchema)
           .min(1, "At least one column definition is required")
           .max(2000),
       )
@@ -191,7 +336,7 @@ const CreateTableBaseObjectSchema = z
     foreignKeys: z
       .preprocess(
         coerceForeignKeysField,
-        z.array(CreateTableForeignKeySchema).optional(),
+        z.array(CreateTableForeignKeyCodeModeSchema).optional(),
       )
       .describe("Foreign key constraints"),
     checkConstraints: z
@@ -208,38 +353,12 @@ const CreateTableBaseObjectSchema = z
           .optional(),
       )
       .describe("Table-level composite primary key (array of column names)"),
-    ifNotExists: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Add IF NOT EXISTS clause (default: true)"),
-    strict: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe(
-        "Create a STRICT table (SQLite 3.37+). Enforces column type checking instead of dynamic typing (default: false).",
-      ),
-    withoutRowid: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Create a WITHOUT ROWID table (default: false)"),
-  })
-  .strict();
-
-// [INVARIANT] Registration schema must remain a top-level ZodObject (.strict())
-// without top-level z.preprocess or pre-parse defaults so MCP tools/list exposes
-// all properties and additionalProperties: false without clobbering aliases.
-export const CreateTableSchema = CreateTableBaseObjectSchema.refine(
-  validatePkExclusivity,
-  PK_EXCLUSIVITY_ERROR,
-);
-
-export const CreateTableValidationSchema = z.preprocess(
-  preprocessCreateTableInput,
-  CreateTableBaseObjectSchema.extend({
-    table: z
-      .string()
-      .min(1, "Table name cannot be empty")
-      .describe("Name of the table to create"),
     temporary: z
       .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
       .describe("Create a temporary table in the temp schema"),
+    temp: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Alias for temporary"),
     ifNotExists: z
       .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
       .describe("Add IF NOT EXISTS clause"),

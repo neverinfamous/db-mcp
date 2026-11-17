@@ -766,14 +766,27 @@ describe("Schema stress-test fixes", () => {
   });
 
   describe("createTable and listTables advanced stress edge cases", () => {
-    it("serializes Set/Map defaultValue, coerces Set collections, recovers swapped (table, schema), and blocks outer-quoted sqlite_ names", async () => {
+    it("serializes Set/Map defaultValue, coerces Set collections, recovers swapped (table, schema) in Code Mode, and blocks outer-quoted sqlite_ names", async () => {
       const parentRes = await call("sqlite_create_table", {
         table: "parent_ref",
         columns: [{ name: "id", type: "INTEGER", primaryKey: true }],
       });
       expect(parentRes.success).toBe(true);
 
-      const createRes = await call("sqlite_create_table", {
+      const directSwapped = await call("sqlite_create_table", {
+        table: "temp",
+        schema: "sqlitex_child_direct",
+        columns: [{ name: "id", type: "INTEGER" }],
+      });
+      expect(directSwapped.success).toBe(false);
+      expect(directSwapped.code).toBe("DATABASE_NOT_FOUND");
+
+      const api = createSqliteApi(adapter.getToolDefinitions()) as {
+        schema: {
+          createTable: (...args: unknown[]) => Promise<ToolResult>;
+        };
+      };
+      const createRes = await api.schema.createTable({
         table: "temp",
         schema: "sqlitex_child",
         columns: new Set([

@@ -21,6 +21,7 @@ import {
 import {
   CreateTableSchema,
   CreateTableValidationSchema,
+  CreateTableCodeModeValidationSchema,
   CreateTableOutputSchema,
 } from "../../schemas/schema.js";
 import {
@@ -49,10 +50,15 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: CreateTableOutputSchema,
     requiredScopes: ["write"],
     annotations: idempotent("Create Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = CreateTableValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/alias/swapping heuristics behind
+        // context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? CreateTableCodeModeValidationSchema.parse(params)
+          : CreateTableValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -65,6 +71,7 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
           } catch (err: unknown) {
             const rawSchemaTrimmed = unquoteIdentifier(input.schema.trim()).trim();
             if (
+              isCodeMode &&
               (err instanceof ResourceNotFoundError ||
                 (err instanceof ValidationError && rawSchemaTrimmed !== "")) &&
               parseTableReference(input.table).schema === undefined
@@ -160,38 +167,40 @@ export function createCreateTableTool(adapter: SqliteAdapter): ToolDefinition {
             parsed = { schema: "temp", table: parsed.table };
           }
         } else if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
-          let resolvedToMainLiteral = false;
+          const parsedSchema = parsed.schema;
+          let knownSchemas: string[];
           try {
-            const mainCheck = await adapter.executeQuery(
-              "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE",
-              [rawUnquotedTable],
-            );
-            if ((mainCheck.rows?.length ?? 0) > 0) {
-              parsed = { table: rawUnquotedTable };
-              resolvedToMainLiteral = true;
-            }
+            knownSchemas = await getDatabaseSchemas(adapter);
           } catch {
-            // ignore
+            knownSchemas = ["main", "temp"];
           }
-          if (!resolvedToMainLiteral && parsed.schema) {
-            let knownSchemas: string[];
+          const matchedDb = knownSchemas.find(
+            (n) => n.toLowerCase() === parsedSchema.toLowerCase(),
+          );
+          if (matchedDb !== undefined) {
+            parsed = { schema: matchedDb, table: parsed.table };
+          } else {
+            let resolvedToMainLiteral = false;
             try {
-              knownSchemas = await getDatabaseSchemas(adapter);
+              const mainCheck = await adapter.executeQuery(
+                "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE",
+                [rawUnquotedTable],
+              );
+              if ((mainCheck.rows?.length ?? 0) > 0) {
+                parsed = { table: rawUnquotedTable };
+                resolvedToMainLiteral = true;
+              }
             } catch {
-              knownSchemas = ["main", "temp"];
+              // ignore
             }
-            const matchedDb = knownSchemas.find(
-              (n) => n.toLowerCase() === parsed.schema?.toLowerCase(),
-            );
-            if (matchedDb === undefined) {
+            if (!resolvedToMainLiteral) {
               // Unquoted `prefix.name` with an unattached prefix: reject instead of
               // silently creating a main table literally named "prefix.name".
               throw databaseNotFoundError(
-                parsed.schema,
-                dottedNameSuggestion(parsed.schema, parsed.table),
+                parsedSchema,
+                dottedNameSuggestion(parsedSchema, parsed.table),
               );
             }
-            parsed = { schema: matchedDb, table: parsed.table };
           }
         }
 
