@@ -14,20 +14,21 @@ import { z } from "zod";
 import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import {
   FtsSearchSchema,
+  FtsSearchDirectPostPreprocessSchema,
   FtsSearchPostPreprocessSchema,
   FtsSearchValidationSchema,
+  FtsSearchCodeModeValidationSchema,
   FtsRebuildSchema,
   FtsRebuildPostPreprocessSchema,
   FtsRebuildValidationSchema,
-} from "../../../../src/adapters/sqlite/schemas/fts.js";
-import {
+  FtsRebuildCodeModeValidationSchema,
   INVALID_FTS_SEARCH_INPUT,
-  preprocessFtsSearchInput,
-} from "../../../../src/adapters/sqlite/schemas/fts/search-preprocess.js";
-import {
   INVALID_FTS_REBUILD_INPUT,
-  preprocessFtsRebuildInput,
-} from "../../../../src/adapters/sqlite/schemas/fts/rebuild-preprocess.js";
+  preprocessFtsSearchDirectParams,
+  preprocessFtsRebuildDirectParams,
+} from "../../../../src/adapters/sqlite/schemas/fts.js";
+import { preprocessFtsSearchInput } from "../../../../src/adapters/sqlite/schemas/fts/search-preprocess.js";
+import { preprocessFtsRebuildInput } from "../../../../src/adapters/sqlite/schemas/fts/rebuild-preprocess.js";
 import { getFtsTools } from "../../../../src/adapters/sqlite/tools/fts.js";
 import type { ToolDefinition } from "../../../../src/types/index.js";
 
@@ -209,6 +210,14 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
     });
 
     expect(
+      FtsSearchDirectPostPreprocessSchema.safeParse({
+        table: "test_articles_fts",
+        query: "SQLite",
+        tableName: "alias_leaked",
+      }).success,
+    ).toBe(false);
+
+    expect(
       FtsSearchPostPreprocessSchema.safeParse({
         table: "test_articles_fts",
         query: "SQLite",
@@ -224,9 +233,113 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
     ).toBe(false);
   });
 
-  it("normalizes FtsSearchValidationSchema aliases, canonical precedence, null fallback, qualified columns, and tuples", () => {
+  it("enforces strict plain-object literal types on Direct FtsSearchValidationSchema and FtsRebuildValidationSchema", () => {
+    const directSearch = FtsSearchValidationSchema.parse({
+      fts_table: "test_articles_fts",
+      database: "main",
+      search_term: "SQLite",
+      column_names: "title, body",
+      max_results: 25,
+      skip: 5,
+      include_highlight: true,
+      include_row_data: false,
+      include_facets: true,
+      cursor: null,
+    });
+    expect(directSearch).toEqual({
+      table: "test_articles_fts",
+      schema: "main",
+      query: "SQLite",
+      columns: ["title", "body"],
+      limit: 25,
+      offset: 5,
+      highlight: true,
+      includeRowData: false,
+      includeFacets: true,
+    });
+
+    // Canonical wins over alias regardless of insertion order; null falls back; -0 normalizes to 0
+    const canonicalDirect = FtsSearchValidationSchema.parse({
+      include_row_data: true,
+      includeRowData: false,
+      max_results: 50,
+      limit: -0,
+      offset: -0,
+      table: null,
+      table_name: "test_articles_fts",
+      query: null,
+      q: "SQLite",
+    });
+    expect(canonicalDirect.table).toBe("test_articles_fts");
+    expect(canonicalDirect.query).toBe("SQLite");
+    expect(canonicalDirect.includeRowData).toBe(false);
+    expect(Object.is(canonicalDirect.limit, 0)).toBe(true);
+    expect(Object.is(canonicalDirect.offset, 0)).toBe(true);
+
+    // Direct MCP rejects Code Mode coercions, containers, tuples, and omitted-table derivation
+    for (const nonDirect of [
+      ["test_articles_fts", "SQLite"],
+      new Set(["test_articles_fts", "SQLite"]),
+      new Map([["table", "test_articles_fts"], ["query", "SQLite"]]),
+      { table: ["test_articles_fts"], query: "SQLite" },
+      { table: "test_articles_fts", query: "SQLite", columns: new Set(["title"]) },
+      { table: "test_articles_fts", query: "SQLite", limit: "25" },
+      { table: "test_articles_fts", query: "SQLite", limit: 5n },
+      { table: "test_articles_fts", query: "SQLite", highlight: "true" },
+      { table: "test_articles_fts", query: "SQLite", includeFacets: 1 },
+      { table: "test_articles_fts", query: "SQLite", includeRowData: "false" },
+      { columns: ["test_articles_fts.title"], query: "SQLite" },
+      { table: "test_articles_fts", query: "SQLite", [Symbol("s")]: 1 },
+    ]) {
+      expect(
+        FtsSearchValidationSchema.safeParse(nonDirect).success,
+        `Direct FtsSearchValidationSchema should reject ${String(nonDirect)}`,
+      ).toBe(false);
+    }
+
+    const directRebuild = FtsRebuildValidationSchema.parse({
+      table: null,
+      fts_table: "test_articles_fts",
+      database: "main",
+    });
+    expect(directRebuild).toEqual({
+      table: "test_articles_fts",
+      schema: "main",
+    });
+
+    for (const nonDirectRebuild of [
+      ["test_articles_fts"],
+      new Set(["test_articles_fts"]),
+      new Map([["table", "test_articles_fts"]]),
+      { table: ["test_articles_fts"] },
+      { table: new Set(["test_articles_fts"]) },
+      { table: "test_articles_fts", [Symbol("s")]: 1 },
+    ]) {
+      expect(
+        FtsRebuildValidationSchema.safeParse(nonDirectRebuild).success,
+        `Direct FtsRebuildValidationSchema should reject ${String(nonDirectRebuild)}`,
+      ).toBe(false);
+    }
+
+    // Direct preprocessors are idempotent
+    const directSearchSample = {
+      fts_table: "test_articles_fts",
+      db: "main",
+      search: "SQLite",
+      cols: '["title"]',
+      max_results: 5,
+    };
+    const onceDirectSearch = preprocessFtsSearchDirectParams(directSearchSample);
+    expect(preprocessFtsSearchDirectParams(onceDirectSearch)).toEqual(onceDirectSearch);
+
+    const directRebuildSample = { ftsTable: "test_articles_fts", alias: "temp" };
+    const onceDirectRebuild = preprocessFtsRebuildDirectParams(directRebuildSample);
+    expect(preprocessFtsRebuildDirectParams(onceDirectRebuild)).toEqual(onceDirectRebuild);
+  });
+
+  it("normalizes FtsSearchCodeModeValidationSchema aliases, canonical precedence, null fallback, qualified columns, and tuples", () => {
     // Snake_case and camelCase aliases normalize cleanly
-    const fromAliases = FtsSearchValidationSchema.parse({
+    const fromAliases = FtsSearchCodeModeValidationSchema.parse({
       fts_table: "test_articles_fts",
       database: "main",
       search_term: "SQLite",
@@ -251,7 +364,7 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
     });
 
     // Canonical camelCase key wins regardless of insertion order
-    const canonicalPrecedence = FtsSearchValidationSchema.parse({
+    const canonicalPrecedence = FtsSearchCodeModeValidationSchema.parse({
       include_row_data: true,
       includeRowData: false,
       max_results: 50,
@@ -267,7 +380,7 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
     expect(canonicalPrecedence.limit).toBe(10);
 
     // Null on canonical key falls back cleanly to non-null alias; optional nulls reset to defaults
-    const nullFallback = FtsSearchValidationSchema.parse({
+    const nullFallback = FtsSearchCodeModeValidationSchema.parse({
       table: null,
       tableName: "test_articles_fts",
       query: null,
@@ -291,20 +404,20 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
     });
 
     // Qualified column derives table when omitted, and Set/JSON columns normalize
-    const derived = FtsSearchValidationSchema.parse({
+    const derived = FtsSearchCodeModeValidationSchema.parse({
       columns: ['"docs_fts.title"'],
       query: "SQLite",
     });
     expect(derived.table).toBe("docs_fts");
     expect(derived.columns).toEqual(["title"]);
 
-    const derivedQualified = FtsSearchValidationSchema.parse({
+    const derivedQualified = FtsSearchCodeModeValidationSchema.parse({
       columns: ["main.test_articles_fts.title"],
       query: "SQLite",
     });
     expect(derivedQualified.table).toBe("main.test_articles_fts");
 
-    const setCols = FtsSearchValidationSchema.parse({
+    const setCols = FtsSearchCodeModeValidationSchema.parse({
       table: "test_articles_fts",
       query: "SQLite",
       columns: new Set(["title", "body"]),
@@ -312,7 +425,7 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
     expect(setCols.columns).toEqual(["title", "body"]);
 
     // Preserves explicit empty schema string so handler raises INVALID_IDENTIFIER
-    const emptySchema = FtsSearchValidationSchema.parse({
+    const emptySchema = FtsSearchCodeModeValidationSchema.parse({
       table: "test_articles_fts",
       query: "SQLite",
       schema: "   ",
@@ -320,7 +433,7 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
     expect(emptySchema.schema).toBe("   ");
 
     // Map / tuple unwrapping works
-    const mapInput = FtsSearchValidationSchema.parse(
+    const mapInput = FtsSearchCodeModeValidationSchema.parse(
       new Map<string, unknown>([
         ["tableName", "test_articles_fts"],
         ["search", "SQLite"],
@@ -333,7 +446,7 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
 
     // Unrecognized key still fails .strict()
     expect(
-      FtsSearchValidationSchema.safeParse({
+      FtsSearchCodeModeValidationSchema.safeParse({
         table: "test_articles_fts",
         query: "SQLite",
         bogus_extra: 1,
@@ -354,8 +467,8 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
     expect(twice).toEqual(once);
   });
 
-  it("normalizes FtsRebuildValidationSchema aliases, null fallback, tuples, and idempotency", () => {
-    const parsed = FtsRebuildValidationSchema.parse({
+  it("normalizes FtsRebuildCodeModeValidationSchema aliases, null fallback, tuples, and idempotency", () => {
+    const parsed = FtsRebuildCodeModeValidationSchema.parse({
       table: null,
       fts_table: "test_articles_fts",
       database: "main",
@@ -365,10 +478,10 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
       schema: "main",
     });
 
-    const tupleParsed = FtsRebuildValidationSchema.parse(["test_articles_fts"]);
+    const tupleParsed = FtsRebuildCodeModeValidationSchema.parse(["test_articles_fts"]);
     expect(tupleParsed).toEqual({ table: "test_articles_fts" });
 
-    const emptySchema = FtsRebuildValidationSchema.parse({
+    const emptySchema = FtsRebuildCodeModeValidationSchema.parse({
       table: "test_articles_fts",
       schema: "",
     });
@@ -393,8 +506,10 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
     ];
 
     for (const payload of nonPlainPayloads) {
+      expect(preprocessFtsSearchDirectParams(payload)).toBe(INVALID_FTS_SEARCH_INPUT);
       expect(preprocessFtsSearchInput(payload)).toBe(INVALID_FTS_SEARCH_INPUT);
       expect(FtsSearchValidationSchema.safeParse(payload).success).toBe(false);
+      expect(FtsSearchCodeModeValidationSchema.safeParse(payload).success).toBe(false);
     }
 
     const nonPlainRebuildPayloads: unknown[] = [
@@ -407,10 +522,14 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
     ];
 
     for (const payload of nonPlainRebuildPayloads) {
+      expect(preprocessFtsRebuildDirectParams(payload)).toBe(
+        INVALID_FTS_REBUILD_INPUT,
+      );
       expect(preprocessFtsRebuildInput(payload)).toBe(
         INVALID_FTS_REBUILD_INPUT,
       );
       expect(FtsRebuildValidationSchema.safeParse(payload).success).toBe(false);
+      expect(FtsRebuildCodeModeValidationSchema.safeParse(payload).success).toBe(false);
     }
   });
 });

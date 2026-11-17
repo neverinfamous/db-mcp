@@ -6,73 +6,26 @@
  */
 
 import { isRecord } from "../../../../utils/type-guards.js";
-import { unwrapTextTupleOrMapParams } from "../../tools/text/helpers-preprocess-core.js";
-import { hasNonPlainObjectValue } from "../text/regex-preprocess.js";
+import { hasCodeModeDirtySearchValue } from "../text/search-advanced-hybrid-codemode-helpers.js";
+import { unwrapFtsRebuildCodeModeContainer } from "./codemode-unwrap.js";
+import {
+  FTS_REBUILD_SNAKE_TO_CAMEL,
+  FTS_SCHEMA_CANONICAL_AND_ALIASES,
+  FTS_TABLE_CANONICAL_AND_ALIASES,
+  INVALID_FTS_REBUILD_INPUT,
+  normalizeFtsRecordKeys,
+  omitFtsKeys,
+} from "./direct-preprocess.js";
 import { pickFtsAlias, unwrapSingleScalar } from "./helpers-and-outputs.js";
 
-export const INVALID_FTS_REBUILD_INPUT = Symbol("INVALID_FTS_REBUILD_INPUT");
-
-export const FTS_TABLE_CANONICAL_AND_ALIASES = [
-  "table",
-  "tableName",
-  "ftsTable",
-  "table_name",
-  "fts_table",
-  "name",
-  "tbl",
-] as const;
-
-export const FTS_SCHEMA_CANONICAL_AND_ALIASES = [
-  "schema",
-  "database",
-  "db",
-  "alias",
-] as const;
-
-export const FTS_REBUILD_SNAKE_TO_CAMEL: Readonly<Record<string, string>> = {
-  table_name: "tableName",
-  fts_table: "ftsTable",
+export {
+  FTS_REBUILD_SNAKE_TO_CAMEL,
+  FTS_SCHEMA_CANONICAL_AND_ALIASES,
+  FTS_TABLE_CANONICAL_AND_ALIASES,
+  INVALID_FTS_REBUILD_INPUT,
+  normalizeFtsRecordKeys,
+  omitFtsKeys,
 };
-
-/**
- * Normalize recognized snake_case keys onto their camelCase alias names while
- * giving explicit camelCase keys precedence and falling back only on `undefined`/`null`.
- */
-export function normalizeFtsRecordKeys(
-  raw: Record<string, unknown>,
-  snakeToCamel: Readonly<Record<string, string>>,
-): Record<string, unknown> {
-  const normalized: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    if (!Object.prototype.hasOwnProperty.call(snakeToCamel, key)) {
-      normalized[key] = value;
-    }
-  }
-  for (const [key, value] of Object.entries(raw)) {
-    const camelKey = snakeToCamel[key];
-    if (camelKey === undefined) continue;
-    const existing = normalized[camelKey];
-    if (existing === undefined || existing === null) {
-      normalized[camelKey] = value;
-    }
-  }
-  return normalized;
-}
-
-/** Return a shallow clone without specified keys so `.strict()` catches only unrecognized extras. */
-export function omitFtsKeys(
-  obj: Record<string, unknown>,
-  keysToOmit: Iterable<string>,
-): Record<string, unknown> {
-  const omitSet = new Set(keysToOmit);
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(obj)) {
-    if (!omitSet.has(key)) {
-      out[key] = value;
-    }
-  }
-  return out;
-}
 
 /** Extract canonical `table` candidate from normalized record keys. */
 export function resolveFtsTableAliasValue(
@@ -100,17 +53,17 @@ export function resolveFtsSchemaAliasValue(
   return picked === null ? undefined : picked;
 }
 
-/** Preprocess `sqlite_fts_rebuild` input before strict post-preprocess validation. */
+/** Preprocess `sqlite_fts_rebuild` Code Mode input before strict post-preprocess validation. */
 export function preprocessFtsRebuildInput(rawVal: unknown): unknown {
-  if (hasNonPlainObjectValue(rawVal)) {
+  if (hasCodeModeDirtySearchValue(rawVal, false)) {
     return INVALID_FTS_REBUILD_INPUT;
   }
   if (rawVal === undefined || rawVal === null) {
     return {};
   }
 
-  const unwrapped = unwrapTextTupleOrMapParams(rawVal, "ftsRebuild");
-  if (hasNonPlainObjectValue(unwrapped)) {
+  const unwrapped = unwrapFtsRebuildCodeModeContainer(rawVal);
+  if (hasCodeModeDirtySearchValue(unwrapped, false)) {
     return INVALID_FTS_REBUILD_INPUT;
   }
   if (!isRecord(unwrapped)) {

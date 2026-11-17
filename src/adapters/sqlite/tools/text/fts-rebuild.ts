@@ -10,6 +10,7 @@ import {
 import {
   FtsRebuildSchema,
   FtsRebuildValidationSchema,
+  FtsRebuildCodeModeValidationSchema,
   FtsRebuildOutputSchema,
 } from "../../schemas/fts.js";
 import {
@@ -34,11 +35,17 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: FtsRebuildOutputSchema,
     requiredScopes: ["admin"],
     annotations: admin("FTS Rebuild"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       let rawTableName = "";
       let createSql = "";
+      let resolvedTarget: { schema: string; table: string } | undefined;
       try {
-        const input = FtsRebuildValidationSchema.parse(params ?? {});
+        const isCodeMode = context.isCodeMode === true;
+        const input = (
+          isCodeMode
+            ? FtsRebuildCodeModeValidationSchema
+            : FtsRebuildValidationSchema
+        ).parse(params ?? {});
         rawTableName = input.table;
 
         // Upfront FTS5 availability check
@@ -46,14 +53,15 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
           throwFts5UnavailableError();
         }
 
-        // Validate FTS table name and existence (with optional schema or swapped positional schema/table)
+        // Validate FTS table name and existence (with optional schema or Code Mode swapped schema/table)
         const resolved = await resolveFtsTableTarget(
           adapter,
           input.table,
           input.schema,
-          true,
+          isCodeMode,
         );
         rawTableName = resolved.displayTable;
+        resolvedTarget = { schema: resolved.schema, table: resolved.table };
         createSql = await verifyFts5Table(
           adapter,
           resolved.displayTable,
@@ -130,7 +138,13 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
         return formatHandlerError(
-          await handleFtsQueryError(error, adapter, rawTableName, createSql),
+          await handleFtsQueryError(
+            error,
+            adapter,
+            rawTableName,
+            createSql,
+            resolvedTarget,
+          ),
         );
       }
     },

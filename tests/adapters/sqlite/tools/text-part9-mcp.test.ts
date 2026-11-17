@@ -12,6 +12,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
+import { createFtsSearchTool } from "../../../../src/adapters/sqlite/tools/text/fts-search.js";
+import { createFtsRebuildTool } from "../../../../src/adapters/sqlite/tools/text/fts-rebuild.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 import {
@@ -124,6 +126,22 @@ describe("Part 9 FTS Search & Rebuild MCP End-to-End", () => {
       INSERT INTO temp.temp_word_fts (rowid, title, body) VALUES
         (1, 'Body only', 'No match here'),
         (2, 'Second entry', 'Matches temp token in body');
+
+      CREATE VIRTUAL TABLE detail_none_fts USING fts5(title, body, detail=none);
+      INSERT INTO detail_none_fts (title, body) VALUES
+        ('SQLite Detail None', 'Full text index without position offsets');
+
+      CREATE TABLE aux_db.aux_ext_src (id INTEGER PRIMARY KEY, title TEXT, body TEXT);
+      INSERT INTO aux_db.aux_ext_src VALUES (1, 'Aux Ext Title', 'Aux Ext Body');
+      CREATE VIRTUAL TABLE aux_db.aux_ext_fts USING fts5(title, body, content='aux_ext_src', content_rowid='id');
+      INSERT INTO aux_db.aux_ext_fts(aux_ext_fts) VALUES ('rebuild');
+      DROP TABLE aux_db.aux_ext_src;
+
+      CREATE TABLE aux_db.aux_ext_col_src (id INTEGER PRIMARY KEY, title TEXT, body TEXT);
+      INSERT INTO aux_db.aux_ext_col_src VALUES (1, 'Aux Col Title', 'Aux Col Body');
+      CREATE VIRTUAL TABLE aux_db.aux_ext_col_fts USING fts5(title, body, content='aux_ext_col_src', content_rowid='id');
+      INSERT INTO aux_db.aux_ext_col_fts(aux_ext_col_fts) VALUES ('rebuild');
+      ALTER TABLE aux_db.aux_ext_col_src DROP COLUMN body;
     `);
 
     const server = new McpServer({
@@ -551,6 +569,153 @@ describe("Part 9 FTS Search & Rebuild MCP End-to-End", () => {
       });
       expect(crossSchemaMissing.payload["success"]).toBe(false);
       expect(crossSchemaMissing.payload["code"]).toBe("TABLE_NOT_FOUND");
+    });
+
+    it("gates Code Mode heuristics behind isCodeMode, handles boundary values, detail=none, and attached external content errors", async () => {
+      // Direct MCP does NOT swap schema/table or split table.column or derive omitted table
+      const directSearchSwap = await callMcpTool("sqlite_fts_search", {
+        table: "main",
+        schema: "articles_fts",
+        query: "SQLite",
+      });
+      expect(directSearchSwap.payload["success"]).toBe(false);
+      expect(directSearchSwap.payload["code"]).toBe("DATABASE_NOT_FOUND");
+
+      const directRebuildSwap = await callMcpTool("sqlite_fts_rebuild", {
+        table: "main",
+        schema: "articles_fts",
+      });
+      expect(directRebuildSwap.payload["success"]).toBe(false);
+      expect(directRebuildSwap.payload["code"]).toBe("DATABASE_NOT_FOUND");
+
+      const directDottedTable = await callMcpTool("sqlite_fts_search", {
+        table: "articles_fts.title",
+        query: "SQLite",
+      });
+      expect(directDottedTable.payload["success"]).toBe(false);
+      expect(directDottedTable.payload["code"]).toBe("TABLE_NOT_FOUND");
+
+      const directOmittedTable = await callMcpTool("sqlite_fts_search", {
+        columns: ["articles_fts.title"],
+        query: "SQLite",
+      });
+      expect(directOmittedTable.payload["success"]).toBe(false);
+      expect(directOmittedTable.payload["code"]).toBe("VALIDATION_ERROR");
+
+      // Boundary validations return structured VALIDATION_ERROR without leaking raw -32602
+      for (const badArgs of [
+        { table: "articles_fts", query: "SQLite", limit: -1 },
+        { table: "articles_fts", query: "SQLite", limit: 1001 },
+        { table: "articles_fts", query: "SQLite", limit: 1.5 },
+        { table: "articles_fts", query: "SQLite", offset: -1 },
+      ]) {
+        const res = await callMcpTool("sqlite_fts_search", badArgs);
+        expect(res.rawText).not.toContain("Encountered error in tool execution");
+        expect(res.payload["success"]).toBe(false);
+        expect(res.payload["code"]).toBe("VALIDATION_ERROR");
+      }
+
+      // limit: 0 and columns: [] return empty results cleanly
+      const zeroLimit = await callMcpTool("sqlite_fts_search", {
+        table: "articles_fts",
+        query: "SQLite",
+        limit: 0,
+        includeFacets: true,
+      });
+      expect(zeroLimit.payload["success"]).toBe(true);
+      expect(zeroLimit.payload["rowCount"]).toBe(0);
+      expect(zeroLimit.payload["facets"]).toEqual({ title: 0, body: 0 });
+
+      const emptyCols = await callMcpTool("sqlite_fts_search", {
+        table: "articles_fts",
+        query: "SQLite",
+        columns: [],
+        includeFacets: true,
+      });
+      expect(emptyCols.payload["success"]).toBe(true);
+      expect(emptyCols.payload["rowCount"]).toBe(0);
+      expect(emptyCols.payload["facets"]).toEqual({});
+
+      // detail=none: column filter returns VALIDATION_ERROR, whole-table search with highlight/facets succeeds
+      const detailNoneCols = await callMcpTool("sqlite_fts_search", {
+        table: "detail_none_fts",
+        query: "SQLite",
+        columns: ["title"],
+      });
+      expect(detailNoneCols.payload["success"]).toBe(false);
+      expect(detailNoneCols.payload["code"]).toBe("VALIDATION_ERROR");
+
+      const detailNoneSearch = await callMcpTool("sqlite_fts_search", {
+        table: "detail_none_fts",
+        query: "SQLite",
+        highlight: true,
+        includeFacets: true,
+      });
+      expect(detailNoneSearch.payload["success"]).toBe(true);
+      expect(detailNoneSearch.payload["rowCount"]).toBe(1);
+
+      // Attached DB missing external content table reports TABLE_NOT_FOUND cleanly via resolvedTarget
+      const auxDroppedSrcSearch = await callMcpTool("sqlite_fts_search", {
+        schema: "aux_db",
+        table: "aux_ext_fts",
+        query: "Aux",
+      });
+      expect(auxDroppedSrcSearch.payload["success"]).toBe(false);
+      expect(auxDroppedSrcSearch.payload["code"]).toBe("TABLE_NOT_FOUND");
+
+      const auxDroppedSrcRebuild = await callMcpTool("sqlite_fts_rebuild", {
+        schema: "aux_db",
+        table: "aux_ext_fts",
+      });
+      expect(auxDroppedSrcRebuild.payload["success"]).toBe(false);
+      expect(auxDroppedSrcRebuild.payload["code"]).toBe("TABLE_NOT_FOUND");
+
+      const auxDroppedColSearch = await callMcpTool("sqlite_fts_search", {
+        schema: "aux_db",
+        table: "aux_ext_col_fts",
+        query: "Aux",
+      });
+      expect(auxDroppedColSearch.payload["success"]).toBe(false);
+      expect(auxDroppedColSearch.payload["code"]).toBe("COLUMN_NOT_FOUND");
+
+      const auxDroppedColRebuild = await callMcpTool("sqlite_fts_rebuild", {
+        schema: "aux_db",
+        table: "aux_ext_col_fts",
+      });
+      expect(auxDroppedColRebuild.payload["success"]).toBe(false);
+      expect(auxDroppedColRebuild.payload["code"]).toBe("COLUMN_NOT_FOUND");
+
+      // Code Mode parity (isCodeMode: true retains swapped schema/table, table.column splitting, and omitted-table derivation)
+      const searchHandler = createFtsSearchTool(getAdapter()).handler;
+      const rebuildHandler = createFtsRebuildTool(getAdapter()).handler;
+      const cmCtx = { timestamp: new Date(), requestId: "cm-p9", isCodeMode: true };
+
+      const cmSearchSwap = (await searchHandler(
+        { table: "main", schema: "articles_fts", query: "SQLite" },
+        cmCtx,
+      )) as Record<string, unknown>;
+      expect(cmSearchSwap["success"]).toBe(true);
+      expect(cmSearchSwap["rowCount"]).toBeGreaterThan(0);
+
+      const cmRebuildSwap = (await rebuildHandler(
+        { table: "main", schema: "articles_fts" },
+        cmCtx,
+      )) as Record<string, unknown>;
+      expect(cmRebuildSwap["success"]).toBe(true);
+
+      const cmDottedTable = (await searchHandler(
+        { table: "articles_fts.title", query: "SQLite" },
+        cmCtx,
+      )) as Record<string, unknown>;
+      expect(cmDottedTable["success"]).toBe(true);
+      expect(cmDottedTable["rowCount"]).toBeGreaterThan(0);
+
+      const cmOmittedTable = (await searchHandler(
+        { columns: ["articles_fts.title"], query: "SQLite" },
+        cmCtx,
+      )) as Record<string, unknown>;
+      expect(cmOmittedTable["success"]).toBe(true);
+      expect(cmOmittedTable["rowCount"]).toBeGreaterThan(0);
     });
   });
 });

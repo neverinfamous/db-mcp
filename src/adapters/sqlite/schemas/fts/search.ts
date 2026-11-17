@@ -8,6 +8,7 @@
 
 import { z } from "zod";
 import { nullToUndefined } from "../text/search-helpers.js";
+import { preprocessFtsSearchDirectParams } from "./direct-preprocess.js";
 import { coerceBoolean, coerceNumber } from "./helpers-and-outputs.js";
 import { preprocessFtsSearchInput } from "./search-preprocess.js";
 
@@ -101,7 +102,83 @@ export const FtsSearchSchema = z
   })
   .strict();
 
-/** Post-preprocess canonical schema for `sqlite_fts_search`. */
+/** Direct MCP post-preprocess canonical schema for `sqlite_fts_search`. */
+export const FtsSearchDirectPostPreprocessSchema = z
+  .object({
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, "Table name cannot be empty")
+      .describe("FTS5 virtual table name."),
+    schema: z.string().optional().describe("Database schema name."),
+    query: z
+      .string()
+      .min(1, "Query cannot be empty")
+      .max(1000, "Query is too long")
+      .refine(
+        (q) => q.replaceAll("\x00", "").trim().length > 0,
+        "Query cannot be empty",
+      )
+      .describe("Full-text search query."),
+    columns: z
+      .array(
+        z
+          .string()
+          .refine((s) => s.trim().length > 0, "Column name cannot be empty"),
+      )
+      .optional()
+      .describe("Specific columns to search."),
+    limit: z.preprocess(
+      nullToUndefined,
+      z
+        .number()
+        .int()
+        .nonnegative()
+        .max(1000)
+        .optional()
+        .default(100)
+        .describe("Maximum results (default: 100)"),
+    ),
+    offset: z.preprocess(
+      nullToUndefined,
+      z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe("Offset for pagination (alternative to cursor)"),
+    ),
+    highlight: z.preprocess(
+      nullToUndefined,
+      z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Include highlighted snippets"),
+    ),
+    includeRowData: z.preprocess(
+      nullToUndefined,
+      z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe("Include full row data in results"),
+    ),
+    cursor: z.string().optional().describe("Opaque cursor for pagination"),
+    includeFacets: z.preprocess(
+      nullToUndefined,
+      z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe(
+          "Return match counts per column (distribution by matched column)",
+        ),
+    ),
+  })
+  .strict();
+
+/** Code Mode post-preprocess canonical schema for `sqlite_fts_search`. */
 export const FtsSearchPostPreprocessSchema = z
   .object({
     table: z
@@ -177,8 +254,14 @@ export const FtsSearchPostPreprocessSchema = z
   })
   .strict();
 
-/** Runtime handler validation schema with preprocessing and alias resolution. */
+/** Direct MCP runtime validation schema (strict plain objects, literal JSON types). */
 export const FtsSearchValidationSchema = z.preprocess(
+  preprocessFtsSearchDirectParams,
+  FtsSearchDirectPostPreprocessSchema,
+);
+
+/** Code Mode runtime validation schema with preprocessing, coercion, and alias resolution. */
+export const FtsSearchCodeModeValidationSchema = z.preprocess(
   preprocessFtsSearchInput,
   FtsSearchPostPreprocessSchema,
 );

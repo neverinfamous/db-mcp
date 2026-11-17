@@ -74,13 +74,18 @@ export async function resolveFtsTableTarget(
   }
   if (rawSchema === undefined || rawSchema.trim() === "") {
     try {
-      const resolved = await validateTableExists(adapter, rawTable);
+      const resolved = await validateTableExists(
+        adapter,
+        rawTable,
+        allowSwappedPositional,
+      );
       return { ...resolved, displayTable: rawTable };
     } catch (err: unknown) {
       const trimmedRaw = rawTable.trim();
       const parsedRaw = parseTableReference(trimmedRaw);
       const rawUnquoted = unquoteIdentifier(trimmedRaw);
       if (
+        allowSwappedPositional &&
         err instanceof ResourceNotFoundError &&
         (parsedRaw.schema === undefined || parsedRaw.schema === "")
       ) {

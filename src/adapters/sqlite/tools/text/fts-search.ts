@@ -17,6 +17,7 @@ import {
 import {
   FtsSearchSchema,
   FtsSearchValidationSchema,
+  FtsSearchCodeModeValidationSchema,
   FtsSearchOutputSchema,
 } from "../../schemas/fts.js";
 import { sanitizeCleanRow, sanitizeFtsQuery } from "./helpers.js";
@@ -56,14 +57,19 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: FtsSearchOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("FTS Search"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       let rawTableName = "";
       let createSql = "";
+      let resolvedTarget: { schema: string; table: string } | undefined;
       try {
-        const isPositionalFts = isPositionalFtsSearchInput(params);
+        const isCodeMode = context.isCodeMode === true;
+        const validationSchema = isCodeMode
+          ? FtsSearchCodeModeValidationSchema
+          : FtsSearchValidationSchema;
+        const isPositionalFts = isCodeMode && isPositionalFtsSearchInput(params);
         let input: ReturnType<typeof FtsSearchValidationSchema.parse>;
         try {
-          input = FtsSearchValidationSchema.parse(params ?? {});
+          input = validationSchema.parse(params ?? {});
         } catch (parseErr: unknown) {
           if (
             isPositionalFts &&
@@ -85,7 +91,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
               query: params["columns"],
             };
             Reflect.deleteProperty(shifted, "columns");
-            input = FtsSearchValidationSchema.parse(shifted);
+            input = validationSchema.parse(shifted);
           } else {
             throw parseErr;
           }
@@ -100,7 +106,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         // Validate FTS table name and existence (with optional schema parameter)
         let resolved: { schema: string; table: string; displayTable: string };
         try {
-          resolved = await resolveFtsTableTarget(adapter, input.table, input.schema, true);
+          resolved = await resolveFtsTableTarget(adapter, input.table, input.schema, isCodeMode);
           createSql = await verifyFts5Table(adapter, resolved.displayTable, resolved);
         } catch (err: unknown) {
           // Support attached-DB 3-arg positional call: ftsSearch("attached_db", "fts_tbl", "query")
@@ -113,7 +119,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           if (isPositionalFts && input.schema === undefined && rawColsParam !== undefined && rawColsParam.trim() !== "") {
             try {
               const shiftedRes = await resolveFtsTableOrQualifiedColumn(adapter, input.query, input.table, true);
-              const shiftedInput = FtsSearchValidationSchema.parse({
+              const shiftedInput = validationSchema.parse({
                 ...input,
                 schema: shiftedRes.resolved.schema,
                 table: shiftedRes.resolved.table,
@@ -130,6 +136,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
               throw err;
             }
           } else if (
+            isCodeMode &&
             err instanceof ResourceNotFoundError &&
             input.columns === undefined &&
             (input.table.includes(".") || (input.schema?.includes(".") ?? false))
@@ -151,6 +158,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         }
         let targetCtx = await loadFtsTableTargetContext(adapter, resolved, createSql);
         rawTableName = targetCtx.resolved.displayTable;
+        resolvedTarget = { schema: resolved.schema, table: resolved.table };
 
         // Validate and resolve columns if specified
         let canonicalColumns: string[] | undefined;
@@ -159,6 +167,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
           if (swappedCtx !== undefined) {
             targetCtx = swappedCtx;
             resolved = swappedCtx.resolved;
+            resolvedTarget = { schema: resolved.schema, table: resolved.table };
             rawTableName = resolved.displayTable;
             createSql = swappedCtx.createSql;
             input.schema = resolved.schema;
@@ -191,6 +200,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
                 if (isPositionalFts && colErr instanceof ResourceNotFoundError && input.schema === undefined && input.columns.length === 1) {
                   targetCtx = await resolveSwappedSchemaFallbackContext(adapter, input.table, input.query, false, colErr);
                   resolved = targetCtx.resolved;
+                  resolvedTarget = { schema: resolved.schema, table: resolved.table };
                   rawTableName = resolved.displayTable;
                   createSql = targetCtx.createSql;
                   input.schema = resolved.schema;
@@ -353,7 +363,15 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         if (isFts5UnavailableError(error)) {
           return formatHandlerError(createFts5UnavailableError());
         }
-        return formatHandlerError(await handleFtsQueryError(error, adapter, rawTableName, createSql));
+        return formatHandlerError(
+          await handleFtsQueryError(
+            error,
+            adapter,
+            rawTableName,
+            createSql,
+            resolvedTarget,
+          ),
+        );
       }
     },
   };

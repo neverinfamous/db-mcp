@@ -18,6 +18,7 @@ import {
 describe("FTS Tools", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -28,11 +29,19 @@ describe("FTS Tools", () => {
 
     // Get tools as a map for easy access
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
@@ -388,8 +397,8 @@ describe("FTS Tools", () => {
       expect(sysRebuild["success"]).toBe(false);
       expect(sysRebuild["code"]).toBe("VALIDATION_ERROR");
 
-      // Table-qualified columns, comma-separated/JSON string columns, and '1'/'0' boolean coercion
-      const qualSearch = (await tools.get("sqlite_fts_search")?.({
+      // Table-qualified columns, comma-separated/JSON string columns, and '1'/'0' boolean coercion (Code Mode)
+      const qualSearch = (await codeModeTools.get("sqlite_fts_search")?.({
         table: "ext_docs_fts",
         query: "Alpha",
         columns: "ext_docs_fts.title, body",
@@ -701,7 +710,7 @@ describe("FTS Tools", () => {
       expect(tempHeadline["success"]).toBe(true);
       expect(tempHeadline["rowCount"]).toBe(1);
 
-      const swappedRebuild = (await tools.get("sqlite_fts_rebuild")?.({
+      const swappedRebuild = (await codeModeTools.get("sqlite_fts_rebuild")?.({
         table: "temp",
         schema: "big_fts",
       })) as Record<string, unknown>;
@@ -792,8 +801,8 @@ describe("FTS Tools", () => {
       expect(spacedRebuildErr["code"]).toBe("COLUMN_NOT_FOUND");
       expect(String(spacedRebuildErr["error"])).toContain("Column 'my col'");
 
-      // Wildcard columns (* and table.* and schema.table.*), null optionals, BigInt, maxRows, and alias
-      const wildColSearch = (await tools.get("sqlite_fts_search")?.({
+      // Wildcard columns (* and table.* and schema.table.*), null optionals, BigInt, maxRows, and alias (Code Mode)
+      const wildColSearch = (await codeModeTools.get("sqlite_fts_search")?.({
         table: "big_fts",
         alias: "main",
         query: "bigpos_token",
@@ -1934,7 +1943,7 @@ describe("FTS Tools", () => {
           ],
         ).toBe("Entry point");
 
-        const tupleSwappedShadow = (await tools.get("sqlite_fts_search")?.([
+        const tupleSwappedShadow = (await codeModeTools.get("sqlite_fts_search")?.([
           "articles_fts",
           "aux_p10",
           "title",

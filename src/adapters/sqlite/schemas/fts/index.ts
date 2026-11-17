@@ -17,9 +17,17 @@ export {
   type FtsCreateInput,
 } from "./create.js";
 export {
+  INVALID_FTS_REBUILD_INPUT,
+  INVALID_FTS_SEARCH_INPUT,
+  preprocessFtsRebuildDirectParams,
+  preprocessFtsSearchDirectParams,
+} from "./direct-preprocess.js";
+export {
   FtsSearchSchema,
+  FtsSearchDirectPostPreprocessSchema,
   FtsSearchPostPreprocessSchema,
   FtsSearchValidationSchema,
+  FtsSearchCodeModeValidationSchema,
   type FtsSearchInput,
 } from "./search.js";
 
@@ -27,6 +35,7 @@ export {
   FtsRebuildSchema,
   FtsRebuildPostPreprocessSchema,
   FtsRebuildValidationSchema,
+  FtsRebuildCodeModeValidationSchema,
   type FtsRebuildInput,
 } from "./rebuild.js";
 
