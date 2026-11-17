@@ -1858,11 +1858,22 @@ describe("Text Search Tools", () => {
         `INSERT INTO adv_edge VALUES (X'CAFE', 'shadow', 'Hello, world!'), (X'BEEF', 'shadow2', '${longDiff}')`,
       );
 
-      const punctRes = (await tools.get("sqlite_advanced_search")?.({
+      const punctDirectRejected = (await tools.get("sqlite_advanced_search")?.({
         tableName: "adv_edge",
         columnName: "val",
         query: "  world  ",
         techniques: "fuzzy, phonetic",
+        minSimilarity: 0.9,
+        conditions: { rowid: "shadow" },
+      })) as { success: boolean; code?: string };
+      expect(punctDirectRejected.success).toBe(false);
+      expect(punctDirectRejected.code).toBe("VALIDATION_ERROR");
+
+      const punctRes = (await tools.get("sqlite_advanced_search")?.({
+        tableName: "adv_edge",
+        columnName: "val",
+        query: "  world  ",
+        techniques: ["fuzzy", "phonetic"],
         minSimilarity: 0.9,
         conditions: { rowid: "shadow" },
       })) as {
@@ -1875,6 +1886,22 @@ describe("Text Search Tools", () => {
       expect(punctRes.matches[0]?.rowid).toBe("X'CAFE'");
       expect(punctRes.matches[0]?.bestScore).toBe(1);
       expect(punctRes.matches[0]?.matchTypes).toContain("phonetic");
+
+      const punctCodeModeRes = (await codeModeTools.get("sqlite_advanced_search")?.({
+        tableName: "adv_edge",
+        columnName: "val",
+        query: "  world  ",
+        techniques: "fuzzy, phonetic",
+        minSimilarity: 0.9,
+        conditions: { rowid: "shadow" },
+      })) as {
+        success: boolean;
+        matchCount: number;
+        matches: { rowid: string; bestScore: number; matchTypes: string[] }[];
+      };
+      expect(punctCodeModeRes.success).toBe(true);
+      expect(punctCodeModeRes.matchCount).toBe(1);
+      expect(punctCodeModeRes.matches[0]?.rowid).toBe("X'CAFE'");
 
       const longRes = (await tools.get("sqlite_advanced_search")?.({
         table: "adv_edge",
@@ -2114,14 +2141,24 @@ describe("Text Search Tools", () => {
         `INSERT INTO vector_docs_fts(rowid, title) SELECT id, title FROM vector_docs`,
       );
 
-      // Raw Float32 Uint8Array and trailing-comma bracketed CSV string
+      // Direct rejects Uint8Array / CSV queryVector while Code Mode coerces them
       const f32 = new Float32Array([1.0, 0.0, 0.0]);
       const rawBytes = new Uint8Array(
         f32.buffer,
         f32.byteOffset,
         f32.byteLength,
       );
-      const binRes = (await tools.get("sqlite_hybrid_search")?.({
+      const binDirectRejected = (await tools.get("sqlite_hybrid_search")?.({
+        table: "",
+        tableName: "vector_docs",
+        vectorCol: "embedding",
+        vector: rawBytes,
+        limit: 2,
+      })) as { success: boolean; code?: string };
+      expect(binDirectRejected.success).toBe(false);
+      expect(binDirectRejected.code).toBe("VALIDATION_ERROR");
+
+      const binRes = (await codeModeTools.get("sqlite_hybrid_search")?.({
         table: "",
         tableName: "vector_docs",
         vectorCol: "embedding",
@@ -2131,7 +2168,15 @@ describe("Text Search Tools", () => {
       expect(binRes.success).toBe(true);
       expect(binRes.matchCount).toBe(3);
 
-      const trailingCommaRes = (await tools.get("sqlite_hybrid_search")?.({
+      const trailingCommaDirectRejected = (await tools.get("sqlite_hybrid_search")?.({
+        table: "vector_docs",
+        vectorColumn: "embedding",
+        queryVector: "[1.0, 0.0, 0.0,]",
+      })) as { success: boolean; code?: string };
+      expect(trailingCommaDirectRejected.success).toBe(false);
+      expect(trailingCommaDirectRejected.code).toBe("VALIDATION_ERROR");
+
+      const trailingCommaRes = (await codeModeTools.get("sqlite_hybrid_search")?.({
         table: "vector_docs",
         vectorColumn: "embedding",
         queryVector: "[1.0, 0.0, 0.0,]",

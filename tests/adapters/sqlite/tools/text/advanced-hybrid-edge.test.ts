@@ -22,6 +22,7 @@ import { createSqliteApi } from "../../../../../src/codemode/api.js";
 describe("Advanced & Hybrid Search Edge Cases", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -31,11 +32,19 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
     });
 
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
@@ -149,8 +158,16 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
       `INSERT INTO prod_items VALUES (1, 'Laptop Pro', '[1.0, 0.0, 0.0]'), (2, 'Desktop Mini', '[0.0, 1.0, 0.0]')`,
     );
 
-    // Omitted table with 2-part column, Set techniques, and single-element Set columns
-    const advDerived = (await tools.get("sqlite_advanced_search")?.({
+    // Direct rejects Set containers while Code Mode derives table from 2-part/3-part column & Set containers
+    const advDerivedDirect = (await tools.get("sqlite_advanced_search")?.({
+      columns: new Set(["prod_items.name"]),
+      searchTerm: "Laptop",
+      techniques: new Set(["exact"]),
+    })) as { success: boolean; code?: string };
+    expect(advDerivedDirect.success).toBe(false);
+    expect(advDerivedDirect.code).toBe("VALIDATION_ERROR");
+
+    const advDerived = (await codeModeTools.get("sqlite_advanced_search")?.({
       columns: new Set(["prod_items.name"]),
       searchTerm: "Laptop",
       techniques: new Set(["exact"]),
@@ -163,8 +180,15 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
     expect(advDerived.matchCount).toBe(1);
     expect(advDerived.matches[0]?.rowid).toBe(1);
 
-    // Omitted table with 3-part vectorColumn, Set queryVector, and Int32Array queryVector
-    const hybDerivedSet = (await tools.get("sqlite_hybrid_search")?.({
+    // Direct rejects Set containers while Code Mode supports Set/Int32Array queryVector
+    const hybDerivedDirect = (await tools.get("sqlite_hybrid_search")?.({
+      vectorColumn: new Set(["main.prod_items.embedding"]),
+      queryVector: new Set([1, 0, -1]),
+    })) as { success: boolean; code?: string };
+    expect(hybDerivedDirect.success).toBe(false);
+    expect(hybDerivedDirect.code).toBe("VALIDATION_ERROR");
+
+    const hybDerivedSet = (await codeModeTools.get("sqlite_hybrid_search")?.({
       vectorColumn: new Set(["main.prod_items.embedding"]),
       queryVector: new Set([1, 0, -1]),
     })) as {
@@ -210,7 +234,15 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
     expect(advOuter3Part2Arg.success).toBe(true);
     expect(advOuter3Part2Arg.matchCount).toBe(1);
 
-    const advJsonColStr = (await tools.get("sqlite_advanced_search")?.({
+    const advJsonColDirect = (await tools.get("sqlite_advanced_search")?.({
+      table: "prod_items",
+      column: '["name"]',
+      searchTerm: "Laptop",
+    })) as { success: boolean; code?: string };
+    expect(advJsonColDirect.success).toBe(false);
+    expect(advJsonColDirect.code).toBe("COLUMN_NOT_FOUND");
+
+    const advJsonColStr = (await codeModeTools.get("sqlite_advanced_search")?.({
       table: "prod_items",
       column: '["name"]',
       searchTerm: "Laptop",
@@ -257,7 +289,7 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
     expect(hybOuter3Part.success).toBe(true);
     expect(hybOuter3Part.results[0]?.rowid).toBe(1);
 
-    const hybNegZero = (await tools.get("sqlite_hybrid_search")?.({
+    const hybNegZero = (await codeModeTools.get("sqlite_hybrid_search")?.({
       table: "prod_items",
       vectorColumn: '["embedding"]',
       queryVector: [-0.00001, 0.0, 0.0],
@@ -270,7 +302,17 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
     expect(Object.is(hybNegZero.results[0]?.vectorSimilarity, -0)).toBe(false);
     expect(hybNegZero.results[0]?.vectorSimilarity).toBe(0);
 
-    const advMapAndYesFacets = (await tools.get("sqlite_advanced_search")?.(
+    const advMapDirect = (await tools.get("sqlite_advanced_search")?.(
+      new Map<string, unknown>([
+        ["table", "prod_items"],
+        ["column", "name"],
+        ["searchTerm", "Laptop"],
+      ]),
+    )) as { success: boolean; code?: string };
+    expect(advMapDirect.success).toBe(false);
+    expect(advMapDirect.code).toBe("VALIDATION_ERROR");
+
+    const advMapAndYesFacets = (await codeModeTools.get("sqlite_advanced_search")?.(
       new Map<string, unknown>([
         ["table", new Set(["prod_items"])],
         ["column", ["name"]],
@@ -284,7 +326,14 @@ describe("Advanced & Hybrid Search Edge Cases", () => {
     expect(advMapAndYesFacets.matchCount).toBe(1);
     expect(advMapAndYesFacets.facets?.["exact"]).toBe(1);
 
-    const hybTupleUnwrap = (await tools.get("sqlite_hybrid_search")?.({
+    const hybTupleDirect = (await tools.get("sqlite_hybrid_search")?.({
+      table: ["prod_items", "embedding", [1.0, 0.0, 0.0]],
+      metric: "cosine",
+    })) as { success: boolean; code?: string };
+    expect(hybTupleDirect.success).toBe(false);
+    expect(hybTupleDirect.code).toBe("VALIDATION_ERROR");
+
+    const hybTupleUnwrap = (await codeModeTools.get("sqlite_hybrid_search")?.({
       table: ["prod_items", "embedding", [1.0, 0.0, 0.0]],
       metric: new Set(["cosine"]),
       whereClause: new Map([["id", 1]]),

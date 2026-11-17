@@ -1,15 +1,30 @@
 /**
  * Advanced Search Input Schema
  *
- * Uses a Dual-Schema pattern:
+ * Implements the Dual-Schema pattern:
  * - `AdvancedSearchSchema`: pure top-level `.strict()` ZodObject with optional
- *   fields and no `.default(...)` so `tools/list` emits complete JSON Schema
- *   and documented aliases pass MCP SDK pre-parse without default clobbering.
- * - `AdvancedSearchPostPreprocessSchema` / `AdvancedSearchValidationSchema`:
- *   strict canonical handler validation after alias/type preprocessing.
+ *   fields, no `.default(...)`, no domain bounds, and no Code Mode coercions so
+ *   `tools/list` emits complete JSON Schema and Direct MCP rejects mismatched
+ *   JSON types cleanly.
+ * - `AdvancedSearchValidationSchema` (`z.preprocess(preprocessAdvancedDirectParams, AdvancedSearchDirectPostPreprocessSchema)`):
+ *   Direct MCP handler validation without Code Mode coercions or heuristics.
+ * - `AdvancedSearchCodeModeValidationSchema` (`z.preprocess(preprocessAdvancedToolInput, AdvancedSearchPostPreprocessSchema)`):
+ *   Code Mode handler validation after alias/container normalization.
  */
 
 import { z } from "zod";
+import {
+  DirectRegBooleanOptional,
+  DirectRegNumberOptional,
+  DirectRegStringOptional,
+  DirectRegStringOrArrayOptional,
+  regexDirectNullToUndefined,
+} from "./regex.js";
+import {
+  INVALID_ADVANCED_HYBRID_INPUT,
+  extractDirectAdvancedDottedContext,
+  preprocessAdvancedDirectParams,
+} from "./search-advanced-hybrid-direct-preprocess.js";
 import {
   coerceBoolean,
   coerceNumber,
@@ -17,30 +32,27 @@ import {
 } from "./search-helpers.js";
 import { preprocessAdvancedToolInput } from "./search-advanced-hybrid-preprocess.js";
 import {
-  SearchColumnListOptional,
+  DirectSearchConditionsPostOptional,
+  DirectSearchWhereClausePostField,
   SearchConditionsOptional,
   SearchOffsetOptional,
   SearchStringOptional,
   SearchWhereClausePostField,
-  SharedSearchRegistrationFields,
+  SharedDirectSearchRegistrationFields,
 } from "./search-common-fields.js";
 
-/** Backward-compatible alias preprocessor export. */
+export {
+  INVALID_ADVANCED_HYBRID_INPUT,
+  extractDirectAdvancedDottedContext,
+  preprocessAdvancedDirectParams,
+};
+
+/** Backward-compatible Code Mode alias preprocessor export. */
 export const resolveAdvancedSearchAliases = preprocessAdvancedToolInput;
 
-const AdvancedTechniquesOptional = z.preprocess(
-  coerceTechniques,
-  z.array(z.string()).min(1, "techniques cannot be empty").optional(),
-);
-
-const AdvancedThresholdOptional = z.preprocess(
-  coerceNumber,
-  z.number().min(0).max(1).optional(),
-);
-
-const AdvancedFacetsOptional = z.preprocess(
-  coerceBoolean,
-  z.boolean().optional(),
+const DirectRegStringArrayOptional = z.preprocess(
+  regexDirectNullToUndefined,
+  z.array(z.string()).optional(),
 );
 
 /**
@@ -48,63 +60,135 @@ const AdvancedFacetsOptional = z.preprocess(
  */
 export const AdvancedSearchSchema = z
   .object({
-    ...SharedSearchRegistrationFields,
-    column: SearchStringOptional.describe("Column to search"),
-    columnName: SearchStringOptional.describe("Alias for column"),
-    column_name: SearchStringOptional.describe("Alias for column"),
-    col: SearchStringOptional.describe("Alias for column"),
-    field: SearchStringOptional.describe("Alias for column"),
-    columns: SearchColumnListOptional.describe("Alias for column"),
-    columnNames: SearchColumnListOptional.describe("Alias for column"),
-    column_names: SearchColumnListOptional.describe("Alias for column"),
-    cols: SearchColumnListOptional.describe("Alias for column"),
-    fields: SearchColumnListOptional.describe("Alias for column"),
-    searchTerm: SearchStringOptional.describe(
+    ...SharedDirectSearchRegistrationFields,
+    column: DirectRegStringOptional.describe("Column to search"),
+    columnName: DirectRegStringOptional.describe("Alias for column"),
+    column_name: DirectRegStringOptional.describe("Alias for column"),
+    col: DirectRegStringOptional.describe("Alias for column"),
+    field: DirectRegStringOptional.describe("Alias for column"),
+    columns: DirectRegStringOrArrayOptional.describe("Alias for column"),
+    columnNames: DirectRegStringOrArrayOptional.describe("Alias for column"),
+    column_names: DirectRegStringOrArrayOptional.describe("Alias for column"),
+    cols: DirectRegStringOrArrayOptional.describe("Alias for column"),
+    fields: DirectRegStringOrArrayOptional.describe("Alias for column"),
+    searchTerm: DirectRegStringOptional.describe(
       "Search term (max 1000 characters)",
     ),
-    search_term: SearchStringOptional.describe("Alias for searchTerm"),
-    query: SearchStringOptional.describe("Alias for searchTerm"),
-    search: SearchStringOptional.describe("Alias for searchTerm"),
-    term: SearchStringOptional.describe("Alias for searchTerm"),
-    q: SearchStringOptional.describe("Alias for searchTerm"),
-    text: SearchStringOptional.describe("Alias for searchTerm"),
-    value: SearchStringOptional.describe("Alias for searchTerm"),
-    techniques: AdvancedTechniquesOptional.describe(
+    search_term: DirectRegStringOptional.describe("Alias for searchTerm"),
+    query: DirectRegStringOptional.describe("Alias for searchTerm"),
+    search: DirectRegStringOptional.describe("Alias for searchTerm"),
+    term: DirectRegStringOptional.describe("Alias for searchTerm"),
+    q: DirectRegStringOptional.describe("Alias for searchTerm"),
+    text: DirectRegStringOptional.describe("Alias for searchTerm"),
+    value: DirectRegStringOptional.describe("Alias for searchTerm"),
+    techniques: DirectRegStringArrayOptional.describe(
       "Search techniques to use (exact, fuzzy, phonetic)",
     ),
-    technique: AdvancedTechniquesOptional.describe("Alias for techniques"),
-    methods: AdvancedTechniquesOptional.describe("Alias for techniques"),
-    method: AdvancedTechniquesOptional.describe("Alias for techniques"),
-    fuzzyThreshold: AdvancedThresholdOptional.describe(
+    technique: DirectRegStringOrArrayOptional.describe("Alias for techniques"),
+    methods: DirectRegStringArrayOptional.describe("Alias for techniques"),
+    method: DirectRegStringOrArrayOptional.describe("Alias for techniques"),
+    fuzzyThreshold: DirectRegNumberOptional.describe(
       "Fuzzy match similarity threshold (0-1). Lower values are more lenient: 0.3-0.4 for loose matching (e.g., 'laptob' matches 'laptop'), 0.6-0.8 for strict matching.",
     ),
-    fuzzy_threshold: AdvancedThresholdOptional.describe(
+    fuzzy_threshold: DirectRegNumberOptional.describe(
       "Alias for fuzzyThreshold",
     ),
-    threshold: AdvancedThresholdOptional.describe("Alias for fuzzyThreshold"),
-    minSimilarity: AdvancedThresholdOptional.describe(
+    threshold: DirectRegNumberOptional.describe("Alias for fuzzyThreshold"),
+    minSimilarity: DirectRegNumberOptional.describe(
       "Alias for fuzzyThreshold",
     ),
-    min_similarity: AdvancedThresholdOptional.describe(
+    min_similarity: DirectRegNumberOptional.describe(
       "Alias for fuzzyThreshold",
     ),
-    similarityThreshold: AdvancedThresholdOptional.describe(
+    similarityThreshold: DirectRegNumberOptional.describe(
       "Alias for fuzzyThreshold",
     ),
-    similarity_threshold: AdvancedThresholdOptional.describe(
+    similarity_threshold: DirectRegNumberOptional.describe(
       "Alias for fuzzyThreshold",
     ),
-    includeFacets: AdvancedFacetsOptional.describe(
+    includeFacets: DirectRegBooleanOptional.describe(
       "Return match counts per type",
     ),
-    include_facets: AdvancedFacetsOptional.describe("Alias for includeFacets"),
-    facets: AdvancedFacetsOptional.describe("Alias for includeFacets"),
-    returnFacets: AdvancedFacetsOptional.describe("Alias for includeFacets"),
-    return_facets: AdvancedFacetsOptional.describe("Alias for includeFacets"),
+    include_facets: DirectRegBooleanOptional.describe(
+      "Alias for includeFacets",
+    ),
+    facets: DirectRegBooleanOptional.describe("Alias for includeFacets"),
+    returnFacets: DirectRegBooleanOptional.describe("Alias for includeFacets"),
+    return_facets: DirectRegBooleanOptional.describe("Alias for includeFacets"),
   })
   .strict();
 
-/** Post-preprocess strict schema for `sqlite_advanced_search`. */
+/** Direct MCP post-preprocess strict schema for `sqlite_advanced_search`. */
+export const AdvancedSearchDirectPostPreprocessSchema = z
+  .object({
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
+    schema: DirectRegStringOptional.describe("Optional database schema alias"),
+    column: z
+      .string()
+      .min(1, "Column name is required")
+      .refine((c) => c.trim().length > 0, {
+        message: "Column name cannot be empty",
+      })
+      .describe("Column to search"),
+    searchTerm: z
+      .string()
+      .max(1000, "Search term is too long")
+      .describe("Search term"),
+    techniques: z
+      .preprocess(
+        regexDirectNullToUndefined,
+        z
+          .array(z.string())
+          .min(1, "techniques cannot be empty")
+          .optional()
+          .default(["exact", "fuzzy", "phonetic"]),
+      )
+      .describe("Search techniques to use"),
+    fuzzyThreshold: z
+      .preprocess(
+        regexDirectNullToUndefined,
+        z
+          .number()
+          .min(0)
+          .max(1)
+          .optional()
+          .default(0.6)
+          .describe(
+            "Fuzzy match similarity threshold (0-1). Lower values are more lenient: 0.3-0.4 for loose matching (e.g., 'laptob' matches 'laptop'), 0.6-0.8 for strict matching.",
+          ),
+      ),
+    conditions: DirectSearchConditionsPostOptional.describe(
+      "Optional WHERE conditions",
+    ),
+    whereClause: DirectSearchWhereClausePostField,
+    limit: z
+      .preprocess(
+        regexDirectNullToUndefined,
+        z.number().int().min(1).max(1000).optional().default(100),
+      )
+      .describe("Maximum number of results to return"),
+    offset: z
+      .preprocess(regexDirectNullToUndefined, z.number().int().min(0).optional())
+      .describe("Offset for pagination"),
+    includeFacets: z
+      .preprocess(
+        regexDirectNullToUndefined,
+        z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Return match counts per type"),
+      ),
+  })
+  .strict();
+
+/** Code Mode post-preprocess strict schema for `sqlite_advanced_search`. */
 export const AdvancedSearchPostPreprocessSchema = z
   .object({
     table: z
@@ -151,7 +235,10 @@ export const AdvancedSearchPostPreprocessSchema = z
     conditions: SearchConditionsOptional.describe("Optional WHERE conditions"),
     whereClause: SearchWhereClausePostField,
     limit: z
-      .preprocess(coerceNumber, z.number().int().min(1).max(1000).optional().default(100))
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(1000).optional().default(100),
+      )
       .describe("Maximum number of results to return"),
     offset: SearchOffsetOptional.describe("Offset for pagination"),
     includeFacets: z.preprocess(
@@ -165,8 +252,14 @@ export const AdvancedSearchPostPreprocessSchema = z
   })
   .strict();
 
-/** Full handler validation schema for `sqlite_advanced_search`. */
+/** Direct MCP handler validation schema for `sqlite_advanced_search`. */
 export const AdvancedSearchValidationSchema = z.preprocess(
+  preprocessAdvancedDirectParams,
+  AdvancedSearchDirectPostPreprocessSchema,
+);
+
+/** Code Mode handler validation schema for `sqlite_advanced_search`. */
+export const AdvancedSearchCodeModeValidationSchema = z.preprocess(
   preprocessAdvancedToolInput,
   AdvancedSearchPostPreprocessSchema,
 );

@@ -1,6 +1,7 @@
 /**
- * Dual-Schema Preprocessing Helpers for Advanced & Hybrid Search
+ * Code Mode Preprocessing Helpers for Advanced & Hybrid Search
  *
+ * Cycle-free Code Mode preprocessors (no imports from `tools/` or `codemode/`).
  * Normalizes aliases, snake_case keys, explicit `schema` qualification, tuple/Map
  * inputs, and non-plain-object guards prior to strict post-preprocess Zod parsing.
  */
@@ -10,11 +11,13 @@ import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
-import { unwrapTextTupleOrMapParams } from "../../tools/text/helpers.js";
 import {
-  hasNonPlainObjectValue,
-  promoteMissingStringAlias,
-} from "./regex-preprocess.js";
+  hasCodeModeDirtySearchValue,
+  hasOwnProtoOrSymbols,
+  unwrapAdvancedHybridContainer,
+} from "./search-advanced-hybrid-codemode-helpers.js";
+import { INVALID_ADVANCED_HYBRID_INPUT } from "./search-advanced-hybrid-direct-preprocess.js";
+import { promoteMissingStringAlias } from "./regex-preprocess.js";
 import {
   deriveTableFromQualifiedColumn,
   isBigIntTypedArray,
@@ -26,10 +29,7 @@ import {
   unwrapSingleColumnValue,
 } from "./search-helpers.js";
 
-/** Sentinel value returned when input contains disallowed non-plain JS objects. */
-export const INVALID_ADVANCED_HYBRID_INPUT = Symbol(
-  "INVALID_ADVANCED_HYBRID_INPUT",
-);
+export { INVALID_ADVANCED_HYBRID_INPUT };
 
 const ADVANCED_CONSUMED_ALIASES = [
   "database",
@@ -112,20 +112,15 @@ const HYBRID_CONSUMED_ALIASES = [
   "where",
 ] as const;
 
-const HYBRID_VECTOR_KEYS = new Set<string>([
-  "queryVector",
-  "query_vector",
-  "embedding",
-  "vec",
-  "vector",
-]);
-
 function normalizeCamelCaseKeys(
   val: Record<string, unknown>,
 ): Record<string, unknown> {
   const res: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
-    res[k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase())] = v;
+    const camel = k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase());
+    if (k === camel || !(camel in res)) {
+      res[camel] = v;
+    }
   }
   return res;
 }
@@ -204,42 +199,20 @@ function qualifyTableWithExplicitSchema(
   return qualifyWithSchema(rawSchema, rawTable);
 }
 
-function isAllowedHybridVectorValue(val: unknown): boolean {
-  if (
-    isNumericTypedArray(val) ||
-    isBigIntTypedArray(val) ||
-    isBinaryBufferOrView(val)
-  ) {
-    return true;
-  }
-  return !hasNonPlainObjectValue(val);
-}
-
-function hasHybridNonPlainObjectValue(val: unknown): boolean {
-  if (val === null || val === undefined || typeof val !== "object") {
-    return false;
-  }
-  if (isRecord(val)) {
-    for (const [k, v] of Object.entries(val)) {
-      if (HYBRID_VECTOR_KEYS.has(k)) {
-        if (!isAllowedHybridVectorValue(v)) {
-          return true;
-        }
-      } else if (hasNonPlainObjectValue(v)) {
-        return true;
-      }
-    }
-    return false;
-  }
-  return hasNonPlainObjectValue(val);
-}
-
 /**
- * Preprocess `sqlite_advanced_search` input before strict post-preprocess validation.
+ * Preprocess `sqlite_advanced_search` Code Mode input before strict post-preprocess validation.
  */
 export function preprocessAdvancedToolInput(rawVal: unknown): unknown {
-  const val = unwrapTextTupleOrMapParams(rawVal, "advancedSearch");
-  if (hasNonPlainObjectValue(rawVal) || hasNonPlainObjectValue(val)) {
+  if (
+    typeof rawVal === "symbol" ||
+    typeof rawVal === "function" ||
+    (typeof rawVal === "object" && rawVal !== null && hasOwnProtoOrSymbols(rawVal)) ||
+    hasCodeModeDirtySearchValue(rawVal, false)
+  ) {
+    return INVALID_ADVANCED_HYBRID_INPUT;
+  }
+  const val = unwrapAdvancedHybridContainer(rawVal, "advanced");
+  if (hasCodeModeDirtySearchValue(val, false)) {
     return INVALID_ADVANCED_HYBRID_INPUT;
   }
   if (!isRecord(val)) {
@@ -320,11 +293,18 @@ export function preprocessAdvancedToolInput(rawVal: unknown): unknown {
 }
 
 /**
- * Preprocess `sqlite_hybrid_search` input before strict post-preprocess validation.
+ * Preprocess `sqlite_hybrid_search` Code Mode input before strict post-preprocess validation.
  */
 export function preprocessHybridToolInput(rawVal: unknown): unknown {
-  const val = unwrapTextTupleOrMapParams(rawVal, "hybridSearch");
-  if (hasHybridNonPlainObjectValue(val)) {
+  if (
+    typeof rawVal === "symbol" ||
+    typeof rawVal === "function" ||
+    (typeof rawVal === "object" && rawVal !== null && hasOwnProtoOrSymbols(rawVal))
+  ) {
+    return INVALID_ADVANCED_HYBRID_INPUT;
+  }
+  const val = unwrapAdvancedHybridContainer(rawVal, "hybrid");
+  if (hasCodeModeDirtySearchValue(val, true)) {
     return INVALID_ADVANCED_HYBRID_INPUT;
   }
   if (!isRecord(val)) {

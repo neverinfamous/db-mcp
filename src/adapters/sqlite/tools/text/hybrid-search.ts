@@ -61,9 +61,13 @@ export function createHybridSearchTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: HybridSearchOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Hybrid Search"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const ctx = await resolveHybridSearchContext(adapter, params);
+        const ctx = await resolveHybridSearchContext(
+          adapter,
+          params,
+          context.isCodeMode === true,
+        );
         const {
           input,
           rawQuery,

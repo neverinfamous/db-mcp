@@ -12,7 +12,12 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
-import { AdvancedSearchValidationSchema } from "../../schemas/text.js";
+import {
+  AdvancedSearchCodeModeValidationSchema,
+  AdvancedSearchValidationSchema,
+  extractDirectAdvancedDottedContext,
+} from "../../schemas/text.js";
+import { resolveDirectSingleColumnTarget } from "./regex-target.js";
 import { resolveTextSchemaTarget } from "./helpers-schema-target.js";
 import { getSchemaTableHint } from "./search-query.js";
 import {
@@ -38,7 +43,60 @@ export interface ResolvedAdvancedSearchContext {
 export async function resolveAdvancedSearchContext(
   adapter: SqliteAdapter,
   rawParams: unknown,
+  isCodeMode = false,
 ): Promise<ResolvedAdvancedSearchContext> {
+  if (!isCodeMode) {
+    const input = AdvancedSearchValidationSchema.parse(rawParams);
+    for (const technique of input.techniques) {
+      if (
+        !VALID_SEARCH_TECHNIQUES.includes(
+          technique as (typeof VALID_SEARCH_TECHNIQUES)[number],
+        )
+      ) {
+        throw new ValidationError(
+          `Invalid technique '${technique}'. Must be one of: ${VALID_SEARCH_TECHNIQUES.join(", ")}`,
+        );
+      }
+    }
+    const techniques = Array.from(new Set(input.techniques));
+    const resolved = await resolveDirectSingleColumnTarget(
+      adapter,
+      rawParams,
+      {
+        table: input.table,
+        column: input.column,
+        schema: input.schema,
+      },
+      extractDirectAdvancedDottedContext,
+      true,
+    );
+    input.table = resolved.table;
+    input.column = resolved.column;
+    const tableCheck = resolved.tableCheck;
+    const table = formatRegexTable(input.table, tableCheck);
+    const validColumns = await getTableColumnSet(adapter, tableCheck);
+    const bareCol = resolveBareColumnName(
+      resolved.resolvedCol,
+      tableCheck.table,
+      validColumns,
+      tableCheck.schema,
+    );
+    const column =
+      !validColumns.has(bareCol.toLowerCase()) &&
+      ["rowid", "_rowid_", "oid"].includes(bareCol.toLowerCase())
+        ? bareCol.toLowerCase()
+        : quoteSingleIdentifier(bareCol);
+
+    return {
+      input,
+      techniques,
+      tableCheck,
+      table,
+      validColumns,
+      column,
+    };
+  }
+
   const params = unwrapTextTupleOrMapParams(rawParams, "advancedSearch");
   const rawTechniquesParam: unknown =
     typeof params === "object" && params !== null
@@ -71,10 +129,10 @@ export async function resolveAdvancedSearchContext(
     params !== null
       ? String(Reflect.get(params, shiftedSearchSource))
       : undefined;
-  let input: ReturnType<typeof AdvancedSearchValidationSchema.parse>;
+  let input: ReturnType<typeof AdvancedSearchCodeModeValidationSchema.parse>;
   let deferredParseError: Error | undefined;
   try {
-    input = AdvancedSearchValidationSchema.parse(params);
+    input = AdvancedSearchCodeModeValidationSchema.parse(params);
   } catch (parseErr: unknown) {
     if (
       parseErr instanceof Error &&
@@ -85,7 +143,7 @@ export async function resolveAdvancedSearchContext(
       typeof params === "object" &&
       params !== null
     ) {
-      input = AdvancedSearchValidationSchema.parse({
+      input = AdvancedSearchCodeModeValidationSchema.parse({
         ...(params as Record<string, unknown>),
         [shiftedSearchSource]: shiftedSearchSource === "limit" ? 100 : 0.6,
       });

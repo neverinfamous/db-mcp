@@ -91,7 +91,7 @@ function foldCandidateWithSchema(
   return `${quoteSingleIdentifier(cleanSchema)}.${quoteSingleIdentifier(rawTable)}`;
 }
 
-async function resolveDirectDottedColumn(
+export async function resolveDirectDottedColumn(
   adapter: SqliteAdapter,
   rawDottedCol: string,
   cleanSchema?: string,
@@ -138,7 +138,7 @@ async function resolveDirectDottedColumn(
   return firstTableMatch;
 }
 
-async function validateDirectSchema(
+export async function validateDirectSchema(
   adapter: SqliteAdapter,
   schema: string | undefined,
 ): Promise<string | undefined> {

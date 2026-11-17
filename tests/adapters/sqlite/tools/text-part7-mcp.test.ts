@@ -7,7 +7,7 @@
  * and explicit `schema` resolution over `McpServer` + `Client` + `InMemoryTransport`.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -177,6 +177,10 @@ describe("Text Part 7 MCP End-to-End Tests (advanced_search & hybrid_search)", (
       version: "1.0.0",
     });
     await client.connect(clientTransport);
+  });
+
+  afterEach(() => {
+    clearToolScopes();
   });
 
   afterAll(async () => {
@@ -481,39 +485,82 @@ describe("Text Part 7 MCP End-to-End Tests (advanced_search & hybrid_search)", (
     expect(bothZeroWeights["success"]).toBe(false);
     expect(bothZeroWeights["code"]).toBe("VALIDATION_ERROR");
 
-    const { data: negWeight } = await callToolJson("sqlite_hybrid_search", {
-      table: "mcp_hyb_docs",
-      query: "SQLite",
-      ftsWeight: -0.5,
-    });
+    const { raw: negWeightRaw, data: negWeight } = await callToolJson(
+      "sqlite_hybrid_search",
+      {
+        table: "mcp_hyb_docs",
+        query: "SQLite",
+        ftsWeight: -0.5,
+      },
+    );
+    expect(negWeightRaw.isError).not.toBe(true);
     expect(negWeight["success"]).toBe(false);
     expect(negWeight["code"]).toBe("VALIDATION_ERROR");
+    expect(typeof negWeight["recoverable"]).toBe("boolean");
 
-    const { data: emptyVec } = await callToolJson("sqlite_hybrid_search", {
-      table: "mcp_hyb_docs",
-      vectorColumn: "embedding",
-      queryVector: [],
-    });
+    const { raw: emptyVecRaw, data: emptyVec } = await callToolJson(
+      "sqlite_hybrid_search",
+      {
+        table: "mcp_hyb_docs",
+        vectorColumn: "embedding",
+        queryVector: [],
+      },
+    );
+    expect(emptyVecRaw.isError).not.toBe(true);
     expect(emptyVec["success"]).toBe(false);
     expect(emptyVec["code"]).toBe("VALIDATION_ERROR");
+    expect(typeof emptyVec["recoverable"]).toBe("boolean");
 
-    const { data: invalidTech } = await callToolJson("sqlite_advanced_search", {
-      table: "mcp_adv_products",
-      column: "name",
-      searchTerm: "Laptop",
-      techniques: ["like"],
-    });
+    const { raw: invalidTechRaw, data: invalidTech } = await callToolJson(
+      "sqlite_advanced_search",
+      {
+        table: "mcp_adv_products",
+        column: "name",
+        searchTerm: "Laptop",
+        techniques: ["like"],
+      },
+    );
+    expect(invalidTechRaw.isError).not.toBe(true);
     expect(invalidTech["success"]).toBe(false);
     expect(invalidTech["code"]).toBe("VALIDATION_ERROR");
+    expect(typeof invalidTech["recoverable"]).toBe("boolean");
 
-    const { data: badThreshold } = await callToolJson("sqlite_advanced_search", {
-      table: "mcp_adv_products",
-      column: "name",
-      searchTerm: "Laptop",
-      fuzzyThreshold: 1.5,
-    });
+    const { raw: badThresholdRaw, data: badThreshold } = await callToolJson(
+      "sqlite_advanced_search",
+      {
+        table: "mcp_adv_products",
+        column: "name",
+        searchTerm: "Laptop",
+        fuzzyThreshold: 1.5,
+      },
+    );
+    expect(badThresholdRaw.isError).not.toBe(true);
     expect(badThreshold["success"]).toBe(false);
     expect(badThreshold["code"]).toBe("VALIDATION_ERROR");
+    expect(typeof badThreshold["recoverable"]).toBe("boolean");
+
+    for (const advBoundaryArgs of [
+      { table: "mcp_adv_products", column: "name", searchTerm: "Laptop", limit: 0 },
+      { table: "mcp_adv_products", column: "name", searchTerm: "Laptop", limit: 1001 },
+      { table: "mcp_adv_products", column: "name", searchTerm: "Laptop", offset: -1 },
+      { table: "mcp_adv_products", column: "name", searchTerm: "Laptop", techniques: [] },
+      { table: "mcp_adv_products", column: "name", searchTerm: "Laptop", conditions: [] },
+      {
+        table: "mcp_adv_products",
+        column: "name",
+        searchTerm: "Laptop",
+        conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+      },
+    ]) {
+      const { raw: advRaw, data: advBoundary } = await callToolJson(
+        "sqlite_advanced_search",
+        advBoundaryArgs,
+      );
+      expect(advRaw.isError).not.toBe(true);
+      expect(advBoundary["success"]).toBe(false);
+      expect(advBoundary["code"]).toBe("VALIDATION_ERROR");
+      expect(typeof advBoundary["recoverable"]).toBe("boolean");
+    }
   });
 
   it("enforces explicit schema resolution, strict unknown-key rejection, and boundary validations", async () => {
@@ -592,22 +639,51 @@ describe("Text Part 7 MCP End-to-End Tests (advanced_search & hybrid_search)", (
     expect(hybDottedSchema["code"]).toBe("INVALID_IDENTIFIER");
 
     // Strict unknown key rejection & out-of-range numeric validation
-    const { data: advUnknown } = await callToolJson("sqlite_advanced_search", {
-      table: "mcp_adv_products",
-      column: "name",
-      searchTerm: "Laptop",
-      unexpectedFlag: true,
-    });
+    const { raw: advUnknownRaw, data: advUnknown } = await callToolJson(
+      "sqlite_advanced_search",
+      {
+        table: "mcp_adv_products",
+        column: "name",
+        searchTerm: "Laptop",
+        unexpectedFlag: true,
+      },
+    );
+    expect(advUnknownRaw.isError).toBe(true);
     expect(advUnknown["success"]).toBe(false);
     expect(advUnknown["code"]).toBe("VALIDATION_ERROR");
 
-    const { data: hybBadK } = await callToolJson("sqlite_hybrid_search", {
-      table: "mcp_hyb_docs",
-      query: "SQLite",
-      rrfK: 0,
-    });
+    const { raw: hybBadKRaw, data: hybBadK } = await callToolJson(
+      "sqlite_hybrid_search",
+      {
+        table: "mcp_hyb_docs",
+        query: "SQLite",
+        rrfK: 0,
+      },
+    );
+    expect(hybBadKRaw.isError).not.toBe(true);
     expect(hybBadK["success"]).toBe(false);
     expect(hybBadK["code"]).toBe("VALIDATION_ERROR");
+    expect(typeof hybBadK["recoverable"]).toBe("boolean");
+
+    for (const hybBoundaryArgs of [
+      { table: "mcp_hyb_docs", query: "SQLite", limit: 0 },
+      { table: "mcp_hyb_docs", query: "SQLite", offset: -1 },
+      { table: "mcp_hyb_docs", query: "SQLite", conditions: [] },
+      {
+        table: "mcp_hyb_docs",
+        query: "SQLite",
+        conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+      },
+    ]) {
+      const { raw: hybRaw, data: hybBoundary } = await callToolJson(
+        "sqlite_hybrid_search",
+        hybBoundaryArgs,
+      );
+      expect(hybRaw.isError).not.toBe(true);
+      expect(hybBoundary["success"]).toBe(false);
+      expect(hybBoundary["code"]).toBe("VALIDATION_ERROR");
+      expect(typeof hybBoundary["recoverable"]).toBe("boolean");
+    }
 
     const { data: hybUnsafe } = await callToolJson("sqlite_hybrid_search", {
       table: "mcp_hyb_docs",
@@ -637,6 +713,116 @@ describe("Text Part 7 MCP End-to-End Tests (advanced_search & hybrid_search)", (
     });
     expect(hybShadow["success"]).toBe(false);
     expect(hybShadow["code"]).toBe("SHADOW_TABLE_PROTECTED");
+  });
+
+  it("rejects Code Mode coercions at registration and gates Code Mode heuristics on Direct MCP", async () => {
+    const advCoercions: Record<string, unknown>[] = [
+      { table: "mcp_adv_products", column: "name", searchTerm: "Laptop", fuzzyThreshold: "0.5" },
+      { table: "mcp_adv_products", column: "name", searchTerm: "Laptop", includeFacets: "yes" },
+      { table: "mcp_adv_products", column: "name", searchTerm: "Laptop", limit: "5" },
+      { table: "mcp_adv_products", column: "name", searchTerm: "Laptop", techniques: "exact,fuzzy" },
+    ];
+    for (const args of advCoercions) {
+      const { raw, data } = await callToolJson("sqlite_advanced_search", args);
+      expect(raw.isError).toBe(true);
+      expect(data["success"]).toBe(false);
+      expect(data["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    const hybCoercions: Record<string, unknown>[] = [
+      { table: "mcp_hyb_docs", query: "SQLite", rrfK: "10" },
+      { table: "mcp_hyb_docs", vectorColumn: "embedding", queryVector: "1,0,0,0" },
+    ];
+    for (const args of hybCoercions) {
+      const { raw, data } = await callToolJson("sqlite_hybrid_search", args);
+      expect(raw.isError).toBe(true);
+      expect(data["success"]).toBe(false);
+      expect(data["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Code Mode heuristics are NOT active over Direct MCP
+    const { raw: advSplitOmittedColRaw, data: advSplitOmittedCol } =
+      await callToolJson("sqlite_advanced_search", {
+        table: "mcp_adv_products.name",
+        searchTerm: "Laptop",
+      });
+    expect(advSplitOmittedColRaw.isError).not.toBe(true);
+    expect(advSplitOmittedCol["success"]).toBe(false);
+    expect(advSplitOmittedCol["code"]).toBe("VALIDATION_ERROR");
+
+    const { raw: advSplitRaw, data: advSplit } = await callToolJson(
+      "sqlite_advanced_search",
+      {
+        table: "mcp_adv_products.name",
+        column: "name",
+        searchTerm: "Laptop",
+      },
+    );
+    expect(advSplitRaw.isError).not.toBe(true);
+    expect(advSplit["success"]).toBe(false);
+    expect(advSplit["code"]).toBe("TABLE_NOT_FOUND");
+
+    const { raw: advSwapRaw, data: advSwap } = await callToolJson(
+      "sqlite_advanced_search",
+      {
+        schema: "mcp_adv_products",
+        table: "main",
+        column: "name",
+        searchTerm: "Laptop",
+      },
+    );
+    expect(advSwapRaw.isError).not.toBe(true);
+    expect(advSwap["success"]).toBe(false);
+    expect(advSwap["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const { raw: hybSplitRaw, data: hybSplit } = await callToolJson(
+      "sqlite_hybrid_search",
+      {
+        table: "mcp_hyb_docs.embedding",
+        queryVector: [1.0, 0.0, 0.0, 0.0],
+      },
+    );
+    expect(hybSplitRaw.isError).not.toBe(true);
+    expect(hybSplit["success"]).toBe(false);
+    expect(hybSplit["code"]).toBe("TABLE_NOT_FOUND");
+
+    const { raw: hybSwapRaw, data: hybSwap } = await callToolJson(
+      "sqlite_hybrid_search",
+      {
+        table: "mcp_hyb_docs",
+        vectorColumn: "SQLite",
+        query: "embedding",
+        queryVector: [1.0, 0.0, 0.0, 0.0],
+      },
+    );
+    expect(hybSwapRaw.isError).not.toBe(true);
+    expect(hybSwap["success"]).toBe(false);
+    expect(hybSwap["code"]).toBe("COLUMN_NOT_FOUND");
+
+    // Legitimate omitted-table dotted column targets resolve in Direct MCP
+    const { raw: advOmittedRaw, data: advOmitted } = await callToolJson(
+      "sqlite_advanced_search",
+      {
+        column: "mcp_adv_products.name",
+        searchTerm: "Laptop",
+      },
+    );
+    expect(advOmittedRaw.isError).not.toBe(true);
+    expect(advOmitted["success"]).toBe(true);
+    expect(advOmitted["matchCount"]).toBe(1);
+
+    const { raw: hybOmittedRaw, data: hybOmitted } = await callToolJson(
+      "sqlite_hybrid_search",
+      {
+        vectorColumn: "mcp_hyb_docs.embedding",
+        ftsTable: "mcp_hyb_docs_fts",
+        query: "SQLite",
+        queryVector: [1.0, 0.0, 0.0, 0.0],
+      },
+    );
+    expect(hybOmittedRaw.isError).not.toBe(true);
+    expect(hybOmitted["success"]).toBe(true);
+    expect(getRecordsArray(hybOmitted, "results").length).toBeGreaterThan(0);
   });
 
   it("rejects non-plain JS objects except TypedArray queryVector slots on direct handler calls", async () => {

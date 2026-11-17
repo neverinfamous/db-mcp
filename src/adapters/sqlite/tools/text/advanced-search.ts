@@ -57,7 +57,7 @@ export function createAdvancedSearchTool(
     outputSchema: AdvancedSearchOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Advanced Search"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const {
           input,
@@ -66,7 +66,11 @@ export function createAdvancedSearchTool(
           table,
           validColumns,
           column,
-        } = await resolveAdvancedSearchContext(adapter, params);
+        } = await resolveAdvancedSearchContext(
+          adapter,
+          params,
+          context.isCodeMode === true,
+        );
 
         // Validate conditions/whereClause even when searchTerm is whitespace-only
         const { whereSql, whereParams } = await buildRegexWhereClause(
