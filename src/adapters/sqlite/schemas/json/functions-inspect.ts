@@ -196,7 +196,10 @@ export const JsonExtractValidationSchema = z.preprocess(
 export type JsonExtractInput = z.infer<typeof JsonExtractValidationSchema>;
 
 export const JSON_TYPE_ALIAS_GROUPS = JSON_EXTRACT_ALIAS_GROUPS;
-export const preprocessJsonTypeInput = preprocessJsonInspectInput;
+export const preprocessJsonTypeInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => preprocessJsonInspectInput(rawVal, isCodeMode);
 
 export const JsonTypeSchema = z
   .object({
@@ -208,13 +211,16 @@ export const JsonTypeSchema = z
 
 export const JsonTypePostPreprocessSchema = JsonExtractPostPreprocessSchema;
 export const JsonTypeValidationSchema = z.preprocess(
-  preprocessJsonTypeInput,
+  (val) => preprocessJsonTypeInput(val, false),
   JsonTypePostPreprocessSchema,
 );
 export type JsonTypeInput = z.infer<typeof JsonTypeValidationSchema>;
 
 export const JSON_ARRAY_LENGTH_ALIAS_GROUPS = JSON_EXTRACT_ALIAS_GROUPS;
-export const preprocessJsonArrayLengthInput = preprocessJsonInspectInput;
+export const preprocessJsonArrayLengthInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => preprocessJsonInspectInput(rawVal, isCodeMode);
 
 export const JsonArrayLengthSchema = z
   .object({
@@ -227,7 +233,7 @@ export const JsonArrayLengthSchema = z
 export const JsonArrayLengthPostPreprocessSchema =
   JsonExtractPostPreprocessSchema;
 export const JsonArrayLengthValidationSchema = z.preprocess(
-  preprocessJsonArrayLengthInput,
+  (val) => preprocessJsonArrayLengthInput(val, false),
   JsonArrayLengthPostPreprocessSchema,
 );
 export type JsonArrayLengthInput = z.infer<
@@ -253,7 +259,7 @@ export const JsonKeysSchema = z
 
 export const JsonKeysPostPreprocessSchema = JsonExtractPostPreprocessSchema;
 export const JsonKeysValidationSchema = z.preprocess(
-  preprocessJsonKeysInput,
+  (val) => preprocessJsonKeysInput(val),
   JsonKeysPostPreprocessSchema,
 );
 export type JsonKeysInput = z.infer<typeof JsonKeysValidationSchema>;

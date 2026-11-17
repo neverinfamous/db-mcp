@@ -440,6 +440,50 @@ describe("Dual-Schema JSON Type & ArrayLength Contracts", () => {
       });
       const parsedBlankPath = suite.postSchema.parse(preBlankPath);
       expect(parsedBlankPath.path).toBe("   ");
+
+      // Direct MCP (isCodeMode = false) preserves literal schema/table and rejects 2-tuples;
+      // Code Mode (isCodeMode = true) swaps main/temp and unpacks [schema, table] 2-tuples.
+      expect(
+        suite.preprocess({
+          schema: "docs_tbl",
+          table: "main",
+          column: "doc",
+        }),
+      ).toEqual({
+        table: "docs_tbl.main",
+        column: "doc",
+      });
+      expect(
+        suite.preprocess(
+          {
+            schema: "docs_tbl",
+            table: "main",
+            column: "doc",
+          },
+          true,
+        ),
+      ).toEqual({
+        table: "main.docs_tbl",
+        column: "doc",
+      });
+      expect(
+        typeof suite.preprocess({
+          table: ["aux", "ext_docs"],
+          column: "payload",
+        }),
+      ).toBe("symbol");
+      expect(
+        suite.preprocess(
+          {
+            table: ["aux", "ext_docs"],
+            column: "payload",
+          },
+          true,
+        ),
+      ).toEqual({
+        table: "aux.ext_docs",
+        column: "payload",
+      });
     }
   });
 });
@@ -702,18 +746,102 @@ describe.each(["native", "wasm"] as const)(
           types: [],
         });
 
-          const dottedColOnly = extractToolPayload(
+        // Direct MCP must validate literal inputs strictly without Code Mode positional/swap heuristics
+        for (const directGuard of [
+          {
+            name: "sqlite_json_type" as const,
+            args: { table: "docs_tbl.doc" },
+            expectedCode: "VALIDATION_ERROR",
+          },
+          {
+            name: "sqlite_json_type" as const,
+            args: { table: "docs_tbl.doc", column: "doc" },
+            expectedCode: "TABLE_NOT_FOUND",
+          },
+          {
+            name: "sqlite_json_type" as const,
+            args: { schema: "docs_tbl", table: "main", column: "doc" },
+            expectedCode: "TABLE_NOT_FOUND",
+          },
+          {
+            name: "sqlite_json_type" as const,
+            args: { table: "docs_tbl.main", column: "doc" },
+            expectedCode: "TABLE_NOT_FOUND",
+          },
+          {
+            name: "sqlite_json_type" as const,
+            args: { table: "aux", column: "ext_docs", path: "payload" },
+            expectedCode: "INVALID_JSON_PATH",
+          },
+          {
+            name: "sqlite_json_type" as const,
+            args: { table: ["aux", "ext_docs"], column: "payload" },
+            expectedCode: "VALIDATION_ERROR",
+          },
+          {
+            name: "sqlite_json_array_length" as const,
+            args: { table: "docs_tbl.tags" },
+            expectedCode: "VALIDATION_ERROR",
+          },
+          {
+            name: "sqlite_json_array_length" as const,
+            args: { schema: "docs_tbl", table: "main", column: "tags" },
+            expectedCode: "TABLE_NOT_FOUND",
+          },
+          {
+            name: "sqlite_json_array_length" as const,
+            args: { table: "docs_tbl.main", column: "tags" },
+            expectedCode: "TABLE_NOT_FOUND",
+          },
+          {
+            name: "sqlite_json_array_length" as const,
+            args: { table: "aux", column: "ext_docs", path: "payload" },
+            expectedCode: "INVALID_JSON_PATH",
+          },
+        ]) {
+          const guardRes = extractToolPayload(
+            await pair.client.callTool({
+              name: directGuard.name,
+              arguments: directGuard.args,
+            }),
+          );
+          expect(guardRes, JSON.stringify(directGuard)).toMatchObject({
+            success: false,
+            code: directGuard.expectedCode,
+          });
+        }
+
+        // Attached DB explicit schema works in direct MCP
+        const attachedDirectType = extractToolPayload(
           await pair.client.callTool({
             name: "sqlite_json_type",
-            arguments: { table: "docs_tbl.doc" },
+            arguments: { schema: "aux", table: "ext_docs", column: "payload" },
           }),
         );
-        expect(dottedColOnly).toMatchObject({
+        expect(attachedDirectType).toMatchObject({
           success: true,
-          rowCount: 7,
+          rowCount: 1,
+          types: ["object"],
         });
 
-        // Dotted table.column shorthand with clean Map conditions in direct handler
+        const attachedDirectLen = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_array_length",
+            arguments: {
+              schema: "aux",
+              table: "ext_docs",
+              column: "payload",
+              path: "$.arr",
+            },
+          }),
+        );
+        expect(attachedDirectLen).toMatchObject({
+          success: true,
+          rowCount: 1,
+          lengths: [2],
+        });
+
+        // Dotted table.column shorthand with clean Map conditions is gated behind isCodeMode: true
         const directTools = adapter.getToolDefinitions();
         const directType = directTools.find(
           (t) => t.name === "sqlite_json_type",
@@ -726,7 +854,7 @@ describe.each(["native", "wasm"] as const)(
           requestId: "test-map-cond",
         };
         if (directType && directLen) {
-          const mapCondType = await directType.handler(
+          const directDottedTypeErr = await directType.handler(
             {
               table: "docs_tbl.doc",
               column: "$.arr",
@@ -734,10 +862,36 @@ describe.each(["native", "wasm"] as const)(
             },
             directCtx,
           );
+          expect(directDottedTypeErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const mapCondType = await directType.handler(
+            {
+              table: "docs_tbl.doc",
+              column: "$.arr",
+              conditions: new Map([["id", 1]]),
+            },
+            { ...directCtx, isCodeMode: true },
+          );
           expect(mapCondType).toMatchObject({
             success: true,
             rowCount: 1,
             types: ["array"],
+          });
+
+          const directDottedLenErr = await directLen.handler(
+            {
+              table: "docs_tbl.doc",
+              column: "$.arr",
+              conditions: new Map([["id", 1]]),
+            },
+            directCtx,
+          );
+          expect(directDottedLenErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
           });
 
           const mapCondLen = await directLen.handler(
@@ -746,7 +900,7 @@ describe.each(["native", "wasm"] as const)(
               column: "$.arr",
               conditions: new Map([["id", 1]]),
             },
-            directCtx,
+            { ...directCtx, isCodeMode: true },
           );
           expect(mapCondLen).toMatchObject({
             success: true,
@@ -754,18 +908,6 @@ describe.each(["native", "wasm"] as const)(
             lengths: [3],
           });
         }
-
-        const attachedShift = extractToolPayload(
-          await pair.client.callTool({
-            name: "sqlite_json_type",
-            arguments: { table: "aux", column: "ext_docs", path: "payload" },
-          }),
-        );
-        expect(attachedShift).toMatchObject({
-          success: true,
-          rowCount: 1,
-          types: ["object"],
-        });
 
         // 4. sqlite_json_array_length happy paths & edge cases
         const lengthsRes = extractToolPayload(
@@ -931,9 +1073,18 @@ describe.each(["native", "wasm"] as const)(
           requestId: "test-inspect-direct",
         };
         if (typeTool && lenTool) {
-          const tupleRes = await typeTool.handler(
+          const directTupleErr = await typeTool.handler(
             ["docs_tbl", "doc", "$.views"],
             ctx,
+          );
+          expect(directTupleErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const tupleRes = await typeTool.handler(
+            ["docs_tbl", "doc", "$.views"],
+            { ...ctx, isCodeMode: true },
           );
           expect(tupleRes).toMatchObject({
             success: true,
@@ -941,9 +1092,18 @@ describe.each(["native", "wasm"] as const)(
             types: ["integer", "integer", null, null, null, null, "invalid"],
           });
 
-          const setRes = await lenTool.handler(
+          const directSetErr = await lenTool.handler(
             { table: new Set(["docs_tbl", "tags", "$"]) },
             ctx,
+          );
+          expect(directSetErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const setRes = await lenTool.handler(
+            { table: new Set(["docs_tbl", "tags", "$"]) },
+            { ...ctx, isCodeMode: true },
           );
           expect(setRes).toMatchObject({
             success: true,
@@ -962,7 +1122,7 @@ describe.each(["native", "wasm"] as const)(
 
           const pollutedArrayRes = await typeTool.handler(
             Object.assign(["docs_tbl", "doc"], { extra: 1 }),
-            ctx,
+            { ...ctx, isCodeMode: true },
           );
           expect(pollutedArrayRes).toMatchObject({
             success: false,
@@ -975,7 +1135,7 @@ describe.each(["native", "wasm"] as const)(
                 extra: 1,
               }),
             },
-            ctx,
+            { ...ctx, isCodeMode: true },
           );
           expect(pollutedSetRes).toMatchObject({
             success: false,
@@ -992,6 +1152,26 @@ describe.each(["native", "wasm"] as const)(
           types: ["integer", "integer"],
         });
 
+        const cmDottedType = await api.json.type("docs_tbl.doc", "$.arr", { id: 1 });
+        expect(cmDottedType).toMatchObject({
+          success: true,
+          rowCount: 1,
+          types: ["array"],
+        });
+
+        const cmSwappedType = await api.json.type(
+          "docs_tbl",
+          "main",
+          "doc",
+          "$.title",
+          { id: 1 },
+        );
+        expect(cmSwappedType).toMatchObject({
+          success: true,
+          rowCount: 1,
+          types: ["text"],
+        });
+
         const cmAuxLen = await api.json.arrayLength(
           "aux",
           "ext_docs",
@@ -1002,6 +1182,26 @@ describe.each(["native", "wasm"] as const)(
           success: true,
           rowCount: 1,
           lengths: [2],
+        });
+
+        const cmDottedLen = await api.json.arrayLength("docs_tbl.tags", { id: 1 });
+        expect(cmDottedLen).toMatchObject({
+          success: true,
+          rowCount: 1,
+          lengths: [3],
+        });
+
+        const cmSwappedLen = await api.json.arrayLength(
+          "docs_tbl",
+          "main",
+          "tags",
+          "$",
+          { id: 1 },
+        );
+        expect(cmSwappedLen).toMatchObject({
+          success: true,
+          rowCount: 1,
+          lengths: [3],
         });
 
         const cmEmpty = await api.json.type({});

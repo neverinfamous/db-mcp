@@ -424,12 +424,15 @@ export function normalizeCleanMapCondition(val: unknown): unknown {
 }
 
 /** Preprocess `sqlite_json_type` and `sqlite_json_array_length` parameters. */
-export const preprocessJsonInspectInput = (rawVal: unknown): unknown => {
+export const preprocessJsonInspectInput = (
+  rawVal: unknown,
+  isCodeMode = true,
+): unknown => {
   if (
     !isPlainRecord(rawVal) ||
     Object.getOwnPropertySymbols(rawVal).length > 0
   ) {
-    return preprocessJsonExtractInput(rawVal, true);
+    return preprocessJsonExtractInput(rawVal, isCodeMode);
   }
   const working: Record<string, unknown> = { ...rawVal };
 
@@ -439,9 +442,13 @@ export const preprocessJsonInspectInput = (rawVal: unknown): unknown => {
     }
     const condVal = working[condKey];
     if (condVal !== undefined && !hasDirtyContainer(condVal)) {
-      const unwrappedMapCond = Array.isArray(condVal)
-        ? condVal.map(normalizeCleanMapCondition)
-        : normalizeCleanMapCondition(condVal);
+      const unwrappedMapCond: unknown = Array.isArray(condVal)
+        ? condVal.map((item: unknown): unknown =>
+            isCodeMode ? normalizeCleanMapCondition(item) : item,
+          )
+        : isCodeMode
+          ? normalizeCleanMapCondition(condVal)
+          : condVal;
       const normalized = resolveConditionsPolymorphism({
         conditions: unwrappedMapCond,
       });
@@ -474,7 +481,7 @@ export const preprocessJsonInspectInput = (rawVal: unknown): unknown => {
     break;
   }
 
-  const preprocessed = preprocessJsonExtractInput(working, true);
+  const preprocessed = preprocessJsonExtractInput(working, isCodeMode);
   if (
     preservedMultiArrayPath !== undefined &&
     isRecord(preprocessed) &&

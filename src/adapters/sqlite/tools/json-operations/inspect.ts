@@ -16,6 +16,7 @@ import { isJsonbSupported } from "../../json-utils.js";
 import {
   formatHandlerError,
   ValidationError,
+  type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import {
   JsonArrayLengthOutputSchema,
@@ -187,12 +188,23 @@ function safeUnwrapInspectTupleParam(params: unknown): unknown {
 async function parseJsonInspectParams(
   adapter: SqliteAdapter,
   params: unknown,
-  preprocessFn: (rawVal: unknown) => unknown,
+  preprocessFn: (rawVal: unknown, isCodeMode?: boolean) => unknown,
   postSchema: typeof JsonTypePostPreprocessSchema,
   validationSchema: typeof JsonTypeValidationSchema,
+  isCodeMode: boolean,
 ): Promise<JsonTypeInput> {
+  if (!isCodeMode) {
+    const pre = preprocessFn(params, false);
+    if (typeof pre === "symbol") {
+      return validationSchema.parse(pre);
+    }
+    return postSchema.parse(pre);
+  }
   const tupleUnwrapped = safeUnwrapInspectTupleParam(params);
-  let preprocessed = preprocessFn(tupleUnwrapped);
+  let preprocessed = preprocessFn(tupleUnwrapped, true);
+  if (typeof preprocessed === "symbol") {
+    return validationSchema.parse(preprocessed);
+  }
   if (isPlainInspectRecord(preprocessed)) {
     preprocessed = await resolveAttachedSchemaPositionalShift(
       adapter,
@@ -200,9 +212,118 @@ async function parseJsonInspectParams(
       "path",
     );
     preprocessed = await resolveDottedTableColumnParam(adapter, preprocessed);
-    return postSchema.parse(preprocessed);
+    return postSchema.parse(preprocessFn(preprocessed, true));
   }
   return validationSchema.parse(preprocessed);
+}
+
+async function resolveInspectJsonValidCheck(
+  adapter: SqliteAdapter,
+  safeColumn: string,
+): Promise<string> {
+  const health =
+    typeof adapter.getHealth === "function"
+      ? await adapter.getHealth()
+      : { version: "3.46.0" };
+  const version = health.version || "0.0.0";
+  const match = /^(\d+)\.(\d+)/.exec(version);
+  if (match && isJsonbSupported()) {
+    const major = parseInt(match[1] || "0", 10);
+    const minor = parseInt(match[2] || "0", 10);
+    if (major > 3 || (major === 3 && minor >= 45)) {
+      return `json_valid(${safeColumn}, 9)`;
+    }
+  }
+  return `json_valid(${safeColumn})`;
+}
+
+async function runJsonInspectQuery(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+  options: {
+    toolLabel: string;
+    preprocessFn: (rawVal: unknown, isCodeMode?: boolean) => unknown;
+    postSchema: typeof JsonTypePostPreprocessSchema;
+    validationSchema: typeof JsonTypeValidationSchema;
+    buildSelectSql: (
+      safeColumn: string,
+      jsonValidCheck: string,
+      safeTable: string,
+    ) => string;
+  },
+): Promise<
+  | { ok: true; rows: Record<string, unknown>[] }
+  | { ok: false; error: ErrorResponse }
+> {
+  const isCodeMode = context.isCodeMode === true;
+  const queryParams: unknown[] = [];
+  let input: JsonTypeInput;
+  try {
+    input = await parseJsonInspectParams(
+      adapter,
+      params,
+      options.preprocessFn,
+      options.postSchema,
+      options.validationSchema,
+      isCodeMode,
+    );
+  } catch (error: unknown) {
+    return { ok: false, error: formatHandlerError(error) };
+  }
+
+  try {
+    const path = input.path ?? "$";
+    validateJsonReadPath(path, options.toolLabel);
+
+    const tableError = await validateConvenienceTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    if (tableError) return { ok: false, error: tableError };
+
+    const resolvedTarget = await resolveConvenienceTableTarget(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    const safeTable = resolvedTarget.safeTable;
+    const { safeColumn, normalizedConditions } =
+      await resolveValidatedColumnAndConditions(
+        adapter,
+        input.table,
+        resolvedTarget,
+        input.column,
+        input.conditions,
+      );
+
+    const jsonValidCheck = await resolveInspectJsonValidCheck(
+      adapter,
+      safeColumn,
+    );
+
+    let sql = options.buildSelectSql(safeColumn, jsonValidCheck, safeTable);
+    queryParams.push(path);
+    if (normalizedConditions || input.whereClause) {
+      const { sql: whereSql, params: whereParams } = buildWhereClause(
+        normalizedConditions,
+        getWhereClause(input),
+      );
+      if (whereSql !== "") {
+        sql += ` WHERE ${whereSql}`;
+        queryParams.push(...whereParams);
+      }
+    }
+
+    sql += ` LIMIT ? OFFSET ?`;
+    queryParams.push(input.limit, input.offset);
+
+    const result = await adapter.executeReadQuery(sql, queryParams);
+    return { ok: true, rows: result.rows ?? [] };
+  } catch (error: unknown) {
+    return { ok: false, error: formatHandlerError(error) };
+  }
 }
 
 export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
@@ -215,86 +336,23 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: JsonTypeOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("JSON Type"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        input = await parseJsonInspectParams(
-          adapter,
-          params,
-          preprocessJsonTypeInput,
-          JsonTypePostPreprocessSchema,
-          JsonTypeValidationSchema,
-        );
-      } catch (error: unknown) {
-        return formatHandlerError(error);
+    handler: async (params: unknown, context: RequestContext) => {
+      const outcome = await runJsonInspectQuery(adapter, params, context, {
+        toolLabel: "json_type",
+        preprocessFn: preprocessJsonTypeInput,
+        postSchema: JsonTypePostPreprocessSchema,
+        validationSchema: JsonTypeValidationSchema,
+        buildSelectSql: (safeColumn, jsonValidCheck, safeTable) =>
+          `SELECT CASE WHEN ${safeColumn} IS NULL THEN NULL WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN 'invalid' ELSE json_type(${safeColumn}, ?) END as type FROM ${safeTable}`,
+      });
+      if (!outcome.ok) {
+        return outcome.error;
       }
-
-      try {
-        const path = input.path ?? "$";
-        validateJsonReadPath(path, "json_type");
-
-        const tableError = await validateConvenienceTableExists(
-          adapter,
-          input.table,
-        );
-        if (tableError) return tableError;
-
-        const resolvedTarget = await resolveConvenienceTableTarget(
-          adapter,
-          input.table,
-        );
-        const safeTable = resolvedTarget.safeTable;
-        const { safeColumn, normalizedConditions } =
-          await resolveValidatedColumnAndConditions(
-            adapter,
-            input.table,
-            resolvedTarget,
-            input.column,
-            input.conditions,
-          );
-
-        const health =
-          typeof adapter.getHealth === "function"
-            ? await adapter.getHealth()
-            : { version: "3.46.0" };
-        const version = health.version || "0.0.0";
-        let jsonValidCheck = `json_valid(${safeColumn})`;
-        const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match && isJsonbSupported()) {
-          const major = parseInt(match[1] || "0", 10);
-          const minor = parseInt(match[2] || "0", 10);
-          if (major > 3 || (major === 3 && minor >= 45)) {
-            jsonValidCheck = `json_valid(${safeColumn}, 9)`;
-          }
-        }
-
-        let sql = `SELECT CASE WHEN ${safeColumn} IS NULL THEN NULL WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN 'invalid' ELSE json_type(${safeColumn}, ?) END as type FROM ${safeTable}`;
-        queryParams.push(path);
-        if (normalizedConditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            normalizedConditions,
-            getWhereClause(input),
-          );
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-
-        sql += ` LIMIT ? OFFSET ?`;
-        queryParams.push(input.limit, input.offset);
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        return {
-          success: true,
-          rowCount: result.rows?.length ?? 0,
-          types: result.rows?.map((r) => r["type"]),
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
+      return {
+        success: true,
+        rowCount: outcome.rows.length,
+        types: outcome.rows.map((r) => r["type"]),
+      };
     },
   };
 }
@@ -313,86 +371,23 @@ export function createJsonArrayLengthTool(
     outputSchema: JsonArrayLengthOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Array Length"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        input = await parseJsonInspectParams(
-          adapter,
-          params,
-          preprocessJsonArrayLengthInput,
-          JsonArrayLengthPostPreprocessSchema,
-          JsonArrayLengthValidationSchema,
-        );
-      } catch (error: unknown) {
-        return formatHandlerError(error);
+    handler: async (params: unknown, context: RequestContext) => {
+      const outcome = await runJsonInspectQuery(adapter, params, context, {
+        toolLabel: "json_array_length",
+        preprocessFn: preprocessJsonArrayLengthInput,
+        postSchema: JsonArrayLengthPostPreprocessSchema,
+        validationSchema: JsonArrayLengthValidationSchema,
+        buildSelectSql: (safeColumn, jsonValidCheck, safeTable) =>
+          `SELECT CASE WHEN ${safeColumn} IS NULL OR COALESCE(${jsonValidCheck}, 0) = 0 THEN NULL ELSE json_array_length(${safeColumn}, ?) END as length FROM ${safeTable}`,
+      });
+      if (!outcome.ok) {
+        return outcome.error;
       }
-
-      try {
-        const path = input.path ?? "$";
-        validateJsonReadPath(path, "json_array_length");
-
-        const tableError = await validateConvenienceTableExists(
-          adapter,
-          input.table,
-        );
-        if (tableError) return tableError;
-
-        const resolvedTarget = await resolveConvenienceTableTarget(
-          adapter,
-          input.table,
-        );
-        const safeTable = resolvedTarget.safeTable;
-        const { safeColumn, normalizedConditions } =
-          await resolveValidatedColumnAndConditions(
-            adapter,
-            input.table,
-            resolvedTarget,
-            input.column,
-            input.conditions,
-          );
-
-        const health =
-          typeof adapter.getHealth === "function"
-            ? await adapter.getHealth()
-            : { version: "3.46.0" };
-        const version = health.version || "0.0.0";
-        let jsonValidCheck = `json_valid(${safeColumn})`;
-        const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match && isJsonbSupported()) {
-          const major = parseInt(match[1] || "0", 10);
-          const minor = parseInt(match[2] || "0", 10);
-          if (major > 3 || (major === 3 && minor >= 45)) {
-            jsonValidCheck = `json_valid(${safeColumn}, 9)`;
-          }
-        }
-
-        let sql = `SELECT CASE WHEN ${safeColumn} IS NULL OR COALESCE(${jsonValidCheck}, 0) = 0 THEN NULL ELSE json_array_length(${safeColumn}, ?) END as length FROM ${safeTable}`;
-        queryParams.push(path);
-        if (normalizedConditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            normalizedConditions,
-            getWhereClause(input),
-          );
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-
-        sql += ` LIMIT ? OFFSET ?`;
-        queryParams.push(input.limit, input.offset);
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        return {
-          success: true,
-          rowCount: result.rows?.length ?? 0,
-          lengths: result.rows?.map((r) => r["length"]),
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
+      return {
+        success: true,
+        rowCount: outcome.rows.length,
+        lengths: outcome.rows.map((r) => r["length"]),
+      };
     },
   };
 }

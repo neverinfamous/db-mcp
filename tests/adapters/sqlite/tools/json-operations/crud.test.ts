@@ -396,13 +396,24 @@ describe("createJsonTypeTool", () => {
       return Promise.resolve({ rows: [{ type: "array" }] });
     });
     const tool = createJsonTypeTool(adapter);
-    const result = (await tool.handler(
+    const directRes = (await tool.handler(
       {
         table: "users.data",
         column: "$.tags",
         conditions: new Map([["id", 1]]),
       },
       ctx,
+    )) as Record<string, unknown>;
+    expect(directRes["success"]).toBe(false);
+    expect(directRes["code"]).toBe("VALIDATION_ERROR");
+
+    const result = (await tool.handler(
+      {
+        table: "users.data",
+        column: "$.tags",
+        conditions: new Map([["id", 1]]),
+      },
+      { ...ctx, isCodeMode: true },
     )) as Record<string, unknown>;
     expect(result["success"]).toBe(true);
     expect(result["types"]).toEqual(["array"]);
@@ -458,9 +469,16 @@ describe("createJsonTypeTool", () => {
       return Promise.resolve({ rows: [{ type: "object" }] });
     });
     const tool = createJsonTypeTool(adapter);
-    const result = (await tool.handler(
+    const directRes = (await tool.handler(
       { table: "aux", column: "users", path: "data" },
       ctx,
+    )) as Record<string, unknown>;
+    expect(directRes["success"]).toBe(false);
+    expect(directRes["code"]).toBe("INVALID_JSON_PATH");
+
+    const result = (await tool.handler(
+      { table: "aux", column: "users", path: "data" },
+      { ...ctx, isCodeMode: true },
     )) as Record<string, unknown>;
     expect(result["success"]).toBe(true);
     expect(result["types"]).toEqual(["object"]);
@@ -536,13 +554,24 @@ describe("createJsonArrayLengthTool", () => {
       return Promise.resolve({ rows: [{ length: 4 }] });
     });
     const tool = createJsonArrayLengthTool(adapter);
-    const result = (await tool.handler(
+    const directRes = (await tool.handler(
       {
         table: "users.tags",
         column: "$.items",
         conditions: new Map([["id", 1]]),
       },
       ctx,
+    )) as Record<string, unknown>;
+    expect(directRes["success"]).toBe(false);
+    expect(directRes["code"]).toBe("VALIDATION_ERROR");
+
+    const result = (await tool.handler(
+      {
+        table: "users.tags",
+        column: "$.items",
+        conditions: new Map([["id", 1]]),
+      },
+      { ...ctx, isCodeMode: true },
     )) as Record<string, unknown>;
     expect(result["success"]).toBe(true);
     expect(result["lengths"]).toEqual([4]);
@@ -566,16 +595,30 @@ describe("createJsonArrayLengthTool", () => {
     const typeTool = createJsonTypeTool(adapter);
     const lenTool = createJsonArrayLengthTool(adapter);
 
-    const r1 = (await typeTool.handler(
+    const r1Direct = (await typeTool.handler(
       ["test_jsonb_docs", "doc", "$.views"],
       ctx,
+    )) as Record<string, unknown>;
+    expect(r1Direct["success"]).toBe(false);
+    expect(r1Direct["code"]).toBe("VALIDATION_ERROR");
+
+    const r1 = (await typeTool.handler(
+      ["test_jsonb_docs", "doc", "$.views"],
+      { ...ctx, isCodeMode: true },
     )) as Record<string, unknown>;
     expect(r1["success"]).toBe(true);
     expect(r1["types"]).toEqual(["integer"]);
 
-    const r2 = (await lenTool.handler(
+    const r2Direct = (await lenTool.handler(
       { table: new Set(["test_jsonb_docs", "doc", "$"]) },
       ctx,
+    )) as Record<string, unknown>;
+    expect(r2Direct["success"]).toBe(false);
+    expect(r2Direct["code"]).toBe("VALIDATION_ERROR");
+
+    const r2 = (await lenTool.handler(
+      { table: new Set(["test_jsonb_docs", "doc", "$"]) },
+      { ...ctx, isCodeMode: true },
     )) as Record<string, unknown>;
     expect(r2["success"]).toBe(true);
     expect(r2["lengths"]).toEqual([3]);
