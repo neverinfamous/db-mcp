@@ -7,6 +7,7 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   JsonSetOutputSchema,
+  JsonArrayAppendPostPreprocessSchema,
   JsonArrayAppendSchema,
   JsonArrayAppendValidationSchema,
   preprocessJsonArrayAppendInput,
@@ -37,6 +38,7 @@ import {
 import { quoteTableColumn } from "../core/convenience.js";
 import {
   findInvalidJsonJsValue,
+  unwrapJsonTupleOrMapParams,
   unwrapSinglePathParam,
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
@@ -94,30 +96,46 @@ export function createJsonArrayAppendTool(
     outputSchema: JsonSetOutputSchema,
     requiredScopes: ["write"],
     annotations: write("Array Append"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
       let input;
       try {
-        const unwrapped = unwrapCleanJsonTupleOrMap(params, "arrayAppend");
-        if (typeof unwrapped === "symbol") {
-          input = JsonArrayAppendValidationSchema.parse(unwrapped);
+        if (isCodeMode) {
+          const unwrapped = unwrapCleanJsonTupleOrMap(
+            params,
+            "arrayAppend",
+            unwrapJsonTupleOrMapParams,
+          );
+          if (typeof unwrapped === "symbol") {
+            input = JsonArrayAppendValidationSchema.parse(unwrapped);
+          } else {
+            const pre = preprocessJsonArrayAppendInput(unwrapped, true);
+            if (typeof pre === "symbol") {
+              input = JsonArrayAppendValidationSchema.parse(pre);
+            } else {
+              let aliasedParams = await resolveAttachedSchemaPositionalShift(
+                adapter,
+                pre,
+                "path",
+              );
+              aliasedParams = await resolveDottedTableColumnParam(
+                adapter,
+                aliasedParams,
+                "value",
+              );
+              aliasedParams = unwrapSinglePathParam(aliasedParams);
+              input = JsonArrayAppendPostPreprocessSchema.parse(
+                preprocessJsonArrayAppendInput(aliasedParams, true),
+              );
+            }
+          }
         } else {
-          const pre = preprocessJsonArrayAppendInput(unwrapped);
+          const pre = preprocessJsonArrayAppendInput(params, false);
           if (typeof pre === "symbol") {
             input = JsonArrayAppendValidationSchema.parse(pre);
           } else {
-            let aliasedParams = await resolveAttachedSchemaPositionalShift(
-              adapter,
-              pre,
-              "path",
-            );
-            aliasedParams = await resolveDottedTableColumnParam(
-              adapter,
-              aliasedParams,
-              "value",
-            );
-            aliasedParams = unwrapSinglePathParam(aliasedParams);
-            input = JsonArrayAppendValidationSchema.parse(aliasedParams);
+            input = JsonArrayAppendPostPreprocessSchema.parse(pre);
           }
         }
       } catch (error: unknown) {
@@ -149,12 +167,14 @@ export function createJsonArrayAppendTool(
         const tableError = await validateConvenienceTableExists(
           adapter,
           input.table,
+          isCodeMode,
         );
         if (tableError) return tableError;
 
         const resolvedTarget = await resolveConvenienceTableTarget(
           adapter,
           input.table,
+          isCodeMode,
         );
         const safeTable = resolvedTarget.safeTable;
         if (

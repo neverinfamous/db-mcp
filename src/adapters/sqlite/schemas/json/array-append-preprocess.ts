@@ -4,12 +4,8 @@
  * `sqlite_json_array_append` and `sqlite_json_keys`).
  */
 
-import { isPlainZeroArgObject } from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
-import {
-  resolveConditionsPolymorphism,
-  unwrapJsonTupleOrMapParams,
-} from "../../tools/json-operations/helpers.js";
+import { resolveConditionsPolymorphism } from "../../../../utils/conditions-polymorphism.js";
+import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
 import {
   copySafePlainRecord,
@@ -96,6 +92,38 @@ const hasDirtyNestedContainers = (items: readonly unknown[]): boolean => {
   return false;
 };
 
+export type JsonTupleNormalizer = (
+  params: unknown,
+  methodName: string,
+) => unknown;
+
+type JsonTupleMethodName =
+  | "arrayAppend"
+  | "keys"
+  | "each"
+  | "groupArray"
+  | "groupObject"
+  | "diff";
+
+const unwrapCleanSingleItem = (
+  single: unknown,
+  methodName: JsonTupleMethodName,
+  tupleNormalizer?: JsonTupleNormalizer,
+): unknown => {
+  if (isMapLike(single)) {
+    const safeMap = extractSafeMapRecord(single);
+    return typeof safeMap === "symbol" ? INVALID_JSON_CORE_INPUT : safeMap;
+  }
+  if (Array.isArray(single) || isSetLike(single)) {
+    return unwrapCleanJsonTupleOrMap(single, methodName, tupleNormalizer);
+  }
+  if (isPlainZeroArgObject(single) && isRecord(single)) {
+    const safeObj = copySafePlainRecord(single);
+    return typeof safeObj === "symbol" ? INVALID_JSON_CORE_INPUT : safeObj;
+  }
+  return { table: single };
+};
+
 /**
  * [BOUNDARY] Safely unwrap clean positional Array/Set tuples, Maps, and
  * single-key `{ table: Array | Set | Map }` wrappers before schema preprocessing,
@@ -103,13 +131,8 @@ const hasDirtyNestedContainers = (items: readonly unknown[]): boolean => {
  */
 export const unwrapCleanJsonTupleOrMap = (
   rawVal: unknown,
-  methodName:
-    | "arrayAppend"
-    | "keys"
-    | "each"
-    | "groupArray"
-    | "groupObject"
-    | "diff",
+  methodName: JsonTupleMethodName,
+  tupleNormalizer?: JsonTupleNormalizer,
 ): unknown => {
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
@@ -132,13 +155,17 @@ export const unwrapCleanJsonTupleOrMap = (
     if (items.length === 0) {
       return INVALID_JSON_CORE_INPUT;
     }
-    if (items.length === 1 && !isCleanWrappedSingleElement(items[0])) {
+    if (items.length === 1) {
+      return isCleanWrappedSingleElement(items[0])
+        ? unwrapCleanSingleItem(items[0], methodName, tupleNormalizer)
+        : INVALID_JSON_CORE_INPUT;
+    }
+    if (hasDirtyNestedContainers(items)) {
       return INVALID_JSON_CORE_INPUT;
     }
-    if (items.length > 1 && hasDirtyNestedContainers(items)) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    return unwrapJsonTupleOrMapParams(rawVal, methodName);
+    return tupleNormalizer !== undefined
+      ? tupleNormalizer(items, methodName)
+      : INVALID_JSON_CORE_INPUT;
   }
   if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
     return rawVal;
@@ -162,13 +189,17 @@ export const unwrapCleanJsonTupleOrMap = (
       if (items.length === 0) {
         return INVALID_JSON_CORE_INPUT;
       }
-      if (items.length === 1 && !isCleanWrappedSingleElement(items[0])) {
+      if (items.length === 1) {
+        return isCleanWrappedSingleElement(items[0])
+          ? unwrapCleanSingleItem(items[0], methodName, tupleNormalizer)
+          : INVALID_JSON_CORE_INPUT;
+      }
+      if (hasDirtyNestedContainers(items)) {
         return INVALID_JSON_CORE_INPUT;
       }
-      if (items.length > 1 && hasDirtyNestedContainers(items)) {
-        return INVALID_JSON_CORE_INPUT;
-      }
-      return unwrapJsonTupleOrMapParams(safe, methodName);
+      return tupleNormalizer !== undefined
+        ? tupleNormalizer(items, methodName)
+        : INVALID_JSON_CORE_INPUT;
     }
   }
   return safe;
@@ -176,11 +207,14 @@ export const unwrapCleanJsonTupleOrMap = (
 
 /**
  * [BOUNDARY] Idempotent preprocessor for `sqlite_json_array_append`.
- * Preserves `value: null`, unpacks option-object `conditions` when `column` is
- * omitted, normalizes documented aliases and JSON-encoded single-element path
- * strings, and rejects dirty containers or own `__proto__`.
+ * Preserves `value: null`, unpacks option-object `conditions` in Code Mode when
+ * `column` is omitted, normalizes documented aliases and JSON-encoded
+ * single-element path strings, and rejects dirty containers or own `__proto__`.
  */
-export const preprocessJsonArrayAppendInput = (rawVal: unknown): unknown => {
+export const preprocessJsonArrayAppendInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
   const extracted = extractCleanTopLevelRecord(rawVal);
   if (typeof extracted === "symbol") {
     return INVALID_JSON_CORE_INPUT;
@@ -213,7 +247,11 @@ export const preprocessJsonArrayAppendInput = (rawVal: unknown): unknown => {
   const hasAnyColumnField =
     Object.hasOwn(extracted, "column") ||
     JSON_MERGE_COLUMN_ALIASES.some((alias) => Object.hasOwn(extracted, alias));
-  if (!hasAnyColumnField && isRecord(extracted["conditions"])) {
+  if (
+    isCodeMode &&
+    !hasAnyColumnField &&
+    isRecord(extracted["conditions"])
+  ) {
     const unpacked = resolveConditionsPolymorphism(extracted);
     if (isRecord(unpacked)) {
       for (const key of Object.keys(extracted)) {
@@ -233,7 +271,7 @@ export const preprocessJsonArrayAppendInput = (rawVal: unknown): unknown => {
   moveAliasesIntoCanonical(extracted, "path", JSON_ARRAY_APPEND_PATH_ALIASES);
 
   if (
-    !normalizeSharedSetRemoveFields(extracted) ||
+    !normalizeSharedSetRemoveFields(extracted, isCodeMode) ||
     !normalizeCleanPathContainer(extracted)
   ) {
     return INVALID_JSON_CORE_INPUT;

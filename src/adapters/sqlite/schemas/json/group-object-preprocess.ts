@@ -9,7 +9,10 @@
 import { isArrayBuffer, isRecord } from "../../../../utils/type-guards.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
 import { preprocessTableParams } from "../../tools/core/convenience-schemas.js";
-import { resolveConditionsPolymorphism } from "../../tools/json-operations/helpers.js";
+import {
+  resolveConditionsPolymorphism,
+  unwrapJsonTupleOrMapParams,
+} from "../../tools/json-operations/helpers.js";
 import {
   coerceCreateCollectionBoolean,
   type AliasGroup,
@@ -374,7 +377,11 @@ export const preprocessJsonGroupObjectInput = (rawVal: unknown): unknown => {
     return INVALID_JSON_CORE_INPUT;
   }
 
-  const unwrapped = unwrapCleanJsonTupleOrMap(rawVal, "groupObject");
+  const unwrapped = unwrapCleanJsonTupleOrMap(
+    rawVal,
+    "groupObject",
+    unwrapJsonTupleOrMapParams,
+  );
   if (unwrapped === INVALID_JSON_CORE_INPUT) {
     return INVALID_JSON_CORE_INPUT;
   }

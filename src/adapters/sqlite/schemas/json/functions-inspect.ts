@@ -241,7 +241,10 @@ export type JsonArrayLengthInput = z.infer<
 >;
 
 export const JSON_KEYS_ALIAS_GROUPS = JSON_EXTRACT_ALIAS_GROUPS;
-export const preprocessJsonKeysInput = preprocessJsonInspectInput;
+export const preprocessJsonKeysInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => preprocessJsonInspectInput(rawVal, isCodeMode);
 
 /**
  * [BOUNDARY] Pure `.strict()` MCP registration schema for `sqlite_json_keys`.
@@ -259,7 +262,7 @@ export const JsonKeysSchema = z
 
 export const JsonKeysPostPreprocessSchema = JsonExtractPostPreprocessSchema;
 export const JsonKeysValidationSchema = z.preprocess(
-  (val) => preprocessJsonKeysInput(val),
+  (val) => preprocessJsonKeysInput(val, false),
   JsonKeysPostPreprocessSchema,
 );
 export type JsonKeysInput = z.infer<typeof JsonKeysValidationSchema>;

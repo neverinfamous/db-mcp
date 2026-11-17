@@ -38,6 +38,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import {
   resolveConditionsPolymorphism,
   isRowidAlias,
+  unwrapJsonTupleOrMapParams,
   unwrapSingleStringFields,
   resolveNormalizedConditions,
   resolveAndValidateAggregateExpression,
@@ -98,7 +99,11 @@ export function createJsonGroupObjectTool(
       let input;
       try {
         const rawParams = preprocessJsonGroupObjectInput(
-          unwrapCleanJsonTupleOrMap(params, "groupObject"),
+          unwrapCleanJsonTupleOrMap(
+            params,
+            "groupObject",
+            unwrapJsonTupleOrMapParams,
+          ),
         );
         if (rawParams === INVALID_JSON_CORE_INPUT) {
           JsonGroupObjectValidationSchema.parse(rawParams);

@@ -223,7 +223,7 @@ describe("createJsonKeysTool", () => {
         if (sql.includes("pragma_table_list")) {
           const first = params?.[0];
           const second = params?.[1];
-          if (first === "aux" && second === "aux_docs") {
+          if (first === "aux_docs" && second === "aux") {
             return Promise.resolve({ rows: [{ 1: 1, type: "table" }] });
           }
           return Promise.resolve({ rows: [] });
@@ -242,16 +242,30 @@ describe("createJsonKeysTool", () => {
     );
     const tool = createJsonKeysTool(adapter);
 
-    const res1 = (await tool.handler(
+    const directRes1 = (await tool.handler(
       { table: "aux_docs", column: "aux", path: "data" },
       ctx,
+    )) as Record<string, unknown>;
+    expect(directRes1["success"]).toBe(false);
+    expect(directRes1["code"]).toBe("INVALID_JSON_PATH");
+
+    const res1 = (await tool.handler(
+      { table: "aux_docs", column: "aux", path: "data" },
+      { ...ctx, isCodeMode: true },
     )) as Record<string, unknown>;
     expect(res1["success"]).toBe(true);
     expect(res1["keys"]).toEqual(["k1"]);
 
-    const res2 = (await tool.handler(
+    const directRes2 = (await tool.handler(
       { table: "aux_docs.aux", column: "data", path: "$.nested" },
       ctx,
+    )) as Record<string, unknown>;
+    expect(directRes2["success"]).toBe(false);
+    expect(directRes2["code"]).toBe("TABLE_NOT_FOUND");
+
+    const res2 = (await tool.handler(
+      { table: "aux_docs.aux", column: "data", path: "$.nested" },
+      { ...ctx, isCodeMode: true },
     )) as Record<string, unknown>;
     expect(res2["success"]).toBe(true);
     expect(res2["keys"]).toEqual(["k1"]);
@@ -271,10 +285,16 @@ describe("createJsonKeysTool", () => {
         },
       },
     ]) {
-      const appendRes = (await appendTool.handler(input, ctx)) as Record<
+      const directAppendRes = (await appendTool.handler(input, ctx)) as Record<
         string,
         unknown
       >;
+      expect(directAppendRes["success"]).toBe(false);
+
+      const appendRes = (await appendTool.handler(input, {
+        ...ctx,
+        isCodeMode: true,
+      })) as Record<string, unknown>;
       expect(appendRes["success"]).toBe(true);
     }
   });
@@ -321,10 +341,17 @@ describe("createJsonKeysTool", () => {
       ["users", "data", "$.meta"],
       { table: new Set(["users", "data", "$.meta"]) },
     ]) {
-      const res = (await keysTool.handler(keysInput, ctx)) as Record<
+      const directRes = (await keysTool.handler(keysInput, ctx)) as Record<
         string,
         unknown
       >;
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+
+      const res = (await keysTool.handler(keysInput, {
+        ...ctx,
+        isCodeMode: true,
+      })) as Record<string, unknown>;
       expect(res["success"]).toBe(true);
       expect(res["keys"]).toEqual(["k1"]);
     }
@@ -351,10 +378,17 @@ describe("createJsonKeysTool", () => {
       ["users", "data", "$.tags", "x", { id: 1 }],
       { table: ["users", "data", "x", { id: 1 }] },
     ]) {
-      const res = (await appendTool.handler(appendInput, ctx)) as Record<
+      const directRes = (await appendTool.handler(appendInput, ctx)) as Record<
         string,
         unknown
       >;
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+
+      const res = (await appendTool.handler(appendInput, {
+        ...ctx,
+        isCodeMode: true,
+      })) as Record<string, unknown>;
       expect(res["success"]).toBe(true);
       expect(res["rowsAffected"]).toBe(1);
     }

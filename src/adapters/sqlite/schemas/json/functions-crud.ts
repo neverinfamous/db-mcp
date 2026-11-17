@@ -360,7 +360,7 @@ export const JsonArrayAppendPostPreprocessSchema = z
 
 /** Full Dual-Schema validation entrypoint for `sqlite_json_array_append` handler. */
 export const JsonArrayAppendValidationSchema = z.preprocess(
-  preprocessJsonArrayAppendInput,
+  (val) => preprocessJsonArrayAppendInput(val, false),
   JsonArrayAppendPostPreprocessSchema,
 );
 

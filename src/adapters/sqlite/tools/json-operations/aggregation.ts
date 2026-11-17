@@ -37,6 +37,7 @@ import {
 import {
   isRowidAlias,
   resolveNormalizedConditions,
+  unwrapJsonTupleOrMapParams,
 } from "./helpers.js";
 import {
   resolveColumnOrExpression,
@@ -65,7 +66,11 @@ export function createJsonGroupArrayTool(
       const queryParams: unknown[] = [];
       let input;
       try {
-        const unwrapped = unwrapCleanJsonTupleOrMap(params, "groupArray");
+        const unwrapped = unwrapCleanJsonTupleOrMap(
+          params,
+          "groupArray",
+          unwrapJsonTupleOrMapParams,
+        );
         if (typeof unwrapped === "symbol") {
           input = JsonGroupArrayValidationSchema.parse(unwrapped);
         } else {

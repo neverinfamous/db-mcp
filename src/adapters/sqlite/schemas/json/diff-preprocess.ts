@@ -9,7 +9,10 @@
 import { isArrayBuffer, isRecord } from "../../../../utils/type-guards.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
 import { preprocessTableParams } from "../../tools/core/convenience-schemas.js";
-import { resolveConditionsPolymorphism } from "../../tools/json-operations/helpers.js";
+import {
+  resolveConditionsPolymorphism,
+  unwrapJsonTupleOrMapParams,
+} from "../../tools/json-operations/helpers.js";
 import { promoteAliasGroups } from "./admin-collection-coercers.js";
 import { unwrapCleanJsonTupleOrMap } from "./array-append-preprocess.js";
 import { splitTopLevelCommaPaths } from "./core.js";
@@ -356,7 +359,11 @@ export function prepareJsonDiffForShift(rawVal: unknown): unknown {
     return INVALID_JSON_CORE_INPUT;
   }
 
-  const unwrapped = unwrapCleanJsonTupleOrMap(rawVal, "diff");
+  const unwrapped = unwrapCleanJsonTupleOrMap(
+    rawVal,
+    "diff",
+    unwrapJsonTupleOrMapParams,
+  );
   if (unwrapped === INVALID_JSON_CORE_INPUT) {
     return INVALID_JSON_CORE_INPUT;
   }

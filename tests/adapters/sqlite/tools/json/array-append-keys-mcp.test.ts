@@ -477,10 +477,21 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
       true,
     );
 
-    const unpackedConds = preprocessJsonArrayAppendInput({
+    const directUnpackedConds = preprocessJsonArrayAppendInput({
       table: "aux.ext_docs",
       conditions: { column: "payload", path: "$.items", value: "v1" },
     });
+    expect(
+      JsonArrayAppendPostPreprocessSchema.safeParse(directUnpackedConds).success,
+    ).toBe(false);
+
+    const unpackedConds = preprocessJsonArrayAppendInput(
+      {
+        table: "aux.ext_docs",
+        conditions: { column: "payload", path: "$.items", value: "v1" },
+      },
+      true,
+    );
     expect(unpackedConds).toEqual({
       table: "aux.ext_docs",
       column: "payload",
@@ -490,6 +501,81 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
     expect(
       JsonArrayAppendPostPreprocessSchema.safeParse(unpackedConds).success,
     ).toBe(true);
+
+    // Direct MCP (isCodeMode = false) preserves literal schema/table and rejects 2-tuples;
+    // Code Mode (isCodeMode = true) swaps main/temp and unpacks [schema, table] 2-tuples.
+    expect(
+      preprocessJsonArrayAppendInput({
+        schema: "docs",
+        table: "main",
+        column: "doc",
+        path: "$.items",
+        value: 1,
+      }),
+    ).toEqual({
+      table: "docs.main",
+      column: "doc",
+      path: "$.items",
+      value: 1,
+    });
+    expect(
+      preprocessJsonArrayAppendInput(
+        {
+          schema: "docs",
+          table: "main",
+          column: "doc",
+          path: "$.items",
+          value: 1,
+        },
+        true,
+      ),
+    ).toEqual({
+      table: "main.docs",
+      column: "doc",
+      path: "$.items",
+      value: 1,
+    });
+    expect(
+      preprocessJsonKeysInput({
+        schema: "docs",
+        table: "main",
+        column: "doc",
+      }),
+    ).toEqual({
+      table: "docs.main",
+      column: "doc",
+    });
+    expect(
+      preprocessJsonKeysInput(
+        {
+          schema: "docs",
+          table: "main",
+          column: "doc",
+        },
+        true,
+      ),
+    ).toEqual({
+      table: "main.docs",
+      column: "doc",
+    });
+    expect(
+      typeof preprocessJsonKeysInput({
+        table: ["aux", "ext_docs"],
+        column: "payload",
+      }),
+    ).toBe("symbol");
+    expect(
+      preprocessJsonKeysInput(
+        {
+          table: ["aux", "ext_docs"],
+          column: "payload",
+        },
+        true,
+      ),
+    ).toEqual({
+      table: "aux.ext_docs",
+      column: "payload",
+    });
 
     const condArr = [{ column: "id", operator: "=", value: 1 }];
     Object.defineProperty(condArr, "_rawConditionMap", {
@@ -1215,6 +1301,111 @@ describe.each(["native", "wasm"] as const)(
             },
             code: "UNSAFE_WHERE_CLAUSE",
           },
+          // Direct MCP must validate literal inputs strictly without Code Mode positional/swap heuristics
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl.doc",
+              path: "$.items",
+              value: 1,
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              column: "docs_tbl.doc",
+              path: "$.items",
+              value: 1,
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl.doc",
+              column: "doc",
+              path: "$.items",
+              value: 1,
+            },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              schema: "docs_tbl",
+              table: "main",
+              column: "doc",
+              path: "$.items",
+              value: 1,
+            },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl.main",
+              column: "doc",
+              path: "$.items",
+              value: 1,
+            },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "aux",
+              column: "ext_docs",
+              path: "payload",
+              value: "v1",
+            },
+            code: "INVALID_JSON_PATH",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: ["aux", "ext_docs"],
+              column: "payload",
+              value: "v1",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl.doc" },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { column: "docs_tbl.doc" },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl.doc", column: "doc" },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { schema: "docs_tbl", table: "main", column: "doc" },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl.main", column: "doc" },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "aux", column: "ext_docs", path: "payload" },
+            code: "INVALID_JSON_PATH",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: ["aux", "ext_docs"], column: "payload" },
+            code: "VALIDATION_ERROR",
+          },
         ];
 
         for (const tc of negativeCases) {
@@ -1308,27 +1499,99 @@ describe.each(["native", "wasm"] as const)(
 
           const pollutedTuple = await keysTool.handler(
             Object.assign(["docs_tbl", "doc"], { extra: 1 }),
-            ctx,
+            { ...ctx, isCodeMode: true },
           );
           expect(pollutedTuple).toMatchObject({
             success: false,
             code: "VALIDATION_ERROR",
           });
 
-          const cleanTupleKeys = await keysTool.handler(
+          const directTupleKeysErr = await keysTool.handler(
             ["docs_tbl", "doc", "$.nested"],
             ctx,
+          );
+          expect(directTupleKeysErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const directDottedMapKeysErr = await keysTool.handler(
+            {
+              table: "docs_tbl.doc",
+              column: "$.nested",
+              conditions: new Map([["id", 1]]),
+            },
+            ctx,
+          );
+          expect(directDottedMapKeysErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const cleanTupleKeys = await keysTool.handler(
+            ["docs_tbl", "doc", "$.nested"],
+            { ...ctx, isCodeMode: true },
           );
           expect(cleanTupleKeys).toMatchObject({
             success: true,
             keys: ["level1"],
           });
 
-          const cleanTupleAppend = await appendTool.handler(
+          const codeModeDottedMapKeys = await keysTool.handler(
+            {
+              table: "docs_tbl.doc",
+              column: "$.nested",
+              conditions: new Map([["id", 1]]),
+            },
+            { ...ctx, isCodeMode: true },
+          );
+          expect(codeModeDottedMapKeys).toMatchObject({
+            success: true,
+            keys: ["level1"],
+          });
+
+          const directTupleAppendErr = await appendTool.handler(
             ["docs_tbl", "doc", "$.items", 4, { id: 1 }],
             ctx,
           );
+          expect(directTupleAppendErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const directDottedMapAppendErr = await appendTool.handler(
+            {
+              table: "docs_tbl.doc",
+              path: "$.items",
+              value: 4,
+              conditions: new Map([["id", 1]]),
+            },
+            ctx,
+          );
+          expect(directDottedMapAppendErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const cleanTupleAppend = await appendTool.handler(
+            ["docs_tbl", "doc", "$.items", 4, { id: 1 }],
+            { ...ctx, isCodeMode: true },
+          );
           expect(cleanTupleAppend).toMatchObject({
+            success: true,
+            rowsAffected: 1,
+          });
+
+          const codeModeDottedMapAppend = await appendTool.handler(
+            {
+              table: "docs_tbl.doc",
+              path: "$.items",
+              value: 41,
+              conditions: new Map([["id", 1]]),
+            },
+            { ...ctx, isCodeMode: true },
+          );
+          expect(codeModeDottedMapAppend).toMatchObject({
             success: true,
             rowsAffected: 1,
           });
@@ -1339,6 +1602,32 @@ describe.each(["native", "wasm"] as const)(
           id: 1,
         });
         expect(cmKeys).toMatchObject({ success: true, keys: ["level1"] });
+
+        const cmDottedKeys = await api.json.keys("docs_tbl.doc", "$.nested", {
+          id: 1,
+        });
+        expect(cmDottedKeys).toMatchObject({
+          success: true,
+          keys: ["level1"],
+        });
+
+        const cmSwappedKeys = await api.json.keys(
+          "docs_tbl",
+          "main",
+          "doc",
+          "$.nested",
+          { id: 1 },
+        );
+        expect(cmSwappedKeys).toMatchObject({
+          success: true,
+          keys: ["level1"],
+        });
+
+        const cmAuxKeys = await api.json.keys("aux", "ext_docs", "payload");
+        expect(cmAuxKeys).toMatchObject({
+          success: true,
+          keys: ["items", "auxKey"],
+        });
 
         const cmAppend = await api.json.append(
           "docs_tbl",
@@ -1353,6 +1642,43 @@ describe.each(["native", "wasm"] as const)(
           id: 1,
         });
         expect(cmPush).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmDottedAppend = await api.json.arrayAppend(
+          "docs_tbl.doc",
+          "$.items",
+          7,
+          { id: 1 },
+        );
+        expect(cmDottedAppend).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
+
+        const cmSwappedAppend = await api.json.arrayAppend(
+          "docs_tbl",
+          "main",
+          "doc",
+          "$.items",
+          8,
+          { id: 1 },
+        );
+        expect(cmSwappedAppend).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
+
+        const cmAuxAppend = await api.json.arrayAppend(
+          "aux",
+          "ext_docs",
+          "payload",
+          "$.items",
+          "aux3",
+          { id: 1 },
+        );
+        expect(cmAuxAppend).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
       } finally {
         await pair.close();
         await cleanup();
