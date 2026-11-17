@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   isBlankMonitoringDbString,
@@ -8,6 +12,11 @@ import {
   isSetInstance,
   nullToUndefined,
 } from "./database-metrics.js";
+
+/** Sentinel returned when preprocessing detects disallowed non-plain objects or dirty containers. */
+export const INVALID_COMPILE_OPTIONS_INPUT = Symbol.for(
+  "db-mcp.invalid-compile-options-input",
+);
 
 const pragmaCompileOptionsFilterField = z
   .string()
@@ -48,14 +57,120 @@ const PRAGMA_COMPILE_OPTIONS_KEYS = [
   "option_name",
 ] as const;
 
+const defineSafeProp = (
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void => {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+};
+
+const hasDirtyObjectMeta = (obj: object): boolean =>
+  Object.getOwnPropertySymbols(obj).length > 0 ||
+  Object.hasOwn(obj, "__proto__") ||
+  Object.getOwnPropertyNames(obj).includes("__proto__");
+
+const hasDeepDirtyCompileOptionsValue = (
+  val: unknown,
+  seen = new WeakSet(),
+): boolean => {
+  if (val === null || typeof val !== "object") {
+    return typeof val === "symbol" || typeof val === "function";
+  }
+  if (seen.has(val)) {
+    return true;
+  }
+  if (hasDirtyObjectMeta(val)) {
+    return true;
+  }
+  if (Array.isArray(val)) {
+    if (hasExtraContainerProperties(val, true)) {
+      return true;
+    }
+    seen.add(val);
+    const dirty = val.some((item) =>
+      hasDeepDirtyCompileOptionsValue(item, seen),
+    );
+    seen.delete(val);
+    return dirty;
+  }
+  if (isSetInstance(val)) {
+    if (hasExtraContainerProperties(val, false)) {
+      return true;
+    }
+    seen.add(val);
+    for (const item of val) {
+      if (hasDeepDirtyCompileOptionsValue(item, seen)) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  if (isMapInstance(val)) {
+    if (hasExtraContainerProperties(val, false)) {
+      return true;
+    }
+    seen.add(val);
+    for (const entry of val) {
+      if (!Array.isArray(entry) || entry.length !== 2) {
+        seen.delete(val);
+        return true;
+      }
+      const k: unknown = entry[0];
+      const v: unknown = entry[1];
+      if (
+        typeof k !== "string" ||
+        k === "__proto__" ||
+        hasDeepDirtyCompileOptionsValue(v, seen)
+      ) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  if (isPlainZeroArgObject(val)) {
+    seen.add(val);
+    const dirty = Object.values(val).some((child) =>
+      hasDeepDirtyCompileOptionsValue(child, seen),
+    );
+    seen.delete(val);
+    return dirty;
+  }
+  return true;
+};
+
+const extractCleanMapObject = (
+  mapVal: Iterable<[PropertyKey, unknown]>,
+): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of mapVal) {
+    if (typeof k === "string" && k !== "__proto__") {
+      defineSafeProp(out, k, v);
+    }
+  }
+  return out;
+};
+
 const isNullOrObjectOrMap = (item: unknown): boolean =>
-  item === null || item === undefined || isRecord(item) || isMapInstance(item);
+  item === null ||
+  item === undefined ||
+  isPlainZeroArgObject(item) ||
+  isMapInstance(item);
 
 const unwrapSingleCompileOptionsValue = (val: unknown): unknown => {
   if (isMapInstance(val))
-    return unwrapSingleCompileOptionsValue(Object.fromEntries(val));
+    return unwrapSingleCompileOptionsValue(extractCleanMapObject(val));
   if (
-    isRecord(val) &&
+    isPlainZeroArgObject(val) &&
     Object.keys(val).every((k) =>
       (PRAGMA_COMPILE_OPTIONS_KEYS as readonly string[]).includes(k),
     )
@@ -94,9 +209,41 @@ const unwrapSingleCompileOptionsValue = (val: unknown): unknown => {
   return val;
 };
 
-const preprocessPragmaCompileOptionsParams = (val: unknown): unknown => {
-  let raw = val ?? {};
-  if (isMapInstance(raw)) raw = Object.fromEntries(raw);
+/**
+ * [INTENT] Prepare input for `sqlite_pragma_compile_options`:
+ * - Direct mode (`isCodeMode === false`): requires `undefined` or a clean plain object
+ *   with zero Symbol/`__proto__`/function values and passes keys literally.
+ * - Code Mode (`isCodeMode === true`): rejects dirty containers/prototypes/Symbols/`__proto__`
+ *   while unwrapping Map/Set/Array/alias inputs.
+ */
+export const preprocessPragmaCompileOptionsParams = (
+  val: unknown,
+  isCodeMode = false,
+): unknown => {
+  if (val === undefined) {
+    return {};
+  }
+
+  if (!isCodeMode) {
+    if (!isPlainZeroArgObject(val) || hasDirtyObjectMeta(val)) {
+      return INVALID_COMPILE_OPTIONS_INPUT;
+    }
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (typeof v === "symbol" || typeof v === "function") {
+        return INVALID_COMPILE_OPTIONS_INPUT;
+      }
+      defineSafeProp(clean, k, v);
+    }
+    return clean;
+  }
+
+  if (hasDeepDirtyCompileOptionsValue(val)) {
+    return INVALID_COMPILE_OPTIONS_INPUT;
+  }
+
+  let raw: unknown = val;
+  if (isMapInstance(raw)) raw = extractCleanMapObject(raw);
   const topList = isSetInstance(raw)
     ? Array.from(raw)
     : Array.isArray(raw)
@@ -108,16 +255,19 @@ const preprocessPragmaCompileOptionsParams = (val: unknown): unknown => {
     } else if (topList.every(isNullOrObjectOrMap)) {
       const merged: Record<string, unknown> = {};
       for (const item of topList) {
-        const unwrapped = isMapInstance(item) ? Object.fromEntries(item) : item;
+        const unwrapped = isMapInstance(item)
+          ? extractCleanMapObject(item)
+          : item;
         if (isRecord(unwrapped)) {
           for (const [k, v] of Object.entries(unwrapped)) {
             if (
+              k !== "__proto__" &&
               v !== undefined &&
               (merged[k] === undefined ||
                 merged[k] === null ||
                 isBlankMonitoringDbString(merged[k]))
             ) {
-              merged[k] = v;
+              defineSafeProp(merged, k, v);
             }
           }
         }
@@ -126,9 +276,16 @@ const preprocessPragmaCompileOptionsParams = (val: unknown): unknown => {
     }
   }
   if (!isRecord(raw)) return raw;
-  const copy: Record<string, unknown> = { ...raw };
+  const copy: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k !== "__proto__") {
+      defineSafeProp(copy, k, v);
+    }
+  }
   for (const k of PRAGMA_COMPILE_OPTIONS_KEYS) {
-    if (k in copy) copy[k] = unwrapSingleCompileOptionsValue(copy[k]);
+    if (k in copy) {
+      defineSafeProp(copy, k, unwrapSingleCompileOptionsValue(copy[k]));
+    }
   }
   const hasNonBlankFilter = PRAGMA_COMPILE_OPTIONS_KEYS.some(
     (k) => typeof copy[k] === "string" && !isBlankMonitoringDbString(copy[k]),
@@ -185,7 +342,12 @@ export const PragmaCompileOptionsSchema = z
   .strict();
 
 export const PragmaCompileOptionsValidationSchema = z.preprocess(
-  preprocessPragmaCompileOptionsParams,
+  (val) => preprocessPragmaCompileOptionsParams(val, false),
+  PragmaCompileOptionsSchema,
+);
+
+export const PragmaCompileOptionsCodeModeValidationSchema = z.preprocess(
+  (val) => preprocessPragmaCompileOptionsParams(val, true),
   pragmaCompileOptionsObjectSchema,
 );
 

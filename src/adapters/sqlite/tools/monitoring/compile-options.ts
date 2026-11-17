@@ -6,6 +6,7 @@ import { unquoteIdentifier } from "../../../../utils/index.js";
 import {
   PragmaCompileOptionsSchema,
   PragmaCompileOptionsValidationSchema,
+  PragmaCompileOptionsCodeModeValidationSchema,
   PragmaCompileOptionsOutputSchema,
 } from "../../schemas/monitoring.js";
 
@@ -17,6 +18,82 @@ function matchesWildcardSubstrings(target: string, segments: string[]): boolean 
     pos = idx + seg.length;
   }
   return true;
+}
+
+function extractCompileOptionRows(
+  rows: Record<string, unknown>[],
+): string[] {
+  const options: string[] = [];
+  for (const r of rows) {
+    if ("compile_options" in r && typeof r["compile_options"] === "string") {
+      options.push(r["compile_options"]);
+    } else if (
+      "compile_option" in r &&
+      typeof r["compile_option"] === "string"
+    ) {
+      options.push(r["compile_option"]);
+    } else {
+      // Fallback in case column name is unexpectedly different
+      const firstStr = Object.values(r).find(
+        (v): v is string => typeof v === "string",
+      );
+      if (firstStr !== undefined) {
+        options.push(firstStr);
+      }
+    }
+  }
+  return options;
+}
+
+function buildCompileOptionMatchers(
+  rawFilter: string,
+  isCodeMode: boolean,
+): string[][] | null {
+  const trimmed = rawFilter.trim();
+  if (trimmed === "") {
+    return null;
+  }
+
+  if (!isCodeMode) {
+    const segments = trimmed
+      .toLowerCase()
+      .split(/[%*]+/)
+      .filter((seg) => seg.length > 0);
+    return [segments];
+  }
+
+  const unquotedRaw = unquoteIdentifier(trimmed).trim();
+  if (unquotedRaw === "") {
+    return null;
+  }
+
+  const filterCandidates = [trimmed.toLowerCase()];
+  const unquoted = unquotedRaw.toLowerCase();
+  if (!filterCandidates.includes(unquoted)) {
+    filterCandidates.push(unquoted);
+  }
+
+  for (const cand of [...filterCandidates]) {
+    const stripped = cand.replace(/^sqlite_+/i, "").trim();
+    if (stripped !== "" && !filterCandidates.includes(stripped)) {
+      filterCandidates.push(stripped);
+    }
+  }
+
+  const segmentMatchers: string[][] = [];
+  for (const cand of filterCandidates) {
+    const segments = cand.split(/[%*]+/).filter((seg) => seg.length > 0);
+    segmentMatchers.push(segments);
+    if (segments.some((s) => /^sqlite_+/i.test(s))) {
+      const strippedSegments = segments
+        .map((s) => s.replace(/^sqlite_+/i, ""))
+        .filter((s) => s.length > 0);
+      if (strippedSegments.length > 0) {
+        segmentMatchers.push(strippedSegments);
+      }
+    }
+  }
+  return segmentMatchers;
 }
 
 /**
@@ -36,71 +113,34 @@ export function createPragmaCompileOptionsTool(
     annotations: readOnly("Compile Options"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const input = PragmaCompileOptionsValidationSchema.parse(_params ?? {});
+        const isCodeMode = _context.isCodeMode === true;
+        // [INVARIANT]: Gate Map/Set/Array/alias/quote/multi-underscore coercions behind
+        // context.isCodeMode === true so direct MCP calls validate literal inputs deterministically.
+        const input = isCodeMode
+          ? PragmaCompileOptionsCodeModeValidationSchema.parse(_params)
+          : PragmaCompileOptionsValidationSchema.parse(_params);
 
         const result = await adapter.executeReadQuery("PRAGMA compile_options");
-        const rows = result.rows ?? [];
-        const n = rows.length;
-        let options: string[] = [];
-        for (let i = 0; i < n; i++) {
-          const r = rows[i];
-          if (r !== null && typeof r === "object") {
-            if ("compile_options" in r && typeof r["compile_options"] === "string") {
-              options.push(r["compile_options"]);
-            } else {
-              // Fallback in case column name is unexpectedly different
-              const vals = Object.values(r);
-              if (vals.length > 0 && typeof vals[0] === "string") {
-                options.push(vals[0]);
-              }
-            }
-          }
-        }
+        let options = extractCompileOptionRows(result.rows ?? []);
 
-        // Apply filter if provided
-        const rawFilter = input.filter?.trim();
-        const unquotedRaw =
-          rawFilter !== undefined ? unquoteIdentifier(rawFilter).trim() : "";
-        if (rawFilter !== undefined && rawFilter !== "" && unquotedRaw !== "") {
-          const filterCandidates = [rawFilter.toLowerCase()];
-          const unquoted = unquotedRaw.toLowerCase();
-          if (!filterCandidates.includes(unquoted)) {
-            filterCandidates.push(unquoted);
+        if (input.filter !== undefined) {
+          const segmentMatchers = buildCompileOptionMatchers(
+            input.filter,
+            isCodeMode,
+          );
+          if (segmentMatchers !== null) {
+            options = options.filter((opt) => {
+              const optLower = opt.toLowerCase();
+              const prefixedOptLower = optLower.startsWith("sqlite_")
+                ? optLower
+                : `sqlite_${optLower}`;
+              return segmentMatchers.some(
+                (segments) =>
+                  matchesWildcardSubstrings(optLower, segments) ||
+                  matchesWildcardSubstrings(prefixedOptLower, segments),
+              );
+            });
           }
-
-          for (const cand of [...filterCandidates]) {
-            const stripped = cand.replace(/^sqlite_+/i, "").trim();
-            if (stripped !== "" && !filterCandidates.includes(stripped)) {
-              filterCandidates.push(stripped);
-            }
-          }
-
-          const segmentMatchers: string[][] = [];
-          for (const cand of filterCandidates) {
-            const segments = cand.split(/[%*]+/).filter((seg) => seg.length > 0);
-            segmentMatchers.push(segments);
-            if (segments.some((s) => /^sqlite_+/i.test(s))) {
-              const strippedSegments = segments
-                .map((s) => s.replace(/^sqlite_+/i, ""))
-                .filter((s) => s.length > 0);
-              if (strippedSegments.length > 0) {
-                segmentMatchers.push(strippedSegments);
-              }
-            }
-          }
-
-          options = options.filter((opt) => {
-            if (typeof opt !== "string") return false;
-            const optLower = opt.toLowerCase();
-            const prefixedOptLower = optLower.startsWith("sqlite_")
-              ? optLower
-              : `sqlite_${optLower}`;
-            return segmentMatchers.some(
-              (segments) =>
-                matchesWildcardSubstrings(optLower, segments) ||
-                matchesWildcardSubstrings(prefixedOptLower, segments),
-            );
-          });
         }
 
         return {
