@@ -237,7 +237,15 @@ describe("Dual-Schema Registration Contracts (ValidateJson & JsonExtract)", () =
       json: null,
     });
     expect(
+      preprocessValidateJsonInput({ json: "invalid{", data: '{"ok":1}' }),
+    ).toEqual({
+      json: "invalid{",
+    });
+    expect(
       preprocessValidateJsonInput(new Map([["doc", "[1,2]"]])),
+    ).toBe(INVALID_JSON_CORE_INPUT);
+    expect(
+      preprocessValidateJsonInput(new Map([["doc", "[1,2]"]]), true),
     ).toEqual({ json: "[1,2]" });
 
     for (const invalidInput of [
@@ -289,7 +297,8 @@ describe("Dual-Schema Registration Contracts (ValidateJson & JsonExtract)", () =
       offset: "2",
     });
 
-    // Swapped (table="main", schema="docs") handling and clean 2-tuple [schema, table]
+    // Direct MCP (isCodeMode = false) preserves literal schema/table and rejects 2-tuples;
+    // Code Mode (isCodeMode = true) keeps swapped main/temp and [schema, table] tuple unpacking.
     expect(
       preprocessJsonExtractInput({
         schema: "docs",
@@ -297,14 +306,36 @@ describe("Dual-Schema Registration Contracts (ValidateJson & JsonExtract)", () =
         column: "doc",
       }),
     ).toEqual({
+      table: "docs.main",
+      column: "doc",
+    });
+    expect(
+      JsonExtractValidationSchema.safeParse({
+        table: ["aux", "docs"],
+        column: "doc",
+      }).success,
+    ).toBe(false);
+    expect(
+      preprocessJsonExtractInput(
+        {
+          schema: "docs",
+          table: "main",
+          column: "doc",
+        },
+        true,
+      ),
+    ).toEqual({
       table: "main.docs",
       column: "doc",
     });
     expect(
-      preprocessJsonExtractInput({
-        table: ["aux", "docs"],
-        column: new Set(["doc"]),
-      }),
+      preprocessJsonExtractInput(
+        {
+          table: ["aux", "docs"],
+          column: new Set(["doc"]),
+        },
+        true,
+      ),
     ).toEqual({
       table: "aux.docs",
       column: "doc",
@@ -466,6 +497,33 @@ describe.each(["native", "wasm"] as const)(
         expect(invalidSyntax["success"]).toBe(true);
         expect(invalidSyntax["valid"]).toBe(false);
 
+        const canonicalWinsInvalid = parseToolResult(
+          await pair.client.callTool({
+            name: "sqlite_json_valid",
+            arguments: { json: "invalid{", data: '{"ok":1}' },
+          }),
+        );
+        expect(canonicalWinsInvalid["success"]).toBe(true);
+        expect(canonicalWinsInvalid["valid"]).toBe(false);
+
+        const canonicalNullWins = parseToolResult(
+          await pair.client.callTool({
+            name: "sqlite_json_valid",
+            arguments: { json: null, data: "invalid{" },
+          }),
+        );
+        expect(canonicalNullWins["success"]).toBe(true);
+        expect(canonicalNullWins["valid"]).toBe(true);
+
+        const validBareObjErr = parseToolResult(
+          await pair.client.callTool({
+            name: "sqlite_json_valid",
+            arguments: { type: "article", text: "Hello world!" },
+          }),
+        );
+        expect(validBareObjErr["success"]).toBe(false);
+        expect(validBareObjErr["code"]).toBe("VALIDATION_ERROR");
+
         const validEmptyErr = parseToolResult(
           await pair.client.callTool({
             name: "sqlite_json_valid",
@@ -512,10 +570,6 @@ describe.each(["native", "wasm"] as const)(
               skip: 1,
             },
             expectedValues: ["b"],
-          },
-          {
-            args: { table: "docs.doc", path: "$.name", limit: 1 },
-            expectedValues: ["Alice"],
           },
           {
             args: { table: "docs_view", column: "doc", path: "$.views" },
@@ -571,7 +625,7 @@ describe.each(["native", "wasm"] as const)(
         expect(defaultRootRes["success"]).toBe(true);
         expect(defaultRootRes["values"]).toEqual([{ ok: true, arr: [10, 20] }]);
 
-        // 4. sqlite_json_extract MCP structured validation & domain errors
+        // 4. sqlite_json_extract MCP structured validation, domain errors & isCodeMode gating
         for (const badCall of [
           { args: {}, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "docs", column: "doc", bogusParam: 1 }, expectedCode: "VALIDATION_ERROR" },
@@ -580,6 +634,13 @@ describe.each(["native", "wasm"] as const)(
           { args: { table: "docs", column: "doc", offset: -1 }, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "docs", column: "doc", conditions: [] }, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "docs", column: "doc", whereClause: "   " }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs.doc", path: "$.name", limit: 1 }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs.doc", column: "doc", path: "$.name" }, expectedCode: "TABLE_NOT_FOUND" },
+          { args: { table: "main", column: "docs", path: "doc" }, expectedCode: "INVALID_JSON_PATH" },
+          { args: { table: "docs", column: "main", path: "doc" }, expectedCode: "INVALID_JSON_PATH" },
+          { args: { schema: "docs", table: "main", column: "doc", path: "$.name" }, expectedCode: "TABLE_NOT_FOUND" },
+          { args: { table: "docs.main", column: "doc", path: "$.name" }, expectedCode: "TABLE_NOT_FOUND" },
+          { args: { table: ["aux_mem", "aux_docs"], column: "body", path: "$.source" }, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "no_such_tbl", column: "doc" }, expectedCode: "TABLE_NOT_FOUND" },
           { args: { table: "docs", column: "no_such_col" }, expectedCode: "COLUMN_NOT_FOUND" },
           { args: { table: "docs", column: "doc", path: "name" }, expectedCode: "INVALID_JSON_PATH" },
@@ -597,7 +658,7 @@ describe.each(["native", "wasm"] as const)(
           expect(parsed["code"]).toBe(badCall.expectedCode);
         }
 
-        // 5. Direct handler dirty-container/proto rejection + Code Mode parity
+        // 5. Direct handler dirty-container/proto/gating rejection + Code Mode parity
         const tools = adapter.getToolDefinitions();
         const validHandler = tools.find(
           (t) => t.name === "sqlite_json_valid",
@@ -620,6 +681,13 @@ describe.each(["native", "wasm"] as const)(
           expect(isRecord(dirtyValid) ? dirtyValid["code"] : undefined).toBe(
             "VALIDATION_ERROR",
           );
+          const directBareValid = await validHandler(
+            { type: "article", text: "Hello world!" },
+            ctx,
+          );
+          expect(isRecord(directBareValid) ? directBareValid["code"] : undefined).toBe(
+            "VALIDATION_ERROR",
+          );
           const dirtyExtract = await extractHandler(
             { table: Object.assign(["docs"], { extra: 1 }), column: "doc" },
             ctx,
@@ -627,6 +695,20 @@ describe.each(["native", "wasm"] as const)(
           expect(isRecord(dirtyExtract) ? dirtyExtract["code"] : undefined).toBe(
             "VALIDATION_ERROR",
           );
+          const directCondCol = await extractHandler(
+            { table: "docs.doc", column: [{ column: "id", operator: "=", value: 1 }], path: "$.name" },
+            ctx,
+          );
+          expect(isRecord(directCondCol) ? directCondCol["code"] : undefined).toBe(
+            "VALIDATION_ERROR",
+          );
+          const codeModeCondCol = await extractHandler(
+            { table: "docs.doc", column: [{ column: "id", operator: "=", value: 1 }], path: "$.name" },
+            { ...ctx, isCodeMode: true },
+          );
+          expect(isRecord(codeModeCondCol) ? codeModeCondCol["values"] : undefined).toEqual([
+            "Alice",
+          ]);
         }
 
         const sqliteApi = createSqliteApi(tools);
@@ -641,12 +723,32 @@ describe.each(["native", "wasm"] as const)(
         expect(isRecord(cmValidMulti) ? cmValidMulti["valid"] : undefined).toBe(
           true,
         );
+        const cmCanonicalWins: unknown = await sqliteApi.json.valid({
+          json: "invalid{",
+          data: '{"ok":1}',
+        });
+        expect(isRecord(cmCanonicalWins) ? cmCanonicalWins["success"] : undefined).toBe(
+          true,
+        );
+        expect(isRecord(cmCanonicalWins) ? cmCanonicalWins["valid"] : undefined).toBe(
+          false,
+        );
         const cmExtractDotted: unknown = await sqliteApi.json.extract(
           "docs.doc",
           { id: 1 },
         );
         expect(isRecord(cmExtractDotted) ? cmExtractDotted["values"] : undefined).toEqual([
           { name: "Alice", views: 1250, nested: { deep: "ok" }, big: "9007199254740993" },
+        ]);
+        const cmExtractSwapped: unknown = await sqliteApi.json.extract(
+          "docs",
+          "main",
+          "doc",
+          "$.name",
+          { id: 1 },
+        );
+        expect(isRecord(cmExtractSwapped) ? cmExtractSwapped["values"] : undefined).toEqual([
+          "Alice",
         ]);
         const cmExtractAttached: unknown = await sqliteApi.json.extract(
           "aux_mem",

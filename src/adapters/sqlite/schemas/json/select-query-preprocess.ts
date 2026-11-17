@@ -2,7 +2,7 @@ import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { splitTopLevelCommaPaths } from "./core.js";
 import { normalizeConditions } from "../where.js";
-import { resolveConditionsPolymorphism } from "../../tools/json-operations/helpers.js";
+import { resolveConditionsPolymorphism } from "../../../../utils/conditions-polymorphism.js";
 
 const INVALID_FILTER_PATHS_VALUE = Symbol("INVALID_FILTER_PATHS_VALUE");
 const INVALID_PATHS_VALUE = Symbol("INVALID_PATHS_VALUE");

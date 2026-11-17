@@ -233,10 +233,7 @@ export function normalizeSingleArg(
           "doc",
           "document",
         ]);
-        if (
-          Object.keys(normalized).length > 1 ||
-          !Object.keys(normalized).some((k) => jsonOptionKeys.has(k))
-        ) {
+        if (Object.keys(normalized).some((k) => !jsonOptionKeys.has(k))) {
           return { json: arg };
         }
       }

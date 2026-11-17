@@ -16,6 +16,7 @@ import {
 describe("JSON Operations Tools - Core", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -42,11 +43,19 @@ describe("JSON Operations Tools - Core", () => {
 
     // Get tools as a map for easy access
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
@@ -154,7 +163,21 @@ describe("JSON Operations Tools - Core", () => {
       expect(aliasRes.success).toBe(true);
       expect(aliasRes.valid).toBe(true);
 
-      const multiKeyWithAlias = (await tools.get("sqlite_json_valid")?.({
+      const canonicalWinsRes = (await tools.get("sqlite_json_valid")?.({
+        json: "invalid{",
+        data: '{"ok":1}',
+      })) as { success: boolean; valid: boolean };
+      expect(canonicalWinsRes.success).toBe(true);
+      expect(canonicalWinsRes.valid).toBe(false);
+
+      const directBareObjErr = (await tools.get("sqlite_json_valid")?.({
+        type: "article",
+        text: "Hello world!",
+      })) as { success: boolean; code: string };
+      expect(directBareObjErr.success).toBe(false);
+      expect(directBareObjErr.code).toBe("VALIDATION_ERROR");
+
+      const multiKeyWithAlias = (await codeModeTools.get("sqlite_json_valid")?.({
         type: "article",
         text: "Hello world!",
       })) as { success: boolean; valid: boolean };

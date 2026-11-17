@@ -7,8 +7,10 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   ValidateJsonSchema,
+  ValidateJsonPostPreprocessSchema,
   ValidateJsonValidationSchema,
   JsonExtractSchema,
+  JsonExtractPostPreprocessSchema,
   JsonExtractValidationSchema,
   JsonValidOutputSchema,
   JsonExtractOutputSchema,
@@ -64,16 +66,9 @@ export function normalizeSingleJsonInputParam(params: unknown): unknown {
   }
   if (
     isRecord(params) &&
+    Object.getOwnPropertySymbols(params).length === 0 &&
     toBinaryOrStringInput(params) === undefined &&
-    Object.keys(params).length > 1
-  ) {
-    return { json: params };
-  }
-  if (
-    isRecord(params) &&
-    toBinaryOrStringInput(params) === undefined &&
-    Object.keys(params).length === 1 &&
-    !Object.keys(params).some((k) => JSON_INPUT_OPTION_KEYS.has(k))
+    Object.keys(params).some((k) => !JSON_INPUT_OPTION_KEYS.has(k))
   ) {
     return { json: params };
   }
@@ -92,14 +87,20 @@ export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: JsonValidOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Validate JSON"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
 
       try {
         const pre = preprocessValidateJsonInput(
-          normalizeSingleJsonInputParam(params),
+          isCodeMode ? normalizeSingleJsonInputParam(params) : params,
+          isCodeMode,
         );
-        if (isRecord(pre) && pre["json"] === undefined) {
+        if (
+          isRecord(pre) &&
+          pre["json"] === undefined &&
+          Object.keys(pre).every((k) => k === "json")
+        ) {
           throw new ValidationError(
             "Missing required parameter: json",
             "VALIDATION_ERROR",
@@ -108,7 +109,10 @@ export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
             },
           );
         }
-        input = ValidateJsonValidationSchema.parse(pre);
+        input =
+          typeof pre === "symbol"
+            ? ValidateJsonValidationSchema.parse(pre)
+            : ValidateJsonPostPreprocessSchema.parse(pre);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -194,14 +198,15 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: JsonExtractOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("JSON Extract"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
       let input: JsonExtractInput;
       try {
-        const pre = preprocessJsonExtractInput(params);
+        const pre = preprocessJsonExtractInput(params, isCodeMode);
         if (typeof pre === "symbol") {
           input = JsonExtractValidationSchema.parse(pre);
-        } else {
+        } else if (isCodeMode) {
           let aliasedParams = await resolveAttachedSchemaPositionalShift(
             adapter,
             pre,
@@ -211,7 +216,11 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
             adapter,
             aliasedParams,
           );
-          input = JsonExtractValidationSchema.parse(aliasedParams);
+          input = JsonExtractPostPreprocessSchema.parse(
+            preprocessJsonExtractInput(aliasedParams, true),
+          );
+        } else {
+          input = JsonExtractPostPreprocessSchema.parse(pre);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -224,12 +233,14 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
         const tableError = await validateConvenienceTableExists(
           adapter,
           input.table,
+          isCodeMode,
         );
         if (tableError) return tableError;
 
         const resolvedTarget = await resolveConvenienceTableTarget(
           adapter,
           input.table,
+          isCodeMode,
         );
         const safeTable = resolvedTarget.safeTable;
         const { safeColumn, normalizedConditions } =

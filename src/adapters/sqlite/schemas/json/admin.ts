@@ -190,7 +190,7 @@ export const ValidateJsonPostPreprocessSchema = z
 
 /** Handler-side validation schema for `sqlite_json_valid`. */
 export const ValidateJsonValidationSchema = z.preprocess(
-  preprocessValidateJsonInput,
+  (val) => preprocessValidateJsonInput(val, false),
   ValidateJsonPostPreprocessSchema,
 );
 

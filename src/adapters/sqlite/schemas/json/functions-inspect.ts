@@ -189,7 +189,7 @@ export const JsonExtractPostPreprocessSchema = z
 
 /** Handler-side validation schema for `sqlite_json_extract`. */
 export const JsonExtractValidationSchema = z.preprocess(
-  preprocessJsonExtractInput,
+  (val) => preprocessJsonExtractInput(val, false),
   JsonExtractPostPreprocessSchema,
 );
 

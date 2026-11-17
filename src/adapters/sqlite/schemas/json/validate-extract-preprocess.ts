@@ -8,8 +8,10 @@
  * and normalizes path/condition/integer inputs safely.
  */
 
-import { isPlainZeroArgObject } from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import {
   applySchemaToTable,
   copySafePlainRecord,
@@ -22,7 +24,7 @@ import {
 } from "./admin-collection-coercers.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { coerceJsonConditionsValue } from "./select-query-preprocess.js";
-import { resolveConditionsPolymorphism } from "../../tools/json-operations/helpers.js";
+import { resolveConditionsPolymorphism } from "../../../../utils/conditions-polymorphism.js";
 
 export const VALIDATE_JSON_ALIAS_GROUPS: readonly AliasGroup[] = [
   {
@@ -109,16 +111,19 @@ export const JSON_EXTRACT_ALIAS_GROUPS: readonly AliasGroup[] = [
 export const extractSafeTopLevelRecord = (
   rawVal: unknown,
   singleMapKeys: readonly string[] = [],
+  allowMap = true,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT => {
   if (rawVal === INVALID_JSON_CORE_INPUT) {
     return INVALID_JSON_CORE_INPUT;
   }
-  const topMap = extractSafeMapRecord(rawVal);
-  if (typeof topMap === "symbol") {
-    return INVALID_JSON_CORE_INPUT;
-  }
-  if (topMap !== undefined) {
-    return topMap;
+  if (allowMap) {
+    const topMap = extractSafeMapRecord(rawVal);
+    if (typeof topMap === "symbol") {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    if (topMap !== undefined) {
+      return topMap;
+    }
   }
   if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
     return INVALID_JSON_CORE_INPUT;
@@ -127,7 +132,7 @@ export const extractSafeTopLevelRecord = (
   if (typeof safe === "symbol" || !isRecord(safe)) {
     return INVALID_JSON_CORE_INPUT;
   }
-  if (singleMapKeys.length > 0) {
+  if (allowMap && singleMapKeys.length > 0) {
     const keys = Object.keys(safe);
     if (keys.length === 1) {
       const onlyKey = keys[0];
@@ -182,7 +187,10 @@ export const coerceNullableStringPreservingBlank = (
   return rawVal;
 };
 
-const unwrapExtractIdentifiers = (target: Record<string, unknown>): boolean => {
+const unwrapExtractIdentifiers = (
+  target: Record<string, unknown>,
+  isCodeMode: boolean,
+): boolean => {
   for (const key of ["schema", "table", "column"] as const) {
     let raw = target[key];
     if (raw === undefined || raw === null) {
@@ -214,6 +222,7 @@ const unwrapExtractIdentifiers = (target: Record<string, unknown>): boolean => {
         continue;
       }
       if (
+        isCodeMode &&
         key === "column" &&
         typeof target["table"] === "string" &&
         target["table"].includes(".") &&
@@ -225,6 +234,7 @@ const unwrapExtractIdentifiers = (target: Record<string, unknown>): boolean => {
         continue;
       }
       if (
+        isCodeMode &&
         key === "table" &&
         items.length === 2 &&
         typeof items[0] === "string" &&
@@ -251,9 +261,12 @@ export const normalizeJsonExtractPath = (
 export const coerceOptionalExtractConditions = (val: unknown): unknown =>
   val === null || val === undefined ? undefined : coerceJsonConditionsValue(val);
 
-/** Preprocess `sqlite_json_valid` parameters after optional single-arg wrapping. */
-export const preprocessValidateJsonInput = (rawVal: unknown): unknown => {
-  const safe = extractSafeTopLevelRecord(rawVal);
+/** Preprocess `sqlite_json_valid` parameters after optional Code Mode single-arg wrapping. */
+export const preprocessValidateJsonInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
+  const safe = extractSafeTopLevelRecord(rawVal, [], isCodeMode);
   if (typeof safe === "symbol" || !isRecord(safe)) {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -266,24 +279,29 @@ export const preprocessValidateJsonInput = (rawVal: unknown): unknown => {
 };
 
 /** Preprocess `sqlite_json_extract` parameters before attached-DB/dotted-column resolution. */
-export const preprocessJsonExtractInput = (rawVal: unknown): unknown => {
-  const safe = extractSafeTopLevelRecord(rawVal, ["table", "tableName"]);
+export const preprocessJsonExtractInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
+  const safe = extractSafeTopLevelRecord(
+    rawVal,
+    isCodeMode ? ["table", "tableName"] : [],
+    isCodeMode,
+  );
   if (typeof safe === "symbol" || !isRecord(safe)) {
     return INVALID_JSON_CORE_INPUT;
   }
 
   promoteAliasGroups(safe, JSON_EXTRACT_ALIAS_GROUPS);
 
-  if (!unwrapExtractIdentifiers(safe)) {
+  if (!unwrapExtractIdentifiers(safe, isCodeMode)) {
     return INVALID_JSON_CORE_INPUT;
   }
 
-  if (
-    typeof safe["schema"] === "string" &&
-    typeof safe["table"] === "string" &&
-    safe["table"].trim() !== ""
-  ) {
-    applySchemaToTable(safe);
+  if (typeof safe["schema"] === "string") {
+    if (typeof safe["table"] === "string" && safe["table"].trim() !== "") {
+      applySchemaToTable(safe, isCodeMode);
+    }
     Reflect.deleteProperty(safe, "schema");
   } else if (safe["schema"] === null || safe["schema"] === undefined) {
     Reflect.deleteProperty(safe, "schema");
@@ -411,7 +429,7 @@ export const preprocessJsonInspectInput = (rawVal: unknown): unknown => {
     !isPlainRecord(rawVal) ||
     Object.getOwnPropertySymbols(rawVal).length > 0
   ) {
-    return preprocessJsonExtractInput(rawVal);
+    return preprocessJsonExtractInput(rawVal, true);
   }
   const working: Record<string, unknown> = { ...rawVal };
 
@@ -456,7 +474,7 @@ export const preprocessJsonInspectInput = (rawVal: unknown): unknown => {
     break;
   }
 
-  const preprocessed = preprocessJsonExtractInput(working);
+  const preprocessed = preprocessJsonExtractInput(working, true);
   if (
     preservedMultiArrayPath !== undefined &&
     isRecord(preprocessed) &&

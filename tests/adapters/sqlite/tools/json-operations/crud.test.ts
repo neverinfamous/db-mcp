@@ -422,12 +422,22 @@ describe("createJsonTypeTool", () => {
       return Promise.resolve({ rows: [{ value: '{"name":"Alice"}' }] });
     });
     const tool = createJsonExtractTool(adapter);
-    const result = (await tool.handler(
+    const directRes = (await tool.handler(
       {
         table: "users.data",
         column: [{ column: "id", operator: "=", value: 1 }],
       },
       ctx,
+    )) as Record<string, unknown>;
+    expect(directRes["success"]).toBe(false);
+    expect(directRes["code"]).toBe("VALIDATION_ERROR");
+
+    const result = (await tool.handler(
+      {
+        table: "users.data",
+        column: [{ column: "id", operator: "=", value: 1 }],
+      },
+      { ...ctx, isCodeMode: true },
     )) as Record<string, unknown>;
     expect(result["success"]).toBe(true);
     expect(adapter.executeReadQuery).toHaveBeenCalledWith(
