@@ -389,7 +389,7 @@ describe("Performance Part 2 Tools", () => {
       expect(i64Anom?.topDeviations[0]?.rowid).toBe("9007199254740993");
     });
 
-    it("should handle temp tables shadowing main tables, generated columns, and JSON/CSV column aliases", async () => {
+    it("should handle temp tables shadowing main tables, generated columns, and gate Code Mode aliases", async () => {
       await adapter.executeWriteQuery(
         'CREATE TEMP TABLE sales (id INTEGER PRIMARY KEY, "col,1" REAL, gen_metric REAL GENERATED ALWAYS AS ("col,1" * 2) VIRTUAL)',
       );
@@ -403,25 +403,52 @@ describe("Performance Part 2 Tools", () => {
       );
       await adapter.listTables();
 
-      const shadowRes = (await tools.get("sqlite_detect_query_anomalies")?.({
+      const shadowDirect = (await tools.get("sqlite_detect_query_anomalies")?.({
+        tbl: "sales",
+        columns: ["col,1", "gen_metric"],
+        threshold: 2.0,
+        limit: 5,
+        whereClause: null,
+      })) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
+      expect(shadowDirect.success).toBe(true);
+      expect(shadowDirect.totalColumnsAnalyzed).toBe(2);
+      expect(shadowDirect.totalAnomalies).toBe(2);
+
+      const directUndocAlias = (await tools.get("sqlite_detect_query_anomalies")?.({
+        tbl: "sales",
+        cols: '"col,1", "gen_metric"',
+        zScore: 2.0,
+        maxResults: 5,
+      })) as { success: boolean; code?: string };
+      expect(directUndocAlias.success).toBe(false);
+      expect(directUndocAlias.code).toBe("VALIDATION_ERROR");
+
+      const directCsvCol = (await tools.get("sqlite_detect_query_anomalies")?.({
+        table: '"main.sales"',
+        column: "price, quantity",
+      })) as { success: boolean; code?: string };
+      expect(directCsvCol.success).toBe(false);
+      expect(directCsvCol.code).toBe("COLUMN_NOT_FOUND");
+
+      const shadowCodeMode = (await api.performance["detectQueryAnomalies"]?.({
         tbl: "sales",
         cols: '"col,1", "gen_metric"',
         zScore: 2.0,
         maxResults: 5,
         whereClause: null,
       })) as { success: boolean; totalColumnsAnalyzed: number; totalAnomalies: number };
-      expect(shadowRes.success).toBe(true);
-      expect(shadowRes.totalColumnsAnalyzed).toBe(2);
-      expect(shadowRes.totalAnomalies).toBe(2);
+      expect(shadowCodeMode.success).toBe(true);
+      expect(shadowCodeMode.totalColumnsAnalyzed).toBe(2);
+      expect(shadowCodeMode.totalAnomalies).toBe(2);
 
-      const csvRes = (await tools.get("sqlite_detect_query_anomalies")?.({
+      const csvCodeMode = (await api.performance["detectQueryAnomalies"]?.({
         table: '"main.sales"',
         column: "price, quantity",
         threshold: null,
         limit: null,
       })) as { success: boolean; totalColumnsAnalyzed: number };
-      expect(csvRes.success).toBe(true);
-      expect(csvRes.totalColumnsAnalyzed).toBe(2);
+      expect(csvCodeMode.success).toBe(true);
+      expect(csvCodeMode.totalColumnsAnalyzed).toBe(2);
     });
 
     it("should disambiguate Code Mode positional arguments, option aliases, and condition maps for detectQueryAnomalies", async () => {

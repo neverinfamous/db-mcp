@@ -6,6 +6,7 @@ export {
   QueryCostValidationSchema,
   type QueryCostInput,
   IndexHitRateSchema,
+  IndexHitRateDirectValidationSchema,
   IndexHitRateValidationSchema,
   type IndexHitRateInput,
   PerformanceExplainQueryOutputSchema,

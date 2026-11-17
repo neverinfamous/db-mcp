@@ -4,6 +4,7 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
   coerceBoolean,
   coerceNumber,
+  coerceScalarNumber,
   nullToUndefined,
 } from "./queries-and-indexes.js";
 
@@ -315,10 +316,10 @@ export const DetectAnomaliesSchema = z
       .preprocess(nullToUndefined, z.array(z.string()).optional())
       .describe("Numeric columns to analyze (default: all numeric columns)"),
     threshold: z
-      .preprocess(coerceNumber, z.number().min(0.5).max(100).optional().default(2.0))
+      .preprocess(coerceScalarNumber, z.number().min(0.5).max(100).optional())
       .describe("Z-score threshold for flagging anomalies (default: 2.0)"),
     limit: z
-      .preprocess(coerceNumber, z.number().int().min(1).max(500).optional().default(50))
+      .preprocess(coerceScalarNumber, z.number().int().min(1).max(500).optional())
       .describe("Maximum anomalies to return per column (default: 50)"),
     conditions: z
       .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
@@ -333,6 +334,18 @@ export const DetectAnomaliesSchema = z
   .strict();
 export const DetectAnomaliesValidationSchema = DetectAnomaliesSchema.extend({
   table: z.string().describe("Table name to analyze"),
+  threshold: z
+    .preprocess(
+      coerceScalarNumber,
+      z.number().min(0.5).max(100).optional().default(2.0),
+    )
+    .describe("Z-score threshold for flagging anomalies (default: 2.0)"),
+  limit: z
+    .preprocess(
+      coerceScalarNumber,
+      z.number().int().min(1).max(500).optional().default(50),
+    )
+    .describe("Maximum anomalies to return per column (default: 50)"),
 }).strict();
 export type DetectAnomaliesInput = z.infer<typeof DetectAnomaliesValidationSchema>;
 

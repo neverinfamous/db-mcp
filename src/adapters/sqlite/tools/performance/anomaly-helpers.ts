@@ -34,15 +34,15 @@ import {
   checkTableExistsInSchema,
   resolveValidatedSchemaAndTable,
 } from "./indexes.js";
-import { splitTopLevelCsv } from "./anomaly-preprocess.js";
+import { splitTopLevelCsv } from "./anomaly-rowid.js";
 
+export { preprocessDetectAnomaliesInput } from "./anomaly-preprocess.js";
 export {
   round4,
   computePowerOf2Scale,
   splitTopLevelCsv,
-  preprocessDetectAnomaliesInput,
   resolveRowidExpr,
-} from "./anomaly-preprocess.js";
+} from "./anomaly-rowid.js";
 
 /**
  * Validate and resolve the target table for detectQueryAnomalies, including
@@ -53,6 +53,7 @@ export async function resolveAnomalyTargetInput(
   tableInput: string,
   columnInput: string | undefined,
   schemaInput?: string,
+  isCodeMode = false,
 ): Promise<{
   error?: ErrorResponse;
   effectiveTable: string;
@@ -69,10 +70,14 @@ export async function resolveAnomalyTargetInput(
         adapter,
         schemaInput,
         effectiveTable,
+        isCodeMode,
       );
       validatedSchema = res.validatedSchema;
       matchedTable = res.matchedTable;
     } catch (err: unknown) {
+      if (!isCodeMode) {
+        throw err;
+      }
       const rawUnq = unquoteIdentifier(effectiveTable);
       const split =
         splitDottedTableColumn(effectiveTable) ??
@@ -85,6 +90,7 @@ export async function resolveAnomalyTargetInput(
             adapter,
             schemaInput,
             split.table,
+            isCodeMode,
           );
           validatedSchema = splitRes.validatedSchema;
           matchedTable = splitRes.matchedTable;
@@ -117,8 +123,9 @@ export async function resolveAnomalyTargetInput(
   let tableValidationErr = await validateConvenienceTableExists(
     adapter,
     effectiveTable,
+    isCodeMode,
   );
-  if (tableValidationErr !== null && effectiveColumn !== undefined) {
+  if (isCodeMode && tableValidationErr !== null && effectiveColumn !== undefined) {
     const dbNames = await getAttachedDatabaseNames(adapter);
     const matchedDb = !effectiveTable.trim().includes(".")
       ? dbNames.find(
@@ -177,6 +184,7 @@ export async function resolveAnomalyTargetInput(
     }
   }
   if (
+    isCodeMode &&
     tableValidationErr === null &&
     effectiveColumn !== undefined &&
     !effectiveColumn.includes(".") &&
@@ -225,7 +233,7 @@ export async function resolveAnomalyTargetInput(
       tableValidationErr = null;
     }
   }
-  if (tableValidationErr !== null) {
+  if (isCodeMode && tableValidationErr !== null) {
     const split =
       splitDottedTableColumn(effectiveTable) ??
       (rawTableUnquoted !== effectiveTable.trim()
@@ -233,7 +241,7 @@ export async function resolveAnomalyTargetInput(
         : null);
     if (
       split !== null &&
-      (await validateConvenienceTableExists(adapter, split.table)) === null
+      (await validateConvenienceTableExists(adapter, split.table, true)) === null
     ) {
       effectiveTable = split.table;
       effectiveColumn =
@@ -253,8 +261,8 @@ export async function resolveAnomalyTargetInput(
           ? splitDottedTableColumn(rawColUnq)
           : null);
       const candTbl = splitCol !== null ? splitCol.table : effectiveColumn;
-      if ((await validateConvenienceTableExists(adapter, candTbl)) === null) {
-        await resolveValidatedSchemaAndTable(adapter, effectiveTable, candTbl);
+      if ((await validateConvenienceTableExists(adapter, candTbl, true)) === null) {
+        await resolveValidatedSchemaAndTable(adapter, effectiveTable, candTbl, true);
       }
     }
   }
@@ -264,6 +272,7 @@ export async function resolveAnomalyTargetInput(
   const resolvedTarget = await resolveConvenienceTableTarget(
     adapter,
     effectiveTable,
+    isCodeMode,
   );
   return { effectiveTable, effectiveColumn, resolvedTarget };
 }
@@ -331,6 +340,7 @@ export async function resolveAnomalyTargets(
   columnsInput: string[] | undefined,
   conditionsInput: WhereCondition[] | undefined,
   resolvedSchema?: string | null,
+  isCodeMode = false,
 ): Promise<{
   columnsToAnalyze: string[];
   normalizedConditions: WhereCondition[] | undefined;
@@ -437,7 +447,7 @@ export async function resolveAnomalyTargets(
           c.name.toLowerCase() === rawUnquotedCol.toLowerCase() ||
           c.name.toLowerCase() === columnInput.trim().toLowerCase(),
       );
-      if (!exactMatch && columnInput.includes(",")) {
+      if (!exactMatch && isCodeMode && columnInput.includes(",")) {
         const parts = splitTopLevelCsv(columnInput);
         if (parts.length > 1) {
           for (const col of parts) {

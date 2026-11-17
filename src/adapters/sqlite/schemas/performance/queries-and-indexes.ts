@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import {
+  preprocessIndexHitRateDirectParams,
+  unwrapIndexHitRateInput,
+} from "./index-hit-rate-preprocess.js";
 
 export const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
@@ -82,6 +86,64 @@ export const coerceNumber = (val: unknown): unknown => {
     if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(trimmed)) return val;
     const num = Number(trimmed);
     return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
+  }
+  return val;
+};
+
+export const coerceScalarNumber = (val: unknown): unknown => {
+  if (val === null || val === undefined) return undefined;
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "bigint") {
+    if (
+      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    return val;
+  }
+  if (typeof val === "string") {
+    const trimmed = val
+      .trim()
+      .replace(/^([`"'])(.*)\1$/, "$2")
+      .trim();
+    if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : val;
+  }
+  return val;
+};
+
+export const coerceScalarBoolean = (val: unknown): unknown => {
+  if (val === null || val === undefined) return undefined;
+  if (typeof val === "boolean") return val;
+  if (typeof val === "number") {
+    if (val === 1) return true;
+    if (val === 0) return false;
+    return val;
+  }
+  if (typeof val === "bigint") {
+    if (val === 1n) return true;
+    if (val === 0n) return false;
+    return val;
+  }
+  if (typeof val === "string") {
+    const lower = val
+      .trim()
+      .replace(/^([`"'])(.*)\1$/, "$2")
+      .trim()
+      .toLowerCase();
+    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on")
+      return true;
+    if (
+      lower === "false" ||
+      lower === "0" ||
+      lower === "no" ||
+      lower === "off"
+    )
+      return false;
   }
   return val;
 };
@@ -208,147 +270,6 @@ export const QueryCostValidationSchema = QueryCostSchema.extend({
 }).strict();
 export type QueryCostInput = z.infer<typeof QueryCostValidationSchema>;
 
-const unwrapIndexHitRateInput = (val: unknown): unknown => {
-  if (val === null || val === undefined) return {};
-  if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
-    return unwrapIndexHitRateInput(
-      Object.fromEntries(val as Iterable<[unknown, unknown]>),
-    );
-  }
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    return unwrapIndexHitRateInput(Array.from(val as Iterable<unknown>));
-  }
-  const isBoolLike = (v: unknown): boolean =>
-    typeof v === "boolean" ||
-    v === 1 ||
-    v === 0 ||
-    v === 1n ||
-    v === 0n ||
-    (typeof v === "string" &&
-      ["true", "false", "1", "0"].includes(
-        v.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase(),
-      ));
-  const cleanSchemaStr = (s: string): string =>
-    s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase();
-  if (Array.isArray(val)) {
-    const arr = val as unknown[];
-    if (arr.length === 0) return {};
-    if (arr.length === 1) {
-      const first = arr[0];
-      if (first === null || first === undefined) return {};
-      if (typeof first === "object") return unwrapIndexHitRateInput(first);
-      if (isBoolLike(first)) return { excludeSystemIndexes: first };
-      if (
-        typeof first === "string" &&
-        ["main", "temp"].includes(cleanSchemaStr(first))
-      ) {
-        return { schema: first };
-      }
-      return { table: first };
-    }
-    const out: Record<string, unknown> = {};
-    const strItems = arr.filter(
-      (item): item is string => typeof item === "string" && !isBoolLike(item),
-    );
-    const firstStrIsSchema =
-      strItems.length >= 2 &&
-      (["main", "temp"].includes(cleanSchemaStr(strItems[0] ?? "")) ||
-        (!(strItems[0] ?? "").includes(".") &&
-          (strItems[1] ?? "").includes(".")));
-    for (const item of arr) {
-      if (item === null || item === undefined) continue;
-      if (
-        typeof item === "object" &&
-        !Array.isArray(item) &&
-        !(item instanceof Set)
-      ) {
-        Object.assign(out, unwrapIndexHitRateInput(item));
-      } else if (isBoolLike(item) && out["excludeSystemIndexes"] === undefined) {
-        out["excludeSystemIndexes"] = item;
-      } else if (typeof item === "string") {
-        if (strItems.length === 1 && ["main", "temp"].includes(cleanSchemaStr(item)) && out["schema"] === undefined) {
-          out["schema"] = item;
-        } else if (firstStrIsSchema) {
-          if (out["schema"] === undefined) out["schema"] = item;
-          else out["table"] ??= item;
-        } else {
-          if (out["table"] === undefined) out["table"] = item;
-          else out["schema"] ??= item;
-        }
-      }
-    }
-    return unwrapIndexHitRateInput(out);
-  }
-  if (typeof val === "object") {
-    const out: Record<string, unknown> = { ...(val as Record<string, unknown>) };
-    const snakeAliases: [string, string][] = [
-      ["table_name", "tableName"],
-      ["exclude_system_indexes", "excludeSystemIndexes"],
-      ["exclude_system", "excludeSystem"],
-      ["include_system_indexes", "includeSystemIndexes"],
-      ["include_system", "includeSystem"],
-    ];
-    for (const [snakeKey, camelKey] of snakeAliases) {
-      if (snakeKey in out) {
-        out[camelKey] ??= out[snakeKey];
-        Reflect.deleteProperty(out, snakeKey);
-      }
-    }
-    const fieldKeys = [
-      "table",
-      "tableName",
-      "tbl",
-      "name",
-      "schema",
-      "database",
-      "db",
-      "alias",
-      "excludeSystemIndexes",
-      "excludeSystem",
-      "includeSystemIndexes",
-      "includeSystem",
-    ];
-    for (const k of fieldKeys) {
-      let fv = out[k];
-      if (
-        fv instanceof Set ||
-        Object.prototype.toString.call(fv) === "[object Set]"
-      ) {
-        fv = Array.from(fv as Iterable<unknown>);
-      }
-      if (Array.isArray(fv)) {
-        if (fv.length === 0) {
-          Reflect.deleteProperty(out, k);
-        } else if (fv.length === 1) {
-          out[k] = fv[0];
-        } else if (
-          fv.length === 2 &&
-          typeof fv[0] === "string" &&
-          typeof fv[1] === "string"
-        ) {
-          const s0 = cleanSchemaStr(fv[0]);
-          const s1 = cleanSchemaStr(fv[1]);
-          if (["main", "temp"].includes(s0) && !["main", "temp"].includes(s1)) {
-            out["schema"] ??= fv[0];
-            out[k] = fv[1];
-          } else {
-            out[k] = fv[0];
-            out["schema"] ??= fv[1];
-          }
-        }
-      }
-    }
-    return out;
-  }
-  return val;
-};
-
 // [INVARIANT] Keep registration schema as top-level ZodObject (.strict()) so
 // MCP SDK tools/list exposes all properties and additionalProperties: false.
 export const IndexHitRateSchema = z
@@ -362,19 +283,23 @@ export const IndexHitRateSchema = z
     db: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
     alias: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
     excludeSystemIndexes: z
-      .preprocess(coerceBoolean, z.boolean().optional())
+      .preprocess(coerceScalarBoolean, z.boolean().optional())
       .describe("Exclude internal SQLite, FTS, and SpatiaLite system indexes"),
     excludeSystem: z
-      .preprocess(coerceBoolean, z.boolean().optional())
+      .preprocess(coerceScalarBoolean, z.boolean().optional())
       .describe("Alias for excludeSystemIndexes"),
     includeSystemIndexes: z
-      .preprocess(coerceBoolean, z.boolean().optional())
+      .preprocess(coerceScalarBoolean, z.boolean().optional())
       .describe("Inverted alias for excludeSystemIndexes"),
     includeSystem: z
-      .preprocess(coerceBoolean, z.boolean().optional())
+      .preprocess(coerceScalarBoolean, z.boolean().optional())
       .describe("Inverted alias for excludeSystemIndexes"),
   })
   .strict();
+export const IndexHitRateDirectValidationSchema = z.preprocess(
+  preprocessIndexHitRateDirectParams,
+  IndexHitRateSchema,
+);
 export const IndexHitRateValidationSchema = z.preprocess(
   unwrapIndexHitRateInput,
   IndexHitRateSchema,

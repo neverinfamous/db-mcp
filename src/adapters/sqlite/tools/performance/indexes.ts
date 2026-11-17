@@ -23,22 +23,24 @@ import {
 import {
   PerformanceIndexHitRateOutputSchema,
   IndexHitRateSchema,
+  IndexHitRateDirectValidationSchema,
   IndexHitRateValidationSchema,
 } from "../../schemas/performance.js";
 
 export function validateTableIdentifierSyntax(tableName: string): void {
-  const rawUnquoted = unquoteIdentifier(tableName);
+  const trimmed = tableName.trim();
+  const rawUnquoted = unquoteIdentifier(trimmed);
   if (rawUnquoted.trim() === "") {
     quoteSingleIdentifier("");
   }
   quoteSingleIdentifier(rawUnquoted);
-  const parsed = parseTableReference(tableName);
+  const parsed = parseTableReference(trimmed);
   if (parsed.schema !== undefined) {
     if (parsed.table.trim() === "") {
       quoteSingleIdentifier("");
     }
     quoteSingleIdentifier(parsed.table);
-    if (parsed.schema !== "" || /^(""|''|``|\[\])\./.test(tableName.trim())) {
+    if (parsed.schema !== "" || /^(""|''|``|\[\])\./.test(trimmed)) {
       if (parsed.schema.trim() === "") {
         quoteSingleIdentifier("");
       }
@@ -71,6 +73,7 @@ export async function resolveValidatedSchemaAndTable(
   adapter: SqliteAdapter,
   inputSchema: string,
   inputTable?: string,
+  isCodeMode = false,
 ): Promise<{
   validatedSchema: string;
   matchedTable: string | undefined;
@@ -84,6 +87,7 @@ export async function resolveValidatedSchemaAndTable(
     (name) => name.toLowerCase() === prelimRawSchema.toLowerCase(),
   );
   if (
+    isCodeMode &&
     matchedDb === undefined &&
     prelimRawSchema !== "" &&
     targetTable !== undefined
@@ -155,8 +159,9 @@ export async function resolveValidatedSchemaAndTable(
   }
 
   validateTableIdentifierSyntax(targetTable);
-  const rawUnquoted = unquoteIdentifier(targetTable);
-  const parsedInput = parseTableReference(targetTable);
+  const trimmedTarget = targetTable.trim();
+  const rawUnquoted = unquoteIdentifier(trimmedTarget);
+  const parsedInput = parseTableReference(trimmedTarget);
   let matchedTable: string | undefined;
   if (
     parsedInput.schema !== undefined &&
@@ -220,9 +225,12 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: PerformanceIndexHitRateOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Index Hit Rate"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = IndexHitRateValidationSchema.parse(params);
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? IndexHitRateValidationSchema.parse(params)
+          : IndexHitRateDirectValidationSchema.parse(params);
 
         const pickStrWithAlias = (
           primary: string | undefined,
@@ -265,6 +273,7 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
             adapter,
             targetSchema,
             targetTable,
+            isCodeMode,
           );
           statSchema = resolved.validatedSchema;
           targetTable = resolved.effectiveTable;
@@ -276,18 +285,27 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
         } else if (targetTable !== undefined) {
           validateTableIdentifierSyntax(targetTable);
           try {
-            const resolved = await validateTableExists(adapter, targetTable);
+            const resolved = await validateTableExists(
+              adapter,
+              targetTable,
+              isCodeMode,
+            );
             statSchema = resolved.schema !== "" ? resolved.schema : "main";
             statTable = `${quoteSingleIdentifier(statSchema)}.sqlite_stat1`;
             extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;
             queryParams.push(resolved.table);
           } catch (err: unknown) {
-            const rawCand = unquoteIdentifier(targetTable).trim();
-            const dbNames = await getAttachedDatabaseNames(adapter);
-            const matchedDb = dbNames.find(
-              (name) => name.toLowerCase() === rawCand.toLowerCase(),
-            );
+            const rawCand = unquoteIdentifier(targetTable.trim()).trim();
+            const dbNames = isCodeMode
+              ? await getAttachedDatabaseNames(adapter)
+              : [];
+            const matchedDb = isCodeMode
+              ? dbNames.find(
+                  (name) => name.toLowerCase() === rawCand.toLowerCase(),
+                )
+              : undefined;
             if (
+              isCodeMode &&
               matchedDb !== undefined &&
               !targetTable.trim().includes(".")
             ) {
@@ -299,7 +317,11 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
               rawCand.includes(".") &&
               !rawCand.startsWith(".")
             ) {
-              const resolved = await validateTableExists(adapter, rawCand);
+              const resolved = await validateTableExists(
+                adapter,
+                rawCand,
+                isCodeMode,
+              );
               statSchema = resolved.schema !== "" ? resolved.schema : "main";
               statTable = `${quoteSingleIdentifier(statSchema)}.sqlite_stat1`;
               extraWhere = ` WHERE tbl COLLATE NOCASE = ?`;

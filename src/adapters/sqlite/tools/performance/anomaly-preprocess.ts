@@ -1,113 +1,123 @@
 /**
- * SQLite Anomaly Detection Input Preprocessing & Rowid Resolution
+ * SQLite Anomaly Detection Input Preprocessing
  *
- * Numeric scaling, input alias normalization, and rowid expression resolution
- * for sqlite_detect_query_anomalies.
+ * Input alias normalization and Code Mode gating for sqlite_detect_query_anomalies.
  */
 
-import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import type { TableInfo } from "../../../../types/index.js";
+import { unquoteIdentifier } from "../../../../utils/index.js";
 import {
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { splitDottedTableColumn } from "../stats/helpers.js";
 
-export const round4 = (n: number): number => {
-  if (!Number.isFinite(n)) return 0;
-  const abs = Math.abs(n);
-  if (abs === 0) return 0;
-  if (abs >= 1e12) return n;
-  if (abs < 1e-4) return Number(n.toPrecision(4));
-  return Math.round(n * 10000) / 10000;
+const INVALID_ANOMALY_INPUT = Symbol.for("db-mcp.invalid-anomaly-input");
+
+const isSetLike = (v: unknown): v is Iterable<unknown> =>
+  v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+
+const isMapLike = (v: unknown): v is Map<unknown, unknown> =>
+  v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
+
+const hasDirtyObjectMeta = (obj: object): boolean =>
+  Object.getOwnPropertySymbols(obj).length > 0 ||
+  Object.hasOwn(obj, "__proto__") ||
+  Object.getOwnPropertyNames(obj).includes("__proto__");
+
+const hasDisallowedDirectConditionContainer = (val: unknown): boolean => {
+  if (isMapLike(val) || isSetLike(val)) return true;
+  if (Array.isArray(val)) {
+    const items: unknown[] = val;
+    if (hasExtraContainerProperties(items, true) || hasDirtyObjectMeta(items)) {
+      return true;
+    }
+    return items.some(
+      (item) =>
+        isMapLike(item) ||
+        isSetLike(item) ||
+        (typeof item === "object" && item !== null && hasDirtyObjectMeta(item)),
+    );
+  }
+  return typeof val === "object" && val !== null && hasDirtyObjectMeta(val);
+};
+
+const unwrapSingleScalarContainer = (val: unknown): unknown => {
+  const arr: unknown[] | undefined = isSetLike(val)
+    ? Array.from(val)
+    : Array.isArray(val)
+      ? (val as unknown[])
+      : undefined;
+  if (arr?.length === 1) return arr[0];
+  return val;
 };
 
 /**
- * Compute an exact power-of-2 scale factor for extreme IEEE-754 floats
- * (either > 1e100 or < 1e-100) so variance calculations neither overflow nor underflow.
- */
-export function computePowerOf2Scale(maxAbs: number): number {
-  if (!Number.isFinite(maxAbs) || maxAbs <= 0) return 1;
-  if (maxAbs < 1e-100 || maxAbs > 1e100) {
-    const exp = Math.max(-1022, Math.min(1023, Math.floor(Math.log2(maxAbs))));
-    const scale = Math.pow(2, exp);
-    return Number.isFinite(scale) && scale > 0 ? scale : 1;
-  }
-  return 1;
-}
-
-export function splitTopLevelCsv(input: string): string[] {
-  const parts: string[] = [];
-  let cur = "";
-  let quote: string | null = null;
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i] ?? "";
-    if (quote !== null) {
-      cur += ch;
-      if (ch === quote) {
-        if (quote !== "]" && input[i + 1] === quote) cur += input[++i] ?? "";
-        else quote = null;
-      }
-    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-      quote = ch === "[" ? "]" : ch;
-      cur += ch;
-    } else if (ch === ",") {
-      if (cur.trim() !== "") parts.push(cur.trim());
-      cur = "";
-    } else {
-      cur += ch;
-    }
-  }
-  if (cur.trim() !== "") parts.push(cur.trim());
-  return parts;
-}
-
-/**
  * Normalize parameter aliases and polymorphism for detectQueryAnomalies before Zod parsing.
+ * Gates positional/tuple/container/argument-swapping/undocumented-alias heuristics behind
+ * `isCodeMode === true` so direct MCP calls validate literal inputs deterministically.
  */
-export function preprocessDetectAnomaliesInput(params: unknown): unknown {
-  if (
-    params !== null &&
-    (params instanceof Map ||
-      Object.prototype.toString.call(params) === "[object Map]")
-  ) {
-    params = Object.fromEntries(params as Iterable<[unknown, unknown]>);
-  }
-  if (
-    params !== null &&
-    (params instanceof Set ||
-      Object.prototype.toString.call(params) === "[object Set]")
-  ) {
-    params = Array.from(params as Iterable<unknown>);
-  }
-  if (Array.isArray(params)) {
-    const arr = params as unknown[];
-    if (arr.length === 1) {
-      const first = arr[0];
-      if (
-        isRecord(first) ||
-        (first !== null &&
-          (first instanceof Map ||
-            Object.prototype.toString.call(first) === "[object Map]"))
+export function preprocessDetectAnomaliesInput(
+  params: unknown,
+  isCodeMode = false,
+): unknown {
+  if (params === undefined) return {};
+  if (isCodeMode) {
+    if (params !== null && isMapLike(params)) {
+      params = Object.fromEntries(params);
+    }
+    if (params !== null && isSetLike(params)) {
+      params = Array.from(params);
+    }
+    if (Array.isArray(params)) {
+      const arr = params as unknown[];
+      if (arr.length === 1) {
+        const first = arr[0];
+        if (isRecord(first) || (first !== null && isMapLike(first))) {
+          return preprocessDetectAnomaliesInput(first, true);
+        }
+        if (typeof first === "string") {
+          return preprocessDetectAnomaliesInput({ table: first }, true);
+        }
+      } else if (
+        arr.length >= 2 &&
+        arr.every((item) => typeof item === "string")
       ) {
-        return preprocessDetectAnomaliesInput(first);
+        return preprocessDetectAnomaliesInput({ columns: arr }, true);
       }
-      if (typeof first === "string") {
-        return preprocessDetectAnomaliesInput({ table: first });
-      }
-    } else if (
-      arr.length >= 2 &&
-      arr.every((item) => typeof item === "string")
-    ) {
-      return preprocessDetectAnomaliesInput({ columns: arr });
     }
   }
-  if (!isRecord(params)) return params;
+  if (!isPlainZeroArgObject(params) || hasDirtyObjectMeta(params)) {
+    return INVALID_ANOMALY_INPUT;
+  }
   const normalized: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(params)) {
+    if (typeof val === "symbol" || typeof val === "function") {
+      return INVALID_ANOMALY_INPUT;
+    }
     if (val === null && key !== "table") continue;
-    normalized[key] = val;
+    Object.defineProperty(normalized, key, {
+      value: val,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  if (!isCodeMode) {
+    for (const condKey of [
+      "conditions",
+      "condition",
+      "filter",
+      "whereClause",
+      "where",
+    ]) {
+      if (
+        Object.hasOwn(normalized, condKey) &&
+        hasDisallowedDirectConditionContainer(normalized[condKey])
+      ) {
+        return INVALID_ANOMALY_INPUT;
+      }
+    }
   }
   const pickAlias = (primaryKey: string, aliasKeys: string[]): void => {
     const cur = normalized[primaryKey];
@@ -134,156 +144,156 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
       }
     }
   };
-  pickAlias("table", ["tableName", "table_name", "tbl", "name"]);
+  pickAlias(
+    "table",
+    isCodeMode
+      ? ["tableName", "table_name", "tbl", "name"]
+      : ["tableName", "tbl", "name"],
+  );
   pickAlias("schema", ["database", "db", "alias"]);
-  pickAlias("column", ["columnName", "column_name", "col", "field"]);
-  pickAlias("columns", [
-    "cols",
-    "columnNames",
-    "column_names",
-    "fields",
-    "selectColumns",
-    "select_columns",
-  ]);
-  if (
-    normalized["schema"] instanceof Set ||
-    Object.prototype.toString.call(normalized["schema"]) === "[object Set]"
-  ) {
-    normalized["schema"] = Array.from(
-      normalized["schema"] as Iterable<unknown>,
-    );
-  }
-  if (
-    Array.isArray(normalized["schema"]) &&
-    normalized["schema"].length === 1
-  ) {
-    normalized["schema"] = normalized["schema"][0];
-  }
-  if (
-    normalized["table"] instanceof Set ||
-    Object.prototype.toString.call(normalized["table"]) === "[object Set]"
-  ) {
-    normalized["table"] = Array.from(normalized["table"] as Iterable<unknown>);
-  }
-  if (Array.isArray(normalized["table"])) {
-    const tblArr = normalized["table"] as unknown[];
-    if (tblArr.length === 1) {
-      normalized["table"] = tblArr[0];
-    } else if (
-      tblArr.length >= 2 &&
-      tblArr.every((item): item is string => typeof item === "string")
+  pickAlias(
+    "column",
+    isCodeMode ? ["columnName", "column_name", "col", "field"] : ["columnName", "col"],
+  );
+  if (isCodeMode) {
+    pickAlias("columns", [
+      "cols",
+      "columnNames",
+      "column_names",
+      "fields",
+      "selectColumns",
+      "select_columns",
+    ]);
+    if (isSetLike(normalized["schema"])) {
+      normalized["schema"] = Array.from(normalized["schema"]);
+    }
+    if (
+      Array.isArray(normalized["schema"]) &&
+      normalized["schema"].length === 1
     ) {
-      const firstStr = tblArr[0] ?? "";
-      const cleanFirst = unquoteIdentifier(firstStr).trim().toLowerCase();
-      if (
-        tblArr.length === 2 &&
-        ["main", "temp"].includes(cleanFirst) &&
-        normalized["schema"] === undefined
-      ) {
-        normalized["schema"] = firstStr;
-        normalized["table"] = tblArr[1];
+      normalized["schema"] = normalized["schema"][0];
+    }
+    if (isSetLike(normalized["table"])) {
+      normalized["table"] = Array.from(normalized["table"]);
+    }
+    if (Array.isArray(normalized["table"])) {
+      const tblArr = normalized["table"] as unknown[];
+      if (tblArr.length === 1) {
+        normalized["table"] = tblArr[0];
       } else if (
-        normalized["column"] === undefined &&
-        normalized["columns"] === undefined
+        tblArr.length >= 2 &&
+        tblArr.every((item): item is string => typeof item === "string")
       ) {
-        const unqFirst = unquoteIdentifier(firstStr.trim());
-        const splitFirst =
-          splitDottedTableColumn(firstStr.trim()) ??
-          (unqFirst !== firstStr.trim()
-            ? splitDottedTableColumn(unqFirst)
-            : null);
-        if (splitFirst !== null) {
-          normalized["columns"] = tblArr;
-          Reflect.deleteProperty(normalized, "table");
-        } else if (tblArr.length === 2) {
-          normalized["table"] = firstStr;
-          normalized["column"] = tblArr[1];
-        } else {
-          normalized["table"] = firstStr;
-          normalized["columns"] = tblArr.slice(1);
+        const firstStr = tblArr[0] ?? "";
+        const cleanFirst = unquoteIdentifier(firstStr).trim().toLowerCase();
+        if (
+          tblArr.length === 2 &&
+          ["main", "temp"].includes(cleanFirst) &&
+          normalized["schema"] === undefined
+        ) {
+          normalized["schema"] = firstStr;
+          normalized["table"] = tblArr[1];
+        } else if (
+          normalized["column"] === undefined &&
+          normalized["columns"] === undefined
+        ) {
+          const unqFirst = unquoteIdentifier(firstStr.trim());
+          const splitFirst =
+            splitDottedTableColumn(firstStr.trim()) ??
+            (unqFirst !== firstStr.trim()
+              ? splitDottedTableColumn(unqFirst)
+              : null);
+          if (splitFirst !== null) {
+            normalized["columns"] = tblArr;
+            Reflect.deleteProperty(normalized, "table");
+          } else if (tblArr.length === 2) {
+            normalized["table"] = firstStr;
+            normalized["column"] = tblArr[1];
+          } else {
+            normalized["table"] = firstStr;
+            normalized["columns"] = tblArr.slice(1);
+          }
         }
       }
     }
-  }
-  normalized["threshold"] ??=
-    normalized["zScore"] ??
-    normalized["zscore"] ??
-    normalized["z_score"] ??
-    normalized["minZScore"] ??
-    normalized["min_z_score"];
-  normalized["limit"] ??=
-    normalized["maxResults"] ??
-    normalized["max_results"] ??
-    normalized["max"] ??
-    normalized["topK"] ??
-    normalized["top_k"] ??
-    normalized["maxAnomalies"] ??
-    normalized["max_anomalies"];
-  if (
-    normalized["column"] instanceof Set ||
-    Object.prototype.toString.call(normalized["column"]) === "[object Set]"
-  ) {
-    normalized["column"] = Array.from(
-      normalized["column"] as Iterable<unknown>,
-    );
-  }
-  if (
-    normalized["columns"] instanceof Set ||
-    Object.prototype.toString.call(normalized["columns"]) === "[object Set]"
-  ) {
-    normalized["columns"] = Array.from(
-      normalized["columns"] as Iterable<unknown>,
-    );
-  }
-  if (
-    typeof normalized["columns"] === "string" &&
-    unquoteIdentifier(normalized["columns"]).trim() === "" &&
-    normalized["column"] !== undefined
-  ) {
-    Reflect.deleteProperty(normalized, "columns");
-  }
-  if (
-    typeof normalized["column"] === "string" &&
-    unquoteIdentifier(normalized["column"]).trim() === "" &&
-    normalized["columns"] !== undefined
-  ) {
-    Reflect.deleteProperty(normalized, "column");
-  }
-  if (
-    Array.isArray(normalized["column"]) &&
-    normalized["columns"] === undefined
-  ) {
-    normalized["columns"] = normalized["column"];
-    Reflect.deleteProperty(normalized, "column");
-  } else if (typeof normalized["columns"] === "string") {
-    const trimmedCols = normalized["columns"].trim();
-    if (trimmedCols.startsWith("[") && trimmedCols.endsWith("]")) {
-      try {
-        const parsedCols = JSON.parse(trimmedCols) as unknown;
-        if (Array.isArray(parsedCols)) normalized["columns"] = parsedCols;
-      } catch {
-        // Leave as string to fall through below
-      }
+    normalized["threshold"] ??=
+      normalized["zScore"] ??
+      normalized["zscore"] ??
+      normalized["z_score"] ??
+      normalized["minZScore"] ??
+      normalized["min_z_score"];
+    normalized["limit"] ??=
+      normalized["maxResults"] ??
+      normalized["max_results"] ??
+      normalized["max"] ??
+      normalized["topK"] ??
+      normalized["top_k"] ??
+      normalized["maxAnomalies"] ??
+      normalized["max_anomalies"];
+    if (normalized["threshold"] !== undefined) {
+      normalized["threshold"] = unwrapSingleScalarContainer(
+        normalized["threshold"],
+      );
     }
-    if (typeof normalized["columns"] === "string") {
-      normalized["column"] ??= normalized["columns"];
+    if (normalized["limit"] !== undefined) {
+      normalized["limit"] = unwrapSingleScalarContainer(normalized["limit"]);
+    }
+    if (isSetLike(normalized["column"])) {
+      normalized["column"] = Array.from(normalized["column"]);
+    }
+    if (isSetLike(normalized["columns"])) {
+      normalized["columns"] = Array.from(normalized["columns"]);
+    }
+    if (
+      typeof normalized["columns"] === "string" &&
+      unquoteIdentifier(normalized["columns"]).trim() === "" &&
+      normalized["column"] !== undefined
+    ) {
       Reflect.deleteProperty(normalized, "columns");
     }
-  }
-  if (
-    typeof normalized["column"] === "string" &&
-    normalized["columns"] === undefined
-  ) {
-    const trimmedCol = normalized["column"].trim();
-    if (trimmedCol.startsWith("[") && trimmedCol.endsWith("]")) {
-      try {
-        const parsedCols = JSON.parse(trimmedCol) as unknown;
-        if (Array.isArray(parsedCols)) {
-          normalized["columns"] = parsedCols;
-          Reflect.deleteProperty(normalized, "column");
+    if (
+      typeof normalized["column"] === "string" &&
+      unquoteIdentifier(normalized["column"]).trim() === "" &&
+      normalized["columns"] !== undefined
+    ) {
+      Reflect.deleteProperty(normalized, "column");
+    }
+    if (
+      Array.isArray(normalized["column"]) &&
+      normalized["columns"] === undefined
+    ) {
+      normalized["columns"] = normalized["column"];
+      Reflect.deleteProperty(normalized, "column");
+    } else if (typeof normalized["columns"] === "string") {
+      const trimmedCols = normalized["columns"].trim();
+      if (trimmedCols.startsWith("[") && trimmedCols.endsWith("]")) {
+        try {
+          const parsedCols = JSON.parse(trimmedCols) as unknown;
+          if (Array.isArray(parsedCols)) normalized["columns"] = parsedCols;
+        } catch {
+          // Leave as string to fall through below
         }
-      } catch {
-        // Keep as literal string column
+      }
+      if (typeof normalized["columns"] === "string") {
+        normalized["column"] ??= normalized["columns"];
+        Reflect.deleteProperty(normalized, "columns");
+      }
+    }
+    if (
+      typeof normalized["column"] === "string" &&
+      normalized["columns"] === undefined
+    ) {
+      const trimmedCol = normalized["column"].trim();
+      if (trimmedCol.startsWith("[") && trimmedCol.endsWith("]")) {
+        try {
+          const parsedCols = JSON.parse(trimmedCol) as unknown;
+          if (Array.isArray(parsedCols)) {
+            normalized["columns"] = parsedCols;
+            Reflect.deleteProperty(normalized, "column");
+          }
+        } catch {
+          // Keep as literal string column
+        }
       }
     }
   }
@@ -313,10 +323,11 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
         (unqFirst !== firstCol ? splitDottedTableColumn(unqFirst) : null);
       if (split !== null) {
         normalized["table"] = split.table;
-      } else if (normalized["columns"].length === 1) {
+      } else if (isCodeMode && normalized["columns"].length === 1) {
         normalized["table"] = normalized["columns"][0];
         Reflect.deleteProperty(normalized, "columns");
       } else if (
+        isCodeMode &&
         normalized["columns"].every((item) => typeof item === "string")
       ) {
         normalized["table"] = normalized["columns"][0];
@@ -325,8 +336,9 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
     }
   }
   normalized["conditions"] ??= normalized["condition"] ?? normalized["filter"];
-  normalized["whereClause"] ??=
-    normalized["where"] ?? normalized["where_clause"];
+  normalized["whereClause"] ??= isCodeMode
+    ? (normalized["where"] ?? normalized["where_clause"])
+    : normalized["where"];
   if (typeof normalized["conditions"] === "string") {
     try {
       const parsed = JSON.parse(normalized["conditions"]) as unknown;
@@ -366,79 +378,35 @@ export function preprocessDetectAnomaliesInput(params: unknown): unknown {
       }
     }
   }
-  // [INVARIANT] Strip consumed internal/Code Mode alias keys after mapping so
-  // DetectAnomaliesValidationSchema (.strict()) rejects genuinely unknown keys.
-  for (const internalAlias of [
-    "table_name",
-    "column_name",
-    "field",
-    "cols",
-    "columnNames",
-    "column_names",
-    "fields",
-    "selectColumns",
-    "select_columns",
-    "zScore",
-    "zscore",
-    "z_score",
-    "minZScore",
-    "min_z_score",
-    "maxResults",
-    "max_results",
-    "max",
-    "topK",
-    "top_k",
-    "maxAnomalies",
-    "max_anomalies",
-    "where_clause",
-  ]) {
-    Reflect.deleteProperty(normalized, internalAlias);
+  if (isCodeMode) {
+    // [INVARIANT] Strip consumed Code Mode alias keys after mapping so
+    // DetectAnomaliesValidationSchema (.strict()) rejects genuinely unknown keys.
+    for (const internalAlias of [
+      "table_name",
+      "column_name",
+      "field",
+      "cols",
+      "columnNames",
+      "column_names",
+      "fields",
+      "selectColumns",
+      "select_columns",
+      "zScore",
+      "zscore",
+      "z_score",
+      "minZScore",
+      "min_z_score",
+      "maxResults",
+      "max_results",
+      "max",
+      "topK",
+      "top_k",
+      "maxAnomalies",
+      "max_anomalies",
+      "where_clause",
+    ]) {
+      Reflect.deleteProperty(normalized, internalAlias);
+    }
   }
   return normalized;
-}
-
-/**
- * Determine the SQLite row identifier expression, avoiding shadowed rowid columns
- * and falling back to primary key columns on WITHOUT ROWID tables.
- */
-export async function resolveRowidExpr(
-  adapter: SqliteAdapter,
-  qt: string,
-  tableInfo: TableInfo,
-): Promise<string> {
-  const tCols = tableInfo.columns ?? [];
-  const pkCols = tCols
-    .filter((c) => c.primaryKey)
-    .sort((a, b) => (a.pkIndex ?? 0) - (b.pkIndex ?? 0))
-    .map((c) => c.name);
-  const buildPkExpr = (): string => {
-    if (pkCols.length === 1 && pkCols[0] !== undefined) {
-      return quoteSingleIdentifier(pkCols[0]);
-    }
-    if (pkCols.length > 1) {
-      return pkCols
-        .map((c) => (c ? `CAST(${quoteSingleIdentifier(c)} AS TEXT)` : "NULL"))
-        .join(" || '-' || ");
-    }
-    return "NULL";
-  };
-
-  const shadowedNames = new Set(
-    tCols.filter((c) => !c.primaryKey).map((c) => c.name.toLowerCase()),
-  );
-  const rowidCandidate = ["rowid", "_rowid_", "oid"].find(
-    (alias) => !shadowedNames.has(alias),
-  );
-
-  if (tableInfo.withoutRowid || !rowidCandidate) {
-    return buildPkExpr();
-  }
-  try {
-    await adapter.executeReadQuery(
-      `SELECT ${rowidCandidate} FROM ${qt} LIMIT 0`,
-    );
-    return rowidCandidate;
-  } catch {
-    return buildPkExpr();
-  }
 }

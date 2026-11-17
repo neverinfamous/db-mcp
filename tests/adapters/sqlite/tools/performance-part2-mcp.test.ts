@@ -18,14 +18,53 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   IndexHitRateSchema,
+  IndexHitRateDirectValidationSchema,
   DetectAnomaliesSchema,
+  DetectAnomaliesValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/performance.js";
+import { preprocessDetectAnomaliesInput } from "../../../../src/adapters/sqlite/tools/performance/anomaly-preprocess.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect(
+    "default" in node,
+    `Unexpected "default" property at ${path}`,
+  ).toBe(false);
+  expect(
+    node["type"] === "null",
+    `Unexpected "null" type at ${path}`,
+  ).toBe(false);
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Unexpected nullable type array at ${path}`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -140,6 +179,7 @@ describe("Performance Tools Part 2 (Index Hit Rate & Detect Query Anomalies MCP 
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -150,6 +190,7 @@ describe("Performance Tools Part 2 (Index Hit Rate & Detect Query Anomalies MCP 
     expect(DetectAnomaliesSchema._zod.def.type).toBe("object");
 
     const hitRateJson = z.toJSONSchema(IndexHitRateSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(hitRateJson);
     expect(hitRateJson.type).toBe("object");
     expect(hitRateJson.additionalProperties).toBe(false);
     expect(hitRateJson.required).toBeUndefined();
@@ -176,6 +217,7 @@ describe("Performance Tools Part 2 (Index Hit Rate & Detect Query Anomalies MCP 
     const anomaliesJson = z.toJSONSchema(DetectAnomaliesSchema, {
       io: "input",
     });
+    assertNoDefaultOrNullSchema(anomaliesJson);
     expect(anomaliesJson.type).toBe("object");
     expect(anomaliesJson.additionalProperties).toBe(false);
     expect(anomaliesJson.required).toBeUndefined();
@@ -206,10 +248,45 @@ describe("Performance Tools Part 2 (Index Hit Rate & Detect Query Anomalies MCP 
         : [],
     ).toEqual(expectedAnomaliesProps);
 
+    // Pre-parse idempotency: McpServer registration parse must not clobber defaults or aliases
+    const preHitRate = IndexHitRateSchema.parse({
+      table: null,
+      tableName: "sales",
+      excludeSystemIndexes: "true",
+    });
+    expect(IndexHitRateDirectValidationSchema.parse(preHitRate)).toEqual({
+      tableName: "sales",
+      excludeSystemIndexes: true,
+    });
+
+    const preAnom = DetectAnomaliesSchema.parse({
+      table: null,
+      tableName: "sales",
+      column: "price",
+      threshold: null,
+      limit: null,
+    });
+    expect(preAnom).toEqual({
+      tableName: "sales",
+      column: "price",
+    });
+    expect(
+      DetectAnomaliesValidationSchema.parse(
+        preprocessDetectAnomaliesInput(preAnom, false),
+      ),
+    ).toEqual({
+      table: "sales",
+      tableName: "sales",
+      column: "price",
+      threshold: 2.0,
+      limit: 50,
+    });
+
     const listed = await client.listTools();
     const hitRateTool = listed.tools.find(
       (t) => t.name === "sqlite_index_hit_rate",
     );
+    assertNoDefaultOrNullSchema(hitRateTool?.inputSchema);
     expect(hitRateTool?.inputSchema.additionalProperties).toBe(false);
     expect(hitRateTool?.inputSchema.required).toBeUndefined();
     expect(
@@ -221,6 +298,7 @@ describe("Performance Tools Part 2 (Index Hit Rate & Detect Query Anomalies MCP 
     const anomaliesTool = listed.tools.find(
       (t) => t.name === "sqlite_detect_query_anomalies",
     );
+    assertNoDefaultOrNullSchema(anomaliesTool?.inputSchema);
     expect(anomaliesTool?.inputSchema.additionalProperties).toBe(false);
     expect(anomaliesTool?.inputSchema.required).toBeUndefined();
     expect(
@@ -451,4 +529,197 @@ describe("Performance Tools Part 2 (Index Hit Rate & Detect Query Anomalies MCP 
     expect(dynAuto["totalColumnsAnalyzed"]).toBe(1);
     expect(dynAuto["totalAnomalies"]).toBe(0);
   });
+
+  it("should gate Code Mode positional, argument-swapping, and container heuristics behind isCodeMode: true", async () => {
+    // Direct MCP rejects schema-in-table and swapped (schema, table) on sqlite_index_hit_rate
+    const directHitTableMain = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_index_hit_rate",
+        arguments: { table: "main" },
+      }),
+    );
+    expect(directHitTableMain["success"]).toBe(false);
+    expect(directHitTableMain["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directHitSwapped = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_index_hit_rate",
+        arguments: { schema: "sales", table: "main" },
+      }),
+    );
+    expect(directHitSwapped["success"]).toBe(false);
+    expect(directHitSwapped["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directHitBoolArr = await client.callTool({
+      name: "sqlite_index_hit_rate",
+      arguments: { excludeSystemIndexes: [true] as unknown as boolean },
+    });
+    expect(directHitBoolArr.isError).toBe(true);
+
+    // Direct MCP rejects Code Mode heuristics on sqlite_detect_query_anomalies
+    for (const [args, expectedCode] of [
+      [{ table: "sales.price" }, "TABLE_NOT_FOUND"],
+      [{ schema: "main", table: "sales.price" }, "TABLE_NOT_FOUND"],
+      [{ schema: "sales", table: "main" }, "DATABASE_NOT_FOUND"],
+      [{ table: "main", column: "sales" }, "TABLE_NOT_FOUND"],
+      [{ table: "sales", column: "main" }, "COLUMN_NOT_FOUND"],
+      [{ table: "sales", column: "price, quantity" }, "COLUMN_NOT_FOUND"],
+      [{ table: "sales", column: '["price"]' }, "COLUMN_NOT_FOUND"],
+    ] as const) {
+      const res = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_detect_query_anomalies",
+          arguments: args,
+        }),
+      );
+      expect(res["success"], JSON.stringify(args)).toBe(false);
+      expect(res["code"], JSON.stringify(args)).toBe(expectedCode);
+    }
+
+    const directColsNoTable = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_detect_query_anomalies",
+        arguments: { columns: ["sales", "price"] },
+      }),
+    );
+    expect(directColsNoTable["success"]).toBe(false);
+    expect(directColsNoTable["code"]).toBe("VALIDATION_ERROR");
+
+    const directThresholdArr = await client.callTool({
+      name: "sqlite_detect_query_anomalies",
+      arguments: { table: "sales", threshold: [1.5] as unknown as number },
+    });
+    expect(directThresholdArr.isError).toBe(true);
+
+    // Direct handler rejects non-plain objects, Sets, Maps, Symbols, and own __proto__
+    const symObj: Record<string | symbol, unknown> = {
+      table: "sales",
+      [Symbol("extra")]: 1,
+    };
+    const protoObj = JSON.parse(
+      '{"table":"sales","__proto__":{"polluted":true}}',
+    ) as unknown;
+    for (const toolName of [
+      "sqlite_index_hit_rate",
+      "sqlite_detect_query_anomalies",
+    ] as const) {
+      for (const badInput of [
+        new Date(),
+        /abc/,
+        new Uint8Array([1, 2]),
+        ["sales"],
+        new Set(["sales"]),
+        new Map([["table", "sales"]]),
+        symObj,
+        protoObj,
+      ]) {
+        const res = (await directTools.get(toolName)?.(badInput)) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+    }
+    const directMapCond = (await directTools.get(
+      "sqlite_detect_query_anomalies",
+    )?.({
+      table: "sales",
+      conditions: new Map([["id", 1]]),
+    })) as { success: boolean; code?: string };
+    expect(directMapCond.success).toBe(false);
+    expect(directMapCond.code).toBe("VALIDATION_ERROR");
+  });
 });
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "Performance Tools Part 2 E2E MCP + Code Mode Parity (%s)",
+  (backend) => {
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    it("executes direct MCP calls and Code Mode positional calls consistently", async () => {
+      const adapter: SqliteAdapterType =
+        backend === "native"
+          ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+          : new SqliteAdapter();
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE items (id INTEGER PRIMARY KEY, price REAL, qty INTEGER)",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE INDEX idx_items_price ON items(price)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO items VALUES (1,10,5),(2,10,5),(3,10,5),(4,10,5),(5,10,5),(6,10,5),(7,10,5),(8,10,5),(9,10,5),(10,500,100)",
+        );
+        await adapter.executeWriteQuery("ANALYZE");
+
+        const server = new McpServer({
+          name: `perf2-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(server);
+        adapter.registerTools(server, {
+          raw: "performance,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["performance"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+        const client = new Client({ name: "parity-client", version: "1.0.0" });
+        const [ct, st] = InMemoryTransport.createLinkedPair();
+        await Promise.all([server.connect(st), client.connect(ct)]);
+
+        try {
+          const hitDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_index_hit_rate",
+              arguments: { table: "items", excludeSystemIndexes: true },
+            }),
+          );
+          expect(hitDirect["success"]).toBe(true);
+          expect(
+            Array.isArray(hitDirect["hitRates"]) &&
+              hitDirect["hitRates"].length === 1,
+          ).toBe(true);
+
+          const anomDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_detect_query_anomalies",
+              arguments: { table: "items", column: "price", threshold: 1.5 },
+            }),
+          );
+          expect(anomDirect["success"]).toBe(true);
+          expect(anomDirect["totalAnomalies"]).toBe(1);
+
+          const api = createSqliteApi(adapter.getToolDefinitions(), {
+            scopes: ["read", "write", "admin"],
+            isCodeMode: true,
+          } as never);
+          const hitCm = (await api.performance["indexHitRate"]?.(
+            "main",
+            "items",
+            true,
+          )) as { success: boolean; hitRates: unknown[] };
+          expect(hitCm.success).toBe(true);
+          expect(hitCm.hitRates.length).toBe(1);
+
+          const anomCm = (await api.performance["detectQueryAnomalies"]?.(
+            "items.price",
+            1.5,
+          )) as { success: boolean; totalAnomalies: number };
+          expect(anomCm.success).toBe(true);
+          expect(anomCm.totalAnomalies).toBe(1);
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      } finally {
+        await adapter.disconnect();
+      }
+    });
+  },
+);

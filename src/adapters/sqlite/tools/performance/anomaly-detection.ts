@@ -19,7 +19,10 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
 import {
   PerformanceDetectAnomaliesOutputSchema,
   DetectAnomaliesSchema,
@@ -57,10 +60,11 @@ export function createDetectQueryAnomaliesTool(
     outputSchema: PerformanceDetectAnomaliesOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Detect Data Anomalies"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
+        const isCodeMode = context.isCodeMode === true;
         const input = DetectAnomaliesValidationSchema.parse(
-          preprocessDetectAnomaliesInput(params),
+          preprocessDetectAnomaliesInput(params, isCodeMode),
         );
 
         const targetRes = await resolveAnomalyTargetInput(
@@ -68,12 +72,16 @@ export function createDetectQueryAnomaliesTool(
           input.table,
           input.column,
           input.schema,
+          isCodeMode,
         );
         if (
           targetRes.error !== undefined ||
           targetRes.resolvedTarget === undefined
         ) {
-          return targetRes.error;
+          return (
+            targetRes.error ??
+            formatHandlerError(new ValidationError("Invalid table target"))
+          );
         }
         const { effectiveTable, effectiveColumn, resolvedTarget } = targetRes;
 
@@ -95,6 +103,7 @@ export function createDetectQueryAnomaliesTool(
             input.columns,
             input.conditions,
             resolvedTarget.schema,
+            isCodeMode,
           );
 
         if (columnsToAnalyze.length === 0) {
