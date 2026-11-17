@@ -6,6 +6,7 @@
  */
 
 import {
+  CreateJsonCollectionPostPreprocessSchema,
   CreateJsonCollectionValidationSchema,
   INVALID_JSON_CORE_INPUT,
   preprocessCreateJsonCollectionInput,
@@ -33,11 +34,15 @@ function formatQualifiedCollectionTable(schema: string, table: string): string {
 export async function parseCollectionInputParams(
   adapter: SqliteAdapter,
   rawParams: unknown,
+  isCodeMode = false,
 ): Promise<{
   input: CreateJsonCollectionInput;
   unwrappedParams: unknown;
 }> {
-  const unwrappedParams = preprocessCreateJsonCollectionInput(rawParams);
+  const unwrappedParams = preprocessCreateJsonCollectionInput(
+    rawParams,
+    isCodeMode,
+  );
   if (unwrappedParams === INVALID_JSON_CORE_INPUT) {
     CreateJsonCollectionValidationSchema.parse(unwrappedParams);
   }
@@ -82,6 +87,7 @@ export async function parseCollectionInputParams(
         }
       }
     } else if (
+      isCodeMode &&
       rawSchemaVal === undefined &&
       typeof rawTableVal === "string" &&
       rawTableVal.trim() !== "" &&
@@ -168,7 +174,9 @@ export async function parseCollectionInputParams(
       }
     }
   }
-  const input = CreateJsonCollectionValidationSchema.parse(aliasedParams);
+  const input = isCodeMode
+    ? CreateJsonCollectionPostPreprocessSchema.parse(aliasedParams)
+    : CreateJsonCollectionValidationSchema.parse(aliasedParams);
   return { input, unwrappedParams };
 }
 
@@ -258,6 +266,7 @@ export async function resolveCollectionTargetAndColumns(
   adapter: SqliteAdapter,
   initialInput: CreateJsonCollectionInput,
   unwrappedParams: unknown,
+  isCodeMode = false,
 ): Promise<{
   input: CreateJsonCollectionInput;
   resolvedSchema: string | undefined;
@@ -329,13 +338,15 @@ export async function resolveCollectionTargetAndColumns(
         typeof unwrappedParams["schema"] === "string" &&
         unwrappedParams["schema"].trim() !== "";
       const isSwappedKnownSchema =
-        parsed.table.toLowerCase() === "main" ||
-        parsed.table.toLowerCase() === "temp" ||
-        dbRows.some(
-          (r) =>
-            typeof r["name"] === "string" &&
-            r["name"].toLowerCase() === parsed.table.toLowerCase(),
-        );
+        isCodeMode &&
+        !hasExplicitSchemaParam &&
+        (parsed.table.toLowerCase() === "main" ||
+          parsed.table.toLowerCase() === "temp" ||
+          dbRows.some(
+            (r) =>
+              typeof r["name"] === "string" &&
+              r["name"].toLowerCase() === parsed.table.toLowerCase(),
+          ));
       if (isSwappedKnownSchema) {
         resolvedSchema = parsed.table;
         actualTableName = parsed.schema;

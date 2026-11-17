@@ -7,10 +7,12 @@
 import { isJsonbSupported } from "../../json-utils.js";
 import {
   AnalyzeJsonSchemaOutputSchema,
+  AnalyzeJsonSchemaPostPreprocessSchema,
   AnalyzeJsonSchemaSchema,
   AnalyzeJsonSchemaValidationSchema,
   INVALID_JSON_CORE_INPUT,
   preprocessAnalyzeJsonSchemaInput,
+  type AnalyzeJsonSchemaInput,
 } from "../../schemas/json.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
@@ -142,76 +144,95 @@ export function createAnalyzeJsonSchemaTool(
     outputSchema: AnalyzeJsonSchemaOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Analyze JSON Schema"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
-      let input;
+      let input: AnalyzeJsonSchemaInput;
       try {
-        let aliasedParams: unknown = preprocessAnalyzeJsonSchemaInput(params);
+        let aliasedParams: unknown = preprocessAnalyzeJsonSchemaInput(
+          params,
+          isCodeMode,
+        );
         if (aliasedParams === INVALID_JSON_CORE_INPUT) {
-          AnalyzeJsonSchemaValidationSchema.parse(aliasedParams);
-        }
-        if (
-          isRecord(aliasedParams) &&
-          typeof aliasedParams["table"] === "string" &&
-          typeof aliasedParams["column"] === "string" &&
-          typeof aliasedParams["sampleSize"] === "string"
-        ) {
-          const sampleTrimmed = aliasedParams["sampleSize"].trim();
-          const tblRef = aliasedParams["table"].trim();
-          const colRef = aliasedParams["column"].trim();
-          if (sampleTrimmed !== "" && isNaN(Number(sampleTrimmed))) {
-            const candidateSchema = unquoteIdentifier(tblRef).trim();
-            const candidateSecondSchema = unquoteIdentifier(colRef).trim();
-            const knownSchemas = new Set<string>(["main", "temp"]);
-            try {
-              const dbList = await adapter.executeReadQuery("PRAGMA database_list", []);
-              for (const r of dbList.rows ?? []) {
-                if (typeof r["name"] === "string") {
-                  knownSchemas.add(r["name"].toLowerCase());
+          input = AnalyzeJsonSchemaValidationSchema.parse(aliasedParams);
+        } else if (isCodeMode) {
+          // [INVARIANT]: Only perform positional/attached-DB argument-swapping recovery
+          // in Code Mode; direct MCP calls validate literal table/column parameters strictly.
+          if (
+            isRecord(aliasedParams) &&
+            typeof aliasedParams["table"] === "string" &&
+            typeof aliasedParams["column"] === "string" &&
+            typeof aliasedParams["sampleSize"] === "string"
+          ) {
+            const sampleTrimmed = aliasedParams["sampleSize"].trim();
+            const tblRef = aliasedParams["table"].trim();
+            const colRef = aliasedParams["column"].trim();
+            if (sampleTrimmed !== "" && isNaN(Number(sampleTrimmed))) {
+              const candidateSchema = unquoteIdentifier(tblRef).trim();
+              const candidateSecondSchema = unquoteIdentifier(colRef).trim();
+              const knownSchemas = new Set<string>(["main", "temp"]);
+              try {
+                const dbList = await adapter.executeReadQuery("PRAGMA database_list", []);
+                for (const r of dbList.rows ?? []) {
+                  if (typeof r["name"] === "string") {
+                    knownSchemas.add(r["name"].toLowerCase());
+                  }
                 }
+              } catch {
+                // Ignore pragma error
               }
-            } catch {
-              // Ignore pragma error
-            }
-            const parsedTbl = parseTableReference(tblRef);
-            const hasKnownTblSchema =
-              parsedTbl.schema !== undefined &&
-              parsedTbl.schema !== "" &&
-              knownSchemas.has(parsedTbl.schema.toLowerCase());
-            if (!hasKnownTblSchema) {
-              if (knownSchemas.has(candidateSchema.toLowerCase())) {
-                aliasedParams = {
-                  ...aliasedParams,
-                  table: formatSchemaTableQualified(candidateSchema, candidateSecondSchema),
-                  column: sampleTrimmed,
-                  sampleSize: undefined,
-                };
-              } else if (knownSchemas.has(candidateSecondSchema.toLowerCase())) {
-                aliasedParams = {
-                  ...aliasedParams,
-                  table: formatSchemaTableQualified(candidateSecondSchema, candidateSchema),
-                  column: sampleTrimmed,
-                  sampleSize: undefined,
-                };
+              const parsedTbl = parseTableReference(tblRef);
+              const hasKnownTblSchema =
+                parsedTbl.schema !== undefined &&
+                parsedTbl.schema !== "" &&
+                knownSchemas.has(parsedTbl.schema.toLowerCase());
+              if (!hasKnownTblSchema) {
+                if (knownSchemas.has(candidateSchema.toLowerCase())) {
+                  aliasedParams = {
+                    ...aliasedParams,
+                    table: formatSchemaTableQualified(candidateSchema, candidateSecondSchema),
+                    column: sampleTrimmed,
+                    sampleSize: undefined,
+                  };
+                } else if (knownSchemas.has(candidateSecondSchema.toLowerCase())) {
+                  aliasedParams = {
+                    ...aliasedParams,
+                    table: formatSchemaTableQualified(candidateSecondSchema, candidateSchema),
+                    column: sampleTrimmed,
+                    sampleSize: undefined,
+                  };
+                }
               }
             }
           }
+          aliasedParams = await resolveDottedTableColumnParam(
+            adapter,
+            aliasedParams,
+            "sampleSize",
+          );
+          input = AnalyzeJsonSchemaPostPreprocessSchema.parse(
+            preprocessAnalyzeJsonSchemaInput(aliasedParams, true),
+          );
+        } else {
+          input = AnalyzeJsonSchemaValidationSchema.parse(aliasedParams);
         }
-        aliasedParams = await resolveDottedTableColumnParam(
-          adapter,
-          aliasedParams,
-          "sampleSize",
-        );
-        input = AnalyzeJsonSchemaValidationSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        const tableError = await validateConvenienceTableExists(adapter, input.table);
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         if (tableError) return tableError;
 
-        const resolvedTarget = await resolveConvenienceTableTarget(adapter, input.table);
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         const safeTable = resolvedTarget.safeTable;
         quoteTableColumn(input.column, resolvedTarget.table, resolvedTarget.schema);
         const resolvedMainCol = await validateColumnExists(

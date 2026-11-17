@@ -258,10 +258,42 @@ describe("Preprocessors & Coercers: Idempotency, Precedence, and Dirty-Container
       { table: ["docs", "doc", 12] },
     ];
     for (const sample of analyzeSamples) {
-      const once = preprocessAnalyzeJsonSchemaInput(sample);
-      const twice = preprocessAnalyzeJsonSchemaInput(once);
+      const once = preprocessAnalyzeJsonSchemaInput(sample, true);
+      const twice = preprocessAnalyzeJsonSchemaInput(once, true);
       expect(twice).toEqual(once);
     }
+
+    // Direct MCP preprocessing (isCodeMode = false) rejects positional tuples/Maps and preserves literal schema/table
+    expect(
+      AnalyzeJsonSchemaValidationSchema.safeParse({
+        table: ["temp", "docs"],
+        column: "doc",
+      }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeJsonSchemaValidationSchema.safeParse({
+        table: ["docs", "doc", 12],
+      }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeJsonSchemaValidationSchema.safeParse({
+        table: new Map<unknown, unknown>([
+          ["collection", "docs"],
+          ["col", "doc"],
+        ]),
+      }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeJsonSchemaValidationSchema.parse({
+        schema: "docs",
+        table: "main",
+        column: "doc",
+      }),
+    ).toEqual({
+      table: "docs.main",
+      column: "doc",
+      sampleSize: 100,
+    });
 
     const collSamples: unknown[] = [
       {
@@ -276,10 +308,21 @@ describe("Preprocessors & Coercers: Idempotency, Precedence, and Dirty-Container
       { tableName: new Map<unknown, unknown>([["name", "items"], ["paths", "$.k"]]) },
     ];
     for (const sample of collSamples) {
-      const once = preprocessCreateJsonCollectionInput(sample);
-      const twice = preprocessCreateJsonCollectionInput(once);
+      const once = preprocessCreateJsonCollectionInput(sample, true);
+      const twice = preprocessCreateJsonCollectionInput(once, true);
       expect(twice).toEqual(once);
     }
+
+    expect(
+      CreateJsonCollectionValidationSchema.safeParse({
+        tableName: ["temp", "items"],
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateJsonCollectionValidationSchema.safeParse({
+        tableName: new Map<unknown, unknown>([["name", "items"]]),
+      }).success,
+    ).toBe(false);
 
     // Explicit canonical wins over alias (even when null/empty)
     const analyzePref = preprocessAnalyzeJsonSchemaInput({
@@ -603,6 +646,9 @@ describe.each(["native", "wasm"] as const)(
           { args: { tableName: "bad_extra", bogusParam: 1 }, expectedCode: "VALIDATION_ERROR" },
           { args: { tableName: "mcp_coll_1" }, expectedCode: "TABLE_EXISTS" },
           { args: { tableName: "docs_view" }, expectedCode: "TABLE_EXISTS" },
+          { args: { tableName: '["temp", "mcp_tuple_bad"]' }, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: "bad_empty_schema_idx", indexes: [{ path: "$.a", name: "main.   " }] }, expectedCode: "INVALID_IDENTIFIER" },
+          { args: { schema: "no_such_schema_xyz", tableName: "temp" }, expectedCode: "DATABASE_NOT_FOUND" },
           { args: { tableName: "bad_path1", indexes: "name" }, expectedCode: "INVALID_JSON_PATH" },
           { args: { tableName: "bad_path2", indexes: "$.tags[*]" }, expectedCode: "INVALID_JSON_PATH" },
           { args: { tableName: "dup_path", indexes: ["$.a", "$.a"] }, expectedCode: "VALIDATION_ERROR" },
@@ -640,6 +686,56 @@ describe.each(["native", "wasm"] as const)(
           ).toBe(false);
           expect(parsed["code"]).toBe(badColl.expectedCode);
         }
+
+        // 5b. Direct MCP calls must not run Code Mode positional/swapping/tuple heuristics
+        for (const [toolName, args, expectedCode] of [
+          ["sqlite_json_analyze_schema", { table: "main", column: "docs.doc" }, "TABLE_NOT_FOUND"],
+          ["sqlite_json_analyze_schema", { table: "docs.doc", column: "2" }, "TABLE_NOT_FOUND"],
+          ["sqlite_json_analyze_schema", { schema: "docs", table: "main", column: "doc" }, "TABLE_NOT_FOUND"],
+          ["sqlite_json_analyze_schema", { table: "docs.main", column: "doc" }, "TABLE_NOT_FOUND"],
+          ["sqlite_json_analyze_schema", { table: "aux_mem", column: "aux_docs", sampleSize: "body" }, "VALIDATION_ERROR"],
+        ] as const) {
+          const gatedRes = parseToolResult(
+            await pair.client.callTool({
+              name: toolName,
+              arguments: { ...args },
+            }),
+          );
+          expect(gatedRes["success"]).toBe(false);
+          expect(gatedRes["code"]).toBe(expectedCode);
+        }
+
+        const directIdMainColl = parseToolResult(
+          await pair.client.callTool({
+            name: "sqlite_create_json_collection",
+            arguments: {
+              tableName: "direct_id_main",
+              idColumn: "main",
+              dataColumn: "payload",
+              timestamps: false,
+            },
+          }),
+        );
+        expect(directIdMainColl["success"]).toBe(true);
+        expect(directIdMainColl["message"]).toBe("Created collection 'direct_id_main'");
+        expect(
+          Array.isArray(directIdMainColl["sql"]) ? directIdMainColl["sql"][0] : "",
+        ).toContain('"main" TEXT PRIMARY KEY');
+
+        const directDotTempColl = parseToolResult(
+          await pair.client.callTool({
+            name: "sqlite_create_json_collection",
+            arguments: {
+              tableName: "direct_dot.temp",
+              timestamps: false,
+            },
+          }),
+        );
+        expect(directDotTempColl["success"]).toBe(true);
+        expect(directDotTempColl["message"]).toBe("Created collection 'direct_dot.temp'");
+        expect(
+          Array.isArray(directDotTempColl["sql"]) ? directDotTempColl["sql"][0] : "",
+        ).toContain('CREATE TABLE IF NOT EXISTS "direct_dot.temp"');
 
         // 6. Direct handler dirty-container/proto rejection + Code Mode parity across native and wasm
         const jsonTools = adapter.getToolDefinitions().filter((t) =>
@@ -716,6 +812,23 @@ describe.each(["native", "wasm"] as const)(
             ).toBe("date");
           }
         }
+
+        const cmSwappedColl: unknown = await sqliteApi.json.createJsonCollection(
+          "cm_swapped_temp",
+          "temp",
+          false,
+          [{ path: "$.a", name: "temp.idx_cm_a" }],
+        );
+        expect(isRecord(cmSwappedColl) ? cmSwappedColl["success"] : undefined).toBe(
+          true,
+        );
+        const cmAnalyzeDotted: unknown = await sqliteApi.json.analyzeSchema(
+          "main",
+          { column: "cm_coll_parity.cdata", sampleSize: '"2"' },
+        );
+        expect(isRecord(cmAnalyzeDotted) ? cmAnalyzeDotted["success"] : undefined).toBe(
+          true,
+        );
 
         await adapter.executeScript("DETACH DATABASE aux_mem;");
       } finally {

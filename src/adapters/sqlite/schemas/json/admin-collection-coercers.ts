@@ -1,8 +1,8 @@
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
   copySafePlainRecord,

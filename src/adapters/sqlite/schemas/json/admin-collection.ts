@@ -131,7 +131,7 @@ export const AnalyzeJsonSchemaPostPreprocessSchema = z
   .strict();
 
 export const AnalyzeJsonSchemaValidationSchema = z.preprocess(
-  preprocessAnalyzeJsonSchemaInput,
+  (val) => preprocessAnalyzeJsonSchemaInput(val, false),
   AnalyzeJsonSchemaPostPreprocessSchema,
 );
 
@@ -300,7 +300,7 @@ export const CreateJsonCollectionPostPreprocessSchema = z
   );
 
 export const CreateJsonCollectionValidationSchema = z.preprocess(
-  preprocessCreateJsonCollectionInput,
+  (val) => preprocessCreateJsonCollectionInput(val, false),
   CreateJsonCollectionPostPreprocessSchema,
 );
 

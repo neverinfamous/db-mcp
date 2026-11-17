@@ -13,6 +13,7 @@ import {
 describe("JSON Tools", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -22,11 +23,19 @@ describe("JSON Tools", () => {
     });
 
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
 
     // Create test table with JSON data
@@ -189,7 +198,7 @@ describe("JSON Tools", () => {
   });
 
   describe("sqlite_json_analyze_schema", () => {
-    it("should resolve 2-dot table+column with leading or swapped schema", async () => {
+    it("should resolve 2-dot table+column with leading or swapped schema in Code Mode and stay literal in direct mode", async () => {
       await adapter.executeWriteQuery(
         'CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, "my.col" TEXT)',
       );
@@ -197,14 +206,28 @@ describe("JSON Tools", () => {
         'INSERT INTO "dot.test" ("my.col") VALUES (\'{"k": 1}\')',
       );
 
-      const res1 = (await tools.get("sqlite_json_analyze_schema")?.({
+      const direct1 = (await tools.get("sqlite_json_analyze_schema")?.({
+        table: "main",
+        column: "dot.test.my.col",
+      })) as { success: boolean; code: string };
+      expect(direct1.success).toBe(false);
+      expect(direct1.code).toBe("TABLE_NOT_FOUND");
+
+      const direct2 = (await tools.get("sqlite_json_analyze_schema")?.({
+        table: "dot.test.my.col",
+        column: "main",
+      })) as { success: boolean; code: string };
+      expect(direct2.success).toBe(false);
+      expect(direct2.code).toBe("TABLE_NOT_FOUND");
+
+      const res1 = (await codeModeTools.get("sqlite_json_analyze_schema")?.({
         table: "main",
         column: "dot.test.my.col",
       })) as { success: boolean; schema: { sampleSize: number } };
       expect(res1.success).toBe(true);
       expect(res1.schema.sampleSize).toBe(1);
 
-      const res2 = (await tools.get("sqlite_json_analyze_schema")?.({
+      const res2 = (await codeModeTools.get("sqlite_json_analyze_schema")?.({
         table: "dot.test.my.col",
         column: "main",
       })) as { success: boolean; schema: { sampleSize: number } };
@@ -214,8 +237,24 @@ describe("JSON Tools", () => {
   });
 
   describe("sqlite_create_json_collection", () => {
-    it("should support unquoted dotted table with swapped schema and qualified index names", async () => {
-      const res = (await tools.get("sqlite_create_json_collection")?.({
+    it("should support unquoted dotted table with swapped schema and qualified index names in Code Mode while keeping direct calls literal", async () => {
+      const directRes = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "coll.d2_direct",
+        idColumn: "temp",
+        timestamps: "yes",
+        indexes: [{ path: "$.a", name: "idx_direct_a" }],
+      })) as {
+        success: boolean;
+        message: string;
+        sql: string[];
+        indexCount: number;
+      };
+      expect(directRes.success).toBe(true);
+      expect(directRes.message).toContain("'coll.d2_direct'");
+      expect(directRes.sql[0]).toContain('"temp" TEXT PRIMARY KEY');
+      expect(directRes.indexCount).toBe(1);
+
+      const res = (await codeModeTools.get("sqlite_create_json_collection")?.({
         tableName: "coll.d2",
         idColumn: "temp",
         timestamps: "yes",

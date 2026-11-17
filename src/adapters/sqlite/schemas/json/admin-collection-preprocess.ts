@@ -8,8 +8,10 @@
  * and provides strict coercers for `sampleSize`, `timestamps`, and `indexes`.
  */
 
-import { isPlainZeroArgObject } from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
   applySchemaToTable,
@@ -151,6 +153,7 @@ export const CREATE_COLLECTION_ALIAS_GROUPS = [
 const extractPlainOrWrappedMapRecord = (
   rawVal: unknown,
   singleMapKeys: readonly string[],
+  isCodeMode = false,
 ): Record<string, unknown> | symbol => {
   if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
     return INVALID_JSON_CORE_INPUT;
@@ -167,7 +170,7 @@ const extractPlainOrWrappedMapRecord = (
       if (maybeMap === INVALID_CORE_UPSERT_BATCH_INPUT) {
         return INVALID_JSON_CORE_INPUT;
       }
-      if (maybeMap !== undefined) {
+      if (isCodeMode && maybeMap !== undefined) {
         return maybeMap;
       }
     }
@@ -202,6 +205,9 @@ const unwrapIdentifierContainers = (
         continue;
       }
     }
+    if (extractSafeMapRecord(raw) !== undefined) {
+      return false;
+    }
     const items = unwrapCleanListContainer(raw);
     if (typeof items === "symbol") {
       return false;
@@ -229,15 +235,22 @@ const unwrapIdentifierContainers = (
 };
 
 /** Preprocess `sqlite_json_analyze_schema` parameters with container, alias, and schema guards. */
-export const preprocessAnalyzeJsonSchemaInput = (rawVal: unknown): unknown => {
-  const safe = extractPlainOrWrappedMapRecord(rawVal, ["table", "tableName"]);
+export const preprocessAnalyzeJsonSchemaInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
+  const safe = extractPlainOrWrappedMapRecord(
+    rawVal,
+    ["table", "tableName"],
+    isCodeMode,
+  );
   if (typeof safe === "symbol" || !isRecord(safe)) {
     return INVALID_JSON_CORE_INPUT;
   }
 
-  // Handle single-key 3-element positional tuple `{ table: [table, column, sampleSize] }`
+  // Handle single-key 3-element positional tuple `{ table: [table, column, sampleSize] }` in Code Mode
   const initialKeys = Object.keys(safe);
-  if (initialKeys.length === 1 && initialKeys[0] === "table") {
+  if (isCodeMode && initialKeys.length === 1 && initialKeys[0] === "table") {
     const tupleItems = unwrapCleanListContainer(safe["table"]);
     if (typeof tupleItems === "symbol") {
       return INVALID_JSON_CORE_INPUT;
@@ -251,13 +264,19 @@ export const preprocessAnalyzeJsonSchemaInput = (rawVal: unknown): unknown => {
         column: tupleItems[1],
         sampleSize: tupleItems[2],
       };
-      return preprocessAnalyzeJsonSchemaInput(tupleRecord);
+      return preprocessAnalyzeJsonSchemaInput(tupleRecord, true);
     }
   }
 
   promoteAliasGroups(safe, ANALYZE_SCHEMA_ALIAS_GROUPS);
 
-  if (!unwrapIdentifierContainers(safe, ["schema", "table", "column"], "table")) {
+  if (
+    !unwrapIdentifierContainers(
+      safe,
+      ["schema", "table", "column"],
+      isCodeMode ? "table" : undefined,
+    )
+  ) {
     return INVALID_JSON_CORE_INPUT;
   }
 
@@ -266,7 +285,7 @@ export const preprocessAnalyzeJsonSchemaInput = (rawVal: unknown): unknown => {
     typeof safe["table"] === "string" &&
     safe["table"].trim() !== ""
   ) {
-    applySchemaToTable(safe);
+    applySchemaToTable(safe, isCodeMode);
     Reflect.deleteProperty(safe, "schema");
   } else if (safe["schema"] === null || safe["schema"] === undefined) {
     Reflect.deleteProperty(safe, "schema");
@@ -276,8 +295,15 @@ export const preprocessAnalyzeJsonSchemaInput = (rawVal: unknown): unknown => {
 };
 
 /** Preprocess `sqlite_create_json_collection` parameters before schema/attached-DB resolution. */
-export const preprocessCreateJsonCollectionInput = (rawVal: unknown): unknown => {
-  const safe = extractPlainOrWrappedMapRecord(rawVal, ["tableName", "table"]);
+export const preprocessCreateJsonCollectionInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
+  const safe = extractPlainOrWrappedMapRecord(
+    rawVal,
+    ["tableName", "table"],
+    isCodeMode,
+  );
   if (typeof safe === "symbol" || !isRecord(safe)) {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -288,7 +314,7 @@ export const preprocessCreateJsonCollectionInput = (rawVal: unknown): unknown =>
     !unwrapIdentifierContainers(
       safe,
       ["schema", "tableName", "idColumn", "dataColumn"],
-      "tableName",
+      isCodeMode ? "tableName" : undefined,
     )
   ) {
     return INVALID_JSON_CORE_INPUT;

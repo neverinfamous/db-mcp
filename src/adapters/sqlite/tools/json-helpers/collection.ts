@@ -47,11 +47,16 @@ export function createJsonCollectionTool(
     outputSchema: CreateJsonCollectionOutputSchema,
     requiredScopes: ["write"],
     annotations: write("Create JSON Collection"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let initialInput: CreateJsonCollectionInput;
       let unwrappedParams: unknown;
       try {
-        const parsedParams = await parseCollectionInputParams(adapter, params);
+        const parsedParams = await parseCollectionInputParams(
+          adapter,
+          params,
+          isCodeMode,
+        );
         initialInput = parsedParams.input;
         unwrappedParams = parsedParams.unwrappedParams;
       } catch (error: unknown) {
@@ -70,6 +75,7 @@ export function createJsonCollectionTool(
           adapter,
           initialInput,
           unwrappedParams,
+          isCodeMode,
         );
 
         const sqls: string[] = [];
@@ -212,15 +218,14 @@ export function createJsonCollectionTool(
               const effSchema = (resolvedSchema ?? "main").toLowerCase();
               if (
                 parsedIdx.schema.toLowerCase() ===
-                  actualTableName.toLowerCase() &&
-                parsedIdx.table.trim() !== ""
+                actualTableName.toLowerCase()
               ) {
                 return parsedIdx.table;
               }
-              if (
-                parsedIdx.schema.toLowerCase() === effSchema &&
-                parsedIdx.table.trim() !== ""
-              ) {
+              if (parsedIdx.schema.toLowerCase() === effSchema) {
+                if (parsedIdx.table.trim() === "") {
+                  return parsedIdx.table;
+                }
                 const innerIdx = parseTableReference(parsedIdx.table.trim());
                 return innerIdx.schema?.toLowerCase() ===
                   actualTableName.toLowerCase() &&
