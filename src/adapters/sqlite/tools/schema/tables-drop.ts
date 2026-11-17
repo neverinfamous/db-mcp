@@ -1,6 +1,7 @@
 import {
   DropTableSchema,
   DropTableValidationSchema,
+  DropTableCodeModeValidationSchema,
   DropTableOutputSchema,
 } from "../../schemas/schema.js";
 import { logger } from "../../../../utils/logger/index.js";
@@ -34,10 +35,15 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: DropTableOutputSchema,
     requiredScopes: ["admin"],
     annotations: destructive("Drop Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = DropTableValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? DropTableCodeModeValidationSchema.parse(params)
+          : DropTableValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -91,14 +97,18 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         if (input.schema !== undefined) {
           let schemaArg: string;
-          ({ input, schemaArg, parsed, rawUnquotedTable } =
-            await resolveSwappedSchemaTableInput(
-              adapter,
-              input,
-              parsed,
-              rawUnquotedTable,
-              checkObjectExistsInSchema,
-            ));
+          if (isCodeMode) {
+            ({ input, schemaArg, parsed, rawUnquotedTable } =
+              await resolveSwappedSchemaTableInput(
+                adapter,
+                input,
+                parsed,
+                rawUnquotedTable,
+                checkObjectExistsInSchema,
+              ));
+          } else {
+            schemaArg = input.schema;
+          }
           const explicitSchema = await resolveExplicitSchema(
             adapter,
             schemaArg,
@@ -320,16 +330,31 @@ export function createDropTableTool(adapter: SqliteAdapter): ToolDefinition {
             message: `Table '${input.table}' does not exist (no changes made)`,
           };
         }
-        const allTables = await adapter.listTables();
-        const candidateNames = allTables.map((t) => t.name);
-        if (parsed.schema && parsed.schema.toLowerCase() !== "main") {
+        const candidateNames: string[] = [];
+        if (
+          parsed.schema === undefined ||
+          parsed.schema === "" ||
+          parsed.schema.toLowerCase() === "main"
+        ) {
+          const allTables = await adapter.listTables();
+          for (const t of allTables) {
+            if (t.type === "table") {
+              candidateNames.push(t.name);
+            }
+          }
+        }
+        if (parsed.schema?.toLowerCase() !== "main") {
+          const targetSchema =
+            parsed.schema !== undefined && parsed.schema !== ""
+              ? parsed.schema
+              : "temp";
           try {
             const masterTbl =
-              parsed.schema.toLowerCase() === "temp"
+              targetSchema.toLowerCase() === "temp"
                 ? "sqlite_temp_master"
-                : `${quoteSingleIdentifier(parsed.schema)}.sqlite_master`;
+                : `${quoteSingleIdentifier(targetSchema)}.sqlite_master`;
             const schemaRows = await adapter.executeReadQuery(
-              `SELECT name FROM ${masterTbl} WHERE type IN ('table', 'view')`,
+              `SELECT name FROM ${masterTbl} WHERE type = 'table'`,
             );
             for (const row of schemaRows.rows ?? []) {
               if (typeof row["name"] === "string") {

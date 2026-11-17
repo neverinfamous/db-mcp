@@ -2,6 +2,10 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import {
   coerceNullBoolean,
   isNonPlainObject,
   nullToUndefined,
@@ -9,6 +13,16 @@ import {
   stripNullFields,
   unwrapListTablesParams,
 } from "./tables-preprocess.js";
+import {
+  hasDeepDirtySchemaValue,
+} from "./tables-direct-preprocess.js";
+import {
+  INVALID_DESCRIBE_TABLE_INPUT,
+  INVALID_DROP_TABLE_INPUT,
+  copySafeOwnProps,
+  preprocessDescribeTableDirectParams,
+  preprocessDropTableDirectParams,
+} from "./tables-manage-direct-preprocess.js";
 import {
   unwrapDescribeTableParams,
   unwrapDropTableParams,
@@ -77,6 +91,43 @@ export const DropTableOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+function preprocessManageTableCodeModeInput(
+  val: unknown,
+  unwrapFn: (v: unknown) => unknown,
+  aliasMap: Record<string, string>,
+  nullStripKeys: readonly string[],
+  snakeAliases: readonly string[],
+  unwrapKeys: readonly string[],
+  invalidSymbol: symbol,
+): unknown {
+  if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
+    return invalidSymbol;
+  }
+  const unwrapped = unwrapFn(val);
+  if (
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
+  ) {
+    return invalidSymbol;
+  }
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, aliasMap);
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
+    stripNullFields(rec, nullStripKeys);
+    for (const snakeAlias of snakeAliases) {
+      if (snakeAlias in rec) {
+        Reflect.deleteProperty(rec, snakeAlias);
+      }
+    }
+    unwrapManageTableFields(rec, unwrapKeys);
+    stripBlankTableAliases(rec);
+    return rec;
+  }
+  return resolved;
+}
+
 const DESCRIBE_TABLE_ALIAS_MAP: Record<string, string> = {
   tableName: "table",
   table_name: "table",
@@ -87,48 +138,31 @@ const DESCRIBE_TABLE_ALIAS_MAP: Record<string, string> = {
   alias: "schema",
 };
 
-export const preprocessDescribeTableInput = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-describe-table-input");
-  }
-  const unwrapped = unwrapDescribeTableParams(val);
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-describe-table-input");
-  }
-  const resolved = resolveAliasesMoved(unwrapped, DESCRIBE_TABLE_ALIAS_MAP);
-  if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
-  ) {
-    const rec: Record<string, unknown> = { ...resolved };
-    stripNullFields(rec, [
-      "table",
-      "schema",
-      ...Object.keys(DESCRIBE_TABLE_ALIAS_MAP),
-    ]);
-    if ("table_name" in rec) {
-      Reflect.deleteProperty(rec, "table_name");
-    }
-    unwrapManageTableFields(rec, [
-      "table",
-      "tableName",
-      "name",
-      "tbl",
-      "schema",
-      "database",
-      "db",
-      "alias",
-    ]);
-    stripBlankTableAliases(rec);
-    return rec;
-  }
-  return resolved;
-};
+const DESCRIBE_TABLE_UNWRAP_KEYS = [
+  "table",
+  "tableName",
+  "name",
+  "tbl",
+  "schema",
+  "database",
+  "db",
+  "alias",
+] as const;
+
+export const preprocessDescribeTableInput = (val: unknown): unknown =>
+  preprocessManageTableCodeModeInput(
+    val,
+    unwrapDescribeTableParams,
+    DESCRIBE_TABLE_ALIAS_MAP,
+    ["table", "schema", ...Object.keys(DESCRIBE_TABLE_ALIAS_MAP)],
+    ["table_name"],
+    DESCRIBE_TABLE_UNWRAP_KEYS,
+    INVALID_DESCRIBE_TABLE_INPUT,
+  );
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
 export const DescribeTableSchema = z
   .object({
     table: z
@@ -158,7 +192,19 @@ export const DescribeTableSchema = z
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_describe_table`. */
 export const DescribeTableValidationSchema = z.preprocess(
+  preprocessDescribeTableDirectParams,
+  DescribeTableSchema.extend({
+    table: z
+      .string()
+      .min(1, "Table name cannot be empty")
+      .describe("Name of the table to describe"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_describe_table`. */
+export const DescribeTableCodeModeValidationSchema = z.preprocess(
   preprocessDescribeTableInput,
   DescribeTableSchema.extend({
     table: z
@@ -181,53 +227,33 @@ const DROP_TABLE_ALIAS_MAP: Record<string, string> = {
   alias: "schema",
 };
 
-export const preprocessDropTableInput = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-drop-table-input");
-  }
-  const unwrapped = unwrapDropTableParams(val);
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-drop-table-input");
-  }
-  const resolved = resolveAliasesMoved(unwrapped, DROP_TABLE_ALIAS_MAP);
-  if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
-  ) {
-    const rec: Record<string, unknown> = { ...resolved };
-    stripNullFields(rec, [
-      "table",
-      "ifExists",
-      "schema",
-      ...Object.keys(DROP_TABLE_ALIAS_MAP),
-    ]);
-    for (const snakeAlias of ["table_name", "if_exists", "ignore_missing"]) {
-      if (snakeAlias in rec) {
-        Reflect.deleteProperty(rec, snakeAlias);
-      }
-    }
-    unwrapManageTableFields(rec, [
-      "table",
-      "tableName",
-      "name",
-      "tbl",
-      "ifExists",
-      "ignoreMissing",
-      "schema",
-      "database",
-      "db",
-      "alias",
-    ]);
-    stripBlankTableAliases(rec);
-    return rec;
-  }
-  return resolved;
-};
+const DROP_TABLE_UNWRAP_KEYS = [
+  "table",
+  "tableName",
+  "name",
+  "tbl",
+  "ifExists",
+  "ignoreMissing",
+  "schema",
+  "database",
+  "db",
+  "alias",
+] as const;
+
+export const preprocessDropTableInput = (val: unknown): unknown =>
+  preprocessManageTableCodeModeInput(
+    val,
+    unwrapDropTableParams,
+    DROP_TABLE_ALIAS_MAP,
+    ["table", "ifExists", "schema", ...Object.keys(DROP_TABLE_ALIAS_MAP)],
+    ["table_name", "if_exists", "ignore_missing"],
+    DROP_TABLE_UNWRAP_KEYS,
+    INVALID_DROP_TABLE_INPUT,
+  );
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
 export const DropTableSchema = z
   .object({
     table: z
@@ -243,10 +269,10 @@ export const DropTableSchema = z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for table"),
     ifExists: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Add IF EXISTS clause (default: false)"),
     ignoreMissing: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Alias for ifExists"),
     schema: z
       .preprocess(nullToUndefined, z.string().optional())
@@ -263,7 +289,22 @@ export const DropTableSchema = z
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_drop_table`. */
 export const DropTableValidationSchema = z.preprocess(
+  preprocessDropTableDirectParams,
+  DropTableSchema.extend({
+    table: z
+      .string()
+      .min(1, "Table name cannot be empty")
+      .describe("Name of the table to drop"),
+    ifExists: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Add IF EXISTS clause"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_drop_table`. */
+export const DropTableCodeModeValidationSchema = z.preprocess(
   preprocessDropTableInput,
   DropTableSchema.extend({
     table: z
@@ -273,6 +314,9 @@ export const DropTableValidationSchema = z.preprocess(
     ifExists: z
       .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
       .describe("Add IF EXISTS clause"),
+    ignoreMissing: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Alias for ifExists"),
   }).strict(),
 );
 

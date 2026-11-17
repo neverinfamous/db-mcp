@@ -14,6 +14,7 @@ import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 import {
   DescribeTableSchema,
   DescribeTableValidationSchema,
+  DescribeTableCodeModeValidationSchema,
   DescribeTableOutputSchema,
 } from "../../schemas/schema.js";
 import {
@@ -177,10 +178,15 @@ export function createDescribeTableTool(adapter: SqliteAdapter): ToolDefinition 
     outputSchema: DescribeTableOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Describe Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = DescribeTableValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? DescribeTableCodeModeValidationSchema.parse(params)
+          : DescribeTableValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), table: "", columns: [] };
       }
@@ -204,14 +210,18 @@ export function createDescribeTableTool(adapter: SqliteAdapter): ToolDefinition 
 
         if (input.schema !== undefined) {
           let schemaArg: string;
-          ({ input, schemaArg, parsed, rawUnquotedTable } =
-            await resolveSwappedSchemaTableInput(
-              adapter,
-              input,
-              parsed,
-              rawUnquotedTable,
-              (s, t) => checkTableOrViewInSchema(adapter, s, t),
-            ));
+          if (isCodeMode) {
+            ({ input, schemaArg, parsed, rawUnquotedTable } =
+              await resolveSwappedSchemaTableInput(
+                adapter,
+                input,
+                parsed,
+                rawUnquotedTable,
+                (s, t) => checkTableOrViewInSchema(adapter, s, t),
+              ));
+          } else {
+            schemaArg = input.schema;
+          }
           const explicitSchema = await resolveExplicitSchema(adapter, schemaArg);
           if (parsed.schema !== undefined) {
             if (parsed.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
