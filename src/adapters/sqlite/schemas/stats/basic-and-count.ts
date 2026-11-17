@@ -3,27 +3,40 @@
  *
  * Dual-schema architecture:
  * - `BasicStatsSchema` / `StatsCountSchema`: top-level `.strict()` ZodObjects
- *   without top-level `z.preprocess` or field-level `.default(...)`, preserving
- *   full MCP `tools/list` JSON Schema property exposure and `additionalProperties: false`
- *   without clobbering or stripping aliases during MCP SDK pre-handler parsing.
- * - `BasicStatsValidationSchema` / `StatsCountValidationSchema`: handler-side
- *   validation schemas resolving aliases, snake_case keys, tuple/Map/Set inputs,
- *   dotted `table.column` shorthands, defaults, and non-plain object rejection.
+ *   without top-level `z.preprocess`, field-level `.default(...)`, or Code Mode
+ *   coercers, preserving full MCP `tools/list` JSON Schema property exposure
+ *   and `additionalProperties: false` without clobbering aliases or accepting
+ *   Code Mode coercions over direct MCP.
+ * - `BasicStatsValidationSchema` / `StatsCountValidationSchema`: Direct MCP
+ *   handler-side validation schemas rejecting containers/non-plain/snake_case
+ *   inputs and resolving documented aliases literally.
+ * - `BasicStatsCodeModeValidationSchema` / `StatsCountCodeModeValidationSchema`:
+ *   Code Mode handler-side validation schemas resolving snake_case keys,
+ *   tuple/Map/Set inputs, scalar coercions, and dotted `table.column` shorthands.
  */
 
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
+  preprocessBasicStatsDirectParams,
+  preprocessStatsCountDirectParams,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
+import {
   coerceCountColumn,
   coerceStatsBoolean,
-  preprocessBasicStatsInput,
-  preprocessStatsCountInput,
-  statsNullToUndefined,
+  preprocessBasicStatsCodeModeInput,
+  preprocessStatsCountCodeModeInput,
   unwrapSingleStatsValue,
-} from "./basic-count-preprocess.js";
+} from "./basic-count-codemode-preprocess.js";
 
-export { preprocessBasicStatsInput, preprocessStatsCountInput };
+export {
+  preprocessBasicStatsDirectParams,
+  preprocessStatsCountDirectParams,
+  preprocessBasicStatsCodeModeInput as preprocessBasicStatsInput,
+  preprocessStatsCountCodeModeInput as preprocessStatsCountInput,
+};
 
 /**
  * Integer aggregates outside ±(2^53 - 1) are returned as exact decimal strings
@@ -58,48 +71,48 @@ export const StatsCountOutputSchema = z
 
 const statsTableAliasFields = {
   table: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Table name"),
   tableName: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Alias for table"),
   tbl: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Alias for table"),
   name: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Alias for table"),
   schema: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe(
       "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
     ),
   database: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Alias for schema"),
   db: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Alias for schema"),
   alias: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Alias for schema"),
 };
 
 const statsColumnAliasFields = {
   columnName: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Alias for column"),
   col: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Alias for column"),
   field: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Alias for column"),
   valueColumn: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Alias for column"),
   targetColumn: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Alias for column"),
 };
 
@@ -110,7 +123,7 @@ const statsWhereFields = {
   condition: z.unknown().optional().describe("Alias for conditions"),
   filter: z.unknown().optional().describe("Alias for conditions"),
   whereClause: z
-    .preprocess(statsNullToUndefined, z.string().optional())
+    .preprocess(statsDirectNullToUndefined, z.string().optional())
     .describe("Deprecated: Use conditions instead"),
   where: z
     .unknown()
@@ -119,21 +132,31 @@ const statsWhereFields = {
 };
 
 // [INVARIANT] Keep registration schemas as top-level ZodObjects (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode
+// coercers so MCP tools/list exposes all properties and additionalProperties: false.
 export const BasicStatsSchema = z
   .object({
     ...statsTableAliasFields,
     column: z
-      .preprocess(statsNullToUndefined, z.string().optional())
+      .preprocess(statsDirectNullToUndefined, z.string().optional())
       .describe("Numeric column for statistics"),
     ...statsColumnAliasFields,
     ...statsWhereFields,
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_stats_basic`. */
 export const BasicStatsValidationSchema = z.preprocess(
-  preprocessBasicStatsInput,
+  preprocessBasicStatsDirectParams,
+  BasicStatsSchema.extend({
+    table: z.string().trim().min(1).describe("Table name"),
+    column: z.string().trim().min(1).describe("Numeric column for statistics"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_stats_basic`. */
+export const BasicStatsCodeModeValidationSchema = z.preprocess(
+  preprocessBasicStatsCodeModeInput,
   BasicStatsSchema.extend({
     table: z
       .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
@@ -148,18 +171,39 @@ export const StatsCountSchema = z
   .object({
     ...statsTableAliasFields,
     column: z
-      .preprocess(coerceCountColumn, z.string().optional())
+      .preprocess(statsDirectNullToUndefined, z.string().optional())
       .describe("Column to count (default: *)"),
     ...statsColumnAliasFields,
     distinct: z
-      .preprocess(coerceStatsBoolean, z.boolean().optional())
+      .preprocess(statsDirectNullToUndefined, z.boolean().optional())
       .describe("Whether to count only distinct values (default: false)"),
     ...statsWhereFields,
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_stats_count`. */
 export const StatsCountValidationSchema = z.preprocess(
-  preprocessStatsCountInput,
+  preprocessStatsCountDirectParams,
+  StatsCountSchema.extend({
+    table: z.string().trim().min(1).describe("Table name"),
+    column: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe("Column to count (default: *)"),
+    distinct: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.boolean().optional().default(false),
+      )
+      .describe("Whether to count only distinct values (default: false)"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_stats_count`. */
+export const StatsCountCodeModeValidationSchema = z.preprocess(
+  preprocessStatsCountCodeModeInput,
   StatsCountSchema.extend({
     table: z
       .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))

@@ -3,17 +3,24 @@
  *
  * End-to-end MCP protocol (`McpServer` + `InMemoryTransport`) and handler
  * regression tests for `sqlite_stats_basic` and `sqlite_stats_count`:
- * - `tools/list` schema strictness (`additionalProperties: false`, no required primary lock-in)
+ * - `tools/list` schema strictness (`additionalProperties: false`, no required primary lock-in, zero defaults/nulls)
  * - MCP `tools/call` preservation of table/column/schema/where aliases and `<`/`>` filters
  * - Edge cases: empty result sets, NULLs, zero range, FTS5 & VIEW non-numeric rejection
  * - Domain & validation errors: `DATABASE_NOT_FOUND`, `INVALID_IDENTIFIER`, `TABLE_NOT_FOUND`,
  *   `COLUMN_NOT_FOUND`, `UNSAFE_WHERE_CLAUSE`, `VALIDATION_ERROR`, and non-plain object rejection
+ * - Strict `context.isCodeMode === true` gating (direct MCP rejects Code Mode coercions,
+ *   containers, snake_case, dotted-table splitting, and argument swapping)
+ * - Native & WASM E2E MCP + Code Mode parity
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import {
@@ -21,6 +28,35 @@ import {
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect("default" in node, `Unexpected "default" property at ${path}`).toBe(
+    false,
+  );
+  expect(node["type"] === "null", `Unexpected "null" type at ${path}`).toBe(
+    false,
+  );
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Unexpected nullable type array at ${path}`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -140,6 +176,7 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
   it("should expose strict tools/list schemas over MCP", async () => {
     const listed = await client.listTools();
     const basicTool = listed.tools.find((t) => t.name === "sqlite_stats_basic");
+    assertNoDefaultOrNullSchema(basicTool?.inputSchema);
     expect(basicTool?.inputSchema.additionalProperties).toBe(false);
     expect(basicTool?.inputSchema.required).toBeUndefined();
     expect(Object.keys(basicTool?.inputSchema.properties ?? {}).length).toBe(
@@ -147,6 +184,7 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
     );
 
     const countTool = listed.tools.find((t) => t.name === "sqlite_stats_count");
+    assertNoDefaultOrNullSchema(countTool?.inputSchema);
     expect(countTool?.inputSchema.additionalProperties).toBe(false);
     expect(countTool?.inputSchema.required).toBeUndefined();
     expect(Object.keys(countTool?.inputSchema.properties ?? {}).length).toBe(
@@ -202,12 +240,12 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
       },
     });
 
-    const basicDotted = await callMcp("sqlite_stats_basic", {
-      table: "main.sales.price",
+    const basicColDerived = await callMcp("sqlite_stats_basic", {
+      column: "main.sales.price",
     });
-    expect(basicDotted["success"]).toBe(true);
+    expect(basicColDerived["success"]).toBe(true);
     expect(
-      isRecord(basicDotted["stats"]) ? basicDotted["stats"]["count"] : 0,
+      isRecord(basicColDerived["stats"]) ? basicColDerived["stats"]["count"] : 0,
     ).toBe(4);
 
     const countAll = await callMcp("sqlite_stats_count", {
@@ -233,17 +271,6 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
     });
     assertNoUndefinedValues(countDistinctFiltered);
     expect(countDistinctFiltered).toEqual({
-      success: true,
-      count: 2,
-      distinct: true,
-    });
-
-    const countSchemaDotted = await callMcp("sqlite_stats_count", {
-      schema: "main",
-      table: "sales.category",
-      distinct: true,
-    });
-    expect(countSchemaDotted).toEqual({
       success: true,
       count: 2,
       distinct: true,
@@ -393,6 +420,16 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
         expect(badSchemaRes["code"]).toBe("INVALID_IDENTIFIER");
       }
 
+      for (const badExplicitTbl of [".", "main.", '""."sales"', "sales\x00"]) {
+        const badExplicitTable = await callMcp(toolName, {
+          ...baseArgs,
+          schema: "main",
+          table: badExplicitTbl,
+        });
+        expect(badExplicitTable["success"]).toBe(false);
+        expect(badExplicitTable["code"]).toBe("INVALID_IDENTIFIER");
+      }
+
       const crossSchemaMissing = await callMcp(toolName, {
         ...baseArgs,
         schema: "temp",
@@ -468,4 +505,271 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
       expect(res["code"]).toBe("VALIDATION_ERROR");
     }
   });
+
+  it("should gate Code Mode heuristics behind context.isCodeMode === true and reject dirty inputs in both modes", async () => {
+    // 1. Direct MCP rejects argument swapping, dotted-table splitting, snake_case, containers, and scalar coercions
+    for (const [args, expectedCode] of [
+      [{ table: "main.sales.price" }, "VALIDATION_ERROR"],
+      [{ table: "sales.price" }, "VALIDATION_ERROR"],
+      [{ table: "sales.main", column: "price" }, "TABLE_NOT_FOUND"],
+      [{ table: '"sales"."main"', column: "price" }, "TABLE_NOT_FOUND"],
+      [{ table: "main", column: "sales.price" }, "TABLE_NOT_FOUND"],
+      [{ schema: "sales", table: "main", column: "price" }, "DATABASE_NOT_FOUND"],
+      [{ table_name: "sales", column_name: "price" }, "VALIDATION_ERROR"],
+      [{ table: ["sales"], column: "price" }, "VALIDATION_ERROR"],
+    ] as const) {
+      const res = await callMcp("sqlite_stats_basic", args);
+      expect(res["success"], JSON.stringify(args)).toBe(false);
+      expect(res["code"], JSON.stringify(args)).toBe(expectedCode);
+    }
+
+    for (const [args, expectedCode] of [
+      [{ table: "sales", column: "main" }, "COLUMN_NOT_FOUND"],
+      [{ table: "main", column: "sales" }, "TABLE_NOT_FOUND"],
+      [{ table: "sales.main" }, "TABLE_NOT_FOUND"],
+      [{ schema: "main", table: "sales.category", distinct: true }, "TABLE_NOT_FOUND"],
+      [{ schema: "sales", table: "main" }, "DATABASE_NOT_FOUND"],
+      [{ table_name: "sales" }, "VALIDATION_ERROR"],
+      [{ table: "sales", column: 1 }, "VALIDATION_ERROR"],
+      [{ table: "sales", column: "category", distinct: "yes" }, "VALIDATION_ERROR"],
+      [{ table: "sales", column: "category", distinct: 1 }, "VALIDATION_ERROR"],
+      [{ table: ["sales"] }, "VALIDATION_ERROR"],
+    ] as const) {
+      const res = await callMcp("sqlite_stats_count", args);
+      expect(res["success"], JSON.stringify(args)).toBe(false);
+      expect(res["code"], JSON.stringify(args)).toBe(expectedCode);
+    }
+
+    const directMapCond = (await directTools.get("sqlite_stats_basic")?.({
+      table: "sales",
+      column: "price",
+      conditions: new Map([["category", "office"]]),
+    })) as { success: boolean; code?: string };
+    expect(directMapCond.success).toBe(false);
+    expect(directMapCond.code).toBe("VALIDATION_ERROR");
+
+    // 2. Dirty containers, non-plain prototypes, Symbols, and own __proto__ fail in BOTH Direct MCP and Code Mode
+    const dirtyArr = Object.assign(["sales", "price"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["sales"]), { extra: 1 });
+    const dirtyMap = Object.assign(
+      new Map([
+        ["table", "sales"],
+        ["column", "price"],
+      ]),
+      { extra: 1 },
+    );
+    const symObj: Record<string | symbol, unknown> = {
+      table: "sales",
+      column: "price",
+      [Symbol("k")]: 1,
+    };
+    const protoBasic = JSON.parse(
+      '{"table":"sales","column":"price","__proto__":{"polluted":true}}',
+    ) as unknown;
+    const protoCount = JSON.parse(
+      '{"table":"sales","__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    const basicDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_stats_basic");
+    const countDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_stats_count");
+
+    for (const [toolName, def, protoInput] of [
+      ["sqlite_stats_basic", basicDef, protoBasic],
+      ["sqlite_stats_count", countDef, protoCount],
+    ] as const) {
+      const directFn = directTools.get(toolName);
+      for (const dirtyInput of [
+        Object.create({ table: "sales", column: "price" }),
+        new Error("boom"),
+        new URL("https://example.com"),
+        dirtyArr,
+        dirtySet,
+        dirtyMap,
+        symObj,
+        protoInput,
+      ]) {
+        const directRes = (await directFn?.(dirtyInput)) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+
+        const cmRes = (await def?.handler(dirtyInput, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string };
+        expect(cmRes.success).toBe(false);
+        expect(cmRes.code).toBe("VALIDATION_ERROR");
+      }
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
+
+    // 3. Code Mode retains positional, dotted-table splitting, swapped schema, snake_case, and coercions
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    } as never);
+    const statsApi = api.stats as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const cmBasicDotted = (await statsApi["statsBasic"]?.({
+      table: "main.sales.price",
+    })) as { success: boolean; stats?: { count: number } };
+    expect(cmBasicDotted.success).toBe(true);
+    expect(cmBasicDotted.stats?.count).toBe(4);
+
+    const cmBasicSwapped = (await statsApi["statsBasic"]?.(
+      "sales",
+      "main",
+      "price",
+    )) as { success: boolean; stats?: { count: number } };
+    expect(cmBasicSwapped.success).toBe(true);
+    expect(cmBasicSwapped.stats?.count).toBe(4);
+
+    const cmCountSchemaDotted = (await statsApi["statsCount"]?.({
+      schema: "main",
+      table: "sales.category",
+      distinct: "yes",
+    })) as { success: boolean; count?: number; distinct?: boolean };
+    expect(cmCountSchemaDotted.success).toBe(true);
+    expect(cmCountSchemaDotted.count).toBe(2);
+    expect(cmCountSchemaDotted.distinct).toBe(true);
+
+    const cmCountSwapped = (await statsApi["statsCount"]?.(
+      "sales",
+      "main",
+      1,
+    )) as { success: boolean; count?: number; distinct?: boolean };
+    expect(cmCountSwapped.success).toBe(true);
+    expect(cmCountSwapped.count).toBe(5);
+    expect(cmCountSwapped.distinct).toBe(false);
+  });
 });
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "Stats Tools Part 1 E2E MCP + Code Mode Parity (%s)",
+  (backend) => {
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    it("executes direct MCP calls and Code Mode positional calls consistently", async () => {
+      const adapter: SqliteAdapterType =
+        backend === "native"
+          ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+          : new SqliteAdapter();
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_orders (id INTEGER PRIMARY KEY, tier TEXT, amount REAL)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_orders (id, tier, amount) VALUES (1, 'gold', 100.0), (2, 'gold', 200.0), (3, 'silver', 50.0), (4, NULL, NULL)",
+        );
+
+        const server = new McpServer({
+          name: `stats1-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(server);
+        adapter.registerTools(server, {
+          raw: "stats,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["stats"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+        const client = new Client({ name: "parity-client", version: "1.0.0" });
+        const [ct, st] = InMemoryTransport.createLinkedPair();
+        await Promise.all([server.connect(st), client.connect(ct)]);
+
+        try {
+          const directBasic = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_stats_basic",
+              arguments: {
+                table: "parity_orders",
+                column: "amount",
+                conditions: [{ column: "tier", operator: "=", value: "gold" }],
+              },
+            }),
+          );
+          expect(directBasic).toMatchObject({
+            success: true,
+            column: "amount",
+            stats: { count: 2, sum: 300, avg: 150, min: 100, max: 200, range: 100 },
+          });
+
+          const directNoSwap = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_stats_count",
+              arguments: { table: "parity_orders", column: "main" },
+            }),
+          );
+          expect(directNoSwap).toMatchObject({
+            success: false,
+            code: "COLUMN_NOT_FOUND",
+          });
+
+          const directCountDistinct = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_stats_count",
+              arguments: {
+                table: "parity_orders",
+                column: "tier",
+                distinct: true,
+              },
+            }),
+          );
+          expect(directCountDistinct).toEqual({
+            success: true,
+            count: 2,
+            distinct: true,
+          });
+
+          const api = createSqliteApi(adapter.getToolDefinitions(), {
+            scopes: ["read", "write", "admin"],
+            isCodeMode: true,
+          } as never);
+          const statsApi = api.stats as Record<
+            string,
+            (...args: unknown[]) => Promise<unknown>
+          >;
+
+          const cmBasic = (await statsApi["statsBasic"]?.(
+            "parity_orders",
+            "amount",
+            { tier: "gold" },
+          )) as { success: boolean; stats?: { sum: number } };
+          expect(cmBasic.success).toBe(true);
+          expect(cmBasic.stats?.sum).toBe(300);
+
+          const cmCount = (await statsApi["statsCount"]?.(
+            "parity_orders",
+            "tier",
+            "yes",
+          )) as { success: boolean; count?: number; distinct?: boolean };
+          expect(cmCount).toEqual({
+            success: true,
+            count: 2,
+            distinct: true,
+          });
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      } finally {
+        await adapter.disconnect();
+      }
+    });
+  },
+);

@@ -2,12 +2,13 @@
  * Stats Part 1 Schema & Preprocess Contract Tests
  *
  * Synchronous Zod schema and preprocessing tests for `sqlite_stats_basic` and
- * `sqlite_stats_count` (`BasicStatsSchema` / `BasicStatsValidationSchema` and
- * `StatsCountSchema` / `StatsCountValidationSchema`):
- * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, field descriptions)
- * - Pre-parse + validation idempotency across aliases, `null` fallbacks, and snake_case
- * - `Map`, `Set`, tuple, and single-element wrapper coercion
- * - Non-plain JS object (`Date`, `RegExp`, `Uint8Array`, `ArrayBuffer`) rejection
+ * `sqlite_stats_count` (`BasicStatsSchema` / `BasicStatsValidationSchema` /
+ * `BasicStatsCodeModeValidationSchema` and `StatsCountSchema` /
+ * `StatsCountValidationSchema` / `StatsCountCodeModeValidationSchema`):
+ * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, field descriptions, zero defaults/nulls)
+ * - Pre-parse + direct validation idempotency across documented aliases and `null` fallbacks
+ * - Strict gating of Code Mode coercions (`snake_case`, `Map`, `Set`, tuples, numeric/string coercions, dotted `table` splitting)
+ * - Non-plain JS object (`Date`, `RegExp`, `Uint8Array`, `ArrayBuffer`), dirty container, Symbol, and own `__proto__` rejection
  */
 
 import { describe, it, expect } from "vitest";
@@ -15,13 +16,42 @@ import { z } from "zod";
 import {
   BasicStatsSchema,
   BasicStatsValidationSchema,
+  BasicStatsCodeModeValidationSchema,
   StatsCountSchema,
   StatsCountValidationSchema,
+  StatsCountCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/stats.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect("default" in node, `Unexpected "default" property at ${path}`).toBe(
+    false,
+  );
+  expect(node["type"] === "null", `Unexpected "null" type at ${path}`).toBe(
+    false,
+  );
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Unexpected nullable type array at ${path}`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
+
 describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
-  it("should expose full MCP JSON Schema properties, descriptions, and additionalProperties: false", () => {
+  it("should expose full MCP JSON Schema properties, descriptions, zero defaults/nulls, and additionalProperties: false", () => {
     expect(BasicStatsSchema._zod.def.type).toBe("object");
     expect(StatsCountSchema._zod.def.type).toBe("object");
 
@@ -49,6 +79,7 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
     const expectedCountProps = [...expectedBasicProps, "distinct"].sort();
 
     const basicJson = z.toJSONSchema(BasicStatsSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(basicJson);
     expect(basicJson.type).toBe("object");
     expect(basicJson.additionalProperties).toBe(false);
     expect(basicJson.required).toBeUndefined();
@@ -67,16 +98,13 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
     }
 
     const countJson = z.toJSONSchema(StatsCountSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(countJson);
     expect(countJson.type).toBe("object");
     expect(countJson.additionalProperties).toBe(false);
     expect(countJson.required).toBeUndefined();
     expect(Object.keys(countJson.properties ?? {}).sort()).toEqual(
       expectedCountProps,
     );
-    const distinctJson = isRecord(countJson.properties)
-      ? countJson.properties["distinct"]
-      : undefined;
-    expect(isRecord(distinctJson) && "default" in distinctJson).toBe(false);
     for (const [propName, propDef] of Object.entries(
       countJson.properties ?? {},
     )) {
@@ -89,7 +117,7 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
     }
   });
 
-  it("should preserve pre-parse + validation idempotency across aliases, null fallbacks, snake_case, and tuples", () => {
+  it("should preserve pre-parse + direct validation idempotency and gate Code Mode coercions", () => {
     for (const raw of [
       { tableName: "sales", columnName: "price" },
       {
@@ -113,7 +141,6 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
         alias: "main",
         whereClause: null,
       },
-      { table: "sales.price" },
       { column: "sales.price" },
     ]) {
       const preParsed = BasicStatsSchema.parse(raw);
@@ -121,27 +148,6 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
         BasicStatsValidationSchema.parse(raw),
       );
     }
-
-    expect(
-      BasicStatsValidationSchema.parse({
-        table_name: "sales",
-        column_name: "price",
-        where_clause: "id = 1",
-      }),
-    ).toEqual({
-      table: "sales",
-      column: "price",
-      whereClause: "id = 1",
-    });
-
-    expect(
-      BasicStatsValidationSchema.parse(
-        new Map<string, unknown>([
-          ["tableName", "sales"],
-          ["valueColumn", "price"],
-        ]),
-      ),
-    ).toEqual({ table: "sales", column: "price" });
 
     for (const raw of [
       { tableName: "sales" },
@@ -155,7 +161,7 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
       {
         name: "sales",
         targetColumn: "category",
-        distinct: 1,
+        distinct: true,
         condition: { category: "office" },
       },
     ]) {
@@ -165,8 +171,81 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
       );
     }
 
+    // Registration schemas and Direct validation reject Code Mode coercions & containers
     expect(
-      StatsCountValidationSchema.parse({
+      BasicStatsSchema.safeParse({ table: ["sales"], column: "price" }).success,
+    ).toBe(false);
+    expect(
+      StatsCountSchema.safeParse({ table: "sales", column: 1 }).success,
+    ).toBe(false);
+    expect(
+      StatsCountSchema.safeParse({
+        table: "sales",
+        column: "category",
+        distinct: "yes",
+      }).success,
+    ).toBe(false);
+
+    for (const badDirectBasic of [
+      { table: "sales.price" },
+      { table_name: "sales", column_name: "price" },
+      { table: ["sales"], column: "price" },
+      new Map<string, unknown>([
+        ["tableName", "sales"],
+        ["valueColumn", "price"],
+      ]),
+      new Set(["sales", "price"]),
+      { table: "sales", column: "price", conditions: new Map([["id", 1]]) },
+    ]) {
+      expect(BasicStatsValidationSchema.safeParse(badDirectBasic).success).toBe(
+        false,
+      );
+    }
+
+    for (const badDirectCount of [
+      { table_name: "sales", target_column: "category" },
+      { table: "sales", column: 1 },
+      { table: "sales", column: "category", distinct: 1 },
+      { table: "sales", column: "category", distinct: "yes" },
+      new Set(["sales", "category"]),
+      { table: "sales", where: new Set(["id = 1"]) },
+    ]) {
+      expect(StatsCountValidationSchema.safeParse(badDirectCount).success).toBe(
+        false,
+      );
+    }
+
+    // Code Mode schemas retain snake_case, dotted table splitting, Map/Set/tuples, and scalar coercions
+    expect(
+      BasicStatsCodeModeValidationSchema.parse({ table: "sales.price" }),
+    ).toEqual({
+      table: "sales",
+      column: "price",
+    });
+
+    expect(
+      BasicStatsCodeModeValidationSchema.parse({
+        table_name: "sales",
+        column_name: "price",
+        where_clause: "id = 1",
+      }),
+    ).toEqual({
+      table: "sales",
+      column: "price",
+      whereClause: "id = 1",
+    });
+
+    expect(
+      BasicStatsCodeModeValidationSchema.parse(
+        new Map<string, unknown>([
+          ["tableName", "sales"],
+          ["valueColumn", "price"],
+        ]),
+      ),
+    ).toEqual({ table: "sales", column: "price" });
+
+    expect(
+      StatsCountCodeModeValidationSchema.parse({
         table_name: "sales",
         target_column: "category",
         distinct: "yes",
@@ -180,7 +259,19 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
     });
 
     expect(
-      StatsCountValidationSchema.parse(new Set(["sales", "category"])),
+      StatsCountCodeModeValidationSchema.parse({
+        table: "sales",
+        column: 1,
+        distinct: 0n,
+      }),
+    ).toEqual({
+      table: "sales",
+      column: "1",
+      distinct: false,
+    });
+
+    expect(
+      StatsCountCodeModeValidationSchema.parse(new Set(["sales", "category"])),
     ).toEqual({
       table: "sales",
       column: "category",
@@ -188,35 +279,52 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
     });
   });
 
-  it("should reject non-plain JS objects at top level and inside conditions", () => {
-    for (const nonPlain of [
+  it("should reject non-plain JS objects, dirty containers, Symbols, and own __proto__ in both Direct and Code Mode", () => {
+    const dirtyArr = Object.assign(["sales", "price"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["sales", "price"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["table", "sales"]]), { extra: 1 });
+    const symObj: Record<string | symbol, unknown> = {
+      table: "sales",
+      column: "price",
+      [Symbol("k")]: 1,
+    };
+    const protoObj = JSON.parse(
+      '{"table":"sales","column":"price","__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    for (const badInput of [
       new Date(),
       /regex/,
       new Uint8Array([1, 2, 3]),
       new ArrayBuffer(8),
       [new Date()],
+      Object.create({ table: "sales", column: "price" }),
+      new Error("boom"),
+      new URL("https://example.com"),
+      dirtyArr,
+      dirtySet,
+      dirtyMap,
+      symObj,
+      protoObj,
+      { table: "sales", column: "price", conditions: new Date() },
+      { table: "sales", where: new RegExp("x") },
     ]) {
-      expect(BasicStatsValidationSchema.safeParse(nonPlain).success).toBe(
+      expect(BasicStatsValidationSchema.safeParse(badInput).success).toBe(
         false,
       );
-      expect(StatsCountValidationSchema.safeParse(nonPlain).success).toBe(
+      expect(
+        BasicStatsCodeModeValidationSchema.safeParse(badInput).success,
+      ).toBe(false);
+      expect(StatsCountValidationSchema.safeParse(badInput).success).toBe(
         false,
       );
+      expect(
+        StatsCountCodeModeValidationSchema.safeParse(badInput).success,
+      ).toBe(false);
     }
 
-    expect(
-      BasicStatsValidationSchema.safeParse({
-        table: "sales",
-        column: "price",
-        conditions: new Date(),
-      }).success,
-    ).toBe(false);
-
-    expect(
-      StatsCountValidationSchema.safeParse({
-        table: "sales",
-        where: new RegExp("x"),
-      }).success,
-    ).toBe(false);
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
   });
 });

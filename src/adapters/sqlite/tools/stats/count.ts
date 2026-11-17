@@ -4,21 +4,23 @@ import {
   extractBareColumnName,
   formatStatTable,
   buildStatWhereClause,
-  unwrapStatsTupleOrMapParams,
-  splitDottedTableColumn,
-  resolveDottedTableAndColumn,
 } from "./helpers.js";
-import { resolveExplicitStatsSchemaTarget } from "./basic-count-target.js";
+import {
+  resolveDottedWithOptionalSchema,
+  resolveExplicitStatsSchemaTarget,
+} from "./basic-count-target.js";
+import {
+  prepareStatsCountCodeModeCandidate,
+  recoverStatsCountCodeModeTableTarget,
+  recoverStatsCountColumnAsSwappedSchema,
+} from "./stats-count-recovery.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -28,7 +30,8 @@ import {
   StatsCountOutputSchema,
   StatsCountSchema,
   StatsCountValidationSchema,
-  preprocessStatsCountInput,
+  StatsCountCodeModeValidationSchema,
+  preprocessStatsCountDirectParams,
 } from "../../schemas/stats.js";
 
 /**
@@ -43,52 +46,44 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsCountOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Count Rows"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
-        const unwrappedRaw = unwrapStatsTupleOrMapParams(params, "statsCount");
-        const isUnsetStr = (v: unknown): boolean =>
-          v === undefined ||
-          v === null ||
-          (typeof v === "string" && v.trim() === "");
         let candidateParams: unknown = params;
 
-        if (isRecord(unwrappedRaw)) {
-          const rawTable =
-            unwrappedRaw["table"] ??
-            unwrappedRaw["tableName"] ??
-            unwrappedRaw["tbl"] ??
-            unwrappedRaw["name"] ??
-            unwrappedRaw["table_name"];
-          const rawCol =
-            unwrappedRaw["column"] ??
-            unwrappedRaw["columnName"] ??
-            unwrappedRaw["col"] ??
-            unwrappedRaw["field"] ??
-            unwrappedRaw["valueColumn"] ??
-            unwrappedRaw["targetColumn"] ??
-            unwrappedRaw["column_name"] ??
-            unwrappedRaw["value_column"] ??
-            unwrappedRaw["target_column"];
+        // [INVARIANT] Gate Code Mode positional, container, snake_case, and
+        // argument-swapping heuristics behind context.isCodeMode === true.
+        if (isCodeMode) {
+          candidateParams = await prepareStatsCountCodeModeCandidate(
+            adapter,
+            params,
+          );
+        } else {
+          const directPre = preprocessStatsCountDirectParams(params);
           if (
-            typeof rawCol === "string" &&
-            isUnsetStr(rawTable) &&
-            rawCol.includes(".")
+            isRecord(directPre) &&
+            directPre["table"] === undefined &&
+            typeof directPre["column"] === "string" &&
+            directPre["column"].includes(".")
           ) {
-            const split = await resolveDottedTableAndColumn(adapter, rawCol);
+            const split = await resolveDottedWithOptionalSchema(
+              adapter,
+              directPre["column"],
+              directPre["schema"],
+            );
             if (split !== null) {
-              const pre = preprocessStatsCountInput(params);
-              if (isRecord(pre)) {
-                candidateParams = {
-                  ...pre,
-                  table: split.table,
-                  column: split.column,
-                };
-              }
+              candidateParams = {
+                ...directPre,
+                table: split.table,
+                column: split.column,
+              };
             }
           }
         }
 
-        const input = StatsCountValidationSchema.parse(candidateParams);
+        const input = isCodeMode
+          ? StatsCountCodeModeValidationSchema.parse(candidateParams)
+          : StatsCountValidationSchema.parse(candidateParams);
 
         let effectiveTable = input.table;
         let normalizedInputCol = input.column;
@@ -99,227 +94,34 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
             input.schema,
             effectiveTable,
             normalizedInputCol,
+            isCodeMode,
           );
           effectiveTable = explicitTarget.effectiveTable;
           normalizedInputCol = explicitTarget.effectiveColumn;
           tableCheck = explicitTarget.tableCheck;
         } else {
           try {
-            tableCheck = await validateTableExists(adapter, effectiveTable);
+            tableCheck = await validateTableExists(
+              adapter,
+              effectiveTable,
+              isCodeMode,
+            );
           } catch (tableErr: unknown) {
-          let recovered: { schema: string; table: string } | undefined;
-          if (
-            normalizedInputCol !== undefined &&
-            normalizedInputCol !== "*" &&
-            normalizedInputCol !== "1" &&
-            !effectiveTable.includes(".")
-          ) {
-            const initialCol = normalizedInputCol;
-            for (const candidate of [
-              `${effectiveTable}.${initialCol}`,
-              `${initialCol}.${effectiveTable}`,
-            ]) {
-              try {
-                recovered = await validateTableExists(adapter, candidate);
-                effectiveTable = candidate;
-                normalizedInputCol = undefined;
-                break;
-              } catch {
-                // try next candidate
-              }
+            if (!isCodeMode) {
+              throw tableErr;
             }
-            if (!recovered && initialCol.includes(".")) {
-              const resolvedSchemaDotted = await resolveDottedTableAndColumn(
-                adapter,
-                `${unquoteIdentifier(effectiveTable)}.${initialCol}`,
-              );
-              if (resolvedSchemaDotted !== null) {
-                try {
-                  const candTbl = await validateTableExists(
-                    adapter,
-                    resolvedSchemaDotted.table,
-                  );
-                  if (
-                    resolvedSchemaDotted.column !== "*" &&
-                    resolvedSchemaDotted.column !== "1"
-                  ) {
-                    await validateColumnExists(
-                      adapter,
-                      resolvedSchemaDotted.table,
-                      resolvedSchemaDotted.column,
-                    );
-                  }
-                  recovered = candTbl;
-                  effectiveTable = resolvedSchemaDotted.table;
-                  normalizedInputCol = resolvedSchemaDotted.column;
-                } catch {
-                  // ignore
-                }
-              }
-              const splitCol =
-                !recovered
-                  ? (splitDottedTableColumn(initialCol) ??
-                    splitDottedTableColumn(unquoteIdentifier(initialCol)))
-                  : null;
-              if (splitCol !== null) {
-                for (const candidate of [
-                  `${effectiveTable}.${splitCol.table}`,
-                  `${splitCol.table}.${effectiveTable}`,
-                ]) {
-                  try {
-                    const candTbl = await validateTableExists(
-                      adapter,
-                      candidate,
-                    );
-                    if (splitCol.column !== "*" && splitCol.column !== "1") {
-                      await validateColumnExists(
-                        adapter,
-                        candidate,
-                        splitCol.column,
-                      );
-                    }
-                    recovered = candTbl;
-                    effectiveTable = candidate;
-                    normalizedInputCol = splitCol.column;
-                    break;
-                  } catch {
-                    // ignore
-                  }
-                }
-              }
-            }
-          } else if (effectiveTable.includes(".")) {
-            const splitTbl =
-              splitDottedTableColumn(effectiveTable) ??
-              splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-            const dotIdx = effectiveTable.indexOf(".");
-            const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
-            const partB =
-              splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
-            const swapped = `${partB}.${partA}`;
-            try {
-              recovered = await validateTableExists(adapter, swapped);
-              effectiveTable = swapped;
-            } catch {
-              if (
-                normalizedInputCol !== undefined &&
-                !normalizedInputCol.includes(".")
-              ) {
-                const resolvedSwappedDotted = await resolveDottedTableAndColumn(
-                  adapter,
-                  `${unquoteIdentifier(normalizedInputCol)}.${effectiveTable}`,
-                );
-                if (resolvedSwappedDotted !== null) {
-                  try {
-                    const candTbl = await validateTableExists(
-                      adapter,
-                      resolvedSwappedDotted.table,
-                    );
-                    if (
-                      resolvedSwappedDotted.column !== "*" &&
-                      resolvedSwappedDotted.column !== "1"
-                    ) {
-                      await validateColumnExists(
-                        adapter,
-                        resolvedSwappedDotted.table,
-                        resolvedSwappedDotted.column,
-                      );
-                    }
-                    recovered = candTbl;
-                    effectiveTable = resolvedSwappedDotted.table;
-                    normalizedInputCol = resolvedSwappedDotted.column;
-                  } catch {
-                    // ignore
-                  }
-                }
-                if (!recovered) {
-                  try {
-                    recovered = await validateTableExists(
-                      adapter,
-                      `${normalizedInputCol}.${partA}`,
-                    );
-                    effectiveTable = `${normalizedInputCol}.${partA}`;
-                    normalizedInputCol = partB;
-                  } catch {
-                    // ignore
-                  }
-                }
-              }
-            }
-            if (
-              !recovered &&
-              typeof params === "object" &&
-              params !== null &&
-              Reflect.get(params, "_speculativeSchemaCombine") === true
-            ) {
-              let partAExists = false;
-              try {
-                await validateTableExists(adapter, partA);
-                partAExists = true;
-              } catch {
-                // ignore
-              }
-              if (partAExists) {
-                const preSpec = preprocessStatsCountInput(candidateParams);
-                StatsCountValidationSchema.parse({
-                  ...(isRecord(preSpec) ? preSpec : {}),
-                  table: partA,
-                  column: partB,
-                  distinct: normalizedInputCol,
-                });
-              }
-            }
-            if (!recovered && normalizedInputCol === undefined) {
-              let split =
-                (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
-                splitDottedTableColumn(effectiveTable) ??
-                splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-              if (split !== null) {
-                let candTbl: { schema: string; table: string } | undefined;
-                try {
-                  candTbl = await validateTableExists(adapter, split.table);
-                } catch {
-                  const innerSplit = splitDottedTableColumn(
-                    unquoteIdentifier(split.column),
-                  );
-                  if (innerSplit !== null) {
-                    const combinedTable = `${split.table}.${innerSplit.table}`;
-                    try {
-                      candTbl = await validateTableExists(
-                        adapter,
-                        combinedTable,
-                      );
-                      split = {
-                        table: combinedTable,
-                        column: innerSplit.column,
-                      };
-                    } catch {
-                      // ignore
-                    }
-                  }
-                }
-                if (candTbl !== undefined) {
-                  try {
-                    if (split.column !== "*" && split.column !== "1") {
-                      await validateColumnExists(
-                        adapter,
-                        split.table,
-                        split.column,
-                      );
-                    }
-                    recovered = candTbl;
-                    effectiveTable = split.table;
-                    normalizedInputCol = split.column;
-                  } catch {
-                    // ignore
-                  }
-                }
-              }
-            }
+            const recovered = await recoverStatsCountCodeModeTableTarget(
+              adapter,
+              params,
+              candidateParams,
+              effectiveTable,
+              normalizedInputCol,
+              tableErr,
+            );
+            effectiveTable = recovered.effectiveTable;
+            normalizedInputCol = recovered.normalizedInputCol;
+            tableCheck = recovered.tableCheck;
           }
-          if (!recovered) throw tableErr;
-          tableCheck = recovered;
-        }
         }
         if (
           normalizedInputCol &&
@@ -347,32 +149,18 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
               normalizedInputCol,
             );
           } catch (colErr: unknown) {
-            if (
-              !effectiveTable.includes(".") &&
-              !normalizedInputCol.includes(".")
-            ) {
-              const cleanCandSchema = unquoteIdentifier(
-                normalizedInputCol.trim(),
-              ).trim();
-              const combinedSwapped = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-                effectiveTable.trim(),
-              )
-                ? `${cleanCandSchema}.${effectiveTable.trim()}`
-                : `"${cleanCandSchema}"."${unquoteIdentifier(effectiveTable.trim()).replace(/"/g, '""')}"`;
-              try {
-                const swappedTbl = await validateTableExists(
-                  adapter,
-                  combinedSwapped,
-                );
-                effectiveTable = combinedSwapped;
-                tableCheck = swappedTbl;
-                normalizedInputCol = undefined;
-              } catch {
-                throw colErr;
-              }
-            } else {
+            if (!isCodeMode) {
               throw colErr;
             }
+            const swapped = await recoverStatsCountColumnAsSwappedSchema(
+              adapter,
+              effectiveTable,
+              normalizedInputCol,
+              colErr,
+            );
+            effectiveTable = swapped.effectiveTable;
+            tableCheck = swapped.tableCheck;
+            normalizedInputCol = undefined;
           }
         }
 

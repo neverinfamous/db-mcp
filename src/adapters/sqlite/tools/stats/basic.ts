@@ -4,14 +4,17 @@ import {
   validateNumericColumn,
   formatStatTable,
   buildStatWhereClause,
-  unwrapStatsTupleOrMapParams,
   splitDottedTableColumn,
-  resolveDottedTableAndColumn,
 } from "./helpers.js";
 import {
   assertDynamicNumericColumn,
+  resolveDottedWithOptionalSchema,
   resolveExplicitStatsSchemaTarget,
 } from "./basic-count-target.js";
+import {
+  prepareBasicStatsCodeModeCandidate,
+  recoverBasicStatsCodeModeTableTarget,
+} from "./basic-count-recovery.js";
 export { splitDottedTableColumn };
 /**
  * Basic Statistics Tools
@@ -27,7 +30,6 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   quoteSingleIdentifier,
-  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -39,7 +41,8 @@ import {
   StatsBasicOutputSchema,
   BasicStatsSchema,
   BasicStatsValidationSchema,
-  preprocessBasicStatsInput,
+  BasicStatsCodeModeValidationSchema,
+  preprocessBasicStatsDirectParams,
 } from "../../schemas/stats.js";
 
 /** Largest magnitude integer that round-trips through a JS number (2^53 - 1). */
@@ -109,71 +112,47 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsBasicOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Basic Statistics"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
-        const unwrappedRaw = unwrapStatsTupleOrMapParams(params, "statsBasic");
-        const isUnsetStr = (v: unknown): boolean =>
-          v === undefined ||
-          v === null ||
-          (typeof v === "string" && v.trim() === "");
         let unsplitTableOrColumnInput: string | undefined;
         let candidateParams: unknown = params;
 
-        if (isRecord(unwrappedRaw)) {
-          const rawTable =
-            unwrappedRaw["table"] ??
-            unwrappedRaw["tableName"] ??
-            unwrappedRaw["tbl"] ??
-            unwrappedRaw["name"] ??
-            unwrappedRaw["table_name"];
-          const rawCol =
-            unwrappedRaw["column"] ??
-            unwrappedRaw["columnName"] ??
-            unwrappedRaw["col"] ??
-            unwrappedRaw["field"] ??
-            unwrappedRaw["valueColumn"] ??
-            unwrappedRaw["targetColumn"] ??
-            unwrappedRaw["column_name"] ??
-            unwrappedRaw["value_column"] ??
-            unwrappedRaw["target_column"];
+        // [INVARIANT] Gate Code Mode positional, container, snake_case, and
+        // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
+        if (isCodeMode) {
+          const prepared = await prepareBasicStatsCodeModeCandidate(
+            adapter,
+            params,
+          );
+          candidateParams = prepared.candidateParams;
+          unsplitTableOrColumnInput = prepared.unsplitTableOrColumnInput;
+        } else {
+          const directPre = preprocessBasicStatsDirectParams(params);
           if (
-            typeof rawTable === "string" &&
-            isUnsetStr(rawCol) &&
-            rawTable.includes(".")
+            isRecord(directPre) &&
+            directPre["table"] === undefined &&
+            typeof directPre["column"] === "string" &&
+            directPre["column"].includes(".")
           ) {
-            unsplitTableOrColumnInput = rawTable;
-            const split = await resolveDottedTableAndColumn(adapter, rawTable);
+            const split = await resolveDottedWithOptionalSchema(
+              adapter,
+              directPre["column"],
+              directPre["schema"],
+            );
             if (split !== null) {
-              const pre = preprocessBasicStatsInput(params);
-              if (isRecord(pre)) {
-                candidateParams = {
-                  ...pre,
-                  table: split.table,
-                  column: split.column,
-                };
-              }
-            }
-          } else if (
-            typeof rawCol === "string" &&
-            isUnsetStr(rawTable) &&
-            rawCol.includes(".")
-          ) {
-            unsplitTableOrColumnInput = rawCol;
-            const split = await resolveDottedTableAndColumn(adapter, rawCol);
-            if (split !== null) {
-              const pre = preprocessBasicStatsInput(params);
-              if (isRecord(pre)) {
-                candidateParams = {
-                  ...pre,
-                  table: split.table,
-                  column: split.column,
-                };
-              }
+              candidateParams = {
+                ...directPre,
+                table: split.table,
+                column: split.column,
+              };
             }
           }
         }
 
-        const input = BasicStatsValidationSchema.parse(candidateParams);
+        const input = isCodeMode
+          ? BasicStatsCodeModeValidationSchema.parse(candidateParams)
+          : BasicStatsValidationSchema.parse(candidateParams);
 
         let effectiveTable = input.table;
         let effectiveColumn = input.column;
@@ -185,6 +164,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
               input.schema,
               effectiveTable,
               effectiveColumn,
+              isCodeMode,
             );
             effectiveTable = explicitTarget.effectiveTable;
             if (explicitTarget.effectiveColumn !== undefined) {
@@ -193,6 +173,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
             tableCheck = explicitTarget.tableCheck;
           } catch (schemaErr: unknown) {
             if (
+              isCodeMode &&
               unsplitTableOrColumnInput !== undefined &&
               schemaErr instanceof ResourceNotFoundError &&
               schemaErr.code === "TABLE_NOT_FOUND"
@@ -204,6 +185,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
                   input.schema,
                   unsplitTableOrColumnInput,
                   "*",
+                  isCodeMode,
                 );
                 unsplitExists = true;
               } catch {
@@ -219,137 +201,44 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           }
         } else {
           try {
-            tableCheck = await validateTableExists(adapter, effectiveTable);
-          } catch (tableErr: unknown) {
-          if (unsplitTableOrColumnInput !== undefined) {
-            let unsplitTableExists = false;
-            try {
-              await validateTableExists(adapter, unsplitTableOrColumnInput);
-              unsplitTableExists = true;
-            } catch {
-              // ignore
-            }
-            if (unsplitTableExists) {
-              throw new ValidationError(
-                "column: Invalid input: expected string, received undefined",
-              );
-            }
-          }
-          let recovered: { schema: string; table: string } | undefined;
-          if (!effectiveTable.includes(".") && effectiveColumn.includes(".")) {
-            const resolvedSchemaDotted = await resolveDottedTableAndColumn(
+            tableCheck = await validateTableExists(
               adapter,
-              `${unquoteIdentifier(effectiveTable)}.${effectiveColumn}`,
+              effectiveTable,
+              isCodeMode,
             );
-            if (resolvedSchemaDotted !== null) {
+          } catch (tableErr: unknown) {
+            if (!isCodeMode) {
+              throw tableErr;
+            }
+            if (unsplitTableOrColumnInput !== undefined) {
+              let unsplitTableExists = false;
               try {
-                recovered = await validateTableExists(
+                await validateTableExists(
                   adapter,
-                  resolvedSchemaDotted.table,
+                  unsplitTableOrColumnInput,
+                  true,
                 );
-                effectiveTable = resolvedSchemaDotted.table;
-                effectiveColumn = resolvedSchemaDotted.column;
+                unsplitTableExists = true;
               } catch {
                 // ignore
               }
-            }
-            const splitCol =
-              !recovered
-                ? (splitDottedTableColumn(effectiveColumn) ??
-                  splitDottedTableColumn(unquoteIdentifier(effectiveColumn)))
-                : null;
-            if (splitCol !== null) {
-              for (const candidate of [
-                `${effectiveTable}.${splitCol.table}`,
-                `${splitCol.table}.${effectiveTable}`,
-              ]) {
-                try {
-                  recovered = await validateTableExists(adapter, candidate);
-                  effectiveTable = candidate;
-                  effectiveColumn = splitCol.column;
-                  break;
-                } catch {
-                  // ignore
-                }
-              }
-            }
-          }
-          if (!recovered && effectiveTable.includes(".")) {
-            const splitTbl =
-              splitDottedTableColumn(effectiveTable) ??
-              splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-            const dotIdx = effectiveTable.indexOf(".");
-            const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
-            const partB =
-              splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
-            try {
-              recovered = await validateTableExists(
-                adapter,
-                `${partB}.${partA}`,
-              );
-              effectiveTable = `${partB}.${partA}`;
-            } catch {
-              if (!effectiveColumn.includes(".")) {
-                const resolvedSwappedDotted = await resolveDottedTableAndColumn(
-                  adapter,
-                  `${unquoteIdentifier(effectiveColumn)}.${effectiveTable}`,
-                );
-                if (resolvedSwappedDotted !== null) {
-                  try {
-                    recovered = await validateTableExists(
-                      adapter,
-                      resolvedSwappedDotted.table,
-                    );
-                    effectiveTable = resolvedSwappedDotted.table;
-                    effectiveColumn = resolvedSwappedDotted.column;
-                  } catch {
-                    // ignore
-                  }
-                }
-                if (!recovered) {
-                  try {
-                    recovered = await validateTableExists(
-                      adapter,
-                      `${effectiveColumn}.${partA}`,
-                    );
-                    effectiveTable = `${effectiveColumn}.${partA}`;
-                    effectiveColumn = partB;
-                  } catch {
-                    // ignore
-                  }
-                }
-              }
-            }
-            if (
-              !recovered &&
-              typeof params === "object" &&
-              params !== null &&
-              Reflect.get(params, "_speculativeSchemaCombine") === true
-            ) {
-              let partAExists = false;
-              try {
-                await validateTableExists(adapter, partA);
-                partAExists = true;
-              } catch {
-                // ignore
-              }
-              if (partAExists) {
-                await validateColumnExists(adapter, partA, partB);
-                await validateNumericColumn(adapter, partA, partB);
+              if (unsplitTableExists) {
                 throw new ValidationError(
-                  `Invalid WHERE clause or schema parameter '${effectiveColumn}'`,
-                  "VALIDATION_ERROR",
-                  {
-                    suggestion:
-                      "Provide a valid SQL WHERE expression or condition object as the third argument",
-                  },
+                  "column: Invalid input: expected string, received undefined",
                 );
               }
             }
+            const recovered = await recoverBasicStatsCodeModeTableTarget(
+              adapter,
+              params,
+              effectiveTable,
+              effectiveColumn,
+              tableErr,
+            );
+            effectiveTable = recovered.effectiveTable;
+            effectiveColumn = recovered.effectiveColumn;
+            tableCheck = recovered.tableCheck;
           }
-          if (!recovered) throw tableErr;
-          tableCheck = recovered;
-        }
         }
         const resolvedCol = await validateColumnExists(
           adapter,

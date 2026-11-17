@@ -3,12 +3,16 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { ValidationError } from "../../../../utils/errors/index.js";
+import {
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
 import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { resolveValidatedSchemaAndTable } from "../performance/indexes.js";
+import { validateIdentifierReference } from "../table-validation.js";
 import {
   resolveDottedTableAndColumn,
   splitDottedTableColumn,
@@ -17,14 +21,15 @@ import {
 /**
  * Validate an explicit `schema` parameter (`schema`/`database`/`db`/`alias`)
  * against `PRAGMA database_list` (`DATABASE_NOT_FOUND` / `INVALID_IDENTIFIER`)
- * and resolve the qualified `schema.table` target, including dotted `table.column`
- * fallback when `schema` + `"table.column"` is passed.
+ * and resolve the qualified `schema.table` target, including Code Mode
+ * dotted `table.column` fallback when `isCodeMode === true`.
  */
 export async function resolveExplicitStatsSchemaTarget(
   adapter: SqliteAdapter,
   schemaInput: string,
   tableInput: string,
   columnInput: string | undefined,
+  isCodeMode = false,
 ): Promise<{
   effectiveTable: string;
   effectiveColumn: string | undefined;
@@ -40,11 +45,15 @@ export async function resolveExplicitStatsSchemaTarget(
       adapter,
       schemaInput,
       effectiveTable,
+      isCodeMode,
     );
     validatedSchema = res.validatedSchema;
     matchedTable = res.matchedTable;
   } catch (err: unknown) {
-    if (effectiveColumn === undefined) {
+    if (err instanceof ResourceNotFoundError && err.code === "TABLE_NOT_FOUND") {
+      validateIdentifierReference(effectiveTable);
+    }
+    if (isCodeMode && effectiveColumn === undefined) {
       const rawUnq = unquoteIdentifier(effectiveTable);
       const dottedResolved =
         (await resolveDottedTableAndColumn(
@@ -68,6 +77,7 @@ export async function resolveExplicitStatsSchemaTarget(
             adapter,
             schemaInput,
             splitTblPart,
+            isCodeMode,
           );
           validatedSchema = splitRes.validatedSchema;
           matchedTable = splitRes.matchedTable;

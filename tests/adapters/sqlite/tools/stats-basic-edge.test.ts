@@ -705,7 +705,7 @@ describe("Statistics Basic & Count Edge Cases", () => {
     expect(distinctBigInt.values).toHaveLength(2);
   });
 
-  it("supports tbl/targetColumn aliases, numeric distinct/column coercion, and schema-first Code Mode positional calls", async () => {
+  it("supports tbl/targetColumn aliases, numeric distinct/column coercion in Code Mode, and schema-first Code Mode positional calls", async () => {
     const basicAlias = (await tools.get("sqlite_stats_basic")?.({
       tbl: "sales",
       targetColumn: "price",
@@ -714,23 +714,20 @@ describe("Statistics Basic & Count Edge Cases", () => {
     expect(basicAlias.stats.count).toBe(5);
     expect(basicAlias.stats.sum).toBe(6.5);
 
-    const countAlias = (await tools.get("sqlite_stats_count")?.({
+    const directNumDistinct = (await tools.get("sqlite_stats_count")?.({
       tbl: "sales",
       targetColumn: "category",
       distinct: 1,
-    })) as { success: boolean; count: number; distinct: boolean };
-    expect(countAlias.success).toBe(true);
-    expect(countAlias.distinct).toBe(true);
-    expect(countAlias.count).toBe(3);
+    })) as { success: boolean; code?: string };
+    expect(directNumDistinct.success).toBe(false);
+    expect(directNumDistinct.code).toBe("VALIDATION_ERROR");
 
-    const countNumCol = (await tools.get("sqlite_stats_count")?.({
+    const directNumCol = (await tools.get("sqlite_stats_count")?.({
       table: "sales",
       column: 1,
-      distinct: 0n,
-    })) as { success: boolean; count: number; distinct: boolean };
-    expect(countNumCol.success).toBe(true);
-    expect(countNumCol.distinct).toBe(false);
-    expect(countNumCol.count).toBe(5);
+    })) as { success: boolean; code?: string };
+    expect(directNumCol.success).toBe(false);
+    expect(directNumCol.code).toBe("VALIDATION_ERROR");
 
     const api = createSqliteApi(adapter.getToolDefinitions(), {
       timestamp: new Date(),
@@ -741,6 +738,24 @@ describe("Statistics Basic & Count Edge Cases", () => {
       string,
       (...args: unknown[]) => Promise<unknown>
     >;
+
+    const countAlias = (await statsApi["statsCount"]?.({
+      tbl: "sales",
+      targetColumn: "category",
+      distinct: 1,
+    })) as { success: boolean; count: number; distinct: boolean };
+    expect(countAlias.success).toBe(true);
+    expect(countAlias.distinct).toBe(true);
+    expect(countAlias.count).toBe(3);
+
+    const countNumCol = (await statsApi["statsCount"]?.({
+      table: "sales",
+      column: 1,
+      distinct: 0n,
+    })) as { success: boolean; count: number; distinct: boolean };
+    expect(countNumCol.success).toBe(true);
+    expect(countNumCol.distinct).toBe(false);
+    expect(countNumCol.count).toBe(5);
 
     const basicSchemaFirst = (await statsApi["statsBasic"]?.(
       "main",
