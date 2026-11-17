@@ -22,15 +22,26 @@ import {
   ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
-import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-preprocess.js";
+import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-direct-preprocess.js";
 import { isUnsetIdent } from "../../../schemas/stats/percentile-corr-coercion.js";
 import {
+  extractDirectRankDottedContext,
+  preprocessWindowRankDirectParams,
+} from "../../../schemas/stats/window-rank-direct-preprocess.js";
+import {
+  WindowRankCodeModePostPreprocessSchema,
+  WindowRankCodeModeValidationSchema,
   WindowRankSchema,
   WindowRankValidationSchema,
+  preprocessWindowRankInput,
   preprocessWindowRankPreSplit,
   splitRowNumberDottedRef,
+  type WindowRankInput,
 } from "../../../schemas/stats/advanced.js";
 import { WindowRankOutputSchema } from "../../../schemas/native.js";
+
+const ORDER_MODIFIER_RE =
+  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
 
 export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -42,28 +53,19 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: WindowRankOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Window Rank"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const pre = preprocessWindowRankPreSplit(params);
-        if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
-          WindowRankValidationSchema.parse(params);
-          throw new ValidationError(
-            "Invalid windowRank parameters",
-            "VALIDATION_ERROR",
-          );
-        }
-
-        const rec: Record<string, unknown> = { ...pre };
+        const isCodeMode = context.isCodeMode === true;
+        let input: WindowRankInput;
         let unsplitTableCandidate: string | undefined;
 
         const splitOrderRefWithDb = async (
           rawVal: string,
+          schemaHint: unknown,
+          allowSwapped: boolean,
         ): Promise<{ table: string; column: string } | null> => {
           const trimmed = rawVal.trim();
-          const modMatch =
-            /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
-              trimmed,
-            );
+          const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
           const modSuffix = modMatch?.[1];
           const baseRef = modMatch
             ? trimmed.slice(0, modMatch.index).trim()
@@ -71,7 +73,8 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
           const dbSplit = await resolveDottedWithOptionalSchema(
             adapter,
             baseRef,
-            rec["schema"],
+            schemaHint,
+            allowSwapped,
           );
           if (dbSplit !== null) {
             return {
@@ -81,29 +84,106 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
                 : dbSplit.column,
             };
           }
-          return splitRowNumberDottedRef(rawVal);
+          return allowSwapped ? splitRowNumberDottedRef(rawVal) : null;
         };
 
-        if (typeof rec["table"] === "string" && isUnsetIdent(rec["orderBy"])) {
-          const split = await splitOrderRefWithDb(rec["table"]);
-          if (split !== null) {
-            unsplitTableCandidate = rec["table"];
-            rec["table"] = split.table;
-            rec["orderBy"] = split.column;
+        // [INVARIANT] Gate Code Mode positional, container, snake_case, and
+        // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
+        if (isCodeMode) {
+          const pre = preprocessWindowRankPreSplit(params);
+          if (pre === INVALID_STATS_INPUT) {
+            throw new ValidationError(
+              "Invalid windowRank parameters: expected plain object with valid values",
+              "VALIDATION_ERROR",
+            );
           }
-        } else if (
-          typeof rec["orderBy"] === "string" &&
-          !rec["orderBy"].includes(",") &&
-          isUnsetIdent(rec["table"])
-        ) {
-          const split = await splitOrderRefWithDb(rec["orderBy"]);
-          if (split !== null) {
-            rec["table"] = split.table;
-            rec["orderBy"] = split.column;
+          if (!isRecord(pre)) {
+            WindowRankCodeModeValidationSchema.parse(params);
+            throw new ValidationError(
+              "Invalid windowRank parameters",
+              "VALIDATION_ERROR",
+            );
           }
-        }
 
-        const input = WindowRankValidationSchema.parse(rec);
+          const rec: Record<string, unknown> = { ...pre };
+
+          if (typeof rec["table"] === "string" && isUnsetIdent(rec["orderBy"])) {
+            const split = await splitOrderRefWithDb(
+              rec["table"],
+              rec["schema"],
+              true,
+            );
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["orderBy"] = split.column;
+            }
+          } else if (
+            typeof rec["orderBy"] === "string" &&
+            !rec["orderBy"].includes(",") &&
+            isUnsetIdent(rec["table"])
+          ) {
+            const split = await splitOrderRefWithDb(
+              rec["orderBy"],
+              rec["schema"],
+              true,
+            );
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["orderBy"] = split.column;
+            }
+          }
+
+          const expanded = preprocessWindowRankInput(rec);
+          if (expanded === INVALID_STATS_INPUT) {
+            throw new ValidationError(
+              "Invalid windowRank parameters: expected plain object with valid values",
+              "VALIDATION_ERROR",
+            );
+          }
+          input = WindowRankCodeModePostPreprocessSchema.parse(expanded);
+        } else {
+          const directPre = preprocessWindowRankDirectParams(params);
+          if (directPre === INVALID_STATS_INPUT) {
+            throw new ValidationError(
+              "Invalid windowRank parameters: expected plain object with valid values",
+              "VALIDATION_ERROR",
+            );
+          }
+          let candidateParams: unknown = directPre;
+          const { hasTable, schemaHint, dottedOrderBy } =
+            extractDirectRankDottedContext(params);
+
+          if (
+            !hasTable &&
+            dottedOrderBy !== undefined &&
+            isRecord(directPre) &&
+            !dottedOrderBy.includes(",")
+          ) {
+            const directOrderStr =
+              typeof directPre["orderBy"] === "string"
+                ? directPre["orderBy"].trim()
+                : "";
+            const directModMatch = ORDER_MODIFIER_RE.exec(directOrderStr);
+            const hasExplicitMod = ORDER_MODIFIER_RE.test(dottedOrderBy.trim());
+            const split = await splitOrderRefWithDb(
+              dottedOrderBy,
+              schemaHint,
+              false,
+            );
+            if (split !== null) {
+              candidateParams = {
+                ...directPre,
+                table: split.table,
+                orderBy:
+                  !hasExplicitMod && directModMatch?.[1] !== undefined
+                    ? `${split.column} ${directModMatch[1]}`
+                    : split.column,
+              };
+            }
+          }
+          input = WindowRankValidationSchema.parse(candidateParams);
+        }
 
         if (input.schema !== undefined) {
           try {
@@ -112,6 +192,7 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
               input.schema,
               input.table,
               input.orderBy,
+              isCodeMode,
             );
             input.table = explicitTarget.effectiveTable;
             if (explicitTarget.effectiveColumn !== undefined) {
@@ -120,6 +201,7 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
             unsplitTableCandidate = undefined;
           } catch (schemaErr: unknown) {
             if (
+              isCodeMode &&
               unsplitTableCandidate !== undefined &&
               schemaErr instanceof ResourceNotFoundError &&
               schemaErr.code === "TABLE_NOT_FOUND"
@@ -153,6 +235,7 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
             adapter,
             input,
             unsplitTableCandidate,
+            isCodeMode,
           );
 
         const table = formatStatTable(input.table, tableCheck);

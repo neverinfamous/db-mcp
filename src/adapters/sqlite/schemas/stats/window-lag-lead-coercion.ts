@@ -1,14 +1,10 @@
 /**
- * Alias Maps & Field Coercion Helpers for sqlite_window_lag_lead and sqlite_stats_windowLagLead
+ * Code Mode Alias Maps & Field Coercion Helpers for sqlite_window_lag_lead and sqlite_stats_windowLagLead
+ * Isolated from `src/codemode/` to prevent ESM circular dependencies.
  */
 
 import { isRecord } from "../../../../utils/type-guards.js";
-import {
-  INVALID_STATS_INPUT,
-  isNonPlainStatsObject,
-  unwrapSingleStatsValue,
-  unwrapStatsContainer,
-} from "./basic-count-preprocess.js";
+import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import { WINDOW_SELECT_COL_KEYS } from "./window-common-fields.js";
 
 const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
@@ -110,10 +106,8 @@ export const isLagLeadOrderModifier = (v: unknown): v is string =>
 
 export const coerceLagLeadOperation = (rawVal: unknown): unknown => {
   if (rawVal === undefined || rawVal === null) return undefined;
-  if (isNonPlainStatsObject(rawVal)) return INVALID_STATS_INPUT;
   const val = unwrapSingleStatsValue(rawVal);
   if (val === undefined || val === null) return undefined;
-  if (isNonPlainStatsObject(val)) return INVALID_STATS_INPUT;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -127,10 +121,8 @@ export const coerceLagLeadOperation = (rawVal: unknown): unknown => {
 
 export const coerceLagLeadDirectionField = (rawVal: unknown): unknown => {
   if (rawVal === undefined || rawVal === null) return undefined;
-  if (isNonPlainStatsObject(rawVal)) return INVALID_STATS_INPUT;
   const val = unwrapSingleStatsValue(rawVal);
   if (val === undefined || val === null) return undefined;
-  if (isNonPlainStatsObject(val)) return INVALID_STATS_INPUT;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -143,30 +135,22 @@ export const coerceLagLeadDirectionField = (rawVal: unknown): unknown => {
 export const coerceLagLeadDefaultValue = (rawVal: unknown): unknown => {
   if (rawVal === undefined) return undefined;
   if (rawVal === null) return null;
-  if (isNonPlainStatsObject(rawVal)) return INVALID_STATS_INPUT;
   const val = unwrapSingleStatsValue(rawVal);
   if (val === undefined) return undefined;
   if (val === null) return null;
-  if (isNonPlainStatsObject(val)) return INVALID_STATS_INPUT;
   if (typeof val === "number") {
-    return Number.isFinite(val)
-      ? Object.is(val, -0)
-        ? 0
-        : val
-      : INVALID_STATS_INPUT;
+    return Object.is(val, -0) ? 0 : val;
   }
   if (typeof val === "bigint") {
     if (val >= MIN_SAFE_BIG && val <= MAX_SAFE_BIG) return Number(val);
     if (val >= MIN_INT64_BIG && val <= MAX_INT64_BIG) return String(val);
-    return INVALID_STATS_INPUT;
+    return val;
   }
-  if (typeof val === "object") return INVALID_STATS_INPUT;
   return val;
 };
 
 export function wasLagLeadSelectColumnsSingleString(raw: unknown): boolean {
-  const unwrapped = unwrapStatsContainer(raw, "windowLagLead");
-  if (!isRecord(unwrapped)) return false;
+  if (!isRecord(raw)) return false;
   for (const key of [
     ...WINDOW_SELECT_COL_KEYS,
     "select_columns",
@@ -175,7 +159,7 @@ export function wasLagLeadSelectColumnsSingleString(raw: unknown): boolean {
     "column_names",
     "select_column",
   ]) {
-    const val = unwrapped[key];
+    const val = raw[key];
     if (
       typeof val === "string" &&
       !val.includes(",") &&

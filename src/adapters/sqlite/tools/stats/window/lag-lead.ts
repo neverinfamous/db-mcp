@@ -27,7 +27,7 @@ export function createWindowLagLeadTool(
     outputSchema: WindowLagLeadOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Window Lag/Lead"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const queryParams: unknown[] = [];
         const {
@@ -36,7 +36,11 @@ export function createWindowLagLeadTool(
           resolvedCol,
           orderByExpr,
           partitionExpr,
-        } = await resolveWindowLagLeadTarget(adapter, params);
+        } = await resolveWindowLagLeadTarget(
+          adapter,
+          params,
+          context.isCodeMode === true,
+        );
 
         const table = formatStatTable(input.table, tableCheck);
         const func = input.direction.toUpperCase();

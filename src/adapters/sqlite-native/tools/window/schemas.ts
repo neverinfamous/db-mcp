@@ -8,13 +8,19 @@ import {
 } from "../../../sqlite/schemas/stats/window-row-number.js";
 import {
   WindowRankSchema,
+  WindowRankDirectPostPreprocessSchema,
+  WindowRankCodeModePostPreprocessSchema,
   WindowRankPostPreprocessSchema,
   WindowRankValidationSchema,
+  WindowRankCodeModeValidationSchema,
 } from "../../../sqlite/schemas/stats/window-rank.js";
 import {
   WindowLagLeadSchema,
+  WindowLagLeadDirectPostPreprocessSchema,
+  WindowLagLeadCodeModePostPreprocessSchema,
   WindowLagLeadPostPreprocessSchema,
   WindowLagLeadValidationSchema,
+  WindowLagLeadCodeModeValidationSchema,
 } from "../../../sqlite/schemas/stats/window-lag-lead.js";
 import {
   WindowRunningTotalSchema,
@@ -41,11 +47,17 @@ export {
   WindowRowNumberValidationSchema as RowNumberValidationSchema,
   WindowRowNumberCodeModeValidationSchema as RowNumberCodeModeValidationSchema,
   WindowRankSchema as RankSchema,
+  WindowRankDirectPostPreprocessSchema as RankDirectPostPreprocessSchema,
+  WindowRankCodeModePostPreprocessSchema as RankCodeModePostPreprocessSchema,
   WindowRankPostPreprocessSchema as RankPostPreprocessSchema,
   WindowRankValidationSchema as RankValidationSchema,
+  WindowRankCodeModeValidationSchema as RankCodeModeValidationSchema,
   WindowLagLeadSchema as LagLeadSchema,
+  WindowLagLeadDirectPostPreprocessSchema as LagLeadDirectPostPreprocessSchema,
+  WindowLagLeadCodeModePostPreprocessSchema as LagLeadCodeModePostPreprocessSchema,
   WindowLagLeadPostPreprocessSchema as LagLeadPostPreprocessSchema,
   WindowLagLeadValidationSchema as LagLeadValidationSchema,
+  WindowLagLeadCodeModeValidationSchema as LagLeadCodeModeValidationSchema,
   WindowRunningTotalSchema as RunningTotalSchema,
   WindowRunningTotalPostPreprocessSchema as RunningTotalPostPreprocessSchema,
   WindowRunningTotalValidationSchema as RunningTotalValidationSchema,

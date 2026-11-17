@@ -26,7 +26,7 @@ import {
 import {
   DirectRowNumberOffsetInt,
   DirectRowNumberSelectColsSchema,
-  WINDOW_DIRECTION_REGEX,
+  DirectWindowDirectionSchema,
   preprocessWindowRowNumberDirectParams,
 } from "./window-row-number-direct-preprocess.js";
 import {
@@ -55,17 +55,6 @@ export {
 const WindowSelectColsOptionalSchema = z.preprocess(
   coerceSelectColumns,
   z.array(z.string().trim().min(1)).min(1).optional(),
-);
-
-const DirectWindowDirectionSchema = z.preprocess(
-  statsDirectNullToUndefined,
-  z
-    .string()
-    .regex(
-      WINDOW_DIRECTION_REGEX,
-      "Invalid direction modifier; expected ASC, DESC, NULLS FIRST, NULLS LAST, or combinations like 'DESC NULLS LAST'",
-    )
-    .optional(),
 );
 
 // [INVARIANT] Top-level `.strict()` ZodObject with no top-level z.preprocess,

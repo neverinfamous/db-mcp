@@ -264,8 +264,12 @@ export const resolveWindowRankAliases = (raw: unknown): unknown => {
 
 export {
   WindowRankSchema,
+  WindowRankDirectPostPreprocessSchema,
+  WindowRankCodeModePostPreprocessSchema,
   WindowRankPostPreprocessSchema,
   WindowRankValidationSchema,
+  WindowRankCodeModeValidationSchema,
+  preprocessWindowRankDirectParams,
   preprocessWindowRankInput,
   preprocessWindowRankPreSplit,
   coerceWindowRankType,

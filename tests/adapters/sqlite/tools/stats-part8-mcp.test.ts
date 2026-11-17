@@ -625,4 +625,184 @@ describe("Stats Tools Part 8 (Window Rank & Lag/Lead MCP Transport)", () => {
       "VALIDATION_ERROR",
     );
   });
+
+  it("should gate Code Mode coercions over Direct MCP while preserving Code Mode parity without symbol leaks", async () => {
+    const sqliteAdapter = asSqliteAdapter(adapter);
+    const statsRankTool = createWindowRankTool(sqliteAdapter);
+    const statsLagTool = createWindowLagLeadTool(sqliteAdapter);
+    const directCtx = {
+      timestamp: new Date(),
+      requestId: "part8-direct-gating",
+    };
+    const codeModeCtx = {
+      timestamp: new Date(),
+      requestId: "part8-codemode-parity",
+      isCodeMode: true,
+    };
+
+    // 1. Direct MCP rejects Code Mode synonyms, string numbers, snake_case, CSV lists, dotted table splitting, and swapped partition/schema
+    for (const [toolName, badDirect] of [
+      [
+        "sqlite_window_rank",
+        { table: "ranked_sales", orderBy: "score", rankType: "pct" },
+      ],
+      [
+        "sqlite_window_rank",
+        { table: "ranked_sales", orderBy: "score", limit: "5" },
+      ],
+      [
+        "sqlite_window_rank",
+        { table: "ranked_sales", orderBy: "score", selectColumns: "id, score" },
+      ],
+      [
+        "sqlite_window_rank",
+        { table: "ranked_sales.score", direction: "DESC" },
+      ],
+      [
+        "sqlite_window_rank",
+        { table_name: "ranked_sales", order_by: "score" },
+      ],
+      [
+        "sqlite_window_rank",
+        { table: "ranked_sales", orderBy: "score", partitionBy: "main" },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        {
+          table: "ranked_sales",
+          column: "score",
+          orderBy: "id",
+          direction: "LEAD",
+        },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        {
+          table: "ranked_sales",
+          column: "score",
+          orderBy: "id",
+          limit: "5",
+        },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        {
+          table: "ranked_sales",
+          column: "score",
+          orderBy: "id",
+          selectColumns: "id, score",
+        },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        { table: "ranked_sales.score", orderBy: "id" },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        { table_name: "ranked_sales", column: "score", order_by: "id" },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        {
+          table: "ranked_sales",
+          column: "score",
+          orderBy: "id",
+          partitionBy: "main",
+        },
+      ],
+    ] as const) {
+      const mcpRes = await callMcp(toolName, badDirect);
+      expect(mcpRes["success"]).toBe(false);
+    }
+
+    // Shared WASM handlers also gate Code Mode heuristics when isCodeMode is false/omitted
+    for (const [handler, badDirect] of [
+      [statsRankTool, { table: "ranked_sales", orderBy: "score", rankType: "pct" }],
+      [statsRankTool, { table: "ranked_sales.score", direction: "DESC" }],
+      [
+        statsLagTool,
+        { table: "ranked_sales", column: "score", orderBy: "id", limit: "5" },
+      ],
+      [statsLagTool, { table: "ranked_sales.score", orderBy: "id" }],
+    ] as const) {
+      const res = await handler.handler(badDirect, directCtx);
+      expect(isRecord(res) && res["success"]).toBe(false);
+    }
+
+    // 2. Code Mode retains synonym, CSV, dotted-table, snake_case, and swapped-schema parity
+    for (const toolName of ["sqlite_window_rank", "sqlite_stats_windowRank"]) {
+      const cmRes = await callMcp(toolName, {
+        table: "ranked_sales",
+        orderBy: "score",
+        selectColumns: ["id", "score"],
+        limit: 2,
+      });
+      expect(cmRes["success"]).toBe(true);
+    }
+    const wasmRankCm = await statsRankTool.handler(
+      {
+        table_name: "ranked_sales.score",
+        direction: "DESC",
+        mode: "pct",
+        include_columns: "id, score",
+        max_rows: "3",
+      },
+      codeModeCtx,
+    );
+    expect(isRecord(wasmRankCm) && wasmRankCm["success"]).toBe(true);
+    expect(isRecord(wasmRankCm) ? wasmRankCm["rankType"] : "").toBe(
+      "percent_rank",
+    );
+    expect(isRecord(wasmRankCm) ? wasmRankCm["rowCount"] : 0).toBe(3);
+
+    const wasmLagCm = await statsLagTool.handler(
+      {
+        table_name: "ranked_sales.score",
+        order_by: "id",
+        order_direction: "ASC",
+        operation: "LEAD",
+        include_columns: "id, score",
+        max_rows: "3",
+      },
+      codeModeCtx,
+    );
+    expect(isRecord(wasmLagCm) && wasmLagCm["success"]).toBe(true);
+    expect(isRecord(wasmLagCm) ? wasmLagCm["direction"] : "").toBe("lead");
+    expect(isRecord(wasmLagCm) ? wasmLagCm["rowCount"] : 0).toBe(3);
+
+    // 3. Regression: invalid direction/rankType/non-plain inputs never leak 'received symbol'
+    for (const [toolName, badArgs] of [
+      [
+        "sqlite_window_rank",
+        { table: "ranked_sales", orderBy: "score", direction: "SIDEWAYS" },
+      ],
+      [
+        "sqlite_stats_windowRank",
+        { table: "ranked_sales", orderBy: "score", direction: "SIDEWAYS" },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        {
+          table: "ranked_sales",
+          column: "score",
+          orderBy: "id",
+          direction: "SIDEWAYS",
+        },
+      ],
+      [
+        "sqlite_stats_windowLagLead",
+        {
+          table: "ranked_sales",
+          column: "score",
+          orderBy: "id",
+          orderDirection: "SIDEWAYS",
+        },
+      ],
+    ] as const) {
+      const res = await callMcp(toolName, badArgs);
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+      expect(String(res["error"] ?? "")).not.toContain("received symbol");
+    }
+  });
 });

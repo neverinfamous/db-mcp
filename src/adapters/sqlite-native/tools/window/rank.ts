@@ -37,11 +37,15 @@ export function createRankTool(adapter: NativeSqliteAdapter): ToolDefinition {
     outputSchema: WindowRankOutputSchema,
     annotations: readOnly("Window Rank"),
     requiredScopes: ["read"],
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
         const { input, tableCheck, orderByExpr, sanitizedPartition } =
-          await resolveNativeRankTarget(adapter, params);
+          await resolveNativeRankTarget(
+            adapter,
+            params,
+            context.isCodeMode === true,
+          );
 
         const {
           columnList: columns,

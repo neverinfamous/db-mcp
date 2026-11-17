@@ -147,7 +147,7 @@ const ROW_NUMBER_DIRECT_NULLABLE_FIELDS = [
   "whereClause",
 ] as const;
 
-const ORDER_MODIFIER_SUFFIX_RE =
+export const ORDER_MODIFIER_SUFFIX_RE =
   /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i;
 
 function stripBlankRowNumberAliases(obj: Record<string, unknown>): void {
@@ -226,6 +226,17 @@ export const DirectRowNumberOffsetInt = z.preprocess(
 export const DirectRowNumberSelectColsSchema = z.preprocess(
   statsDirectNullToUndefined,
   z.array(z.string().trim().min(1)).min(1).optional(),
+);
+
+export const DirectWindowDirectionSchema = z.preprocess(
+  statsDirectNullToUndefined,
+  z
+    .string()
+    .regex(
+      WINDOW_DIRECTION_REGEX,
+      "Invalid direction modifier; expected ASC, DESC, NULLS FIRST, NULLS LAST, or combinations like 'DESC NULLS LAST'",
+    )
+    .optional(),
 );
 
 /**

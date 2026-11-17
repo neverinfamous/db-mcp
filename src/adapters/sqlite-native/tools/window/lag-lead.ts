@@ -39,7 +39,7 @@ export function createLagLeadTool(
     outputSchema: WindowLagLeadOutputSchema,
     annotations: readOnly("Window Lag/Lead"),
     requiredScopes: ["read"],
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const queryParams: unknown[] = [];
         const {
@@ -49,7 +49,11 @@ export function createLagLeadTool(
           resolvedCol,
           orderByExpr,
           sanitizedPartition,
-        } = await resolveNativeLagLeadTarget(adapter, params);
+        } = await resolveNativeLagLeadTarget(
+          adapter,
+          params,
+          context.isCodeMode === true,
+        );
 
         const {
           columnList: columns,

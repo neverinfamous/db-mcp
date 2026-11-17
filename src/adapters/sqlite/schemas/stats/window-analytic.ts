@@ -133,8 +133,12 @@ export const resolveWindowLagLeadAliases = (raw: unknown): unknown => {
 
 export {
   WindowLagLeadSchema,
+  WindowLagLeadDirectPostPreprocessSchema,
+  WindowLagLeadCodeModePostPreprocessSchema,
   WindowLagLeadPostPreprocessSchema,
   WindowLagLeadValidationSchema,
+  WindowLagLeadCodeModeValidationSchema,
+  preprocessWindowLagLeadDirectParams,
   preprocessWindowLagLeadInput,
   preprocessWindowLagLeadPreSplit,
   wasLagLeadSelectColumnsSingleString,

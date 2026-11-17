@@ -3,15 +3,16 @@
  *
  * Synchronous Zod schema and preprocessing tests for `sqlite_window_rank`,
  * `sqlite_stats_windowRank`, `sqlite_window_lag_lead`, and `sqlite_stats_windowLagLead`
- * (`WindowRankSchema` / `RankSchema` / `WindowRankValidationSchema` and
- * `WindowLagLeadSchema` / `LagLeadSchema` / `WindowLagLeadValidationSchema`):
+ * (`WindowRankSchema` / `RankSchema` / `WindowRankValidationSchema` / `WindowRankCodeModeValidationSchema`
+ * and `WindowLagLeadSchema` / `LagLeadSchema` / `WindowLagLeadValidationSchema` / `WindowLagLeadCodeModeValidationSchema`):
  * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, field descriptions,
  *   no required lock-in, and no field-level `default` clobbering)
- * - Pre-parse + validation idempotency across aliases, `null` fallbacks, snake_case, and tuples
+ * - Direct MCP idempotency vs Code Mode gating (synonyms, string numbers, BigInts, CSV lists,
+ *   `snake_case`, containers, and `table.column` splitting)
  * - `direction` vs `orderDirection` disambiguation in `lag_lead` and `defaultValue` coercion
  * - Boundary rejection (`limit < 1` or `> 1000`, `offset < 0`, `pageOffset < 0`, `selectColumns: []`,
  *   hex strings, invalid `rankType`/`direction`, out-of-int64 `bigint`, `NaN`, unknown keys)
- * - Non-plain JS object (`Date`, `RegExp`, `Uint8Array`, `ArrayBuffer`) rejection
+ * - Non-plain JS object (`Date`, `RegExp`, `Uint8Array`, `ArrayBuffer`) rejection without `received symbol` leaks
  */
 
 import { describe, it, expect } from "vitest";
@@ -19,14 +20,18 @@ import { z } from "zod";
 import {
   WindowRankSchema,
   WindowRankValidationSchema,
+  WindowRankCodeModeValidationSchema,
   WindowLagLeadSchema,
   WindowLagLeadValidationSchema,
+  WindowLagLeadCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/stats/advanced.js";
 import {
   RankSchema,
   RankValidationSchema,
+  RankCodeModeValidationSchema,
   LagLeadSchema,
   LagLeadValidationSchema,
+  LagLeadCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite-native/tools/window/schemas.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 
@@ -36,8 +41,14 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
     expect(WindowLagLeadSchema._zod.def.type).toBe("object");
     expect(RankSchema).toBe(WindowRankSchema);
     expect(RankValidationSchema).toBe(WindowRankValidationSchema);
+    expect(RankCodeModeValidationSchema).toBe(
+      WindowRankCodeModeValidationSchema,
+    );
     expect(LagLeadSchema).toBe(WindowLagLeadSchema);
     expect(LagLeadValidationSchema).toBe(WindowLagLeadValidationSchema);
+    expect(LagLeadCodeModeValidationSchema).toBe(
+      WindowLagLeadCodeModeValidationSchema,
+    );
 
     const rankJson = z.toJSONSchema(WindowRankSchema, { io: "input" });
     expect(rankJson.type).toBe("object");
@@ -111,14 +122,14 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
     }
   });
 
-  it("should preserve pre-parse + validation idempotency for WindowRank across aliases, null fallbacks, snake_case, and containers", () => {
-    for (const raw of [
-      { tableName: "sales", rankColumn: "price DESC", type: "dense-rank", n: 5 },
+  it("should preserve Direct MCP idempotency for WindowRank while gating Code Mode coercions and containers", () => {
+    for (const directRank of [
+      { tableName: "sales", rankColumn: "price DESC", type: "dense_rank", n: 5 },
       {
         tbl: "sales",
         orderColumn: "price",
         direction: "DESC",
-        method: "pct_rank",
+        method: "percent_rank",
         partitionColumn: "category",
         includeColumns: ["id", "price"],
         maxRows: 35,
@@ -132,7 +143,7 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
         orderBy: null,
         valueColumn: "price ASC",
         rankType: null,
-        func: "cumulative_dist",
+        func: "cume_dist",
         partitionBy: null,
         groupBy: "category",
         selectColumns: null,
@@ -145,17 +156,64 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
         alias: "main",
         whereClause: null,
       },
-      { table: "sales.price", direction: "DESC", mode: "dense", count: 8 },
-      { orderBy: "sales.price DESC", rank: "cume", max: 6 },
+      { orderBy: "sales.price DESC", rank: "cume_dist", max: 6 },
     ]) {
-      const preParsed = WindowRankSchema.parse(raw);
+      const preParsed = WindowRankSchema.parse(directRank);
       expect(WindowRankValidationSchema.parse(preParsed)).toEqual(
-        WindowRankValidationSchema.parse(raw),
+        WindowRankValidationSchema.parse(directRank),
       );
     }
 
+    // Direct MCP rejects Code Mode synonyms, quoted strings, string ints, BigInts, CSV lists, snake_case, containers, and dotted table splitting
+    for (const codeModeOnlyRank of [
+      { table: "sales.price", direction: "DESC", mode: "dense", count: 8 },
+      { table: "sales", orderBy: "price", rankType: "pct" },
+      { table: "sales", orderBy: "price", method: "pct_rank" },
+      { table: "sales", orderBy: "price", type: "dense-rank" },
+      { table: "sales", orderBy: "price", func: "cumulative_dist" },
+      { table: "sales", orderBy: "price", rank: "cume" },
+      { table: "sales", orderBy: "price", rankType: "'rank'" },
+      { table: "sales", orderBy: "price", dir: "'asc'" },
+      { table: "sales", orderBy: ["price DESC", "id ASC"] },
+      { table: "sales", orderBy: "price", partitionBy: ["category", "region"] },
+      { table: "sales", orderBy: "price", includeColumns: "id, price" },
+      { table: "sales", orderBy: "price", limit: "25" },
+      { table: "sales", orderBy: "price", offset: 2n },
+      { table_name: "sales", order_by: "price" },
+      new Map<string, unknown>([
+        ["table", ["main", "sales"]],
+        ["order_by", new Set(["price DESC"])],
+      ]),
+    ]) {
+      expect(
+        WindowRankValidationSchema.safeParse(codeModeOnlyRank).success,
+      ).toBe(false);
+    }
+
+    // Code Mode retains full synonym/container/snake_case/dotted-table parity
+    for (const codeModeRaw of [
+      { table: "sales.price", direction: "DESC", mode: "dense", count: 8 },
+      { orderBy: "sales.price DESC", rank: "cume", max: 6 },
+      {
+        tbl: "sales",
+        orderColumn: "price",
+        direction: "DESC",
+        method: "pct_rank",
+        partitionColumn: "category",
+        includeColumns: ["id", "price"],
+        maxRows: 35,
+        skip: 2,
+        db: "main",
+        where: "price >= 10",
+      },
+    ]) {
+      expect(
+        WindowRankCodeModeValidationSchema.safeParse(codeModeRaw).success,
+      ).toBe(true);
+    }
+
     expect(
-      WindowRankValidationSchema.parse({
+      WindowRankCodeModeValidationSchema.parse({
         table_name: "sales",
         rank_column: "price",
         order_direction: "DESC NULLS LAST",
@@ -178,7 +236,7 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
     });
 
     expect(
-      WindowRankValidationSchema.parse(
+      WindowRankCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["table", ["main", "sales"]],
           ["order_by", new Set(["price DESC"])],
@@ -195,8 +253,8 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
     });
   });
 
-  it("should preserve pre-parse + validation idempotency for WindowLagLead across direction/orderDirection, defaultValue, snake_case, and containers", () => {
-    for (const raw of [
+  it("should preserve Direct MCP idempotency for WindowLagLead while gating Code Mode coercions and containers", () => {
+    for (const directLag of [
       {
         tableName: "sales",
         valueColumn: "price",
@@ -245,17 +303,38 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
         database: "main",
         whereClause: null,
       },
-      { table: "sales.price", orderBy: "id", dir: "DESC", defaultValue: false },
       { column: "sales.price", orderBy: "id ASC", defaultValue: "" },
     ]) {
-      const preParsed = WindowLagLeadSchema.parse(raw);
+      const preParsed = WindowLagLeadSchema.parse(directLag);
       expect(WindowLagLeadValidationSchema.parse(preParsed)).toEqual(
-        WindowLagLeadValidationSchema.parse(raw),
+        WindowLagLeadValidationSchema.parse(directLag),
       );
     }
 
+    // Direct MCP rejects Code Mode containers, string ints, BigInts, CSV lists, quoted strings, snake_case, and dotted table splitting
+    for (const codeModeOnlyLag of [
+      { table: "sales.price", orderBy: "id", dir: "DESC", defaultValue: false },
+      { table: "sales", column: "price", orderBy: "id", direction: "LEAD" },
+      { table: "sales", column: "price", orderBy: "id", direction: "'lag'" },
+      { table: "sales", column: "price", orderBy: "id", limit: "15" },
+      { table: "sales", column: "price", orderBy: "id", offset: "2" },
+      { table: "sales", column: "price", orderBy: "id", defaultValue: 42n },
+      { table: "sales", column: "price", orderBy: "id", selectColumns: "id, price" },
+      { table: "sales", column: "price", orderBy: ["id ASC"], partitionBy: ["category"] },
+      { table_name: "sales", target_column: "price", order_column: "id" },
+      new Map<string, unknown>([
+        ["table", ["main", "sales"]],
+        ["column", new Set(["price"])],
+        ["order_by", "id ASC"],
+      ]),
+    ]) {
+      expect(
+        WindowLagLeadValidationSchema.safeParse(codeModeOnlyLag).success,
+      ).toBe(false);
+    }
+
     expect(
-      WindowLagLeadValidationSchema.parse({
+      WindowLagLeadCodeModeValidationSchema.parse({
         table_name: "sales",
         target_column: "price",
         order_column: "id",
@@ -283,7 +362,7 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
     });
 
     expect(
-      WindowLagLeadValidationSchema.parse(
+      WindowLagLeadCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["table", ["main", "sales"]],
           ["column", new Set(["price"])],
@@ -304,7 +383,7 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
     });
   });
 
-  it("should reject boundary violations, unknown keys, and non-plain JS objects", () => {
+  it("should reject boundary violations, unknown keys, and non-plain JS objects without symbol leaks", () => {
     for (const badRank of [
       {},
       { table: "sales" },
@@ -332,6 +411,9 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", orderBy: "price", dir: '""' },
     ]) {
       expect(WindowRankValidationSchema.safeParse(badRank).success).toBe(false);
+      expect(
+        WindowRankCodeModeValidationSchema.safeParse(badRank).success,
+      ).toBe(false);
     }
     expect(
       WindowRankSchema.safeParse({
@@ -410,6 +492,9 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
       expect(WindowLagLeadValidationSchema.safeParse(badLag).success).toBe(
         false,
       );
+      expect(
+        WindowLagLeadCodeModeValidationSchema.safeParse(badLag).success,
+      ).toBe(false);
     }
     expect(
       WindowLagLeadSchema.safeParse({
@@ -427,6 +512,69 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
         direction: "invalid_dir",
       }).success,
     ).toBe(false);
+
+    // Symbol-leak regressions across Direct MCP and Code Mode schemas
+    for (const [schemaName, schema, badInput] of [
+      [
+        "WindowRankValidationSchema (direction)",
+        WindowRankValidationSchema,
+        { table: "sales", orderBy: "price", direction: "SIDEWAYS" },
+      ],
+      [
+        "WindowRankCodeModeValidationSchema (direction)",
+        WindowRankCodeModeValidationSchema,
+        { table: "sales", orderBy: "price", direction: "SIDEWAYS" },
+      ],
+      [
+        "WindowRankValidationSchema (rankType)",
+        WindowRankValidationSchema,
+        { table: "sales", orderBy: "price", rankType: "ntile" },
+      ],
+      [
+        "WindowRankCodeModeValidationSchema (rankType)",
+        WindowRankCodeModeValidationSchema,
+        { table: "sales", orderBy: "price", rankType: "ntile" },
+      ],
+      [
+        "WindowLagLeadValidationSchema (direction)",
+        WindowLagLeadValidationSchema,
+        { table: "sales", column: "price", orderBy: "id", direction: "sideways" },
+      ],
+      [
+        "WindowLagLeadCodeModeValidationSchema (direction)",
+        WindowLagLeadCodeModeValidationSchema,
+        { table: "sales", column: "price", orderBy: "id", direction: "sideways" },
+      ],
+      [
+        "WindowLagLeadValidationSchema (orderDirection)",
+        WindowLagLeadValidationSchema,
+        {
+          table: "sales",
+          column: "price",
+          orderBy: "id",
+          orderDirection: "SIDEWAYS",
+        },
+      ],
+      [
+        "WindowLagLeadCodeModeValidationSchema (orderDirection)",
+        WindowLagLeadCodeModeValidationSchema,
+        {
+          table: "sales",
+          column: "price",
+          orderBy: "id",
+          orderDirection: "SIDEWAYS",
+        },
+      ],
+    ] as const) {
+      const parsed = schema.safeParse(badInput);
+      expect(parsed.success, `Expected ${schemaName} to reject`).toBe(false);
+      if (!parsed.success) {
+        const msg = parsed.error.issues.map((i) => i.message).join("; ");
+        expect(msg, `${schemaName} must not leak symbol`).not.toContain(
+          "received symbol",
+        );
+      }
+    }
 
     const blankRankDir = WindowRankValidationSchema.parse({
       table: "sales",
