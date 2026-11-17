@@ -1,9 +1,8 @@
 /**
- * Input Preprocessing & Alias Normalization for sqlite_stats_top_n and sqlite_stats_distinct
+ * Legacy / Shared Input Preprocessing & Alias Normalization for statsFrequency, statsTopN, and statsDistinct
  *
- * Resolves camelCase/snake_case parameter aliases, Code Mode positional tuples,
- * Map/Set containers, dotted `table.column` shorthands, CSV/JSON `selectColumns`,
- * and rejects non-plain objects (`Date`, `RegExp`, `TypedArray`, `ArrayBuffer`).
+ * Delegates `preprocessTopNInput` and `preprocessDistinctInput` to the cycle-free
+ * Code Mode preprocessors while retaining `preprocessFrequencyInput` for Part 5.
  */
 
 import { resolveAliasesMoved } from "../../types.js";
@@ -18,15 +17,36 @@ import {
 } from "./basic-count-preprocess.js";
 import {
   cleanupBlankAliasesAndNormalizeWhere,
-  coerceStatsNumber,
-  isBlankIdentString,
   isSetValue,
   isUnsetIdent,
   moveSnakeAliases,
   unpackTwoElementTableTuple,
 } from "./percentile-corr-coercion.js";
+import {
+  DISTINCT_ALIAS_MAP,
+  DISTINCT_SNAKE_ALIAS_MAP,
+  TOP_N_ALIAS_MAP,
+  TOP_N_SNAKE_ALIAS_MAP,
+  coerceSelectColumns,
+  coerceStatsNumber,
+  coerceTopNOrderDirection,
+  splitCsvOutsideQuotes,
+} from "./topn-distinct-coercion.js";
+import {
+  preprocessDistinctCodeModeInput,
+  preprocessTopNCodeModeInput,
+} from "./topn-distinct-codemode-preprocess.js";
 
-export { coerceStatsNumber };
+export {
+  DISTINCT_ALIAS_MAP,
+  DISTINCT_SNAKE_ALIAS_MAP,
+  TOP_N_ALIAS_MAP,
+  TOP_N_SNAKE_ALIAS_MAP,
+  coerceSelectColumns,
+  coerceStatsNumber,
+  coerceTopNOrderDirection,
+  splitCsvOutsideQuotes,
+};
 
 const COLUMN_CANDIDATE_KEYS = [
   "column",
@@ -37,221 +57,12 @@ const COLUMN_CANDIDATE_KEYS = [
   "targetColumn",
 ] as const;
 
-const TOP_N_SELECT_COL_KEYS = [
-  "selectColumns",
-  "columns",
-  "includeColumns",
-  "select",
-  "returnColumns",
-  "cols",
-  "fields",
-  "columnNames",
-  "selectColumn",
-] as const;
-
-const TOP_N_NON_SCALAR_KEYS = new Set<string>([
-  ...TOP_N_SELECT_COL_KEYS,
-  "conditions",
-  "condition",
-  "filter",
-  "where",
-]);
-
 const DISTINCT_NON_SCALAR_KEYS = new Set<string>([
   "conditions",
   "condition",
   "filter",
   "where",
 ]);
-
-export const TOP_N_SNAKE_ALIAS_MAP: Readonly<Record<string, string>> = {
-  table_name: "tableName",
-  column_name: "columnName",
-  value_column: "valueColumn",
-  target_column: "targetColumn",
-  where_clause: "whereClause",
-  max_results: "maxResults",
-  max_rows: "maxRows",
-  order_direction: "orderDirection",
-  sort_order: "sortOrder",
-  sort_direction: "sortDirection",
-  select_columns: "selectColumns",
-  include_columns: "includeColumns",
-  return_columns: "returnColumns",
-  column_names: "columnNames",
-  select_column: "selectColumn",
-};
-
-export const TOP_N_ALIAS_MAP: Readonly<Record<string, string>> = {
-  tableName: "table",
-  tbl: "table",
-  name: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  columnName: "column",
-  col: "column",
-  field: "column",
-  valueColumn: "column",
-  targetColumn: "column",
-  limit: "n",
-  top: "n",
-  count: "n",
-  max: "n",
-  maxResults: "n",
-  maxRows: "n",
-  direction: "orderDirection",
-  order: "orderDirection",
-  sort: "orderDirection",
-  sortOrder: "orderDirection",
-  sortDirection: "orderDirection",
-  dir: "orderDirection",
-  columns: "selectColumns",
-  includeColumns: "selectColumns",
-  select: "selectColumns",
-  returnColumns: "selectColumns",
-  cols: "selectColumns",
-  fields: "selectColumns",
-  columnNames: "selectColumns",
-  selectColumn: "selectColumns",
-};
-
-export const DISTINCT_SNAKE_ALIAS_MAP: Readonly<Record<string, string>> = {
-  table_name: "tableName",
-  column_name: "columnName",
-  value_column: "valueColumn",
-  target_column: "targetColumn",
-  where_clause: "whereClause",
-  max_results: "maxResults",
-  max_rows: "maxRows",
-};
-
-export const DISTINCT_ALIAS_MAP: Readonly<Record<string, string>> = {
-  tableName: "table",
-  tbl: "table",
-  name: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  columnName: "column",
-  col: "column",
-  field: "column",
-  valueColumn: "column",
-  targetColumn: "column",
-  n: "limit",
-  top: "limit",
-  count: "limit",
-  max: "limit",
-  maxResults: "limit",
-  maxRows: "limit",
-};
-
-export const coerceTopNOrderDirection = (rawVal: unknown): unknown => {
-  if (isNonPlainStatsObject(rawVal)) return INVALID_STATS_INPUT;
-  const val = unwrapSingleStatsValue(rawVal);
-  if (isNonPlainStatsObject(val)) return INVALID_STATS_INPUT;
-  if (val === null) return undefined;
-  if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^["'`]+|["'`]+$/g, "")
-      .trim()
-      .toLowerCase();
-    if (lower === "") return undefined;
-    if (lower === "ascending" || lower === "asc") return "asc";
-    if (lower === "descending" || lower === "desc") return "desc";
-    return val;
-  }
-  return val;
-};
-
-export function splitCsvOutsideQuotes(trimmed: string): string[] | null {
-  const parts: string[] = [];
-  let current = "";
-  let quoteChar: string | null = null;
-  let bracketDepth = 0;
-  let hasUnquotedComma = false;
-
-  for (let i = 0; i < trimmed.length; i++) {
-    const ch = trimmed[i] ?? "";
-    if (quoteChar !== null) {
-      current += ch;
-      if (ch === quoteChar) {
-        if (trimmed[i + 1] === quoteChar) {
-          current += trimmed[i + 1] ?? "";
-          i++;
-        } else {
-          quoteChar = null;
-        }
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      quoteChar = ch;
-      current += ch;
-    } else if (ch === "[") {
-      bracketDepth++;
-      current += ch;
-    } else if (ch === "]" && bracketDepth > 0) {
-      bracketDepth--;
-      current += ch;
-    } else if (ch === "," && bracketDepth === 0) {
-      hasUnquotedComma = true;
-      const item = current.trim();
-      if (item !== "") parts.push(item);
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-
-  if (!hasUnquotedComma) return null;
-  const last = current.trim();
-  if (last !== "") parts.push(last);
-  return parts;
-}
-
-export const coerceSelectColumns = (val: unknown): unknown => {
-  if (val === undefined || val === null) return undefined;
-  if (isNonPlainStatsObject(val)) return INVALID_STATS_INPUT;
-  const expandSelectColItem = (item: unknown): unknown[] => {
-    if (isNonPlainStatsObject(item)) return [INVALID_STATS_INPUT];
-    if (isSetValue(item)) {
-      return Array.from(item).flatMap(expandSelectColItem);
-    }
-    if (Array.isArray(item)) {
-      return item.flatMap(expandSelectColItem);
-    }
-    if (typeof item === "string") {
-      const trimmed = item.trim();
-      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-        try {
-          const parsed: unknown = JSON.parse(trimmed);
-          if (Array.isArray(parsed)) return parsed;
-        } catch {
-          /* fall through */
-        }
-      }
-      const csvParts = splitCsvOutsideQuotes(trimmed);
-      if (csvParts !== null) {
-        return csvParts;
-      }
-    }
-    return [item];
-  };
-  if (isSetValue(val)) {
-    return Array.from(val).flatMap(expandSelectColItem);
-  }
-  if (Array.isArray(val)) {
-    return val.flatMap(expandSelectColItem);
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed === "") return [];
-    return expandSelectColItem(trimmed);
-  }
-  return val;
-};
 
 function normalizeTwoElementTableField(preObj: Record<string, unknown>): void {
   const hasExplicitColumn = COLUMN_CANDIDATE_KEYS.some(
@@ -261,9 +72,6 @@ function normalizeTwoElementTableField(preObj: Record<string, unknown>): void {
     unpackTwoElementTableTuple(preObj);
     return;
   }
-  // [INVARIANT] When column is omitted, a 2-element string tuple on `table`
-  // (e.g., `["sales", "price"]`) represents `[table, column]` (or `[schema, table.col]`),
-  // so combine into a dotted string for subsequent `table.column` splitting.
   const unpackedTbl = isSetValue(preObj["table"])
     ? Array.from(preObj["table"])
     : preObj["table"];
@@ -284,14 +92,8 @@ function normalizeTwoElementTableField(preObj: Record<string, unknown>): void {
   }
 }
 
-function normalizeSingleColStatObject(
-  raw: unknown,
-  methodName: "statsTopN" | "statsDistinct" | "statsFrequency",
-  snakeMap: Readonly<Record<string, string>>,
-  aliasMap: Readonly<Record<string, string>>,
-  nonScalarKeys: ReadonlySet<string>,
-): unknown {
-  const unwrapped = unwrapStatsContainer(raw, methodName);
+function normalizeFrequencyObject(raw: unknown): unknown {
+  const unwrapped = unwrapStatsContainer(raw, "statsFrequency");
   if (unwrapped === INVALID_STATS_INPUT || isNonPlainStatsObject(unwrapped)) {
     return INVALID_STATS_INPUT;
   }
@@ -300,11 +102,11 @@ function normalizeSingleColStatObject(
   }
 
   const preObj: Record<string, unknown> = { ...unwrapped };
-  moveSnakeAliases(preObj, snakeMap);
+  moveSnakeAliases(preObj, DISTINCT_SNAKE_ALIAS_MAP);
   normalizeTwoElementTableField(preObj);
 
   for (const key of Object.keys(preObj)) {
-    if (!nonScalarKeys.has(key)) {
+    if (!DISTINCT_NON_SCALAR_KEYS.has(key)) {
       const unwrappedField = unwrapSingleStatsValue(preObj[key]);
       preObj[key] = isNonPlainStatsObject(unwrappedField)
         ? INVALID_STATS_INPUT
@@ -312,34 +114,12 @@ function normalizeSingleColStatObject(
     }
   }
 
-  const moved = resolveAliasesMoved(preObj, aliasMap);
+  const moved = resolveAliasesMoved(preObj, DISTINCT_ALIAS_MAP);
   if (!isRecord(moved)) {
     return moved;
   }
   const obj: Record<string, unknown> = { ...moved };
-  cleanupBlankAliasesAndNormalizeWhere(obj, aliasMap);
-
-  // Clean up null/blank selectColumns aliases when canonical selectColumns is populated
-  if (methodName === "statsTopN") {
-    const selVal = obj["selectColumns"];
-    const hasCanonicalSel =
-      selVal !== undefined &&
-      selVal !== null &&
-      !(typeof selVal === "string" && isBlankIdentString(selVal)) &&
-      !(Array.isArray(selVal) && selVal.length === 0);
-    if (hasCanonicalSel) {
-      for (const aliasKey of TOP_N_SELECT_COL_KEYS) {
-        if (aliasKey === "selectColumns") continue;
-        const aliasVal = obj[aliasKey];
-        if (
-          aliasVal === null ||
-          (typeof aliasVal === "string" && isBlankIdentString(aliasVal))
-        ) {
-          Reflect.deleteProperty(obj, aliasKey);
-        }
-      }
-    }
-  }
+  cleanupBlankAliasesAndNormalizeWhere(obj, DISTINCT_ALIAS_MAP);
 
   if (typeof obj["table"] === "string" && isUnsetIdent(obj["column"])) {
     const split =
@@ -363,31 +143,13 @@ function normalizeSingleColStatObject(
 }
 
 export function preprocessTopNInput(raw: unknown): unknown {
-  return normalizeSingleColStatObject(
-    raw,
-    "statsTopN",
-    TOP_N_SNAKE_ALIAS_MAP,
-    TOP_N_ALIAS_MAP,
-    TOP_N_NON_SCALAR_KEYS,
-  );
+  return preprocessTopNCodeModeInput(raw);
 }
 
 export function preprocessDistinctInput(raw: unknown): unknown {
-  return normalizeSingleColStatObject(
-    raw,
-    "statsDistinct",
-    DISTINCT_SNAKE_ALIAS_MAP,
-    DISTINCT_ALIAS_MAP,
-    DISTINCT_NON_SCALAR_KEYS,
-  );
+  return preprocessDistinctCodeModeInput(raw);
 }
 
 export function preprocessFrequencyInput(raw: unknown): unknown {
-  return normalizeSingleColStatObject(
-    raw,
-    "statsFrequency",
-    DISTINCT_SNAKE_ALIAS_MAP,
-    DISTINCT_ALIAS_MAP,
-    DISTINCT_NON_SCALAR_KEYS,
-  );
+  return normalizeFrequencyObject(raw);
 }

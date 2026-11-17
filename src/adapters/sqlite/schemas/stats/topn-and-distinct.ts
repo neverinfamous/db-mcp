@@ -3,31 +3,48 @@
  *
  * Dual-schema architecture:
  * - `TopNSchema` / `DistinctValuesSchema`: top-level `.strict()` ZodObjects
- *   without top-level `z.preprocess`, required fields, or field-level `.default(...)`,
- *   preserving full MCP `tools/list` JSON Schema property exposure and
- *   `additionalProperties: false` without clobbering or stripping aliases during
- *   MCP SDK pre-handler parsing.
- * - `TopNValidationSchema` / `DistinctValuesValidationSchema`: handler-side
- *   validation schemas resolving aliases, snake_case keys, tuple/Map/Set inputs,
- *   dotted `table.column` shorthands, defaults, and non-plain object rejection.
+ *   without top-level `z.preprocess`, field-level `.default(...)`, or Code Mode
+ *   coercers, preserving full MCP `tools/list` JSON Schema property exposure
+ *   and `additionalProperties: false` without clobbering aliases or accepting
+ *   Code Mode coercions over direct MCP.
+ * - `TopNValidationSchema` / `DistinctValuesValidationSchema`: Direct MCP
+ *   handler-side validation schemas rejecting containers/non-plain/snake_case
+ *   inputs and resolving documented aliases literally.
+ * - `TopNCodeModeValidationSchema` / `DistinctValuesCodeModeValidationSchema`:
+ *   Code Mode handler-side validation schemas resolving snake_case keys,
+ *   tuple/Map/Set inputs, scalar/string/CSV coercions, and dotted
+ *   `table.column` shorthands.
  */
 
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
+import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
 import {
   statsNullToUndefined,
   unwrapSingleStatsValue,
-} from "./basic-count-preprocess.js";
+} from "./basic-count-codemode-preprocess.js";
+import {
+  preprocessDistinctDirectParams,
+  preprocessTopNDirectParams,
+} from "./topn-distinct-direct-preprocess.js";
 import {
   coerceSelectColumns,
   coerceStatsNumber,
   coerceTopNOrderDirection,
-  preprocessDistinctInput,
-  preprocessTopNInput,
-} from "./topn-distinct-preprocess.js";
+  preprocessDistinctCodeModeInput,
+  preprocessTopNCodeModeInput,
+} from "./topn-distinct-codemode-preprocess.js";
 
-export { coerceSelectColumns, preprocessDistinctInput, preprocessTopNInput };
+export {
+  coerceSelectColumns,
+  preprocessDistinctCodeModeInput,
+  preprocessDistinctDirectParams,
+  preprocessDistinctCodeModeInput as preprocessDistinctInput,
+  preprocessTopNCodeModeInput,
+  preprocessTopNDirectParams,
+  preprocessTopNCodeModeInput as preprocessTopNInput,
+};
 
 const StatsRowRecordSchema = z.record(z.string(), z.unknown());
 
@@ -51,70 +68,87 @@ export const StatsDistinctOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const statsTableAliasFields = {
-  table: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Table name"),
-  tableName: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for table"),
-  tbl: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for table"),
-  name: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for table"),
-  schema: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe(
-      "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
-    ),
-  database: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for schema"),
-  db: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for schema"),
-  alias: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for schema"),
+const DirectOptString = z.preprocess(
+  statsDirectNullToUndefined,
+  z.string().optional(),
+);
+const DirectLimitInt = z.preprocess(
+  statsDirectNullToUndefined,
+  z.number().int().min(1).max(1000).optional(),
+);
+const DirectOrderDirEnum = z.preprocess(
+  statsDirectNullToUndefined,
+  z.enum(["asc", "desc"]).optional(),
+);
+const DirectSelectColsArray = z.preprocess(
+  statsDirectNullToUndefined,
+  z.array(z.string().trim().min(1)).min(1).max(100).optional(),
+);
+
+const CodeModeOptString = z.preprocess(
+  statsNullToUndefined,
+  z.string().optional(),
+);
+
+const directTableAliasFields = {
+  table: DirectOptString.describe("Table name"),
+  tableName: DirectOptString.describe("Alias for table"),
+  tbl: DirectOptString.describe("Alias for table"),
+  name: DirectOptString.describe("Alias for table"),
+  schema: DirectOptString.describe(
+    "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
+  ),
+  database: DirectOptString.describe("Alias for schema"),
+  db: DirectOptString.describe("Alias for schema"),
+  alias: DirectOptString.describe("Alias for schema"),
 };
 
-export const statsSingleColumnAliasFields = {
-  column: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Column name"),
-  columnName: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column"),
-  col: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column"),
-  field: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column"),
-  valueColumn: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column"),
-  targetColumn: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column"),
+const directSingleColumnAliasFields = {
+  column: DirectOptString.describe("Column name"),
+  columnName: DirectOptString.describe("Alias for column"),
+  col: DirectOptString.describe("Alias for column"),
+  field: DirectOptString.describe("Alias for column"),
+  valueColumn: DirectOptString.describe("Alias for column"),
+  targetColumn: DirectOptString.describe("Alias for column"),
 };
 
-export const statsWhereFields = {
+const directWhereFields = {
   conditions: z
     .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
     .describe("Optional WHERE conditions"),
   condition: z.unknown().optional().describe("Alias for conditions"),
   filter: z.unknown().optional().describe("Alias for conditions"),
-  whereClause: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
+  whereClause: DirectOptString.describe("Deprecated: Use conditions instead"),
   where: z
     .unknown()
     .optional()
     .describe("Alias for whereClause or conditions"),
 };
+
+// Legacy exports retained for unmigrated stats/window schemas (Parts 5-10)
+export const statsTableAliasFields = {
+  table: CodeModeOptString.describe("Table name"),
+  tableName: CodeModeOptString.describe("Alias for table"),
+  tbl: CodeModeOptString.describe("Alias for table"),
+  name: CodeModeOptString.describe("Alias for table"),
+  schema: CodeModeOptString.describe(
+    "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
+  ),
+  database: CodeModeOptString.describe("Alias for schema"),
+  db: CodeModeOptString.describe("Alias for schema"),
+  alias: CodeModeOptString.describe("Alias for schema"),
+};
+
+export const statsSingleColumnAliasFields = {
+  column: CodeModeOptString.describe("Column name"),
+  columnName: CodeModeOptString.describe("Alias for column"),
+  col: CodeModeOptString.describe("Alias for column"),
+  field: CodeModeOptString.describe("Alias for column"),
+  valueColumn: CodeModeOptString.describe("Alias for column"),
+  targetColumn: CodeModeOptString.describe("Alias for column"),
+};
+
+export const statsWhereFields = directWhereFields;
 
 export const LimitIntOptionalSchema = z.preprocess(
   coerceStatsNumber,
@@ -132,51 +166,68 @@ export const SelectColsOptionalSchema = z.preprocess(
 );
 
 // [INVARIANT] Keep registration schemas as top-level ZodObjects (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode
+// coercers so MCP tools/list exposes all properties and additionalProperties: false.
 export const TopNSchema = z
   .object({
-    ...statsTableAliasFields,
-    ...statsSingleColumnAliasFields,
-    column: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Column to rank"),
-    n: LimitIntOptionalSchema.describe(
-      "Number of top values (1-1000, default: 10)",
-    ),
-    limit: LimitIntOptionalSchema.describe("Alias for n"),
-    top: LimitIntOptionalSchema.describe("Alias for n"),
-    count: LimitIntOptionalSchema.describe("Alias for n"),
-    max: LimitIntOptionalSchema.describe("Alias for n"),
-    maxResults: LimitIntOptionalSchema.describe("Alias for n"),
-    maxRows: LimitIntOptionalSchema.describe("Alias for n"),
-    orderDirection: OrderDirOptionalSchema.describe(
+    ...directTableAliasFields,
+    ...directSingleColumnAliasFields,
+    column: DirectOptString.describe("Column to rank"),
+    n: DirectLimitInt.describe("Number of top values (1-1000, default: 10)"),
+    limit: DirectLimitInt.describe("Alias for n"),
+    top: DirectLimitInt.describe("Alias for n"),
+    count: DirectLimitInt.describe("Alias for n"),
+    max: DirectLimitInt.describe("Alias for n"),
+    maxResults: DirectLimitInt.describe("Alias for n"),
+    maxRows: DirectLimitInt.describe("Alias for n"),
+    orderDirection: DirectOrderDirEnum.describe(
       "Order direction: 'asc' or 'desc' (default: 'desc')",
     ),
-    direction: OrderDirOptionalSchema.describe("Alias for orderDirection"),
-    order: OrderDirOptionalSchema.describe("Alias for orderDirection"),
-    sort: OrderDirOptionalSchema.describe("Alias for orderDirection"),
-    sortOrder: OrderDirOptionalSchema.describe("Alias for orderDirection"),
-    sortDirection: OrderDirOptionalSchema.describe("Alias for orderDirection"),
-    dir: OrderDirOptionalSchema.describe("Alias for orderDirection"),
-    selectColumns: SelectColsOptionalSchema.describe(
+    direction: DirectOrderDirEnum.describe("Alias for orderDirection"),
+    order: DirectOrderDirEnum.describe("Alias for orderDirection"),
+    sort: DirectOrderDirEnum.describe("Alias for orderDirection"),
+    sortOrder: DirectOrderDirEnum.describe("Alias for orderDirection"),
+    sortDirection: DirectOrderDirEnum.describe("Alias for orderDirection"),
+    dir: DirectOrderDirEnum.describe("Alias for orderDirection"),
+    selectColumns: DirectSelectColsArray.describe(
       "Columns to include in result (default: all non-long-content columns)",
     ),
-    columns: SelectColsOptionalSchema.describe("Alias for selectColumns"),
-    includeColumns: SelectColsOptionalSchema.describe(
-      "Alias for selectColumns",
-    ),
-    select: SelectColsOptionalSchema.describe("Alias for selectColumns"),
-    returnColumns: SelectColsOptionalSchema.describe("Alias for selectColumns"),
-    cols: SelectColsOptionalSchema.describe("Alias for selectColumns"),
-    fields: SelectColsOptionalSchema.describe("Alias for selectColumns"),
-    columnNames: SelectColsOptionalSchema.describe("Alias for selectColumns"),
-    selectColumn: SelectColsOptionalSchema.describe("Alias for selectColumns"),
-    ...statsWhereFields,
+    columns: DirectSelectColsArray.describe("Alias for selectColumns"),
+    includeColumns: DirectSelectColsArray.describe("Alias for selectColumns"),
+    select: DirectSelectColsArray.describe("Alias for selectColumns"),
+    returnColumns: DirectSelectColsArray.describe("Alias for selectColumns"),
+    cols: DirectSelectColsArray.describe("Alias for selectColumns"),
+    fields: DirectSelectColsArray.describe("Alias for selectColumns"),
+    columnNames: DirectSelectColsArray.describe("Alias for selectColumns"),
+    selectColumn: DirectSelectColsArray.describe("Alias for selectColumns"),
+    ...directWhereFields,
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_stats_top_n`. */
+export const TopNValidationSchema = z.preprocess(
+  preprocessTopNDirectParams,
+  TopNSchema.extend({
+    table: z.string().trim().min(1).describe("Table name"),
+    column: z.string().trim().min(1).describe("Column to rank"),
+    n: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.number().int().min(1).max(1000).optional().default(10),
+      )
+      .describe("Number of top values (1-1000, default: 10)"),
+    orderDirection: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.enum(["asc", "desc"]).optional().default("desc"),
+      )
+      .describe("Order direction: 'asc' or 'desc' (default: 'desc')"),
+  }).strict(),
+);
+
 export const TopNPostPreprocessSchema = TopNSchema.extend({
+  ...statsTableAliasFields,
+  ...statsSingleColumnAliasFields,
   table: z
     .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
     .describe("Table name"),
@@ -189,40 +240,82 @@ export const TopNPostPreprocessSchema = TopNSchema.extend({
       z.number().int().min(1).max(1000).optional().default(10),
     )
     .describe("Number of top values (1-1000, default: 10)"),
+  limit: LimitIntOptionalSchema.describe("Alias for n"),
+  top: LimitIntOptionalSchema.describe("Alias for n"),
+  count: LimitIntOptionalSchema.describe("Alias for n"),
+  max: LimitIntOptionalSchema.describe("Alias for n"),
+  maxResults: LimitIntOptionalSchema.describe("Alias for n"),
+  maxRows: LimitIntOptionalSchema.describe("Alias for n"),
   orderDirection: z
     .preprocess(
       coerceTopNOrderDirection,
       z.enum(["asc", "desc"]).optional().default("desc"),
     )
     .describe("Order direction: 'asc' or 'desc' (default: 'desc')"),
+  direction: OrderDirOptionalSchema.describe("Alias for orderDirection"),
+  order: OrderDirOptionalSchema.describe("Alias for orderDirection"),
+  sort: OrderDirOptionalSchema.describe("Alias for orderDirection"),
+  sortOrder: OrderDirOptionalSchema.describe("Alias for orderDirection"),
+  sortDirection: OrderDirOptionalSchema.describe("Alias for orderDirection"),
+  dir: OrderDirOptionalSchema.describe("Alias for orderDirection"),
+  selectColumns: SelectColsOptionalSchema.describe(
+    "Columns to include in result (default: all non-long-content columns)",
+  ),
+  columns: SelectColsOptionalSchema.describe("Alias for selectColumns"),
+  includeColumns: SelectColsOptionalSchema.describe("Alias for selectColumns"),
+  select: SelectColsOptionalSchema.describe("Alias for selectColumns"),
+  returnColumns: SelectColsOptionalSchema.describe("Alias for selectColumns"),
+  cols: SelectColsOptionalSchema.describe("Alias for selectColumns"),
+  fields: SelectColsOptionalSchema.describe("Alias for selectColumns"),
+  columnNames: SelectColsOptionalSchema.describe("Alias for selectColumns"),
+  selectColumn: SelectColsOptionalSchema.describe("Alias for selectColumns"),
+  whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
-export const TopNValidationSchema = z.preprocess(
-  preprocessTopNInput,
+/** Code Mode handler validation schema for `sqlite_stats_top_n`. */
+export const TopNCodeModeValidationSchema = z.preprocess(
+  preprocessTopNCodeModeInput,
   TopNPostPreprocessSchema,
 );
 
 export const DistinctValuesSchema = z
   .object({
-    ...statsTableAliasFields,
-    ...statsSingleColumnAliasFields,
-    column: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Column to get distinct values"),
-    limit: LimitIntOptionalSchema.describe(
+    ...directTableAliasFields,
+    ...directSingleColumnAliasFields,
+    column: DirectOptString.describe("Column to get distinct values"),
+    limit: DirectLimitInt.describe(
       "Maximum number of distinct values to return (1-1000, default: 100)",
     ),
-    n: LimitIntOptionalSchema.describe("Alias for limit"),
-    top: LimitIntOptionalSchema.describe("Alias for limit"),
-    count: LimitIntOptionalSchema.describe("Alias for limit"),
-    max: LimitIntOptionalSchema.describe("Alias for limit"),
-    maxResults: LimitIntOptionalSchema.describe("Alias for limit"),
-    maxRows: LimitIntOptionalSchema.describe("Alias for limit"),
-    ...statsWhereFields,
+    n: DirectLimitInt.describe("Alias for limit"),
+    top: DirectLimitInt.describe("Alias for limit"),
+    count: DirectLimitInt.describe("Alias for limit"),
+    max: DirectLimitInt.describe("Alias for limit"),
+    maxResults: DirectLimitInt.describe("Alias for limit"),
+    maxRows: DirectLimitInt.describe("Alias for limit"),
+    ...directWhereFields,
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_stats_distinct`. */
+export const DistinctValuesValidationSchema = z.preprocess(
+  preprocessDistinctDirectParams,
+  DistinctValuesSchema.extend({
+    table: z.string().trim().min(1).describe("Table name"),
+    column: z.string().trim().min(1).describe("Column to get distinct values"),
+    limit: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.number().int().min(1).max(1000).optional().default(100),
+      )
+      .describe(
+        "Maximum number of distinct values to return (1-1000, default: 100)",
+      ),
+  }).strict(),
+);
+
 export const DistinctPostPreprocessSchema = DistinctValuesSchema.extend({
+  ...statsTableAliasFields,
+  ...statsSingleColumnAliasFields,
   table: z
     .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
     .describe("Table name"),
@@ -237,10 +330,18 @@ export const DistinctPostPreprocessSchema = DistinctValuesSchema.extend({
     .describe(
       "Maximum number of distinct values to return (1-1000, default: 100)",
     ),
+  n: LimitIntOptionalSchema.describe("Alias for limit"),
+  top: LimitIntOptionalSchema.describe("Alias for limit"),
+  count: LimitIntOptionalSchema.describe("Alias for limit"),
+  max: LimitIntOptionalSchema.describe("Alias for limit"),
+  maxResults: LimitIntOptionalSchema.describe("Alias for limit"),
+  maxRows: LimitIntOptionalSchema.describe("Alias for limit"),
+  whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
-export const DistinctValuesValidationSchema = z.preprocess(
-  preprocessDistinctInput,
+/** Code Mode handler validation schema for `sqlite_stats_distinct`. */
+export const DistinctValuesCodeModeValidationSchema = z.preprocess(
+  preprocessDistinctCodeModeInput,
   DistinctPostPreprocessSchema,
 );
 

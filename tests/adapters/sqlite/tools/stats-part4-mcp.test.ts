@@ -18,6 +18,12 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import {
+  SqliteAdapter as SqliteAdapterClass,
+  type SqliteAdapter as SqliteAdapterType,
+} from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import type { RequestContext } from "../../../../src/types/index.js";
@@ -26,6 +32,52 @@ import {
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect(
+    "default" in node,
+    `Schema node at ${path} must not define a default`,
+  ).toBe(false);
+  expect(
+    node["type"] === "null",
+    `Schema node at ${path} must not allow null type`,
+  ).toBe(false);
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
+
+async function createBackendAdapter(
+  backend: BackendKind,
+): Promise<{ adapter: SqliteAdapterType; cleanup: () => Promise<void> }> {
+  const adapter =
+    backend === "native"
+      ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+      : new SqliteAdapterClass();
+  await adapter.connect({
+    type: "sqlite",
+    connectionString: ":memory:",
+  });
+  return {
+    adapter,
+    cleanup: async () => {
+      if (adapter.isConnected()) {
+        await adapter.disconnect();
+      }
+    },
+  };
+}
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -143,6 +195,7 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
+    clearToolScopes();
   });
 
   it("should expose strict tools/list schemas over MCP without required primary lock-in", async () => {
@@ -151,6 +204,7 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
     expect(topNTool?.inputSchema.additionalProperties).toBe(false);
     expect(topNTool?.inputSchema.required).toBeUndefined();
     expect(Object.keys(topNTool?.inputSchema.properties ?? {}).length).toBe(42);
+    assertNoDefaultOrNullSchema(topNTool?.inputSchema);
 
     const distinctTool = listed.tools.find(
       (t) => t.name === "sqlite_stats_distinct",
@@ -160,6 +214,7 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
     expect(Object.keys(distinctTool?.inputSchema.properties ?? {}).length).toBe(
       26,
     );
+    assertNoDefaultOrNullSchema(distinctTool?.inputSchema);
   });
 
   it("should accept documented aliases, < / > filters, NULLS LAST, BLOB/64-bit formatting, and schema disambiguation in sqlite_stats_top_n over MCP", async () => {
@@ -194,7 +249,7 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
       tbl: "products",
       field: "price",
       top: 5,
-      sortDirection: "ascending",
+      sortDirection: "asc",
       database: "main",
     });
     assertNoUndefinedValues(allAscWithNull);
@@ -253,6 +308,84 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
       rows: [],
       hint: "Excluded 2 long-content column(s) (description, raw_blob) to reduce payload. Use selectColumns to override.",
     });
+
+    // Wildcard selectColumns: ["*"] includes excluded long-content columns, duplicate case-insensitive columns, >10 columns, WITHOUT ROWID
+    const starTop = await callMcp("sqlite_stats_top_n", {
+      table: "products",
+      schema: "main",
+      column: "price",
+      n: 1,
+      selectColumns: ["*"],
+    });
+    assertNoUndefinedValues(starTop);
+    expect(starTop["success"]).toBe(true);
+    expect(starTop["hint"]).toBeUndefined();
+    const starRows = Array.isArray(starTop["rows"]) ? starTop["rows"] : [];
+    expect(isRecord(starRows[0]) ? starRows[0]["description"] : null).toBe(
+      "Long laptop description",
+    );
+
+    const dupColsTop = await callMcp("sqlite_stats_top_n", {
+      table: "products",
+      schema: "main",
+      column: "price",
+      n: 1,
+      selectColumns: ["id", "ID", "name", "price"],
+    });
+    assertNoUndefinedValues(dupColsTop);
+    expect(dupColsTop["success"]).toBe(true);
+    const dupRows = Array.isArray(dupColsTop["rows"]) ? dupColsTop["rows"] : [];
+    expect(isRecord(dupRows[0]) ? dupRows[0]["name"] : null).toBe("Laptop");
+
+    await adapter.executeWriteQuery(`
+      CREATE TABLE wide_p4 (
+        id INTEGER PRIMARY KEY, c1 INT, c2 INT, c3 INT, c4 INT, c5 INT,
+        c6 INT, c7 INT, c8 INT, c9 INT, c10 INT, c11 TEXT
+      )
+    `);
+    await adapter.executeWriteQuery(
+      "INSERT INTO wide_p4 VALUES (1, 1,2,3,4,5,6,7,8,9,10,'eleven')",
+    );
+    const wideTop = await callMcp("sqlite_stats_top_n", {
+      table: "wide_p4",
+      column: "c5",
+      n: 1,
+    });
+    expect(wideTop["success"]).toBe(false);
+    expect(wideTop["code"]).toBe("VALIDATION_ERROR");
+
+    const wideSelected = await callMcp("sqlite_stats_top_n", {
+      table: "wide_p4",
+      column: "c5",
+      n: 1,
+      selectColumns: ["id", "c5", "c11"],
+    });
+    assertNoUndefinedValues(wideSelected);
+    expect(wideSelected["success"]).toBe(true);
+    const wideRows = Array.isArray(wideSelected["rows"])
+      ? wideSelected["rows"]
+      : [];
+    expect(isRecord(wideRows[0]) ? wideRows[0]["c11"] : null).toBe("eleven");
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE wr_p4 (id TEXT PRIMARY KEY, val INTEGER) WITHOUT ROWID",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO wr_p4 VALUES ('a', 42), ('b', 10)",
+    );
+    const wrOk = await callMcp("sqlite_stats_top_n", {
+      table: "wr_p4",
+      column: "val",
+      n: 1,
+    });
+    expect(wrOk["success"]).toBe(true);
+    const wrRowid = await callMcp("sqlite_stats_top_n", {
+      table: "wr_p4",
+      column: "rowid",
+      n: 1,
+    });
+    expect(wrRowid["success"]).toBe(false);
+    expect(wrRowid["code"]).toBe("COLUMN_NOT_FOUND");
   });
 
   it("should accept documented aliases, limit truncation, NULL/JSON/BLOB/64-bit values, and Code Mode calls in sqlite_stats_distinct over MCP", async () => {
@@ -299,9 +432,9 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
       "9007199254740995",
     ]);
 
-    // BLOB distinct formatting
+    // BLOB distinct formatting via omitted-table dotted column
     const distBlob = await callMcp("sqlite_stats_distinct", {
-      table: "big_events.sig",
+      column: "big_events.sig",
       maxResults: 5,
     });
     assertNoUndefinedValues(distBlob);
@@ -481,4 +614,276 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
     expect(emptySelCol["success"]).toBe(false);
     expect(emptySelCol["code"]).toBe("VALIDATION_ERROR");
   });
+
+  it("should gate Code Mode heuristics behind context.isCodeMode === true and reject dirty inputs in both modes", async () => {
+    // Direct MCP rejects dotted table without column, swapped table.schema, scalar coercions, snake_case
+    for (const [toolName, payload, expectedCode] of [
+      ["sqlite_stats_top_n", { table: "products.price" }, "VALIDATION_ERROR"],
+      [
+        "sqlite_stats_top_n",
+        { table: "products.main", column: "price" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_stats_top_n",
+        { table: "products", column: "price", n: "3" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_top_n",
+        { table: "products", column: "price", orderDirection: "ascending" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_top_n",
+        { table: "products", column: "price", selectColumns: "id, price" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_top_n",
+        { table_name: "products", column_name: "price" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_distinct",
+        { table: "products.category" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_distinct",
+        { table: "products.main", column: "category" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_stats_distinct",
+        { table: "products", column: "category", limit: "5" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_distinct",
+        { table_name: "products", column_name: "category" },
+        "VALIDATION_ERROR",
+      ],
+    ] as const) {
+      const mcpRes = await callMcp(toolName, payload);
+      expect(mcpRes["success"]).toBe(false);
+      expect(mcpRes["code"]).toBe(expectedCode);
+    }
+
+    // Handler with isCodeMode: true accepts Code Mode heuristics while direct handler rejects them
+    const cmCtx: RequestContext = {
+      timestamp: new Date(),
+      requestId: "test-cm-gated",
+      isCodeMode: true,
+    };
+    const cmTools = new Map<string, (params: unknown) => Promise<unknown>>();
+    for (const def of adapter.getToolDefinitions()) {
+      cmTools.set(def.name, (p) => def.handler(p, cmCtx));
+    }
+
+    const cmTopDot = await cmTools.get("sqlite_stats_top_n")?.({
+      table: "products.price",
+      n: "2",
+      orderDirection: "ascending",
+      selectColumns: "id, price",
+    });
+    expect(isRecord(cmTopDot) && cmTopDot["success"]).toBe(true);
+    expect(isRecord(cmTopDot) ? cmTopDot["count"] : 0).toBe(2);
+
+    const cmTopSwap = await cmTools.get("sqlite_stats_top_n")?.({
+      table: "products.main",
+      column: "price",
+      n: 1,
+    });
+    expect(isRecord(cmTopSwap) && cmTopSwap["success"]).toBe(true);
+
+    const cmDistSnake = await cmTools.get("sqlite_stats_distinct")?.({
+      table_name: "products",
+      column_name: "category",
+      max_results: "2",
+    });
+    expect(isRecord(cmDistSnake) && cmDistSnake["success"]).toBe(true);
+    expect(isRecord(cmDistSnake) ? cmDistSnake["distinctCount"] : 0).toBe(4);
+
+    // Dirty containers, Symbols, and own __proto__ are rejected in BOTH Direct and Code Mode
+    const dirtyArr = Object.assign(["id"], { extra: true });
+    const ownProto: Record<string, unknown> = {
+      table: "products",
+      column: "price",
+    };
+    Object.defineProperty(ownProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+    });
+    const symPayload = { table: "products", column: "price", [Symbol("k")]: 1 };
+
+    for (const dirty of [
+      new Date(),
+      { table: "products", column: "price", selectColumns: dirtyArr },
+      ownProto,
+      symPayload,
+    ]) {
+      const directErr = await directTools.get("sqlite_stats_top_n")?.(dirty);
+      const cmErr = await cmTools.get("sqlite_stats_top_n")?.(dirty);
+      expect(isRecord(directErr) && directErr["success"]).toBe(false);
+      expect(isRecord(directErr) ? directErr["code"] : "").toBe(
+        "VALIDATION_ERROR",
+      );
+      expect(isRecord(cmErr) && cmErr["success"]).toBe(false);
+      expect(isRecord(cmErr) ? cmErr["code"] : "").toBe("VALIDATION_ERROR");
+    }
+  });
 });
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "Stats Tools Part 4 E2E MCP + Code Mode Parity (%s)",
+  (backend) => {
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    it("executes tools/list, Direct MCP, and Code Mode parity cleanly", async () => {
+      const { adapter, cleanup } = await createBackendAdapter(backend);
+      const mcpServer = new McpServer({
+        name: `e2e-stats-p4-${backend}`,
+        version: "1.0.0",
+      });
+      applyErrorPatch(mcpServer);
+      adapter.registerTools(mcpServer, {
+        raw: "stats,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["stats"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      const client = new Client({
+        name: `e2e-client-${backend}`,
+        version: "1.0.0",
+      });
+      await mcpServer.connect(serverTransport);
+      await client.connect(clientTransport);
+
+      try {
+        await adapter.executeWriteQuery(`
+          CREATE TABLE items (
+            id INTEGER PRIMARY KEY,
+            category TEXT,
+            price REAL,
+            notes TEXT,
+            raw_blob BLOB
+          )
+        `);
+        await adapter.executeWriteQuery(`
+          INSERT INTO items VALUES
+            (1, 'electronics', 999.5, 'Flagship notes', X'CAFE'),
+            (2, 'office', 5.25, 'Basic notes', NULL),
+            (3, 'electronics', 150.0, 'Mid notes', X'BEEF'),
+            (4, NULL, NULL, 'Missing fields', NULL)
+        `);
+        await adapter.executeWriteQuery(
+          "CREATE TABLE kv_wr (k TEXT PRIMARY KEY, v INTEGER) WITHOUT ROWID",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO kv_wr VALUES ('a', 20), ('b', 5)",
+        );
+
+        const listed = await client.listTools();
+        const topNTool = listed.tools.find(
+          (t) => t.name === "sqlite_stats_top_n",
+        );
+        const distTool = listed.tools.find(
+          (t) => t.name === "sqlite_stats_distinct",
+        );
+        expect(topNTool?.inputSchema.additionalProperties).toBe(false);
+        expect(topNTool?.inputSchema.required).toBeUndefined();
+        assertNoDefaultOrNullSchema(topNTool?.inputSchema);
+        expect(distTool?.inputSchema.additionalProperties).toBe(false);
+        expect(distTool?.inputSchema.required).toBeUndefined();
+        assertNoDefaultOrNullSchema(distTool?.inputSchema);
+
+        const callMcp = async (
+          name: string,
+          args: Record<string, unknown>,
+        ): Promise<Record<string, unknown>> =>
+          extractToolPayload(await client.callTool({ name, arguments: args }));
+
+        // Direct MCP Top N (NULLS LAST + wildcard override)
+        const topAsc = await callMcp("sqlite_stats_top_n", {
+          table: "items",
+          column: "price",
+          n: 4,
+          orderDirection: "asc",
+        });
+        expect(topAsc["success"]).toBe(true);
+        const topAscRows = Array.isArray(topAsc["rows"]) ? topAsc["rows"] : [];
+        expect(
+          topAscRows.map((r) => (isRecord(r) ? r["price"] : undefined)),
+        ).toEqual([5.25, 150, 999.5, null]);
+        expect(typeof topAsc["hint"]).toBe("string");
+
+        const topStar = await callMcp("sqlite_stats_top_n", {
+          table: "items",
+          column: "price",
+          n: 1,
+          selectColumns: ["*"],
+        });
+        expect(topStar["success"]).toBe(true);
+        const starRows = Array.isArray(topStar["rows"]) ? topStar["rows"] : [];
+        expect(
+          isRecord(starRows[0]) ? starRows[0]["raw_blob"] : null,
+        ).toBe("<Binary Data: 2 bytes>");
+
+        // Direct MCP Distinct (truncation + NULL)
+        const distRes = await callMcp("sqlite_stats_distinct", {
+          table: "items",
+          column: "category",
+          limit: 2,
+        });
+        expect(distRes["success"]).toBe(true);
+        expect(distRes["distinctCount"]).toBe(3);
+        expect(distRes["values"]).toEqual([null, "electronics"]);
+
+        // WITHOUT ROWID & strict gating
+        const wrRes = await callMcp("sqlite_stats_top_n", {
+          table: "kv_wr",
+          column: "v",
+          n: 1,
+        });
+        expect(wrRes["success"]).toBe(true);
+        const dottedReject = await callMcp("sqlite_stats_top_n", {
+          table: "items.price",
+        });
+        expect(dottedReject["success"]).toBe(false);
+        expect(dottedReject["code"]).toBe("VALIDATION_ERROR");
+
+        // Code Mode parity
+        const api = createSqliteApi(adapter.getToolDefinitions(), {
+          timestamp: new Date(),
+          requestId: `e2e-cm-${backend}`,
+        });
+        const bindings = api.createSandboxBindings();
+        const stats = isRecord(bindings["stats"]) ? bindings["stats"] : {};
+        const topNFn = stats["topN"];
+        const distinctFn = stats["distinct"];
+        expect(typeof topNFn).toBe("function");
+        expect(typeof distinctFn).toBe("function");
+        if (typeof topNFn === "function" && typeof distinctFn === "function") {
+          const cmTop = await topNFn("items.price", 2, "asc", ["id", "price"]);
+          expect(isRecord(cmTop) && cmTop["success"]).toBe(true);
+          expect(isRecord(cmTop) ? cmTop["count"] : 0).toBe(2);
+
+          const cmDist = await distinctFn("items.category", 2);
+          expect(isRecord(cmDist) && cmDist["success"]).toBe(true);
+          expect(isRecord(cmDist) ? cmDist["distinctCount"] : 0).toBe(3);
+        }
+      } finally {
+        await client.close();
+        await mcpServer.close();
+        await cleanup();
+      }
+    });
+  },
+);

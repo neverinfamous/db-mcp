@@ -216,6 +216,7 @@ export async function resolveValidatedSingleColumnTarget(
         explicitSchema,
         initialTable,
         initialColumn,
+        true,
       );
       return {
         tableName: explicitTarget.effectiveTable,

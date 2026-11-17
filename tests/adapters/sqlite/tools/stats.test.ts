@@ -783,7 +783,7 @@ describe("Statistics Tools", () => {
         table: "top_nulls",
         column: "score",
         n: 2,
-        orderDirection: " ASC ",
+        orderDirection: "asc",
       })) as {
         success: boolean;
         rows: { id: number; score: number | null }[];
@@ -791,6 +791,24 @@ describe("Statistics Tools", () => {
 
       expect(result.success).toBe(true);
       expect(result.rows.map((r) => r.score)).toEqual([2.0, 10.5]);
+
+      const cmDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_stats_top_n");
+      const cmResult = (await cmDef?.handler(
+        {
+          table: "top_nulls",
+          column: "score",
+          n: 2,
+          orderDirection: " ASC ",
+        },
+        { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+      )) as {
+        success: boolean;
+        rows: { id: number; score: number | null }[];
+      };
+      expect(cmResult.success).toBe(true);
+      expect(cmResult.rows.map((r) => r.score)).toEqual([2.0, 10.5]);
     });
 
     it("should handle dotted identifiers, parameter aliases, and long-content rank columns", async () => {
@@ -806,7 +824,7 @@ describe("Statistics Tools", () => {
         col: "my.col",
         limit: 2,
         sort: "desc",
-        select: "my.col",
+        select: ["my.col"],
         filter: [{ column: "other.col", operator: "=", value: "a" }],
       })) as {
         success: boolean;
@@ -891,17 +909,33 @@ describe("Statistics Tools", () => {
         { id: 1, rowid: 1, big_val: 9007199254740991 },
       ]);
 
-      const starRes = (await tools.get("sqlite_stats_top_n")?.({
-        table: '"main.sales"',
-        column: '"main.sales.rowid"',
-        n: 1,
-        selectColumns: new Set(["sales.*"]),
-      })) as {
+      const cmTopNDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_stats_top_n");
+      const starRes = (await cmTopNDef?.handler(
+        {
+          table: '"main.sales"',
+          column: '"main.sales.rowid"',
+          n: 1,
+          selectColumns: new Set(["sales.*"]),
+        },
+        { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+      )) as {
         success: boolean;
         rows: Record<string, unknown>[];
       };
       expect(starRes.success).toBe(true);
       expect(starRes.rows[0]?.["product"]).toBe("Cake");
+
+      // Direct MCP rejects Set selectColumns cleanly
+      const directSetReject = (await tools.get("sqlite_stats_top_n")?.({
+        table: "sales",
+        column: "price",
+        n: 1,
+        selectColumns: new Set(["sales.*"]),
+      })) as { success: boolean; code?: string };
+      expect(directSetReject.success).toBe(false);
+      expect(directSetReject.code).toBe("VALIDATION_ERROR");
     });
   });
 

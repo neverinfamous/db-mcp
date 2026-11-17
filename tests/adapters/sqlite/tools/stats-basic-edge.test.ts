@@ -679,12 +679,18 @@ describe("Statistics Basic & Count Edge Cases", () => {
     expect(topNNulls.direction).toBe("desc");
     expect(topNNulls.count).toBe(5);
 
-    const topNAscending = (await tools.get("sqlite_stats_top_n")?.({
-      table: "sales",
-      column: "price",
-      n: 2n,
-      orderDirection: "ascending",
-    })) as {
+    const cmTopNDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_stats_top_n");
+    const topNAscending = (await cmTopNDef?.handler(
+      {
+        table: "sales",
+        column: "price",
+        n: 2n,
+        orderDirection: "ascending",
+      },
+      { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+    )) as {
       success: boolean;
       direction: string;
       count: number;
@@ -695,11 +701,17 @@ describe("Statistics Basic & Count Edge Cases", () => {
     expect(topNAscending.count).toBe(2);
     expect(topNAscending.rows[0]?.price).toBe(0.5);
 
-    const distinctBigInt = (await tools.get("sqlite_stats_distinct")?.({
-      table: "sales",
-      column: "category",
-      limit: 2n,
-    })) as { success: boolean; distinctCount: number; values: unknown[] };
+    const cmDistinctDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_stats_distinct");
+    const distinctBigInt = (await cmDistinctDef?.handler(
+      {
+        table: "sales",
+        column: "category",
+        limit: 2n,
+      },
+      { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+    )) as { success: boolean; distinctCount: number; values: unknown[] };
     expect(distinctBigInt.success).toBe(true);
     expect(distinctBigInt.distinctCount).toBe(3);
     expect(distinctBigInt.values).toHaveLength(2);

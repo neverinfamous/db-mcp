@@ -29,7 +29,7 @@ export async function resolveExplicitStatsSchemaTarget(
   schemaInput: string,
   tableInput: string,
   columnInput: string | undefined,
-  isCodeMode = false,
+  isCodeMode = true,
 ): Promise<{
   effectiveTable: string;
   effectiveColumn: string | undefined;
@@ -211,6 +211,7 @@ export async function resolveDottedWithOptionalSchema(
   adapter: SqliteAdapter,
   dottedInput: string,
   schemaHint: unknown,
+  allowSwappedSchema = true,
 ): Promise<{ table: string; column: string } | null> {
   if (typeof schemaHint === "string") {
     const cleanSchema = unquoteIdentifier(schemaHint.trim()).trim();
@@ -218,6 +219,7 @@ export async function resolveDottedWithOptionalSchema(
       const withSchema = await resolveDottedTableAndColumn(
         adapter,
         `${cleanSchema}.${unquoteIdentifier(dottedInput)}`,
+        allowSwappedSchema,
       );
       if (withSchema !== null) {
         const rawTbl = withSchema.table;
@@ -233,7 +235,7 @@ export async function resolveDottedWithOptionalSchema(
       }
     }
   }
-  return resolveDottedTableAndColumn(adapter, dottedInput);
+  return resolveDottedTableAndColumn(adapter, dottedInput, allowSwappedSchema);
 }
 
 /**

@@ -6,10 +6,8 @@ import {
   buildStatWhereClause,
   extractBareColumnName,
 } from "./helpers.js";
-import {
-  prepareSingleColumnCandidateParams,
-  resolveValidatedSingleColumnTarget,
-} from "./topn-distinct-target.js";
+import { resolveTopNDistinctInputAndTarget } from "./topn-distinct-resolution.js";
+import { extractDirectTopNDottedContext } from "../../schemas/stats/topn-distinct-direct-preprocess.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -23,8 +21,10 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
-  preprocessTopNInput,
+  preprocessTopNCodeModeInput,
+  preprocessTopNDirectParams,
   StatsTopNOutputSchema,
+  TopNCodeModeValidationSchema,
   TopNPostPreprocessSchema,
   TopNSchema,
   TopNValidationSchema,
@@ -42,35 +42,31 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsTopNOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Top N Values"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const { unwrappedRaw, candidateParams, unsplitTableOrColumnInput } =
-          await prepareSingleColumnCandidateParams(
-            adapter,
-            params,
-            "statsTopN",
-            preprocessTopNInput,
-          );
-        const input = TopNValidationSchema.parse(candidateParams);
-
-        const target = await resolveValidatedSingleColumnTarget(
+        const resolved = await resolveTopNDistinctInputAndTarget(
           adapter,
-          unwrappedRaw,
-          input,
-          input.table,
-          input.column,
-          input.schema,
-          unsplitTableOrColumnInput,
-          "n",
-          (overrides) => {
-            TopNPostPreprocessSchema.parse(overrides);
+          params,
+          context.isCodeMode === true,
+          {
+            methodName: "statsTopN",
+            limitKey: "n",
+            directPreprocess: preprocessTopNDirectParams,
+            extractDirectDotted: extractDirectTopNDottedContext,
+            parseDirect: (raw) => TopNValidationSchema.parse(raw),
+            codeModePreprocess: preprocessTopNCodeModeInput,
+            parseCodeMode: (raw) => TopNCodeModeValidationSchema.parse(raw),
+            reparsePostPreprocess: (overrides) => {
+              TopNPostPreprocessSchema.parse(overrides);
+            },
           },
         );
-        const tableName = target.tableName;
-        const columnName = target.columnName;
-        const tableCheck = target.tableCheck;
+        const input = resolved.input;
+        const tableName = resolved.tableName;
+        const columnName = resolved.columnName;
+        const tableCheck = resolved.tableCheck;
         const effectiveDirection: "asc" | "desc" =
-          target.recoveredOrderDirection ?? input.orderDirection;
+          resolved.recoveredOrderDirection ?? input.orderDirection;
         const rawRankColName = await validateColumnExists(
           adapter,
           tableName,

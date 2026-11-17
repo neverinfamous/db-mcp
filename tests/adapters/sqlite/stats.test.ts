@@ -267,17 +267,41 @@ describe("Stats Tools", () => {
         `INSERT INTO "dot.topn" VALUES (1, 10.5, 'b1', 'd1'), (2, 30.5, 'b2', 'd2')`,
       );
 
-      const qualRes = (await tools.get("sqlite_stats_top_n")?.({
-        table: "dot.topn",
-        column: "dot.topn.my.col",
-        selectColumns: "dot.topn.id, dot.topn.my.col",
-        where: [{ column: "dot.topn.id", operator: ">", value: 0 }],
-      })) as {
+      const cmTopNDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_stats_top_n");
+      const cmCtx = { scopes: ["read", "write", "admin"], isCodeMode: true };
+
+      const qualRes = (await cmTopNDef?.handler(
+        {
+          table: "dot.topn",
+          column: "dot.topn.my.col",
+          selectColumns: "dot.topn.id, dot.topn.my.col",
+          where: [{ column: "dot.topn.id", operator: ">", value: 0 }],
+        },
+        cmCtx as never,
+      )) as {
         success: boolean;
         rows: Record<string, unknown>[];
       };
       expect(qualRes.success).toBe(true);
       expect(qualRes.rows).toEqual([
+        { id: 2, "my.col": 30.5 },
+        { id: 1, "my.col": 10.5 },
+      ]);
+
+      // Direct MCP preserves literal array selectColumns while rejecting CSV strings
+      const directQualRes = (await tools.get("sqlite_stats_top_n")?.({
+        table: "dot.topn",
+        column: "dot.topn.my.col",
+        selectColumns: ["dot.topn.id", "dot.topn.my.col"],
+        where: [{ column: "dot.topn.id", operator: ">", value: 0 }],
+      })) as {
+        success: boolean;
+        rows: Record<string, unknown>[];
+      };
+      expect(directQualRes.success).toBe(true);
+      expect(directQualRes.rows).toEqual([
         { id: 2, "my.col": 30.5 },
         { id: 1, "my.col": 10.5 },
       ]);
@@ -303,12 +327,15 @@ describe("Stats Tools", () => {
       await adapter.executeWriteQuery(
         `INSERT INTO "pref_topn" VALUES (1, 15), (2, 25)`,
       );
-      const prefRes = (await tools.get("sqlite_stats_top_n")?.({
-        table: "pref_topn",
-        column: "pref_topn.val",
-        selectColumns: '["id", "pref_topn.val"]',
-        conditions: "id >= 1",
-      })) as {
+      const prefRes = (await cmTopNDef?.handler(
+        {
+          table: "pref_topn",
+          column: "pref_topn.val",
+          selectColumns: '["id", "pref_topn.val"]',
+          conditions: "id >= 1",
+        },
+        cmCtx as never,
+      )) as {
         success: boolean;
         rows: Record<string, unknown>[];
       };

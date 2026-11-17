@@ -150,6 +150,7 @@ export async function validateNumericColumn(
 export async function resolveDottedTableAndColumn(
   adapter: SqliteAdapter,
   raw: string,
+  allowSwappedSchema = true,
 ): Promise<{ table: string; column: string } | null> {
   const candidates = [raw];
   const unquoted = unquoteIdentifier(raw);
@@ -168,7 +169,7 @@ export async function resolveDottedTableAndColumn(
           ? split.column
           : `${split.column}.${accumulatedCol}`;
       try {
-        await validateTableExists(adapter, split.table);
+        await validateTableExists(adapter, split.table, allowSwappedSchema);
         firstTableMatch ??= { table: split.table, column: nextCol };
         try {
           await validateColumnExists(adapter, split.table, nextCol);

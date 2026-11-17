@@ -14,6 +14,8 @@ import {
   prepareSingleColumnCandidateParams,
   resolveValidatedSingleColumnTarget,
 } from "./topn-distinct-target.js";
+import { resolveTopNDistinctInputAndTarget } from "./topn-distinct-resolution.js";
+import { extractDirectDistinctDottedContext } from "../../schemas/stats/topn-distinct-direct-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -24,12 +26,14 @@ import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   DistinctPostPreprocessSchema,
+  DistinctValuesCodeModeValidationSchema,
   DistinctValuesSchema,
   DistinctValuesValidationSchema,
   FrequencyPostPreprocessSchema,
   FrequencySchema,
   FrequencyValidationSchema,
-  preprocessDistinctInput,
+  preprocessDistinctCodeModeInput,
+  preprocessDistinctDirectParams,
   preprocessFrequencyInput,
   StatsDistinctOutputSchema,
   StatsFrequencyOutputSchema,
@@ -57,33 +61,30 @@ export function createDistinctValuesTool(
     outputSchema: StatsDistinctOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Distinct Values"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const { unwrappedRaw, candidateParams, unsplitTableOrColumnInput } =
-          await prepareSingleColumnCandidateParams(
-            adapter,
-            params,
-            "statsDistinct",
-            preprocessDistinctInput,
-          );
-        const input = DistinctValuesValidationSchema.parse(candidateParams);
-
-        const target = await resolveValidatedSingleColumnTarget(
+        const resolved = await resolveTopNDistinctInputAndTarget(
           adapter,
-          unwrappedRaw,
-          input,
-          input.table,
-          input.column,
-          input.schema,
-          unsplitTableOrColumnInput,
-          "limit",
-          (overrides) => {
-            DistinctPostPreprocessSchema.parse(overrides);
+          params,
+          context.isCodeMode === true,
+          {
+            methodName: "statsDistinct",
+            limitKey: "limit",
+            directPreprocess: preprocessDistinctDirectParams,
+            extractDirectDotted: extractDirectDistinctDottedContext,
+            parseDirect: (raw) => DistinctValuesValidationSchema.parse(raw),
+            codeModePreprocess: preprocessDistinctCodeModeInput,
+            parseCodeMode: (raw) =>
+              DistinctValuesCodeModeValidationSchema.parse(raw),
+            reparsePostPreprocess: (overrides) => {
+              DistinctPostPreprocessSchema.parse(overrides);
+            },
           },
         );
-        const tableName = target.tableName;
-        const columnName = target.columnName;
-        const tableCheck = target.tableCheck;
+        const input = resolved.input;
+        const tableName = resolved.tableName;
+        const columnName = resolved.columnName;
+        const tableCheck = resolved.tableCheck;
         const rawColName = await validateColumnExists(
           adapter,
           tableName,
