@@ -38,6 +38,7 @@ import {
 import {
   AlterTableSchema,
   AlterTableValidationSchema,
+  AlterTableCodeModeValidationSchema,
   AlterTableOutputSchema,
 } from "../../schemas/schema.js";
 import { rowString } from "../../../../utils/row-accessors.js";
@@ -59,10 +60,15 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: AlterTableOutputSchema,
     requiredScopes: ["admin"],
     annotations: destructive("Alter Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = AlterTableValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? AlterTableCodeModeValidationSchema.parse(params)
+          : AlterTableValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -78,9 +84,11 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
             input.table,
             input.schema,
             input.operation,
+            isCodeMode,
           );
         } catch (err: unknown) {
           const canSplitDottedTableCol =
+            isCodeMode &&
             !isEntirelyQuotedIdentifier(input.table.trim()) &&
             input.table.includes(".") &&
             ((input.operation === "drop_column" && !input.column) ||
@@ -101,6 +109,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
                   tablePrefix,
                   input.schema,
                   input.operation,
+                  isCodeMode,
                 );
                 if (input.operation === "drop_column") {
                   input.column = colSuffix;

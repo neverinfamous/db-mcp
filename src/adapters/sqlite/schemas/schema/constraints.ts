@@ -2,15 +2,27 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import {
   isNonPlainObject,
   nullToUndefined,
   stripBlankTableAliases,
   stripNullFields,
 } from "./tables-preprocess.js";
+import { hasDeepDirtySchemaValue } from "./tables-direct-preprocess.js";
+import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
 import {
   unwrapDescribeTableParams,
   unwrapManageTableFields,
 } from "./tables-manage-preprocess.js";
+import {
+  INVALID_LIST_CONSTRAINTS_INPUT,
+  preprocessListConstraintsDirectParams,
+} from "./constraints-alter-direct-preprocess.js";
+
+export { preprocessListConstraintsDirectParams };
 
 // List Constraints Schema
 // =============================================================================
@@ -27,20 +39,21 @@ const LIST_CONSTRAINTS_ALIAS_MAP: Record<string, string> = {
 };
 
 export const preprocessListConstraintsInput = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-list-constraints-input");
+  if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
+    return INVALID_LIST_CONSTRAINTS_INPUT;
   }
   const unwrapped = unwrapDescribeTableParams(val);
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-list-constraints-input");
-  }
-  const resolved = resolveAliasesMoved(unwrapped, LIST_CONSTRAINTS_ALIAS_MAP);
   if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
   ) {
-    const rec: Record<string, unknown> = { ...resolved };
+    return INVALID_LIST_CONSTRAINTS_INPUT;
+  }
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, LIST_CONSTRAINTS_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
     stripNullFields(rec, [
       "table",
       "schema",
@@ -109,7 +122,19 @@ export const ListConstraintsSchema = z
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_list_constraints`. */
 export const ListConstraintsValidationSchema = z.preprocess(
+  preprocessListConstraintsDirectParams,
+  ListConstraintsSchema.extend({
+    table: z
+      .string()
+      .min(1, "Table name cannot be empty")
+      .describe("Table name to inspect constraints for"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_list_constraints`. */
+export const ListConstraintsCodeModeValidationSchema = z.preprocess(
   preprocessListConstraintsInput,
   ListConstraintsSchema.extend({
     table: z

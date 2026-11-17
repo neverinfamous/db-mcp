@@ -342,12 +342,12 @@ describe("Core Tools - Constraints", () => {
       expect(missingDbRes.code).toBe("DATABASE_NOT_FOUND");
     });
 
-    it("should unwrap Map, Set, Array tuples, 1-element field wrappers, and ignore blank table aliases", async () => {
+    it("should gate Map, Set, Array tuples, 1-element field wrappers, snake_case aliases, and swapped schema/table behind isCodeMode", async () => {
       await adapter.executeWriteQuery(
         "CREATE TABLE unwrap_c (id INTEGER PRIMARY KEY, val INTEGER CHECK (val > 0))",
       );
 
-      for (const payload of [
+      const codeModePayloads = [
         new Map<string, unknown>([
           ["target", ["unwrap_c"]],
           ["schema", new Set(["main"])],
@@ -356,8 +356,32 @@ describe("Core Tools - Constraints", () => {
         ["unwrap_c", "main"],
         { table: ["unwrap_c"], tableName: "   ", name: "" },
         { table: "", table_name: "unwrap_c" },
-      ]) {
-        const res = (await tools.get("sqlite_list_constraints")?.(payload)) as {
+        { table: "main", schema: "unwrap_c" },
+      ];
+
+      for (const payload of codeModePayloads) {
+        const directRes = (await tools.get("sqlite_list_constraints")?.(
+          payload,
+        )) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(["VALIDATION_ERROR", "DATABASE_NOT_FOUND"]).toContain(
+          directRes.code,
+        );
+      }
+
+      const lcDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_list_constraints");
+      const cmCtx = {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never;
+
+      for (const payload of codeModePayloads) {
+        const res = (await lcDef?.handler(payload, cmCtx)) as {
           success: boolean;
           primaryKey: string[];
           checkConstraints: string[];

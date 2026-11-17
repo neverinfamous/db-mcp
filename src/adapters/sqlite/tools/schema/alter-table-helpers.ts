@@ -22,6 +22,7 @@ import {
   isEntirelyQuotedIdentifier,
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
+  resolveExplicitSchema,
   stripRedundantColumnQualifier,
   validateTargetIdentifier,
 } from "./system-filters.js";
@@ -209,8 +210,15 @@ export async function formatDefaultValue(
             value as Iterable<readonly [PropertyKey, unknown]>,
           )
         : value;
-  const jsonStr = JSON.stringify(normalizedVal) as string | undefined;
-  if (jsonStr === undefined || jsonStr.includes("\x00")) {
+  let jsonStr: unknown;
+  try {
+    jsonStr = JSON.stringify(normalizedVal);
+  } catch {
+    throw new ValidationError(
+      "Invalid defaultValue: cannot serialize value to JSON",
+    );
+  }
+  if (typeof jsonStr !== "string" || jsonStr.includes("\x00")) {
     throw new ValidationError(
       "Invalid defaultValue: cannot serialize value or contains null bytes",
     );
@@ -232,17 +240,25 @@ export async function resolveAlterTableTarget(
   rawTableInput: string,
   rawSchemaInput: string | undefined,
   operation: string,
+  isCodeMode = false,
 ): Promise<ResolvedAlterTarget> {
   let resolvedInputSchema: string | undefined;
   if (rawSchemaInput !== undefined) {
-    const resolved = await resolveSwappedSchemaAndTable(
-      adapter,
-      rawSchemaInput,
-      rawTableInput,
-    );
-    resolvedInputSchema = resolved.resolvedInputSchema;
-    rawTableInput = resolved.tableInput;
-    rawSchemaInput = resolved.schemaInput;
+    if (isCodeMode) {
+      const resolved = await resolveSwappedSchemaAndTable(
+        adapter,
+        rawSchemaInput,
+        rawTableInput,
+      );
+      resolvedInputSchema = resolved.resolvedInputSchema;
+      rawTableInput = resolved.tableInput;
+      rawSchemaInput = resolved.schemaInput;
+    } else {
+      resolvedInputSchema = await resolveExplicitSchema(
+        adapter,
+        rawSchemaInput,
+      );
+    }
   }
 
   try {

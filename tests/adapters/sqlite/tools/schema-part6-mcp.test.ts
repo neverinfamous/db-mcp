@@ -20,15 +20,53 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   AlterTableSchema,
   AlterTableValidationSchema,
+  AlterTableCodeModeValidationSchema,
   ListConstraintsSchema,
   ListConstraintsValidationSchema,
+  ListConstraintsCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  if (!path.endsWith(".properties")) {
+    expect("default" in node, `Unexpected "default" property at ${path}`).toBe(
+      false,
+    );
+  }
+  expect(node["type"] === "null", `Unexpected "null" type at ${path}`).toBe(
+    false,
+  );
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Unexpected nullable type array at ${path}`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -137,6 +175,7 @@ describe("Schema Tools Part 6 (List Constraints & Alter Table MCP Contract)", ()
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -147,6 +186,7 @@ describe("Schema Tools Part 6 (List Constraints & Alter Table MCP Contract)", ()
     expect(AlterTableSchema._zod.def.type).toBe("object");
 
     const lcJsonSchema = z.toJSONSchema(ListConstraintsSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(lcJsonSchema);
     expect(lcJsonSchema.type).toBe("object");
     expect(lcJsonSchema.additionalProperties).toBe(false);
     expect(lcJsonSchema.required).toBeUndefined();
@@ -177,6 +217,7 @@ describe("Schema Tools Part 6 (List Constraints & Alter Table MCP Contract)", ()
     }
 
     const alterJsonSchema = z.toJSONSchema(AlterTableSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(alterJsonSchema);
     expect(alterJsonSchema.type).toBe("object");
     expect(alterJsonSchema.additionalProperties).toBe(false);
     expect(alterJsonSchema.required).toBeUndefined();
@@ -232,12 +273,14 @@ describe("Schema Tools Part 6 (List Constraints & Alter Table MCP Contract)", ()
     const alterTool = listResult.tools.find(
       (t) => t.name === "sqlite_alter_table",
     );
+    assertNoDefaultOrNullSchema(lcTool?.inputSchema);
     expect(lcTool?.inputSchema.additionalProperties).toBe(false);
     expect(
       lcTool?.inputSchema.properties !== undefined
         ? Object.keys(lcTool.inputSchema.properties).sort()
         : [],
     ).toEqual(expectedLcProps);
+    assertNoDefaultOrNullSchema(alterTool?.inputSchema);
     expect(alterTool?.inputSchema.additionalProperties).toBe(false);
     expect(
       alterTool?.inputSchema.properties !== undefined
@@ -260,7 +303,7 @@ describe("Schema Tools Part 6 (List Constraints & Alter Table MCP Contract)", ()
     // Verify AlterTableSchema pre-parse does NOT clobber `notNull: true` with `nullable: true`
     const alterPre = AlterTableSchema.parse({
       tableName: "member_scores",
-      action: "ADD_COLUMN",
+      action: "add_column",
       col: "tier",
       dataType: "INTEGER",
       notNull: true,
@@ -280,8 +323,35 @@ describe("Schema Tools Part 6 (List Constraints & Alter Table MCP Contract)", ()
     expect(alterFinal.defaultValue).toBe(1);
     expect(alterFinal.schema).toBe("main");
 
-    // Direct validation schema supports snake_case aliases without failing .strict()
-    const snakeParsed = AlterTableValidationSchema.parse({
+    // Direct registration & validation schemas reject snake_case aliases, uppercase ops, and string booleans
+    expect(
+      AlterTableSchema.safeParse({
+        tableName: "member_scores",
+        action: "ADD_COLUMN",
+      }).success,
+    ).toBe(false);
+    expect(
+      AlterTableValidationSchema.safeParse({
+        table_name: "member_scores",
+        op: "rename_col",
+        column_name: "qty",
+        new_column_name: "quantity",
+        not_null: false,
+      }).success,
+    ).toBe(false);
+    expect(
+      ListConstraintsValidationSchema.safeParse({
+        table_name: "member_scores",
+      }).success,
+    ).toBe(false);
+
+    // Code Mode validation schemas preserve snake_case aliases, shorthand ops, and string booleans
+    const lcCmParsed = ListConstraintsCodeModeValidationSchema.parse({
+      table_name: "member_scores",
+    });
+    expect(lcCmParsed.table).toBe("member_scores");
+
+    const snakeParsed = AlterTableCodeModeValidationSchema.parse({
       table_name: "member_scores",
       op: "rename_col",
       column_name: "qty",
@@ -616,11 +686,18 @@ describe("Schema Tools Part 6 (List Constraints & Alter Table MCP Contract)", ()
       const directFn = directTools.get(toolName);
       expect(directFn).toBeDefined();
       for (const nonPlain of [
+        undefined,
+        null,
         new Date(),
         /regex/,
         new Uint8Array([1, 2, 3]),
         new ArrayBuffer(4),
+        new Error("boom"),
+        new URL("https://example.com"),
+        Object.create({ table: "member_scores" }),
         [new Date()],
+        new Set(["member_scores"]),
+        new Map([["table", "member_scores"]]),
       ]) {
         const res = await directFn?.(nonPlain);
         expect(isRecord(res) && res["success"]).toBe(false);
@@ -628,4 +705,258 @@ describe("Schema Tools Part 6 (List Constraints & Alter Table MCP Contract)", ()
       }
     }
   });
+
+  it("should gate Code Mode heuristics behind context.isCodeMode === true on list_constraints and alter_table", async () => {
+    const callMcp = async (
+      name: string,
+      args: Record<string, unknown>,
+    ): Promise<Record<string, unknown>> =>
+      extractToolPayload(await client.callTool({ name, arguments: args }));
+
+    // Direct MCP does NOT swap { schema, table }, split table.col shorthand, or derive table from dotted column
+    const directSwappedLc = await callMcp("sqlite_list_constraints", {
+      table: "main",
+      schema: "member_scores",
+    });
+    expect(directSwappedLc).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+    });
+
+    const directSwappedAlter = await callMcp("sqlite_alter_table", {
+      table: "main",
+      schema: "member_scores",
+      operation: "rename_column",
+      column: "qty",
+      newName: "qty_swapped",
+    });
+    expect(directSwappedAlter).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+    });
+
+    const directShorthand = await callMcp("sqlite_alter_table", {
+      table: "member_scores.shorthand_bad",
+      operation: "add_column",
+      column: "TEXT",
+    });
+    expect(directShorthand).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+    });
+
+    const directOmittedTbl = await callMcp("sqlite_alter_table", {
+      operation: "drop_column",
+      column: "member_scores.qty",
+    });
+    expect(directOmittedTbl).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+
+    for (const badDirectAlter of [
+      { table_name: "member_scores", operation: "drop_column", column: "qty" },
+      { table: "member_scores", operation: "add_column", column_name: "x", type: "TEXT" },
+      { table: "member_scores", operation: "ADD_COLUMN", column: "x", type: "TEXT" },
+      { table: "member_scores", op: "[add-col]", column: "x", type: "TEXT" },
+      { table: "member_scores", operation: "add_column", column: "x", type: "TEXT", nullable: "false", defaultValue: "a" },
+      { table: "member_scores", operation: "add_column", column: "x", type: "TEXT", notNull: "yes", defaultValue: "a" },
+      { table: "member_scores", operation: "add_column", column: "x", type: "TEXT", nullable: 0, defaultValue: "a" },
+      { table: ["member_scores"], operation: "drop_column", column: "qty" },
+    ]) {
+      const mcpRes = await callMcp("sqlite_alter_table", badDirectAlter);
+      expect(mcpRes["success"], JSON.stringify(badDirectAlter)).toBe(false);
+      expect(mcpRes["code"], JSON.stringify(badDirectAlter)).toBe("VALIDATION_ERROR");
+    }
+
+    // Circular or non-JSON-serializable defaultValue returns structured VALIDATION_ERROR
+    const circularDefault: Record<string, unknown> = {};
+    circularDefault["self"] = circularDefault;
+    const alterDirectFn = directTools.get("sqlite_alter_table");
+    const circularRes = await alterDirectFn?.({
+      table: "simple_ref",
+      operation: "add_column",
+      column: "circ",
+      type: "TEXT",
+      defaultValue: circularDefault,
+    });
+    expect(isRecord(circularRes) && circularRes["success"]).toBe(false);
+    expect(isRecord(circularRes) && circularRes["code"]).toBe("VALIDATION_ERROR");
+
+    const nestedBigIntRes = await alterDirectFn?.({
+      table: "simple_ref",
+      operation: "add_column",
+      column: "nested_bi",
+      type: "TEXT",
+      defaultValue: { x: 1n },
+    });
+    expect(isRecord(nestedBigIntRes) && nestedBigIntRes["success"]).toBe(false);
+    expect(isRecord(nestedBigIntRes) && nestedBigIntRes["code"]).toBe("VALIDATION_ERROR");
+
+    // Dirty containers, Symbols, and own __proto__ are rejected in BOTH Direct MCP and Code Mode
+    const dirtyArr = Object.assign(["member_scores"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["member_scores"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["table", "member_scores"]]), { extra: 1 });
+    const symObj: Record<string | symbol, unknown> = {
+      table: "member_scores",
+      [Symbol("k")]: 1,
+    };
+    const protoObj = JSON.parse(
+      '{"table":"member_scores","operation":"drop_column","column":"qty","__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    const lcDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_list_constraints");
+    const alterDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_alter_table");
+
+    for (const dirtyInput of [dirtyArr, dirtySet, dirtyMap, symObj, protoObj]) {
+      const rDirectLc = (await directTools.get("sqlite_list_constraints")?.(
+        dirtyInput,
+      )) as { success: boolean; code?: string };
+      expect(rDirectLc.success).toBe(false);
+      expect(rDirectLc.code).toBe("VALIDATION_ERROR");
+
+      const rDirectAlter = (await alterDirectFn?.(dirtyInput)) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(rDirectAlter.success).toBe(false);
+      expect(rDirectAlter.code).toBe("VALIDATION_ERROR");
+
+      const rCmLc = (await lcDef?.handler(dirtyInput, {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never)) as { success: boolean; code?: string };
+      expect(rCmLc.success).toBe(false);
+      expect(rCmLc.code).toBe("VALIDATION_ERROR");
+
+      const rCmAlter = (await alterDef?.handler(dirtyInput, {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never)) as { success: boolean; code?: string };
+      expect(rCmAlter.success).toBe(false);
+      expect(rCmAlter.code).toBe("VALIDATION_ERROR");
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
+
+    // Code Mode API retains swapped schema/table, positional tuples, and coercions
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    } as never);
+
+    const cmLc = (await api.schema["listConstraints"]?.(
+      "main",
+      "member_scores",
+    )) as { success: boolean; primaryKey?: string[] };
+    expect(cmLc.success).toBe(true);
+    expect(cmLc.primaryKey).toEqual(["id"]);
+
+    const cmAlterAdd = (await api.schema["alterTable"]?.(
+      "simple_ref",
+      "add_column",
+      "cm_col",
+      "TEXT",
+      "no",
+      "hello",
+    )) as { success: boolean; sql?: string };
+    expect(cmAlterAdd.success).toBe(true);
+    expect(cmAlterAdd.sql).toContain("NOT NULL DEFAULT 'hello'");
+  });
 });
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "Schema Tools Part 6 E2E MCP + Code Mode Parity (%s)",
+  (backend) => {
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    it("executes direct MCP calls and Code Mode positional calls consistently", async () => {
+      const adapter: SqliteAdapterType =
+        backend === "native"
+          ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+          : new SqliteAdapter();
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p6_tbl (id INTEGER PRIMARY KEY, code TEXT UNIQUE, val INTEGER CHECK (val > 0)) STRICT",
+        );
+
+        const server = new McpServer({
+          name: `schema6-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(server);
+        adapter.registerTools(server, {
+          raw: "schema,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["schema"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+        const client = new Client({ name: "parity-client", version: "1.0.0" });
+        const [ct, st] = InMemoryTransport.createLinkedPair();
+        await Promise.all([server.connect(st), client.connect(ct)]);
+
+        try {
+          const lcDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_list_constraints",
+              arguments: { table: "parity_p6_tbl" },
+            }),
+          );
+          expect(lcDirect["success"]).toBe(true);
+          expect(lcDirect["primaryKey"]).toEqual(["id"]);
+          expect(lcDirect["checkConstraints"]).toEqual(["val > 0"]);
+
+          const alterDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_alter_table",
+              arguments: {
+                table: "parity_p6_tbl",
+                operation: "add_column",
+                column: "note",
+                type: "TEXT",
+                notNull: true,
+                defaultValue: "n/a",
+              },
+            }),
+          );
+          expect(alterDirect["success"]).toBe(true);
+          expect(String(alterDirect["sql"])).toContain("NOT NULL DEFAULT 'n/a'");
+
+          const api = createSqliteApi(adapter.getToolDefinitions(), {
+            scopes: ["read", "write", "admin"],
+            isCodeMode: true,
+          } as never);
+          const lcCm = (await api.schema["listConstraints"]?.(
+            "main",
+            "parity_p6_tbl",
+          )) as { success: boolean; primaryKey?: string[] };
+          expect(lcCm.success).toBe(true);
+          expect(lcCm.primaryKey).toEqual(["id"]);
+
+          const alterCm = (await api.schema["alterTable"]?.(
+            "parity_p6_tbl",
+            "rename_column",
+            "note",
+            "note_v2",
+          )) as { success: boolean; sql?: string };
+          expect(alterCm.success).toBe(true);
+          expect(alterCm.sql).toContain('RENAME COLUMN "note" TO "note_v2"');
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      } finally {
+        await adapter.disconnect();
+      }
+    });
+  },
+);

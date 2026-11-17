@@ -301,8 +301,19 @@ describe("Schema stress-test fixes", () => {
       expect(tables).toContain("ac");
     });
 
-    it("resolves outer-quoted schema.table in listConstraints and alterTable and coerces BigInt nullable/notNull", async () => {
-      const addQuoted = await call("sqlite_alter_table", {
+    it("resolves outer-quoted schema.table in listConstraints and alterTable and gates BigInt nullable/notNull coercion behind isCodeMode", async () => {
+      const directBigInt = await call("sqlite_alter_table", {
+        table: '"main.ac"',
+        operation: "add_column",
+        column: "bi_nn",
+        type: "INTEGER",
+        notNull: 1n,
+        defaultValue: 42,
+      });
+      expect(directBigInt.success).toBe(false);
+      expect(directBigInt.code).toBe("VALIDATION_ERROR");
+
+      const addQuoted = await callCodeMode("sqlite_alter_table", {
         table: '"main.ac"',
         operation: "add_column",
         column: "bi_nn",
@@ -312,6 +323,17 @@ describe("Schema stress-test fixes", () => {
       });
       expect(addQuoted.success).toBe(true);
       expect(addQuoted.sql).toContain("NOT NULL");
+
+      const directQuoted = await call("sqlite_alter_table", {
+        table: '"main.ac"',
+        operation: "add_column",
+        column: "direct_nn",
+        type: "INTEGER",
+        notNull: true,
+        defaultValue: 7,
+      });
+      expect(directQuoted.success).toBe(true);
+      expect(directQuoted.sql).toContain("NOT NULL");
 
       const listQuoted = (await call("sqlite_list_constraints", {
         table: '"main.ac"',

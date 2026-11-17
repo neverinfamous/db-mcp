@@ -7,10 +7,12 @@ import {
   preprocessAlterTableInput,
   unwrapAlterTableParams,
 } from "./alter-table-preprocess.js";
+import { preprocessAlterTableDirectParams } from "./constraints-alter-direct-preprocess.js";
 
 export {
   normalizeNullAlterOperation,
   normalizeOperation,
+  preprocessAlterTableDirectParams,
   preprocessAlterTableInput,
   unwrapAlterTableParams,
 };
@@ -46,24 +48,15 @@ export const AlterTableSchema = z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for table"),
     operation: z
-      .preprocess(
-        normalizeNullAlterOperation,
-        ALTER_OPERATION_ENUM.optional(),
-      )
+      .preprocess(nullToUndefined, ALTER_OPERATION_ENUM.optional())
       .describe(
         "ALTER TABLE operation to perform (add_column, rename_column, drop_column, or rename_table)",
       ),
     op: z
-      .preprocess(
-        normalizeNullAlterOperation,
-        ALTER_OPERATION_ENUM.optional(),
-      )
+      .preprocess(nullToUndefined, ALTER_OPERATION_ENUM.optional())
       .describe("Alias for operation"),
     action: z
-      .preprocess(
-        normalizeNullAlterOperation,
-        ALTER_OPERATION_ENUM.optional(),
-      )
+      .preprocess(nullToUndefined, ALTER_OPERATION_ENUM.optional())
       .describe("Alias for operation"),
     column: z
       .preprocess(nullToUndefined, z.string().optional())
@@ -106,12 +99,12 @@ export const AlterTableSchema = z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for type"),
     nullable: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe(
         "Allow NULL values for the new column (add_column only; default: true)",
       ),
     notNull: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Inverted alias for nullable (set true for NOT NULL)"),
     defaultValue: z
       .unknown()
@@ -138,7 +131,30 @@ export const AlterTableSchema = z
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_alter_table`. */
 export const AlterTableValidationSchema = z.preprocess(
+  preprocessAlterTableDirectParams,
+  AlterTableSchema.extend({
+    table: z
+      .string()
+      .min(1, "Table name cannot be empty")
+      .describe("Table name to alter"),
+    operation: ALTER_OPERATION_ENUM.describe(
+      "ALTER TABLE operation to perform",
+    ),
+    nullable: z.preprocess(
+      nullToUndefined,
+      z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe("Allow NULL values for the new column (add_column only)"),
+    ),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_alter_table`. */
+export const AlterTableCodeModeValidationSchema = z.preprocess(
   preprocessAlterTableInput,
   AlterTableSchema.extend({
     table: z
@@ -149,6 +165,18 @@ export const AlterTableValidationSchema = z.preprocess(
       normalizeOperation,
       ALTER_OPERATION_ENUM.describe("ALTER TABLE operation to perform"),
     ),
+    op: z
+      .preprocess(
+        normalizeNullAlterOperation,
+        ALTER_OPERATION_ENUM.optional(),
+      )
+      .describe("Alias for operation"),
+    action: z
+      .preprocess(
+        normalizeNullAlterOperation,
+        ALTER_OPERATION_ENUM.optional(),
+      )
+      .describe("Alias for operation"),
     nullable: z.preprocess(
       coerceNullBoolean,
       z
@@ -157,6 +185,9 @@ export const AlterTableValidationSchema = z.preprocess(
         .default(true)
         .describe("Allow NULL values for the new column (add_column only)"),
     ),
+    notNull: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Inverted alias for nullable (set true for NOT NULL)"),
   }).strict(),
 );
 

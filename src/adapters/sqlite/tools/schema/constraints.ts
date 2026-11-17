@@ -25,11 +25,13 @@ import {
   databaseNotFoundError,
   dottedNameSuggestion,
   isEntirelyQuotedIdentifier,
+  resolveExplicitSchema,
   validateTargetIdentifier,
 } from "./system-filters.js";
 import {
   ListConstraintsSchema,
   ListConstraintsValidationSchema,
+  ListConstraintsCodeModeValidationSchema,
   ListConstraintsOutputSchema,
 } from "../../schemas/schema.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
@@ -52,10 +54,15 @@ export function createListConstraintsTool(
     outputSchema: ListConstraintsOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("List Constraints"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = ListConstraintsValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? ListConstraintsCodeModeValidationSchema.parse(params)
+          : ListConstraintsValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -63,17 +70,24 @@ export function createListConstraintsTool(
       try {
         let resolvedInputSchema: string | undefined;
         if (input.schema !== undefined) {
-          const resolved = await resolveSwappedSchemaAndTable(
-            adapter,
-            input.schema,
-            input.table,
-          );
-          resolvedInputSchema = resolved.resolvedInputSchema;
-          input = {
-            ...input,
-            table: resolved.tableInput,
-            schema: resolved.schemaInput,
-          };
+          if (isCodeMode) {
+            const resolved = await resolveSwappedSchemaAndTable(
+              adapter,
+              input.schema,
+              input.table,
+            );
+            resolvedInputSchema = resolved.resolvedInputSchema;
+            input = {
+              ...input,
+              table: resolved.tableInput,
+              schema: resolved.schemaInput,
+            };
+          } else {
+            resolvedInputSchema = await resolveExplicitSchema(
+              adapter,
+              input.schema,
+            );
+          }
         }
 
         try {

@@ -512,15 +512,42 @@ describe("Core Tools - Alter Table", () => {
         })) as { success: boolean };
         expect(caseCol.success).toBe(true);
 
-        const aliasAdd = (await tools.get("sqlite_alter_table")?.({
+        const directCoerced = (await tools.get("sqlite_alter_table")?.({
           tableName: "edge_defaults",
           op: "ADD_COLUMN",
           col: "score",
           dataType: "INTEGER",
           nullable: "false",
           default: 10,
+        })) as { success: boolean; code: string };
+        expect(directCoerced.success).toBe(false);
+        expect(directCoerced.code).toBe("VALIDATION_ERROR");
+
+        const aliasAdd = (await tools.get("sqlite_alter_table")?.({
+          tableName: "edge_defaults",
+          op: "add_column",
+          col: "score",
+          dataType: "INTEGER",
+          nullable: false,
+          default: 10,
         })) as { success: boolean };
         expect(aliasAdd.success).toBe(true);
+
+        const alterDef = adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_alter_table");
+        const cmAliasAdd = (await alterDef?.handler(
+          {
+            tableName: "edge_defaults",
+            op: "ADD_COLUMN",
+            col: "score_cm",
+            dataType: "INTEGER",
+            nullable: "false",
+            default: 20,
+          },
+          { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+        )) as { success: boolean };
+        expect(cmAliasAdd.success).toBe(true);
       });
     });
   });

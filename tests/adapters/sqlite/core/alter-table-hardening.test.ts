@@ -117,16 +117,44 @@ describe("Core Tools - Alter Table Hardening", () => {
     expect(noDefault.success).toBe(false);
     expect(noDefault.code).toBe("SQLITE_LIMITATION");
 
-    const withDefault = (await tools.get("sqlite_alter_table")?.({
+    const directNumBool = (await tools.get("sqlite_alter_table")?.({
       table: "inline_nn_tbl",
       operation: "add_column",
       column: "good_nn",
       type: "INTEGER NOT NULL",
       nullable: 0,
       defaultValue: 7,
+    })) as { success: boolean; code: string };
+    expect(directNumBool.success).toBe(false);
+    expect(directNumBool.code).toBe("VALIDATION_ERROR");
+
+    const withDefault = (await tools.get("sqlite_alter_table")?.({
+      table: "inline_nn_tbl",
+      operation: "add_column",
+      column: "good_nn",
+      type: "INTEGER NOT NULL",
+      nullable: false,
+      defaultValue: 7,
     })) as { success: boolean; sql: string };
     expect(withDefault.success).toBe(true);
     expect(withDefault.sql).not.toContain("NOT NULL NOT NULL");
+
+    const alterDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_alter_table");
+    const cmWithDefault = (await alterDef?.handler(
+      {
+        table: "inline_nn_tbl",
+        operation: "add_column",
+        column: "good_nn_cm",
+        type: "INTEGER NOT NULL",
+        nullable: 0,
+        defaultValue: 9,
+      },
+      { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+    )) as { success: boolean; sql: string };
+    expect(cmWithDefault.success).toBe(true);
+    expect(cmWithDefault.sql).not.toContain("NOT NULL NOT NULL");
   });
 
   it("should format ArrayBuffer, DataView, Date, and BigInt defaultValues accurately", async () => {
@@ -282,25 +310,12 @@ describe("Core Tools - Alter Table Hardening", () => {
     );
   });
 
-  it("should support yes/no/on/off boolean coercion, container/tuple unwrapping, outer-quoted table.column resolution, and dotted table.column shorthand", async () => {
+  it("should gate yes/no/on/off boolean coercion, container/tuple unwrapping, and dotted table.column shorthand behind isCodeMode while keeping outer-quoted table.column resolution", async () => {
     await adapter.executeWriteQuery(
       "CREATE TABLE flex_alter (id INTEGER PRIMARY KEY, c1 TEXT, c2 TEXT)",
     );
 
-    // yes/no/on/off coercion on nullable and notNull + bracketed operation
-    const addNotNullViaYes = (await tools.get("sqlite_alter_table")?.({
-      table: ["flex_alter"],
-      tableName: "   ",
-      operation: "[add-col]",
-      column: new Set(["c3"]),
-      type: ["TEXT"],
-      notNull: "yes",
-      defaultValue: "v3",
-    })) as { success: boolean; sql: string };
-    expect(addNotNullViaYes.success).toBe(true);
-    expect(addNotNullViaYes.sql).toContain("NOT NULL DEFAULT 'v3'");
-
-    // Outer-quoted "table.col" and "schema.table.col" for existing columns
+    // Outer-quoted "table.col" and "schema.table.col" for existing columns work in Direct MCP
     const renameQuotedQual = (await tools.get("sqlite_alter_table")?.({
       table: "flex_alter",
       operation: "rename_column",
@@ -316,46 +331,104 @@ describe("Core Tools - Alter Table Hardening", () => {
     })) as { success: boolean };
     expect(dropQuotedQual.success).toBe(true);
 
-    // Operation-first tuple and Map input
-    const opFirstAdd = (await tools.get("sqlite_alter_table")?.([
-      "add_column",
-      "flex_alter",
-      "c4",
-      "INTEGER",
-      "no",
-      42,
-    ])) as { success: boolean; sql: string };
+    // Direct MCP rejects Code Mode containers, bracketed ops, yes/no coercion, tuples, and table.col shorthand
+    for (const badDirect of [
+      {
+        table: ["flex_alter"],
+        tableName: "   ",
+        operation: "[add-col]",
+        column: new Set(["c3"]),
+        type: ["TEXT"],
+        notNull: "yes",
+        defaultValue: "v3",
+      },
+      ["add_column", "flex_alter", "c4", "INTEGER", "no", 42],
+      new Map<string, unknown>([
+        ["operation", "drop_column"],
+        ["column", "flex_alter.c1_renamed"],
+      ]),
+      {
+        table: "flex_alter.c5",
+        operation: "add_column",
+        column: "TEXT",
+      },
+    ]) {
+      const directRes = (await tools.get("sqlite_alter_table")?.(
+        badDirect,
+      )) as { success: boolean; code: string };
+      expect(directRes.success).toBe(false);
+      expect(["VALIDATION_ERROR", "DATABASE_NOT_FOUND"]).toContain(
+        directRes.code,
+      );
+    }
+
+    const alterDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_alter_table");
+    const cmCtx = { scopes: ["read", "write", "admin"], isCodeMode: true } as never;
+
+    // yes/no/on/off coercion on nullable and notNull + bracketed operation in Code Mode
+    const addNotNullViaYes = (await alterDef?.handler(
+      {
+        table: ["flex_alter"],
+        tableName: "   ",
+        operation: "[add-col]",
+        column: new Set(["c3"]),
+        type: ["TEXT"],
+        notNull: "yes",
+        defaultValue: "v3",
+      },
+      cmCtx,
+    )) as { success: boolean; sql: string };
+    expect(addNotNullViaYes.success).toBe(true);
+    expect(addNotNullViaYes.sql).toContain("NOT NULL DEFAULT 'v3'");
+
+    // Operation-first tuple and Map input in Code Mode
+    const opFirstAdd = (await alterDef?.handler(
+      ["add_column", "flex_alter", "c4", "INTEGER", "no", 42],
+      cmCtx,
+    )) as { success: boolean; sql: string };
     expect(opFirstAdd.success).toBe(true);
     expect(opFirstAdd.sql).toContain("NOT NULL DEFAULT 42");
 
-    // Omitted table with dotted column ("flex_alter.c4")
-    const dropFromDottedCol = (await tools.get("sqlite_alter_table")?.(
+    // Omitted table with dotted column ("flex_alter.c4") in Code Mode
+    const dropFromDottedCol = (await alterDef?.handler(
       new Map<string, unknown>([
         ["operation", "drop_column"],
         ["column", "flex_alter.c4"],
       ]),
+      cmCtx,
     )) as { success: boolean };
     expect(dropFromDottedCol.success).toBe(true);
 
-    // Shorthand table="flex_alter.c5" for add_column / rename_column / drop_column
-    const shorthandAdd = (await tools.get("sqlite_alter_table")?.({
-      table: "flex_alter.c5",
-      operation: "add_column",
-      column: "TEXT",
-    })) as { success: boolean };
+    // Shorthand table="flex_alter.c5" for add_column / rename_column / drop_column in Code Mode
+    const shorthandAdd = (await alterDef?.handler(
+      {
+        table: "flex_alter.c5",
+        operation: "add_column",
+        column: "TEXT",
+      },
+      cmCtx,
+    )) as { success: boolean };
     expect(shorthandAdd.success).toBe(true);
 
-    const shorthandRename = (await tools.get("sqlite_alter_table")?.({
-      table: "flex_alter.c5",
-      operation: "rename_column",
-      column: "c5_v2",
-    })) as { success: boolean };
+    const shorthandRename = (await alterDef?.handler(
+      {
+        table: "flex_alter.c5",
+        operation: "rename_column",
+        column: "c5_v2",
+      },
+      cmCtx,
+    )) as { success: boolean };
     expect(shorthandRename.success).toBe(true);
 
-    const shorthandDrop = (await tools.get("sqlite_alter_table")?.({
-      table: "flex_alter.c5_v2",
-      operation: "drop_column",
-    })) as { success: boolean };
+    const shorthandDrop = (await alterDef?.handler(
+      {
+        table: "flex_alter.c5_v2",
+        operation: "drop_column",
+      },
+      cmCtx,
+    )) as { success: boolean };
     expect(shorthandDrop.success).toBe(true);
   });
 });

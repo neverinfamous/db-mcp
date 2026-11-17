@@ -1,4 +1,8 @@
-import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   cleanSchemaStr,
@@ -10,7 +14,12 @@ import {
   stripBlankTableAliases,
   stripNullFields,
 } from "./tables-preprocess.js";
+import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
 import { unwrapManageTableFields } from "./tables-manage-preprocess.js";
+import {
+  INVALID_ALTER_TABLE_INPUT,
+  hasDirtyAlterTableNode,
+} from "./constraints-alter-direct-preprocess.js";
 
 const VALID_ALTER_OPS = new Set([
   "add_column",
@@ -99,6 +108,49 @@ export const normalizeOperation = (val: unknown): unknown => {
 export const normalizeNullAlterOperation = (val: unknown): unknown =>
   val === null ? undefined : normalizeOperation(val);
 
+const hasOwnProto = (val: object): boolean =>
+  Object.hasOwn(val, "__proto__") ||
+  Object.getOwnPropertyNames(val).includes("__proto__");
+
+function hasDirtyTopLevelAlterContainer(val: unknown): boolean {
+  if (val === null || val === undefined || typeof val !== "object") {
+    return true;
+  }
+  if (isNonPlainObject(val)) {
+    return true;
+  }
+  if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
+    return true;
+  }
+  if (Array.isArray(val)) {
+    return hasExtraContainerProperties(val, true);
+  }
+  if (isSetLike(val)) {
+    return hasExtraContainerProperties(val, false);
+  }
+  if (isMapLike(val)) {
+    if (hasExtraContainerProperties(val, false)) {
+      return true;
+    }
+    for (const entry of val) {
+      if (!Array.isArray(entry) || entry.length !== 2) {
+        return true;
+      }
+      const key: unknown = entry[0];
+      if (
+        typeof key === "symbol" ||
+        typeof key === "function" ||
+        (typeof key === "object" && key !== null) ||
+        key === "__proto__"
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return !isPlainZeroArgObject(val);
+}
+
 export const unwrapAlterTableParams = (val: unknown): unknown => {
   if (isMapLike(val)) {
     return mapToRecord(val);
@@ -117,11 +169,14 @@ export const unwrapAlterTableParams = (val: unknown): unknown => {
   ) {
     const tVal = val["table"];
     if (isMapLike(tVal)) {
+      if (hasDirtyTopLevelAlterContainer(tVal)) return INVALID_ALTER_TABLE_INPUT;
       return mapToRecord(tVal);
     }
     if (Array.isArray(tVal)) {
+      if (hasDirtyTopLevelAlterContainer(tVal)) return INVALID_ALTER_TABLE_INPUT;
       tupleArr = tVal;
     } else if (isSetLike(tVal)) {
+      if (hasDirtyTopLevelAlterContainer(tVal)) return INVALID_ALTER_TABLE_INPUT;
       tupleArr = Array.from(tVal);
     }
   }
@@ -129,17 +184,36 @@ export const unwrapAlterTableParams = (val: unknown): unknown => {
     if (tupleArr.length === 0) return {};
     if (tupleArr.length === 1) {
       const single = tupleArr[0];
-      if (isMapLike(single)) return mapToRecord(single);
+      if (isMapLike(single)) {
+        if (hasDirtyTopLevelAlterContainer(single)) {
+          return INVALID_ALTER_TABLE_INPUT;
+        }
+        return mapToRecord(single);
+      }
       if (Array.isArray(single) || isSetLike(single)) {
+        if (hasDirtyTopLevelAlterContainer(single)) {
+          return INVALID_ALTER_TABLE_INPUT;
+        }
         return unwrapAlterTableParams(single);
       }
-      if (typeof single === "object" && single !== null) return single;
+      if (isPlainZeroArgObject(single)) return single;
+      if (typeof single === "object" && single !== null) {
+        return INVALID_ALTER_TABLE_INPUT;
+      }
       return { table: single };
     }
     const last = tupleArr[tupleArr.length - 1];
+    if (
+      isRecord(last) &&
+      !isSetLike(last) &&
+      !isNonPlainObject(last) &&
+      (hasDirtyTopLevelAlterContainer(last) || hasDirtyAlterTableNode(last, true))
+    ) {
+      return INVALID_ALTER_TABLE_INPUT;
+    }
     const trailingOpts = isMapLike(last)
       ? mapToRecord(last)
-      : isRecord(last) && !isSetLike(last) && !isNonPlainObject(last)
+      : isPlainZeroArgObject(last)
         ? last
         : undefined;
     const pos =
@@ -204,20 +278,22 @@ export const unwrapAlterTableParams = (val: unknown): unknown => {
 };
 
 export const preprocessAlterTableInput = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-alter-table-input");
+  if (hasDirtyTopLevelAlterContainer(val)) {
+    return INVALID_ALTER_TABLE_INPUT;
   }
   const unwrapped = unwrapAlterTableParams(val);
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-alter-table-input");
-  }
-  const resolved = resolveAliasesMoved(unwrapped, ALTER_TABLE_ALIAS_MAP);
   if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped) ||
+    hasDirtyAlterTableNode(unwrapped, true)
   ) {
-    const rec: Record<string, unknown> = { ...resolved };
+    return INVALID_ALTER_TABLE_INPUT;
+  }
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, ALTER_TABLE_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
     const hadExplicitNullDefault = rec["defaultValue"] === null;
     stripNullFields(rec, [
       "table",
