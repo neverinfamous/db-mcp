@@ -340,7 +340,7 @@ export const JsonDiffPostPreprocessSchema = z
   .strict();
 
 export const JsonDiffValidationSchema = z.preprocess(
-  preprocessJsonDiffInput,
+  (val) => preprocessJsonDiffInput(val, false),
   JsonDiffPostPreprocessSchema,
 );
 

@@ -20,6 +20,7 @@ import { isJsonbSupported } from "../../json-utils.js";
 import {
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
+  unwrapJsonTupleOrMapParams,
 } from "./helpers.js";
 import {
   resolveConvenienceTableTarget,
@@ -27,9 +28,13 @@ import {
 } from "../core/convenience-schemas.js";
 import {
   JsonDiffSchema,
+  JsonDiffPostPreprocessSchema,
   JsonDiffValidationSchema,
   JsonDiffOutputSchema,
   prepareJsonDiffForShift,
+  preprocessJsonDiffInput,
+  unwrapCleanJsonTupleOrMap,
+  type JsonDiffInput,
 } from "../../schemas/json.js";
 import {
   validateJsonDiffPath,
@@ -61,14 +66,40 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: JsonDiffOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("JSON Diff"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
-        const pre = prepareJsonDiffForShift(params);
-        const aliasedParams =
-          typeof pre === "symbol"
-            ? pre
-            : await resolveDottedTableColumnParam(adapter, pre);
-        const input = JsonDiffValidationSchema.parse(aliasedParams);
+        let input: JsonDiffInput;
+        if (isCodeMode) {
+          const unwrapped = unwrapCleanJsonTupleOrMap(
+            params,
+            "diff",
+            unwrapJsonTupleOrMapParams,
+          );
+          if (typeof unwrapped === "symbol") {
+            input = JsonDiffValidationSchema.parse(unwrapped);
+          } else {
+            const pre = prepareJsonDiffForShift(unwrapped, true);
+            if (typeof pre === "symbol") {
+              input = JsonDiffValidationSchema.parse(pre);
+            } else {
+              const aliasedParams = await resolveDottedTableColumnParam(
+                adapter,
+                pre,
+              );
+              input = JsonDiffPostPreprocessSchema.parse(
+                preprocessJsonDiffInput(aliasedParams, true),
+              );
+            }
+          }
+        } else {
+          const pre = preprocessJsonDiffInput(params, false);
+          if (typeof pre === "symbol") {
+            input = JsonDiffValidationSchema.parse(pre);
+          } else {
+            input = JsonDiffPostPreprocessSchema.parse(pre);
+          }
+        }
 
         const effectiveLimit = Math.min(input.limit, MAX_LIMIT);
         if (effectiveLimit < 1) {
@@ -78,10 +109,18 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
         validateJsonDiffPath(input.path1, "path1");
         validateJsonDiffPath(input.path2, "path2");
 
-        const tableError = await validateConvenienceTableExists(adapter, input.table);
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         if (tableError) return tableError;
 
-        const resolvedTarget = await resolveConvenienceTableTarget(adapter, input.table);
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         const table = resolvedTarget.safeTable;
         const { safeColumn: column, normalizedConditions } =
           await resolveValidatedColumnAndConditions(

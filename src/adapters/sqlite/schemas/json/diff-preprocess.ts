@@ -1,23 +1,20 @@
 /**
  * JSON Diff Preprocessing Helpers
  *
- * Implements clean tuple/Map unwrapping, dirty-container & own-`__proto__` guards,
- * alias promotion, single-element container unwrapping, `paths` resolution,
- * schema+table folding, and condition polymorphism normalization for `sqlite_json_diff`.
+ * Implements dirty-container & own-`__proto__` guards, alias promotion,
+ * single-element container unwrapping, `paths` resolution, schema+table folding,
+ * Code Mode gating, and condition polymorphism normalization for `sqlite_json_diff`.
  */
 
+import { resolveConditionsPolymorphism } from "../../../../utils/conditions-polymorphism.js";
 import { isArrayBuffer, isRecord } from "../../../../utils/type-guards.js";
+import { applySchemaToTable } from "../core/upsert-and-batch-coercion.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
-import { preprocessTableParams } from "../../tools/core/convenience-schemas.js";
-import {
-  resolveConditionsPolymorphism,
-  unwrapJsonTupleOrMapParams,
-} from "../../tools/json-operations/helpers.js";
 import { promoteAliasGroups } from "./admin-collection-coercers.js";
-import { unwrapCleanJsonTupleOrMap } from "./array-append-preprocess.js";
 import { splitTopLevelCommaPaths } from "./core.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { hasDirtyContainer } from "./validate-extract-preprocess.js";
+import { isMapLike, isSetLike } from "./validate-merge-preprocess.js";
 import {
   JSON_DIFF_ALIAS_GROUPS,
   coerceDiffBoolean,
@@ -56,23 +53,13 @@ const CONDITION_KEYS = new Set<string>([
   "where_clause",
 ]);
 
-function isSetLike(val: unknown): val is Iterable<unknown> {
-  if (val === null || typeof val !== "object") {
-    return false;
+function hasDirtyObjectMeta(obj: object): boolean {
+  if (Object.getOwnPropertySymbols(obj).length > 0) {
+    return true;
   }
   return (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  );
-}
-
-function isMapLike(val: unknown): val is Iterable<[unknown, unknown]> {
-  if (val === null || typeof val !== "object") {
-    return false;
-  }
-  return (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
+    Object.prototype.hasOwnProperty.call(obj, "__proto__") ||
+    Object.getOwnPropertyNames(obj).includes("__proto__")
   );
 }
 
@@ -82,38 +69,20 @@ function isSafeTopLevelPlainObject(
   if (val === null || typeof val !== "object") {
     return false;
   }
-  if (Array.isArray(val) || isSetLike(val) || isMapLike(val)) {
-    return false;
-  }
-  if (ArrayBuffer.isView(val) || isArrayBuffer(val)) {
-    return false;
-  }
-  if (isDisallowedValueObject(val) || !isRecord(val)) {
-    return false;
-  }
-  const proto: unknown = Object.getPrototypeOf(val);
-  if (proto !== Object.prototype && proto !== null) {
-    return false;
-  }
-  if (Object.getOwnPropertySymbols(val).length > 0) {
-    return false;
-  }
   if (
-    Object.prototype.hasOwnProperty.call(val, "__proto__") ||
-    Object.getOwnPropertyNames(val).includes("__proto__")
+    Array.isArray(val) ||
+    isSetLike(val) ||
+    isMapLike(val) ||
+    ArrayBuffer.isView(val) ||
+    isArrayBuffer(val) ||
+    isDisallowedValueObject(val) ||
+    !isRecord(val)
   ) {
     return false;
   }
-  return true;
-}
-
-function hasDirtyObjectMeta(obj: object): boolean {
-  if (Object.getOwnPropertySymbols(obj).length > 0) {
-    return true;
-  }
+  const proto: unknown = Object.getPrototypeOf(val);
   return (
-    Object.prototype.hasOwnProperty.call(obj, "__proto__") ||
-    Object.getOwnPropertyNames(obj).includes("__proto__")
+    (proto === Object.prototype || proto === null) && !hasDirtyObjectMeta(val)
   );
 }
 
@@ -148,7 +117,7 @@ function hasDeepDirtyDiffValue(
   stack = new WeakSet(),
 ): boolean {
   if (val === null || typeof val !== "object") {
-    return false;
+    return typeof val === "symbol" || typeof val === "function";
   }
   if (stack.has(val)) {
     return true;
@@ -186,7 +155,8 @@ function hasDeepDirtyDiffValue(
     stack.add(val);
     for (const [k, v] of Array.from(val)) {
       if (
-        hasDeepDirtyDiffValue(k, inConditionContext, stack) ||
+        typeof k !== "string" ||
+        k === "__proto__" ||
         hasDeepDirtyDiffValue(v, inConditionContext, stack)
       ) {
         stack.delete(val);
@@ -272,24 +242,65 @@ function unwrapSingleStringArrayOrSetFields(
   }
 }
 
-function normalizeConditionContainers(safe: Record<string, unknown>): void {
-  if (isSetLike(safe["conditions"])) {
-    defineProp(safe, "conditions", Array.from(safe["conditions"]));
-  } else if (isMapLike(safe["conditions"])) {
-    defineProp(safe, "conditions", [
-      Object.fromEntries(Array.from(safe["conditions"])),
-    ]);
+function hasDisallowedDirectConditionContainer(val: unknown): boolean {
+  if (isMapLike(val) || isSetLike(val)) {
+    return true;
   }
+  return Array.isArray(val) && val.some((item) => isMapLike(item));
+}
 
-  if (isSetLike(safe["whereClause"])) {
-    defineProp(safe, "whereClause", Array.from(safe["whereClause"]));
-  } else if (isMapLike(safe["whereClause"])) {
-    defineProp(
-      safe,
-      "whereClause",
-      Object.fromEntries(Array.from(safe["whereClause"])),
-    );
+function mapConditionItem(item: unknown): unknown {
+  return isMapLike(item) ? Object.fromEntries(Array.from(item)) : item;
+}
+
+function normalizeConditionSlot(val: unknown): unknown {
+  if (isSetLike(val)) {
+    return Array.from(val).map(mapConditionItem);
   }
+  if (isMapLike(val)) {
+    return Object.fromEntries(Array.from(val));
+  }
+  if (Array.isArray(val)) {
+    const items: unknown[] = val;
+    if (items.some((item) => isMapLike(item))) {
+      return items.map(mapConditionItem);
+    }
+  }
+  return val;
+}
+
+function normalizeConditionContainers(safe: Record<string, unknown>): void {
+  if (Object.hasOwn(safe, "conditions")) {
+    defineProp(safe, "conditions", normalizeConditionSlot(safe["conditions"]));
+  }
+  if (Object.hasOwn(safe, "whereClause")) {
+    defineProp(safe, "whereClause", normalizeConditionSlot(safe["whereClause"]));
+  }
+}
+
+function applyDirectConditionStringPolymorphism(
+  safe: Record<string, unknown>,
+): Record<string, unknown> {
+  const target: Record<string, unknown> = { ...safe };
+  if (typeof target["conditions"] === "string") {
+    try {
+      const parsed: unknown = JSON.parse(target["conditions"]);
+      if (!Array.isArray(parsed) && !isRecord(parsed)) {
+        defineProp(target, "whereClause", target["conditions"]);
+        Reflect.deleteProperty(target, "conditions");
+      }
+    } catch {
+      defineProp(target, "whereClause", target["conditions"]);
+      Reflect.deleteProperty(target, "conditions");
+    }
+  } else if (
+    target["whereClause"] !== undefined &&
+    (Array.isArray(target["whereClause"]) || isRecord(target["whereClause"]))
+  ) {
+    defineProp(target, "conditions", target["whereClause"]);
+    Reflect.deleteProperty(target, "whereClause");
+  }
+  return target;
 }
 
 function parsePathsInput(rawPaths: unknown): unknown {
@@ -344,14 +355,17 @@ function resolveDiffPathsField(safe: Record<string, unknown>): void {
 
 /**
  * [INTENT] Pre-shift preparation for `sqlite_json_diff`:
- * - Unwraps clean positional Array/Set tuples and Maps (`unwrapCleanJsonTupleOrMap`)
  * - Rejects dirty containers, non-plain objects, Symbols, and own `__proto__`
  * - Promotes all canonical + snake_case aliases and strips `null`s
  * - Unwraps clean 1-element `Array`/`Set` string fields
- * - Folds non-blank `schema` + `table` identically to `preprocessTableParams`
+ * - Gates `[schema, table]` unpacking, `main`/`temp` swaps, and Map/Set condition containers behind `isCodeMode === true`
+ * - Folds non-blank `schema` + `table` via `applySchemaToTable`
  * - Applies condition/whereClause polymorphism and resolves `paths` into `path1`/`path2`
  */
-export function prepareJsonDiffForShift(rawVal: unknown): unknown {
+export function prepareJsonDiffForShift(
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown {
   if (rawVal === undefined) {
     return {};
   }
@@ -359,20 +373,12 @@ export function prepareJsonDiffForShift(rawVal: unknown): unknown {
     return INVALID_JSON_CORE_INPUT;
   }
 
-  const unwrapped = unwrapCleanJsonTupleOrMap(
-    rawVal,
-    "diff",
-    unwrapJsonTupleOrMapParams,
-  );
-  if (unwrapped === INVALID_JSON_CORE_INPUT) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-  if (!isSafeTopLevelPlainObject(unwrapped) || hasDeepDirtyDiffValue(unwrapped)) {
+  if (!isSafeTopLevelPlainObject(rawVal) || hasDeepDirtyDiffValue(rawVal)) {
     return INVALID_JSON_CORE_INPUT;
   }
 
   const safe: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(unwrapped)) {
+  for (const [key, value] of Object.entries(rawVal)) {
     defineProp(safe, key, value);
   }
 
@@ -386,26 +392,48 @@ export function prepareJsonDiffForShift(rawVal: unknown): unknown {
 
   unwrapSingleStringArrayOrSetFields(safe);
 
-  const rawTable = safe["table"];
-  const hasTwoPartTupleTable =
-    (Array.isArray(rawTable) && rawTable.length === 2) ||
-    (isSetLike(rawTable) && Array.from(rawTable).length === 2);
-  if (
-    (typeof safe["schema"] === "string" &&
-      safe["schema"].trim() !== "" &&
-      typeof rawTable === "string" &&
-      rawTable.trim() !== "") ||
-    (safe["schema"] === undefined && hasTwoPartTupleTable)
-  ) {
-    const folded = preprocessTableParams(safe);
-    if (isRecord(folded) && typeof folded["table"] === "string") {
-      defineProp(safe, "table", folded["table"]);
-      Reflect.deleteProperty(safe, "schema");
+  if (!isCodeMode) {
+    for (const condKey of ["conditions", "whereClause"] as const) {
+      if (
+        Object.hasOwn(safe, condKey) &&
+        hasDisallowedDirectConditionContainer(safe[condKey])
+      ) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+    }
+  } else if (safe["schema"] === undefined) {
+    const rawTable = safe["table"];
+    const tuple = Array.isArray(rawTable)
+      ? rawTable
+      : isSetLike(rawTable)
+        ? Array.from(rawTable)
+        : undefined;
+    if (
+      tuple?.length === 2 &&
+      typeof tuple[0] === "string" &&
+      typeof tuple[1] === "string"
+    ) {
+      defineProp(safe, "schema", tuple[0]);
+      defineProp(safe, "table", tuple[1]);
     }
   }
 
-  normalizeConditionContainers(safe);
-  const poly = resolveConditionsPolymorphism(safe);
+  if (
+    typeof safe["schema"] === "string" &&
+    safe["schema"].trim() !== "" &&
+    typeof safe["table"] === "string" &&
+    safe["table"].trim() !== ""
+  ) {
+    applySchemaToTable(safe, isCodeMode);
+    Reflect.deleteProperty(safe, "schema");
+  }
+
+  if (isCodeMode) {
+    normalizeConditionContainers(safe);
+  }
+  const poly = isCodeMode
+    ? resolveConditionsPolymorphism(safe)
+    : applyDirectConditionStringPolymorphism(safe);
   if (!isRecord(poly)) {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -421,8 +449,11 @@ export function prepareJsonDiffForShift(rawVal: unknown): unknown {
  * Delegates structural normalization to `prepareJsonDiffForShift`, then
  * coerces `limit`, `offset`, and `onlyDifferences`.
  */
-export function preprocessJsonDiffInput(rawVal: unknown): unknown {
-  const prepared = prepareJsonDiffForShift(rawVal);
+export function preprocessJsonDiffInput(
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown {
+  const prepared = prepareJsonDiffForShift(rawVal, isCodeMode);
   if (typeof prepared === "symbol" || !isRecord(prepared)) {
     return INVALID_JSON_CORE_INPUT;
   }

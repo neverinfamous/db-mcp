@@ -34,7 +34,9 @@ import {
   JSON_DIFF_ONLY_DIFF_ALIASES,
   prepareJsonDiffForShift,
   preprocessJsonDiffInput,
+  unwrapCleanJsonTupleOrMap,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
+import { unwrapJsonTupleOrMapParams } from "../../../../../src/adapters/sqlite/tools/json-operations/helpers.js";
 import { INVALID_JSON_CORE_INPUT } from "../../../../../src/adapters/sqlite/schemas/json/core-preprocess.js";
 
 type BackendKind = "native" | "wasm";
@@ -386,7 +388,7 @@ describe("Dual-schema MCP registration contract (sqlite_json_diff)", () => {
     expect(parsed.path1).toBe("$.before");
     expect(parsed.path2).toBe("$.after");
 
-    // Clean Set, JSON array string, Map, and positional tuples
+    // Clean Set paths & scalar coercions remain accepted in direct validation
     expect(
       JsonDiffValidationSchema.parse({
         table: "diff_docs",
@@ -402,34 +404,108 @@ describe("Dual-schema MCP registration contract (sqlite_json_diff)", () => {
       onlyDifferences: true,
     });
 
-    const mapParsed = JsonDiffValidationSchema.parse(
+    // Direct MCP (isCodeMode = false) rejects tuples, Maps, [schema, table], Map/Set conditions,
+    // and preserves literal schema/table without swapping main/temp.
+    for (const directReject of [
+      ["diff_docs", "doc", "$.before", "$.after"],
       new Map<string, unknown>([
         ["table", "diff_docs"],
         ["column", "doc"],
         ["paths", '["$.a","$.b"]'],
+      ]),
+      {
+        table: ["aux_diff", "aux_docs"],
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+      },
+      {
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+        conditions: new Map<string, unknown>([["id", 1]]),
+      },
+      {
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      },
+      {
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+        whereClause: new Map<string, unknown>([["id", 1]]),
+      },
+    ]) {
+      expect(JsonDiffValidationSchema.safeParse(directReject).success).toBe(
+        false,
+      );
+    }
+
+    expect(
+      preprocessJsonDiffInput({
+        schema: "diff_docs",
+        table: "main",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+      }),
+    ).toEqual({
+      table: "diff_docs.main",
+      column: "doc",
+      path1: "$.before",
+      path2: "$.after",
+    });
+
+    // Direct mode does not unpack trailing option objects out of conditions
+    expect(
+      JsonDiffValidationSchema.safeParse({
+        table: "diff_docs",
+        conditions: { column: "doc", path1: "$.before", path2: "$.after" },
+      }).success,
+    ).toBe(false);
+
+    // Code Mode (isCodeMode = true) unwraps Maps, tuples, [schema, table], Map/Set conditions, and swaps main/temp idempotently
+    const unwrappedMap = unwrapCleanJsonTupleOrMap(
+      new Map<string, unknown>([
+        ["schema", "diff_docs"],
+        ["table", "main"],
+        ["column", "doc"],
+        ["paths", '["$.a","$.b"]'],
+        ["conditions", new Map<string, unknown>([["id", 1]])],
         ["onlyDifferences", "off"],
         ["offset", -0],
       ]),
+      "diff",
+      unwrapJsonTupleOrMapParams,
     );
+    const cmMapPre = preprocessJsonDiffInput(unwrappedMap, true);
+    expect(preprocessJsonDiffInput(cmMapPre, true)).toEqual(cmMapPre);
+    const mapParsed = JsonDiffPostPreprocessSchema.parse(cmMapPre);
     expect(mapParsed).toMatchObject({
-      table: "diff_docs",
+      table: "main.diff_docs",
       column: "doc",
       path1: "$.a",
       path2: "$.b",
+      conditions: [{ column: "id", operator: "=", value: 1 }],
       onlyDifferences: false,
       offset: 0,
     });
     expect(Object.is(mapParsed.offset, 0)).toBe(true);
 
-    expect(
-      JsonDiffValidationSchema.parse([
-        "diff_docs",
-        "doc",
-        "$.before",
-        "$.after",
-      ]),
-    ).toMatchObject({
-      table: "diff_docs",
+    const unwrappedTuple = unwrapCleanJsonTupleOrMap(
+      [["aux_diff", "aux_docs"], "doc", "$.before", "$.after"],
+      "diff",
+      unwrapJsonTupleOrMapParams,
+    );
+    const cmTuplePre = preprocessJsonDiffInput(unwrappedTuple, true);
+    expect(preprocessJsonDiffInput(cmTuplePre, true)).toEqual(cmTuplePre);
+    expect(JsonDiffPostPreprocessSchema.parse(cmTuplePre)).toMatchObject({
+      table: "aux_diff.aux_docs",
       column: "doc",
       path1: "$.before",
       path2: "$.after",
@@ -894,6 +970,45 @@ describe.each<BackendKind>(["native", "wasm"])(
             },
             code: "MALFORMED_JSON",
           },
+          {
+            label: "direct MCP rejects shifted dotted table.column",
+            args: {
+              table: "diff_docs.doc",
+              column: "$.before",
+              path1: "$.after",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "direct MCP rejects omitted-column dotted table.column",
+            args: {
+              table: "diff_docs.doc",
+              path1: "$.before",
+              path2: "$.after",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "direct MCP rejects swapped table.main",
+            args: {
+              table: "diff_docs.main",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+            },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            label: "direct MCP rejects swapped schema+main",
+            args: {
+              schema: "diff_docs",
+              table: "main",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+            },
+            code: "TABLE_NOT_FOUND",
+          },
         ];
 
         for (const tc of negativeCases) {
@@ -965,6 +1080,80 @@ describe.each<BackendKind>(["native", "wasm"])(
           await api.json.diff("diff_docs.doc", "$.before", "$.after", true),
         );
         expect(cmDottedCol["rowCount"]).toBe(2);
+
+        // 6. Direct handler vs isCodeMode: true gating for tuples, Maps, dotted table.column, and swapped schemas
+        const diffTool = adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_json_diff");
+        expect(diffTool).toBeDefined();
+        const directCtx: RequestContext = {
+          timestamp: new Date(),
+          requestId: `diff-direct-${backend}`,
+        };
+        const cmCtx: RequestContext = { ...directCtx, isCodeMode: true };
+        if (diffTool) {
+          for (const gatedCase of [
+            ["diff_docs", "doc", "$.before", "$.after"],
+            new Map<string, unknown>([
+              ["table", "diff_docs"],
+              ["column", "doc"],
+              ["path1", "$.before"],
+              ["path2", "$.after"],
+            ]),
+            {
+              table: ["aux_diff", "aux_docs"],
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+            },
+            {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              conditions: new Map<string, unknown>([["id", 2]]),
+            },
+            {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              conditions: new Set([{ column: "id", operator: "=", value: 2 }]),
+            },
+            {
+              schema: "diff_docs",
+              table: "main",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+            },
+            {
+              table: "diff_docs.main",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+            },
+            {
+              table: "diff_docs.doc",
+              column: "$.before",
+              path1: "$.after",
+            },
+            {
+              table: "diff_docs.doc",
+              path1: "$.before",
+              path2: "$.after",
+            },
+          ]) {
+            expect(
+              await diffTool.handler(gatedCase, directCtx),
+              `direct reject: ${JSON.stringify(gatedCase)}`,
+            ).toMatchObject({ success: false });
+            expect(
+              await diffTool.handler(gatedCase, cmCtx),
+              `code mode accept: ${JSON.stringify(gatedCase)}`,
+            ).toMatchObject({ success: true });
+          }
+        }
       } finally {
         await mcp.close();
         await cleanup();
