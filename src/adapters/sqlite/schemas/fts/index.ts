@@ -6,9 +6,13 @@ export {
 } from "./helpers-and-outputs.js";
 export {
   FTS_CREATE_OPTIONAL_NULLABLE_KEYS,
+  FtsCreateCodeModeValidationSchema,
+  FtsCreateDirectPostPreprocessSchema,
   FtsCreatePostPreprocessSchema,
   FtsCreateSchema,
   FtsCreateValidationSchema,
+  INVALID_FTS_CREATE_INPUT,
+  preprocessFtsCreateDirectParams,
   resolveFtsCreateAliases,
   type FtsCreateInput,
 } from "./create.js";

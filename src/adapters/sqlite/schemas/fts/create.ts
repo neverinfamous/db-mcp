@@ -2,6 +2,10 @@ import { z } from "zod";
 import { nullToUndefined } from "../text/search-helpers.js";
 import {
   FTS_CREATE_OPTIONAL_NULLABLE_KEYS,
+  INVALID_FTS_CREATE_INPUT,
+  preprocessFtsCreateDirectParams,
+} from "./create-direct-preprocess.js";
+import {
   isIterableObject,
   preprocessFtsCreateInput,
 } from "./create-preprocess.js";
@@ -14,7 +18,11 @@ import {
   stripSurroundingQuotes,
 } from "./helpers-and-outputs.js";
 
-export { FTS_CREATE_OPTIONAL_NULLABLE_KEYS };
+export {
+  FTS_CREATE_OPTIONAL_NULLABLE_KEYS,
+  INVALID_FTS_CREATE_INPUT,
+  preprocessFtsCreateDirectParams,
+};
 export const resolveFtsCreateAliases = preprocessFtsCreateInput;
 
 const FtsStringOptional = z.preprocess(nullToUndefined, z.string().optional());
@@ -26,6 +34,20 @@ const FtsBooleanOptional = z.preprocess(
   nullToUndefined,
   z.boolean().optional(),
 );
+const FtsColumnSizeRegOptional = z.preprocess(
+  nullToUndefined,
+  z.union([z.number(), z.boolean()]).optional(),
+);
+
+const ftsCreateTableNameRefine = (data: {
+  tableName?: string | undefined;
+}): boolean =>
+  typeof data.tableName === "string" && data.tableName.trim().length > 0;
+
+const FTS_CREATE_TABLE_NAME_ERROR = {
+  message: "Must provide either tableName or ftsTable",
+  path: [] as (string | number)[],
+};
 
 /**
  * MCP registration schema for `sqlite_fts_create`.
@@ -69,12 +91,9 @@ export const FtsCreateSchema = z
     col: FtsColumnListOptional.describe("Alias for columns"),
     field: FtsColumnListOptional.describe("Alias for columns"),
     fields: FtsColumnListOptional.describe("Alias for columns"),
-    tokenizer: z
-      .preprocess(
-        nullToUndefined,
-        z.enum(["unicode61", "ascii", "porter", "trigram"]).optional(),
-      )
-      .describe("FTS5 tokenizer (default: 'unicode61')"),
+    tokenizer: FtsStringOptional.describe(
+      "FTS5 tokenizer: 'unicode61' (default), 'ascii', 'porter', or 'trigram'",
+    ),
     tokenize: FtsStringOptional.describe("Alias for tokenizer"),
     prefix: z
       .preprocess(
@@ -82,24 +101,13 @@ export const FtsCreateSchema = z
         z.union([z.string(), z.array(z.number()), z.number()]).optional(),
       )
       .describe("Prefix indexing parameter (e.g., '2 3' or [2, 3])"),
-    detail: z
-      .preprocess(
-        nullToUndefined,
-        z.enum(["full", "column", "none"]).optional(),
-      )
-      .describe("FTS5 detail level: 'full' (default), 'column', or 'none'"),
-    columnsize: z
-      .preprocess(
-        nullToUndefined,
-        z.union([z.literal(0), z.literal(1), z.boolean()]).optional(),
-      )
-      .describe("Whether to record column sizes: 0 or 1 (default: 1)"),
-    column_size: z
-      .preprocess(
-        nullToUndefined,
-        z.union([z.literal(0), z.literal(1), z.boolean()]).optional(),
-      )
-      .describe("Alias for columnsize"),
+    detail: FtsStringOptional.describe(
+      "FTS5 detail level: 'full' (default), 'column', or 'none'",
+    ),
+    columnsize: FtsColumnSizeRegOptional.describe(
+      "Whether to record column sizes: 0 or 1 (default: 1)",
+    ),
+    column_size: FtsColumnSizeRegOptional.describe("Alias for columnsize"),
     createTriggers: FtsBooleanOptional.describe(
       "Create auto-sync triggers when sourceTable is set (default: true)",
     ),
@@ -109,7 +117,63 @@ export const FtsCreateSchema = z
   .strict();
 
 /**
- * Post-preprocess strict canonical schema for `sqlite_fts_create`.
+ * Direct MCP post-preprocess strict canonical schema for `sqlite_fts_create`.
+ * Accepts strict literal JSON types only (no string->number/boolean coercions
+ * or quote stripping).
+ */
+export const FtsCreateDirectPostPreprocessSchema = z
+  .object({
+    tableName: FtsStringOptional.describe("Name of the FTS table to create."),
+    schema: FtsStringOptional.describe(
+      "Database schema name (e.g., 'main' or 'temp')",
+    ),
+    sourceTable: z
+      .string()
+      .refine((s) => s.trim().length > 0, "Source table name cannot be empty")
+      .optional()
+      .describe("Source table to index (optional for standalone FTS tables)"),
+    contentTable: z
+      .string()
+      .refine((s) => s.trim().length > 0, "Content table name cannot be empty")
+      .optional()
+      .describe("Content table to index (alias for sourceTable)"),
+    columns: z
+      .array(
+        z
+          .string()
+          .refine(
+            (s) => s.trim().length > 0,
+            "Column name cannot be empty",
+          ),
+      )
+      .min(1, "Must provide at least one column")
+      .describe("Columns to include in the index"),
+    tokenizer: z
+      .enum(["unicode61", "ascii", "porter", "trigram"])
+      .optional()
+      .default("unicode61")
+      .describe("FTS5 tokenizer (default: 'unicode61')"),
+    prefix: z
+      .string()
+      .optional()
+      .describe("Prefix indexing parameter (e.g. '2 3' or [2, 3])"),
+    detail: z
+      .enum(["full", "column", "none"])
+      .optional()
+      .default("full")
+      .describe("FTS5 detail level: 'full', 'column', or 'none'"),
+    columnsize: z
+      .union([z.literal(0), z.literal(1)])
+      .optional()
+      .default(1)
+      .describe("Whether to record column sizes: 0 or 1"),
+    createTriggers: z.boolean().optional().default(true).describe("Create triggers"),
+  })
+  .strict()
+  .refine(ftsCreateTableNameRefine, FTS_CREATE_TABLE_NAME_ERROR);
+
+/**
+ * Code Mode post-preprocess strict canonical schema for `sqlite_fts_create`.
  */
 export const FtsCreatePostPreprocessSchema = z
   .object({
@@ -213,19 +277,16 @@ export const FtsCreatePostPreprocessSchema = z
     ),
   })
   .strict()
-  .refine(
-    (data) =>
-      typeof data.tableName === "string" && data.tableName.trim().length > 0,
-    {
-      message: "Must provide either tableName or ftsTable",
-      path: [],
-    },
-  );
+  .refine(ftsCreateTableNameRefine, FTS_CREATE_TABLE_NAME_ERROR);
 
-/**
- * Full runtime validation schema for `sqlite_fts_create`.
- */
+/** Direct MCP handler validation schema for `sqlite_fts_create`. */
 export const FtsCreateValidationSchema = z.preprocess(
+  preprocessFtsCreateDirectParams,
+  FtsCreateDirectPostPreprocessSchema,
+);
+
+/** Code Mode handler validation schema for `sqlite_fts_create`. */
+export const FtsCreateCodeModeValidationSchema = z.preprocess(
   preprocessFtsCreateInput,
   FtsCreatePostPreprocessSchema,
 );

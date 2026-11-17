@@ -35,6 +35,7 @@ export async function resolveFtsCreateTarget(
   inputSchema: string | undefined,
   initialTargetTableName: string,
   initialContentTable: string | undefined,
+  isCodeMode = false,
 ): Promise<ResolvedFtsCreateTarget> {
   let targetTableName = initialTargetTableName;
   let effectiveContentTable = initialContentTable;
@@ -58,6 +59,7 @@ export async function resolveFtsCreateTarget(
       }
     }
     if (
+      isCodeMode &&
       matchedSchema === undefined &&
       parseTableReference(targetTableName).schema === undefined
     ) {
@@ -85,6 +87,7 @@ export async function resolveFtsCreateTarget(
     }
     explicitSchema = matchedSchema;
   } else if (
+    isCodeMode &&
     effectiveContentTable &&
     parseTableReference(targetTableName).schema === undefined
   ) {
@@ -170,9 +173,9 @@ export async function resolveFtsCreateTarget(
       }
     }
   } else {
-    const innerTargetParsed = parseTableReference(
-      unquoteIdentifier(targetTableName),
-    );
+    const innerTargetParsed = isCodeMode
+      ? parseTableReference(unquoteIdentifier(targetTableName))
+      : { schema: undefined, table: targetTableBaseName };
     if (
       innerTargetParsed.schema !== undefined &&
       innerTargetParsed.schema !== "" &&

@@ -570,13 +570,24 @@ describe("Text Part 8 MCP Protocol & Schema Tests", () => {
         expect(fRes["code"]).toBe("VALIDATION_ERROR");
       }
 
-      const typedPrefixOk = (await ftsHandler(
+      const typedPrefixDirectFail = (await ftsHandler(
         {
           tableName: "mcp_typed_prefix_fts",
           columns: ["title"],
           prefix: new Uint32Array([2, 3]),
         },
         ctx,
+      )) as Record<string, unknown>;
+      expect(typedPrefixDirectFail["success"]).toBe(false);
+      expect(typedPrefixDirectFail["code"]).toBe("VALIDATION_ERROR");
+
+      const typedPrefixOk = (await ftsHandler(
+        {
+          tableName: "mcp_typed_prefix_fts",
+          columns: ["title"],
+          prefix: new Uint32Array([2, 3]),
+        },
+        { ...ctx, isCodeMode: true },
       )) as Record<string, unknown>;
       expect(typedPrefixOk["success"]).toBe(true);
     });

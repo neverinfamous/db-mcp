@@ -28,10 +28,13 @@ import {
 } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
+  extractDirectSentimentDottedContext,
+  TextSentimentCodeModeValidationSchema,
   TextSentimentOutputSchema,
   TextSentimentSchema,
   TextSentimentValidationSchema,
 } from "../../schemas/text.js";
+import { resolveDirectSingleColumnTarget } from "./regex-target.js";
 import { getSchemaTableHint } from "./search-query.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -103,9 +106,14 @@ export function createTextSentimentTool(
     outputSchema: TextSentimentOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Text Sentiment"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const parsed = TextSentimentValidationSchema.parse(
+        const isCodeMode = context.isCodeMode === true;
+        const parsed = (
+          isCodeMode
+            ? TextSentimentCodeModeValidationSchema
+            : TextSentimentValidationSchema
+        ).parse(
           params ?? {},
         );
 
@@ -211,16 +219,35 @@ export function createTextSentimentTool(
         }
 
         // Table mode
-        const resolvedTarget = { table: rawTable, column: rawColumn };
-        const tableCheck = await resolveTextSchemaTarget(
-          adapter,
-          parsed.schema,
-          () => resolveTextValidateTableExists(adapter, resolvedTarget),
-          getSchemaTableHint(rawTable, parsed.schema),
-        );
-        rawTable = resolvedTarget.table;
-        rawColumn = resolvedTarget.column;
-        const resolvedCol = await validateColumnExists(adapter, rawTable, rawColumn);
+        let tableCheck: { schema: string; table: string };
+        let resolvedCol: string;
+        if (isCodeMode) {
+          const resolvedTarget = { table: rawTable, column: rawColumn };
+          tableCheck = await resolveTextSchemaTarget(
+            adapter,
+            parsed.schema,
+            () => resolveTextValidateTableExists(adapter, resolvedTarget),
+            getSchemaTableHint(rawTable, parsed.schema),
+          );
+          rawTable = resolvedTarget.table;
+          rawColumn = resolvedTarget.column;
+          resolvedCol = await validateColumnExists(
+            adapter,
+            rawTable,
+            rawColumn,
+          );
+        } else {
+          const directTarget = await resolveDirectSingleColumnTarget(
+            adapter,
+            params,
+            { schema: parsed.schema, table: rawTable, column: rawColumn },
+            extractDirectSentimentDottedContext,
+          );
+          rawTable = directTarget.table;
+          rawColumn = directTarget.column;
+          tableCheck = directTarget.tableCheck;
+          resolvedCol = directTarget.resolvedCol;
+        }
 
         const table = formatRegexTable(rawTable, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
@@ -240,7 +267,11 @@ export function createTextSentimentTool(
           ? lowerColName
           : quoteSingleIdentifier(colName);
 
-        const valExpr = formatTextColumnValueExpr(column, "__mcp_sent_value__");
+        let sentValueAlias = "__mcp_sent_value__";
+        while (existingColumns.has(sentValueAlias.toLowerCase())) {
+          sentValueAlias = `_${sentValueAlias}_`;
+        }
+        const valExpr = formatTextColumnValueExpr(column, sentValueAlias);
         let sql = await buildRegexSelectSql(
           adapter,
           table,
@@ -290,8 +321,8 @@ export function createTextSentimentTool(
           const row = rawRows[i];
           if (row) {
             const rawOriginal =
-              row["__mcp_sent_value__"] !== undefined
-                ? row["__mcp_sent_value__"]
+              row[sentValueAlias] !== undefined
+                ? row[sentValueAlias]
                 : row[colName];
             let original: string;
             if (rawOriginal === null || rawOriginal === undefined) {

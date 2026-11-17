@@ -462,7 +462,7 @@ describe("Text Sentiment Tool", () => {
       const dotColOnlyRes = (await sentimentTool({
         column: "main.feedback.msg",
         maxRows: 2,
-        returnWords: 1,
+        returnWords: true,
       })) as Record<string, unknown>;
       expect(dotColOnlyRes["success"]).toBe(true);
       expect(dotColOnlyRes["rowCount"]).toBe(2);

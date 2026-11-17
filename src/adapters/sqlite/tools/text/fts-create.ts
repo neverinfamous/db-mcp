@@ -17,8 +17,9 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
-  FtsCreateSchema,
+  FtsCreateCodeModeValidationSchema,
   FtsCreateOutputSchema,
+  FtsCreateSchema,
   FtsCreateValidationSchema,
 } from "../../schemas/fts.js";
 import { isSpatialiteSystemTable } from "../schema/system-filters.js";
@@ -54,9 +55,14 @@ export function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: FtsCreateOutputSchema,
     requiredScopes: ["write"],
     annotations: idempotent("FTS Create"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = FtsCreateValidationSchema.parse(params ?? {});
+        const isCodeMode = context.isCodeMode === true;
+        const input = (
+          isCodeMode
+            ? FtsCreateCodeModeValidationSchema
+            : FtsCreateValidationSchema
+        ).parse(params ?? {});
 
         if (!isFts5Available(adapter)) {
           return formatHandlerError(createFts5UnavailableError());
@@ -120,6 +126,7 @@ export function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           input.schema,
           initialTargetTableName,
           initialContentTable,
+          isCodeMode,
         );
         const {
           explicitSchema,

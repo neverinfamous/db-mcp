@@ -313,7 +313,7 @@ describe("FTS Tools", () => {
         tableName: "shadow_fts_idx",
         sourceTable: "shadow_fts_src",
         columns: ["body"],
-        createTriggers: 1,
+        createTriggers: true,
         columnsize: true,
       })) as Record<string, unknown>;
       expect(shadowFts["success"]).toBe(true);
@@ -328,7 +328,7 @@ describe("FTS Tools", () => {
         tableName: "temp_fts_idx",
         sourceTable: "temp_fts_src",
         columns: ["title"],
-        createTriggers: 0,
+        createTriggers: false,
         columnsize: false,
       })) as Record<string, unknown>;
       expect(tempFtsRes["success"]).toBe(true);
