@@ -7,11 +7,14 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   JsonStorageInfoOutputSchema,
+  JsonStorageInfoPostPreprocessSchema,
   JsonStorageInfoSchema,
   JsonStorageInfoValidationSchema,
+  prepareJsonStorageInfoForShift,
+  preprocessJsonStorageInfoInput,
+  unwrapCleanJsonTupleOrMap,
   type JsonStorageInfoInput,
 } from "../../schemas/json.js";
-import { prepareJsonStorageInfoForShift } from "../../schemas/json/jsonb-storage-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -25,6 +28,7 @@ import {
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
+  unwrapJsonTupleOrMapParams,
 } from "./helpers.js";
 import {
   resolveConvenienceTableTarget,
@@ -46,25 +50,46 @@ export function createJsonStorageInfoTool(
     outputSchema: JsonStorageInfoOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("JSON Storage Info"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
       let input: JsonStorageInfoInput;
       try {
-        const pre = prepareJsonStorageInfoForShift(params);
-        if (typeof pre === "symbol") {
-          input = JsonStorageInfoValidationSchema.parse(pre);
+        if (isCodeMode) {
+          const unwrapped = unwrapCleanJsonTupleOrMap(
+            params,
+            "storageInfo",
+            unwrapJsonTupleOrMapParams,
+          );
+          if (typeof unwrapped === "symbol") {
+            input = JsonStorageInfoValidationSchema.parse(unwrapped);
+          } else {
+            const pre = prepareJsonStorageInfoForShift(unwrapped, true);
+            if (typeof pre === "symbol") {
+              input = JsonStorageInfoValidationSchema.parse(pre);
+            } else {
+              const shifted = await resolveAttachedSchemaPositionalShift(
+                adapter,
+                pre,
+                "sampleSize",
+              );
+              const aliasedParams = await resolveDottedTableColumnParam(
+                adapter,
+                shifted,
+                "sampleSize",
+              );
+              input = JsonStorageInfoPostPreprocessSchema.parse(
+                preprocessJsonStorageInfoInput(aliasedParams, true),
+              );
+            }
+          }
         } else {
-          const shifted = await resolveAttachedSchemaPositionalShift(
-            adapter,
-            pre,
-            "sampleSize",
-          );
-          const aliasedParams = await resolveDottedTableColumnParam(
-            adapter,
-            shifted,
-            "sampleSize",
-          );
-          input = JsonStorageInfoValidationSchema.parse(aliasedParams);
+          const pre = preprocessJsonStorageInfoInput(params, false);
+          if (typeof pre === "symbol") {
+            input = JsonStorageInfoValidationSchema.parse(pre);
+          } else {
+            input = JsonStorageInfoPostPreprocessSchema.parse(pre);
+          }
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -74,12 +99,14 @@ export function createJsonStorageInfoTool(
         const tableError = await validateConvenienceTableExists(
           adapter,
           input.table,
+          isCodeMode,
         );
         if (tableError) return tableError;
 
         const resolvedTarget = await resolveConvenienceTableTarget(
           adapter,
           input.table,
+          isCodeMode,
         );
         const table = resolvedTarget.safeTable;
         const { safeColumn: col, normalizedConditions } =

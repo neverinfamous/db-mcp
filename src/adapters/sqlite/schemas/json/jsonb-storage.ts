@@ -131,7 +131,7 @@ export const JsonbConvertPostPreprocessSchema = z
 
 /** Full handler validation pipeline for `sqlite_jsonb_convert`. */
 export const JsonbConvertValidationSchema = z.preprocess(
-  preprocessJsonbConvertInput,
+  (val) => preprocessJsonbConvertInput(val, false),
   JsonbConvertPostPreprocessSchema,
 );
 
@@ -229,7 +229,7 @@ export const JsonStorageInfoPostPreprocessSchema = z
 
 /** Full handler validation pipeline for `sqlite_json_storage_info`. */
 export const JsonStorageInfoValidationSchema = z.preprocess(
-  preprocessJsonStorageInfoInput,
+  (val) => preprocessJsonStorageInfoInput(val, false),
   JsonStorageInfoPostPreprocessSchema,
 );
 

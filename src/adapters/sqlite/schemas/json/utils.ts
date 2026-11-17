@@ -113,6 +113,7 @@ export {
   JSONB_SCHEMA_ALIASES,
   JSONB_TABLE_ALIASES,
   JSONB_WHERE_ALIASES,
+  prepareJsonbConvertForShift,
   preprocessJsonbConvertInput,
 } from "./jsonb-storage-preprocess.js";
 export {

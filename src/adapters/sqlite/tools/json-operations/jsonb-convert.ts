@@ -7,11 +7,14 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   JsonbConvertOutputSchema,
+  JsonbConvertPostPreprocessSchema,
   JsonbConvertSchema,
   JsonbConvertValidationSchema,
+  prepareJsonbConvertForShift,
+  preprocessJsonbConvertInput,
+  unwrapCleanJsonTupleOrMap,
   type JsonbConvertInput,
 } from "../../schemas/json.js";
-import { prepareJsonbConvertForShift } from "../../schemas/json/jsonb-storage-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -30,6 +33,7 @@ import {
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
+  unwrapJsonTupleOrMapParams,
 } from "./helpers.js";
 import {
   resolveConvenienceTableTarget,
@@ -50,24 +54,45 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: JsonbConvertOutputSchema,
     requiredScopes: ["write"],
     annotations: write("JSONB Convert"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input: JsonbConvertInput;
       try {
-        const pre = prepareJsonbConvertForShift(params);
-        if (typeof pre === "symbol") {
-          input = JsonbConvertValidationSchema.parse(pre);
+        if (isCodeMode) {
+          const unwrapped = unwrapCleanJsonTupleOrMap(
+            params,
+            "jsonbConvert",
+            unwrapJsonTupleOrMapParams,
+          );
+          if (typeof unwrapped === "symbol") {
+            input = JsonbConvertValidationSchema.parse(unwrapped);
+          } else {
+            const pre = prepareJsonbConvertForShift(unwrapped, true);
+            if (typeof pre === "symbol") {
+              input = JsonbConvertValidationSchema.parse(pre);
+            } else {
+              const shifted = await resolveAttachedSchemaPositionalShift(
+                adapter,
+                pre,
+                "whereClause",
+              );
+              const aliasedParams = await resolveDottedTableColumnParam(
+                adapter,
+                shifted,
+                "expectedVersion",
+              );
+              input = JsonbConvertPostPreprocessSchema.parse(
+                preprocessJsonbConvertInput(aliasedParams, true),
+              );
+            }
+          }
         } else {
-          const shifted = await resolveAttachedSchemaPositionalShift(
-            adapter,
-            pre,
-            "whereClause",
-          );
-          const aliasedParams = await resolveDottedTableColumnParam(
-            adapter,
-            shifted,
-            "expectedVersion",
-          );
-          input = JsonbConvertValidationSchema.parse(aliasedParams);
+          const pre = preprocessJsonbConvertInput(params, false);
+          if (typeof pre === "symbol") {
+            input = JsonbConvertValidationSchema.parse(pre);
+          } else {
+            input = JsonbConvertPostPreprocessSchema.parse(pre);
+          }
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -77,12 +102,14 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
         const tableError = await validateConvenienceTableExists(
           adapter,
           input.table,
+          isCodeMode,
         );
         if (tableError) return tableError;
 
         const resolvedTarget = await resolveConvenienceTableTarget(
           adapter,
           input.table,
+          isCodeMode,
         );
         const table = resolvedTarget.safeTable;
         const tableName = resolvedTarget.table;

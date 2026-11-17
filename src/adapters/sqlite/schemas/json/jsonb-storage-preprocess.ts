@@ -8,13 +8,12 @@
  * enforces full semantic and OCC contracts.
  */
 
+import { applyConditionPolymorphism } from "../../../../utils/conditions-polymorphism.js";
 import {
-  applyConditionPolymorphism,
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
-import { unwrapJsonTupleOrMapParams } from "../../tools/json-operations/helpers-validator-columns.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
   applySchemaToTable,
@@ -34,59 +33,34 @@ import {
   normalizeCleanMapCondition,
 } from "./validate-extract-preprocess.js";
 import {
-  JSON_MERGE_COLUMN_ALIASES as JSONB_COLUMN_ALIASES,
-  JSON_MERGE_CONDITIONS_ALIASES as JSONB_CONDITIONS_ALIASES,
-  JSON_MERGE_SCHEMA_ALIASES as JSONB_SCHEMA_ALIASES,
-  JSON_MERGE_TABLE_ALIASES as JSONB_TABLE_ALIASES,
-  JSON_MERGE_VERSION_ALIASES as JSONB_CONVERT_VERSION_ALIASES,
-  JSON_MERGE_WHERE_ALIASES as JSONB_WHERE_ALIASES,
   isMapLike,
   isSetLike,
   moveAliasesIntoCanonical,
   sanitizeFilterField,
 } from "./validate-merge-preprocess.js";
-
-export {
+import {
   JSONB_COLUMN_ALIASES,
   JSONB_CONDITIONS_ALIASES,
+  JSONB_CONVERT_ALIAS_GROUPS,
   JSONB_CONVERT_VERSION_ALIASES,
   JSONB_SCHEMA_ALIASES,
   JSONB_TABLE_ALIASES,
   JSONB_WHERE_ALIASES,
+  JSON_STORAGE_INFO_ALIAS_GROUPS,
+  JSON_STORAGE_SAMPLE_SIZE_ALIASES,
+} from "./jsonb-storage-aliases.js";
+
+export {
+  JSONB_COLUMN_ALIASES,
+  JSONB_CONDITIONS_ALIASES,
+  JSONB_CONVERT_ALIAS_GROUPS,
+  JSONB_CONVERT_VERSION_ALIASES,
+  JSONB_SCHEMA_ALIASES,
+  JSONB_TABLE_ALIASES,
+  JSONB_WHERE_ALIASES,
+  JSON_STORAGE_INFO_ALIAS_GROUPS,
+  JSON_STORAGE_SAMPLE_SIZE_ALIASES,
 };
-
-/** Documented aliases for `sampleSize` on `sqlite_json_storage_info`. */
-export const JSON_STORAGE_SAMPLE_SIZE_ALIASES = [
-  "sample",
-  "sample_size",
-  "limit",
-  "maxRows",
-  "max_rows",
-  "maxResults",
-  "max_results",
-  "topK",
-  "top_k",
-] as const;
-
-/** Complete alias group list for `sqlite_jsonb_convert`. */
-export const JSONB_CONVERT_ALIAS_GROUPS: readonly AliasGroup[] = [
-  { canonical: "table", aliases: JSONB_TABLE_ALIASES },
-  { canonical: "schema", aliases: JSONB_SCHEMA_ALIASES },
-  { canonical: "column", aliases: JSONB_COLUMN_ALIASES },
-  { canonical: "conditions", aliases: JSONB_CONDITIONS_ALIASES },
-  { canonical: "whereClause", aliases: JSONB_WHERE_ALIASES },
-  { canonical: "expectedVersion", aliases: JSONB_CONVERT_VERSION_ALIASES },
-];
-
-/** Complete alias group list for `sqlite_json_storage_info`. */
-export const JSON_STORAGE_INFO_ALIAS_GROUPS: readonly AliasGroup[] = [
-  { canonical: "table", aliases: JSONB_TABLE_ALIASES },
-  { canonical: "schema", aliases: JSONB_SCHEMA_ALIASES },
-  { canonical: "column", aliases: JSONB_COLUMN_ALIASES },
-  { canonical: "sampleSize", aliases: JSON_STORAGE_SAMPLE_SIZE_ALIASES },
-  { canonical: "conditions", aliases: JSONB_CONDITIONS_ALIASES },
-  { canonical: "whereClause", aliases: JSONB_WHERE_ALIASES },
-];
 
 const CONDITION_INPUT_KEYS = new Set<string>([
   "conditions",
@@ -97,8 +71,13 @@ const CONDITION_INPUT_KEYS = new Set<string>([
   "where_clause",
 ]);
 
+const hasDisallowedDirectConditionContainer = (val: unknown): boolean =>
+  isMapLike(val) ||
+  isSetLike(val) ||
+  (Array.isArray(val) && val.some(isMapLike));
+
 const isBinaryOrDateValue = (val: unknown): boolean =>
-  val instanceof Date || ArrayBuffer.isView(val);
+  val instanceof Date || ArrayBuffer.isView(val) || val instanceof ArrayBuffer;
 
 export const hasDeepDirtyOrProto = (
   val: unknown,
@@ -267,30 +246,23 @@ const unpackSchemaTableTuple = (target: Record<string, unknown>): void => {
 
 export const prepareJsonbOrStorageRecord = (
   rawVal: unknown,
-  methodName: "jsonbConvert" | "storageInfo" | "normalizeColumn" | "securityScan",
+  _methodName: "jsonbConvert" | "storageInfo" | "normalizeColumn" | "securityScan",
   aliasGroups: readonly AliasGroup[],
+  isCodeMode = true,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT => {
   if (rawVal === INVALID_JSON_CORE_INPUT) {
     return INVALID_JSON_CORE_INPUT;
   }
 
-  let candidate: unknown = rawVal;
-  if (Array.isArray(rawVal)) {
-    if (
-      rawVal.length === 0 ||
-      hasExtraContainerProperties(rawVal, true) ||
-      Object.getOwnPropertySymbols(rawVal).length > 0
-    ) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    candidate = unwrapJsonTupleOrMapParams(rawVal, methodName);
-  }
-
-  const incomingRawMap = isRecord(candidate)
-    ? captureIncomingRawConditionMap(candidate)
+  const incomingRawMap = isRecord(rawVal)
+    ? captureIncomingRawConditionMap(rawVal)
     : undefined;
 
-  const safe = extractSafeTopLevelRecord(candidate, ["table", "tableName"]);
+  const safe = extractSafeTopLevelRecord(
+    rawVal,
+    isCodeMode ? ["table", "tableName"] : [],
+    isCodeMode,
+  );
   if (typeof safe === "symbol" || !isRecord(safe)) {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -302,12 +274,22 @@ export const prepareJsonbOrStorageRecord = (
     }
   }
 
+  if (!isCodeMode) {
+    for (const condKey of CONDITION_INPUT_KEYS) {
+      if (Object.hasOwn(safe, condKey) && hasDisallowedDirectConditionContainer(safe[condKey])) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+    }
+  }
+
   for (const group of aliasGroups) {
     moveAliasesIntoCanonical(safe, group.canonical, group.aliases);
   }
 
   attachRawConditionMap(safe["conditions"], incomingRawMap);
-  unpackSchemaTableTuple(safe);
+  if (isCodeMode) {
+    unpackSchemaTableTuple(safe);
+  }
 
   for (const idField of ["table", "schema", "column"] as const) {
     if (!Object.hasOwn(safe, idField)) {
@@ -331,7 +313,7 @@ export const prepareJsonbOrStorageRecord = (
     typeof safe["table"] === "string" &&
     safe["table"].trim() !== ""
   ) {
-    applySchemaToTable(safe);
+    applySchemaToTable(safe, isCodeMode);
     Reflect.deleteProperty(safe, "schema");
   }
 
@@ -367,7 +349,15 @@ const normalizeFilterSlot = (rawVal: unknown, marker: unknown): unknown => {
 
 export const finalizePostShiftFilterAndContainers = (
   safe: Record<string, unknown>,
+  isCodeMode = true,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT => {
+  if (!isCodeMode) {
+    for (const k of ["conditions", "whereClause"] as const) {
+      if (hasDisallowedDirectConditionContainer(safe[k])) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+    }
+  }
   const incomingRawMap: unknown = Array.isArray(safe["conditions"])
     ? Reflect.get(safe["conditions"], "_rawConditionMap")
     : undefined;
@@ -420,11 +410,13 @@ export const finalizePostShiftFilterAndContainers = (
  */
 export const prepareJsonbConvertForShift = (
   rawVal: unknown,
+  isCodeMode = false,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT =>
   prepareJsonbOrStorageRecord(
     rawVal,
     "jsonbConvert",
     JSONB_CONVERT_ALIAS_GROUPS,
+    isCodeMode,
   );
 
 /**
@@ -434,22 +426,25 @@ export const prepareJsonbConvertForShift = (
  */
 export const prepareJsonStorageInfoForShift = (
   rawVal: unknown,
+  isCodeMode = false,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT =>
   prepareJsonbOrStorageRecord(
     rawVal,
     "storageInfo",
     JSON_STORAGE_INFO_ALIAS_GROUPS,
+    isCodeMode,
   );
 
-/**
- * [BOUNDARY] Full idempotent preprocessor for `sqlite_jsonb_convert`.
- */
-export const preprocessJsonbConvertInput = (rawVal: unknown): unknown => {
-  const safe = prepareJsonbConvertForShift(rawVal);
+/** [BOUNDARY] Full idempotent preprocessor for `sqlite_jsonb_convert`. */
+export const preprocessJsonbConvertInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
+  const safe = prepareJsonbConvertForShift(rawVal, isCodeMode);
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
-  const finalized = finalizePostShiftFilterAndContainers(safe);
+  const finalized = finalizePostShiftFilterAndContainers(safe, isCodeMode);
   if (typeof finalized === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -466,15 +461,16 @@ export const preprocessJsonbConvertInput = (rawVal: unknown): unknown => {
   return finalized;
 };
 
-/**
- * [BOUNDARY] Full idempotent preprocessor for `sqlite_json_storage_info`.
- */
-export const preprocessJsonStorageInfoInput = (rawVal: unknown): unknown => {
-  const safe = prepareJsonStorageInfoForShift(rawVal);
+/** [BOUNDARY] Full idempotent preprocessor for `sqlite_json_storage_info`. */
+export const preprocessJsonStorageInfoInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
+  const safe = prepareJsonStorageInfoForShift(rawVal, isCodeMode);
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
-  const finalized = finalizePostShiftFilterAndContainers(safe);
+  const finalized = finalizePostShiftFilterAndContainers(safe, isCodeMode);
   if (typeof finalized === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }

@@ -309,6 +309,7 @@ export type JsonSecurityScanInput = z.infer<
 export {
   JSON_STORAGE_INFO_ALIAS_GROUPS,
   JSON_STORAGE_SAMPLE_SIZE_ALIASES,
+  prepareJsonStorageInfoForShift,
   preprocessJsonStorageInfoInput,
 } from "./jsonb-storage-preprocess.js";
 export {

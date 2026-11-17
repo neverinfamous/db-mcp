@@ -30,14 +30,17 @@ import {
   JsonbConvertValidationSchema,
   preprocessJsonStorageInfoInput,
   preprocessJsonbConvertInput,
+  unwrapCleanJsonTupleOrMap,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
 import { INVALID_JSON_CORE_INPUT } from "../../../../../src/adapters/sqlite/schemas/json/core-preprocess.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { unwrapJsonTupleOrMapParams } from "../../../../../src/adapters/sqlite/tools/json-operations/helpers.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import type { RequestContext } from "../../../../../src/types/index.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 
 function parseToolResponse(result: unknown): Record<string, unknown> {
@@ -351,15 +354,55 @@ describe("JsonbConvert & JsonStorageInfo Preprocessors and Validation Guards", (
     );
   });
 
-  it("handles tuples, Maps, single-element containers, schema+table, null aliases, polymorphism, and strict coercion idempotently", () => {
-    // Clean positional tuple + Set + schema swap + Map conditions + string version
-    const tupleConvert = preprocessJsonbConvertInput([
-      ["docs", "main"],
-      new Set(["doc"]),
-      new Map<string, unknown>([["id", 1]]),
-      "3",
-    ]);
-    const parsedTupleConvert = JsonbConvertValidationSchema.parse(tupleConvert);
+  it("handles tuples, Maps, single-element containers, schema+table, null aliases, polymorphism, and strict direct vs Code Mode gating idempotently", () => {
+    // Direct MCP (isCodeMode = false, default) rejects tuples, Maps, [schema, table], and Map/Set conditions;
+    // preserves literal schema/table without swapping main/temp.
+    expect(preprocessJsonbConvertInput(["docs", "doc"])).toBe(
+      INVALID_JSON_CORE_INPUT,
+    );
+    expect(preprocessJsonStorageInfoInput(["docs", "doc"])).toBe(
+      INVALID_JSON_CORE_INPUT,
+    );
+    expect(
+      preprocessJsonStorageInfoInput(
+        new Map<string, unknown>([
+          ["table", "docs"],
+          ["column", "doc"],
+        ]),
+      ),
+    ).toBe(INVALID_JSON_CORE_INPUT);
+    expect(
+      preprocessJsonbConvertInput({
+        table: ["aux", "docs"],
+        column: "doc",
+      }),
+    ).toBe(INVALID_JSON_CORE_INPUT);
+    expect(
+      preprocessJsonbConvertInput({
+        table: "docs",
+        column: "doc",
+        conditions: new Map<string, unknown>([["id", 1]]),
+      }),
+    ).toBe(INVALID_JSON_CORE_INPUT);
+    expect(
+      preprocessJsonStorageInfoInput({
+        schema: "docs",
+        table: "main",
+        column: "doc",
+      }),
+    ).toEqual({
+      table: "docs.main",
+      column: "doc",
+    });
+
+    // Code Mode (isCodeMode = true) unwraps tuples, Maps, Set, [schema, table], and swapped main/temp
+    const unwrappedTuple = unwrapCleanJsonTupleOrMap(
+      [["docs", "main"], new Set(["doc"]), new Map<string, unknown>([["id", 1]]), "3"],
+      "jsonbConvert",
+      unwrapJsonTupleOrMapParams,
+    );
+    const tupleConvert = preprocessJsonbConvertInput(unwrappedTuple, true);
+    const parsedTupleConvert = JsonbConvertPostPreprocessSchema.parse(tupleConvert);
     expect(parsedTupleConvert).toEqual({
       table: "main.docs",
       column: "doc",
@@ -367,14 +410,14 @@ describe("JsonbConvert & JsonStorageInfo Preprocessors and Validation Guards", (
       expectedVersion: 3,
     });
 
-    // Idempotent second pass
+    // Idempotent second pass in Code Mode
     expect(
       JsonbConvertPostPreprocessSchema.parse(
-        preprocessJsonbConvertInput(tupleConvert),
+        preprocessJsonbConvertInput(tupleConvert, true),
       ),
     ).toEqual(parsedTupleConvert);
 
-    // Null canonical precedence + snake_case aliases + where object polymorphism
+    // Null canonical precedence + snake_case aliases + where object polymorphism (direct MCP)
     const aliasedStorage = JsonStorageInfoValidationSchema.parse({
       table: null,
       collection_name: '["docs"]',
@@ -391,20 +434,32 @@ describe("JsonbConvert & JsonStorageInfo Preprocessors and Validation Guards", (
       conditions: [{ column: "status", operator: "=", value: "active" }],
     });
 
-    // Clean Map with condition SQL string polymorphism
-    const mapStorage = JsonStorageInfoValidationSchema.parse(
+    // Clean Map with condition SQL string polymorphism (Code Mode)
+    const mapStoragePre = preprocessJsonStorageInfoInput(
       new Map<string, unknown>([
         ["database", "main"],
         ["tbl", "docs"],
         ["col", "doc"],
         ["conditions", "id > 0"],
       ]),
+      true,
     );
+    const mapStorage = JsonStorageInfoPostPreprocessSchema.parse(mapStoragePre);
     expect(mapStorage).toEqual({
       table: "main.docs",
       column: "doc",
       sampleSize: 100,
       whereClause: "id > 0",
+    });
+
+    expect(
+      preprocessJsonStorageInfoInput(
+        { schema: "docs", table: "main", column: "doc" },
+        true,
+      ),
+    ).toEqual({
+      table: "main.docs",
+      column: "doc",
     });
 
     // Strict rejection on blank strings, floats, hex, out-of-range, objects/booleans
@@ -489,17 +544,33 @@ describe("JsonbConvert & JsonStorageInfo Preprocessors and Validation Guards", (
       {},
       { tableName: "docs", col: "doc", version: "2", filter: { id: 1 } },
       { database: "main", table: "docs", json_column: "doc", where: "id = 1" },
-      ["docs", "doc"],
-      new Map<string, unknown>([
-        ["collection", "docs"],
-        ["dataColumn", "doc"],
-      ]),
       INVALID_JSON_CORE_INPUT,
     ]) {
       const onceConv = preprocessJsonbConvertInput(sample);
       expect(preprocessJsonbConvertInput(onceConv)).toEqual(onceConv);
       const onceInfo = preprocessJsonStorageInfoInput(sample);
       expect(preprocessJsonStorageInfoInput(onceInfo)).toEqual(onceInfo);
+    }
+
+    for (const cmSample of [
+      { table: ["main", "docs"], column: "doc" },
+      new Map<string, unknown>([
+        ["collection", "docs"],
+        ["dataColumn", "doc"],
+      ]),
+    ]) {
+      expect(preprocessJsonbConvertInput(cmSample)).toBe(
+        INVALID_JSON_CORE_INPUT,
+      );
+      expect(preprocessJsonStorageInfoInput(cmSample)).toBe(
+        INVALID_JSON_CORE_INPUT,
+      );
+      const cmConvOnce = preprocessJsonbConvertInput(cmSample, true);
+      expect(preprocessJsonbConvertInput(cmConvOnce, true)).toEqual(cmConvOnce);
+      const cmInfoOnce = preprocessJsonStorageInfoInput(cmSample, true);
+      expect(preprocessJsonStorageInfoInput(cmInfoOnce, true)).toEqual(
+        cmInfoOnce,
+      );
     }
   });
 });
@@ -567,6 +638,26 @@ describe.each(["native", "wasm"] as const)(
         await adapter.executeWriteQuery(
           "CREATE VIEW v_docs AS SELECT id, doc FROM docs",
         );
+        await adapter.executeWriteQuery(
+          "CREATE TABLE strict_docs (id INTEGER PRIMARY KEY, text_doc TEXT, any_doc ANY, blob_doc BLOB, gen_col TEXT GENERATED ALWAYS AS (json_extract(any_doc, '$.k')) VIRTUAL) STRICT",
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO strict_docs (id, text_doc, any_doc, blob_doc) VALUES (1, '{"s":1}', '{"k":"v","a":1}', CAST('{"b":2}' AS BLOB))`,
+        );
+        await adapter.executeWriteQuery(
+          "CREATE TABLE mixed_docs (id INTEGER PRIMARY KEY, doc ANY)",
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO mixed_docs (id, doc) VALUES (1, 123), (2, '{"ok":1}'), (3, NULL), (4, 'not-json')`,
+        );
+        if (backend === "native") {
+          await adapter.executeWriteQuery(
+            "CREATE VIRTUAL TABLE fts_docs USING fts5(body)",
+          );
+          await adapter.executeWriteQuery(
+            `INSERT INTO fts_docs (body) VALUES ('{"a":1}')`,
+          );
+        }
 
         const attachTool = adapter
           .getToolDefinitions()
@@ -638,16 +729,31 @@ describe.each(["native", "wasm"] as const)(
           sampleSize: 1,
         });
 
-        const inferredNullTblInfo = parseToolResponse(
+        const strictTextInfo = parseToolResponse(
           await pair.client.callTool({
             name: "sqlite_json_storage_info",
-            arguments: { schema: "main", column: "docs.doc", sample: 1 },
+            arguments: { table: "strict_docs", column: "text_doc" },
           }),
         );
-        expect(inferredNullTblInfo).toMatchObject({
+        expect(strictTextInfo).toMatchObject({
           success: true,
+          formats: { text: 1, jsonb: 0, null: 0, unknown: 0, invalid: 0 },
           sampleSize: 1,
         });
+        expect(String(strictTextInfo["recommendation"])).toContain("STRICT");
+
+        const mixedTypesInfo = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_json_storage_info",
+            arguments: { table: "mixed_docs", column: "doc" },
+          }),
+        );
+        expect(mixedTypesInfo).toMatchObject({
+          success: true,
+          formats: { text: 1, jsonb: 0, null: 1, unknown: 1, invalid: 1 },
+          sampleSize: 4,
+        });
+        expect(String(mixedTypesInfo["recommendation"])).toContain("malformed JSON");
 
         const auxInfo = parseToolResponse(
           await pair.client.callTool({
@@ -783,7 +889,41 @@ describe.each(["native", "wasm"] as const)(
           rowsAffected: 1,
         });
 
-        // 5. Code Mode parity checks
+        const strictAnyConvert = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_jsonb_convert",
+            arguments: { table: "strict_docs", column: "any_doc" },
+          }),
+        );
+        expect(strictAnyConvert).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
+
+        const strictBlobConvert = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_jsonb_convert",
+            arguments: { table: "strict_docs", column: "blob_doc" },
+          }),
+        );
+        expect(strictBlobConvert).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
+
+        const malformedHintConvert = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_jsonb_convert",
+            arguments: { table: "mixed_docs", column: "doc" },
+          }),
+        );
+        expect(malformedHintConvert).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
+        expect(String(malformedHintConvert["hint"])).toContain("Skipped 1 rows");
+
+        // 5. Code Mode parity checks (including heuristics gated behind isCodeMode: true)
         const cmStorage = (await jsonApi["storage"]?.(
           "auxdb",
           "aux_docs",
@@ -794,6 +934,27 @@ describe.each(["native", "wasm"] as const)(
           success: true,
           formats: { text: 0, jsonb: 1, null: 0, invalid: 0 },
           sampleSize: 1,
+        });
+
+        const cmDottedColStorage = (await jsonApi["storageInfo"]?.({
+          schema: "main",
+          column: "docs.doc",
+          sample: 1,
+        })) as Record<string, unknown>;
+        expect(cmDottedColStorage).toMatchObject({
+          success: true,
+          sampleSize: 1,
+        });
+
+        const cmSwappedStorage = (await jsonApi["storageInfo"]?.(
+          "docs",
+          "main",
+          "doc",
+          2,
+        )) as Record<string, unknown>;
+        expect(cmSwappedStorage).toMatchObject({
+          success: true,
+          sampleSize: 2,
         });
 
         const cmConvert = (await jsonApi["convert"]?.(
@@ -807,59 +968,179 @@ describe.each(["native", "wasm"] as const)(
           rowsAffected: 1,
         });
 
-        // 6. Structured errors over MCP wire (no raw -32602 leaks for domain/empty/out-of-range args)
-        for (const badStorageArgs of [
-          {},
-          { table: "   ", column: "doc" },
-          { table: "docs", column: "doc", sampleSize: 0 },
-          { table: "docs", column: "doc", sampleSize: 10001 },
-          { table: "docs", column: "doc", conditions: [] },
-          { table: "docs", column: "doc", whereClause: "   " },
-          { table: "missing_tbl", column: "doc" },
-          { table: "docs", column: "missing_col" },
-          {
-            table: "no_rowid_docs",
-            column: "data",
-            conditions: { rowid: 1 },
-          },
-          { table: "docs", column: "doc", whereClause: "bad == sql )" },
-        ]) {
+        const cmToJsonb = (await jsonApi["toJsonb"]?.(
+          "auxdb",
+          "aux_docs",
+          "doc",
+        )) as Record<string, unknown>;
+        expect(cmToJsonb).toMatchObject({
+          success: true,
+          rowsAffected: 0,
+        });
+
+        // 6. Strict unknown-key rejection, Direct MCP gating, & structured errors over MCP wire
+        for (const toolName of [
+          "sqlite_json_storage_info",
+          "sqlite_jsonb_convert",
+        ] as const) {
+          const strictReject = await pair.client.callTool({
+            name: toolName,
+            arguments: { table: "docs", column: "doc", extraUnknown: true },
+          });
+          expect(strictReject.isError).toBe(true);
+        }
+
+        for (const [badStorageArgs, expectedCode] of [
+          [{}, "VALIDATION_ERROR"],
+          [{ table: "   ", column: "doc" }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", sampleSize: 0 }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", sampleSize: 10001 }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", conditions: [] }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", whereClause: "   " }, "VALIDATION_ERROR"],
+          [{ table: "missing_tbl", column: "doc" }, "TABLE_NOT_FOUND"],
+          [{ table: "docs", column: "missing_col" }, "COLUMN_NOT_FOUND"],
+          [
+            {
+              table: "no_rowid_docs",
+              column: "data",
+              conditions: { rowid: 1 },
+            },
+            "COLUMN_NOT_FOUND",
+          ],
+          [{ table: "docs", column: "doc", whereClause: "bad == sql )" }, "UNSAFE_WHERE_CLAUSE"],
+          [{ table: "docs", column: "doc", whereClause: "1=1; DROP TABLE docs" }, "UNSAFE_WHERE_CLAUSE"],
+          // Direct MCP must validate literal inputs strictly without Code Mode positional/swap heuristics
+          [{ table: "docs.doc" }, "VALIDATION_ERROR"],
+          [{ column: "docs.doc" }, "VALIDATION_ERROR"],
+          [{ schema: "main", column: "docs.doc", sample: 1 }, "VALIDATION_ERROR"],
+          [{ table: "docs.doc", column: "doc" }, "TABLE_NOT_FOUND"],
+          [{ table: "docs.doc", column: "2" }, "TABLE_NOT_FOUND"],
+          [{ schema: "docs", table: "main", column: "doc" }, "TABLE_NOT_FOUND"],
+          [{ table: "docs.main", column: "doc" }, "TABLE_NOT_FOUND"],
+          [{ table: "auxdb", column: "aux_docs", sampleSize: "doc" }, "VALIDATION_ERROR"],
+          [{ table: ["auxdb", "aux_docs"], column: "doc" }, "VALIDATION_ERROR"],
+        ] as const) {
           const res = parseToolResponse(
             await pair.client.callTool({
               name: "sqlite_json_storage_info",
-              arguments: badStorageArgs,
+              arguments: { ...badStorageArgs },
             }),
           );
-          expect(res["success"]).toBe(false);
-          expect(typeof res["code"]).toBe("string");
+          expect(res["success"], JSON.stringify(badStorageArgs)).toBe(false);
+          expect(res["code"], JSON.stringify(badStorageArgs)).toBe(expectedCode);
         }
 
-        for (const badConvertArgs of [
-          {},
-          { table: "   ", column: "doc" },
-          { table: "docs", column: "doc", expectedVersion: 0 },
-          { table: "docs", column: "doc", conditions: [] },
-          { table: "docs", column: "doc", whereClause: "   " },
-          { table: "missing_tbl", column: "doc" },
-          { table: "docs", column: "missing_col" },
-          { table: "v_docs", column: "doc" },
-          { table: "sqlite_master", column: "sql" },
-          {
-            table: "no_rowid_docs",
-            column: "data",
-            conditions: { rowid: 1 },
-          },
-          { table: "docs", column: "doc", expectedVersion: 1 },
-          { table: "docs", column: "doc", whereClause: "bad == sql )" },
-        ]) {
+        for (const [badConvertArgs, expectedCode] of [
+          [{}, "VALIDATION_ERROR"],
+          [{ table: "   ", column: "doc" }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", expectedVersion: 0 }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", conditions: [] }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", whereClause: "   " }, "VALIDATION_ERROR"],
+          [{ table: "missing_tbl", column: "doc" }, "TABLE_NOT_FOUND"],
+          [{ table: "docs", column: "missing_col" }, "COLUMN_NOT_FOUND"],
+          [{ table: "v_docs", column: "doc" }, "VALIDATION_ERROR"],
+          [{ table: "sqlite_master", column: "sql" }, "VALIDATION_ERROR"],
+          [{ table: "versioned_docs", column: "_version" }, "VALIDATION_ERROR"],
+          [{ table: "versioned_docs", column: "doc" }, "CONFLICT_ERROR"],
+          [{ table: "strict_docs", column: "text_doc" }, "VALIDATION_ERROR"],
+          [{ table: "strict_docs", column: "gen_col" }, "VALIDATION_ERROR"],
+          ...(backend === "native"
+            ? ([
+                [{ table: "fts_docs", column: "body" }, "VALIDATION_ERROR"],
+                [{ table: "fts_docs_data", column: "block" }, "VALIDATION_ERROR"],
+              ] as const)
+            : []),
+          [
+            {
+              table: "no_rowid_docs",
+              column: "data",
+              conditions: { rowid: 1 },
+            },
+            "COLUMN_NOT_FOUND",
+          ],
+          [{ table: "docs", column: "doc", expectedVersion: 1 }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", whereClause: "bad == sql )" }, "UNSAFE_WHERE_CLAUSE"],
+          [{ table: "docs", column: "doc", whereClause: "1=1; DROP TABLE docs" }, "UNSAFE_WHERE_CLAUSE"],
+          // Direct MCP must validate literal inputs strictly without Code Mode positional/swap heuristics
+          [{ table: "docs.doc" }, "VALIDATION_ERROR"],
+          [{ column: "docs.doc" }, "VALIDATION_ERROR"],
+          [{ table: "docs.doc", column: "doc" }, "TABLE_NOT_FOUND"],
+          [{ schema: "docs", table: "main", column: "doc" }, "TABLE_NOT_FOUND"],
+          [{ table: "docs.main", column: "doc" }, "TABLE_NOT_FOUND"],
+          [{ table: "auxdb", column: "aux_docs", whereClause: "doc" }, "TABLE_NOT_FOUND"],
+          [{ table: ["auxdb", "aux_docs"], column: "doc" }, "VALIDATION_ERROR"],
+        ] as const) {
           const res = parseToolResponse(
             await pair.client.callTool({
               name: "sqlite_jsonb_convert",
-              arguments: badConvertArgs,
+              arguments: { ...badConvertArgs },
             }),
           );
-          expect(res["success"]).toBe(false);
-          expect(typeof res["code"]).toBe("string");
+          expect(res["success"], JSON.stringify(badConvertArgs)).toBe(false);
+          expect(res["code"], JSON.stringify(badConvertArgs)).toBe(expectedCode);
+        }
+
+        // 7. Direct handler vs isCodeMode: true gating for tuples, Maps, and swaps
+        const tools = adapter.getToolDefinitions();
+        const storageTool = tools.find(
+          (t) => t.name === "sqlite_json_storage_info",
+        );
+        const convertTool = tools.find(
+          (t) => t.name === "sqlite_jsonb_convert",
+        );
+        expect(storageTool).toBeDefined();
+        expect(convertTool).toBeDefined();
+        const directCtx: RequestContext = {
+          timestamp: new Date(),
+          requestId: `p11-direct-${backend}`,
+        };
+        const cmCtx: RequestContext = { ...directCtx, isCodeMode: true };
+
+        if (storageTool && convertTool) {
+          for (const directOnlyFail of [
+            ["docs", "doc"],
+            new Map<string, unknown>([
+              ["table", "docs"],
+              ["column", "doc"],
+            ]),
+            {
+              table: "docs",
+              column: "doc",
+              conditions: new Map([["id", 1]]),
+            },
+            { schema: "docs", table: "main", column: "doc" },
+            { table: "auxdb", column: "aux_docs", sampleSize: "doc" },
+          ]) {
+            expect(
+              await storageTool.handler(directOnlyFail, directCtx),
+            ).toMatchObject({ success: false });
+            expect(await storageTool.handler(directOnlyFail, cmCtx)).toMatchObject({
+              success: true,
+            });
+          }
+
+          for (const directConvertFail of [
+            ["docs", "doc", { id: 2 }],
+            new Map<string, unknown>([
+              ["table", "docs"],
+              ["column", "doc"],
+              ["conditions", { id: 2 }],
+            ]),
+            {
+              table: "docs",
+              column: "doc",
+              conditions: new Map([["id", 2]]),
+            },
+            { schema: "docs", table: "main", column: "doc", whereClause: "id = 2" },
+            { table: "auxdb", column: "aux_docs", whereClause: "doc" },
+          ]) {
+            expect(
+              await convertTool.handler(directConvertFail, directCtx),
+            ).toMatchObject({ success: false });
+            expect(
+              await convertTool.handler(directConvertFail, cmCtx),
+            ).toMatchObject({ success: true });
+          }
         }
       } finally {
         await pair.close();
