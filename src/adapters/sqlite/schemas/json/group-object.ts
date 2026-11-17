@@ -341,7 +341,7 @@ export const JsonGroupObjectPostPreprocessSchema = z
   .strict();
 
 export const JsonGroupObjectValidationSchema = z.preprocess(
-  preprocessJsonGroupObjectInput,
+  (val) => preprocessJsonGroupObjectInput(val, false),
   JsonGroupObjectPostPreprocessSchema,
 );
 

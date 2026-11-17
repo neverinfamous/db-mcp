@@ -22,24 +22,19 @@ import {
 } from "../../../../utils/errors/index.js";
 import {
   JsonGroupObjectOutputSchema,
+  JsonGroupObjectPostPreprocessSchema,
   JsonGroupObjectSchema,
   JsonGroupObjectValidationSchema,
   preprocessJsonGroupObjectInput,
   unwrapCleanJsonTupleOrMap,
 } from "../../schemas/json.js";
-import { INVALID_JSON_CORE_INPUT } from "../../schemas/json/core-preprocess.js";
-import { resolveAliases } from "../../types.js";
 import {
-  preprocessTableParams,
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import {
-  resolveConditionsPolymorphism,
   isRowidAlias,
   unwrapJsonTupleOrMapParams,
-  unwrapSingleStringFields,
   resolveNormalizedConditions,
   resolveAndValidateAggregateExpression,
 } from "./helpers.js";
@@ -94,81 +89,41 @@ export function createJsonGroupObjectTool(
     outputSchema: JsonGroupObjectOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Group Object"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
       let input;
       try {
-        const rawParams = preprocessJsonGroupObjectInput(
-          unwrapCleanJsonTupleOrMap(
+        if (isCodeMode) {
+          const unwrapped = unwrapCleanJsonTupleOrMap(
             params,
             "groupObject",
             unwrapJsonTupleOrMapParams,
-          ),
-        );
-        if (rawParams === INVALID_JSON_CORE_INPUT) {
-          JsonGroupObjectValidationSchema.parse(rawParams);
+          );
+          if (typeof unwrapped === "symbol") {
+            input = JsonGroupObjectValidationSchema.parse(unwrapped);
+          } else {
+            const pre = preprocessJsonGroupObjectInput(unwrapped, true);
+            if (typeof pre === "symbol") {
+              input = JsonGroupObjectValidationSchema.parse(pre);
+            } else {
+              const aliasedParams = await resolveGroupObjectTableAndColumns(
+                adapter,
+                pre,
+              );
+              input = JsonGroupObjectPostPreprocessSchema.parse(
+                preprocessJsonGroupObjectInput(aliasedParams, true),
+              );
+            }
+          }
+        } else {
+          const pre = preprocessJsonGroupObjectInput(params, false);
+          if (typeof pre === "symbol") {
+            input = JsonGroupObjectValidationSchema.parse(pre);
+          } else {
+            input = JsonGroupObjectPostPreprocessSchema.parse(pre);
+          }
         }
-        const hasKeyCol =
-          isRecord(rawParams) &&
-          (rawParams["keyColumn"] !== undefined ||
-            rawParams["key"] !== undefined ||
-            rawParams["keyCol"] !== undefined ||
-            rawParams["keyColumnName"] !== undefined);
-        const hasValueOrAgg =
-          isRecord(rawParams) &&
-          (rawParams["valueColumn"] !== undefined ||
-            rawParams["value"] !== undefined ||
-            rawParams["valColumn"] !== undefined ||
-            rawParams["valueCol"] !== undefined ||
-            rawParams["valueColumnName"] !== undefined ||
-            rawParams["aggregateFunction"] !== undefined ||
-            rawParams["aggregate"] !== undefined ||
-            rawParams["agg"] !== undefined ||
-            rawParams["aggFunction"] !== undefined);
-        const columnTarget = !hasKeyCol && hasValueOrAgg ? "keyColumn" : "valueColumn";
-
-        const aliasedParams = await resolveGroupObjectTableAndColumns(
-          adapter,
-          unwrapSingleStringFields(
-            preprocessTableParams(
-              resolveConditionsPolymorphism(
-                resolveAliases(rawParams, {
-                  tableName: "table",
-                  name: "table",
-                  tbl: "table",
-                  key: "keyColumn",
-                  keyCol: "keyColumn",
-                  keyColumnName: "keyColumn",
-                  value: "valueColumn",
-                  valColumn: "valueColumn",
-                  valueCol: "valueColumn",
-                  valueColumnName: "valueColumn",
-                  column: columnTarget,
-                  columnName: columnTarget,
-                  col: columnTarget,
-                  groupBy: "groupByColumn",
-                  groupColumn: "groupByColumn",
-                  group: "groupByColumn",
-                  aggregate: "aggregateFunction",
-                  agg: "aggregateFunction",
-                  aggFunction: "aggregateFunction",
-                  allowExpression: "allowExpressions",
-                  expressions: "allowExpressions",
-                  condition: "conditions",
-                  filter: "conditions",
-                  where: "whereClause",
-                  maxResults: "limit",
-                  maxRows: "limit",
-                  topK: "limit",
-                  skip: "offset",
-                  pageOffset: "offset",
-                }),
-              ),
-            ),
-            ["table", "keyColumn", "valueColumn", "groupByColumn", "aggregateFunction"],
-          ),
-        );
-        input = JsonGroupObjectValidationSchema.parse(aliasedParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -187,10 +142,18 @@ export function createJsonGroupObjectTool(
           );
         }
 
-        const tableError = await validateConvenienceTableExists(adapter, input.table);
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         if (tableError) return tableError;
 
-        const resolvedTarget = await resolveConvenienceTableTarget(adapter, input.table);
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         const safeTable = resolvedTarget.safeTable;
         const subqueryAlias = quoteSingleIdentifier(resolvedTarget.table);
 

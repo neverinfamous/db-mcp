@@ -103,10 +103,14 @@ function isSafeTopLevelPlainObject(
 /**
  * [INTENT] Idempotent handler-side preprocessor for `sqlite_json_pretty`:
  * - Guards against dirty containers, non-plain prototypes, Symbols, and own `__proto__`.
- * - Wraps bare non-option plain JSON objects (e.g. `{ a: 1, b: 2 }`) as `{ json: obj }`.
+ * - In Code Mode (`isCodeMode = true`), wraps bare non-option plain JSON objects
+ *   (e.g. `{ a: 1, b: 2 }`) as `{ json: obj }`.
  * - Promotes documented aliases onto `json` and deletes alias keys for `.strict()`.
  */
-export const preprocessJsonPrettyInput = (rawVal: unknown): unknown => {
+export const preprocessJsonPrettyInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
   if (rawVal === undefined) {
     return {};
   }
@@ -132,8 +136,8 @@ export const preprocessJsonPrettyInput = (rawVal: unknown): unknown => {
     return {};
   }
 
-  // Raw plain JSON object literal without any pretty wrapper/alias keys
-  if (keys.every((k) => !JSON_PRETTY_OPTION_KEYS.has(k))) {
+  // Raw plain JSON object literal without any pretty wrapper/alias keys (Code Mode only)
+  if (isCodeMode && keys.every((k) => !JSON_PRETTY_OPTION_KEYS.has(k))) {
     return { json: safe };
   }
 
@@ -175,7 +179,7 @@ export const JsonPrettyPostPreprocessSchema = z
   });
 
 export const JsonPrettyValidationSchema = z.preprocess(
-  preprocessJsonPrettyInput,
+  (val) => preprocessJsonPrettyInput(val, false),
   JsonPrettyPostPreprocessSchema,
 );
 

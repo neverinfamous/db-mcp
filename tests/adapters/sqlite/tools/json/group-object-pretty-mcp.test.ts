@@ -488,18 +488,13 @@ describe("Dual-Schema Preprocessing, Guardrails & Idempotency (Part 10)", () => 
       }
     }
 
-    // Bare non-option plain objects wrap cleanly
-    const bareSingle = JsonPrettyValidationSchema.safeParse({ a: 1 });
-    expect(bareSingle.success).toBe(true);
-    if (bareSingle.success) {
-      expect(bareSingle.data).toEqual({ json: { a: 1 } });
-    }
-
-    const bareMulti = JsonPrettyValidationSchema.safeParse({ a: 1, b: 2 });
-    expect(bareMulti.success).toBe(true);
-    if (bareMulti.success) {
-      expect(bareMulti.data).toEqual({ json: { a: 1, b: 2 } });
-    }
+    // Bare non-option plain objects stay unwrapped (rejected) in direct mode, and wrap cleanly in Code Mode
+    expect(JsonPrettyValidationSchema.safeParse({ a: 1 }).success).toBe(false);
+    expect(JsonPrettyValidationSchema.safeParse({ a: 1, b: 2 }).success).toBe(false);
+    expect(preprocessJsonPrettyInput({ a: 1 }, true)).toEqual({ json: { a: 1 } });
+    expect(preprocessJsonPrettyInput({ a: 1, b: 2 }, true)).toEqual({
+      json: { a: 1, b: 2 },
+    });
 
     // Option key + unknown key rejected by strict post-preprocess schema
     expect(
@@ -520,9 +515,10 @@ describe("Dual-Schema Preprocessing, Guardrails & Idempotency (Part 10)", () => 
       INVALID_JSON_CORE_INPUT,
     ];
     for (const sample of samples) {
-      const once = preprocessJsonPrettyInput(sample);
-      const twice = preprocessJsonPrettyInput(once);
-      expect(twice).toEqual(once);
+      const onceDirect = preprocessJsonPrettyInput(sample);
+      expect(preprocessJsonPrettyInput(onceDirect)).toEqual(onceDirect);
+      const onceCm = preprocessJsonPrettyInput(sample, true);
+      expect(preprocessJsonPrettyInput(onceCm, true)).toEqual(onceCm);
     }
   });
 
@@ -589,18 +585,11 @@ describe("Dual-Schema Preprocessing, Guardrails & Idempotency (Part 10)", () => 
       expect(genToKey.data.valueColumn).toBe("price");
     }
 
-    // Tuples & Map
-    const tupleParsed = JsonGroupObjectValidationSchema.safeParse([
-      "items_tbl",
-      "name",
-      "price",
-    ]);
-    expect(tupleParsed.success).toBe(true);
-    if (tupleParsed.success) {
-      expect(tupleParsed.data.table).toBe("items_tbl");
-      expect(tupleParsed.data.keyColumn).toBe("name");
-      expect(tupleParsed.data.valueColumn).toBe("price");
-    }
+    // Direct mode rejects Tuples, Maps, swapped (table, main), and option-conditions; Code Mode accepts them
+    expect(
+      JsonGroupObjectValidationSchema.safeParse(["items_tbl", "name", "price"])
+        .success,
+    ).toBe(false);
 
     const mapInput = new Map<unknown, unknown>([
       ["tbl", "items_tbl"],
@@ -608,16 +597,64 @@ describe("Dual-Schema Preprocessing, Guardrails & Idempotency (Part 10)", () => 
       ["valColumn", "price"],
       ["topK", 5],
     ]);
-    const mapParsed = JsonGroupObjectValidationSchema.safeParse(mapInput);
-    expect(mapParsed.success).toBe(true);
-    if (mapParsed.success) {
-      expect(mapParsed.data).toMatchObject({
+    expect(preprocessJsonGroupObjectInput(mapInput)).toBe(
+      INVALID_JSON_CORE_INPUT,
+    );
+    expect(JsonGroupObjectValidationSchema.safeParse(mapInput).success).toBe(
+      false,
+    );
+    const cmMapPre = preprocessJsonGroupObjectInput(mapInput, true);
+    const cmMapParsed = JsonGroupObjectPostPreprocessSchema.safeParse(cmMapPre);
+    expect(cmMapParsed.success).toBe(true);
+    if (cmMapParsed.success) {
+      expect(cmMapParsed.data).toMatchObject({
         table: "items_tbl",
         keyColumn: "name",
         valueColumn: "price",
         limit: 5,
       });
     }
+
+    expect(
+      JsonGroupObjectValidationSchema.parse({
+        schema: "items_tbl",
+        table: "main",
+        valueColumn: "price",
+      }).table,
+    ).toBe("items_tbl.main");
+    expect(
+      JsonGroupObjectPostPreprocessSchema.parse(
+        preprocessJsonGroupObjectInput(
+          { schema: "items_tbl", table: "main", valueColumn: "price" },
+          true,
+        ),
+      ).table,
+    ).toBe("main.items_tbl");
+
+    expect(
+      JsonGroupObjectValidationSchema.safeParse({
+        table: "items_tbl",
+        conditions: { col: "price", limit: 2 },
+      }).success,
+    ).toBe(true);
+    expect(
+      JsonGroupObjectValidationSchema.parse({
+        table: "items_tbl",
+        conditions: { col: "price", limit: 2 },
+      }).valueColumn,
+    ).toBeUndefined();
+    expect(
+      JsonGroupObjectPostPreprocessSchema.parse(
+        preprocessJsonGroupObjectInput(
+          { table: "items_tbl", conditions: { col: "price", limit: 2 } },
+          true,
+        ),
+      ),
+    ).toMatchObject({
+      table: "items_tbl",
+      valueColumn: "price",
+      limit: 2,
+    });
 
     // Null optionals strip cleanly without error
     const nullOptionals = JsonGroupObjectValidationSchema.safeParse({
@@ -663,9 +700,10 @@ describe("Dual-Schema Preprocessing, Guardrails & Idempotency (Part 10)", () => 
       INVALID_JSON_CORE_INPUT,
     ];
     for (const s of idempSamples) {
-      const once = preprocessJsonGroupObjectInput(s);
-      const twice = preprocessJsonGroupObjectInput(once);
-      expect(twice).toEqual(once);
+      const onceDirect = preprocessJsonGroupObjectInput(s);
+      expect(preprocessJsonGroupObjectInput(onceDirect)).toEqual(onceDirect);
+      const onceCm = preprocessJsonGroupObjectInput(s, true);
+      expect(preprocessJsonGroupObjectInput(onceCm, true)).toEqual(onceCm);
     }
   });
 });
@@ -807,12 +845,85 @@ describe.each(["native", "wasm"] as const)(
         });
         expect(extractToolPayload(withoutRowidRes)["success"]).toBe(false);
 
-        // 6. Strict unknown key rejection over MCP
+        // 6. Strict unknown key rejection + domain error paths + direct MCP gating over MCP
         const strictReject = await mcp.client.callTool({
           name: "sqlite_json_group_object",
           arguments: { table: "items_tbl", extraUnknown: true },
         });
         expect(strictReject.isError).toBe(true);
+
+        for (const [args, expectedCode] of [
+          [{ table: "missing_tbl", valueColumn: "price" }, "TABLE_NOT_FOUND"],
+          [{ table: "items_tbl", keyColumn: "name", valueColumn: "missing_col" }, "COLUMN_NOT_FOUND"],
+          [{ table: "items_tbl", keyColumn: "name", valueColumn: "price", aggregateFunction: "COUNT(*)" }, "VALIDATION_ERROR"],
+          [{ table: "items_tbl", keyColumn: "name", aggregateFunction: "SUM(*)" }, "INVALID_AGGREGATE_FUNCTION"],
+          [{ table: "items_tbl", keyColumn: "name", valueColumn: "price", whereClause: "1=1; DROP TABLE items_tbl" }, "UNSAFE_WHERE_CLAUSE"],
+          [{ table: "strict_jsonb_tbl", groupByColumn: "doc_blob", aggregateFunction: "COUNT(*)" }, "JSON_PARSE_ERROR"],
+          // Direct MCP must validate literal inputs strictly without Code Mode positional/swap heuristics
+          [{ table: "items_tbl.price" }, "VALIDATION_ERROR"],
+          [{ valueColumn: "items_tbl.price" }, "VALIDATION_ERROR"],
+          [{ table: "items_tbl.price", valueColumn: "price" }, "TABLE_NOT_FOUND"],
+          [{ schema: "items_tbl", table: "main", valueColumn: "price" }, "TABLE_NOT_FOUND"],
+          [{ table: "items_tbl.main", valueColumn: "price" }, "TABLE_NOT_FOUND"],
+          [{ table: "aux", valueColumn: "aux_items", groupByColumn: "k" }, "TABLE_NOT_FOUND"],
+          [{ table: ["aux", "aux_items"], keyColumn: "k", valueColumn: "v" }, "VALIDATION_ERROR"],
+          [{ table: "items_tbl", conditions: { col: "price", limit: 2 } }, "VALIDATION_ERROR"],
+        ] as const) {
+          const negRes = await mcp.client.callTool({
+            name: "sqlite_json_group_object",
+            arguments: { ...args },
+          });
+          const negPayload = extractToolPayload(negRes);
+          expect(negPayload["success"], JSON.stringify(args)).toBe(false);
+          expect(negPayload["code"], JSON.stringify(args)).toBe(expectedCode);
+        }
+
+        // Direct handler rejects tuple/Map/option-conditions while Code Mode accepts them
+        const groupObjTool = adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_json_group_object");
+        expect(groupObjTool).toBeDefined();
+        const directCtx: RequestContext = {
+          timestamp: new Date(),
+          requestId: `test-go-direct-${backend}`,
+        };
+        if (groupObjTool !== undefined) {
+          const directTupleErr = expectRecord(
+            await groupObjTool.handler(["items_tbl", "name", "price"], directCtx),
+          );
+          expect(directTupleErr["success"]).toBe(false);
+          expect(directTupleErr["code"]).toBe("VALIDATION_ERROR");
+
+          const directMapCondErr = expectRecord(
+            await groupObjTool.handler(
+              {
+                table: "items_tbl",
+                keyColumn: "name",
+                valueColumn: "price",
+                conditions: new Map([["category", "office"]]),
+              },
+              directCtx,
+            ),
+          );
+          expect(directMapCondErr["success"]).toBe(false);
+          expect(directMapCondErr["code"]).toBe("VALIDATION_ERROR");
+
+          const cmMapCondRes = expectRecord(
+            await groupObjTool.handler(
+              {
+                table: "items_tbl",
+                keyColumn: "name",
+                valueColumn: "price",
+                conditions: new Map([["category", "office"]]),
+              },
+              { ...directCtx, isCodeMode: true },
+            ),
+          );
+          expect(cmMapCondRes["success"]).toBe(true);
+          expect(cmMapCondRes["rows"]).toEqual([
+            { object_result: { Desk: 300, Chair: 200 } },
+          ]);
+        }
 
         // 7. Code Mode parity
         const api = createSqliteApi(adapter.getToolDefinitions());
@@ -824,6 +935,32 @@ describe.each(["native", "wasm"] as const)(
         expect(cmTuple["success"]).toBe(true);
         expect(cmTuple["rows"]).toEqual([
           { object_result: { Desk: 300, Chair: 200 } },
+        ]);
+
+        const cmDotted = expectRecord(
+          await api.json.groupObject("items_tbl.price", { category: "office" }),
+        );
+        expect(cmDotted["success"]).toBe(true);
+        expect(cmDotted["rows"]).toEqual([
+          { object_result: { "3": 300, "4": 200 } },
+        ]);
+
+        const cmSwapped = expectRecord(
+          await api.json.groupObject("items_tbl", "main", "name", "price", {
+            category: "office",
+          }),
+        );
+        expect(cmSwapped["success"]).toBe(true);
+        expect(cmSwapped["rows"]).toEqual([
+          { object_result: { Desk: 300, Chair: 200 } },
+        ]);
+
+        const cmAux = expectRecord(
+          await api.json.groupObject("aux", "aux_items", "k", "v"),
+        );
+        expect(cmAux["success"]).toBe(true);
+        expect(cmAux["rows"]).toEqual([
+          { object_result: { ax1: 11, ax2: 22 } },
         ]);
       } finally {
         await mcp.close();
@@ -944,6 +1081,37 @@ describe.each(["native", "wasm"] as const)(
           );
           expect(setRes["success"]).toBe(true);
           expect(setRes["formatted"]).toBe("[\n  1,\n  2\n]");
+
+          // Direct mode rejects bare objects / option+unknown objects / unwrapped Set/Map
+          const directBare = expectRecord(
+            await prettyTool.handler({ a: 1, b: 2 }, ctx),
+          );
+          expect(directBare["success"]).toBe(false);
+          expect(directBare["code"]).toBe("VALIDATION_ERROR");
+
+          const directDataMeta = expectRecord(
+            await prettyTool.handler({ data: 1, meta: "ok" }, ctx),
+          );
+          expect(directDataMeta["success"]).toBe(false);
+          expect(directDataMeta["code"]).toBe("VALIDATION_ERROR");
+
+          const directBareSet = expectRecord(
+            await prettyTool.handler(new Set([1, 2]), ctx),
+          );
+          expect(directBareSet["success"]).toBe(false);
+          expect(directBareSet["code"]).toBe("VALIDATION_ERROR");
+
+          // Code Mode handler accepts bare objects, option-keyed objects, and unwrapped containers
+          const cmBareHandler = expectRecord(
+            await prettyTool.handler(
+              { data: 1, meta: "ok" },
+              { ...ctx, isCodeMode: true },
+            ),
+          );
+          expect(cmBareHandler["success"]).toBe(true);
+          expect(cmBareHandler["formatted"]).toBe(
+            '{\n  "data": 1,\n  "meta": "ok"\n}',
+          );
         }
 
         // 6. Code Mode parity (string, raw object with option-named key, array, Set, Map, Buffer, alias)

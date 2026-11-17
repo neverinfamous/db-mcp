@@ -569,11 +569,25 @@ describe("JSON Operations Tools - Aggregation", () => {
         k2: 20,
       });
 
-      const omittedTableUnquotedDottedCol = (await tools.get(
+      const directOmittedTable = (await tools.get(
         "sqlite_json_group_object",
       )?.({
         valueColumn: '"dot.obj".my.val',
       })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(directOmittedTable.success).toBe(false);
+      expect(directOmittedTable.code).toBe("VALIDATION_ERROR");
+
+      const groupObjTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_json_group_object");
+      const cmCtx = { scopes: ["read", "write", "admin"], isCodeMode: true };
+      const omittedTableUnquotedDottedCol = (await groupObjTool?.handler(
+        { valueColumn: '"dot.obj".my.val' },
+        cmCtx as never,
+      )) as {
         success: boolean;
         rows: Record<string, unknown>[];
       };
@@ -584,13 +598,27 @@ describe("JSON Operations Tools - Aggregation", () => {
         "3": 30,
       });
 
-      const schemaTableKeyDottedCol = (await tools.get(
+      const directSchemaTableKey = (await tools.get(
         "sqlite_json_group_object",
       )?.({
         table: "main",
         keyColumn: '"dot.obj".my.key',
         aggregateFunction: "SUM(my.val)",
       })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(directSchemaTableKey.success).toBe(false);
+      expect(directSchemaTableKey.code).toBe("TABLE_NOT_FOUND");
+
+      const schemaTableKeyDottedCol = (await groupObjTool?.handler(
+        {
+          table: "main",
+          keyColumn: '"dot.obj".my.key',
+          aggregateFunction: "SUM(my.val)",
+        },
+        cmCtx as never,
+      )) as {
         success: boolean;
         rows: Record<string, unknown>[];
       };

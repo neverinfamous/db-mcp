@@ -16,14 +16,16 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
+  JSON_PRETTY_JSON_ALIASES,
   JsonPrettyOutputSchema,
+  JsonPrettyPostPreprocessSchema,
   JsonPrettySchema,
   JsonPrettyValidationSchema,
   preprocessJsonPrettyInput,
 } from "../../schemas/json.js";
 import { INVALID_JSON_CORE_INPUT } from "../../schemas/json/core-preprocess.js";
 import { Buffer } from "node:buffer";
-import { isRecord } from "../../../../utils/type-guards.js";
+import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
 import { isDateObject, serializeJson } from "../json-helpers/helpers.js";
 import {
   toBinaryOrStringInput,
@@ -39,8 +41,30 @@ export {
 } from "./normalize-column-batch.js";
 export { createJsonNormalizeColumnTool } from "./normalize-column.js";
 
+const JSON_PRETTY_OPTION_KEYS = new Set<string>([
+  "json",
+  ...JSON_PRETTY_JSON_ALIASES,
+]);
+
 export function normalizeSingleJsonInputParam(params: unknown): unknown {
-  return preprocessJsonPrettyInput(params);
+  if (
+    typeof params === "object" &&
+    params !== null &&
+    Object.prototype.toString.call(params) !== "[object Object]"
+  ) {
+    return { json: params };
+  }
+  if (
+    isPlainZeroArgObject(params) &&
+    isRecord(params) &&
+    Object.getOwnPropertySymbols(params).length === 0 &&
+    !Object.hasOwn(params, "__proto__") &&
+    toBinaryOrStringInput(params) === undefined &&
+    Object.keys(params).some((k) => !JSON_PRETTY_OPTION_KEYS.has(k))
+  ) {
+    return { json: params };
+  }
+  return params;
 }
 
 export async function hasOccVersionColumn(
@@ -95,11 +119,15 @@ export function createJsonPrettyTool(adapter?: SqliteAdapter): ToolDefinition {
     outputSchema: JsonPrettyOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("JSON Pretty"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
 
       try {
-        const preprocessed = preprocessJsonPrettyInput(params);
+        const preprocessed = preprocessJsonPrettyInput(
+          isCodeMode ? normalizeSingleJsonInputParam(params) : params,
+          isCodeMode,
+        );
         if (
           preprocessed !== INVALID_JSON_CORE_INPUT &&
           isRecord(preprocessed) &&
@@ -114,7 +142,10 @@ export function createJsonPrettyTool(adapter?: SqliteAdapter): ToolDefinition {
             },
           );
         }
-        input = JsonPrettyValidationSchema.parse(preprocessed);
+        input =
+          typeof preprocessed === "symbol"
+            ? JsonPrettyValidationSchema.parse(preprocessed)
+            : JsonPrettyPostPreprocessSchema.parse(preprocessed);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
