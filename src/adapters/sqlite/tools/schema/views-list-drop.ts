@@ -25,6 +25,7 @@ import {
   DropViewOutputSchema,
   DropViewSchema,
   DropViewValidationSchema,
+  DropViewCodeModeValidationSchema,
 } from "../../schemas/schema.js";
 import {
   isEntirelyQuotedIdentifier,
@@ -79,9 +80,14 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: DropViewOutputSchema,
     requiredScopes: ["admin"],
     annotations: destructive("Drop View"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
-        const input = DropViewValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/swapping/snake_case/coercion
+        // heuristics behind context.isCodeMode === true so direct MCP calls validate literally.
+        const input = isCodeMode
+          ? DropViewCodeModeValidationSchema.parse(params)
+          : DropViewValidationSchema.parse(params);
 
         try {
           validateTargetIdentifier(input.viewName, "View");
@@ -100,7 +106,7 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           input.viewName,
           input.schema,
-          { checkLiteralOnConflict: true, viewOnly: true },
+          { checkLiteralOnConflict: true, viewOnly: true, isCodeMode },
         );
         const {
           effectiveViewInput,

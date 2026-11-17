@@ -160,8 +160,8 @@ describe("sqlite_list_views and sqlite_drop_view hardening", () => {
     });
 
     const dropPaddedSchemaQuoted = (await tools.get("sqlite_drop_view")?.({
-      view_name: ' "temp" . "v_ws_schema_quoted" ',
-      ignore_missing: false,
+      viewName: ' "temp" . "v_ws_schema_quoted" ',
+      ignoreMissing: false,
     })) as {
       success: boolean;
     };

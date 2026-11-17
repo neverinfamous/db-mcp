@@ -17,7 +17,10 @@ import {
   unwrapDropObjectParams,
   unwrapManageTargetFields,
 } from "./tables-manage-preprocess.js";
-import { INVALID_CREATE_VIEW_INPUT } from "./views-direct-preprocess.js";
+import {
+  INVALID_CREATE_VIEW_INPUT,
+  INVALID_DROP_VIEW_INPUT,
+} from "./views-direct-preprocess.js";
 
 export {
   unwrapListViewsParams,
@@ -308,11 +311,8 @@ export const preprocessCreateViewInput = (val: unknown): unknown => {
 };
 
 export const preprocessDropViewInput = (val: unknown): unknown => {
-  if (
-    isNonPlainObject(val) ||
-    (Array.isArray(val) && val.some((el) => isNonPlainObject(el)))
-  ) {
-    return Symbol.for("db-mcp.invalid-drop-view-input");
+  if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
+    return INVALID_DROP_VIEW_INPUT;
   }
   const unwrapped = unwrapDropObjectParams(val, "viewName", [
     "viewName",
@@ -324,10 +324,15 @@ export const preprocessDropViewInput = (val: unknown): unknown => {
     "table",
     "tbl",
   ]);
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-drop-view-input");
+  if (
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
+  ) {
+    return INVALID_DROP_VIEW_INPUT;
   }
-  const resolved = resolveAliasesMoved(unwrapped, {
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, {
     view: "viewName",
     view_name: "viewName",
     name: "viewName",
@@ -342,12 +347,8 @@ export const preprocessDropViewInput = (val: unknown): unknown => {
     ignoreMissing: "ifExists",
     ignore_missing: "ifExists",
   });
-  if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
-  ) {
-    const rec: Record<string, unknown> = { ...resolved };
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
     stripNullFields(rec, [
       "viewName",
       "view_name",

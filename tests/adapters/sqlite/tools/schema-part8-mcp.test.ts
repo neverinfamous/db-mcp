@@ -3,11 +3,12 @@
  *
  * End-to-end MCP protocol (`McpServer` + `InMemoryTransport`) and regression
  * tests for `sqlite_list_views` and `sqlite_drop_view`:
- * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, field descriptions)
- * - Pre-parse + validation idempotency (aliases, inverted boolean flags, `null` fallbacks, snake_case)
+ * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, field descriptions, zero defaults/nulls)
+ * - Pre-parse + validation idempotency (aliases, inverted boolean flags, `null` fallbacks, direct vs Code Mode schemas)
  * - `sqlite_list_views` SpatiaLite & `_mcp_` system view filtering, pattern/schema aliases, pagination, and `exactOptionalPropertyTypes` cleanliness
  * - `sqlite_drop_view` `DATABASE_NOT_FOUND` precedence before `SYSTEM_VIEW_PROTECTED`, `TABLE_ALREADY_EXISTS` collision rejection (even with `ifExists: true`), cross-schema `temp` table + `main` view resolution, and `brokenDependents` warnings
- * - Structured `VALIDATION_ERROR` on empty `{}` args (`sqlite_drop_view`), unknown keys, invalid bounds, and non-plain objects
+ * - Strict `isCodeMode === true` gating (direct MCP rejects undocumented aliases, string/numeric booleans, string/BigInt bounds, containers, swapped schema/pattern or schema/viewName, dirty/proto objects)
+ * - Native & WASM E2E MCP + Code Mode parity
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
@@ -18,15 +19,51 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   DropViewSchema,
   DropViewValidationSchema,
+  DropViewCodeModeValidationSchema,
   ListViewsSchema,
   ListViewsValidationSchema,
+  ListViewsCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect("default" in node, `Unexpected "default" property at ${path}`).toBe(
+    false,
+  );
+  expect(node["type"] === "null", `Unexpected "null" type at ${path}`).toBe(
+    false,
+  );
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Unexpected nullable type array at ${path}`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -115,6 +152,7 @@ describe("Schema Tools Part 8 (List Views & Drop View MCP Contract)", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -125,6 +163,7 @@ describe("Schema Tools Part 8 (List Views & Drop View MCP Contract)", () => {
     expect(DropViewSchema._zod.def.type).toBe("object");
 
     const listJson = z.toJSONSchema(ListViewsSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(listJson);
     expect(listJson.type).toBe("object");
     expect(listJson.additionalProperties).toBe(false);
     expect(listJson.required).toBeUndefined();
@@ -159,6 +198,7 @@ describe("Schema Tools Part 8 (List Views & Drop View MCP Contract)", () => {
     );
 
     const dropJson = z.toJSONSchema(DropViewSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(dropJson);
     expect(dropJson.type).toBe("object");
     expect(dropJson.additionalProperties).toBe(false);
     expect(dropJson.required).toBeUndefined();
@@ -202,6 +242,7 @@ describe("Schema Tools Part 8 (List Views & Drop View MCP Contract)", () => {
     ] as const) {
       const toolDef = listed.tools.find((t) => t.name === toolName);
       expect(toolDef).toBeDefined();
+      assertNoDefaultOrNullSchema(toolDef?.inputSchema);
       expect(toolDef?.inputSchema.additionalProperties).toBe(false);
       expect(Object.keys(toolDef?.inputSchema.properties ?? {}).sort()).toEqual(
         expectedProps,
@@ -209,7 +250,7 @@ describe("Schema Tools Part 8 (List Views & Drop View MCP Contract)", () => {
     }
   });
 
-  it("should preserve aliases, inverted boolean flags, null fallbacks, and snake_case across pre-parse + validation", () => {
+  it("should preserve aliases, inverted boolean flags, and null fallbacks while gating Code Mode coercions", () => {
     const listPreParsed = ListViewsSchema.parse({
       filter: "v_order_%",
       database: "main",
@@ -239,13 +280,30 @@ describe("Schema Tools Part 8 (List Views & Drop View MCP Contract)", () => {
     });
 
     expect(
-      ListViewsValidationSchema.parse({
+      ListViewsSchema.safeParse({
+        excludeSystemViews: "false",
+        limit: "5",
+      }).success,
+    ).toBe(false);
+    expect(
+      ListViewsValidationSchema.safeParse({
         include_system_views: true,
         view_name: "v_snake",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      ListViewsCodeModeValidationSchema.parse({
+        include_system_views: "yes",
+        view_name: "v_snake",
+        limit: 2n,
+        offset: "1",
       }),
     ).toMatchObject({
       pattern: "v_snake",
       excludeSystemViews: false,
+      limit: 2,
+      offset: 1,
     });
 
     const dropPreParsed = DropViewSchema.parse({
@@ -263,9 +321,22 @@ describe("Schema Tools Part 8 (List Views & Drop View MCP Contract)", () => {
     });
 
     expect(
-      DropViewValidationSchema.parse({
+      DropViewSchema.safeParse({
+        viewName: "v_str_bool",
+        ifExists: "yes",
+      }).success,
+    ).toBe(false);
+    expect(
+      DropViewValidationSchema.safeParse({
         view_name: "v_snake_drop",
         ignore_missing: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      DropViewCodeModeValidationSchema.parse({
+        view_name: "v_snake_drop",
+        ignore_missing: "on",
       }),
     ).toMatchObject({
       viewName: "v_snake_drop",
@@ -551,4 +622,335 @@ describe("Schema Tools Part 8 (List Views & Drop View MCP Contract)", () => {
       }
     }
   });
+
+  it("should gate Code Mode heuristics behind context.isCodeMode === true on list_views and drop_view", async () => {
+    await callMcp("sqlite_create_view", {
+      viewName: "v_gate_main",
+      selectQuery: "SELECT id FROM orders",
+    });
+    await callMcp("sqlite_create_view", {
+      viewName: "v_gate_temp",
+      selectQuery: "SELECT id FROM orders WHERE id = 1",
+      temporary: true,
+    });
+
+    // 1. Direct MCP does NOT swap { schema, pattern }, promote { pattern: "temp" }, or swap { viewName, schema }
+    const directSwappedList = await callMcp("sqlite_list_views", {
+      schema: "v_gate_main",
+      pattern: "main",
+    });
+    expect(directSwappedList).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+    });
+
+    const directWildcardSwappedList = await callMcp("sqlite_list_views", {
+      schema: "v_%",
+      pattern: "main",
+    });
+    expect(directWildcardSwappedList).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+    });
+
+    const directPatternTemp = await callMcp("sqlite_list_views", {
+      pattern: "temp",
+    });
+    expect(directPatternTemp).toMatchObject({
+      success: true,
+      count: 0,
+      views: [],
+    });
+
+    const directSwappedDrop = await callMcp("sqlite_drop_view", {
+      viewName: "main",
+      schema: "v_gate_main",
+      ifExists: true,
+    });
+    expect(directSwappedDrop).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+    });
+    expect(String(directSwappedDrop["error"])).toContain("v_gate_main");
+
+    // 2. Direct MCP rejects undocumented aliases, string/numeric booleans, string/BigInt bounds, and containers
+    for (const badDirectList of [
+      { view_name: "v_gate_main" },
+      { where: "v_gate_%" },
+      { whereClause: "v_gate_%" },
+      { exclude_system_views: false },
+      { include_system_views: true },
+      { excludeSystemViews: "false" },
+      { excludeSystemViews: 0 },
+      { includeSystemViews: "true" },
+      { includeSystem: 1 },
+      { limit: "5" },
+      { offset: "0" },
+      { schema: ["main"] },
+    ]) {
+      const res = await callMcp(
+        "sqlite_list_views",
+        badDirectList as Record<string, unknown>,
+      );
+      expect(res["success"], JSON.stringify(badDirectList)).toBe(false);
+      expect(res["code"], JSON.stringify(badDirectList)).toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+
+    for (const badDirectDrop of [
+      { view_name: "v_gate_main" },
+      { viewName: "v_gate_main", if_exists: true },
+      { viewName: "v_gate_main", ignore_missing: true },
+      { viewName: "v_gate_main", ifExists: "yes" },
+      { viewName: "v_gate_main", ifExists: 1 },
+      { viewName: "v_gate_main", ignoreMissing: "on" },
+      { viewName: ["main", "v_gate_main"] },
+    ]) {
+      const res = await callMcp(
+        "sqlite_drop_view",
+        badDirectDrop as Record<string, unknown>,
+      );
+      expect(res["success"], JSON.stringify(badDirectDrop)).toBe(false);
+      expect(res["code"], JSON.stringify(badDirectDrop)).toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+
+    // Direct sqlite_list_views accepts undefined (as {}) and rejects null; sqlite_drop_view rejects both
+    const directUndefList = await directTools.get("sqlite_list_views")?.(
+      undefined,
+    );
+    expect(isRecord(directUndefList) && directUndefList["success"]).toBe(true);
+    const directNullList = await directTools.get("sqlite_list_views")?.(null);
+    expect(isRecord(directNullList) && directNullList["success"]).toBe(false);
+    expect(isRecord(directNullList) && directNullList["code"]).toBe(
+      "VALIDATION_ERROR",
+    );
+    for (const badDropVal of [undefined, null]) {
+      const res = await directTools.get("sqlite_drop_view")?.(badDropVal);
+      expect(isRecord(res) && res["success"]).toBe(false);
+      expect(isRecord(res) && res["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // 3. Dirty containers, non-plain prototypes, Symbols, and own __proto__ fail in BOTH Direct MCP and Code Mode
+    const dirtyArr = Object.assign(["main", "v_gate_%"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["main"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["schema", "main"]]), { extra: 1 });
+    const symObj: Record<string | symbol, unknown> = {
+      schema: "main",
+      viewName: "v_gate_main",
+      [Symbol("k")]: 1,
+    };
+    const protoList = JSON.parse(
+      '{"schema":"main","__proto__":{"polluted":true}}',
+    ) as unknown;
+    const protoDrop = JSON.parse(
+      '{"viewName":"v_gate_main","__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    const listDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_list_views");
+    const dropDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_drop_view");
+
+    for (const [toolName, def, dirtyList] of [
+      [
+        "sqlite_list_views",
+        listDef,
+        [
+          Object.create({ schema: "main" }),
+          new Error("boom"),
+          new URL("https://example.com"),
+          dirtyArr,
+          dirtySet,
+          dirtyMap,
+          symObj,
+          protoList,
+        ],
+      ],
+      [
+        "sqlite_drop_view",
+        dropDef,
+        [
+          Object.create({ viewName: "v_gate_main" }),
+          new Error("boom"),
+          new URL("https://example.com"),
+          dirtyArr,
+          dirtySet,
+          dirtyMap,
+          symObj,
+          protoDrop,
+        ],
+      ],
+    ] as const) {
+      const directFn = directTools.get(toolName);
+      for (const dirtyInput of dirtyList) {
+        const directRes = (await directFn?.(dirtyInput)) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+
+        const cmRes = (await def?.handler(dirtyInput, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string };
+        expect(cmRes.success).toBe(false);
+        expect(cmRes.code).toBe("VALIDATION_ERROR");
+      }
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
+
+    // 4. Code Mode retains positional tuples, Maps/Sets, BigInts, string coercions, snake_case, and swapped schemas
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    } as never);
+
+    const cmSwappedList = (await api.schema["listViews"]?.({
+      schema: "v_gate_%",
+      pattern: "main",
+      limit: "1",
+    })) as { success: boolean; count?: number; views?: { name: string }[] };
+    expect(cmSwappedList.success).toBe(true);
+    expect(cmSwappedList.count).toBe(1);
+    expect(cmSwappedList.views?.[0]?.name).toBe("v_gate_main");
+
+    const cmTempPromoted = (await api.schema["listViews"]?.({
+      pattern: "temp",
+    })) as { success: boolean; count?: number; views?: { name: string }[] };
+    expect(cmTempPromoted.success).toBe(true);
+    expect(cmTempPromoted.count).toBe(1);
+    expect(cmTempPromoted.views?.[0]?.name).toBe("temp.v_gate_temp");
+
+    const cmDropSwapped = (await api.schema["dropView"]?.({
+      viewName: "main",
+      schema: "v_gate_main",
+      if_exists: "yes",
+    })) as { success: boolean };
+    expect(cmDropSwapped.success).toBe(true);
+
+    const cmDropTempPos = (await api.schema["dropView"]?.(
+      "temp",
+      "v_gate_temp",
+      "yes",
+    )) as { success: boolean };
+    expect(cmDropTempPos.success).toBe(true);
+  });
 });
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "Schema Tools Part 8 E2E MCP + Code Mode Parity (%s)",
+  (backend) => {
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    it("executes direct MCP calls and Code Mode positional calls consistently", async () => {
+      const adapter: SqliteAdapterType =
+        backend === "native"
+          ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+          : new SqliteAdapter();
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p8_orders (id INTEGER PRIMARY KEY, tier TEXT NOT NULL, total REAL NOT NULL) STRICT",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_p8_orders (id, tier, total) VALUES (1, 'gold', 150.0), (2, 'silver', 40.0)",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE VIEW v_parity_base AS SELECT id, tier, total FROM parity_p8_orders WHERE total > 50",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE VIEW v_parity_dep AS SELECT id FROM v_parity_base",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE TEMP VIEW v_parity_temp AS SELECT id FROM parity_p8_orders WHERE total < 50",
+        );
+
+        const server = new McpServer({
+          name: `schema8-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(server);
+        adapter.registerTools(server, {
+          raw: "schema,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["schema"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+        const client = new Client({ name: "parity-client", version: "1.0.0" });
+        const [ct, st] = InMemoryTransport.createLinkedPair();
+        await Promise.all([server.connect(st), client.connect(ct)]);
+
+        try {
+          const directList = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_list_views",
+              arguments: { pattern: "v_parity_%" },
+            }),
+          );
+          expect(directList).toMatchObject({ success: true, count: 3 });
+
+          const directNoSwap = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_drop_view",
+              arguments: {
+                viewName: "main",
+                schema: "v_parity_base",
+                ifExists: true,
+              },
+            }),
+          );
+          expect(directNoSwap).toMatchObject({
+            success: false,
+            code: "DATABASE_NOT_FOUND",
+          });
+
+          const directDropBase = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_drop_view",
+              arguments: { viewName: "v_parity_base" },
+            }),
+          );
+          expect(directDropBase).toMatchObject({
+            success: true,
+            brokenDependents: ["v_parity_dep"],
+          });
+
+          const api = createSqliteApi(adapter.getToolDefinitions(), {
+            scopes: ["read", "write", "admin"],
+            isCodeMode: true,
+          } as never);
+          const cmListTemp = (await api.schema["listViews"]?.("temp")) as {
+            success: boolean;
+            count?: number;
+            views?: { name: string }[];
+          };
+          expect(cmListTemp).toMatchObject({ success: true, count: 1 });
+          expect(cmListTemp.views?.[0]?.name).toBe("temp.v_parity_temp");
+
+          const cmDropTemp = (await api.schema["dropView"]?.(
+            "temp",
+            "v_parity_temp",
+            true,
+          )) as { success: boolean };
+          expect(cmDropTemp.success).toBe(true);
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      } finally {
+        await adapter.disconnect();
+      }
+    });
+  },
+);

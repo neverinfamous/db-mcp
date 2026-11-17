@@ -1,5 +1,11 @@
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import { hasDeepDirtySchemaValue } from "./tables-direct-preprocess.js";
+import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
+import {
   cleanSchemaStr,
   coerceBoolean,
   isMapLike,
@@ -8,6 +14,7 @@ import {
   mapToRecord,
   stripNullFields,
 } from "./tables-preprocess.js";
+import { INVALID_LIST_VIEWS_INPUT } from "./views-direct-preprocess.js";
 
 const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" &&
@@ -121,14 +128,19 @@ export const unwrapListViewsParams = (val: unknown): unknown => {
 
 export const preprocessListViewsInput = (val: unknown): unknown => {
   if (val === undefined || val === null) return {};
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-list-views-input");
+  if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
+    return INVALID_LIST_VIEWS_INPUT;
   }
   const unwrapped = unwrapListViewsParams(val);
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-list-views-input");
+  if (
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
+  ) {
+    return INVALID_LIST_VIEWS_INPUT;
   }
-  const resolved = resolveAliasesMoved(unwrapped, {
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, {
     filter: "pattern",
     like: "pattern",
     query: "pattern",
@@ -156,12 +168,8 @@ export const preprocessListViewsInput = (val: unknown): unknown => {
     db: "schema",
     alias: "schema",
   });
-  if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
-  ) {
-    const rec: Record<string, unknown> = { ...resolved };
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
     stripNullFields(rec, [
       "pattern",
       "filter",

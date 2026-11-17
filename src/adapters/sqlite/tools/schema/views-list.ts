@@ -22,6 +22,7 @@ import {
   ListViewsOutputSchema,
   ListViewsSchema,
   ListViewsValidationSchema,
+  ListViewsCodeModeValidationSchema,
 } from "../../schemas/schema.js";
 import { isSpatialiteSystemView } from "./system-filters.js";
 import {
@@ -41,9 +42,14 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: ListViewsOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("List Views"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
-        const input = ListViewsValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/swapping/snake_case/coercion
+        // heuristics behind context.isCodeMode === true so direct MCP calls validate literally.
+        const input = isCodeMode
+          ? ListViewsCodeModeValidationSchema.parse(params)
+          : ListViewsValidationSchema.parse(params);
         if (input.pattern?.includes("\x00")) {
           return {
             ...formatHandlerError(
@@ -61,6 +67,7 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           input.schema,
           input.pattern,
+          isCodeMode,
         );
 
         const unionParts = dbNames.map((dbName) => {
@@ -195,7 +202,11 @@ export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
           });
 
           const matchedViews = views.filter((v) => matchers.some((m) => m(v)));
-          if (matchedViews.length === 0 && input.schema === undefined) {
+          if (
+            isCodeMode &&
+            matchedViews.length === 0 &&
+            input.schema === undefined
+          ) {
             const unquotedPat = unquoteIdentifier(trimmedPattern).trim();
             const parsedPat = parseTableReference(trimmedPattern);
             const matchedDb =

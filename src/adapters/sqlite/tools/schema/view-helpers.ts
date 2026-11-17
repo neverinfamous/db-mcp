@@ -85,6 +85,7 @@ export async function resolveListViewsScope(
   adapter: SqliteAdapter,
   inputSchema: string | undefined,
   inputPattern: string | undefined,
+  isCodeMode = false,
 ): Promise<{ dbNames: string[]; effectivePattern: string | undefined }> {
   const { dbNames } = await getAttachedDatabaseNames(adapter);
   if (inputSchema === undefined) {
@@ -95,6 +96,7 @@ export async function resolveListViewsScope(
   let effectivePattern = inputPattern;
   const trimmedSchema = effectiveSchema.trim();
   if (
+    isCodeMode &&
     !effectiveSchema.includes("\x00") &&
     trimmedSchema !== "" &&
     unquoteIdentifier(trimmedSchema).trim() !== "" &&
@@ -205,7 +207,7 @@ export async function resolveViewTarget(
     : "type IN ('table', 'view')";
 
   if (
-    options.isCodeMode !== false &&
+    options.isCodeMode === true &&
     normalizedExplicitSchema !== undefined &&
     normalizedExplicitSchema !== "" &&
     !dbNamesLower.includes(normalizedExplicitSchema.toLowerCase()) &&
