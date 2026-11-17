@@ -18,6 +18,7 @@ import {
 import {
   GetIndexesSchema,
   GetIndexesValidationSchema,
+  GetIndexesCodeModeValidationSchema,
   GetIndexesOutputSchema,
 } from "../../schemas/schema.js";
 import {
@@ -46,10 +47,15 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: GetIndexesOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Get Indexes"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = GetIndexesValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? GetIndexesCodeModeValidationSchema.parse(params)
+          : GetIndexesValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -58,7 +64,7 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
       let actualTableName: string | undefined = undefined;
 
       if (input.schema !== undefined) {
-        if (input.table !== undefined) {
+        if (isCodeMode && input.table !== undefined) {
           try {
             const swapped = await resolveSwappedSchemaAndTable(
               adapter,
@@ -99,11 +105,13 @@ export function createGetIndexesTool(adapter: SqliteAdapter): ToolDefinition {
             adapter,
             input.table,
             schemaPrefix,
+            isCodeMode,
           );
           schemaPrefix = resolved.schema;
           actualTableName = resolved.table;
         } catch (error: unknown) {
           if (
+            isCodeMode &&
             error instanceof ResourceNotFoundError &&
             schemaPrefix === null
           ) {

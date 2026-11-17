@@ -20,6 +20,7 @@ import { createSqliteApi } from "../../../../src/codemode/api.js";
 describe("Core Tools - Introspection", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -30,11 +31,19 @@ describe("Core Tools - Introspection", () => {
 
     // Get tools as a map for easy access
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
@@ -358,7 +367,13 @@ describe("Core Tools - Introspection", () => {
         "CREATE INDEX temp.idx_tmp_val ON tmp_idx_tbl(val)",
       );
 
-      const allRes = (await tools.get("sqlite_get_indexes")?.({
+      const directStrBool = (await tools.get("sqlite_get_indexes")?.({
+        excludeSystem: "  false  ",
+      })) as { success: boolean; code?: string };
+      expect(directStrBool.success).toBe(false);
+      expect(directStrBool.code).toBe("VALIDATION_ERROR");
+
+      const allRes = (await codeModeTools.get("sqlite_get_indexes")?.({
         excludeSystem: "  false  ",
       })) as {
         indexes: {
@@ -487,7 +502,16 @@ describe("Core Tools - Introspection", () => {
         'CREATE TABLE idx_fmt_tbl (id INTEGER, name TEXT, "o\'brien" TEXT)',
       );
 
-      const createRes = (await tools.get("sqlite_create_index")?.({
+      const directStrBoolCreate = (await tools.get("sqlite_create_index")?.({
+        name: "my.dotted_idx_direct",
+        tableName: "idx_fmt_tbl",
+        cols: ["name"],
+        ifNotExists: "  true  ",
+      })) as { success: boolean; code?: string };
+      expect(directStrBoolCreate.success).toBe(false);
+      expect(directStrBoolCreate.code).toBe("VALIDATION_ERROR");
+
+      const createRes = (await codeModeTools.get("sqlite_create_index")?.({
         name: "my.dotted_idx",
         tableName: "idx_fmt_tbl",
         cols: [
@@ -503,8 +527,16 @@ describe("Core Tools - Introspection", () => {
       expect(createRes.sql).toContain('"name" COLLATE NOCASE DESC');
       expect(createRes.sql).toContain('"o\'brien" ASC');
 
-      // Single-string column alias coercion
-      const singleColRes = (await tools.get("sqlite_create_index")?.({
+      // Single-string column alias coercion (Code Mode only; direct mode rejects)
+      const directSingleCol = (await tools.get("sqlite_create_index")?.({
+        index: "idx_single_col_direct",
+        table: "idx_fmt_tbl",
+        column: "name",
+      })) as { success: boolean; code?: string };
+      expect(directSingleCol.success).toBe(false);
+      expect(directSingleCol.code).toBe("VALIDATION_ERROR");
+
+      const singleColRes = (await codeModeTools.get("sqlite_create_index")?.({
         index: "idx_single_col_coerced",
         table: "idx_fmt_tbl",
         column: "name",
@@ -561,8 +593,8 @@ describe("Core Tools - Introspection", () => {
         'CREATE TABLE spatial_ref_sys (srid INTEGER PRIMARY KEY, auth_name TEXT)',
       );
 
-      // 1. Literal dotted index and table with explicit schema: "main"
-      const dotIdxRes = (await tools.get("sqlite_create_index")?.({
+      // 1. Literal dotted index and table with explicit schema: "main" (CSV string columns in Code Mode)
+      const dotIdxRes = (await codeModeTools.get("sqlite_create_index")?.({
         indexName: "dot.idx_1",
         table: "dot.idx_tbl",
         columns: "dot.idx_tbl.status, LOWER(val) DESC",
@@ -571,8 +603,8 @@ describe("Core Tools - Introspection", () => {
       expect(dotIdxRes.success).toBe(true);
       expect(dotIdxRes.sql).toContain('"dot.idx_1" ON "dot.idx_tbl" ("status", LOWER(val) DESC)');
 
-      // 2. JSON array string columns + 3-part schema.table.column and quoted "table.column"
-      const jsonColRes = (await tools.get("sqlite_create_index")?.({
+      // 2. JSON array string columns + 3-part schema.table.column and quoted "table.column" (Code Mode)
+      const jsonColRes = (await codeModeTools.get("sqlite_create_index")?.({
         indexName: "idx_json_cols",
         table: "dot.idx_tbl",
         columns: '["main.dot.idx_tbl.status", "\\"dot.idx_tbl.val\\""]',
@@ -619,8 +651,16 @@ describe("Core Tools - Introspection", () => {
         "CREATE TABLE aux_idx_db.aux_tbl (id INTEGER PRIMARY KEY, col_a TEXT, col_b INTEGER)",
       );
 
-      // 1. Swapped positional (indexName, table, column) mapped as { table: indexName, columns: [table], indexName: column }
-      const swappedCreate = (await tools.get("sqlite_create_index")?.({
+      // 1. Swapped positional (indexName, table, column) mapped as { table: indexName, columns: [table], indexName: column } (Code Mode only)
+      const directUnswappedCreate = (await tools.get("sqlite_create_index")?.({
+        table: "custom_index_one",
+        columns: ["aux_idx_db.aux_tbl"],
+        indexName: "col_a",
+      })) as { success: boolean; code?: string };
+      expect(directUnswappedCreate.success).toBe(false);
+      expect(directUnswappedCreate.code).toBe("TABLE_NOT_FOUND");
+
+      const swappedCreate = (await codeModeTools.get("sqlite_create_index")?.({
         table: "custom_index_one",
         columns: ["aux_idx_db.aux_tbl"],
         indexName: "col_a",
@@ -661,15 +701,28 @@ describe("Core Tools - Introspection", () => {
       expect(badParamExisting.success).toBe(false);
       expect(badParamExisting.code).toBe("VALIDATION_ERROR");
 
-      // 3. get_indexes single-target attached DB fallback ({ table: "aux_idx_db" }) and swapped ({ table: "aux_idx_db", schema: "aux_tbl" })
-      const singleTargetAux = (await tools.get("sqlite_get_indexes")?.({
+      // 3. get_indexes single-target attached DB fallback ({ table: "aux_idx_db" }) and swapped ({ table: "aux_idx_db", schema: "aux_tbl" }) (Code Mode only)
+      const directSingleAux = (await tools.get("sqlite_get_indexes")?.({
+        table: "aux_idx_db",
+      })) as { success: boolean; code?: string };
+      expect(directSingleAux.success).toBe(false);
+      expect(directSingleAux.code).toBe("TABLE_NOT_FOUND");
+
+      const directSwappedAux = (await tools.get("sqlite_get_indexes")?.({
+        table: "aux_idx_db",
+        schema: "aux_tbl",
+      })) as { success: boolean; code?: string };
+      expect(directSwappedAux.success).toBe(false);
+      expect(directSwappedAux.code).toBe("DATABASE_NOT_FOUND");
+
+      const singleTargetAux = (await codeModeTools.get("sqlite_get_indexes")?.({
         table: "aux_idx_db",
       })) as { success: boolean; count?: number; indexes?: { name: string }[] };
       expect(singleTargetAux.success).toBe(true);
       expect(singleTargetAux.count).toBe(1);
       expect(singleTargetAux.indexes?.[0]?.name).toBe("custom_index_one");
 
-      const swappedAux = (await tools.get("sqlite_get_indexes")?.({
+      const swappedAux = (await codeModeTools.get("sqlite_get_indexes")?.({
         table: "aux_idx_db",
         schema: "aux_tbl",
       })) as { success: boolean; count?: number; indexes?: { name: string }[] };

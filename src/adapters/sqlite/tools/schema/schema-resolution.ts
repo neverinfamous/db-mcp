@@ -37,6 +37,7 @@ export async function resolveScopedTableRef(
   adapter: SqliteAdapter,
   rawTableInput: string,
   explicitSchema?: string | null,
+  isCodeMode = true,
 ): Promise<{ schema: string; table: string; tableRefToValidate: string }> {
   const trimmedTableInput = rawTableInput.trim();
   const parsedTable = parseTableReference(trimmedTableInput);
@@ -49,7 +50,7 @@ export async function resolveScopedTableRef(
     if (!entirelyQuoted && parsedTable.schema !== undefined && parsedTable.schema !== "") {
       if (parsedTable.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
         try {
-          const literalResolved = await validateTableExists(adapter, literalQualifiedRef);
+          const literalResolved = await validateTableExists(adapter, literalQualifiedRef, isCodeMode);
           if (literalResolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
             return { schema: literalResolved.schema, table: literalResolved.table, tableRefToValidate: literalQualifiedRef };
           }
@@ -65,7 +66,7 @@ export async function resolveScopedTableRef(
       } else {
         const schemaQualifiedRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(parsedTable.table)}`;
         try {
-          const resolved = await validateTableExists(adapter, schemaQualifiedRef);
+          const resolved = await validateTableExists(adapter, schemaQualifiedRef, isCodeMode);
           if (resolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
             return { schema: resolved.schema, table: resolved.table, tableRefToValidate: rawTableInput };
           }
@@ -76,7 +77,7 @@ export async function resolveScopedTableRef(
     }
 
     try {
-      const resolved = await validateTableExists(adapter, literalQualifiedRef);
+      const resolved = await validateTableExists(adapter, literalQualifiedRef, isCodeMode);
       if (resolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
         return { schema: resolved.schema, table: resolved.table, tableRefToValidate: literalQualifiedRef };
       }
@@ -94,7 +95,7 @@ export async function resolveScopedTableRef(
         if (parsedUnquoted.schema.toLowerCase() === explicitSchema.toLowerCase()) {
           const schemaQualifiedRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(parsedUnquoted.table)}`;
           try {
-            const resolved = await validateTableExists(adapter, schemaQualifiedRef);
+            const resolved = await validateTableExists(adapter, schemaQualifiedRef, isCodeMode);
             if (resolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
               return { schema: resolved.schema, table: resolved.table, tableRefToValidate: schemaQualifiedRef };
             }
@@ -120,7 +121,7 @@ export async function resolveScopedTableRef(
   }
 
   try {
-    const resolved = await validateTableExists(adapter, rawTableInput);
+    const resolved = await validateTableExists(adapter, rawTableInput, isCodeMode);
     return { schema: resolved.schema, table: resolved.table, tableRefToValidate: rawTableInput };
   } catch (err: unknown) {
     if (!(err instanceof ResourceNotFoundError)) throw err;
@@ -155,7 +156,7 @@ export async function resolveScopedTableRef(
       );
       if (matchedSchema !== undefined) {
         const schemaQualifiedRef = `${quoteSingleIdentifier(matchedSchema)}.${quoteSingleIdentifier(parsedUnquoted.table)}`;
-        const resolved = await validateTableExists(adapter, schemaQualifiedRef);
+        const resolved = await validateTableExists(adapter, schemaQualifiedRef, isCodeMode);
         if (resolved.schema.toLowerCase() === matchedSchema.toLowerCase()) {
           return {
             schema: resolved.schema,

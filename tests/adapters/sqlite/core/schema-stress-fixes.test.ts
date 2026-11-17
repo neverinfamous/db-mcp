@@ -435,7 +435,18 @@ describe("Schema stress-test fixes", () => {
       expect(outerQuotedReserved.success).toBe(false);
       expect(outerQuotedReserved.code).toBe("RESERVED_NAME");
 
-      const setColsRes = await call("sqlite_create_index", {
+      const directSetCols = await call("sqlite_create_index", {
+        indexName: "idx_set_cols_direct",
+        table: "idx_det_tbl",
+        columns: new Set(["score", "created_at"]),
+      });
+      expect(directSetCols.success).toBe(false);
+      expect(directSetCols.code).toBe("VALIDATION_ERROR");
+
+      const api = createSqliteApi(adapter.getToolDefinitions()) as {
+        schema: { createIndex: (...args: unknown[]) => Promise<ToolResult> };
+      };
+      const setColsRes = await api.schema.createIndex({
         indexName: "idx_set_cols_ok",
         table: "idx_det_tbl",
         columns: new Set(["score", "created_at"]),
@@ -443,9 +454,6 @@ describe("Schema stress-test fixes", () => {
       expect(setColsRes.success).toBe(true);
       expect(setColsRes.sql).toContain('("score", "created_at")');
 
-      const api = createSqliteApi(adapter.getToolDefinitions()) as {
-        schema: { createIndex: (...args: unknown[]) => Promise<ToolResult> };
-      };
       const posSetRes = await api.schema.createIndex(
         "idx_pos_set_ok",
         "idx_det_tbl",
@@ -466,14 +474,14 @@ describe("Schema stress-test fixes", () => {
         "CREATE TABLE aux_ci.ci_users (id INTEGER PRIMARY KEY, email TEXT, name TEXT)",
       );
 
-      // Swapped (schema, table) with unknown schema and existing table reports the unknown schema
-      const swappedUnknownSchema = await call("sqlite_get_indexes", {
+      // Direct mode does not swap { table, schema }; reports invalid schema literally
+      const directUnswapped = await call("sqlite_get_indexes", {
         table: "no_such_schema_xyz",
         schema: "main_idx_users",
       });
-      expect(swappedUnknownSchema.success).toBe(false);
-      expect(swappedUnknownSchema.code).toBe("DATABASE_NOT_FOUND");
-      expect(swappedUnknownSchema.error).toContain("no_such_schema_xyz");
+      expect(directUnswapped.success).toBe(false);
+      expect(directUnswapped.code).toBe("DATABASE_NOT_FOUND");
+      expect(directUnswapped.error).toContain("main_idx_users");
 
       const api = createSqliteApi(adapter.getToolDefinitions()) as {
         schema: {
@@ -481,6 +489,15 @@ describe("Schema stress-test fixes", () => {
           createIndex: (...args: unknown[]) => Promise<ToolResult>;
         };
       };
+
+      // Swapped (schema, table) with unknown schema and existing table reports the unknown schema in Code Mode
+      const swappedUnknownSchema = await api.schema.getIndexes({
+        table: "no_such_schema_xyz",
+        schema: "main_idx_users",
+      });
+      expect(swappedUnknownSchema.success).toBe(false);
+      expect(swappedUnknownSchema.code).toBe("DATABASE_NOT_FOUND");
+      expect(swappedUnknownSchema.error).toContain("no_such_schema_xyz");
 
       const posSwappedGet = await api.schema.getIndexes(
         "no_such_schema_xyz",

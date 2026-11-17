@@ -1,5 +1,16 @@
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import { hasDeepDirtySchemaValue } from "./tables-direct-preprocess.js";
+import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
+import {
+  INVALID_CREATE_INDEX_INPUT,
+  INVALID_GET_INDEXES_INPUT,
+  stripBlankAliases,
+} from "./indexes-direct-preprocess.js";
+import {
   coerceBoolean,
   isMapLike,
   isNonPlainObject,
@@ -114,21 +125,6 @@ export const coerceColumns = (val: unknown): unknown => {
 export const coerceNullColumns = (val: unknown): unknown =>
   val === null ? undefined : coerceColumns(val);
 
-const stripBlankAliases = (
-  rec: Record<string, unknown>,
-  canonicalKey: string,
-  aliasKeys: readonly string[],
-): void => {
-  const canonVal = rec[canonicalKey];
-  if (typeof canonVal === "string" && canonVal.trim() !== "") {
-    for (const k of aliasKeys) {
-      if (typeof rec[k] === "string" && rec[k].trim() === "") {
-        Reflect.deleteProperty(rec, k);
-      }
-    }
-  }
-};
-
 const CREATE_INDEX_ALIAS_MAP: Record<string, string> = {
   tableName: "table",
   table_name: "table",
@@ -151,20 +147,21 @@ const CREATE_INDEX_ALIAS_MAP: Record<string, string> = {
 };
 
 export const preprocessCreateIndexInput = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-create-index-input");
+  if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
+    return INVALID_CREATE_INDEX_INPUT;
   }
   const unwrapped = isMapLike(val) ? mapToRecord(val) : val;
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-create-index-input");
-  }
-  const resolved = resolveAliasesMoved(unwrapped, CREATE_INDEX_ALIAS_MAP);
   if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
   ) {
-    const rec: Record<string, unknown> = { ...resolved };
+    return INVALID_CREATE_INDEX_INPUT;
+  }
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, CREATE_INDEX_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
     stripNullFields(rec, [
       "indexName",
       "table",
@@ -231,20 +228,21 @@ const GET_INDEXES_ALIAS_MAP: Record<string, string> = {
 
 export const preprocessGetIndexesInput = (val: unknown): unknown => {
   if (val === undefined || val === null) return {};
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-get-indexes-input");
+  if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
+    return INVALID_GET_INDEXES_INPUT;
   }
   const unwrapped = unwrapListByTableParams(val, "excludeSystemIndexes");
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-get-indexes-input");
-  }
-  const resolved = resolveAliasesMoved(unwrapped, GET_INDEXES_ALIAS_MAP);
   if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
   ) {
-    const rec: Record<string, unknown> = { ...resolved };
+    return INVALID_GET_INDEXES_INPUT;
+  }
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, GET_INDEXES_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
     stripNullFields(rec, [
       "table",
       "schema",

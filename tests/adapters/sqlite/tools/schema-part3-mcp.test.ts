@@ -18,15 +18,51 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   CreateIndexSchema,
   CreateIndexValidationSchema,
+  CreateIndexCodeModeValidationSchema,
   GetIndexesSchema,
   GetIndexesValidationSchema,
+  GetIndexesCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect("default" in node, `Unexpected "default" property at ${path}`).toBe(
+    false,
+  );
+  expect(node["type"] === "null", `Unexpected "null" type at ${path}`).toBe(
+    false,
+  );
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Unexpected nullable type array at ${path}`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -128,6 +164,7 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -138,6 +175,7 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
     expect(CreateIndexSchema._zod.def.type).toBe("object");
 
     const getJsonSchema = z.toJSONSchema(GetIndexesSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(getJsonSchema);
     expect(getJsonSchema.type).toBe("object");
     expect(getJsonSchema.additionalProperties).toBe(false);
     expect(getJsonSchema.required).toBeUndefined();
@@ -171,6 +209,7 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
     }
 
     const createJsonSchema = z.toJSONSchema(CreateIndexSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(createJsonSchema);
     expect(createJsonSchema.type).toBe("object");
     expect(createJsonSchema.additionalProperties).toBe(false);
     expect(createJsonSchema.required).toBeUndefined();
@@ -221,12 +260,14 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
     const createTool = listResult.tools.find(
       (t) => t.name === "sqlite_create_index",
     );
+    assertNoDefaultOrNullSchema(getTool?.inputSchema);
     expect(getTool?.inputSchema.additionalProperties).toBe(false);
     expect(
       getTool?.inputSchema.properties !== undefined
         ? Object.keys(getTool.inputSchema.properties).sort()
         : [],
     ).toEqual(expectedGetProps);
+    assertNoDefaultOrNullSchema(createTool?.inputSchema);
     expect(createTool?.inputSchema.additionalProperties).toBe(false);
     expect(
       createTool?.inputSchema.properties !== undefined
@@ -664,4 +705,399 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
       );
     }
   });
+
+  it("should gate Code Mode heuristics behind context.isCodeMode === true on get_indexes and create_index", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TABLE temp_gate_idx_tbl (id INTEGER PRIMARY KEY, kind TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE INDEX temp.idx_temp_gate ON temp_gate_idx_tbl (kind)",
+    );
+
+    // Direct MCP does NOT swap schema/table/index/column/condition or resolve table:"main"/"temp" as schema
+    const directSwapGet = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_get_indexes",
+        arguments: { table: "main", schema: "orders" },
+      }),
+    );
+    expect(directSwapGet["success"]).toBe(false);
+    expect(directSwapGet["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directSingleSchemaGet = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_get_indexes",
+        arguments: { table: "temp" },
+      }),
+    );
+    expect(directSingleSchemaGet["success"]).toBe(false);
+    expect(directSingleSchemaGet["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directDottedSwapGet = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_get_indexes",
+        arguments: { table: "orders.main" },
+      }),
+    );
+    expect(directDottedSwapGet["success"]).toBe(false);
+    expect(directDottedSwapGet["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directSwapCreateSchema = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "idx_no_swap",
+          table: "main",
+          schema: "orders",
+          columns: ["status"],
+        },
+      }),
+    );
+    expect(directSwapCreateSchema["success"]).toBe(false);
+    expect(directSwapCreateSchema["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directSwapCreateTbl = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "orders",
+          table: "status",
+          columns: ["idx_no_swap_tbl"],
+        },
+      }),
+    );
+    expect(directSwapCreateTbl["success"]).toBe(false);
+    expect(directSwapCreateTbl["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directSwapCreateCol = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "status",
+          table: "orders",
+          columns: ["idx_no_swap_col"],
+        },
+      }),
+    );
+    expect(directSwapCreateCol["success"]).toBe(false);
+    expect(directSwapCreateCol["code"]).toBe("COLUMN_NOT_FOUND");
+
+    const directCondAsSchema = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "idx_no_cond_swap",
+          table: "orders",
+          columns: ["status"],
+          condition: "main",
+        },
+      }),
+    );
+    expect(directCondAsSchema["success"]).toBe(false);
+    expect(directCondAsSchema["code"]).toBe("COLUMN_NOT_FOUND");
+
+    const directLeadSchema = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "idx_no_lead_schema",
+          table: "main",
+          columns: ["status"],
+          condition: "orders",
+        },
+      }),
+    );
+    expect(directLeadSchema["success"]).toBe(false);
+    expect(directLeadSchema["code"]).toBe("TABLE_NOT_FOUND");
+
+    // Direct MCP rejects undocumented snake_case aliases, string/numeric booleans, and string/CSV/Set columns
+    for (const badDirectGet of [
+      { table_name: "orders" },
+      { exclude_system: false },
+      { exclude_system_indexes: false },
+      { include_system: true },
+      { include_system_indexes: true },
+      { excludeSystemIndexes: "false" },
+      { excludeSystemIndexes: "no" },
+      { includeSystemIndexes: "true" },
+      { includeSystem: 1 },
+      { table: ["orders"] },
+    ]) {
+      const mcpRes = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_get_indexes",
+          arguments: badDirectGet as Record<string, unknown>,
+        }),
+      );
+      expect(mcpRes["success"], JSON.stringify(badDirectGet)).toBe(false);
+      expect(mcpRes["code"], JSON.stringify(badDirectGet)).toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+
+    for (const badDirectCreate of [
+      { index_name: "idx_s1", table: "orders", columns: ["status"] },
+      { indexName: "idx_s2", table_name: "orders", columns: ["status"] },
+      {
+        indexName: "idx_s3",
+        table: "orders",
+        columns: ["status"],
+        where_clause: "status IS NOT NULL",
+      },
+      {
+        indexName: "idx_s4",
+        table: "orders",
+        columns: ["status"],
+        if_not_exists: true,
+      },
+      { indexName: "idx_s5", table: "orders", columns: "status" },
+      { indexName: "idx_s6", table: "orders", columns: "status, amount" },
+      { indexName: "idx_s7", table: "orders", columns: '["status"]' },
+      {
+        indexName: "idx_s8",
+        table: "orders",
+        columns: ["status"],
+        unique: "true",
+      },
+      {
+        indexName: "idx_s9",
+        table: "orders",
+        columns: ["status"],
+        ifNotExists: "yes",
+      },
+      {
+        indexName: "idx_s10",
+        table: "orders",
+        columns: ["status"],
+        unique: 1,
+      },
+    ]) {
+      const mcpRes = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_create_index",
+          arguments: badDirectCreate as Record<string, unknown>,
+        }),
+      );
+      expect(mcpRes["success"], JSON.stringify(badDirectCreate)).toBe(false);
+      expect(mcpRes["code"], JSON.stringify(badDirectCreate)).toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+
+    // Direct sqlite_get_indexes(undefined) succeeds while null and non-plain/dirty/container inputs fail
+    const undefGet = await directTools.get("sqlite_get_indexes")?.(undefined);
+    expect(isRecord(undefGet) && undefGet["success"]).toBe(true);
+
+    const undefCreate = await directTools.get("sqlite_create_index")?.(
+      undefined,
+    );
+    expect(isRecord(undefCreate) && undefCreate["success"]).toBe(false);
+    expect(isRecord(undefCreate) && undefCreate["code"]).toBe(
+      "VALIDATION_ERROR",
+    );
+
+    const dirtyArr = Object.assign(["orders"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["orders"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["table", "orders"]]), {
+      extra: 1,
+    });
+    const symObj: Record<string | symbol, unknown> = { [Symbol("k")]: 1 };
+    const protoObj = JSON.parse(
+      '{"indexName":"idx_p","table":"orders","columns":["status"],"__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    for (const badObj of [
+      null,
+      new Error("boom"),
+      new URL("https://example.com"),
+      Object.create({ indexName: "idx_p", table: "orders", columns: ["status"] }),
+      symObj,
+      protoObj,
+      dirtyArr,
+      dirtySet,
+      dirtyMap,
+      new Map([["table", "orders"]]),
+      new Set(["orders"]),
+      ["orders"],
+    ]) {
+      for (const toolName of ["sqlite_get_indexes", "sqlite_create_index"]) {
+        const res = (await directTools.get(toolName)?.(badObj)) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+    }
+
+    const directSetCol = (await directTools.get("sqlite_create_index")?.({
+      indexName: "idx_set_direct",
+      table: "orders",
+      columns: new Set(["status"]),
+    })) as { success: boolean; code?: string };
+    expect(directSetCol.success).toBe(false);
+    expect(directSetCol.code).toBe("VALIDATION_ERROR");
+
+    // Code Mode retains full positional/swapped/container/string-boolean/CSV flexibility
+    const cmParsedGet = GetIndexesCodeModeValidationSchema.parse({
+      table_name: "orders",
+      include_system: "yes",
+    });
+    expect(cmParsedGet.table).toBe("orders");
+    expect(cmParsedGet.excludeSystemIndexes).toBe(false);
+
+    const cmParsedCreate = CreateIndexCodeModeValidationSchema.parse({
+      index_name: "idx_cm_schema",
+      table_name: "orders",
+      columns: "status, amount DESC",
+      unique: "1",
+      if_not_exists: "on",
+    });
+    expect(cmParsedCreate.indexName).toBe("idx_cm_schema");
+    expect(cmParsedCreate.columns).toEqual(["status", "amount DESC"]);
+    expect(cmParsedCreate.unique).toBe(true);
+    expect(cmParsedCreate.ifNotExists).toBe(true);
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    } as never);
+
+    const cmCreate = (await api.schema["createIndex"]?.(
+      "orders",
+      new Set(["status", "score DESC"]),
+      "idx_cm_set",
+      "false",
+      "true",
+    )) as { success: boolean; sql?: string };
+    expect(cmCreate.success).toBe(true);
+    expect(cmCreate.sql).toContain('"idx_cm_set" ON "orders" ("status", "score" DESC)');
+
+    const cmGetSwapped = (await api.schema["getIndexes"]?.(
+      "main",
+      "orders",
+    )) as { success: boolean; count?: number };
+    expect(cmGetSwapped.success).toBe(true);
+    expect(cmGetSwapped.count).toBeGreaterThanOrEqual(1);
+
+    const cmGetTemp = (await api.schema["getIndexes"]?.("temp")) as {
+      success: boolean;
+      count?: number;
+      indexes?: { name: string }[];
+    };
+    expect(cmGetTemp.success).toBe(true);
+    expect(cmGetTemp.indexes?.map((i) => i.name)).toContain("idx_temp_gate");
+
+    // Dirty containers, Symbols, and own __proto__ are still rejected in Code Mode
+    const getDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_get_indexes");
+    const createDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_create_index");
+    for (const dirtyCm of [dirtyArr, dirtySet, dirtyMap, protoObj, symObj]) {
+      const r1 = (await getDef?.handler(dirtyCm, {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never)) as { success: boolean; code?: string };
+      expect(r1.success).toBe(false);
+      expect(r1.code).toBe("VALIDATION_ERROR");
+
+      const r2 = (await createDef?.handler(dirtyCm, {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never)) as { success: boolean; code?: string };
+      expect(r2.success).toBe(false);
+      expect(r2.code).toBe("VALIDATION_ERROR");
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
+  });
 });
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "Schema Tools Part 3 E2E MCP + Code Mode Parity (%s)",
+  (backend) => {
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    it("executes direct MCP calls and Code Mode positional calls consistently", async () => {
+      const adapter: SqliteAdapterType =
+        backend === "native"
+          ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+          : new SqliteAdapter();
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL, score INTEGER NOT NULL) STRICT",
+        );
+
+        const server = new McpServer({
+          name: `schema3-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(server);
+        adapter.registerTools(server, {
+          raw: "schema,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["schema"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+        const client = new Client({ name: "parity-client", version: "1.0.0" });
+        const [ct, st] = InMemoryTransport.createLinkedPair();
+        await Promise.all([server.connect(st), client.connect(ct)]);
+
+        try {
+          const createDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_create_index",
+              arguments: {
+                indexName: "idx_parity_direct",
+                table: "parity_orders",
+                columns: ["status", "score DESC"],
+                condition: "score > 0",
+              },
+            }),
+          );
+          expect(createDirect["success"]).toBe(true);
+
+          const getDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_get_indexes",
+              arguments: { table: "parity_orders" },
+            }),
+          );
+          expect(getDirect["success"]).toBe(true);
+          expect(getDirect["count"]).toBe(1);
+
+          const api = createSqliteApi(adapter.getToolDefinitions(), {
+            scopes: ["read", "write", "admin"],
+            isCodeMode: true,
+          } as never);
+          const createCm = (await api.schema["createIndex"]?.(
+            "parity_orders",
+            ["status"],
+            "idx_parity_cm",
+          )) as { success: boolean; sql?: string };
+          expect(createCm.success).toBe(true);
+          expect(createCm.sql).toContain('"idx_parity_cm" ON "parity_orders" ("status")');
+
+          const getCm = (await api.schema["getIndexes"]?.(
+            "main",
+            "parity_orders",
+          )) as { success: boolean; count: number };
+          expect(getCm.success).toBe(true);
+          expect(getCm.count).toBe(2);
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      } finally {
+        await adapter.disconnect();
+      }
+    });
+  },
+);

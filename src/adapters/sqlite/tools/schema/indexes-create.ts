@@ -11,6 +11,7 @@ import { validateSafeExpression } from "../../../../utils/validate-json-path.js"
 import {
   CreateIndexSchema,
   CreateIndexValidationSchema,
+  CreateIndexCodeModeValidationSchema,
   CreateIndexOutputSchema,
 } from "../../schemas/schema.js";
 import {
@@ -42,10 +43,15 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: CreateIndexOutputSchema,
     requiredScopes: ["write"],
     annotations: idempotent("Create Index"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = CreateIndexValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? CreateIndexCodeModeValidationSchema.parse(params)
+          : CreateIndexValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -66,7 +72,11 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
 
       let explicitSchema: string | undefined;
       try {
-        const resolvedSchemaCond = await resolveCreateIndexSchemaAndCondition(adapter, input);
+        const resolvedSchemaCond = await resolveCreateIndexSchemaAndCondition(
+          adapter,
+          input,
+          isCodeMode,
+        );
         input = resolvedSchemaCond.input;
         explicitSchema = resolvedSchemaCond.explicitSchema;
       } catch (error: unknown) {
@@ -83,6 +93,7 @@ export function createCreateIndexTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           input,
           explicitSchema,
+          isCodeMode,
         );
         input = resolvedTargets.input;
         actualIndexName = resolvedTargets.actualIndexName;

@@ -11,10 +11,16 @@ import {
   preprocessDropIndexInput,
   preprocessGetIndexesInput,
 } from "./indexes-preprocess.js";
+import {
+  preprocessCreateIndexDirectParams,
+  preprocessGetIndexesDirectParams,
+} from "./indexes-direct-preprocess.js";
 
 export {
+  preprocessCreateIndexDirectParams,
   preprocessCreateIndexInput,
   preprocessDropIndexInput,
+  preprocessGetIndexesDirectParams,
   preprocessGetIndexesInput,
 };
 
@@ -63,8 +69,8 @@ export const DropIndexOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
 export const CreateIndexSchema = z
   .object({
     indexName: z
@@ -100,22 +106,22 @@ export const CreateIndexSchema = z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for schema"),
     columns: z
-      .preprocess(coerceNullColumns, z.array(z.string()).optional())
+      .preprocess(nullToUndefined, z.array(z.string()).optional())
       .describe("Columns or expressions to index"),
     cols: z
-      .preprocess(coerceNullColumns, z.array(z.string()).optional())
+      .preprocess(nullToUndefined, z.array(z.string()).optional())
       .describe("Alias for columns"),
     column: z
-      .preprocess(coerceNullColumns, z.array(z.string()).optional())
+      .preprocess(nullToUndefined, z.array(z.string()).optional())
       .describe("Alias for columns"),
     col: z
-      .preprocess(coerceNullColumns, z.array(z.string()).optional())
+      .preprocess(nullToUndefined, z.array(z.string()).optional())
       .describe("Alias for columns"),
     unique: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Create a UNIQUE index (default: false)"),
     ifNotExists: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Add IF NOT EXISTS clause (default: true)"),
     condition: z
       .preprocess(nullToUndefined, z.string().optional())
@@ -135,7 +141,24 @@ export const CreateIndexSchema = z
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_create_index`. */
 export const CreateIndexValidationSchema = z.preprocess(
+  preprocessCreateIndexDirectParams,
+  CreateIndexSchema.extend({
+    indexName: z.string().describe("Name of the index to create"),
+    table: z.string().describe("Table to create the index on"),
+    columns: z.array(z.string()).describe("Columns or expressions to index"),
+    unique: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Create a UNIQUE index"),
+    ifNotExists: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(true))
+      .describe("Add IF NOT EXISTS clause"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_create_index`. */
+export const CreateIndexCodeModeValidationSchema = z.preprocess(
   preprocessCreateIndexInput,
   CreateIndexSchema.extend({
     indexName: z.string().describe("Name of the index to create"),
@@ -143,6 +166,15 @@ export const CreateIndexValidationSchema = z.preprocess(
     columns: z
       .preprocess(coerceColumns, z.array(z.string()))
       .describe("Columns or expressions to index"),
+    cols: z
+      .preprocess(coerceNullColumns, z.array(z.string()).optional())
+      .describe("Alias for columns"),
+    column: z
+      .preprocess(coerceNullColumns, z.array(z.string()).optional())
+      .describe("Alias for columns"),
+    col: z
+      .preprocess(coerceNullColumns, z.array(z.string()).optional())
+      .describe("Alias for columns"),
     unique: z
       .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
       .describe("Create a UNIQUE index"),
@@ -153,8 +185,8 @@ export const CreateIndexValidationSchema = z.preprocess(
 );
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
 export const GetIndexesSchema = z
   .object({
     table: z
@@ -184,9 +216,44 @@ export const GetIndexesSchema = z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for schema"),
     excludeSystemIndexes: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe(
         "Exclude SpatiaLite system indexes and virtual-table shadow indexes (default: true)",
+      ),
+    excludeSystem: z
+      .preprocess(nullToUndefined, z.boolean().optional())
+      .describe("Alias for excludeSystemIndexes"),
+    includeSystemIndexes: z
+      .preprocess(nullToUndefined, z.boolean().optional())
+      .describe(
+        "Include SpatiaLite system indexes and virtual-table shadow indexes (inverted alias for excludeSystemIndexes)",
+      ),
+    includeSystem: z
+      .preprocess(nullToUndefined, z.boolean().optional())
+      .describe("Inverted alias for excludeSystemIndexes"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_get_indexes`. */
+export const GetIndexesValidationSchema = z.preprocess(
+  preprocessGetIndexesDirectParams,
+  GetIndexesSchema.extend({
+    excludeSystemIndexes: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(true))
+      .describe(
+        "Exclude SpatiaLite system indexes and virtual-table shadow indexes",
+      ),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_get_indexes`. */
+export const GetIndexesCodeModeValidationSchema = z.preprocess(
+  preprocessGetIndexesInput,
+  GetIndexesSchema.extend({
+    excludeSystemIndexes: z
+      .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
+      .describe(
+        "Exclude SpatiaLite system indexes and virtual-table shadow indexes",
       ),
     excludeSystem: z
       .preprocess(coerceNullBoolean, z.boolean().optional())
@@ -199,17 +266,6 @@ export const GetIndexesSchema = z
     includeSystem: z
       .preprocess(coerceNullBoolean, z.boolean().optional())
       .describe("Inverted alias for excludeSystemIndexes"),
-  })
-  .strict();
-
-export const GetIndexesValidationSchema = z.preprocess(
-  preprocessGetIndexesInput,
-  GetIndexesSchema.extend({
-    excludeSystemIndexes: z
-      .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
-      .describe(
-        "Exclude SpatiaLite system indexes and virtual-table shadow indexes",
-      ),
   }).strict(),
 );
 

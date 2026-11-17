@@ -6,7 +6,10 @@ import type { z } from "zod";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 import { ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
-import { CreateIndexValidationSchema } from "../../schemas/schema.js";
+import {
+  type CreateIndexValidationSchema,
+  CreateIndexCodeModeValidationSchema,
+} from "../../schemas/schema.js";
 import {
   isEntirelyQuotedIdentifier,
   validateTargetIdentifier,
@@ -20,7 +23,11 @@ import {
 export type CreateIndexInput = z.infer<typeof CreateIndexValidationSchema>;
 
 export function reparseSwappedColumns(rawCol: string): string[] {
-  const parsed = CreateIndexValidationSchema.safeParse({ indexName: "idx", table: "tbl", columns: rawCol });
+  const parsed = CreateIndexCodeModeValidationSchema.safeParse({
+    indexName: "idx",
+    table: "tbl",
+    columns: rawCol,
+  });
   return parsed.success ? parsed.data.columns : [rawCol];
 }
 
@@ -88,6 +95,7 @@ async function anyCandidateTableExists(
 export async function resolveCreateIndexSchemaAndCondition(
   adapter: SqliteAdapter,
   initialInput: CreateIndexInput,
+  isCodeMode = true,
 ): Promise<{ input: CreateIndexInput; explicitSchema: string | undefined }> {
   let input = initialInput;
   let explicitSchema: string | undefined = undefined;
@@ -97,7 +105,7 @@ export async function resolveCreateIndexSchemaAndCondition(
     try {
       explicitSchema = await resolveExplicitSchema(adapter, rawInputSchema);
     } catch (error: unknown) {
-      if (error instanceof ResourceNotFoundError) {
+      if (isCodeMode && error instanceof ResourceNotFoundError) {
         let recoveredSchemaSwap = false;
         const singleCol = input.columns.length === 1 && input.columns[0] !== undefined ? [input.columns[0]] : [];
         try {
@@ -124,7 +132,7 @@ export async function resolveCreateIndexSchemaAndCondition(
         }
         if (!recoveredSchemaSwap && input.condition === undefined) {
           try {
-            await resolveScopedTableRef(adapter, rawInputSchema, undefined);
+            await resolveScopedTableRef(adapter, rawInputSchema, undefined, isCodeMode);
             const nextInput: CreateIndexInput = {
               ...input,
               table: rawInputSchema,
@@ -142,7 +150,7 @@ export async function resolveCreateIndexSchemaAndCondition(
         throw error;
       }
     }
-  } else if (input.condition !== undefined) {
+  } else if (isCodeMode && input.condition !== undefined) {
     const rawInputCondition = input.condition;
     const cleanCond = unquoteIdentifier(rawInputCondition.trim()).trim();
     if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(cleanCond)) {
@@ -166,7 +174,7 @@ export async function resolveCreateIndexSchemaAndCondition(
     ) {
       let tableExistsDirect = false;
       try {
-        await resolveScopedTableRef(adapter, input.table, undefined);
+        await resolveScopedTableRef(adapter, input.table, undefined, isCodeMode);
         tableExistsDirect = true;
       } catch {
         // Not an existing table
@@ -209,6 +217,7 @@ export async function resolveCreateIndexTargetsWithSwaps(
   adapter: SqliteAdapter,
   initialInput: CreateIndexInput,
   explicitSchema: string | undefined,
+  isCodeMode = true,
 ): Promise<{
   input: CreateIndexInput;
   actualIndexName: string;
@@ -224,15 +233,16 @@ export async function resolveCreateIndexTargetsWithSwaps(
 
   let resolved: { schema: string; table: string; tableRefToValidate: string };
   try {
-    resolved = await resolveScopedTableRef(adapter, input.table, explicitSchema);
+    resolved = await resolveScopedTableRef(adapter, input.table, explicitSchema, isCodeMode);
   } catch (tblErr: unknown) {
+    if (!isCodeMode) throw tblErr;
     const firstCol = input.columns[0];
     let recoveredResolved: { schema: string; table: string; tableRefToValidate: string } | undefined;
     const canRecoverSwap = tblErr instanceof ResourceNotFoundError && tblErr.code !== "DATABASE_NOT_FOUND";
     if (canRecoverSwap && input.columns.length === 1 && firstCol !== undefined) {
       try {
         validateTargetIdentifier(firstCol, "Table");
-        const swappedResolved = await resolveScopedTableRef(adapter, firstCol, explicitSchema);
+        const swappedResolved = await resolveScopedTableRef(adapter, firstCol, explicitSchema, isCodeMode);
         const { tableColumnsLower: swappedCols } = await loadIndexTableMetadata(
           adapter,
           swappedResolved.schema,
@@ -256,7 +266,7 @@ export async function resolveCreateIndexTargetsWithSwaps(
     if (recoveredResolved === undefined && canRecoverSwap) {
       try {
         validateTargetIdentifier(input.indexName, "Table");
-        const swappedTblResolved = await resolveScopedTableRef(adapter, input.indexName, explicitSchema);
+        const swappedTblResolved = await resolveScopedTableRef(adapter, input.indexName, explicitSchema, isCodeMode);
         let swappedIndexName = input.table;
         let swappedColumns = input.columns;
         if (input.columns.length === 1 && firstCol !== undefined) {
@@ -292,7 +302,12 @@ export async function resolveCreateIndexTargetsWithSwaps(
   const actualTableName = resolved.table;
   const tableRefToValidate = resolved.tableRefToValidate;
 
-  if (input.columns.length === 1 && input.columns[0] !== undefined && !input.columns[0].includes("(")) {
+  if (
+    isCodeMode &&
+    input.columns.length === 1 &&
+    input.columns[0] !== undefined &&
+    !input.columns[0].includes("(")
+  ) {
     const { tableColumnsLower: initialCols } = await loadIndexTableMetadata(
       adapter,
       targetSchema,
