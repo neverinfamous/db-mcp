@@ -1,5 +1,12 @@
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import { hasDeepDirtySchemaValue } from "./tables-direct-preprocess.js";
+import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
+import { INVALID_LIST_TRIGGERS_INPUT } from "./triggers-direct-preprocess.js";
+import {
   coerceBoolean,
   isNonPlainObject,
   isSetLike,
@@ -46,20 +53,21 @@ const LIST_TRIGGERS_ALIAS_MAP: Record<string, string> = {
 
 export const preprocessListTriggersInput = (val: unknown): unknown => {
   if (val === undefined || val === null) return {};
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-list-triggers-input");
+  if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
+    return INVALID_LIST_TRIGGERS_INPUT;
   }
   const unwrapped = unwrapListByTableParams(val, "excludeSystemTriggers");
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-list-triggers-input");
-  }
-  const resolved = resolveAliasesMoved(unwrapped, LIST_TRIGGERS_ALIAS_MAP);
   if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
   ) {
-    const rec: Record<string, unknown> = { ...resolved };
+    return INVALID_LIST_TRIGGERS_INPUT;
+  }
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, LIST_TRIGGERS_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
     stripNullFields(rec, [
       "table",
       "schema",

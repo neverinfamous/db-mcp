@@ -101,13 +101,20 @@ describe("Core Tools - Triggers", () => {
 
       const dottedRes = (await tools.get("sqlite_list_triggers")?.({
         name: "my.dotted_tbl",
-        excludeSystem: " true ",
+        excludeSystem: true,
       })) as { success: boolean; triggers: Array<{ name: string; timing: string; event: string }> };
       expect(dottedRes.success).toBe(true);
       expect(dottedRes.triggers).toHaveLength(1);
       expect(dottedRes.triggers[0]?.name).toBe('tr" DELETE');
       expect(dottedRes.triggers[0]?.timing).toBe("AFTER");
       expect(dottedRes.triggers[0]?.event).toBe("UPDATE");
+
+      const directStrBool = (await tools.get("sqlite_list_triggers")?.({
+        name: "my.dotted_tbl",
+        excludeSystem: " true ",
+      })) as { success: boolean; code?: string };
+      expect(directStrBool.success).toBe(false);
+      expect(directStrBool.code).toBe("VALIDATION_ERROR");
 
       const leadRes = (await tools.get("sqlite_list_triggers")?.({
         table: ".lead_tbl",
@@ -183,10 +190,32 @@ describe("Core Tools - Triggers", () => {
       const litTempInMainRes = (await tools.get("sqlite_list_triggers")?.({
         table: "temp.lit_main_tbl",
         schema: "main",
-        includeSystemTriggers: 0,
+        includeSystemTriggers: false,
       })) as { success: boolean; triggers: Array<{ name: string }> };
       expect(litTempInMainRes.success).toBe(true);
       expect(litTempInMainRes.triggers.map((t) => t.name)).toEqual(["temp.lit_main_tr"]);
+
+      const directNumBool = (await tools.get("sqlite_list_triggers")?.({
+        table: "temp.lit_main_tbl",
+        schema: "main",
+        includeSystemTriggers: 0,
+      })) as { success: boolean; code?: string };
+      expect(directNumBool.success).toBe(false);
+      expect(directNumBool.code).toBe("VALIDATION_ERROR");
+
+      const listDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_list_triggers");
+      const cmStrRes = (await listDef?.handler(
+        {
+          table: "temp.lit_main_tbl",
+          schema: "main",
+          includeSystemTriggers: 0,
+        },
+        { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+      )) as { success: boolean; triggers: Array<{ name: string }> };
+      expect(cmStrRes.success).toBe(true);
+      expect(cmStrRes.triggers.map((t) => t.name)).toEqual(["temp.lit_main_tr"]);
     });
 
     it("should scope unqualified table filters to the resolved schema (plus temp) and not leak same-named attached tables", async () => {

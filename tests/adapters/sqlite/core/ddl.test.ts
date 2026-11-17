@@ -652,16 +652,41 @@ describe("Core Tools - DDL", () => {
       expect(badSchema.code).toBe("DATABASE_NOT_FOUND");
 
       await adapter.executeWriteQuery('CREATE INDEX "temp.lit_in_main" ON idx_edge(id)');
-      const dropTempPrefixInMain = (await tools.get("sqlite_drop_index")?.({
+      const directSnake = (await tools.get("sqlite_drop_index")?.({
         index_name: "temp.lit_in_main",
         schema: "main",
-      })) as { success: boolean };
-      expect(dropTempPrefixInMain.success).toBe(true);
+      })) as { success: boolean; code?: string };
+      expect(directSnake.success).toBe(false);
+      expect(directSnake.code).toBe("VALIDATION_ERROR");
 
-      const reservedDrop = (await tools.get("sqlite_drop_index")?.({
+      const directStrBool = (await tools.get("sqlite_drop_index")?.({
         indexName: "sqlite_autoindex_idx_edge_1",
         if_exists: "1",
-      })) as { success: boolean; code: string };
+      })) as { success: boolean; code?: string };
+      expect(directStrBool.success).toBe(false);
+      expect(directStrBool.code).toBe("VALIDATION_ERROR");
+
+      const dropIdxDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_drop_index");
+      const cmCtx = { scopes: ["read", "write", "admin"], isCodeMode: true } as never;
+
+      const dropTempPrefixInMain = (await dropIdxDef?.handler(
+        {
+          index_name: "temp.lit_in_main",
+          schema: "main",
+        },
+        cmCtx,
+      )) as { success: boolean };
+      expect(dropTempPrefixInMain.success).toBe(true);
+
+      const reservedDrop = (await dropIdxDef?.handler(
+        {
+          indexName: "sqlite_autoindex_idx_edge_1",
+          if_exists: "1",
+        },
+        cmCtx,
+      )) as { success: boolean; code: string };
       expect(reservedDrop.success).toBe(false);
       expect(reservedDrop.code).toBe("RESERVED_NAME");
     });

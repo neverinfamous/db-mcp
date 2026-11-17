@@ -18,9 +18,15 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   DropIndexSchema,
   DropIndexValidationSchema,
+  DropIndexCodeModeValidationSchema,
   ListTriggersSchema,
   ListTriggersValidationSchema,
+  ListTriggersCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
@@ -28,6 +34,35 @@ import {
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect("default" in node, `Unexpected "default" property at ${path}`).toBe(
+    false,
+  );
+  expect(node["type"] === "null", `Unexpected "null" type at ${path}`).toBe(
+    false,
+  );
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Unexpected nullable type array at ${path}`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -149,6 +184,7 @@ describe("Schema Tools Part 4 (Drop Index & List Triggers MCP Contract)", () => 
     expect(ListTriggersSchema._zod.def.type).toBe("object");
 
     const dropJsonSchema = z.toJSONSchema(DropIndexSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(dropJsonSchema);
     expect(dropJsonSchema.type).toBe("object");
     expect(dropJsonSchema.additionalProperties).toBe(false);
     expect(dropJsonSchema.required).toBeUndefined();
@@ -179,6 +215,7 @@ describe("Schema Tools Part 4 (Drop Index & List Triggers MCP Contract)", () => 
     }
 
     const listJsonSchema = z.toJSONSchema(ListTriggersSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(listJsonSchema);
     expect(listJsonSchema.type).toBe("object");
     expect(listJsonSchema.additionalProperties).toBe(false);
     expect(listJsonSchema.required).toBeUndefined();
@@ -218,12 +255,14 @@ describe("Schema Tools Part 4 (Drop Index & List Triggers MCP Contract)", () => 
     const listTool = listResult.tools.find(
       (t) => t.name === "sqlite_list_triggers",
     );
+    assertNoDefaultOrNullSchema(dropTool?.inputSchema);
     expect(dropTool?.inputSchema.additionalProperties).toBe(false);
     expect(
       dropTool?.inputSchema.properties !== undefined
         ? Object.keys(dropTool.inputSchema.properties).sort()
         : [],
     ).toEqual(expectedDropProps);
+    assertNoDefaultOrNullSchema(listTool?.inputSchema);
     expect(listTool?.inputSchema.additionalProperties).toBe(false);
     expect(
       listTool?.inputSchema.properties !== undefined
@@ -504,17 +543,26 @@ describe("Schema Tools Part 4 (Drop Index & List Triggers MCP Contract)", () => 
     );
     expect(paddedQualifiedWithSchema["count"]).toBe(1);
 
-    const paddedSwapped = extractToolPayload(
+    const directPaddedSwapped = extractToolPayload(
       await client.callTool({
         name: "sqlite_list_triggers",
         arguments: { table: ' "main" ', schema: ' "_tmp_pad_orders" ' },
       }),
     );
-    expect(paddedSwapped["count"]).toBe(1);
-    const firstSwapped = Array.isArray(paddedSwapped["triggers"])
-      ? paddedSwapped["triggers"][0]
-      : undefined;
-    expect(isRecord(firstSwapped) && firstSwapped["name"]).toBe("tr_pad_main");
+    expect(directPaddedSwapped["success"]).toBe(false);
+    expect(directPaddedSwapped["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    } as never);
+    const paddedSwapped = (await api.schema["listTriggers"]?.({
+      table: ' "main" ',
+      schema: ' "_tmp_pad_orders" ',
+    })) as { success: boolean; count?: number; triggers?: { name?: string }[] };
+    expect(paddedSwapped.success).toBe(true);
+    expect(paddedSwapped.count).toBe(1);
+    expect(paddedSwapped.triggers?.[0]?.name).toBe("tr_pad_main");
 
     const paddedMissingDb = extractToolPayload(
       await client.callTool({
@@ -676,4 +724,337 @@ describe("Schema Tools Part 4 (Drop Index & List Triggers MCP Contract)", () => 
       );
     }
   });
+
+  it("should gate Code Mode heuristics behind context.isCodeMode === true on drop_index and list_triggers", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_direct_guard ON orders (status)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER tr_direct_guard AFTER INSERT ON orders BEGIN SELECT 1; END",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TABLE temp_gate_trig_tbl (id INTEGER PRIMARY KEY, code TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TRIGGER tr_temp_gate AFTER INSERT ON temp_gate_trig_tbl BEGIN SELECT 1; END",
+    );
+
+    // Direct MCP does NOT swap schema/indexName or schema/table, or treat table:"temp" as schema:"temp"
+    const directSwapDrop = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_drop_index",
+        arguments: { indexName: "main", schema: "idx_direct_guard" },
+      }),
+    );
+    expect(directSwapDrop["success"]).toBe(false);
+    expect(directSwapDrop["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directDisambigDrop = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_drop_index",
+        arguments: { indexName: "no_such_schema", schema: "idx_direct_guard" },
+      }),
+    );
+    expect(directDisambigDrop["success"]).toBe(false);
+    expect(directDisambigDrop["code"]).toBe("DATABASE_NOT_FOUND");
+    expect(
+      isRecord(directDisambigDrop["details"]) &&
+        directDisambigDrop["details"]["resourceName"],
+    ).toBe("idx_direct_guard");
+
+    const verifyIdxStillExists = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_get_indexes",
+        arguments: { table: "orders" },
+      }),
+    );
+    const orderIdxNames = (
+      Array.isArray(verifyIdxStillExists["indexes"])
+        ? verifyIdxStillExists["indexes"]
+        : []
+    ).map((i) => (isRecord(i) ? i["name"] : undefined));
+    expect(orderIdxNames).toContain("idx_direct_guard");
+
+    const directSwapList = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { table: "main", schema: "orders" },
+      }),
+    );
+    expect(directSwapList["success"]).toBe(false);
+    expect(directSwapList["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directSingleSchemaList = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { table: "temp" },
+      }),
+    );
+    expect(directSingleSchemaList["success"]).toBe(false);
+    expect(directSingleSchemaList["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directDottedSwapList = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: { table: "orders.main" },
+      }),
+    );
+    expect(directDottedSwapList["success"]).toBe(false);
+    expect(directDottedSwapList["code"]).toBe("DATABASE_NOT_FOUND");
+
+    // Direct MCP rejects undocumented snake_case aliases, string/numeric booleans, and containers
+    for (const badDirectDrop of [
+      { index_name: "idx_direct_guard" },
+      { indexName: "idx_direct_guard", if_exists: true },
+      { indexName: "idx_direct_guard", ignore_missing: true },
+      { indexName: "idx_direct_guard", ifExists: "true" },
+      { indexName: "idx_direct_guard", ifExists: "yes" },
+      { indexName: "idx_direct_guard", ifExists: 1 },
+      { indexName: "idx_direct_guard", ignoreMissing: "on" },
+      { indexName: ["idx_direct_guard"] },
+    ]) {
+      const mcpRes = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_drop_index",
+          arguments: badDirectDrop as Record<string, unknown>,
+        }),
+      );
+      expect(mcpRes["success"], JSON.stringify(badDirectDrop)).toBe(false);
+      expect(mcpRes["code"], JSON.stringify(badDirectDrop)).toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+
+    for (const badDirectList of [
+      { table_name: "orders" },
+      { exclude_system: false },
+      { exclude_system_triggers: false },
+      { include_system: true },
+      { include_system_triggers: true },
+      { excludeSystemTriggers: "false" },
+      { excludeSystemTriggers: "no" },
+      { excludeSystem: 0 },
+      { includeSystemTriggers: "true" },
+      { includeSystem: 1 },
+      { table: ["orders"] },
+    ]) {
+      const mcpRes = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_list_triggers",
+          arguments: badDirectList as Record<string, unknown>,
+        }),
+      );
+      expect(mcpRes["success"], JSON.stringify(badDirectList)).toBe(false);
+      expect(mcpRes["code"], JSON.stringify(badDirectList)).toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+
+    // Direct sqlite_list_triggers(undefined) succeeds while sqlite_drop_index(undefined) fails
+    const undefList = await directTools.get("sqlite_list_triggers")?.(
+      undefined,
+    );
+    expect(isRecord(undefList) && undefList["success"]).toBe(true);
+
+    const undefDrop = await directTools.get("sqlite_drop_index")?.(undefined);
+    expect(isRecord(undefDrop) && undefDrop["success"]).toBe(false);
+    expect(isRecord(undefDrop) && undefDrop["code"]).toBe("VALIDATION_ERROR");
+
+    // Dirty containers, Symbols, own __proto__, and non-plain objects rejected on direct handlers
+    const dirtyArr = Object.assign(["orders"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["orders"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["table", "orders"]]), {
+      extra: 1,
+    });
+    const symObj: Record<string | symbol, unknown> = { [Symbol("k")]: 1 };
+    const protoObj = JSON.parse(
+      '{"indexName":"idx_direct_guard","table":"orders","__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    for (const badObj of [
+      null,
+      new Error("boom"),
+      new URL("https://example.com"),
+      Object.create({ indexName: "idx_direct_guard", table: "orders" }),
+      symObj,
+      protoObj,
+      dirtyArr,
+      dirtySet,
+      dirtyMap,
+      new Map([["table", "orders"]]),
+      new Set(["orders"]),
+      ["orders"],
+    ]) {
+      for (const toolName of ["sqlite_drop_index", "sqlite_list_triggers"]) {
+        const res = (await directTools.get(toolName)?.(badObj)) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+    }
+
+    // Code Mode retains full positional/swapped/container/snake_case/string-numeric-BigInt flexibility
+    const cmParsedDrop = DropIndexCodeModeValidationSchema.parse({
+      index_name: "idx_direct_guard",
+      if_exists: "yes",
+    });
+    expect(cmParsedDrop.indexName).toBe("idx_direct_guard");
+    expect(cmParsedDrop.ifExists).toBe(true);
+
+    const cmParsedList = ListTriggersCodeModeValidationSchema.parse({
+      table_name: "orders",
+      include_system: "yes",
+    });
+    expect(cmParsedList.table).toBe("orders");
+    expect(cmParsedList.excludeSystemTriggers).toBe(false);
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    } as never);
+
+    const cmListTemp = (await api.schema["listTriggers"]?.("temp")) as {
+      success: boolean;
+      triggers?: { name: string }[];
+    };
+    expect(cmListTemp.success).toBe(true);
+    expect(cmListTemp.triggers?.map((t) => t.name)).toContain("tr_temp_gate");
+
+    const cmListSwapped = (await api.schema["listTriggers"]?.(
+      "main",
+      "orders",
+    )) as { success: boolean; triggers?: { name: string }[] };
+    expect(cmListSwapped.success).toBe(true);
+    expect(cmListSwapped.triggers?.map((t) => t.name)).toContain(
+      "tr_direct_guard",
+    );
+
+    const cmDropSwapped = (await api.schema["dropIndex"]?.({
+      indexName: "main",
+      schema: "idx_direct_guard",
+      ifExists: "yes",
+    })) as { success: boolean };
+    expect(cmDropSwapped.success).toBe(true);
+
+    // Dirty containers, Symbols, and own __proto__ are still rejected in Code Mode
+    const dropDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_drop_index");
+    const listDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_list_triggers");
+    for (const dirtyCm of [dirtyArr, dirtySet, dirtyMap, protoObj, symObj]) {
+      const r1 = (await dropDef?.handler(dirtyCm, {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never)) as { success: boolean; code?: string };
+      expect(r1.success).toBe(false);
+      expect(r1.code).toBe("VALIDATION_ERROR");
+
+      const r2 = (await listDef?.handler(dirtyCm, {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never)) as { success: boolean; code?: string };
+      expect(r2.success).toBe(false);
+      expect(r2.code).toBe("VALIDATION_ERROR");
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
+  });
 });
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "Schema Tools Part 4 E2E MCP + Code Mode Parity (%s)",
+  (backend) => {
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    it("executes direct MCP calls and Code Mode positional calls consistently", async () => {
+      const adapter: SqliteAdapterType =
+        backend === "native"
+          ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+          : new SqliteAdapter();
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p4_orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL) STRICT",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE INDEX idx_parity_p4_status ON parity_p4_orders (status)",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE INDEX idx_parity_p4_cm ON parity_p4_orders (status)",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE TRIGGER tr_parity_p4_ai AFTER INSERT ON parity_p4_orders BEGIN SELECT 1; END",
+        );
+
+        const server = new McpServer({
+          name: `schema4-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(server);
+        adapter.registerTools(server, {
+          raw: "schema,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["schema"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+        const client = new Client({ name: "parity-client", version: "1.0.0" });
+        const [ct, st] = InMemoryTransport.createLinkedPair();
+        await Promise.all([server.connect(st), client.connect(ct)]);
+
+        try {
+          const listDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_list_triggers",
+              arguments: { table: "parity_p4_orders" },
+            }),
+          );
+          expect(listDirect["success"]).toBe(true);
+          expect(listDirect["count"]).toBe(1);
+
+          const dropDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_drop_index",
+              arguments: {
+                indexName: "idx_parity_p4_status",
+                ifExists: false,
+              },
+            }),
+          );
+          expect(dropDirect["success"]).toBe(true);
+
+          const api = createSqliteApi(adapter.getToolDefinitions(), {
+            scopes: ["read", "write", "admin"],
+            isCodeMode: true,
+          } as never);
+          const listCm = (await api.schema["listTriggers"]?.(
+            "main",
+            "parity_p4_orders",
+          )) as { success: boolean; count: number };
+          expect(listCm.success).toBe(true);
+          expect(listCm.count).toBe(1);
+
+          const dropCm = (await api.schema["dropIndex"]?.(
+            true,
+            "main",
+            "idx_parity_p4_cm",
+          )) as { success: boolean; message?: string };
+          expect(dropCm.success).toBe(true);
+          expect(dropCm.message).toContain("idx_parity_p4_cm");
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      } finally {
+        await adapter.disconnect();
+      }
+    });
+  },
+);

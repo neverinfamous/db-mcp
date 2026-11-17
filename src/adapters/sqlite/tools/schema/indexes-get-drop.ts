@@ -10,6 +10,7 @@ import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../.
 import {
   DropIndexSchema,
   DropIndexValidationSchema,
+  DropIndexCodeModeValidationSchema,
   DropIndexOutputSchema,
 } from "../../schemas/schema.js";
 import {
@@ -37,10 +38,15 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: DropIndexOutputSchema,
     requiredScopes: ["admin"],
     annotations: destructive("Drop Index"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = DropIndexValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? DropIndexCodeModeValidationSchema.parse(params)
+          : DropIndexValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -79,7 +85,12 @@ export function createDropIndexTool(adapter: SqliteAdapter): ToolDefinition {
         const schemaArg = input.schema;
         let rawSchema = unquoteIdentifier(schemaArg.trim()).trim();
         let didSwap = false;
-        if (!isKnownSchema(rawSchema) && schemaPrefix === null && rawSchema !== "") {
+        if (
+          isCodeMode &&
+          !isKnownSchema(rawSchema) &&
+          schemaPrefix === null &&
+          rawSchema !== ""
+        ) {
           const indexAsSchema = schemas.find(
             (s) => s.toLowerCase() === rawUnquotedIndex.trim().toLowerCase(),
           );

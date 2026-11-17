@@ -19,9 +19,19 @@ type ToolResult = {
 describe("dropIndex and listTriggers advanced edge cases", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<ToolResult>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<ToolResult>>;
 
   const call = async (name: string, params: unknown): Promise<ToolResult> => {
     const tool = tools.get(name);
+    if (tool === undefined) throw new Error(`missing tool ${name}`);
+    return tool(params);
+  };
+
+  const callCodeMode = async (
+    name: string,
+    params: unknown,
+  ): Promise<ToolResult> => {
+    const tool = codeModeTools.get(name);
     if (tool === undefined) throw new Error(`missing tool ${name}`);
     return tool(params);
   };
@@ -30,12 +40,22 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
     adapter = createTestAdapter();
     await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
     tools = new Map();
+    codeModeTools = new Map();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
     for (const tool of adapter.getToolDefinitions()) {
       tools.set(
         tool.name,
         async (params) =>
           (await tool.handler(params, context as never)) as ToolResult,
+      );
+      codeModeTools.set(
+        tool.name,
+        async (params) =>
+          (await tool.handler(params, codeModeContext as never)) as ToolResult,
       );
     }
   });
@@ -157,7 +177,7 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
     expect(dropTrigOff.code).toBe("TRIGGER_NOT_FOUND");
   });
 
-  it("unwraps top-level and field-level Map, Set, and Array tuples and strips blank aliases", async () => {
+  it("unwraps top-level and field-level Map, Set, and Array tuples in Code Mode while rejecting them in direct mode", async () => {
     await adapter.executeWriteQuery(
       "CREATE TABLE wrap_tbl (id INTEGER PRIMARY KEY, val TEXT)",
     );
@@ -168,8 +188,23 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
       "CREATE TRIGGER tr_wrap_1 AFTER INSERT ON wrap_tbl BEGIN SELECT 1; END;",
     );
 
-    // Direct tool handler calls with Map, Set, Array, and field-level collections
-    const dropMap = await call(
+    // Direct mode rejects Map/Set/Array containers and array fields
+    for (const [toolName, badParam] of [
+      ["sqlite_drop_index", new Map<string, unknown>([["indexName", "idx_wrap_1"]])],
+      ["sqlite_drop_index", new Set(["idx_wrap_2"])],
+      ["sqlite_drop_index", { indexName: ["main", "idx_wrap_3"], name: "" }],
+      ["sqlite_list_triggers", new Map([["table", "wrap_tbl"]])],
+      ["sqlite_list_triggers", new Set(["wrap_tbl"])],
+      ["sqlite_list_triggers", ["main", "wrap_tbl"]],
+      ["sqlite_list_triggers", { table: ["wrap_tbl"], tableName: "" }],
+    ] as const) {
+      const directRes = await call(toolName, badParam);
+      expect(directRes.success).toBe(false);
+      expect(directRes.code).toBe("VALIDATION_ERROR");
+    }
+
+    // Code Mode tool handler calls with Map, Set, Array, and field-level collections
+    const dropMap = await callCodeMode(
       "sqlite_drop_index",
       new Map<string, unknown>([
         ["indexName", "idx_wrap_1"],
@@ -178,31 +213,40 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
     );
     expect(dropMap.success).toBe(true);
 
-    const dropSet = await call("sqlite_drop_index", new Set(["idx_wrap_2"]));
+    const dropSet = await callCodeMode(
+      "sqlite_drop_index",
+      new Set(["idx_wrap_2"]),
+    );
     expect(dropSet.success).toBe(true);
 
-    const dropFieldArr = await call("sqlite_drop_index", {
+    const dropFieldArr = await callCodeMode("sqlite_drop_index", {
       indexName: ["main", "idx_wrap_3"],
       name: "",
     });
     expect(dropFieldArr.success).toBe(true);
 
-    const listMap = await call(
+    const listMap = await callCodeMode(
       "sqlite_list_triggers",
       new Map([["table", "wrap_tbl"]]),
     );
     expect(listMap.success).toBe(true);
     expect(listMap.count).toBe(1);
 
-    const listSet = await call("sqlite_list_triggers", new Set(["wrap_tbl"]));
+    const listSet = await callCodeMode(
+      "sqlite_list_triggers",
+      new Set(["wrap_tbl"]),
+    );
     expect(listSet.success).toBe(true);
     expect(listSet.count).toBe(1);
 
-    const listTuple = await call("sqlite_list_triggers", ["main", "wrap_tbl"]);
+    const listTuple = await callCodeMode("sqlite_list_triggers", [
+      "main",
+      "wrap_tbl",
+    ]);
     expect(listTuple.success).toBe(true);
     expect(listTuple.count).toBe(1);
 
-    const listFieldArr = await call("sqlite_list_triggers", {
+    const listFieldArr = await callCodeMode("sqlite_list_triggers", {
       table: ["wrap_tbl"],
       tableName: "",
     });
@@ -210,7 +254,7 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
     expect(listFieldArr.count).toBe(1);
   });
 
-  it("resolves swapped (indexName, schema), (name, schema), and (table, schema) when target is schema-qualified", async () => {
+  it("resolves swapped (indexName, schema), (name, schema), and (table, schema) in Code Mode while rejecting swapped schema in direct mode", async () => {
     await adapter.executeWriteQuery(
       "CREATE TABLE sw_tbl (id INTEGER PRIMARY KEY, val TEXT)",
     );
@@ -219,14 +263,28 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
       "CREATE TRIGGER tr_sw_q AFTER INSERT ON sw_tbl BEGIN SELECT 1; END;",
     );
 
-    const listSwapped = await call("sqlite_list_triggers", {
+    const directListSwapped = await call("sqlite_list_triggers", {
+      table: "main",
+      schema: "main.sw_tbl",
+    });
+    expect(directListSwapped.success).toBe(false);
+    expect(directListSwapped.code).toBe("VALIDATION_ERROR");
+
+    const directDropSwapped = await call("sqlite_drop_index", {
+      indexName: "main",
+      schema: "main.idx_sw_q",
+    });
+    expect(directDropSwapped.success).toBe(false);
+    expect(directDropSwapped.code).toBe("VALIDATION_ERROR");
+
+    const listSwapped = await callCodeMode("sqlite_list_triggers", {
       table: "main",
       schema: "main.sw_tbl",
     });
     expect(listSwapped.success).toBe(true);
     expect(listSwapped.count).toBe(1);
 
-    const dropIdxSwapped = await call("sqlite_drop_index", {
+    const dropIdxSwapped = await callCodeMode("sqlite_drop_index", {
       indexName: "main",
       schema: "main.idx_sw_q",
     });
@@ -239,7 +297,7 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
     expect(dropTrigSwapped.success).toBe(true);
 
     // Invalid swapped identifier still returns VALIDATION_ERROR
-    const badSwapped = await call("sqlite_drop_index", {
+    const badSwapped = await callCodeMode("sqlite_drop_index", {
       indexName: "main",
       schema: "main..idx_sw_q",
     });

@@ -138,14 +138,35 @@ describe("Schema stress-test fixes", () => {
       expect(explicit.code).toBe("DATABASE_NOT_FOUND");
     });
 
-    it("coerces BigInt boolean flags and strips null alias fields on dropIndex and listTriggers", async () => {
+    it("coerces BigInt boolean flags and strips null alias fields on dropIndex and listTriggers in Code Mode while rejecting them in direct mode", async () => {
       await adapter.executeWriteQuery("CREATE TABLE bi_tbl (id INTEGER, val TEXT)");
       await adapter.executeWriteQuery("CREATE INDEX idx_bi_tbl ON bi_tbl (val)");
       await adapter.executeWriteQuery(
         "CREATE TRIGGER tr_bi_tbl AFTER INSERT ON bi_tbl BEGIN SELECT 1; END;",
       );
 
-      const listRes = (await call("sqlite_list_triggers", {
+      const directBigIntList = await call("sqlite_list_triggers", {
+        table: "bi_tbl",
+        excludeSystemTriggers: 0n,
+      });
+      expect(directBigIntList.success).toBe(false);
+      expect(directBigIntList.code).toBe("VALIDATION_ERROR");
+
+      const directBigIntDrop = await call("sqlite_drop_index", {
+        indexName: "idx_bi_tbl",
+        ifExists: 1n,
+      });
+      expect(directBigIntDrop.success).toBe(false);
+      expect(directBigIntDrop.code).toBe("VALIDATION_ERROR");
+
+      const api = createSqliteApi(adapter.getToolDefinitions()) as {
+        schema: {
+          listTriggers: (...args: unknown[]) => Promise<ToolResult & { triggers?: Array<{ name: string }> }>;
+          dropIndex: (...args: unknown[]) => Promise<ToolResult>;
+        };
+      };
+
+      const listRes = await api.schema.listTriggers({
         table: "bi_tbl",
         tableName: null,
         tbl: null,
@@ -153,11 +174,11 @@ describe("Schema stress-test fixes", () => {
         database: null,
         db: null,
         excludeSystemTriggers: 0n,
-      })) as ToolResult & { triggers?: Array<{ name: string }> };
+      });
       expect(listRes.success).toBe(true);
       expect(listRes.triggers?.map((t) => t.name)).toContain("tr_bi_tbl");
 
-      const dropExisting = await call("sqlite_drop_index", {
+      const dropExisting = await api.schema.dropIndex({
         indexName: "idx_bi_tbl",
         name: null,
         index: null,
@@ -168,13 +189,13 @@ describe("Schema stress-test fixes", () => {
       });
       expect(dropExisting.success).toBe(true);
 
-      const dropMissing = await call("sqlite_drop_index", {
+      const dropMissing = await api.schema.dropIndex({
         indexName: "idx_bi_tbl",
         ifExists: 1n,
       });
       expect(dropMissing.success).toBe(true);
 
-      const dropMissingFail = await call("sqlite_drop_index", {
+      const dropMissingFail = await api.schema.dropIndex({
         indexName: "idx_bi_tbl",
         ifExists: 0n,
       });

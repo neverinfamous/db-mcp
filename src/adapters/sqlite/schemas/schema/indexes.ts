@@ -13,12 +13,14 @@ import {
 } from "./indexes-preprocess.js";
 import {
   preprocessCreateIndexDirectParams,
+  preprocessDropIndexDirectParams,
   preprocessGetIndexesDirectParams,
 } from "./indexes-direct-preprocess.js";
 
 export {
   preprocessCreateIndexDirectParams,
   preprocessCreateIndexInput,
+  preprocessDropIndexDirectParams,
   preprocessDropIndexInput,
   preprocessGetIndexesDirectParams,
   preprocessGetIndexesInput,
@@ -270,8 +272,8 @@ export const GetIndexesCodeModeValidationSchema = z.preprocess(
 );
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
 export const DropIndexSchema = z
   .object({
     indexName: z
@@ -284,10 +286,10 @@ export const DropIndexSchema = z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for indexName"),
     ifExists: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Add IF EXISTS clause (default: false)"),
     ignoreMissing: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Alias for ifExists"),
     schema: z
       .preprocess(nullToUndefined, z.string().optional())
@@ -306,13 +308,28 @@ export const DropIndexSchema = z
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_drop_index`. */
 export const DropIndexValidationSchema = z.preprocess(
+  preprocessDropIndexDirectParams,
+  DropIndexSchema.extend({
+    indexName: z.string().describe("Name of the index to drop"),
+    ifExists: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Add IF EXISTS clause"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_drop_index`. */
+export const DropIndexCodeModeValidationSchema = z.preprocess(
   preprocessDropIndexInput,
   DropIndexSchema.extend({
     indexName: z.string().describe("Name of the index to drop"),
     ifExists: z
       .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
       .describe("Add IF EXISTS clause"),
+    ignoreMissing: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Alias for ifExists"),
   }).strict(),
 );
 

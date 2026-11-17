@@ -7,6 +7,7 @@ import { hasDeepDirtySchemaValue } from "./tables-direct-preprocess.js";
 import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
 import {
   INVALID_CREATE_INDEX_INPUT,
+  INVALID_DROP_INDEX_INPUT,
   INVALID_GET_INDEXES_INPUT,
   stripBlankAliases,
 } from "./indexes-direct-preprocess.js";
@@ -302,8 +303,8 @@ const DROP_INDEX_ALIAS_MAP: Record<string, string> = {
 };
 
 export const preprocessDropIndexInput = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-drop-index-input");
+  if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
+    return INVALID_DROP_INDEX_INPUT;
   }
   const unwrapped = unwrapDropObjectParams(val, "indexName", [
     "indexName",
@@ -311,16 +312,17 @@ export const preprocessDropIndexInput = (val: unknown): unknown => {
     "index",
     "name",
   ]);
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-drop-index-input");
-  }
-  const resolved = resolveAliasesMoved(unwrapped, DROP_INDEX_ALIAS_MAP);
   if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
   ) {
-    const rec: Record<string, unknown> = { ...resolved };
+    return INVALID_DROP_INDEX_INPUT;
+  }
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, DROP_INDEX_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
     stripNullFields(rec, [
       "indexName",
       "ifExists",

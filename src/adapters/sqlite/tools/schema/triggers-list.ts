@@ -10,6 +10,7 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier, parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
 import {
+  collectShadowTablesInSchema,
   isEntirelyQuotedIdentifier,
   databaseNotFoundError,
   dottedNameSuggestion,
@@ -28,6 +29,7 @@ import { validateTableExists } from "../column-validation.js";
 import {
   ListTriggersSchema,
   ListTriggersValidationSchema,
+  ListTriggersCodeModeValidationSchema,
   ListTriggersOutputSchema,
 } from "../../schemas/schema.js";
 import { rowString } from "../../../../utils/row-accessors.js";
@@ -44,10 +46,15 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: ListTriggersOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("List Triggers"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
+        const isCodeMode = context.isCodeMode === true;
         const queryParams: unknown[] = [];
-        let input = ListTriggersValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        let input = isCodeMode
+          ? ListTriggersCodeModeValidationSchema.parse(params)
+          : ListTriggersValidationSchema.parse(params);
 
         let schemaPrefix: string | null = null;
         let actualTableName: string | undefined = input.table;
@@ -57,7 +64,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
         let resolvedTableSchema: string | null = null;
 
         if (input.schema !== undefined) {
-          if (input.table !== undefined) {
+          if (isCodeMode && input.table !== undefined) {
             try {
               const swapped = await resolveSwappedSchemaAndTable(
                 adapter,
@@ -118,13 +125,13 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           ) {
             const literalCandidate = `${quoteSingleIdentifier(schemaPrefix)}.${quoteSingleIdentifier(unquoteIdentifier(trimmedTableInput))}`;
             try {
-              const resolvedLiteral = await validateTableExists(adapter, literalCandidate);
+              const resolvedLiteral = await validateTableExists(adapter, literalCandidate, isCodeMode);
               actualTableName = resolvedLiteral.table;
               schemaPrefix = resolvedLiteral.schema;
             } catch {
               if (schemaPrefix.toLowerCase() === "temp") {
                 try {
-                  const resolvedMain = await validateTableExists(adapter, trimmedTableInput);
+                  const resolvedMain = await validateTableExists(adapter, trimmedTableInput, isCodeMode);
                   actualTableName = resolvedMain.table;
                 } catch (err: unknown) {
                   return formatHandlerError(err);
@@ -158,7 +165,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                 : err;
 
             try {
-              const resolved = await validateTableExists(adapter, tableRefToValidate);
+              const resolved = await validateTableExists(adapter, tableRefToValidate, isCodeMode);
               actualTableName = resolved.table;
               resolvedTableSchema = resolved.schema;
               const unquotedRawTable = unquoteIdentifier(trimmedTableInput);
@@ -181,7 +188,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                 !hasKnownTableSchema
               ) {
                 try {
-                  const resolvedFallback = await validateTableExists(adapter, trimmedTableInput);
+                  const resolvedFallback = await validateTableExists(adapter, trimmedTableInput, isCodeMode);
                   actualTableName = resolvedFallback.table;
                 } catch {
                   return formatHandlerError(normalizeTableNotFoundError(error));
@@ -214,6 +221,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                     const resolvedUnquoted = await validateTableExists(
                       adapter,
                       `${quoteSingleIdentifier(unquotedSchemaMatched)}.${quoteSingleIdentifier(parsedUnquoted.table)}`,
+                      isCodeMode,
                     );
                     actualTableName = resolvedUnquoted.table;
                     if (schemaPrefix?.toLowerCase() !== "temp") {
@@ -231,7 +239,11 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                       `Schema mismatch: table schema '${unquotedSchemaMatched}' does not match schema '${schemaPrefix}'`,
                     ),
                   );
-                } else if (schemaPrefix === null && parsed.schema === undefined) {
+                } else if (
+                  isCodeMode &&
+                  schemaPrefix === null &&
+                  parsed.schema === undefined
+                ) {
                   const cleanTarget = unquoteIdentifier(trimmedTableInput).trim();
                   const matchedDb = knownSchemas.find(
                     (s) => s.toLowerCase() === cleanTarget.toLowerCase(),
@@ -246,6 +258,7 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
                   return formatHandlerError(normalizeTableNotFoundError(error));
                 }
               } else if (
+                isCodeMode &&
                 error instanceof ResourceNotFoundError &&
                 schemaPrefix === null &&
                 parsed.schema === undefined
@@ -285,9 +298,9 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (schemaPrefix) {
           if (schemaPrefix.toLowerCase() === "temp") {
-            sql = "SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'";
+            sql = "SELECT 'temp' AS schema_name, name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'";
           } else {
-            sql = `SELECT name, tbl_name, sql FROM ${quoteSingleIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'trigger'`;
+            sql = `SELECT '${schemaPrefix.replace(/'/g, "''")}' AS schema_name, name, tbl_name, sql FROM ${quoteSingleIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'trigger'`;
           }
           if (actualTableName) {
             sql += " AND tbl_name = ? COLLATE NOCASE";
@@ -309,12 +322,12 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
               : allSchemas;
           const queries = schemas.map((schema) => {
             if (schema.toLowerCase() === "temp") {
-              return `SELECT name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'`;
+              return `SELECT 'temp' AS schema_name, name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'trigger'`;
             }
-            return `SELECT name, tbl_name, sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type = 'trigger'`;
+            return `SELECT '${schema.replace(/'/g, "''")}' AS schema_name, name, tbl_name, sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type = 'trigger'`;
           });
 
-          sql = `SELECT name, tbl_name, sql FROM (\n  ${queries.join("\n  UNION ALL\n  ")}\n) WHERE 1=1`;
+          sql = `SELECT schema_name, name, tbl_name, sql FROM (\n  ${queries.join("\n  UNION ALL\n  ")}\n) WHERE 1=1`;
 
           if (actualTableName) {
             sql += " AND tbl_name = ? COLLATE NOCASE";
@@ -324,6 +337,20 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         const result = await adapter.executeReadQuery(sql, queryParams);
+        const rows = result.rows ?? [];
+        const shadowBySchema = new Map<string, Set<string>>();
+        if (input.excludeSystemTriggers && rows.length > 0) {
+          for (const row of rows) {
+            const schemaName = rowString(row, "schema_name");
+            const schemaKey = schemaName.toLowerCase();
+            if (schemaName !== "" && !shadowBySchema.has(schemaKey)) {
+              shadowBySchema.set(
+                schemaKey,
+                await collectShadowTablesInSchema(adapter, schemaName),
+              );
+            }
+          }
+        }
 
         const triggers: {
           name: string;
@@ -333,11 +360,13 @@ export function createListTriggersTool(adapter: SqliteAdapter): ToolDefinition {
           sql: string;
         }[] = [];
 
-        for (const row of result.rows ?? []) {
+        for (const row of rows) {
+          const schemaKey = rowString(row, "schema_name").toLowerCase();
           const tblName = rowString(row, "tbl_name");
           if (
             input.excludeSystemTriggers &&
             (isSpatialiteSystemTable(tblName) ||
+              (shadowBySchema.get(schemaKey)?.has(tblName.toLowerCase()) ?? false) ||
               (actualTableName === undefined && tblName.toLowerCase().startsWith("_mcp_")))
           ) {
             continue;

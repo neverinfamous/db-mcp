@@ -4,6 +4,7 @@ import {
   coerceNullBoolean,
   nullToUndefined,
 } from "./tables-preprocess.js";
+import { preprocessListTriggersDirectParams } from "./triggers-direct-preprocess.js";
 import {
   coerceNullTriggerColumns,
   normalizeNullTriggerEvent,
@@ -18,6 +19,7 @@ import {
 export {
   preprocessCreateTriggerInput,
   preprocessDropTriggerInput,
+  preprocessListTriggersDirectParams,
   preprocessListTriggersInput,
   splitTopLevelCommaColumns,
 };
@@ -27,8 +29,8 @@ export {
 // =============================================================================
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
 export const ListTriggersSchema = z
   .object({
     table: z
@@ -58,10 +60,41 @@ export const ListTriggersSchema = z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for schema"),
     excludeSystemTriggers: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe(
         "Exclude SpatiaLite and internal MCP system triggers (default: true)",
       ),
+    excludeSystem: z
+      .preprocess(nullToUndefined, z.boolean().optional())
+      .describe("Alias for excludeSystemTriggers"),
+    includeSystemTriggers: z
+      .preprocess(nullToUndefined, z.boolean().optional())
+      .describe(
+        "Include SpatiaLite and internal MCP system triggers (inverted alias for excludeSystemTriggers)",
+      ),
+    includeSystem: z
+      .preprocess(nullToUndefined, z.boolean().optional())
+      .describe("Inverted alias for excludeSystemTriggers"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_list_triggers`. */
+export const ListTriggersValidationSchema = z.preprocess(
+  preprocessListTriggersDirectParams,
+  ListTriggersSchema.extend({
+    excludeSystemTriggers: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(true))
+      .describe("Exclude SpatiaLite and internal MCP system triggers"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_list_triggers`. */
+export const ListTriggersCodeModeValidationSchema = z.preprocess(
+  preprocessListTriggersInput,
+  ListTriggersSchema.extend({
+    excludeSystemTriggers: z
+      .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
+      .describe("Exclude SpatiaLite and internal MCP system triggers"),
     excludeSystem: z
       .preprocess(coerceNullBoolean, z.boolean().optional())
       .describe("Alias for excludeSystemTriggers"),
@@ -73,15 +106,6 @@ export const ListTriggersSchema = z
     includeSystem: z
       .preprocess(coerceNullBoolean, z.boolean().optional())
       .describe("Inverted alias for excludeSystemTriggers"),
-  })
-  .strict();
-
-export const ListTriggersValidationSchema = z.preprocess(
-  preprocessListTriggersInput,
-  ListTriggersSchema.extend({
-    excludeSystemTriggers: z
-      .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
-      .describe("Exclude SpatiaLite and internal MCP system triggers"),
   }).strict(),
 );
 

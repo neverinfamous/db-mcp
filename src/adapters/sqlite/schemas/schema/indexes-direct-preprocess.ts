@@ -15,6 +15,9 @@ export const INVALID_CREATE_INDEX_INPUT = Symbol.for(
 export const INVALID_GET_INDEXES_INPUT = Symbol.for(
   "db-mcp.invalid-get-indexes-input",
 );
+export const INVALID_DROP_INDEX_INPUT = Symbol.for(
+  "db-mcp.invalid-drop-index-input",
+);
 
 export const stripBlankAliases = (
   rec: Record<string, unknown>,
@@ -188,5 +191,57 @@ export function preprocessGetIndexesDirectParams(val: unknown): unknown {
   if (typeof incAlias === "boolean") {
     Reflect.deleteProperty(rec, "includeSystem");
   }
+  return rec;
+}
+
+const DROP_INDEX_DIRECT_ALIAS_MAP: Record<string, string> = {
+  name: "indexName",
+  index: "indexName",
+  ignoreMissing: "ifExists",
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+};
+
+const DROP_INDEX_DIRECT_NULLABLE_FIELDS = [
+  "indexName",
+  "name",
+  "index",
+  "ifExists",
+  "ignoreMissing",
+  "schema",
+  "database",
+  "db",
+  "alias",
+] as const;
+
+const stripBlankDropIndexAliases = (rec: Record<string, unknown>): void => {
+  stripBlankAliases(rec, "indexName", ["name", "index"]);
+  stripBlankAliases(rec, "schema", ["database", "db", "alias"]);
+};
+
+/**
+ * Direct MCP preprocessor for `sqlite_drop_index`:
+ * Accepts clean plain objects only, rejects containers, non-plain prototypes,
+ * Symbols, own `__proto__`, and undocumented snake_case aliases, and resolves
+ * documented registration aliases literally without boolean coercion.
+ */
+export function preprocessDropIndexDirectParams(val: unknown): unknown {
+  if (
+    !isPlainZeroArgObject(val) ||
+    !isRecord(val) ||
+    hasDeepDirtySchemaValue(val, false)
+  ) {
+    return INVALID_DROP_INDEX_INPUT;
+  }
+  const clean = copySafeOwnProps(val);
+  stripNullFields(clean, DROP_INDEX_DIRECT_NULLABLE_FIELDS);
+  stripBlankDropIndexAliases(clean);
+  const resolved = resolveAliasesMoved(clean, DROP_INDEX_DIRECT_ALIAS_MAP);
+  if (!isRecord(resolved)) {
+    return INVALID_DROP_INDEX_INPUT;
+  }
+  const rec = copySafeOwnProps(resolved);
+  stripBlankDropIndexAliases(rec);
   return rec;
 }
