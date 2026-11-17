@@ -249,17 +249,49 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
         otherColumns: null,
       }),
     ).toEqual({
+      table: "docs.main",
+      column: "doc",
+      data: null,
+    });
+
+    expect(
+      JsonInsertValidationSchema.safeParse({
+        column: "docs.doc",
+        doc: [1, 2, 3],
+        additionalColumns: '{"user_id": 9}',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      JsonInsertPostPreprocessSchema.parse(
+        preprocessJsonInsertInput(
+          {
+            table: "main",
+            schema: "docs",
+            column: "doc",
+            data: null,
+            otherColumns: null,
+          },
+          true,
+        ),
+      ),
+    ).toEqual({
       table: "main.docs",
       column: "doc",
       data: null,
     });
 
     expect(
-      JsonInsertValidationSchema.parse({
-        column: "docs.doc",
-        doc: [1, 2, 3],
-        additionalColumns: '{"user_id": 9}',
-      }),
+      JsonInsertPostPreprocessSchema.parse(
+        preprocessJsonInsertInput(
+          {
+            column: "docs.doc",
+            doc: [1, 2, 3],
+            additionalColumns: '{"user_id": 9}',
+          },
+          true,
+        ),
+      ),
     ).toEqual({
       table: "docs",
       column: "doc",
@@ -275,7 +307,11 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
       where: "WHERE id = 1",
       version: '"2"',
     };
-    const parsedUpdate = JsonUpdateValidationSchema.parse(rawUpdate);
+    expect(JsonUpdateValidationSchema.safeParse(rawUpdate).success).toBe(false);
+
+    const parsedUpdate = JsonUpdatePostPreprocessSchema.parse(
+      preprocessJsonUpdateInput(rawUpdate, true),
+    );
     expect(parsedUpdate).toEqual({
       table: "main.docs",
       column: "doc",
@@ -285,8 +321,11 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
       expectedVersion: 2,
     });
     expect(
-      preprocessJsonUpdateInput(preprocessJsonUpdateInput(rawUpdate)),
-    ).toEqual(preprocessJsonUpdateInput(rawUpdate));
+      preprocessJsonUpdateInput(
+        preprocessJsonUpdateInput(rawUpdate, true),
+        true,
+      ),
+    ).toEqual(preprocessJsonUpdateInput(rawUpdate, true));
 
     expect(
       JsonUpdateValidationSchema.parse({
@@ -695,18 +734,163 @@ describe.each(["native", "wasm"] as const)(
         );
         expect(insStrict["success"]).toBe(true);
 
-        const insAttachedSwapped = extractToolPayload(
-          await pair.client.callTool({
-            name: "sqlite_json_insert",
-            arguments: {
+        // Direct MCP calls must validate literal table/schema/column inputs deterministically
+        for (const [toolName, args, expectedCode] of [
+          [
+            "sqlite_json_insert",
+            {
               table: "auxdb",
               schema: "aux_docs",
               column: "doc",
               data: { aux: 1 },
             },
-          }),
-        );
-        expect(insAttachedSwapped["success"]).toBe(true);
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_json_insert",
+            {
+              table: "main",
+              schema: "docs",
+              column: "doc",
+              data: { a: 1 },
+            },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_json_insert",
+            {
+              table: "temp",
+              schema: "nonexistent_db",
+              column: "doc",
+              data: { a: 1 },
+            },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_json_insert",
+            {
+              table: "docs.doc",
+              column: "doc",
+              data: { note: "x" },
+            },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_json_insert",
+            {
+              table: "auxdb",
+              column: "aux_docs",
+              data: "doc",
+              otherColumns: { a: 1 },
+            },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_json_insert",
+            { table: "docs.doc", data: { a: 1 } },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_json_insert",
+            { column: "docs.doc", data: { a: 1 } },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_json_update",
+            {
+              table: "main",
+              schema: "docs",
+              column: "doc",
+              path: "$.title",
+              value: "X",
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_json_update",
+            {
+              table: "temp",
+              schema: "nonexistent_db",
+              column: "doc",
+              path: "$.title",
+              value: "X",
+            },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_json_update",
+            {
+              table: "auxdb",
+              schema: "aux_docs",
+              column: "doc",
+              path: "$",
+              value: { a: 1 },
+            },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_json_update",
+            {
+              table: "docs.doc",
+              column: "$.title",
+              path: "X",
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_json_update",
+            {
+              table: "docs.doc",
+              column: "$.title",
+              path: "$.title",
+              value: "X",
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_json_update",
+            {
+              table: "docs.doc",
+              path: "$.title",
+              value: "X",
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_json_update",
+            {
+              column: "docs.doc",
+              path: "$.title",
+              value: "X",
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_json_update",
+            {
+              table: "auxdb",
+              column: "aux_docs",
+              path: "doc",
+              whereClause: "$.title",
+              value: "X",
+            },
+            "TABLE_NOT_FOUND",
+          ],
+        ] as const) {
+          const directGated = extractToolPayload(
+            await pair.client.callTool({
+              name: toolName,
+              arguments: { ...args },
+            }),
+          );
+          expect(directGated["success"]).toBe(false);
+          expect(directGated["code"]).toBe(expectedCode);
+        }
 
         // 2. sqlite_json_update happy paths over MCP
         const updQuoted = extractToolPayload(
@@ -969,6 +1153,57 @@ describe.each(["native", "wasm"] as const)(
           viaCodeMode: true,
         });
         expect(cmInsert).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmInsertSwapped = await api.json.insert({
+          table: "auxdb",
+          schema: "aux_docs",
+          column: "doc",
+          data: { aux: 1 },
+        });
+        expect(cmInsertSwapped).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
+
+        const cmInsertDotted = (await api.json.insert("docs.doc", {
+          cmDotted: true,
+        })) as Record<string, unknown>;
+        expect(cmInsertDotted).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
+
+        const cmInsertColDerived = await api.json.insert({
+          column: "docs.doc",
+          data: { cmColDerived: true },
+        });
+        expect(cmInsertColDerived).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
+
+        const cmUpdateDotted = await api.json.update(
+          "docs.doc",
+          "$.cmDotted",
+          false,
+          { id: cmInsertDotted["lastInsertRowid"] },
+        );
+        expect(cmUpdateDotted).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
+
+        const cmUpdateAttached = await api.json.update(
+          "auxdb",
+          "aux_docs",
+          "doc",
+          "$.viaCodeMode",
+          false,
+        );
+        expect(cmUpdateAttached).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
 
         const cmUpdate = await api.json.update(
           "occ_docs",

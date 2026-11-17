@@ -295,8 +295,11 @@ export const coerceOptionalOnConflict = (val: unknown): unknown => {
   return val;
 };
 
-/** Merge explicit `schema` qualifier into `table`, detecting common `(main|temp, table)` swaps. */
-export const applySchemaToTable = (target: Record<string, unknown>): void => {
+/** Merge explicit `schema` qualifier into `table`, optionally detecting common `(main|temp, table)` swaps in Code Mode. */
+export const applySchemaToTable = (
+  target: Record<string, unknown>,
+  allowSwappedMainTemp = true,
+): void => {
   if (
     typeof target["schema"] === "string" &&
     typeof target["table"] === "string" &&
@@ -311,6 +314,7 @@ export const applySchemaToTable = (target: Record<string, unknown>): void => {
     const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
     const rawTable = unquoteIdentifier(rawTableTrimmed);
     if (
+      allowSwappedMainTemp &&
       /^(?:main|temp)$/i.test(rawTable.trim()) &&
       !/^(?:main|temp)$/i.test(rawSchema.trim()) &&
       rawSchema.trim() !== "" &&

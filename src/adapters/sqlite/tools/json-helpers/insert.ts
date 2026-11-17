@@ -6,6 +6,7 @@
 
 import {
   JsonInsertOutputSchema,
+  JsonInsertPostPreprocessSchema,
   JsonInsertSchema,
   JsonInsertValidationSchema,
   preprocessJsonInsertInput,
@@ -69,15 +70,16 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: JsonInsertOutputSchema,
     requiredScopes: ["write"],
     annotations: write("JSON Insert"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
       let input: JsonInsertInput;
 
       try {
-        const pre = preprocessJsonInsertInput(params);
+        const pre = preprocessJsonInsertInput(params, isCodeMode);
         if (typeof pre === "symbol") {
           input = JsonInsertValidationSchema.parse(pre);
-        } else {
+        } else if (isCodeMode) {
           let aliasedParams = unwrapSingleStringFields(
             preprocessTableParams(resolveAliases(pre, INSERT_ALIAS_MAP)),
             ["table", "column"],
@@ -86,108 +88,122 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
             adapter,
             aliasedParams,
           );
-          input = JsonInsertValidationSchema.parse(aliasedParams);
+          input = JsonInsertPostPreprocessSchema.parse(aliasedParams);
+        } else {
+          input = JsonInsertValidationSchema.parse(pre);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        let tableError = await validateConvenienceTableExists(adapter, input.table);
+        let tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         if (tableError) {
-          const parsedShift = parseTableReference(input.table);
-          if (
-            parsedShift.schema !== undefined &&
-            parsedShift.schema !== "" &&
-            !["main", "temp"].includes(parsedShift.schema.toLowerCase()) &&
-            parsedShift.table !== ""
-          ) {
-            const candidateTblError = await validateConvenienceTableExists(
-              adapter,
-              parsedShift.schema,
-            );
-            if (!candidateTblError) {
-              try {
-                await validateColumnExists(adapter, parsedShift.schema, parsedShift.table);
-                if (input.otherColumns === undefined && isRecord(input.data)) {
-                  input = {
-                    table: parsedShift.schema,
-                    column: parsedShift.table,
-                    data: input.column,
-                    otherColumns: input.data,
-                  };
-                  tableError = null;
-                } else {
-                  const reconstructedDoc: Record<string, unknown> = {
-                    column: input.column,
-                    data: input.data,
-                    ...(input.otherColumns ? { otherColumns: input.otherColumns } : {}),
-                  };
-                  if (isRecord(params)) {
-                    for (const [k, v] of Object.entries(params)) {
-                      if (k !== "table" && !(k in reconstructedDoc)) {
-                        reconstructedDoc[k] = v;
-                      }
-                    }
-                  }
-                  input = {
-                    table: parsedShift.schema,
-                    column: parsedShift.table,
-                    data: reconstructedDoc,
-                  };
-                  tableError = null;
-                }
-              } catch {
-                // Not a valid column on candidateTbl; preserve original tableError
-              }
-            }
-          } else if (parsedShift.schema === undefined) {
-            const cleanSchema = unquoteIdentifier(input.table.trim()).trim();
-            const cleanTbl = unquoteIdentifier(input.column.trim()).trim();
+          // [INVARIANT]: Only perform positional/attached-DB argument-swapping recovery
+          // in Code Mode; direct MCP calls validate literal table/column parameters strictly.
+          if (isCodeMode) {
+            const parsedShift = parseTableReference(input.table);
             if (
-              cleanSchema !== "" &&
-              cleanTbl !== "" &&
-              !["main", "temp"].includes(cleanSchema.toLowerCase())
+              parsedShift.schema !== undefined &&
+              parsedShift.schema !== "" &&
+              !["main", "temp"].includes(parsedShift.schema.toLowerCase()) &&
+              parsedShift.table !== ""
             ) {
-              const isSimple =
-                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema) &&
-                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTbl);
-              const candidateQualified = isSimple
-                ? `${cleanSchema}.${cleanTbl}`
-                : `"${cleanSchema.replace(/"/g, '""')}"."${cleanTbl.replace(/"/g, '""')}"`;
-              const attachedTblError = await validateConvenienceTableExists(
+              const candidateTblError = await validateConvenienceTableExists(
                 adapter,
-                candidateQualified,
+                parsedShift.schema,
+                true,
               );
-              if (!attachedTblError) {
+              if (!candidateTblError) {
                 try {
-                  if (typeof input.data === "string" && input.otherColumns !== undefined) {
-                    await validateColumnExists(adapter, candidateQualified, input.data);
+                  await validateColumnExists(adapter, parsedShift.schema, parsedShift.table);
+                  if (input.otherColumns === undefined && isRecord(input.data)) {
                     input = {
-                      table: candidateQualified,
-                      column: input.data,
-                      data: input.otherColumns,
+                      table: parsedShift.schema,
+                      column: parsedShift.table,
+                      data: input.column,
+                      otherColumns: input.data,
                     };
                     tableError = null;
-                  } else if (isRecord(input.data)) {
-                    const reAliased = unwrapSingleStringFields(
-                      resolveAliases(
-                        { ...input.data, table: candidateQualified },
-                        INSERT_ALIAS_MAP,
-                      ),
-                      ["table", "column"],
-                    );
-                    const candidateInput = JsonInsertValidationSchema.parse(reAliased);
-                    await validateColumnExists(
-                      adapter,
-                      candidateInput.table,
-                      candidateInput.column,
-                    );
-                    input = candidateInput;
+                  } else {
+                    const reconstructedDoc: Record<string, unknown> = {
+                      column: input.column,
+                      data: input.data,
+                      ...(input.otherColumns ? { otherColumns: input.otherColumns } : {}),
+                    };
+                    if (isRecord(params)) {
+                      for (const [k, v] of Object.entries(params)) {
+                        if (k !== "table" && !(k in reconstructedDoc)) {
+                          reconstructedDoc[k] = v;
+                        }
+                      }
+                    }
+                    input = {
+                      table: parsedShift.schema,
+                      column: parsedShift.table,
+                      data: reconstructedDoc,
+                    };
                     tableError = null;
                   }
                 } catch {
-                  // Preserve original tableError
+                  // Not a valid column on candidateTbl; preserve original tableError
+                }
+              }
+            } else if (parsedShift.schema === undefined) {
+              const cleanSchema = unquoteIdentifier(input.table.trim()).trim();
+              const cleanTbl = unquoteIdentifier(input.column.trim()).trim();
+              if (
+                cleanSchema !== "" &&
+                cleanTbl !== "" &&
+                !["main", "temp"].includes(cleanSchema.toLowerCase())
+              ) {
+                const isSimple =
+                  /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchema) &&
+                  /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTbl);
+                const candidateQualified = isSimple
+                  ? `${cleanSchema}.${cleanTbl}`
+                  : `"${cleanSchema.replace(/"/g, '""')}"."${cleanTbl.replace(/"/g, '""')}"`;
+                const attachedTblError = await validateConvenienceTableExists(
+                  adapter,
+                  candidateQualified,
+                  true,
+                );
+                if (!attachedTblError) {
+                  try {
+                    if (typeof input.data === "string" && input.otherColumns !== undefined) {
+                      await validateColumnExists(adapter, candidateQualified, input.data);
+                      input = {
+                        table: candidateQualified,
+                        column: input.data,
+                        data: input.otherColumns,
+                      };
+                      tableError = null;
+                    } else if (isRecord(input.data)) {
+                      const reAliased = unwrapSingleStringFields(
+                        resolveAliases(
+                          { ...input.data, table: candidateQualified },
+                          INSERT_ALIAS_MAP,
+                        ),
+                        ["table", "column"],
+                      );
+                      const candidateInput = JsonInsertPostPreprocessSchema.parse(
+                        preprocessJsonInsertInput(reAliased, true),
+                      );
+                      await validateColumnExists(
+                        adapter,
+                        candidateInput.table,
+                        candidateInput.column,
+                      );
+                      input = candidateInput;
+                      tableError = null;
+                    }
+                  } catch {
+                    // Preserve original tableError
+                  }
                 }
               }
             }
@@ -195,7 +211,11 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
           if (tableError) return tableError;
         }
 
-        const resolvedTarget = await resolveConvenienceTableTarget(adapter, input.table);
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         const safeTable = resolvedTarget.safeTable;
         const rawSafeMainCol = quoteTableColumn(
           input.column,

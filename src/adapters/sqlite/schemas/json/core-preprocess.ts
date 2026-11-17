@@ -292,12 +292,14 @@ const moveStandardAliasGroups = (
 const normalizeTableSchemaAndColumns = (
   safe: Record<string, unknown>,
   scalarKeys: readonly string[],
+  isCodeMode = false,
 ): boolean => {
   if (isDisallowedValueObject(safe["table"])) {
     return false;
   }
   const unpackedTable = coerceSetToArray(safe["table"]);
   if (
+    isCodeMode &&
     safe["schema"] === undefined &&
     Array.isArray(unpackedTable) &&
     unpackedTable.length === 2 &&
@@ -317,7 +319,11 @@ const normalizeTableSchemaAndColumns = (
     }
   }
 
-  if (isUnsetOrBlank(safe["table"]) && typeof safe["column"] === "string") {
+  if (
+    isCodeMode &&
+    isUnsetOrBlank(safe["table"]) &&
+    typeof safe["column"] === "string"
+  ) {
     const split =
       splitDottedTableColumn(safe["column"]) ??
       splitDottedTableColumn(unquoteIdentifier(safe["column"]));
@@ -329,7 +335,7 @@ const normalizeTableSchemaAndColumns = (
 
   if (typeof safe["schema"] === "string") {
     if (typeof safe["table"] === "string" && safe["table"].trim() !== "") {
-      applySchemaToTable(safe);
+      applySchemaToTable(safe, isCodeMode);
     }
     Reflect.deleteProperty(safe, "schema");
   } else if (safe["schema"] === null || safe["schema"] === undefined) {
@@ -340,7 +346,10 @@ const normalizeTableSchemaAndColumns = (
 };
 
 /** Preprocess raw `sqlite_json_insert` parameters for `JsonInsertPostPreprocessSchema`. */
-export const preprocessJsonInsertInput = (rawVal: unknown): unknown => {
+export const preprocessJsonInsertInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
   const safe = extractTopLevelPlainRecord(rawVal);
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
@@ -349,7 +358,13 @@ export const preprocessJsonInsertInput = (rawVal: unknown): unknown => {
   moveStandardAliasGroups(safe, JSON_INSERT_ALIAS_GROUPS);
   moveJsonPayloadAliases(safe, "data", INSERT_VALUE_ALIASES);
 
-  if (!normalizeTableSchemaAndColumns(safe, ["table", "schema", "column"])) {
+  if (
+    !normalizeTableSchemaAndColumns(
+      safe,
+      ["table", "schema", "column"],
+      isCodeMode,
+    )
+  ) {
     return INVALID_JSON_CORE_INPUT;
   }
 
@@ -373,7 +388,10 @@ export const preprocessJsonInsertInput = (rawVal: unknown): unknown => {
 };
 
 /** Preprocess raw `sqlite_json_update` parameters for `JsonUpdatePostPreprocessSchema`. */
-export const preprocessJsonUpdateInput = (rawVal: unknown): unknown => {
+export const preprocessJsonUpdateInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
   const safe = extractTopLevelPlainRecord(rawVal);
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
@@ -383,13 +401,11 @@ export const preprocessJsonUpdateInput = (rawVal: unknown): unknown => {
   moveJsonPayloadAliases(safe, "value", UPDATE_VALUE_ALIASES);
 
   if (
-    !normalizeTableSchemaAndColumns(safe, [
-      "table",
-      "schema",
-      "column",
-      "path",
-      "whereClause",
-    ])
+    !normalizeTableSchemaAndColumns(
+      safe,
+      ["table", "schema", "column", "path", "whereClause"],
+      isCodeMode,
+    )
   ) {
     return INVALID_JSON_CORE_INPUT;
   }

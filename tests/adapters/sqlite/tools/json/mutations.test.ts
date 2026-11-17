@@ -14,6 +14,7 @@ import {
 describe("JSON Mutation Tools", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -32,11 +33,19 @@ describe("JSON Mutation Tools", () => {
 
     // Get tools as a map for easy access
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
@@ -580,8 +589,16 @@ describe("JSON Mutation Tools", () => {
       expect(trimUpd.success).toBe(true);
       expect(trimUpd.rowsAffected).toBe(1);
 
-      // 7. Recover from 4-arg shifted insert (table.column combined as schema.table)
-      const shifted4Arg = (await tools.get("sqlite_json_insert")?.({
+      // 7. Reject shifted dotted table on direct call, and recover in Code Mode
+      const directShiftedErr = (await tools.get("sqlite_json_insert")?.({
+        table: "strict_json_p1.doc",
+        column: "hello_world",
+        data: { id: 11 },
+      })) as { success: boolean; code: string };
+      expect(directShiftedErr.success).toBe(false);
+      expect(directShiftedErr.code).toBe("TABLE_NOT_FOUND");
+
+      const shifted4Arg = (await codeModeTools.get("sqlite_json_insert")?.({
         table: "strict_json_p1.doc",
         column: "hello_world",
         data: { id: 11 },
@@ -974,8 +991,15 @@ describe("JSON Mutation Tools", () => {
     });
 
     it("should resolve dotted table.column in insert/update, handle named CHECK json_valid fallback, and allow bracket-quoted special keys in update", async () => {
-      // 1. Dotted table.column in sqlite_json_insert
-      const insDottedTbl = (await tools.get("sqlite_json_insert")?.({
+      // 1. Dotted table.column shorthand is gated to Code Mode
+      const directDottedTblErr = (await tools.get("sqlite_json_insert")?.({
+        table: "documents.data",
+        data: { title: "Rejected" },
+      })) as { success: boolean; code: string };
+      expect(directDottedTblErr.success).toBe(false);
+      expect(directDottedTblErr.code).toBe("VALIDATION_ERROR");
+
+      const insDottedTbl = (await codeModeTools.get("sqlite_json_insert")?.({
         table: "documents.data",
         data: {
           title: "Dotted Insert 1",
@@ -985,14 +1009,14 @@ describe("JSON Mutation Tools", () => {
       expect(insDottedTbl.success).toBe(true);
       expect(insDottedTbl.rowsAffected).toBe(1);
 
-      const insDottedCol = (await tools.get("sqlite_json_insert")?.({
+      const insDottedCol = (await codeModeTools.get("sqlite_json_insert")?.({
         column: "documents.data",
         data: { title: "Dotted Insert 2" },
       })) as { success: boolean; rowsAffected: number };
       expect(insDottedCol.success).toBe(true);
 
-      // 2. Dotted table.column in sqlite_json_update (including 3-arg shifted form)
-      const updDottedTbl = (await tools.get("sqlite_json_update")?.({
+      // 2. Dotted table.column in sqlite_json_update (Code Mode only, including 3-arg shifted form)
+      const updDottedTbl = (await codeModeTools.get("sqlite_json_update")?.({
         table: "documents.data",
         path: "$.title",
         value: "Dotted Updated 1",
@@ -1001,7 +1025,7 @@ describe("JSON Mutation Tools", () => {
       expect(updDottedTbl.success).toBe(true);
       expect(updDottedTbl.rowsAffected).toBe(1);
 
-      const updShifted = (await tools.get("sqlite_json_update")?.({
+      const updShifted = (await codeModeTools.get("sqlite_json_update")?.({
         table: "documents.data",
         column: "$.title",
         path: "Dotted Updated Shifted",
@@ -1046,7 +1070,17 @@ describe("JSON Mutation Tools", () => {
         await adapter.executeWriteQuery(
           `CREATE TABLE aux_mut.aux_docs (id INTEGER PRIMARY KEY, "my.col" TEXT, "my-col" TEXT)`,
         );
-        const auxIns1 = (await tools.get("sqlite_json_insert")?.({
+        // Direct calls must not perform attached-DB positional shifts
+        const directAuxErr = (await tools.get("sqlite_json_insert")?.({
+          table: "aux_mut",
+          column: "aux_docs",
+          data: "my.col",
+          otherColumns: { a: 1 },
+        })) as { success: boolean; code: string };
+        expect(directAuxErr.success).toBe(false);
+        expect(directAuxErr.code).toBe("TABLE_NOT_FOUND");
+
+        const auxIns1 = (await codeModeTools.get("sqlite_json_insert")?.({
           table: "aux_mut",
           column: "aux_docs",
           data: "my.col",
@@ -1055,7 +1089,7 @@ describe("JSON Mutation Tools", () => {
         expect(auxIns1.success).toBe(true);
         expect(auxIns1.rowsAffected).toBe(1);
 
-        const auxIns2 = (await tools.get("sqlite_json_insert")?.({
+        const auxIns2 = (await codeModeTools.get("sqlite_json_insert")?.({
           table: "aux_mut",
           column: "aux_docs",
           data: { col: "my-col", data: { a: 2 }, otherColumns: { id: 10 } },
@@ -1063,7 +1097,7 @@ describe("JSON Mutation Tools", () => {
         expect(auxIns2.success).toBe(true);
         expect(auxIns2.rowsAffected).toBe(1);
 
-        const auxUpd = (await tools.get("sqlite_json_update")?.({
+        const auxUpd = (await codeModeTools.get("sqlite_json_update")?.({
           table: "aux_mut",
           column: "aux_docs",
           path: "my-col",

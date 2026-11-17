@@ -162,7 +162,7 @@ export const JsonInsertPostPreprocessSchema = z
 
 /** Handler-side validation schema for `sqlite_json_insert` with alias/container preprocessing. */
 export const JsonInsertValidationSchema = z.preprocess(
-  preprocessJsonInsertInput,
+  (val) => preprocessJsonInsertInput(val, false),
   JsonInsertPostPreprocessSchema,
 );
 
@@ -266,7 +266,7 @@ export const JsonUpdatePostPreprocessSchema = z
 
 /** Handler-side validation schema for `sqlite_json_update` with alias/container preprocessing. */
 export const JsonUpdateValidationSchema = z.preprocess(
-  preprocessJsonUpdateInput,
+  (val) => preprocessJsonUpdateInput(val, false),
   JsonUpdatePostPreprocessSchema,
 );
 

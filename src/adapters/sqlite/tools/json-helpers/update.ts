@@ -7,6 +7,7 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   JsonUpdateOutputSchema,
+  JsonUpdatePostPreprocessSchema,
   JsonUpdateSchema,
   JsonUpdateValidationSchema,
   preprocessJsonUpdateInput,
@@ -91,14 +92,15 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: JsonUpdateOutputSchema,
     requiredScopes: ["write"],
     annotations: write("JSON Update"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
       let input: JsonUpdateInput;
       try {
-        const pre = preprocessJsonUpdateInput(params);
+        const pre = preprocessJsonUpdateInput(params, isCodeMode);
         if (typeof pre === "symbol") {
           input = JsonUpdateValidationSchema.parse(pre);
-        } else {
+        } else if (isCodeMode) {
           let aliasedParams = unwrapSingleStringFields(
             preprocessTableParams(
               resolveConditionsPolymorphism(
@@ -138,7 +140,9 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
             aliasedParams,
           );
           aliasedParams = resolveConditionsPolymorphism(aliasedParams);
-          input = JsonUpdateValidationSchema.parse(aliasedParams);
+          input = JsonUpdatePostPreprocessSchema.parse(aliasedParams);
+        } else {
+          input = JsonUpdateValidationSchema.parse(pre);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -148,12 +152,14 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
         const tableError = await validateConvenienceTableExists(
           adapter,
           input.table,
+          isCodeMode,
         );
         if (tableError) return tableError;
 
         const resolvedTarget = await resolveConvenienceTableTarget(
           adapter,
           input.table,
+          isCodeMode,
         );
         const safeTable = resolvedTarget.safeTable;
         const rawSafeMainCol = quoteTableColumn(
