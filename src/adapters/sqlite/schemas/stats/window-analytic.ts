@@ -189,8 +189,13 @@ export const resolveNtileAliases = (raw: unknown): unknown => {
 
 export {
   WindowNtileSchema,
+  WindowNtileDirectPostPreprocessSchema,
+  WindowNtileCodeModePostPreprocessSchema,
   WindowNtilePostPreprocessSchema,
   WindowNtileValidationSchema,
+  WindowNtileCodeModeValidationSchema,
+  extractDirectNtileDottedContext,
+  preprocessWindowNtileDirectParams,
   preprocessWindowNtileInput,
   preprocessWindowNtilePreSplit,
   splitNtileDottedRef,

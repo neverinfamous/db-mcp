@@ -13,12 +13,15 @@ import { z } from "zod";
 import {
   WindowNtileSchema,
   WindowNtileValidationSchema,
+  WindowNtileCodeModeValidationSchema,
   StatsSampleSchema,
   StatsSampleValidationSchema,
+  StatsSampleCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/stats/advanced.js";
 import {
   NtileSchema,
   NtileValidationSchema,
+  NtileCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite-native/tools/window/schemas.js";
 import { getStatsTools } from "../../../../src/adapters/sqlite/tools/stats/index.js";
 import { getWindowTools } from "../../../../src/adapters/sqlite-native/tools/window/index.js";
@@ -32,6 +35,9 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
     expect(StatsSampleSchema._zod.def.type).toBe("object");
     expect(NtileSchema).toBe(WindowNtileSchema);
     expect(NtileValidationSchema).toBe(WindowNtileValidationSchema);
+    expect(NtileCodeModeValidationSchema).toBe(
+      WindowNtileCodeModeValidationSchema,
+    );
 
     const ntileJson = z.toJSONSchema(WindowNtileSchema, { io: "input" });
     expect(ntileJson.type).toBe("object");
@@ -158,7 +164,7 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
     }
   });
 
-  it("should preserve pre-parse + validation idempotency for WindowNtile across aliases, n precedence, null fallbacks, snake_case, and swapped args", () => {
+  it("should preserve pre-parse + validation idempotency for WindowNtile in Direct MCP vs Code Mode", () => {
     for (const raw of [
       {
         tableName: "products",
@@ -203,11 +209,12 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
         alias: "main",
         whereClause: null,
       },
-      { table: "products.price", quantiles: 4, dir: "DESC" },
-      { table: '"dot.test"."my.col"', buckets: 2 },
     ]) {
       const preParsed = WindowNtileSchema.parse(raw);
       expect(WindowNtileValidationSchema.parse(preParsed)).toEqual(
+        WindowNtileValidationSchema.parse(raw),
+      );
+      expect(WindowNtileCodeModeValidationSchema.parse(preParsed)).toEqual(
         WindowNtileValidationSchema.parse(raw),
       );
     }
@@ -240,9 +247,49 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
       limit: 12,
     });
 
-    // Swapped numeric table and string buckets (Code Mode tolerance)
+    // Direct MCP rejects Code Mode coercions, snake_case, dotted table.col splits, quoted direction, Sets, and swapped args
+    for (const codeModeOnly of [
+      { table: "products.price", quantiles: 4, dir: "DESC" },
+      { table: '"dot.test"."my.col"', buckets: 2 },
+      { table: 3, buckets: "products", orderBy: "price DESC" },
+      { table: "products", buckets: "4", orderBy: "price" },
+      { table: "products", buckets: 4, orderBy: "price", limit: "10" },
+      { table: "products", buckets: 4, orderBy: "price", dir: "'asc'" },
+      { table: "products", buckets: 4, orderBy: "price", selectColumns: "id, price" },
+      { table: "products", buckets: 4, orderBy: "price", selectColumns: new Set(["id"]) },
+      { table_name: "products", num_buckets: 4, order_by: "price" },
+    ]) {
+      expect(WindowNtileValidationSchema.safeParse(codeModeOnly).success).toBe(
+        false,
+      );
+    }
+
+    // Code Mode validation schema handles dotted splits, swaps, snake_case, quoted direction, CSV selectColumns, and string numbers
     expect(
-      WindowNtileValidationSchema.parse({
+      WindowNtileCodeModeValidationSchema.parse({
+        table: "products.price",
+        quantiles: 4,
+        dir: "'desc'",
+      }),
+    ).toMatchObject({
+      table: "products",
+      orderBy: "price DESC",
+      buckets: 4,
+    });
+
+    expect(
+      WindowNtileCodeModeValidationSchema.parse({
+        table: '"dot.test"."my.col"',
+        buckets: 2,
+      }),
+    ).toMatchObject({
+      table: '"dot.test"',
+      orderBy: '"my.col"',
+      buckets: 2,
+    });
+
+    expect(
+      WindowNtileCodeModeValidationSchema.parse({
         table: 3,
         buckets: "products",
         orderBy: "price DESC",
@@ -255,7 +302,7 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
     });
 
     expect(
-      WindowNtileValidationSchema.parse({
+      WindowNtileCodeModeValidationSchema.parse({
         table_name: "products",
         num_buckets: 4,
         order_by: "price",
@@ -278,7 +325,7 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
     });
   });
 
-  it("should preserve pre-parse + validation idempotency for StatsSample across method/size/strata/column aliases, null fallbacks, snake_case, and Sets", () => {
+  it("should preserve pre-parse + validation idempotency for StatsSample in Direct MCP vs Code Mode", () => {
     for (const raw of [
       {
         tableName: "orders",
@@ -300,11 +347,6 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
         column: ["id", "status"],
       },
       {
-        table: "orders",
-        limit: 6,
-        column: "id, status",
-      },
-      {
         table: null,
         name: "orders",
         sampleSize: null,
@@ -322,16 +364,70 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
         database: "main",
         whereClause: null,
       },
-      { strataColumn: "orders.status", method: "stratified", pct: 20 },
     ]) {
       const preParsed = StatsSampleSchema.parse(raw);
       expect(StatsSampleValidationSchema.parse(preParsed)).toEqual(
         StatsSampleValidationSchema.parse(raw),
       );
+      expect(StatsSampleCodeModeValidationSchema.parse(preParsed)).toEqual(
+        StatsSampleValidationSchema.parse(raw),
+      );
     }
 
     expect(
+      StatsSampleCodeModeValidationSchema.parse({
+        strataColumn: "orders.status",
+        method: "stratified",
+        pct: 20,
+      }),
+    ).toMatchObject({
+      table: "orders",
+      strataColumn: "status",
+      method: "stratified",
+      percentage: 20,
+    });
+
+    expect(
       StatsSampleValidationSchema.parse({
+        table: "orders",
+        method: "random",
+        column: "status",
+      }),
+    ).toMatchObject({
+      table: "orders",
+      method: "random",
+      selectColumns: ["status"],
+    });
+
+    // Direct MCP does not CSV-split `column` when mapping to `selectColumns`
+    expect(
+      StatsSampleValidationSchema.parse({
+        table: "orders",
+        limit: 6,
+        column: "id, status",
+      }),
+    ).toMatchObject({
+      table: "orders",
+      sampleSize: 6,
+      selectColumns: ["id, status"],
+    });
+
+    // Direct MCP rejects Code Mode coercions, snake_case, CSV strings, quoted enum strings, and Sets
+    for (const codeModeOnly of [
+      { table: "orders", selectColumns: "id, status" },
+      { table: "orders", sampleSize: "5" },
+      { table: "orders", method: "'systematic'" },
+      { table: "orders", method: "random_sampling" },
+      { table: "orders", selectColumns: new Set(["id"]) },
+      { table_name: "orders", sample_size: 5 },
+    ]) {
+      expect(StatsSampleValidationSchema.safeParse(codeModeOnly).success).toBe(
+        false,
+      );
+    }
+
+    expect(
+      StatsSampleCodeModeValidationSchema.parse({
         table_name: "orders",
         sample_size: 12,
         sampling_method: "stratified",
@@ -351,7 +447,7 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
     });
 
     expect(
-      StatsSampleValidationSchema.parse({
+      StatsSampleCodeModeValidationSchema.parse({
         table: new Set(["orders"]),
         strataColumn: new Set(["status"]),
         method: new Set(["stratified"]),
@@ -393,11 +489,24 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
       { table: "products", buckets: 4, orderBy: "price", n: 1001 },
       { table: "products", buckets: 4, orderBy: "price", offset: -1 },
       { table: "products", buckets: 4, orderBy: "price", selectColumns: [] },
+      { table: "products", buckets: 4, orderBy: "price", direction: "INVALID" },
+      { table: "products", buckets: 4, orderBy: "price", dir: "'asc'" },
       { table: "products", buckets: 4, orderBy: "price", extraUnknown: 1 },
     ]) {
-      expect(WindowNtileValidationSchema.safeParse(invalidNtile).success).toBe(
-        false,
+      const directRes = WindowNtileValidationSchema.safeParse(invalidNtile);
+      expect(directRes.success).toBe(false);
+    }
+    for (const invalidCodeModeNtile of [
+      { table: "products", buckets: 4, orderBy: "price", direction: "INVALID" },
+      { table: "products", buckets: 4, orderBy: "price", direction: 123 },
+    ]) {
+      const cmRes = WindowNtileCodeModeValidationSchema.safeParse(
+        invalidCodeModeNtile,
       );
+      expect(cmRes.success).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.message).not.toContain("received symbol");
+      }
     }
 
     for (const invalidSample of [
@@ -458,6 +567,12 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
       expect(StatsSampleValidationSchema.safeParse(nonPlain).success).toBe(
         false,
       );
+      expect(
+        WindowNtileCodeModeValidationSchema.safeParse(nonPlain).success,
+      ).toBe(false);
+      expect(
+        StatsSampleCodeModeValidationSchema.safeParse(nonPlain).success,
+      ).toBe(false);
     }
   });
 });

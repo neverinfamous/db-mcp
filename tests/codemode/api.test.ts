@@ -3,8 +3,14 @@ import {
   toolNameToMethodName,
   createSqliteApi,
 } from "../../src/codemode/api.js";
-import { StatsSampleSchema } from "../../src/adapters/sqlite/schemas/stats/advanced.js";
-import { NtileSchema } from "../../src/adapters/sqlite-native/tools/window/schemas.js";
+import {
+  StatsSampleCodeModeValidationSchema,
+  StatsSampleSchema,
+} from "../../src/adapters/sqlite/schemas/stats/advanced.js";
+import {
+  NtileCodeModeValidationSchema,
+  NtileSchema,
+} from "../../src/adapters/sqlite-native/tools/window/schemas.js";
 import { VacuumValidationSchema } from "../../src/adapters/sqlite/schemas/admin/ops.js";
 import { ListVirtualTablesValidationSchema } from "../../src/adapters/sqlite/schemas/virtual.js";
 import type { ToolDefinition } from "../../src/types/index.js";
@@ -4451,15 +4457,31 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
-      // Verify StatsSampleSchema and NtileSchema Set coercion
+      // Direct MCP schemas reject Set inputs; Code Mode validation schemas coerce Sets
       expect(
-        StatsSampleSchema.parse({
+        StatsSampleSchema.safeParse({
+          table: "test_products",
+          selectColumns: colSet,
+        }).success,
+      ).toBe(false);
+      expect(
+        NtileSchema.safeParse({
+          table: "test_products",
+          buckets: 4,
+          orderBy: new Set(["price", "id"]),
+          partitionBy: new Set(["category"]),
+          selectColumns: colSet,
+        }).success,
+      ).toBe(false);
+
+      expect(
+        StatsSampleCodeModeValidationSchema.parse({
           table: "test_products",
           selectColumns: colSet,
         }).selectColumns,
       ).toEqual(["id", "price"]);
 
-      const parsedNtile = NtileSchema.parse({
+      const parsedNtile = NtileCodeModeValidationSchema.parse({
         table: "test_products",
         buckets: 4,
         orderBy: new Set(["price", "id"]),

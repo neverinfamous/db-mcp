@@ -40,8 +40,11 @@ import {
 } from "../../../sqlite/schemas/stats/window-moving-avg.js";
 import {
   WindowNtileSchema,
+  WindowNtileDirectPostPreprocessSchema,
+  WindowNtileCodeModePostPreprocessSchema,
   WindowNtilePostPreprocessSchema,
   WindowNtileValidationSchema,
+  WindowNtileCodeModeValidationSchema,
 } from "../../../sqlite/schemas/stats/window-ntile.js";
 
 // Schemas
@@ -77,6 +80,9 @@ export {
   WindowMovingAvgValidationSchema as MovingAverageValidationSchema,
   WindowMovingAvgCodeModeValidationSchema as MovingAverageCodeModeValidationSchema,
   WindowNtileSchema as NtileSchema,
+  WindowNtileDirectPostPreprocessSchema as NtileDirectPostPreprocessSchema,
+  WindowNtileCodeModePostPreprocessSchema as NtileCodeModePostPreprocessSchema,
   WindowNtilePostPreprocessSchema as NtilePostPreprocessSchema,
   WindowNtileValidationSchema as NtileValidationSchema,
+  WindowNtileCodeModeValidationSchema as NtileCodeModeValidationSchema,
 };

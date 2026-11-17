@@ -37,11 +37,15 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
     outputSchema: WindowNtileOutputSchema,
     annotations: readOnly("Window Ntile"),
     requiredScopes: ["read"],
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
         const { input, tableCheck, orderByExpr, sanitizedPartition } =
-          await resolveNativeNtileTarget(adapter, params);
+          await resolveNativeNtileTarget(
+            adapter,
+            params,
+            context.isCodeMode === true,
+          );
 
         const {
           columnList: columns,

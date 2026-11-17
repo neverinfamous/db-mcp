@@ -19,7 +19,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { createWindowNtileTool } from "../../../../src/adapters/sqlite/tools/stats/window/ntile.js";
+import { createSampleTool } from "../../../../src/adapters/sqlite/tools/stats/sample.js";
 import { asSqliteAdapter } from "../../../../src/adapters/sqlite-native/adapter-capabilities.js";
 import {
   createTestAdapter,
@@ -148,6 +150,7 @@ describe("Stats Tools Part 10 (Window NTILE & Stats Sample MCP Transport)", () =
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -482,10 +485,149 @@ describe("Stats Tools Part 10 (Window NTILE & Stats Sample MCP Transport)", () =
     for (const [name, args] of [
       [ntileToolName, { table: "catalog", orderBy: "id", buckets: 0 }],
       [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, bogus: 1 }],
+      [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, direction: "INVALID" }],
+      [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, dir: "'asc'" }],
+      [ntileToolName, { table: "catalog", orderBy: "id", buckets: "4" }],
+      [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, limit: "5" }],
+      [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, selectColumns: "id, price" }],
       ["sqlite_stats_sample", { table: "catalog", sampleSize: 0 }],
       ["sqlite_stats_sample", { table: "catalog", sampleSize: 2, bogus: 1 }],
+      ["sqlite_stats_sample", { table: "catalog", sampleSize: "5" }],
+      ["sqlite_stats_sample", { table: "catalog", selectColumns: "id, price" }],
+      ["sqlite_stats_sample", { table: "catalog", method: "'systematic'" }],
     ] as const) {
-      expect((await client.callTool({ name, arguments: args })).isError).toBe(true);
+      const callRes = await client.callTool({ name, arguments: args });
+      expect(callRes.isError).toBe(true);
+      const errText = JSON.stringify(callRes);
+      expect(errText).not.toContain("received symbol");
     }
+
+    // Direct MCP rejects un-gated table.column splits and swapped schema recovery cleanly
+    expect(
+      (await callMcp(ntileToolName, { table: "catalog.price", buckets: 4 }))[
+        "code"
+      ],
+    ).toBe("VALIDATION_ERROR");
+    expect(
+      (
+        await callMcp("sqlite_stats_sample", {
+          table: "catalog.dept",
+          method: "random",
+        })
+      )["code"],
+    ).toBe("TABLE_NOT_FOUND");
+
+    // Direct MCP rejects swapped args without schema-swap recovery
+    expect(
+      (
+        await callMcp(ntileToolName, {
+          table: "catalog",
+          buckets: 4,
+          orderBy: "main",
+          partitionBy: "price",
+        })
+      )["code"],
+    ).toBe("COLUMN_NOT_FOUND");
+    expect(
+      (
+        await callMcp("sqlite_stats_sample", {
+          table: "main",
+          selectColumns: ["catalog"],
+        })
+      )["code"],
+    ).toBe("TABLE_NOT_FOUND");
+
+    // 4. Direct vs Code Mode gating parity across native/WASM ntile and stats_sample
+    const nativeNtileTool = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_window_ntile");
+    expect(nativeNtileTool).toBeDefined();
+    const sampleTool = createSampleTool(sqliteAdapter);
+
+    // Non-plain / dirty inputs return structured VALIDATION_ERROR without leaking Symbol in Direct and Code Mode
+    for (const badInput of [
+      new Date(),
+      { table: new Date(), buckets: 4, orderBy: "id" },
+      { table: "catalog", buckets: 4, orderBy: "id", direction: "INVALID" },
+      { table: "catalog", buckets: 4, orderBy: "id", direction: 123 },
+    ]) {
+      const dRes = await nativeNtileTool?.handler(badInput, ctx);
+      const cmRes = await nativeNtileTool?.handler(badInput, {
+        ...ctx,
+        isCodeMode: true,
+      });
+      const wRes = await wasmNtileTool.handler(badInput, ctx);
+      const wCmRes = await wasmNtileTool.handler(badInput, {
+        ...ctx,
+        isCodeMode: true,
+      });
+      for (const r of [dRes, cmRes, wRes, wCmRes]) {
+        expect(isRecord(r) ? r["success"] : true).toBe(false);
+        expect(isRecord(r) ? r["code"] : "").toBe("VALIDATION_ERROR");
+        expect(JSON.stringify(r)).not.toContain("received symbol");
+      }
+    }
+
+    for (const badSample of [
+      new Date(),
+      { table: "catalog", method: /random/ },
+      { table: "catalog", method: "bogus" },
+    ]) {
+      const sDirect = await sampleTool.handler(badSample, ctx);
+      const sCodeMode = await sampleTool.handler(badSample, {
+        ...ctx,
+        isCodeMode: true,
+      });
+      for (const r of [sDirect, sCodeMode]) {
+        expect(isRecord(r) ? r["success"] : true).toBe(false);
+        expect(isRecord(r) ? r["code"] : "").toBe("VALIDATION_ERROR");
+        expect(JSON.stringify(r)).not.toContain("received symbol");
+      }
+    }
+
+    const directRejectNtile = await nativeNtileTool?.handler(
+      { table: "catalog.price", buckets: 2 },
+      ctx,
+    );
+    expect(isRecord(directRejectNtile) ? directRejectNtile["success"] : true).toBe(
+      false,
+    );
+    const codeModeNtile = await nativeNtileTool?.handler(
+      { table: "catalog.price", buckets: 2 },
+      { ...ctx, isCodeMode: true },
+    );
+    expect(isRecord(codeModeNtile) ? codeModeNtile["success"] : false).toBe(
+      true,
+    );
+
+    const wasmDirectInvalidDir = await wasmNtileTool.handler(
+      { table: "catalog", orderBy: "id", buckets: 2, direction: "INVALID" },
+      ctx,
+    );
+    expect(
+      isRecord(wasmDirectInvalidDir) ? wasmDirectInvalidDir["success"] : true,
+    ).toBe(false);
+    const wasmCodeModeSplit = await wasmNtileTool.handler(
+      { table: "catalog.price", buckets: 2 },
+      { ...ctx, isCodeMode: true },
+    );
+    expect(
+      isRecord(wasmCodeModeSplit) ? wasmCodeModeSplit["success"] : false,
+    ).toBe(true);
+
+    const directRejectSample = await sampleTool.handler(
+      { table: "catalog", sampleSize: "3" },
+      ctx,
+    );
+    expect(
+      isRecord(directRejectSample) ? directRejectSample["success"] : true,
+    ).toBe(false);
+    const codeModeSample = await sampleTool.handler(
+      { table: "catalog", sampleSize: "3" },
+      { ...ctx, isCodeMode: true },
+    );
+    expect(isRecord(codeModeSample) ? codeModeSample["success"] : false).toBe(
+      true,
+    );
   });
 });

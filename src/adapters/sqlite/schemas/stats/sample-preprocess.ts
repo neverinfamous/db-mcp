@@ -8,11 +8,15 @@
 
 import { resolveAliasesMoved } from "../../types.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
 import {
   INVALID_STATS_INPUT,
-  isNonPlainStatsObject,
+  copySafeOwnStatsProps,
+  hasDeepDirtyStatsValue,
   splitDottedRef,
+} from "./basic-count-direct-preprocess.js";
+import {
+  isNonPlainStatsObject,
   unwrapSingleStatsValue,
   unwrapStatsContainer,
 } from "./basic-count-preprocess.js";
@@ -24,7 +28,7 @@ import {
   moveSnakeAliases,
   unpackTwoElementTableTuple,
 } from "./percentile-corr-coercion.js";
-import { coerceSelectColumns } from "./topn-and-distinct.js";
+import { coerceSelectColumns } from "./topn-distinct-coercion.js";
 
 export const SAMPLING_METHOD_MAP: Readonly<Record<string, string>> = {
   random: "random",
@@ -41,10 +45,10 @@ export const SAMPLING_METHOD_MAP: Readonly<Record<string, string>> = {
 
 export const coerceSamplingMethod = (rawVal: unknown): unknown => {
   if (rawVal === undefined || rawVal === null) return undefined;
-  if (isNonPlainStatsObject(rawVal)) return INVALID_STATS_INPUT;
+  if (isNonPlainStatsObject(rawVal)) return rawVal;
   const val = unwrapSingleStatsValue(rawVal);
   if (val === undefined || val === null) return undefined;
-  if (isNonPlainStatsObject(val)) return INVALID_STATS_INPUT;
+  if (isNonPlainStatsObject(val)) return val;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return undefined;
@@ -60,14 +64,14 @@ export const coerceSamplingMethod = (rawVal: unknown): unknown => {
 
 export const coerceSampleColumnOrSelectAlias = (rawVal: unknown): unknown => {
   if (rawVal === undefined || rawVal === null) return undefined;
-  if (isNonPlainStatsObject(rawVal)) return INVALID_STATS_INPUT;
+  if (isNonPlainStatsObject(rawVal)) return rawVal;
   if (isSetValue(rawVal)) {
     const arr = Array.from(rawVal);
-    if (arr.some(isNonPlainStatsObject)) return INVALID_STATS_INPUT;
+    if (arr.some(isNonPlainStatsObject)) return rawVal;
     return arr.length === 1 ? arr[0] : arr;
   }
   if (Array.isArray(rawVal)) {
-    if (rawVal.some(isNonPlainStatsObject)) return INVALID_STATS_INPUT;
+    if (rawVal.some(isNonPlainStatsObject)) return rawVal;
     return rawVal;
   }
   return rawVal;
@@ -260,24 +264,34 @@ export const SAMPLE_ALIAS_MAP: Readonly<Record<string, string>> = {
 const NUMERIC_SAMPLE_STRING_RE = /^\s*\d+(?:\.\d+)?\s*$/;
 
 export function preprocessSamplePreSplit(raw: unknown): unknown {
-  const unwrapped = unwrapStatsContainer(raw, "statsSample");
-  if (unwrapped === INVALID_STATS_INPUT || isNonPlainStatsObject(unwrapped)) {
+  if (hasDeepDirtyStatsValue(raw, true)) {
     return INVALID_STATS_INPUT;
   }
-  if (!isRecord(unwrapped)) {
-    return unwrapped;
+  const unwrapped = unwrapStatsContainer(raw, "statsSample");
+  if (
+    unwrapped === INVALID_STATS_INPUT ||
+    hasDeepDirtyStatsValue(unwrapped, true)
+  ) {
+    return INVALID_STATS_INPUT;
+  }
+  if (!isRecord(unwrapped) || !isPlainZeroArgObject(unwrapped)) {
+    return isRecord(unwrapped) ? INVALID_STATS_INPUT : unwrapped;
   }
 
-  const preObj: Record<string, unknown> = { ...unwrapped };
+  const preObj: Record<string, unknown> = copySafeOwnStatsProps(unwrapped);
   moveSnakeAliases(preObj, SAMPLE_SNAKE_ALIAS_MAP);
   unpackTwoElementTableTuple(preObj);
 
   for (const key of Object.keys(preObj)) {
     if (!SAMPLE_NON_SCALAR_KEYS.has(key)) {
       const unwrappedField = unwrapSingleStatsValue(preObj[key]);
-      preObj[key] = isNonPlainStatsObject(unwrappedField)
-        ? INVALID_STATS_INPUT
-        : unwrappedField;
+      if (
+        unwrappedField === INVALID_STATS_INPUT ||
+        hasDeepDirtyStatsValue(unwrappedField, true)
+      ) {
+        return INVALID_STATS_INPUT;
+      }
+      preObj[key] = unwrappedField;
     }
   }
 

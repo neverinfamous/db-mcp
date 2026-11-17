@@ -1843,15 +1843,29 @@ describe("Statistics Tools", () => {
       expect(autoRes.rows[0]).toHaveProperty("my.val");
       expect(autoRes.rows[0]).not.toHaveProperty("description");
 
-      // Stratified with dotted columns, seed, and selectColumns not including strataColumn
-      const stratRes = (await tools.get("sqlite_stats_sample")?.({
-        table: "dot.sample",
-        method: "stratified",
-        strata: "my.grp",
-        columns: "id, my.val",
-        filter: [{ column: "my.val", operator: ">=", value: 10 }],
-        seed: 7,
-      })) as {
+      const sampleDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_stats_sample")!;
+      const ntileDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_stats_windowNtile")!;
+      const codeModeCtx = {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never;
+
+      // Stratified with dotted columns, seed, and selectColumns not including strataColumn (Code Mode CSV columns)
+      const stratRes = (await sampleDef.handler(
+        {
+          table: "dot.sample",
+          method: "stratified",
+          strata: "my.grp",
+          columns: "id, my.val",
+          filter: [{ column: "my.val", operator: ">=", value: 10 }],
+          seed: 7,
+        },
+        codeModeCtx,
+      )) as {
         success: boolean;
         rows: Record<string, unknown>[];
       };
@@ -1868,22 +1882,25 @@ describe("Statistics Tools", () => {
       expect(badCol.success).toBe(false);
       expect(badCol.code).toBe("COLUMN_NOT_FOUND");
 
-      // Literal table-prefixed dotted columns and JSON array selectColumns
+      // Literal table-prefixed dotted columns and JSON array selectColumns (Code Mode)
       await adapter.executeWriteQuery(
         'CREATE TABLE "pref_sample" ("id" INTEGER PRIMARY KEY, "pref_sample.col" REAL, "pref_sample.grp" TEXT)',
       );
       await adapter.executeWriteQuery(
         'INSERT INTO "pref_sample" VALUES (1, 10, \'A\'), (2, 20, \'A\'), (3, 30, \'B\'), (4, 40, \'B\')',
       );
-      const prefRes = (await tools.get("sqlite_stats_sample")?.({
-        table: "pref_sample",
-        method: "stratified",
-        strataColumn: "pref_sample.grp",
-        selectColumns: '["id", "pref_sample.col", "pref_sample.grp"]',
-        conditions: [{ column: "pref_sample.col", operator: ">", value: 5 }],
-        sampleSize: 2,
-        seed: 42,
-      })) as {
+      const prefRes = (await sampleDef.handler(
+        {
+          table: "pref_sample",
+          method: "stratified",
+          strataColumn: "pref_sample.grp",
+          selectColumns: '["id", "pref_sample.col", "pref_sample.grp"]',
+          conditions: [{ column: "pref_sample.col", operator: ">", value: 5 }],
+          sampleSize: 2,
+          seed: 42,
+        },
+        codeModeCtx,
+      )) as {
         success: boolean;
         sampleSize: number;
         rows: Record<string, unknown>[];
@@ -1988,12 +2005,15 @@ describe("Statistics Tools", () => {
         "INSERT INTO aux_sample.items VALUES (1, 10, 'u1'), (2, 20, 'u2'), (3, 30, 'u3'), (4, 40, 'u4')",
       );
 
-      const auxSampleRes = (await tools.get("sqlite_stats_sample")?.({
-        table: "aux_sample",
-        strataColumn: "items",
-        sampleSize: 2,
-        seed: 7,
-      })) as {
+      const auxSampleRes = (await sampleDef.handler(
+        {
+          table: "aux_sample",
+          strataColumn: "items",
+          sampleSize: 2,
+          seed: 7,
+        },
+        codeModeCtx,
+      )) as {
         success: boolean;
         sampleSize: number;
         rows: Record<string, unknown>[];
@@ -2001,12 +2021,15 @@ describe("Statistics Tools", () => {
       expect(auxSampleRes.success).toBe(true);
       expect(auxSampleRes.sampleSize).toBe(2);
 
-      const auxNtileRes = (await tools.get("sqlite_stats_windowNtile")?.({
-        table: "aux_sample",
-        partitionBy: "items",
-        buckets: 2,
-        orderBy: "val DESC",
-      })) as {
+      const auxNtileRes = (await ntileDef.handler(
+        {
+          table: "aux_sample",
+          partitionBy: "items",
+          buckets: 2,
+          orderBy: "val DESC",
+        },
+        codeModeCtx,
+      )) as {
         success: boolean;
         rowCount: number;
         rows: { id: number; val: number; _mcp_ntile_: string; ntile: number }[];
@@ -2016,12 +2039,15 @@ describe("Statistics Tools", () => {
       expect(auxNtileRes.rows[0]?.ntile).toBe(1);
       expect(auxNtileRes.rows[0]?._mcp_ntile_).toBe("u4");
 
-      const dottedStratSample = (await tools.get("sqlite_stats_sample")?.({
-        table: "sales.category",
-        method: "stratified",
-        sampleSize: 2,
-        seed: 42,
-      })) as {
+      const dottedStratSample = (await sampleDef.handler(
+        {
+          table: "sales.category",
+          method: "stratified",
+          sampleSize: 2,
+          seed: 42,
+        },
+        codeModeCtx,
+      )) as {
         success: boolean;
         sampleSize: number;
         strataColumn: string;
@@ -2042,16 +2068,34 @@ describe("Statistics Tools", () => {
       expect(dottedStrataOnlySample.success).toBe(true);
       expect(dottedStrataOnlySample.strataColumn).toBe("category");
 
-      const dottedWasmNtile = (await tools.get("sqlite_stats_windowNtile")?.({
-        table: "sales.price",
-        buckets: 2,
-        direction: "DESC",
-      })) as {
+      const dottedWasmNtile = (await ntileDef.handler(
+        {
+          table: "sales.price",
+          buckets: 2,
+          direction: "DESC",
+        },
+        codeModeCtx,
+      )) as {
         success: boolean;
         rowCount: number;
       };
       expect(dottedWasmNtile.success).toBe(true);
       expect(dottedWasmNtile.rowCount).toBeGreaterThan(0);
+
+      // Direct MCP rejects table.column splits and swapped schema/table fallbacks
+      const directTableSplitSample = (await tools.get("sqlite_stats_sample")?.({
+        table: "sales.category",
+        method: "stratified",
+      })) as { success: boolean; code?: string };
+      expect(directTableSplitSample.success).toBe(false);
+      expect(directTableSplitSample.code).toBe("TABLE_NOT_FOUND");
+
+      const directTableSplitNtile = (await tools.get("sqlite_stats_windowNtile")?.({
+        table: "sales.price",
+        buckets: 2,
+      })) as { success: boolean; code?: string };
+      expect(directTableSplitNtile.success).toBe(false);
+      expect(directTableSplitNtile.code).toBe("VALIDATION_ERROR");
     });
   });
 

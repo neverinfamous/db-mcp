@@ -44,11 +44,13 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsSampleOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Random Sample"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
+        const isCodeMode = context.isCodeMode === true;
         const resolvedSample = await resolveSampleInputAndTarget(
           adapter,
           params,
+          isCodeMode,
         );
         const { input, tableCheck, resolvedStrataCol } = resolvedSample;
         let { outputTableName } = resolvedSample;
@@ -74,6 +76,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
               );
             } catch (selectErr: unknown) {
               if (
+                isCodeMode &&
                 colsToValidate.length === 1 &&
                 tableCheck.schema !== "" &&
                 unquoteIdentifier(colsToValidate[0] ?? "").toLowerCase() ===

@@ -353,6 +353,10 @@ describe("Window Function Tools - Ranking", () => {
         'INSERT INTO dotted_rank ("val.1", "cat.name") VALUES (10, \'A\'), (20, \'A\'), (20, \'A\'), (15, \'B\')',
       );
 
+      const codeModeContext: RequestContext = {
+        ...mockContext,
+        isCodeMode: true,
+      };
       const res = (await getTool().handler(
         {
           tableName: "dotted_rank",
@@ -364,7 +368,7 @@ describe("Window Function Tools - Ranking", () => {
           where: { "cat.name": "A" },
           skip: 1,
         },
-        mockContext,
+        codeModeContext,
       )) as {
         success: boolean;
         rankType: string;
@@ -394,6 +398,10 @@ describe("Window Function Tools - Ranking", () => {
     });
 
     it("should support extended rankType values (pct_rank, cumulative_distribution) and aliases (mode, rank, sortColumn, count, cols)", async () => {
+      const codeModeContext: RequestContext = {
+        ...mockContext,
+        isCodeMode: true,
+      };
       const pctRes = (await getTool().handler(
         {
           table: "sales",
@@ -403,7 +411,7 @@ describe("Window Function Tools - Ranking", () => {
           cols: ["region", "amount"],
           count: 3,
         },
-        mockContext,
+        codeModeContext,
       )) as {
         success: boolean;
         rankType: string;
@@ -423,7 +431,7 @@ describe("Window Function Tools - Ranking", () => {
           fields: ["region", "amount"],
           maxRows: 4,
         },
-        mockContext,
+        codeModeContext,
       )) as {
         success: boolean;
         rankType: string;
@@ -530,6 +538,10 @@ describe("Window Function Tools - Ranking", () => {
         'INSERT INTO "dot.ntile" VALUES (1, 10, \'A\'), (2, 20, \'A\'), (3, 30, \'B\'), (4, 40, \'B\')',
       );
 
+      const codeModeContext: RequestContext = {
+        ...mockContext,
+        isCodeMode: true,
+      };
       const dotRes = (await getTool().handler(
         {
           name: "dot.ntile",
@@ -540,7 +552,7 @@ describe("Window Function Tools - Ranking", () => {
           columns: "id, my.val, my.grp",
           filter: [{ column: "my.val", operator: ">=", value: 10 }],
         },
-        mockContext,
+        codeModeContext,
       )) as {
         success: boolean;
         rowCount: number;
@@ -597,7 +609,7 @@ describe("Window Function Tools - Ranking", () => {
             { column: "rowid", operator: ">=", value: 1 },
           ],
         },
-        mockContext,
+        codeModeContext,
       )) as {
         success: boolean;
         rowCount: number;
@@ -663,6 +675,11 @@ describe("Window Function Tools - Ranking", () => {
         "INSERT INTO aux_ntile.items VALUES (1, 10), (2, 20), (3, 30), (4, 40)",
       );
 
+      const codeModeContext: RequestContext = {
+        ...mockContext,
+        isCodeMode: true,
+      };
+
       // Recovery when partitionBy holds table name (e.g. ("aux_ntile", "items", 2, "val DESC"))
       const recPart = (await getTool().handler(
         {
@@ -671,7 +688,7 @@ describe("Window Function Tools - Ranking", () => {
           buckets: 2,
           orderBy: "val DESC",
         },
-        mockContext,
+        codeModeContext,
       )) as {
         success: boolean;
         rowCount: number;
@@ -690,7 +707,7 @@ describe("Window Function Tools - Ranking", () => {
           buckets: 2,
           partitionBy: "val",
         },
-        mockContext,
+        codeModeContext,
       )) as {
         success: boolean;
         rowCount: number;
@@ -709,7 +726,7 @@ describe("Window Function Tools - Ranking", () => {
           direction: "DESC",
           selectColumns: ["*", "id", "ID"],
         },
-        mockContext,
+        codeModeContext,
       )) as {
         success: boolean;
         rowCount: number;
@@ -741,7 +758,7 @@ describe("Window Function Tools - Ranking", () => {
           buckets: 2,
           orderBy: "val DESC",
         },
-        mockContext,
+        codeModeContext,
       )) as {
         success: boolean;
         rowCount: number;
@@ -756,7 +773,7 @@ describe("Window Function Tools - Ranking", () => {
           orderBy: "val DESC",
           partitionBy: "aux_ntile",
         },
-        mockContext,
+        codeModeContext,
       )) as {
         success: boolean;
         rowCount: number;
@@ -770,7 +787,7 @@ describe("Window Function Tools - Ranking", () => {
           selectColumns: ["id, amount"],
           limit: [3],
         },
-        mockContext,
+        codeModeContext,
       )) as {
         success: boolean;
         rowCount: number;
