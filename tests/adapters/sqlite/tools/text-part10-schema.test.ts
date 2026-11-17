@@ -13,21 +13,23 @@ import { z } from "zod";
 import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import {
+  FtsHeadlineCodeModeValidationSchema,
+  FtsHeadlineDirectPostPreprocessSchema,
   FtsHeadlinePostPreprocessSchema,
   FtsHeadlineSchema,
   FtsHeadlineValidationSchema,
+  FtsMatchInfoCodeModeValidationSchema,
+  FtsMatchInfoDirectPostPreprocessSchema,
   FtsMatchInfoPostPreprocessSchema,
   FtsMatchInfoSchema,
   FtsMatchInfoValidationSchema,
-} from "../../../../src/adapters/sqlite/schemas/fts.js";
-import {
-  INVALID_FTS_MATCH_INFO_INPUT,
-  preprocessFtsMatchInfoInput,
-} from "../../../../src/adapters/sqlite/schemas/fts/match-info-preprocess.js";
-import {
   INVALID_FTS_HEADLINE_INPUT,
-  preprocessFtsHeadlineInput,
-} from "../../../../src/adapters/sqlite/schemas/text/search-headline-preprocess.js";
+  INVALID_FTS_MATCH_INFO_INPUT,
+  preprocessFtsHeadlineDirectParams,
+  preprocessFtsMatchInfoDirectParams,
+} from "../../../../src/adapters/sqlite/schemas/fts.js";
+import { preprocessFtsMatchInfoInput } from "../../../../src/adapters/sqlite/schemas/fts/match-info-preprocess.js";
+import { preprocessFtsHeadlineInput } from "../../../../src/adapters/sqlite/schemas/text/search-headline-preprocess.js";
 import {
   INVALID_REPLACE_TRIM_INPUT,
   TextReplacePostPreprocessSchema,
@@ -182,7 +184,7 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
       ).toBe(false);
     });
 
-    it("enforces alias precedence, null fallback, coercions, non-plain guards, and idempotency", () => {
+    it("enforces strict Direct MCP literal types, alias precedence, null fallback, and rejects containers/coercions", () => {
       const defaultsParsed = FtsMatchInfoValidationSchema.parse({
         table: "articles_fts",
         query: "sqlite",
@@ -229,13 +231,103 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
       });
       expect(order2).toEqual(order1);
 
-      const nullFallback = FtsMatchInfoValidationSchema.parse({
+      const directNullFallback = FtsMatchInfoValidationSchema.parse({
         table: "articles_fts",
         query: "sqlite",
         schema: null,
         database: "aux",
         format: null,
         scoring: "rank",
+        includeRowData: null,
+        include_row: false,
+        bm25Weights: null,
+        column_weights: "[3, -0]",
+        columns: "title, body",
+        limit: null,
+        top_k: -0,
+        offset: null,
+        skip: -0,
+      });
+      expect(directNullFallback).toEqual({
+        table: "articles_fts",
+        schema: "aux",
+        query: "sqlite",
+        columns: ["title", "body"],
+        format: "rank",
+        bm25Weights: [3, 0],
+        includeRowData: false,
+        limit: 0,
+        offset: 0,
+      });
+      expect(Object.is(directNullFallback.limit, 0)).toBe(true);
+      expect(Object.is(directNullFallback.offset, 0)).toBe(true);
+      expect(Object.is(directNullFallback.bm25Weights?.[1], 0)).toBe(true);
+
+      const onceDirect = preprocessFtsMatchInfoDirectParams({
+        fts_table: "articles_fts",
+        database: "aux",
+        q: "sqlite",
+        bm25Weights: "2, 1",
+        max_results: 5,
+      });
+      expect(preprocessFtsMatchInfoDirectParams(onceDirect)).toEqual(onceDirect);
+
+      // Direct MCP rejects Code Mode coercions, containers, tuples, padded enums, and omitted-table derivation
+      for (const nonDirect of [
+        ["articles_fts", "sqlite"],
+        new Set(["articles_fts", "sqlite"]),
+        new Map([["table", "articles_fts"], ["query", "sqlite"]]),
+        { table: ["articles_fts"], query: "sqlite" },
+        { table: "articles_fts", query: "sqlite", format: " rank " },
+        { table: "articles_fts", query: "sqlite", bm25Weights: new Float32Array([2, 1]) },
+        { table: "articles_fts", query: "sqlite", bm25Weights: new BigInt64Array([2n, 1n]) },
+        { table: "articles_fts", query: "sqlite", bm25Weights: new Set([2, 1]) },
+        { table: "articles_fts", query: "sqlite", bm25Weights: '["2", "1"]' },
+        { table: "articles_fts", query: "sqlite", bm25Weights: [2n, 1n] },
+        { table: "articles_fts", query: "sqlite", columns: new Set(["title"]) },
+        { table: "articles_fts", query: "sqlite", limit: "10" },
+        { table: "articles_fts", query: "sqlite", limit: 10n },
+        { table: "articles_fts", query: "sqlite", includeRowData: "false" },
+        { table: "articles_fts", query: "sqlite", includeRowData: 1 },
+        { columns: ['"aux"."articles_fts"."title"'], q: "sqlite" },
+        { table: "articles_fts", query: "sqlite", [Symbol("s")]: 1 },
+      ]) {
+        expect(
+          FtsMatchInfoValidationSchema.safeParse(nonDirect).success,
+          `Direct FtsMatchInfoValidationSchema should reject ${String(nonDirect)}`,
+        ).toBe(false);
+      }
+
+      expect(
+        FtsMatchInfoDirectPostPreprocessSchema.safeParse({
+          table: "articles_fts",
+          query: "sqlite",
+          tableName: "leftover",
+        }).success,
+      ).toBe(false);
+
+      for (const bad of [
+        { table: new Date(), query: "sqlite" },
+        { table: "articles_fts", query: /sqlite/ },
+        { table: "articles_fts", query: "sqlite", columns: [new Uint8Array([1])] },
+        { table: "articles_fts", query: "sqlite", extra: new ArrayBuffer(4) },
+        { table: "articles_fts", query: "sqlite", bm25Weights: new Float32Array([1]) },
+      ]) {
+        expect(preprocessFtsMatchInfoDirectParams(bad)).toBe(
+          INVALID_FTS_MATCH_INFO_INPUT,
+        );
+        expect(FtsMatchInfoValidationSchema.safeParse(bad).success).toBe(false);
+      }
+    });
+
+    it("enforces Code Mode alias precedence, null fallback, coercions, TypedArrays, non-plain guards, and idempotency", () => {
+      const nullFallback = FtsMatchInfoCodeModeValidationSchema.parse({
+        table: "articles_fts",
+        query: "sqlite",
+        schema: null,
+        database: "aux",
+        format: null,
+        scoring: " rank ",
         includeRowData: null,
         include_row: false,
         bm25Weights: null,
@@ -258,7 +350,7 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         offset: 2,
       });
 
-      const qualifiedDerived = FtsMatchInfoValidationSchema.parse({
+      const qualifiedDerived = FtsMatchInfoCodeModeValidationSchema.parse({
         columns: ['"aux"."articles_fts"."title"'],
         q: "sqlite",
       });
@@ -267,18 +359,18 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         '"aux"."articles_fts"."title"',
       ]);
 
-      const outerQuotedDerived = FtsMatchInfoValidationSchema.parse({
+      const outerQuotedDerived = FtsMatchInfoCodeModeValidationSchema.parse({
         columns: ['"aux.articles_fts.title"'],
         q: "sqlite",
       });
       expect(outerQuotedDerived.table).toBe("aux.articles_fts");
       expect(outerQuotedDerived.columns).toEqual(["title"]);
 
-      const idempotentSecond = FtsMatchInfoValidationSchema.parse(nullFallback);
+      const idempotentSecond = FtsMatchInfoCodeModeValidationSchema.parse(nullFallback);
       expect(idempotentSecond).toEqual(nullFallback);
 
       expect(
-        FtsMatchInfoValidationSchema.safeParse({
+        FtsMatchInfoCodeModeValidationSchema.safeParse({
           table: "articles_fts",
           query: "sqlite",
           extraField: "nope",
@@ -302,11 +394,13 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         expect(preprocessFtsMatchInfoInput(bad)).toBe(
           INVALID_FTS_MATCH_INFO_INPUT,
         );
-        expect(FtsMatchInfoValidationSchema.safeParse(bad).success).toBe(false);
+        expect(FtsMatchInfoCodeModeValidationSchema.safeParse(bad).success).toBe(
+          false,
+        );
       }
 
-      // Numeric/BigInt TypedArrays remain permitted strictly on bm25Weights aliases
-      const typedWeightsParsed = FtsMatchInfoValidationSchema.parse({
+      // Numeric/BigInt TypedArrays remain permitted strictly on bm25Weights aliases in Code Mode
+      const typedWeightsParsed = FtsMatchInfoCodeModeValidationSchema.parse({
         table: "articles_fts",
         query: "sqlite",
         weights: new BigInt64Array([2n, 1n]),
@@ -422,7 +516,7 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
       ).toBe(false);
     });
 
-    it("enforces alias precedence, empty marker preservation, column validation, non-plain guards, and idempotency", () => {
+    it("enforces strict Direct MCP literal types, alias precedence, empty marker preservation, and rejects containers/coercions", () => {
       const defaultsParsed = FtsHeadlineValidationSchema.parse({
         table: "articles_fts",
         query: "sqlite",
@@ -461,9 +555,9 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         snippetWords: null,
         context_words: 6,
         limit: null,
-        max_rows: 8,
+        max_rows: -0,
         offset: null,
-        skip: 1,
+        skip: -0,
         includeRowData: null,
         full_row: true,
       });
@@ -475,30 +569,46 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         startSel: "<mark>",
         stopSel: "</mark>",
         snippetWords: 6,
-        limit: 8,
-        offset: 1,
+        limit: 0,
+        offset: 0,
         includeRowData: true,
       });
-
+      expect(Object.is(nullFallback.limit, 0)).toBe(true);
+      expect(Object.is(nullFallback.offset, 0)).toBe(true);
       expect(FtsHeadlineValidationSchema.parse(nullFallback)).toEqual(
         nullFallback,
       );
 
-      // Dotted table without column must not split table name
-      const dottedTable = FtsHeadlineValidationSchema.parse({
-        table: "dot.fts",
-        query: "sqlite",
+      const onceDirect = preprocessFtsHeadlineDirectParams({
+        fts_table: "articles_fts",
+        search_term: "sqlite",
+        cols: ["body"],
+        open_tag: "<mark>",
+        close_tag: "</mark>",
       });
-      expect(dottedTable.table).toBe("dot.fts");
-      expect(dottedTable.column).toBeUndefined();
+      expect(preprocessFtsHeadlineDirectParams(onceDirect)).toEqual(onceDirect);
 
-      // Omitted table with qualified column derives table
-      const derivedTable = FtsHeadlineValidationSchema.parse({
-        column: "articles_fts.body",
-        query: "sqlite",
-      });
-      expect(derivedTable.table).toBe("articles_fts");
-      expect(derivedTable.column).toBe("body");
+      // Direct MCP rejects Code Mode coercions, containers, tuples, and omitted-table derivation
+      for (const nonDirect of [
+        ["articles_fts", "sqlite"],
+        new Set(["articles_fts", "sqlite"]),
+        new Map([["table", "articles_fts"], ["query", "sqlite"]]),
+        { table: ["articles_fts"], query: "sqlite" },
+        { table: "articles_fts", query: "sqlite", column: new Set(["body"]) },
+        { table: "articles_fts", query: "sqlite", snippetWords: "6" },
+        { table: "articles_fts", query: "sqlite", snippetWords: 6n },
+        { table: "articles_fts", query: "sqlite", limit: "10" },
+        { table: "articles_fts", query: "sqlite", limit: 10n },
+        { table: "articles_fts", query: "sqlite", includeRowData: "true" },
+        { table: "articles_fts", query: "sqlite", includeRowData: 1 },
+        { column: "articles_fts.body", query: "sqlite" },
+        { table: "articles_fts", query: "sqlite", [Symbol("s")]: 1 },
+      ]) {
+        expect(
+          FtsHeadlineValidationSchema.safeParse(nonDirect).success,
+          `Direct FtsHeadlineValidationSchema should reject ${String(nonDirect)}`,
+        ).toBe(false);
+      }
 
       // Empty/multi-column rejections
       expect(
@@ -524,6 +634,79 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
       ).toBe(false);
 
       expect(
+        FtsHeadlineDirectPostPreprocessSchema.safeParse({
+          table: "articles_fts",
+          query: "sqlite",
+          openTag: "<mark>",
+        }).success,
+      ).toBe(false);
+
+      for (const bad of [
+        { table: new Date(), query: "sqlite" },
+        { table: "articles_fts", query: "sqlite", startSel: /tag/ },
+        { table: "articles_fts", query: "sqlite", unknownArr: new Uint8Array([1]) },
+      ]) {
+        expect(preprocessFtsHeadlineDirectParams(bad)).toBe(
+          INVALID_FTS_HEADLINE_INPUT,
+        );
+        expect(FtsHeadlineValidationSchema.safeParse(bad).success).toBe(false);
+      }
+    });
+
+    it("enforces Code Mode alias precedence, dotted-table derivation, column validation, non-plain guards, and idempotency", () => {
+      const nullFallback = FtsHeadlineCodeModeValidationSchema.parse({
+        fts_table: "articles_fts",
+        search_term: "sqlite",
+        database: "aux",
+        column: null,
+        columns: new Set(["body"]),
+        startSel: null,
+        open_tag: "<mark>",
+        stopSel: null,
+        close_tag: "</mark>",
+        snippetWords: null,
+        context_words: "6",
+        limit: null,
+        max_rows: 8n,
+        offset: null,
+        skip: 1,
+        includeRowData: null,
+        full_row: "yes",
+      });
+      expect(nullFallback).toEqual({
+        table: "articles_fts",
+        schema: "aux",
+        query: "sqlite",
+        column: "body",
+        startSel: "<mark>",
+        stopSel: "</mark>",
+        snippetWords: 6,
+        limit: 8,
+        offset: 1,
+        includeRowData: true,
+      });
+
+      expect(FtsHeadlineCodeModeValidationSchema.parse(nullFallback)).toEqual(
+        nullFallback,
+      );
+
+      // Dotted table without column must not split table name
+      const dottedTable = FtsHeadlineCodeModeValidationSchema.parse({
+        table: "dot.fts",
+        query: "sqlite",
+      });
+      expect(dottedTable.table).toBe("dot.fts");
+      expect(dottedTable.column).toBeUndefined();
+
+      // Omitted table with qualified column derives table in Code Mode
+      const derivedTable = FtsHeadlineCodeModeValidationSchema.parse({
+        column: "articles_fts.body",
+        query: "sqlite",
+      });
+      expect(derivedTable.table).toBe("articles_fts");
+      expect(derivedTable.column).toBe("body");
+
+      expect(
         FtsHeadlinePostPreprocessSchema.safeParse({
           table: "articles_fts",
           query: "sqlite",
@@ -537,7 +720,9 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         { table: "articles_fts", query: "sqlite", unknownArr: new Uint8Array([1]) },
       ]) {
         expect(preprocessFtsHeadlineInput(bad)).toBe(INVALID_FTS_HEADLINE_INPUT);
-        expect(FtsHeadlineValidationSchema.safeParse(bad).success).toBe(false);
+        expect(FtsHeadlineCodeModeValidationSchema.safeParse(bad).success).toBe(
+          false,
+        );
       }
     });
   });

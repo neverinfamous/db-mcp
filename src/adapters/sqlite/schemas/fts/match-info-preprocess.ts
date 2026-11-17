@@ -1,7 +1,8 @@
 /**
- * Preprocessing & Alias Normalization for `sqlite_fts_match_info`.
+ * Preprocessing & Alias Normalization for `sqlite_fts_match_info` (Code Mode).
  *
- * Unwraps tuple/Map Code Mode payloads, normalizes snake_case and alias keys
+ * Cycle-free Code Mode preprocessor (no imports from `tools/` or `codemode/`).
+ * Unwraps tuple/Map/Set Code Mode payloads, normalizes snake_case and alias keys
  * with canonical-first precedence, derives qualified tables from columns when
  * omitted, strips consumed keys for `.strict()` validation, and rejects
  * non-plain JavaScript objects (while permitting numeric/BigInt TypedArrays
@@ -9,8 +10,9 @@
  */
 
 import { isRecord } from "../../../../utils/type-guards.js";
-import { unwrapTextTupleOrMapParams } from "../../tools/text/helpers-preprocess-core.js";
-import { hasNonPlainObjectValue } from "../text/regex-preprocess.js";
+import { isNonPlainObject } from "../schema/tables-preprocess.js";
+import { isMapInstance, isSetInstance } from "../text/regex-codemode-helpers.js";
+import { hasOwnProtoOrSymbols } from "../text/search-advanced-hybrid-codemode-helpers.js";
 import { pickAliasValue } from "../text/search-helpers.js";
 import {
   isBigIntTypedArray,
@@ -18,8 +20,12 @@ import {
   unwrapSingleScalar,
 } from "./helpers-and-outputs.js";
 import {
-  FTS_SCHEMA_CANONICAL_AND_ALIASES,
-  FTS_TABLE_CANONICAL_AND_ALIASES,
+  FTS_MATCH_INFO_CONSUMED_KEYS,
+  FTS_MATCH_INFO_SNAKE_TO_CAMEL,
+  INVALID_FTS_MATCH_INFO_INPUT,
+} from "./match-info-direct-preprocess.js";
+import { unwrapFtsMatchInfoCodeModeContainer } from "./match-info-unwrap.js";
+import {
   normalizeFtsRecordKeys,
   omitFtsKeys,
 } from "./rebuild-preprocess.js";
@@ -29,10 +35,7 @@ import {
   omitNullValue,
 } from "./search-preprocess.js";
 
-/** Sentinel emitted when raw or preprocessed input contains disallowed non-plain JS objects. */
-export const INVALID_FTS_MATCH_INFO_INPUT = Symbol(
-  "INVALID_FTS_MATCH_INFO_INPUT",
-);
+export { INVALID_FTS_MATCH_INFO_INPUT };
 
 const BM25_WEIGHT_KEYS = new Set([
   "bm25Weights",
@@ -42,103 +45,73 @@ const BM25_WEIGHT_KEYS = new Set([
   "column_weights",
 ]);
 
-const FTS_MATCH_INFO_CONSUMED_KEYS = [
-  ...FTS_TABLE_CANONICAL_AND_ALIASES,
-  ...FTS_SCHEMA_CANONICAL_AND_ALIASES,
-  "query",
-  "search",
-  "searchTerm",
-  "search_term",
-  "term",
-  "q",
-  "text",
-  "match",
-  "columns",
-  "cols",
-  "columnNames",
-  "column_names",
-  "column",
-  "col",
-  "field",
-  "fields",
-  "format",
-  "scoring",
-  "mode",
-  "rankFormat",
-  "rank_format",
-  "bm25Weights",
-  "bm25_weights",
-  "weights",
-  "columnWeights",
-  "column_weights",
-  "includeRowData",
-  "include_row_data",
-  "includeRow",
-  "include_row",
-  "returnRowData",
-  "return_row_data",
-  "fullRow",
-  "full_row",
-  "limit",
-  "maxResults",
-  "max_results",
-  "maxRows",
-  "max_rows",
-  "topK",
-  "top_k",
-  "offset",
-  "skip",
-] as const;
-
-const FTS_MATCH_INFO_SNAKE_TO_CAMEL: Readonly<Record<string, string>> = {
-  table_name: "tableName",
-  fts_table: "ftsTable",
-  search_term: "searchTerm",
-  column_names: "columnNames",
-  rank_format: "rankFormat",
-  bm25_weights: "bm25Weights",
-  column_weights: "columnWeights",
-  include_row_data: "includeRowData",
-  include_row: "includeRow",
-  return_row_data: "returnRowData",
-  full_row: "fullRow",
-  max_results: "maxResults",
-  max_rows: "maxRows",
-  top_k: "topK",
-};
-
 function isAllowedWeightsTypedArray(val: unknown): boolean {
   return isNumericTypedArray(val) || isBigIntTypedArray(val);
 }
 
-function hasInvalidFtsMatchInfoValue(val: unknown): boolean {
-  if (val instanceof Map) {
+function hasInvalidFtsMatchInfoValue(
+  val: unknown,
+  seen = new Set<unknown>(),
+): boolean {
+  if (val === null || val === undefined) return false;
+  if (typeof val === "symbol" || typeof val === "function") return true;
+  if (typeof val !== "object") return false;
+  if (seen.has(val)) return false;
+  seen.add(val);
+  if (hasOwnProtoOrSymbols(val)) return true;
+
+  if (isMapInstance(val)) {
     for (const [k, v] of val.entries()) {
-      if (hasNonPlainObjectValue(k)) return true;
+      if (
+        typeof k === "symbol" ||
+        typeof k === "function" ||
+        (typeof k === "object" && k !== null) ||
+        k === "__proto__"
+      ) {
+        return true;
+      }
       if (
         typeof k === "string" &&
         BM25_WEIGHT_KEYS.has(k) &&
         isAllowedWeightsTypedArray(v)
       ) {
+        if (typeof v === "object" && v !== null && hasOwnProtoOrSymbols(v)) {
+          return true;
+        }
         continue;
       }
-      if (hasNonPlainObjectValue(v)) return true;
+      if (hasInvalidFtsMatchInfoValue(v, seen)) return true;
     }
     return false;
   }
-  if (!isRecord(val)) {
-    return hasNonPlainObjectValue(val);
-  }
-  for (const [k, v] of Object.entries(val)) {
-    if (BM25_WEIGHT_KEYS.has(k) && isAllowedWeightsTypedArray(v)) {
-      continue;
+  if (isSetInstance(val)) {
+    for (const item of val) {
+      if (hasInvalidFtsMatchInfoValue(item, seen)) return true;
     }
-    if (hasNonPlainObjectValue(v)) return true;
+    return false;
+  }
+  if (Array.isArray(val)) {
+    return val.some((item) => hasInvalidFtsMatchInfoValue(item, seen));
+  }
+  if (isNonPlainObject(val)) {
+    return true;
+  }
+  if (isRecord(val)) {
+    for (const [k, v] of Object.entries(val)) {
+      if (BM25_WEIGHT_KEYS.has(k) && isAllowedWeightsTypedArray(v)) {
+        if (typeof v === "object" && v !== null && hasOwnProtoOrSymbols(v)) {
+          return true;
+        }
+        continue;
+      }
+      if (hasInvalidFtsMatchInfoValue(v, seen)) return true;
+    }
+    return false;
   }
   return false;
 }
 
-/** Preprocess `sqlite_fts_match_info` input before strict post-preprocess validation. */
+/** Preprocess `sqlite_fts_match_info` Code Mode input before strict post-preprocess validation. */
 export function preprocessFtsMatchInfoInput(rawVal: unknown): unknown {
   if (hasInvalidFtsMatchInfoValue(rawVal)) {
     return INVALID_FTS_MATCH_INFO_INPUT;
@@ -147,7 +120,7 @@ export function preprocessFtsMatchInfoInput(rawVal: unknown): unknown {
     return {};
   }
 
-  const unwrapped = unwrapTextTupleOrMapParams(rawVal, "ftsMatchInfo");
+  const unwrapped = unwrapFtsMatchInfoCodeModeContainer(rawVal);
   if (hasInvalidFtsMatchInfoValue(unwrapped)) {
     return INVALID_FTS_MATCH_INFO_INPUT;
   }

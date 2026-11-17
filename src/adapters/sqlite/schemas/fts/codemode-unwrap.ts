@@ -60,7 +60,7 @@ const cleanSchemaToken = (s: string): string =>
     .trim()
     .toLowerCase();
 
-function extractContainerTuple(params: unknown): {
+export function extractFtsContainerTuple(params: unknown): {
   tupleArr: unknown[] | undefined;
   extraProps: Record<string, unknown> | undefined;
   directRecord: unknown;
@@ -122,7 +122,7 @@ function extractContainerTuple(params: unknown): {
   return { tupleArr: undefined, extraProps: undefined, directRecord: params };
 }
 
-function mapPositionalMapping(
+export function mapFtsPositionalMapping(
   args: unknown[],
   mapping: readonly string[],
   optionKeys: ReadonlySet<string>,
@@ -145,7 +145,7 @@ function mapPositionalMapping(
 
 function mapPositionalFtsSearch(args: unknown[]): Record<string, unknown> {
   if (args.length < 3) {
-    return mapPositionalMapping(
+    return mapFtsPositionalMapping(
       args,
       ["table", "query", "columns", "limit", "highlight", "includeFacets", "includeRowData", "cursor"],
       FTS_SEARCH_OPTION_KEYS,
@@ -170,7 +170,7 @@ function mapPositionalFtsSearch(args: unknown[]): Record<string, unknown> {
       !["main", "temp"].includes(cleanFirst)
         ? ["table", "schema"]
         : ["schema", "table"];
-    return mapPositionalMapping(args, mapping, FTS_SEARCH_OPTION_KEYS);
+    return mapFtsPositionalMapping(args, mapping, FTS_SEARCH_OPTION_KEYS);
   }
 
   const fourthArg = args[3];
@@ -277,14 +277,14 @@ function mapPositionalFtsSearch(args: unknown[]): Record<string, unknown> {
     }
   }
 
-  return mapPositionalMapping(args, dynamicMapping, FTS_SEARCH_OPTION_KEYS);
+  return mapFtsPositionalMapping(args, dynamicMapping, FTS_SEARCH_OPTION_KEYS);
 }
 
 function unwrapFtsContainer(
   rawVal: unknown,
   isRebuild: boolean,
 ): unknown {
-  const { tupleArr, extraProps, directRecord } = extractContainerTuple(rawVal);
+  const { tupleArr, extraProps, directRecord } = extractFtsContainerTuple(rawVal);
   if (tupleArr === undefined) return directRecord;
 
   const mergeExtra = (res: unknown): unknown =>
@@ -374,7 +374,7 @@ function unwrapFtsContainer(
 
   return mergeExtra(
     isRebuild
-      ? mapPositionalMapping(
+      ? mapFtsPositionalMapping(
           combined,
           ["table", "schema"],
           FTS_REBUILD_OPTION_KEYS,

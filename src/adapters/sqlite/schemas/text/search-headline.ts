@@ -1,18 +1,26 @@
 /**
  * Dual-Schema Definition for `sqlite_fts_headline`.
  *
- * Separates the top-level `.strict()` registration schema (`FtsHeadlineSchema`)
- * from preprocessing and strict post-preprocess validation (`FtsHeadlineValidationSchema`)
- * so MCP JSON Schema export exposes every documented field and alias without erasure.
+ * Separates the top-level `.strict()` registration schema (`FtsHeadlineSchema`),
+ * strict Direct MCP validation (`FtsHeadlineValidationSchema`), and Code Mode
+ * coercion/container validation (`FtsHeadlineCodeModeValidationSchema`) so MCP
+ * JSON Schema export exposes every documented field and alias without erasure
+ * while Direct MCP validates literal inputs deterministically.
  */
 
 import { z } from "zod";
+import {
+  INVALID_FTS_HEADLINE_INPUT,
+  preprocessFtsHeadlineDirectParams,
+} from "./search-headline-direct-preprocess.js";
 import {
   coerceBoolean,
   coerceNumber,
   nullToUndefined,
 } from "./search-helpers.js";
 import { preprocessFtsHeadlineInput } from "./search-headline-preprocess.js";
+
+export { INVALID_FTS_HEADLINE_INPUT, preprocessFtsHeadlineDirectParams };
 
 const FtsHeadlineStringOptional = z.preprocess(
   nullToUndefined,
@@ -150,7 +158,68 @@ export const FtsHeadlineSchema = z
   })
   .strict();
 
-/** Post-preprocess canonical schema for `sqlite_fts_headline`. */
+/** Direct MCP post-preprocess canonical schema for `sqlite_fts_headline`. */
+export const FtsHeadlineDirectPostPreprocessSchema = z
+  .object({
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, "Table name cannot be empty")
+      .describe("FTS5 table name"),
+    schema: z
+      .string()
+      .optional()
+      .describe("Database schema name (e.g., 'main' or 'temp')"),
+    query: z
+      .string()
+      .min(1, "Query cannot be empty")
+      .max(1000, "Query is too long")
+      .refine(
+        (q) => q.replaceAll("\x00", "").trim().length > 0,
+        "Query cannot be empty",
+      )
+      .describe("Full-text search query"),
+    column: z
+      .string()
+      .refine((c) => c.trim().length > 0, "Column name cannot be empty")
+      .optional()
+      .describe("Specific FTS column to highlight (default: column 0)"),
+    startSel: z
+      .string()
+      .max(100, "Marker too long")
+      .refine((s) => !s.includes("\x00"), "Marker cannot contain null bytes")
+      .optional()
+      .default("<b>")
+      .describe("Start highlight marker"),
+    stopSel: z
+      .string()
+      .max(100, "Marker too long")
+      .refine((s) => !s.includes("\x00"), "Marker cannot contain null bytes")
+      .optional()
+      .default("</b>")
+      .describe("Stop highlight marker"),
+    snippetWords: z
+      .preprocess(
+        nullToUndefined,
+        z.number().int().min(1).max(64).optional().default(10),
+      )
+      .describe("Number of context words around match for snippet() (1-64)"),
+    limit: z
+      .preprocess(
+        nullToUndefined,
+        z.number().int().nonnegative().max(1000).optional().default(100),
+      )
+      .describe("Maximum number of results to return (default: 100)"),
+    offset: z
+      .preprocess(nullToUndefined, z.number().int().min(0).optional())
+      .describe("Offset for pagination"),
+    includeRowData: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Include full row data in results"),
+  })
+  .strict();
+
+/** Code Mode post-preprocess canonical schema for `sqlite_fts_headline`. */
 export const FtsHeadlinePostPreprocessSchema = z
   .object({
     table: z
@@ -173,7 +242,6 @@ export const FtsHeadlinePostPreprocessSchema = z
       .describe("Full-text search query"),
     column: z
       .string()
-      .min(1, "Column name cannot be empty")
       .refine((c) => c.trim().length > 0, "Column name cannot be empty")
       .optional()
       .describe("Specific FTS column to highlight (default: column 0)"),
@@ -212,8 +280,14 @@ export const FtsHeadlinePostPreprocessSchema = z
   })
   .strict();
 
-/** Runtime handler validation schema with preprocessing and alias resolution. */
+/** Direct MCP runtime validation schema (strict plain objects, literal JSON types). */
 export const FtsHeadlineValidationSchema = z.preprocess(
+  preprocessFtsHeadlineDirectParams,
+  FtsHeadlineDirectPostPreprocessSchema,
+);
+
+/** Code Mode runtime handler validation schema with preprocessing, coercion, and alias resolution. */
+export const FtsHeadlineCodeModeValidationSchema = z.preprocess(
   preprocessFtsHeadlineInput,
   FtsHeadlinePostPreprocessSchema,
 );

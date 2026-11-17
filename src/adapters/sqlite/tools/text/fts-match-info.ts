@@ -16,8 +16,10 @@ import {
 import {
   FtsMatchInfoSchema,
   FtsMatchInfoValidationSchema,
+  FtsMatchInfoCodeModeValidationSchema,
   FtsSearchOutputSchema,
 } from "../../schemas/fts.js";
+import { unwrapFtsMatchInfoCodeModeContainer } from "../../schemas/fts/match-info-unwrap.js";
 import { sanitizeCleanRow, sanitizeFtsQuery } from "./helpers.js";
 import {
   isFts5Available,
@@ -36,6 +38,10 @@ import {
   resolveFtsTableOrQualifiedColumn,
   buildFtsSelectColumns,
 } from "./fts-search-helpers.js";
+import {
+  recoverPositionalFtsMatchInfoFailure,
+  shiftPositionalFtsMatchInfoParams,
+} from "./fts-match-headline-helpers.js";
 
 /**
  * Get FTS match info/ranking
@@ -49,113 +55,30 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: FtsSearchOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("FTS Match Info"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       let rawTableName = "";
       let createSql = "";
       let resolvedTarget: { schema: string; table: string } | undefined;
       try {
-        const isPositionalFts = isPositionalFtsMatchOrHeadlineInput(params);
-        // Support attached-DB 3-arg positional call: ftsMatchInfo("attached_db", "fts_tbl", "query")
-        // or swapped 3-arg positional call: ftsMatchInfo("fts_tbl", "main", "query")
-        // where Code Mode mapped (schema, table, query) -> (table, query, format: query)
-        let effectiveParams: unknown = params;
-        if (
-          isPositionalFts &&
-          isPlainRecord(params) &&
-          params["schema"] === undefined &&
-          typeof params["table"] === "string" &&
-          typeof params["query"] === "string" &&
-          typeof params["format"] === "string" &&
-          params["format"].trim() !== ""
-        ) {
-          const isValidFormatKeyword = /^(?:bm25|rank|summary|raw)$/i.test(
-            params["format"].trim().replace(/^["'`]|["'`]$/g, "").trim(),
+        const isCodeMode = context.isCodeMode === true;
+        const validationSchema = isCodeMode
+          ? FtsMatchInfoCodeModeValidationSchema
+          : FtsMatchInfoValidationSchema;
+        const isPositionalFts =
+          isCodeMode && isPositionalFtsMatchOrHeadlineInput(params);
+
+        let effectiveParams: unknown = params ?? {};
+        if (isPositionalFts) {
+          if (!isPlainRecord(effectiveParams)) {
+            effectiveParams = unwrapFtsMatchInfoCodeModeContainer(effectiveParams);
+          }
+          effectiveParams = await shiftPositionalFtsMatchInfoParams(
+            adapter,
+            effectiveParams,
           );
-          let shouldAttemptShift = !isValidFormatKeyword;
-          if (!shouldAttemptShift) {
-            const dbList = await adapter.executeReadQuery("PRAGMA database_list");
-            const cleanFirst = params["table"].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase();
-            const cleanSecond = params["query"].trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase();
-            shouldAttemptShift = (dbList.rows ?? []).some((r) => {
-              const s = typeof r["name"] === "string" ? r["name"].toLowerCase() : "";
-              return s !== "" && (s === cleanFirst || s === cleanSecond);
-            });
-          }
-          if (shouldAttemptShift) {
-            try {
-              const shiftedRes = await resolveFtsTableOrQualifiedColumn(
-                adapter,
-                params["query"],
-                params["table"],
-                true,
-              );
-              const shifted: Record<string, unknown> = {
-                ...params,
-                schema: shiftedRes.resolved.schema,
-                table: shiftedRes.resolved.table,
-                query: params["format"],
-                ...(shiftedRes.derivedColumn !== undefined
-                  ? { columns: [shiftedRes.derivedColumn] }
-                  : {}),
-              };
-              Reflect.deleteProperty(shifted, "format");
-              effectiveParams = shifted;
-            } catch {
-              if (!isValidFormatKeyword && params["columns"] === undefined) {
-                try {
-                  const mainRes = await resolveFtsTableOrQualifiedColumn(
-                    adapter,
-                    params["table"],
-                    undefined,
-                    false,
-                  );
-                  const pragmaS = mainRes.resolved.schema
-                    ? `${quoteSingleIdentifier(mainRes.resolved.schema)}.`
-                    : "";
-                  const colRows = await adapter.executeReadQuery(
-                    `PRAGMA ${pragmaS}table_info(${quoteSingleIdentifier(mainRes.resolved.table)})`,
-                    [],
-                  );
-                  const validCols = (colRows.rows ?? []).map((r) =>
-                    String(r["name"]),
-                  );
-                  const effS = mainRes.resolved.schema || "main";
-                  const rawFmtCol = params["format"];
-                  if (
-                    isFtsAllColumnsWildcard(
-                      rawFmtCol,
-                      validCols,
-                      mainRes.resolved.table,
-                      effS,
-                    ) ||
-                    resolveFtsColumn(
-                      rawFmtCol,
-                      validCols,
-                      mainRes.resolved.table,
-                      effS,
-                    ).bareCol !== ""
-                  ) {
-                    const shiftedCol: Record<string, unknown> = {
-                      ...params,
-                      schema: mainRes.resolved.schema,
-                      table: mainRes.resolved.table,
-                      columns:
-                        mainRes.derivedColumn !== undefined
-                          ? [mainRes.derivedColumn, rawFmtCol]
-                          : [rawFmtCol],
-                    };
-                    Reflect.deleteProperty(shiftedCol, "format");
-                    effectiveParams = shiftedCol;
-                  }
-                } catch {
-                  // Keep original params so normal format validation error is reported
-                }
-              }
-            }
-          }
         }
 
-        let input = FtsMatchInfoValidationSchema.parse(effectiveParams);
+        let input = validationSchema.parse(effectiveParams);
         rawTableName = input.table;
         const queryParams: unknown[] = [];
 
@@ -171,7 +94,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
             adapter,
             input.table,
             input.schema,
-            true,
+            isCodeMode,
           );
           createSql = await verifyFts5Table(
             adapter,
@@ -179,116 +102,19 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
             resolved,
           );
         } catch (err: unknown) {
-          let unshiftedRes:
-            | Awaited<ReturnType<typeof resolveFtsTableOrQualifiedColumn>>
-            | undefined;
-          if (
-            isPositionalFts &&
-            input.schema !== undefined &&
-            isPlainRecord(effectiveParams)
-          ) {
-            try {
-              unshiftedRes = await resolveFtsTableOrQualifiedColumn(
-                adapter,
-                input.schema,
-                undefined,
-                false,
-              );
-            } catch {
-              unshiftedRes = undefined;
-            }
-          }
-          if (
-            isPositionalFts &&
-            unshiftedRes !== undefined &&
-            isPlainRecord(effectiveParams)
-          ) {
-            const thirdArgStr = input.query;
-            const pragmaS = unshiftedRes.resolved.schema
-              ? `${quoteSingleIdentifier(unshiftedRes.resolved.schema)}.`
-              : "";
-            const colRows = await adapter.executeReadQuery(
-              `PRAGMA ${pragmaS}table_info(${quoteSingleIdentifier(unshiftedRes.resolved.table)})`,
-              [],
+          if (isPositionalFts) {
+            const recovered = await recoverPositionalFtsMatchInfoFailure(
+              adapter,
+              effectiveParams,
+              input,
+              (val) => validationSchema.parse(val),
+              err,
             );
-            const validCols = (colRows.rows ?? []).map((r) => String(r["name"]));
-            const effS = unshiftedRes.resolved.schema || "main";
-            let isThirdCol = false;
-            if (input.columns === undefined) {
-              try {
-                isThirdCol =
-                  isFtsAllColumnsWildcard(
-                    thirdArgStr,
-                    validCols,
-                    unshiftedRes.resolved.table,
-                    effS,
-                  ) ||
-                  resolveFtsColumn(
-                    thirdArgStr,
-                    validCols,
-                    unshiftedRes.resolved.table,
-                    effS,
-                  ).bareCol !== "";
-              } catch {
-                isThirdCol = false;
-              }
-            }
-            const shouldTreatThirdAsCol =
-              isThirdCol ||
-              (effectiveParams["format"] !== undefined &&
-                input.columns === undefined &&
-                !/^(?:bm25|rank|summary|raw)$/i.test(thirdArgStr.trim()));
-            const unshiftedPayload: Record<string, unknown> = {
-              ...effectiveParams,
-              schema: unshiftedRes.resolved.schema,
-              table: unshiftedRes.resolved.table,
-              query: input.table,
-              ...(shouldTreatThirdAsCol
-                ? {
-                    columns:
-                      unshiftedRes.derivedColumn !== undefined
-                        ? [unshiftedRes.derivedColumn, thirdArgStr]
-                        : [thirdArgStr],
-                  }
-                : { format: thirdArgStr }),
-            };
-            if (
-              shouldTreatThirdAsCol &&
-              typeof unshiftedPayload["format"] === "string" &&
-              !/^(?:bm25|rank)$/i.test(unshiftedPayload["format"].trim())
-            ) {
-              Reflect.deleteProperty(unshiftedPayload, "format");
-            }
-            input = FtsMatchInfoValidationSchema.parse(unshiftedPayload);
-            resolved = unshiftedRes.resolved;
-            createSql = unshiftedRes.createSql;
+            input = recovered.input;
+            resolved = recovered.resolved;
+            createSql = recovered.createSql;
           } else if (
-            isPositionalFts &&
-            input.schema === undefined &&
-            isPlainRecord(effectiveParams) &&
-            typeof effectiveParams["format"] === "string" &&
-            effectiveParams["format"].trim() !== ""
-          ) {
-            try {
-              const shiftedRes = await resolveFtsTableOrQualifiedColumn(
-                adapter,
-                input.query,
-                input.table,
-                true,
-              );
-              input.schema = shiftedRes.resolved.schema;
-              input.table = shiftedRes.resolved.table;
-              input.query = effectiveParams["format"];
-              input.format = "bm25";
-              if (shiftedRes.derivedColumn !== undefined) {
-                input.columns = [shiftedRes.derivedColumn];
-              }
-              resolved = shiftedRes.resolved;
-              createSql = shiftedRes.createSql;
-            } catch {
-              throw err;
-            }
-          } else if (
+            isCodeMode &&
             err instanceof ResourceNotFoundError &&
             input.columns === undefined &&
             (input.table.includes(".") || (input.schema?.includes(".") ?? false))
@@ -318,14 +144,23 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         rawTableName = resolved.displayTable;
         resolvedTarget = { schema: resolved.schema, table: resolved.table };
         const safeTableBaseName = quoteSingleIdentifier(resolved.table);
-        const safeTable = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}` : safeTableBaseName;
+        const safeTable = resolved.schema
+          ? `${quoteSingleIdentifier(resolved.schema)}.${safeTableBaseName}`
+          : safeTableBaseName;
 
         // Fetch valid columns for sanitizeFtsQuery
-        const pragmaSchemaValid = resolved.schema ? `${quoteSingleIdentifier(resolved.schema)}.` : "";
+        const pragmaSchemaValid = resolved.schema
+          ? `${quoteSingleIdentifier(resolved.schema)}.`
+          : "";
         const pragmaQueryValidCols = `PRAGMA ${pragmaSchemaValid}table_info(${safeTableBaseName})`;
 
-        const colResultValidCols = await adapter.executeReadQuery(pragmaQueryValidCols, []);
-        const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) => String(r["name"]));
+        const colResultValidCols = await adapter.executeReadQuery(
+          pragmaQueryValidCols,
+          [],
+        );
+        const validColumnsSearch = (colResultValidCols.rows ?? []).map((r) =>
+          String(r["name"]),
+        );
 
         // Validate and resolve columns if specified
         let canonicalColumns: string[] | undefined;
@@ -376,12 +211,12 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         if (input.bm25Weights !== undefined) {
           if (input.format !== "bm25") {
             throw new ValidationError(
-              "bm25Weights can only be used when format is 'bm25'"
+              "bm25Weights can only be used when format is 'bm25'",
             );
           }
           if (input.bm25Weights.length !== validColumnsSearch.length) {
             throw new ValidationError(
-              `bm25Weights length (${String(input.bm25Weights.length)}) does not match FTS table columns count (${String(validColumnsSearch.length)})`
+              `bm25Weights length (${String(input.bm25Weights.length)}) does not match FTS table columns count (${String(validColumnsSearch.length)})`,
             );
           }
         }

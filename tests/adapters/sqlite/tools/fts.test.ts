@@ -488,8 +488,8 @@ describe("FTS Tools", () => {
         `INSERT INTO "dot.fts" VALUES ('database sqlite', 'full text search')`,
       );
 
-      // Quoted and bare dotted column names in fts_headline
-      const headQuotedCol = (await tools.get("sqlite_fts_headline")?.({
+      // Quoted and bare dotted column names in fts_headline (Code Mode string boolean coercion)
+      const headQuotedCol = (await codeModeTools.get("sqlite_fts_headline")?.({
         fts_table: '"dot.fts"',
         search_term: "database",
         col: '"col.one"',
@@ -545,8 +545,8 @@ describe("FTS Tools", () => {
         expect(res["category"]).toBe("validation");
       }
 
-      // fts_match_info aliases, whitespace format, bm25Weights string/TypedArray coercion, and empty bm25Weights validation
-      const matchAlias = (await tools.get("sqlite_fts_match_info")?.({
+      // fts_match_info aliases, whitespace format (Code Mode), bm25Weights string/TypedArray coercion, and empty bm25Weights validation
+      const matchAlias = (await codeModeTools.get("sqlite_fts_match_info")?.({
         fts_table: "dot.fts",
         search: "database",
         scoring: " rank ",
@@ -2226,7 +2226,7 @@ describe("FTS Tools", () => {
         (matchPosNoStr?.["results"] as Record<string, unknown>[])[0]?.["title"],
       ).toBeUndefined();
 
-      const headlineTuple = await tools.get("sqlite_fts_headline")?.([
+      const headlineTuple = await codeModeTools.get("sqlite_fts_headline")?.([
         "articles_fts",
         "SQLite",
         "title",
@@ -2235,7 +2235,7 @@ describe("FTS Tools", () => {
         true,
       );
 
-      const headlineMap = await tools.get("sqlite_fts_headline")?.(
+      const headlineMap = await codeModeTools.get("sqlite_fts_headline")?.(
         new Map<string, unknown>([
           ["table", ["articles_fts"]],
           ["query", new Set(["SQLite"])],

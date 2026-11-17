@@ -19,6 +19,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
+import { createFtsMatchInfoTool } from "../../../../src/adapters/sqlite/tools/text/fts-match-info.js";
+import { createFtsHeadlineTool } from "../../../../src/adapters/sqlite/tools/text/fts-headline.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 import { createTestAdapter } from "../../../utils/test-adapter.js";
@@ -634,6 +636,236 @@ describe("Text Part 10 MCP End-to-End Integration", () => {
       expect(errRes.data["success"], JSON.stringify(args)).toBe(false);
       expect(errRes.data["code"], JSON.stringify(args)).toBe(expectedCode);
     }
+  });
+
+  it("gates Code Mode heuristics behind isCodeMode, handles boundary values without -32602 leaks, and retains Code Mode parity", async () => {
+    // Direct MCP does NOT swap schema/table, split table.column, or derive omitted table
+    for (const [toolName, args, expectedCode] of [
+      [
+        "sqlite_fts_match_info",
+        { table: "main", schema: "articles_fts", query: "SQLite" },
+        "DATABASE_NOT_FOUND",
+      ],
+      [
+        "sqlite_fts_headline",
+        { table: "main", schema: "articles_fts", query: "SQLite" },
+        "DATABASE_NOT_FOUND",
+      ],
+      [
+        "sqlite_fts_match_info",
+        { table: "articles_fts.title", query: "SQLite" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_fts_headline",
+        { table: "articles_fts.title", query: "SQLite" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_fts_match_info",
+        { columns: ["articles_fts.title"], query: "SQLite" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_fts_headline",
+        { column: "articles_fts.body", query: "SQLite" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_fts_match_info",
+        { table: "articles_fts", query: "SQLite", format: " rank " },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_fts_match_info",
+        { table: "articles_fts", query: "SQLite", bm25Weights: "bad" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_fts_match_info",
+        { table: "articles_fts", query: "SQLite", bm25Weights: '["2", "1"]' },
+        "VALIDATION_ERROR",
+      ],
+    ] as const) {
+      const res = await callToolJson(client, toolName, args);
+      expect(res.isError, `${toolName} ${JSON.stringify(args)}`).toBe(false);
+      expect(res.data["success"], `${toolName} ${JSON.stringify(args)}`).toBe(
+        false,
+      );
+      expect(res.data["code"], `${toolName} ${JSON.stringify(args)}`).toBe(
+        expectedCode,
+      );
+    }
+
+    // Documented string JSON/CSV bm25Weights still work in Direct MCP
+    const strWeightsRes = await callToolJson(client, "sqlite_fts_match_info", {
+      table: "articles_fts",
+      query: "SQLite",
+      bm25Weights: "[100, 0.1]",
+    });
+    expect(strWeightsRes.isError).toBe(false);
+    expect(strWeightsRes.data["success"]).toBe(true);
+    expect(strWeightsRes.data["rowCount"]).toBe(3);
+
+    // Boundary values return structured VALIDATION_ERROR without leaking -32602
+    for (const [toolName, badArgs] of [
+      ["sqlite_fts_match_info", { table: "articles_fts", query: "SQLite", limit: -1 }],
+      ["sqlite_fts_match_info", { table: "articles_fts", query: "SQLite", limit: 1001 }],
+      ["sqlite_fts_match_info", { table: "articles_fts", query: "SQLite", limit: 1.5 }],
+      ["sqlite_fts_match_info", { table: "articles_fts", query: "SQLite", offset: -1 }],
+      ["sqlite_fts_match_info", { table: "articles_fts", query: "SQLite", offset: 1.5 }],
+      ["sqlite_fts_match_info", { table: "articles_fts", query: "   " }],
+      ["sqlite_fts_headline", { table: "articles_fts", query: "SQLite", limit: -1 }],
+      ["sqlite_fts_headline", { table: "articles_fts", query: "SQLite", limit: 1001 }],
+      ["sqlite_fts_headline", { table: "articles_fts", query: "SQLite", limit: 1.5 }],
+      ["sqlite_fts_headline", { table: "articles_fts", query: "SQLite", offset: -1 }],
+      ["sqlite_fts_headline", { table: "articles_fts", query: "SQLite", offset: 1.5 }],
+      [
+        "sqlite_fts_headline",
+        { table: "articles_fts", query: "SQLite", startSel: "x".repeat(101) },
+      ],
+      [
+        "sqlite_fts_headline",
+        { table: "articles_fts", query: "SQLite", stopSel: "x".repeat(101) },
+      ],
+      [
+        "sqlite_fts_headline",
+        { table: "articles_fts", query: "SQLite", column: ["title", "body"] },
+      ],
+      [
+        "sqlite_fts_headline",
+        { table: "articles_fts", query: "SQLite", column: [] },
+      ],
+    ] as const) {
+      const res = await callToolJson(client, toolName, badArgs);
+      expect(res.rawText).not.toContain("Encountered error in tool execution");
+      expect(res.data["success"]).toBe(false);
+      expect(res.data["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Valid boundary limits and snippetWords
+    const zeroLimitMatch = await callToolJson(client, "sqlite_fts_match_info", {
+      table: "articles_fts",
+      query: "SQLite",
+      limit: 0,
+    });
+    expect(zeroLimitMatch.data["success"]).toBe(true);
+    expect(zeroLimitMatch.data["rowCount"]).toBe(0);
+
+    const zeroLimitHead = await callToolJson(client, "sqlite_fts_headline", {
+      table: "articles_fts",
+      query: "SQLite",
+      limit: 0,
+    });
+    expect(zeroLimitHead.data["success"]).toBe(true);
+    expect(zeroLimitHead.data["rowCount"]).toBe(0);
+
+    const minMaxSnippet = await callToolJson(client, "sqlite_fts_headline", {
+      table: "articles_fts",
+      query: "SQLite",
+      snippetWords: 1,
+      limit: 1,
+    });
+    expect(minMaxSnippet.data["success"]).toBe(true);
+    expect(minMaxSnippet.data["rowCount"]).toBe(1);
+
+    const maxSnippet = await callToolJson(client, "sqlite_fts_headline", {
+      table: "articles_fts",
+      query: "SQLite",
+      snippetWords: 64,
+      limit: 1,
+    });
+    expect(maxSnippet.data["success"]).toBe(true);
+    expect(maxSnippet.data["rowCount"]).toBe(1);
+
+    // columnsize=0 wildcard scan & detail=none column query restrictions
+    const cs0ScanMatch = await callToolJson(client, "sqlite_fts_match_info", {
+      table: "cs0_fts",
+      query: "*",
+    });
+    expect(cs0ScanMatch.data["success"]).toBe(false);
+    expect(cs0ScanMatch.data["code"]).toBe("FTS_UNSUPPORTED_QUERY");
+
+    const cs0ScanHead = await callToolJson(client, "sqlite_fts_headline", {
+      table: "cs0_fts",
+      query: "*",
+    });
+    expect(cs0ScanHead.data["success"]).toBe(false);
+    expect(cs0ScanHead.data["code"]).toBe("FTS_UNSUPPORTED_QUERY");
+
+    const detailNoneMatch = await callToolJson(client, "sqlite_fts_match_info", {
+      table: "detail_none_fts",
+      query: "SQLite",
+    });
+    expect(detailNoneMatch.data["success"]).toBe(true);
+    expect(detailNoneMatch.data["rowCount"]).toBe(1);
+
+    const detailNoneHeadColQuery = await callToolJson(
+      client,
+      "sqlite_fts_headline",
+      {
+        table: "detail_none_fts",
+        query: "title:SQLite",
+      },
+    );
+    expect(detailNoneHeadColQuery.data["success"]).toBe(false);
+    expect(detailNoneHeadColQuery.data["code"]).toBe("FTS_UNSUPPORTED_QUERY");
+
+    // Code Mode parity (isCodeMode: true retains swapped schema/table, table.column splitting, omitted-table derivation, and raw tuples)
+    if (!adapter) throw new Error("Adapter missing");
+    const matchHandler = createFtsMatchInfoTool(adapter).handler;
+    const headlineHandler = createFtsHeadlineTool(adapter).handler;
+    const cmCtx = { timestamp: new Date(), requestId: "cm-p10", isCodeMode: true };
+
+    const cmMatchSwap = (await matchHandler(
+      { table: "main", schema: "articles_fts", query: "SQLite" },
+      cmCtx,
+    )) as Record<string, unknown>;
+    expect(cmMatchSwap["success"]).toBe(true);
+
+    const cmHeadlineSwap = (await headlineHandler(
+      { table: "main", schema: "articles_fts", query: "SQLite" },
+      cmCtx,
+    )) as Record<string, unknown>;
+    expect(cmHeadlineSwap["success"]).toBe(true);
+
+    const cmMatchDotted = (await matchHandler(
+      { table: "articles_fts.title", query: "SQLite" },
+      cmCtx,
+    )) as Record<string, unknown>;
+    expect(cmMatchDotted["success"]).toBe(true);
+
+    const cmHeadlineDotted = (await headlineHandler(
+      { table: "articles_fts.body", query: "SQLite" },
+      cmCtx,
+    )) as Record<string, unknown>;
+    expect(cmHeadlineDotted["success"]).toBe(true);
+
+    const cmMatchOmitted = (await matchHandler(
+      { columns: ["articles_fts.title"], query: "SQLite" },
+      cmCtx,
+    )) as Record<string, unknown>;
+    expect(cmMatchOmitted["success"]).toBe(true);
+
+    const cmHeadlineOmitted = (await headlineHandler(
+      { column: "articles_fts.body", query: "SQLite" },
+      cmCtx,
+    )) as Record<string, unknown>;
+    expect(cmHeadlineOmitted["success"]).toBe(true);
+
+    const cmMatchTuple = (await matchHandler(
+      ["aux", "aux_fts", "Attached"],
+      cmCtx,
+    )) as Record<string, unknown>;
+    expect(cmMatchTuple["success"]).toBe(true);
+    expect(cmMatchTuple["rowCount"]).toBe(1);
+
+    const cmHeadlineTuple = (await headlineHandler(
+      ["aux", "aux_fts", "Attached"],
+      cmCtx,
+    )) as Record<string, unknown>;
+    expect(cmHeadlineTuple["success"]).toBe(true);
+    expect(cmHeadlineTuple["rowCount"]).toBe(1);
   });
 
   it("executes upgraded sqlite_text_trim and sqlite_text_replace via MCP InMemoryTransport", async () => {

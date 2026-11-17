@@ -164,11 +164,11 @@ export function omitNullValue(val: unknown): unknown {
   return val === null ? undefined : val;
 }
 
-function normalizeDirectNegZero(val: unknown): unknown {
+export function normalizeDirectNegZero(val: unknown): unknown {
   return typeof val === "number" && Object.is(val, -0) ? 0 : val;
 }
 
-function normalizeDirectFtsColumnsInput(rawColumns: unknown): unknown {
+export function normalizeDirectFtsColumnsInput(rawColumns: unknown): unknown {
   if (Array.isArray(rawColumns)) {
     if (!rawColumns.every((item) => typeof item === "string")) {
       return rawColumns;

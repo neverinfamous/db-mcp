@@ -1,129 +1,33 @@
 /**
- * Preprocessing & Alias Normalization for `sqlite_fts_headline`.
+ * Preprocessing & Alias Normalization for `sqlite_fts_headline` (Code Mode).
  *
- * Unwraps tuple/Map Code Mode payloads, normalizes snake_case and alias keys
+ * Cycle-free Code Mode preprocessor (no imports from `tools/` or `codemode/`).
+ * Unwraps tuple/Map/Set Code Mode payloads, normalizes snake_case and alias keys
  * with canonical-first precedence, unwraps single-element column arrays/Sets,
  * derives qualified tables from columns when omitted, strips consumed aliases
  * for `.strict()` validation, and rejects non-plain JavaScript objects.
  */
 
 import { isRecord } from "../../../../utils/type-guards.js";
-import { unwrapTextTupleOrMapParams } from "../../tools/text/helpers-preprocess-core.js";
 import {
-  FTS_SCHEMA_CANONICAL_AND_ALIASES,
-  FTS_TABLE_CANONICAL_AND_ALIASES,
+  FTS_HEADLINE_CONSUMED_KEYS,
+  FTS_HEADLINE_SNAKE_TO_CAMEL,
+  INVALID_FTS_HEADLINE_INPUT,
+} from "./search-headline-direct-preprocess.js";
+import { unwrapFtsHeadlineCodeModeContainer } from "./search-headline-unwrap.js";
+import {
   normalizeFtsRecordKeys,
   omitFtsKeys,
 } from "../fts/rebuild-preprocess.js";
 import { omitNullValue } from "../fts/search-preprocess.js";
-import { hasNonPlainObjectValue } from "./regex-preprocess.js";
+import { hasCodeModeDirtySearchValue } from "./search-advanced-hybrid-codemode-helpers.js";
 import {
   deriveTableFromQualifiedColumn,
   pickAliasValue,
   unwrapSingleElement,
 } from "./search-helpers.js";
 
-/** Sentinel emitted when input contains disallowed non-plain JS objects (`Date`, `RegExp`, TypedArray, `ArrayBuffer`). */
-export const INVALID_FTS_HEADLINE_INPUT = Symbol("INVALID_FTS_HEADLINE_INPUT");
-
-const FTS_HEADLINE_CONSUMED_KEYS = [
-  ...FTS_TABLE_CANONICAL_AND_ALIASES,
-  ...FTS_SCHEMA_CANONICAL_AND_ALIASES,
-  "query",
-  "search",
-  "searchTerm",
-  "search_term",
-  "term",
-  "q",
-  "text",
-  "match",
-  "column",
-  "columnName",
-  "column_name",
-  "col",
-  "field",
-  "columns",
-  "columnNames",
-  "column_names",
-  "cols",
-  "fields",
-  "startSel",
-  "start_sel",
-  "startMarker",
-  "start_marker",
-  "openTag",
-  "open_tag",
-  "startTag",
-  "start_tag",
-  "stopSel",
-  "stop_sel",
-  "stopMarker",
-  "stop_marker",
-  "endSel",
-  "end_sel",
-  "closeTag",
-  "close_tag",
-  "stopTag",
-  "stop_tag",
-  "snippetWords",
-  "snippet_words",
-  "maxWords",
-  "max_words",
-  "maxTokens",
-  "max_tokens",
-  "words",
-  "tokens",
-  "snippetTokens",
-  "snippet_tokens",
-  "contextWords",
-  "context_words",
-  "limit",
-  "maxResults",
-  "max_results",
-  "maxRows",
-  "max_rows",
-  "topK",
-  "top_k",
-  "offset",
-  "skip",
-  "includeRowData",
-  "include_row_data",
-  "includeRow",
-  "include_row",
-  "returnRowData",
-  "return_row_data",
-  "fullRow",
-  "full_row",
-] as const;
-
-const FTS_HEADLINE_SNAKE_TO_CAMEL: Readonly<Record<string, string>> = {
-  table_name: "tableName",
-  fts_table: "ftsTable",
-  search_term: "searchTerm",
-  column_name: "columnName",
-  column_names: "columnNames",
-  start_sel: "startSel",
-  start_marker: "startMarker",
-  open_tag: "openTag",
-  start_tag: "startTag",
-  stop_sel: "stopSel",
-  stop_marker: "stopMarker",
-  end_sel: "endSel",
-  close_tag: "closeTag",
-  stop_tag: "stopTag",
-  snippet_words: "snippetWords",
-  max_words: "maxWords",
-  max_tokens: "maxTokens",
-  snippet_tokens: "snippetTokens",
-  context_words: "contextWords",
-  max_results: "maxResults",
-  max_rows: "maxRows",
-  top_k: "topK",
-  include_row_data: "includeRowData",
-  include_row: "includeRow",
-  return_row_data: "returnRowData",
-  full_row: "fullRow",
-};
+export { INVALID_FTS_HEADLINE_INPUT };
 
 function unwrapHeadlineColumnValue(rawVal: unknown): unknown {
   const unwrapped =
@@ -168,17 +72,17 @@ function pickNullishAlias(...vals: unknown[]): unknown {
   return undefined;
 }
 
-/** Preprocess `sqlite_fts_headline` input before strict post-preprocess validation. */
+/** Preprocess `sqlite_fts_headline` Code Mode input before strict post-preprocess validation. */
 export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
-  if (hasNonPlainObjectValue(rawVal)) {
+  if (hasCodeModeDirtySearchValue(rawVal, false)) {
     return INVALID_FTS_HEADLINE_INPUT;
   }
   if (rawVal === undefined || rawVal === null) {
     return {};
   }
 
-  const unwrapped = unwrapTextTupleOrMapParams(rawVal, "ftsHeadline");
-  if (hasNonPlainObjectValue(unwrapped)) {
+  const unwrapped = unwrapFtsHeadlineCodeModeContainer(rawVal);
+  if (hasCodeModeDirtySearchValue(unwrapped, false)) {
     return INVALID_FTS_HEADLINE_INPUT;
   }
   if (!isRecord(unwrapped)) {
@@ -318,5 +222,7 @@ export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
     rest["includeRowData"] = includeRowDataVal;
   }
 
-  return hasNonPlainObjectValue(rest) ? INVALID_FTS_HEADLINE_INPUT : rest;
+  return hasCodeModeDirtySearchValue(rest, false)
+    ? INVALID_FTS_HEADLINE_INPUT
+    : rest;
 }

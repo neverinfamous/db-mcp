@@ -1,9 +1,11 @@
 /**
  * Dual-Schema Definition for `sqlite_fts_match_info`.
  *
- * Separates the top-level `.strict()` registration schema (`FtsMatchInfoSchema`)
- * from preprocessing and strict post-preprocess validation (`FtsMatchInfoValidationSchema`)
- * so MCP JSON Schema export exposes every documented field and alias without erasure.
+ * Separates the top-level `.strict()` registration schema (`FtsMatchInfoSchema`),
+ * strict Direct MCP validation (`FtsMatchInfoValidationSchema`), and Code Mode
+ * coercion/container validation (`FtsMatchInfoCodeModeValidationSchema`) so MCP
+ * JSON Schema export exposes every documented field and alias without erasure
+ * while Direct MCP validates literal inputs deterministically.
  */
 
 import { z } from "zod";
@@ -14,7 +16,13 @@ import {
   coerceNumber,
   coerceNumberArray,
 } from "./helpers-and-outputs.js";
+import {
+  INVALID_FTS_MATCH_INFO_INPUT,
+  preprocessFtsMatchInfoDirectParams,
+} from "./match-info-direct-preprocess.js";
 import { preprocessFtsMatchInfoInput } from "./match-info-preprocess.js";
+
+export { INVALID_FTS_MATCH_INFO_INPUT, preprocessFtsMatchInfoDirectParams };
 
 const FtsMatchInfoStringOptional = z.preprocess(
   nullToUndefined,
@@ -130,7 +138,62 @@ export const FtsMatchInfoSchema = z
   })
   .strict();
 
-/** Post-preprocess canonical schema for `sqlite_fts_match_info`. */
+/** Direct MCP post-preprocess canonical schema for `sqlite_fts_match_info`. */
+export const FtsMatchInfoDirectPostPreprocessSchema = z
+  .object({
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, "Table name cannot be empty")
+      .describe("FTS table name"),
+    schema: z
+      .string()
+      .optional()
+      .describe("Database schema name (e.g., 'main' or 'temp')"),
+    query: z
+      .string()
+      .min(1, "Query cannot be empty")
+      .max(1000, "Query is too long")
+      .refine(
+        (q) => q.replaceAll("\x00", "").trim().length > 0,
+        "Query cannot be empty",
+      )
+      .describe("Full-text search query"),
+    columns: z
+      .array(
+        z
+          .string()
+          .refine((s) => s.trim().length > 0, "Column name cannot be empty"),
+      )
+      .optional()
+      .describe("Specific columns to search"),
+    format: z
+      .preprocess(
+        nullToUndefined,
+        z.enum(["bm25", "rank"]).optional().default("bm25"),
+      )
+      .describe("Ranking score format: 'bm25' or 'rank' (default: 'bm25')"),
+    bm25Weights: z
+      .preprocess(nullToUndefined, z.array(z.number()).optional())
+      .describe(
+        "Optional weights for bm25 ranking algorithm, one per column in the FTS table",
+      ),
+    includeRowData: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(true))
+      .describe("Include full row data in results"),
+    limit: z
+      .preprocess(
+        nullToUndefined,
+        z.number().int().nonnegative().max(1000).optional().default(100),
+      )
+      .describe("Maximum number of results to return (default: 100)"),
+    offset: z
+      .preprocess(nullToUndefined, z.number().int().min(0).optional())
+      .describe("Offset for pagination"),
+  })
+  .strict();
+
+/** Code Mode post-preprocess canonical schema for `sqlite_fts_match_info`. */
 export const FtsMatchInfoPostPreprocessSchema = z
   .object({
     table: z
@@ -174,7 +237,10 @@ export const FtsMatchInfoPostPreprocessSchema = z
       .preprocess(coerceBoolean, z.boolean().optional().default(true))
       .describe("Include full row data in results"),
     limit: z
-      .preprocess(coerceNumber, z.number().int().nonnegative().max(1000).optional().default(100))
+      .preprocess(
+        coerceNumber,
+        z.number().int().nonnegative().max(1000).optional().default(100),
+      )
       .describe("Maximum number of results to return (default: 100)"),
     offset: z
       .preprocess(coerceNumber, z.number().int().min(0).optional())
@@ -182,8 +248,14 @@ export const FtsMatchInfoPostPreprocessSchema = z
   })
   .strict();
 
-/** Runtime handler validation schema with preprocessing and alias resolution. */
+/** Direct MCP runtime validation schema (strict plain objects, literal JSON types). */
 export const FtsMatchInfoValidationSchema = z.preprocess(
+  preprocessFtsMatchInfoDirectParams,
+  FtsMatchInfoDirectPostPreprocessSchema,
+);
+
+/** Code Mode runtime handler validation schema with preprocessing, coercion, and alias resolution. */
+export const FtsMatchInfoCodeModeValidationSchema = z.preprocess(
   preprocessFtsMatchInfoInput,
   FtsMatchInfoPostPreprocessSchema,
 );
