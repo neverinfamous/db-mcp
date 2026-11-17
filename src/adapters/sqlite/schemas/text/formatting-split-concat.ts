@@ -2,12 +2,30 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
+  DirectRegBooleanOptional,
+  DirectRegConditionsOptional,
+  DirectRegNumberOptional,
+  DirectRegStringOptional,
+  DirectRegStringOrArrayOptional,
+} from "./regex.js";
+import { splitUnquotedBySep } from "./regex-codemode-helpers.js";
+import {
+  preprocessConcatDirectParams,
+  preprocessSplitDirectParams,
+} from "./split-concat-direct-preprocess.js";
+import {
   preprocessConcatToolInput,
   preprocessSplitToolInput,
 } from "./split-concat-preprocess.js";
 
 export {
   INVALID_SPLIT_CONCAT_INPUT,
+  extractDirectConcatDottedContext,
+  extractDirectSplitDottedContext,
+  preprocessConcatDirectParams,
+  preprocessSplitDirectParams,
+} from "./split-concat-direct-preprocess.js";
+export {
   preprocessConcatToolInput,
   preprocessSplitToolInput,
 } from "./split-concat-preprocess.js";
@@ -91,37 +109,8 @@ export const coerceBoolean = (rawVal: unknown): unknown => {
 export const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
 
-export const splitTopLevelCommaList = (input: string): string[] => {
-  const parts: string[] = [];
-  let current = "";
-  let inQuote: string | null = null;
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i] ?? "";
-    if (inQuote !== null) {
-      current += ch;
-      if (inQuote === "[") {
-        if (ch === "]") inQuote = null;
-      } else if (ch === inQuote) {
-        if (input[i + 1] === inQuote) {
-          current += input[i + 1] ?? "";
-          i++;
-        } else {
-          inQuote = null;
-        }
-      }
-    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-      inQuote = ch;
-      current += ch;
-    } else if (ch === ",") {
-      parts.push(current.trim());
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-  parts.push(current.trim());
-  return parts;
-};
+export const splitTopLevelCommaList = (input: string): string[] =>
+  splitUnquotedBySep(input, ",");
 
 export const coerceConcatColumns = (val: unknown): unknown => {
   if (
@@ -216,7 +205,6 @@ const TextMaxSplitsOptional = z.preprocess(
   coerceNumber,
   z.number().int().min(1).max(1000).optional(),
 );
-const TextBooleanOptional = z.preprocess(coerceBoolean, z.boolean().optional());
 export const TextConditionsOptional = z.preprocess(
   normalizeConditions,
   z
@@ -249,36 +237,62 @@ export const sharedSplitConcatRegistrationFields = {
   skip: TextNonNegativeIntOptional.describe("Alias for offset"),
 };
 
+const sharedDirectSplitConcatRegistrationFields = {
+  table: DirectRegStringOptional.describe("Table name"),
+  tableName: DirectRegStringOptional.describe("Legacy alias for table"),
+  name: DirectRegStringOptional.describe("Alias for table"),
+  tbl: DirectRegStringOptional.describe("Alias for table"),
+  schema: DirectRegStringOptional.describe(
+    "Optional database schema alias (e.g., 'main', 'temp', or attached database)",
+  ),
+  database: DirectRegStringOptional.describe("Alias for schema"),
+  db: DirectRegStringOptional.describe("Alias for schema"),
+  alias: DirectRegStringOptional.describe("Alias for schema"),
+  conditions: DirectRegConditionsOptional.describe("Optional WHERE conditions"),
+  condition: z.unknown().optional().describe("Alias for conditions"),
+  filter: z.unknown().optional().describe("Alias for conditions"),
+  whereClause: DirectRegStringOptional.describe(
+    "Deprecated: Use conditions instead",
+  ),
+  where: z.unknown().optional().describe("Alias for whereClause or conditions"),
+  limit: DirectRegNumberOptional.describe("Maximum number of rows to return"),
+  maxResults: DirectRegNumberOptional.describe("Alias for limit"),
+  maxRows: DirectRegNumberOptional.describe("Alias for limit"),
+  topK: DirectRegNumberOptional.describe("Alias for limit"),
+  offset: DirectRegNumberOptional.describe("Offset for pagination"),
+  skip: DirectRegNumberOptional.describe("Alias for offset"),
+};
+
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_text_split`.
- * Top-level `.strict()` ZodObject with optional fields and no `.default(...)`
- * injectors so `tools/list` exposes full JSON Schema and SDK pre-parse never
- * rejects or clobbers documented aliases.
+ * Top-level `.strict()` ZodObject with optional fields, no `.default(...)`
+ * injectors, and no domain bounds so `tools/list` exposes full JSON Schema
+ * and handler validation produces structured domain errors.
  */
 export const TextSplitSchema = z
   .object({
-    ...sharedSplitConcatRegistrationFields,
-    column: TextStringOptional.describe("Column to split"),
-    columnName: TextStringOptional.describe("Legacy alias for column"),
-    col: TextStringOptional.describe("Alias for column"),
-    field: TextStringOptional.describe("Alias for column"),
-    columns: TextStringOrArrayOptional.describe("Alias for column"),
-    columnNames: TextStringOrArrayOptional.describe("Alias for column"),
-    cols: TextStringOrArrayOptional.describe("Alias for column"),
-    fields: TextStringOrArrayOptional.describe("Alias for column"),
-    delimiter: TextStringOptional.describe("Delimiter string"),
-    delim: TextStringOptional.describe("Alias for delimiter"),
-    sep: TextStringOptional.describe("Alias for delimiter"),
-    separator: TextStringOptional.describe("Alias for delimiter"),
-    splitBy: TextStringOptional.describe("Alias for delimiter"),
-    maxSplits: TextMaxSplitsOptional.describe(
+    ...sharedDirectSplitConcatRegistrationFields,
+    column: DirectRegStringOptional.describe("Column to split"),
+    columnName: DirectRegStringOptional.describe("Legacy alias for column"),
+    col: DirectRegStringOptional.describe("Alias for column"),
+    field: DirectRegStringOptional.describe("Alias for column"),
+    columns: DirectRegStringOrArrayOptional.describe("Alias for column"),
+    columnNames: DirectRegStringOrArrayOptional.describe("Alias for column"),
+    cols: DirectRegStringOrArrayOptional.describe("Alias for column"),
+    fields: DirectRegStringOrArrayOptional.describe("Alias for column"),
+    delimiter: DirectRegStringOptional.describe("Delimiter string"),
+    delim: DirectRegStringOptional.describe("Alias for delimiter"),
+    sep: DirectRegStringOptional.describe("Alias for delimiter"),
+    separator: DirectRegStringOptional.describe("Alias for delimiter"),
+    splitBy: DirectRegStringOptional.describe("Alias for delimiter"),
+    maxSplits: DirectRegNumberOptional.describe(
       "Maximum number of splits per text value",
     ),
-    maxParts: TextMaxSplitsOptional.describe("Alias for maxSplits"),
-    trim: TextBooleanOptional.describe(
+    maxParts: DirectRegNumberOptional.describe("Alias for maxSplits"),
+    trim: DirectRegBooleanOptional.describe(
       "Whether to trim whitespace from split parts",
     ),
-    trimParts: TextBooleanOptional.describe("Alias for trim"),
+    trimParts: DirectRegBooleanOptional.describe("Alias for trim"),
   })
   .strict();
 
@@ -287,21 +301,21 @@ export const TextSplitSchema = z
  */
 export const TextConcatSchema = z
   .object({
-    ...sharedSplitConcatRegistrationFields,
-    columns: TextStringOrArrayOptional.describe("Columns to concatenate"),
-    columnNames: TextStringOrArrayOptional.describe(
+    ...sharedDirectSplitConcatRegistrationFields,
+    columns: DirectRegStringOrArrayOptional.describe("Columns to concatenate"),
+    columnNames: DirectRegStringOrArrayOptional.describe(
       "Legacy alias for columns",
     ),
-    cols: TextStringOrArrayOptional.describe("Alias for columns"),
-    fields: TextStringOrArrayOptional.describe("Alias for columns"),
-    column: TextStringOptional.describe("Single-column alias for columns"),
-    columnName: TextStringOptional.describe("Alias for columns"),
-    col: TextStringOptional.describe("Alias for columns"),
-    field: TextStringOptional.describe("Alias for columns"),
-    separator: TextStringOptional.describe("Separator between values"),
-    sep: TextStringOptional.describe("Alias for separator"),
-    delim: TextStringOptional.describe("Alias for separator"),
-    delimiter: TextStringOptional.describe("Alias for separator"),
+    cols: DirectRegStringOrArrayOptional.describe("Alias for columns"),
+    fields: DirectRegStringOrArrayOptional.describe("Alias for columns"),
+    column: DirectRegStringOptional.describe("Single-column alias for columns"),
+    columnName: DirectRegStringOptional.describe("Alias for columns"),
+    col: DirectRegStringOptional.describe("Alias for columns"),
+    field: DirectRegStringOptional.describe("Alias for columns"),
+    separator: DirectRegStringOptional.describe("Separator between values"),
+    sep: DirectRegStringOptional.describe("Alias for separator"),
+    delim: DirectRegStringOptional.describe("Alias for separator"),
+    delimiter: DirectRegStringOptional.describe("Alias for separator"),
   })
   .strict();
 
@@ -377,12 +391,83 @@ export const TextConcatPostPreprocessSchema = z
   })
   .strict();
 
+const sharedDirectPostFields = {
+  table: sharedSplitConcatPostFields.table,
+  schema: sharedSplitConcatPostFields.schema,
+  conditions: z
+    .preprocess(
+      (v) => (v === null ? undefined : normalizeConditions(v)),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
+    )
+    .describe("Optional WHERE conditions"),
+  whereClause: sharedSplitConcatPostFields.whereClause,
+  limit: z
+    .preprocess(
+      nullToUndefined,
+      z.number().int().min(1).max(10000).optional().default(100),
+    )
+    .describe("Maximum number of rows to return"),
+  offset: z
+    .preprocess(nullToUndefined, z.number().int().min(0).optional())
+    .describe("Offset for pagination"),
+};
+
+export const TextSplitDirectPostPreprocessSchema = z
+  .object({
+    ...sharedDirectPostFields,
+    column: TextSplitPostPreprocessSchema.shape.column,
+    delimiter: TextSplitPostPreprocessSchema.shape.delimiter,
+    maxSplits: z
+      .preprocess(nullToUndefined, z.number().int().min(1).max(1000).optional())
+      .describe("Maximum number of splits per text value"),
+    trim: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Whether to trim whitespace from split parts"),
+  })
+  .strict();
+
+export const TextConcatDirectPostPreprocessSchema = z
+  .object({
+    ...sharedDirectPostFields,
+    columns: z
+      .preprocess(
+        (v) => (typeof v === "string" ? [v] : v),
+        z
+          .array(
+            z
+              .string()
+              .min(1, "Column name cannot be empty")
+              .refine((c) => c.trim().length > 0, {
+                message: "Column name cannot be empty",
+              }),
+          )
+          .min(1)
+          .max(100),
+      )
+      .describe("Columns to concatenate"),
+    separator: TextConcatPostPreprocessSchema.shape.separator,
+  })
+  .strict();
+
 export const TextSplitValidationSchema = z.preprocess(
+  preprocessSplitDirectParams,
+  TextSplitDirectPostPreprocessSchema,
+);
+
+export const TextConcatValidationSchema = z.preprocess(
+  preprocessConcatDirectParams,
+  TextConcatDirectPostPreprocessSchema,
+);
+
+export const TextSplitCodeModeValidationSchema = z.preprocess(
   preprocessSplitToolInput,
   TextSplitPostPreprocessSchema,
 );
 
-export const TextConcatValidationSchema = z.preprocess(
+export const TextConcatCodeModeValidationSchema = z.preprocess(
   preprocessConcatToolInput,
   TextConcatPostPreprocessSchema,
 );

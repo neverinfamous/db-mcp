@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { sanitizeFtsQuery } from "../../../../../src/adapters/sqlite/tools/text/helpers.js";
 import {
   createTestAdapter,
@@ -432,7 +433,7 @@ describe("Text Helpers", () => {
 
       const bigIntConcat = (await tools.get("sqlite_text_concat")?.({
         tbl: "dot.split_tbl",
-        columns: '"big_int", "other.col"',
+        columns: ["big_int", "other.col"],
         separator: ":",
         maxRows: 1,
         conditions: { "pk.id": 1 },
@@ -446,7 +447,7 @@ describe("Text Helpers", () => {
         value: "9007199254740993:delta",
       });
 
-      // 3. Single quoted column containing a comma vs quoted CSV list
+      // 3. Single quoted column containing a comma vs quoted CSV list (CSV gated to Code Mode)
       const singleCommaColConcat = (await tools.get("sqlite_text_concat")?.({
         table: "dot.split_tbl",
         columns: '"col,comma"',
@@ -489,11 +490,11 @@ describe("Text Helpers", () => {
       expect(threePartConcat.success).toBe(true);
       expect(threePartConcat.rows[0]?.value).toBe("u2@example.com - user");
 
-      // 5. Derive table from 2-part and 3-part column/columns when table is omitted, Set columns, BigInt/quoted boolean trim, and single-condition JSON without operator
+      // 5. Direct MCP omitted-table 2-part/3-part column(s); Set/BigInt/variadic gated to Code Mode
       const derivedTableSplit = (await tools.get("sqlite_text_split")?.({
         column: "three_part.email",
         delimiter: "@",
-        trim: 1n,
+        trim: true,
         conditions: '{"column":"id","value":1}',
       })) as {
         success: boolean;
@@ -503,9 +504,9 @@ describe("Text Helpers", () => {
       expect(derivedTableSplit.rows[0]?.parts).toEqual(["u1", "example.com"]);
 
       const derivedTableConcat = (await tools.get("sqlite_text_concat")?.({
-        columns: new Set(["main.three_part.email", "main.three_part.tag"]),
+        columns: ["main.three_part.email", "main.three_part.tag"],
         separator: "::",
-        conditions: new Set([{ column: "id", value: 2 }]),
+        conditions: [{ column: "id", value: 2 }],
       })) as {
         success: boolean;
         rows: { rowid: number | string; value: string }[];
@@ -513,7 +514,63 @@ describe("Text Helpers", () => {
       expect(derivedTableConcat.success).toBe(true);
       expect(derivedTableConcat.rows[0]?.value).toBe("u2@example.com::user");
 
-      const variadicMainConcat = (await tools.get("sqlite_text_concat")?.({
+      const directVariadicRejected = (await tools.get("sqlite_text_concat")?.({
+        table: "main",
+        columns: ["three_part", "email", "tag"],
+        separator: "|",
+        conditions: { id: 1 },
+      })) as { success: boolean; code?: string };
+      expect(directVariadicRejected.success).toBe(false);
+      expect(directVariadicRejected.code).toBe("TABLE_NOT_FOUND");
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      });
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const cmCsvConcat = (await textApi["concat"]?.({
+        tbl: "dot.split_tbl",
+        columns: '"big_int", "other.col"',
+        separator: ":",
+        maxRows: 1,
+        conditions: { "pk.id": 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(cmCsvConcat.success).toBe(true);
+      expect(cmCsvConcat.rows[0]).toEqual({
+        rowid: 1,
+        value: "9007199254740993:delta",
+      });
+
+      const cmBigIntTrimSplit = (await textApi["split"]?.({
+        column: "three_part.email",
+        delimiter: "@",
+        trim: 1n,
+        conditions: '{"column":"id","value":1}',
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; parts: string[] }[];
+      };
+      expect(cmBigIntTrimSplit.success).toBe(true);
+      expect(cmBigIntTrimSplit.rows[0]?.parts).toEqual(["u1", "example.com"]);
+
+      const cmSetConcat = (await textApi["concat"]?.({
+        columns: new Set(["main.three_part.email", "main.three_part.tag"]),
+        separator: "::",
+        conditions: new Set([{ column: "id", value: 2 }]),
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(cmSetConcat.success).toBe(true);
+      expect(cmSetConcat.rows[0]?.value).toBe("u2@example.com::user");
+
+      const variadicMainConcat = (await textApi["concat"]?.({
         table: "main",
         columns: ["three_part", "email", "tag"],
         separator: "|",

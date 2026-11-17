@@ -12,13 +12,17 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   INVALID_SPLIT_CONCAT_INPUT,
+  TextConcatCodeModeValidationSchema,
   TextConcatPostPreprocessSchema,
   TextConcatSchema,
   TextConcatValidationSchema,
+  TextSplitCodeModeValidationSchema,
   TextSplitPostPreprocessSchema,
   TextSplitSchema,
   TextSplitValidationSchema,
+  preprocessConcatDirectParams,
   preprocessConcatToolInput,
+  preprocessSplitDirectParams,
   preprocessSplitToolInput,
 } from "../../../../src/adapters/sqlite/schemas/text/formatting.js";
 import { getTextTools } from "../../../../src/adapters/sqlite/tools/text/index.js";
@@ -175,7 +179,7 @@ describe("Text Part 2 — Split & Concat JSON Schema & Dual-Schema Contract", ()
     expect(concatTool?.inputSchema).toBe(TextConcatSchema);
   });
 
-  it("normalizes all split aliases, snake_case keys, empty delimiter, and null fallbacks", () => {
+  it("normalizes Direct MCP and Code Mode split aliases, snake_case keys, empty delimiter, and null fallbacks", () => {
     const defaultsParsed = TextSplitValidationSchema.parse({
       table: "test_users",
       column: "email",
@@ -189,7 +193,87 @@ describe("Text Part 2 — Split & Concat JSON Schema & Dual-Schema Contract", ()
       trim: false,
     });
 
-    const aliasParsed = TextSplitValidationSchema.parse({
+    const directAliasParsed = TextSplitValidationSchema.parse({
+      tableName: "test_users",
+      col: "email",
+      splitBy: ", ",
+      maxParts: 3,
+      trimParts: true,
+      database: "temp",
+      maxResults: 25,
+      skip: 5,
+      where: "id > 0",
+    });
+    expect(directAliasParsed).toEqual({
+      table: "temp.test_users",
+      column: "email",
+      delimiter: ", ",
+      schema: "temp",
+      maxSplits: 3,
+      trim: true,
+      limit: 25,
+      offset: 5,
+      whereClause: "id > 0",
+    });
+
+    // Direct MCP supports omitted-table dotted column & 1-element column arrays
+    const directOmittedTable = TextSplitValidationSchema.parse({
+      column: "test_users.email",
+      delimiter: "@",
+    });
+    expect(directOmittedTable.table).toBe("test_users");
+    expect(directOmittedTable.column).toBe("email");
+
+    const directArrayCol = TextSplitValidationSchema.parse({
+      table: "test_users",
+      columns: ["email"],
+      delimiter: "@",
+    });
+    expect(directArrayCol.column).toBe("email");
+
+    // Direct MCP rejects snake_case, string coercions, containers, and table.column->delimiter shift
+    for (const codeModeOnly of [
+      {
+        table_name: "test_users",
+        column_name: "email",
+        split_by: "@",
+      },
+      {
+        tableName: "test_users",
+        col: "email",
+        splitBy: ", ",
+        maxParts: "3",
+        trimParts: "yes",
+        maxResults: "25",
+        skip: "5",
+      },
+      {
+        table: "test_users",
+        column: "email",
+        delimiter: "@",
+        limit: BigInt(10),
+      },
+      {
+        table: "test_users",
+        column: "email",
+        delimiter: "@",
+        trimParts: ["yes"],
+        limit: new Set(["7"]),
+      },
+      {
+        table: "test_users.email",
+        column: "@",
+      },
+    ]) {
+      expect(
+        TextSplitValidationSchema.safeParse(codeModeOnly).success,
+        JSON.stringify(codeModeOnly, (_k, v) =>
+          typeof v === "bigint" ? `${v.toString()}n` : v,
+        ),
+      ).toBe(false);
+    }
+
+    const aliasParsed = TextSplitCodeModeValidationSchema.parse({
       tableName: "test_users",
       col: "email",
       splitBy: ", ",
@@ -212,7 +296,7 @@ describe("Text Part 2 — Split & Concat JSON Schema & Dual-Schema Contract", ()
       whereClause: "id > 0",
     });
 
-    const snakeParsed = TextSplitValidationSchema.parse({
+    const snakeParsed = TextSplitCodeModeValidationSchema.parse({
       table_name: "test_users",
       column_name: "email",
       split_by: "",
@@ -264,8 +348,8 @@ describe("Text Part 2 — Split & Concat JSON Schema & Dual-Schema Contract", ()
       limit: 12,
     });
 
-    // Single-element tuple / Set unwrapping + Code Mode table.column shorthand
-    const unwrappedParsed = TextSplitValidationSchema.parse({
+    // Code Mode single-element tuple / Set unwrapping + table.column shorthand
+    const unwrappedParsed = TextSplitCodeModeValidationSchema.parse({
       table: "test_users.email",
       column: "@",
       trimParts: ["yes"],
@@ -280,7 +364,7 @@ describe("Text Part 2 — Split & Concat JSON Schema & Dual-Schema Contract", ()
     });
   });
 
-  it("normalizes all concat aliases, columns formats, empty separator, and null fallbacks", () => {
+  it("normalizes Direct MCP and Code Mode concat aliases, columns formats, empty separator, and null fallbacks", () => {
     const defaultsParsed = TextConcatValidationSchema.parse({
       table: "test_users",
       columns: ["username", "email"],
@@ -292,7 +376,47 @@ describe("Text Part 2 — Split & Concat JSON Schema & Dual-Schema Contract", ()
       limit: 100,
     });
 
-    const aliasParsed = TextConcatValidationSchema.parse({
+    const directAliasParsed = TextConcatValidationSchema.parse({
+      tbl: "test_users",
+      cols: ["username", "email"],
+      sep: " | ",
+      alias: "main",
+      topK: 15,
+      skip: 2,
+      condition: { id: 1 },
+    });
+    expect(directAliasParsed).toEqual({
+      table: "main.test_users",
+      columns: ["username", "email"],
+      separator: " | ",
+      schema: "main",
+      limit: 15,
+      offset: 2,
+      conditions: [{ column: "id", operator: "=", value: 1 }],
+    });
+
+    // Direct MCP treats comma-containing columns literally without CSV/JSON splitting or Set unwrapping
+    const literalCommaCol = TextConcatValidationSchema.parse({
+      table: "dot.split_tbl",
+      columns: "col,comma",
+    });
+    expect(literalCommaCol.columns).toEqual(["col,comma"]);
+
+    expect(
+      TextConcatValidationSchema.safeParse({
+        columns: new Set(["test_users.username", "test_users.email"]),
+        delim: "-",
+      }).success,
+    ).toBe(false);
+    expect(
+      TextConcatValidationSchema.safeParse({
+        table: "test_users",
+        columns: [],
+        cols: '["username","email"]',
+      }).success,
+    ).toBe(false);
+
+    const aliasParsed = TextConcatCodeModeValidationSchema.parse({
       tbl: "test_users",
       cols: "username, email",
       sep: " | ",
@@ -312,7 +436,7 @@ describe("Text Part 2 — Split & Concat JSON Schema & Dual-Schema Contract", ()
     });
 
     // Single-column alias, Set columns, and dotted column table inference
-    const inferredTable = TextConcatValidationSchema.parse({
+    const inferredTable = TextConcatCodeModeValidationSchema.parse({
       columns: new Set(["test_users.username", "test_users.email"]),
       delim: "-",
     });
@@ -332,7 +456,7 @@ describe("Text Part 2 — Split & Concat JSON Schema & Dual-Schema Contract", ()
     expect(singleCol.separator).toBe(",");
 
     // Empty separator alias fallback & null optional field stripping
-    const nullFallback = TextConcatValidationSchema.parse({
+    const nullFallback = TextConcatCodeModeValidationSchema.parse({
       table: "test_users",
       columns: [],
       cols: '["username","email"]',
@@ -354,6 +478,25 @@ describe("Text Part 2 — Split & Concat JSON Schema & Dual-Schema Contract", ()
   });
 
   it("preserves empty explicit schema and where aliases so handler validation rejects them", () => {
+    const emptySchemaSplitDirect = preprocessSplitDirectParams({
+      table: "test_users",
+      column: "email",
+      delimiter: "@",
+      database: "",
+    });
+    expect(
+      isRecord(emptySchemaSplitDirect) && emptySchemaSplitDirect["schema"],
+    ).toBe("");
+
+    const emptySchemaConcatDirect = preprocessConcatDirectParams({
+      table: "test_users",
+      columns: ["username"],
+      database: "",
+    });
+    expect(
+      isRecord(emptySchemaConcatDirect) && emptySchemaConcatDirect["schema"],
+    ).toBe("");
+
     const emptySchemaSplit = preprocessSplitToolInput({
       table: "test_users",
       column: "email",
@@ -528,6 +671,39 @@ describe("Text Part 2 — Split & Concat JSON Schema & Dual-Schema Contract", ()
         TextConcatValidationSchema.safeParse(badConcat).success,
         JSON.stringify(badConcat),
       ).toBe(false);
+    }
+
+    // Registration schemas must forward domain boundaries to handler validation
+    for (const splitBoundary of [
+      { table: "test_users", column: "email", delimiter: "@", limit: 0 },
+      { table: "test_users", column: "email", delimiter: "@", limit: 10001 },
+      { table: "test_users", column: "email", delimiter: "@", limit: 1.5 },
+      { table: "test_users", column: "email", delimiter: "@", offset: -1 },
+      { table: "test_users", column: "email", delimiter: "@", maxSplits: 0 },
+      { table: "test_users", column: "email", delimiter: "@", maxSplits: 1001 },
+      { table: "test_users", column: "email", delimiter: "@", conditions: [] },
+      {
+        table: "test_users",
+        column: "email",
+        delimiter: "@",
+        conditions: [{ column: "id", operator: "BOGUS", value: 1 }],
+      },
+    ]) {
+      expect(TextSplitSchema.safeParse(splitBoundary).success).toBe(true);
+    }
+    for (const concatBoundary of [
+      { table: "test_users", columns: ["username"], limit: 0 },
+      { table: "test_users", columns: ["username"], limit: 10001 },
+      { table: "test_users", columns: ["username"], limit: 1.5 },
+      { table: "test_users", columns: ["username"], offset: -1 },
+      { table: "test_users", columns: ["username"], conditions: [] },
+      {
+        table: "test_users",
+        columns: ["username"],
+        conditions: [{ column: "id", operator: "BOGUS", value: 1 }],
+      },
+    ]) {
+      expect(TextConcatSchema.safeParse(concatBoundary).success).toBe(true);
     }
   });
 });

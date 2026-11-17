@@ -17,6 +17,7 @@ import {
 } from "../../../../utils/identifiers.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
+  TextConcatCodeModeValidationSchema,
   TextConcatOutputSchema,
   TextConcatSchema,
   TextConcatValidationSchema,
@@ -36,6 +37,7 @@ import {
   truncateSurrogateSafe,
   buildAttachedCandidateTable,
 } from "./helpers.js";
+import { resolveDirectConcatTarget } from "./regex-target.js";
 
 export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -46,18 +48,35 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: TextConcatOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Text Concat"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const input = TextConcatValidationSchema.parse(params);
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? TextConcatCodeModeValidationSchema.parse(params)
+          : TextConcatValidationSchema.parse(params);
 
         // Validate and quote identifiers, then verify columns exist
         let effectiveTable = input.table;
         let effectiveColumns = input.columns;
-        const resolveUnscopedTable = async (): Promise<{
-          schema: string;
-          table: string;
-        }> => {
+        let tableCheck: { schema: string; table: string };
+        let resolvedCols: string[];
+
+        if (!isCodeMode) {
+          const resolved = await resolveDirectConcatTarget(
+            adapter,
+            params,
+            input,
+          );
+          effectiveTable = resolved.table;
+          effectiveColumns = resolved.columns;
+          tableCheck = resolved.tableCheck;
+          resolvedCols = resolved.resolvedCols;
+        } else {
+          const resolveUnscopedTable = async (): Promise<{
+            schema: string;
+            table: string;
+          }> => {
           let resolvedCheck: { schema: string; table: string } | undefined;
           try {
             return await validateTableExists(adapter, effectiveTable);
@@ -208,55 +227,55 @@ export function createTextConcatTool(adapter: SqliteAdapter): ToolDefinition {
           return resolvedCheck;
         };
 
-        let tableCheck = await resolveTextSchemaTarget(
-          adapter,
-          input.schema,
-          input.schema !== undefined
-            ? () => validateTableExists(adapter, effectiveTable)
-            : resolveUnscopedTable,
-        );
-        let resolvedCols: string[];
-        try {
-          resolvedCols = await validateColumnsExist(
+          tableCheck = await resolveTextSchemaTarget(
             adapter,
-            effectiveTable,
-            effectiveColumns,
+            input.schema,
+            input.schema !== undefined
+              ? () => validateTableExists(adapter, effectiveTable)
+              : resolveUnscopedTable,
           );
-        } catch (colErr: unknown) {
-          const parsedTbl = parseTableReference(effectiveTable);
-          const firstCol = effectiveColumns[0];
-          if (
-            parsedTbl.schema === undefined &&
-            firstCol !== undefined &&
-            effectiveColumns.length >= 2
-          ) {
-            try {
-              const cleanFirstCol = unquoteIdentifier(firstCol.trim());
-              const dbList = await adapter.executeReadQuery(
-                "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-                [cleanFirstCol],
-              );
-              if ((dbList.rows ?? []).length > 0) {
-                const swappedTable = buildAttachedCandidateTable(
-                  cleanFirstCol,
-                  unquoteIdentifier(effectiveTable.trim()),
+          try {
+            resolvedCols = await validateColumnsExist(
+              adapter,
+              effectiveTable,
+              effectiveColumns,
+            );
+          } catch (colErr: unknown) {
+            const parsedTbl = parseTableReference(effectiveTable);
+            const firstCol = effectiveColumns[0];
+            if (
+              parsedTbl.schema === undefined &&
+              firstCol !== undefined &&
+              effectiveColumns.length >= 2
+            ) {
+              try {
+                const cleanFirstCol = unquoteIdentifier(firstCol.trim());
+                const dbList = await adapter.executeReadQuery(
+                  "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+                  [cleanFirstCol],
                 );
-                tableCheck = await validateTableExists(adapter, swappedTable);
-                resolvedCols = await validateColumnsExist(
-                  adapter,
-                  swappedTable,
-                  effectiveColumns.slice(1),
-                );
-                effectiveTable = swappedTable;
-                effectiveColumns = effectiveColumns.slice(1);
-              } else {
+                if ((dbList.rows ?? []).length > 0) {
+                  const swappedTable = buildAttachedCandidateTable(
+                    cleanFirstCol,
+                    unquoteIdentifier(effectiveTable.trim()),
+                  );
+                  tableCheck = await validateTableExists(adapter, swappedTable);
+                  resolvedCols = await validateColumnsExist(
+                    adapter,
+                    swappedTable,
+                    effectiveColumns.slice(1),
+                  );
+                  effectiveTable = swappedTable;
+                  effectiveColumns = effectiveColumns.slice(1);
+                } else {
+                  throw colErr;
+                }
+              } catch {
                 throw colErr;
               }
-            } catch {
+            } else {
               throw colErr;
             }
-          } else {
-            throw colErr;
           }
         }
 

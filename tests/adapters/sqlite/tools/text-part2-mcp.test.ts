@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 import { createTestAdapter, type TestAdapter } from "../../../utils/test-adapter.js";
@@ -196,6 +197,7 @@ describe("Text Part 2 — MCP E2E (sqlite_text_split & sqlite_text_concat)", () 
   });
 
   afterAll(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -704,5 +706,92 @@ describe("Text Part 2 — MCP E2E (sqlite_text_split & sqlite_text_concat)", () 
     });
     expect(crossToolConcat.data["success"]).toBe(false);
     expect(crossToolConcat.data["code"]).toBe("VALIDATION_ERROR");
+
+    // Domain boundary inputs must reach handler validation and return structured errors (not raw -32602)
+    for (const [toolName, args] of [
+      ["sqlite_text_split", { table: "mcp_users", column: "email", delimiter: "@", limit: 0 }],
+      ["sqlite_text_split", { table: "mcp_users", column: "email", delimiter: "@", limit: 10001 }],
+      ["sqlite_text_split", { table: "mcp_users", column: "email", delimiter: "@", limit: 1.5 }],
+      ["sqlite_text_split", { table: "mcp_users", column: "email", delimiter: "@", offset: -1 }],
+      ["sqlite_text_split", { table: "mcp_users", column: "email", delimiter: "@", maxSplits: 0 }],
+      ["sqlite_text_split", { table: "mcp_users", column: "email", delimiter: "@", maxSplits: 1001 }],
+      ["sqlite_text_split", { table: "mcp_users", column: "email", delimiter: "@", maxSplits: 1.5 }],
+      ["sqlite_text_split", { table: "mcp_users", column: "email", delimiter: "x".repeat(1001) }],
+      ["sqlite_text_split", { table: "mcp_users", column: "email", delimiter: "@", conditions: [] }],
+      [
+        "sqlite_text_split",
+        {
+          table: "mcp_users",
+          column: "email",
+          delimiter: "@",
+          conditions: [{ column: "id", operator: "BOGUS", value: 1 }],
+        },
+      ],
+      [
+        "sqlite_text_split",
+        {
+          table: "mcp_users",
+          column: "email",
+          delimiter: "@",
+          conditions: [{ column: "", operator: "=", value: 1 }],
+        },
+      ],
+      ["sqlite_text_split", { table: "mcp_users", column: "email", delimiter: "@", whereClause: "" }],
+      ["sqlite_text_concat", { table: "mcp_users", columns: ["username"], limit: 0 }],
+      ["sqlite_text_concat", { table: "mcp_users", columns: ["username"], limit: 10001 }],
+      ["sqlite_text_concat", { table: "mcp_users", columns: ["username"], limit: 1.5 }],
+      ["sqlite_text_concat", { table: "mcp_users", columns: ["username"], offset: -1 }],
+      ["sqlite_text_concat", { table: "mcp_users", columns: ["username"], separator: "x".repeat(1001) }],
+      ["sqlite_text_concat", { table: "mcp_users", columns: ["username"], conditions: [] }],
+      [
+        "sqlite_text_concat",
+        {
+          table: "mcp_users",
+          columns: ["username"],
+          conditions: [{ column: "id", operator: "BOGUS", value: 1 }],
+        },
+      ],
+      ["sqlite_text_concat", { table: "mcp_users", columns: ["username"], whereClause: "" }],
+      ["sqlite_text_concat", { table: "mcp_users", columns: null }],
+    ] as const) {
+      const boundaryRes = await callToolJson(toolName, { ...args });
+      expect(boundaryRes.raw.isError, `${toolName} ${JSON.stringify(args)}`).not.toBe(true);
+      expect(boundaryRes.data["success"]).toBe(false);
+      expect(boundaryRes.data["code"]).toBe("VALIDATION_ERROR");
+      expect(boundaryRes.data["recoverable"]).toBe(false);
+    }
+
+    // Direct MCP must reject Code Mode heuristics: swapped schema/table, table->delimiter shift, dropped-schema column, CSV split
+    for (const [toolName, args, expectedCode] of [
+      ["sqlite_text_split", { table: "mcp_users.main", column: "email", delimiter: "@" }, "TABLE_NOT_FOUND"],
+      ["sqlite_text_split", { schema: "mcp_users", table: "main", column: "email", delimiter: "@" }, "DATABASE_NOT_FOUND"],
+      ["sqlite_text_split", { table: "mcp_users.email", column: "@" }, "VALIDATION_ERROR"],
+      ["sqlite_text_split", { table: "mcp_users.email", column: "email", delimiter: "@" }, "TABLE_NOT_FOUND"],
+      ["sqlite_text_split", { table: "mcp_users.email", delimiter: "@" }, "VALIDATION_ERROR"],
+      ["sqlite_text_concat", { table: "mcp_users.main", columns: ["username"] }, "TABLE_NOT_FOUND"],
+      ["sqlite_text_concat", { schema: "mcp_users", table: "main", columns: ["username"] }, "DATABASE_NOT_FOUND"],
+      ["sqlite_text_concat", { table: "mcp_users", columns: ["main", "username"] }, "COLUMN_NOT_FOUND"],
+      ["sqlite_text_concat", { table: "mcp_users", columns: "username, email" }, "COLUMN_NOT_FOUND"],
+    ] as const) {
+      const rejected = await callToolJson(toolName, { ...args });
+      expect(rejected.raw.isError, `${toolName} ${JSON.stringify(args)}`).not.toBe(true);
+      expect(rejected.data["success"]).toBe(false);
+      expect(rejected.data["code"]).toBe(expectedCode);
+    }
+
+    // Direct MCP supports omitted-table dotted column(s)
+    const omittedSplit = await callToolJson("sqlite_text_split", {
+      column: "dot.table.left_col",
+      delimiter: "::",
+    });
+    expect(omittedSplit.data["success"]).toBe(true);
+    expect(getRows(omittedSplit.data)).toEqual([{ rowid: 1, parts: ["dot", "one"] }]);
+
+    const omittedConcat = await callToolJson("sqlite_text_concat", {
+      columns: ["dot.table.left_col", "dot.table.right_col"],
+      separator: " + ",
+    });
+    expect(omittedConcat.data["success"]).toBe(true);
+    expect(getRows(omittedConcat.data)).toEqual([{ rowid: 1, value: "dot::one + dot::two" }]);
   });
 });

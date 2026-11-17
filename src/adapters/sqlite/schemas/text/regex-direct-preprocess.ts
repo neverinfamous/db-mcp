@@ -285,7 +285,7 @@ const DIRECT_OPTIONAL_NULLABLE_KEYS = [
   "invertMatch",
 ] as const;
 
-function resolveDirectAliasGroup(
+export function resolveDirectAliasGroup(
   obj: Record<string, unknown>,
   aliasMap: Readonly<Record<string, string>>,
 ): void {
@@ -310,7 +310,7 @@ function resolveDirectAliasGroup(
   }
 }
 
-function normalizeDirectWherePolymorphism(obj: Record<string, unknown>): void {
+export function normalizeDirectWherePolymorphism(obj: Record<string, unknown>): void {
   for (const condAlias of ["condition", "filter"] as const) {
     if (!(condAlias in obj)) continue;
     const aliasVal = obj[condAlias];

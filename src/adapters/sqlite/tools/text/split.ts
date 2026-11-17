@@ -13,13 +13,12 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
+  TextSplitCodeModeValidationSchema,
   TextSplitOutputSchema,
   TextSplitSchema,
   TextSplitValidationSchema,
 } from "../../schemas/text.js";
 import {
-  validateColumnExists,
-  resolveTextTableTarget,
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
@@ -29,6 +28,7 @@ import {
   buildRegexWhereClause,
   truncateSurrogateSafe,
 } from "./helpers.js";
+import { resolveRegexTarget } from "./regex-target.js";
 
 /**
  * Split text into array
@@ -42,17 +42,23 @@ export function createTextSplitTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: TextSplitOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Text Split"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = TextSplitValidationSchema.parse(params);
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? TextSplitCodeModeValidationSchema.parse(params)
+          : TextSplitValidationSchema.parse(params);
         const queryParams: unknown[] = [];
         // Validate and quote identifiers, then verify column exists
-        const tableCheck = await resolveTextTableTarget(adapter, input);
-        const resolvedCol = await validateColumnExists(
+        const resolved = await resolveRegexTarget(
           adapter,
-          input.table,
-          input.column,
+          params,
+          input,
+          isCodeMode,
         );
+        input.table = resolved.table;
+        input.column = resolved.column;
+        const { tableCheck, resolvedCol } = resolved;
 
         const table = formatRegexTable(input.table, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);

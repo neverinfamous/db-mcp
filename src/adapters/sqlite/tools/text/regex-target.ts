@@ -19,7 +19,12 @@ import {
   validateAdminSchemaIdentifier,
 } from "../admin/helpers.js";
 import { validateTableExists } from "../table-validation.js";
-import { resolveTextTableTarget, validateColumnExists } from "./helpers.js";
+import {
+  resolveTextTableTarget,
+  validateColumnExists,
+  validateColumnsExist,
+} from "./helpers.js";
+import { extractDirectConcatDottedContext } from "../../schemas/text/formatting.js";
 import {
   RegexExtractCodeModeValidationSchema,
   RegexExtractValidationSchema,
@@ -37,6 +42,13 @@ export interface ResolvedRegexTarget {
   column: string;
   tableCheck: RegexTableCheck;
   resolvedCol: string;
+}
+
+export interface ResolvedConcatTarget {
+  table: string;
+  columns: string[];
+  tableCheck: RegexTableCheck;
+  resolvedCols: string[];
 }
 
 /**
@@ -121,9 +133,33 @@ async function resolveDirectDottedColumn(
   return firstTableMatch;
 }
 
+async function validateDirectSchema(
+  adapter: SqliteAdapter,
+  schema: string | undefined,
+): Promise<string | undefined> {
+  if (schema === undefined) {
+    return undefined;
+  }
+  const cleanSchema = validateAdminSchemaIdentifier(schema);
+  const dbNames = await getAttachedDatabaseNames(adapter);
+  if (!dbNames.some((n) => n.toLowerCase() === cleanSchema.toLowerCase())) {
+    throw new ResourceNotFoundError(
+      `Database/schema '${cleanSchema}' not found`,
+      "DATABASE_NOT_FOUND",
+      {
+        resourceType: "schema",
+        resourceName: cleanSchema,
+        suggestion: `Available schemas: ${dbNames.join(", ")}`,
+      },
+    );
+  }
+  return cleanSchema;
+}
+
 /**
- * Validate schema/table/column targets for `sqlite_regex_extract` and
- * `sqlite_regex_match`, gating swapped schema fallback to Code Mode only.
+ * Validate schema/table/column targets for single-column text tools
+ * (`sqlite_regex_extract`, `sqlite_regex_match`, `sqlite_text_split`),
+ * gating swapped schema fallback to Code Mode only.
  */
 export async function resolveRegexTarget(
   adapter: SqliteAdapter,
@@ -146,23 +182,7 @@ export async function resolveRegexTarget(
     };
   }
 
-  let cleanSchema: string | undefined;
-  if (input.schema !== undefined) {
-    cleanSchema = validateAdminSchemaIdentifier(input.schema);
-    const dbNames = await getAttachedDatabaseNames(adapter);
-    if (!dbNames.some((n) => n.toLowerCase() === cleanSchema?.toLowerCase())) {
-      throw new ResourceNotFoundError(
-        `Database/schema '${cleanSchema}' not found`,
-        "DATABASE_NOT_FOUND",
-        {
-          resourceType: "schema",
-          resourceName: cleanSchema,
-          suggestion: `Available schemas: ${dbNames.join(", ")}`,
-        },
-      );
-    }
-  }
-
+  const cleanSchema = await validateDirectSchema(adapter, input.schema);
   const dottedCtx = extractDirectRegexDottedContext(rawParams);
   if (!dottedCtx.hasTable && dottedCtx.dottedCol !== undefined) {
     const resolvedDotted = await resolveDirectDottedColumn(
@@ -201,5 +221,60 @@ export async function resolveRegexTarget(
     column: input.column,
     tableCheck,
     resolvedCol,
+  };
+}
+
+/**
+ * Direct MCP target resolution for `sqlite_text_concat` without swapped-schema
+ * or dropped-column Code Mode heuristics.
+ */
+export async function resolveDirectConcatTarget(
+  adapter: SqliteAdapter,
+  rawParams: unknown,
+  input: { schema?: string | undefined; table: string; columns: string[] },
+): Promise<ResolvedConcatTarget> {
+  const cleanSchema = await validateDirectSchema(adapter, input.schema);
+  const dottedCtx = extractDirectConcatDottedContext(rawParams);
+  if (!dottedCtx.hasTable && dottedCtx.firstDottedCol !== undefined) {
+    const resolvedDotted = await resolveDirectDottedColumn(
+      adapter,
+      dottedCtx.firstDottedCol,
+      cleanSchema,
+    );
+    if (resolvedDotted !== null) {
+      const tableCheck = await validateTableExists(
+        adapter,
+        resolvedDotted.table,
+        false,
+      );
+      const effectiveColumns = [
+        resolvedDotted.column,
+        ...input.columns.slice(1),
+      ];
+      const resolvedCols = await validateColumnsExist(
+        adapter,
+        resolvedDotted.table,
+        effectiveColumns,
+      );
+      return {
+        table: resolvedDotted.table,
+        columns: effectiveColumns,
+        tableCheck,
+        resolvedCols,
+      };
+    }
+  }
+
+  const tableCheck = await validateTableExists(adapter, input.table, false);
+  const resolvedCols = await validateColumnsExist(
+    adapter,
+    input.table,
+    input.columns,
+  );
+  return {
+    table: input.table,
+    columns: input.columns,
+    tableCheck,
+    resolvedCols,
   };
 }

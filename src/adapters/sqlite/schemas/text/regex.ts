@@ -47,23 +47,23 @@ export const RegexReplaceOutputSchema = z
 
 // Direct MCP registration primitives: strict JSON types + null->undefined only,
 // leaving domain bounds (.min/.max/.int) to post-preprocess handler schemas.
-const DirectRegStringOptional = z.preprocess(
+export const DirectRegStringOptional = z.preprocess(
   regexDirectNullToUndefined,
   z.string().optional(),
 );
-const DirectRegStringOrArrayOptional = z.preprocess(
+export const DirectRegStringOrArrayOptional = z.preprocess(
   regexDirectNullToUndefined,
   z.union([z.string(), z.array(z.string())]).optional(),
 );
-const DirectRegNumberOptional = z.preprocess(
+export const DirectRegNumberOptional = z.preprocess(
   regexDirectNullToUndefined,
   z.number().optional(),
 );
-const DirectRegBooleanOptional = z.preprocess(
+export const DirectRegBooleanOptional = z.preprocess(
   regexDirectNullToUndefined,
   z.boolean().optional(),
 );
-const RegexConditionRegItemSchema = z.looseObject({
+export const RegexConditionRegItemSchema = z.looseObject({
   column: z
     .string()
     .optional()
@@ -83,7 +83,7 @@ const RegexConditionRegItemSchema = z.looseObject({
       "If true, the column is treated as an expression (e.g., json_extract(...)) and is not quoted",
     ),
 });
-const DirectRegConditionsOptional = z.preprocess(
+export const DirectRegConditionsOptional = z.preprocess(
   regexDirectNullToUndefined,
   z
     .union([

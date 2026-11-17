@@ -106,7 +106,7 @@ describe("Text Transform Tools", () => {
         col: "dot.tbl.col",
         delim: ",",
         maxParts: 2,
-        trim_parts: "1",
+        trimParts: true,
         conditions: [{ column: "other.col", operator: "=", value: "filter_val" }],
       })) as {
         success: boolean;
@@ -118,6 +118,17 @@ describe("Text Transform Tools", () => {
       expect(aliasRes.rowCount).toBe(1);
       expect(aliasRes.rows[0]?.rowid).toBe(10);
       expect(aliasRes.rows[0]?.parts).toEqual(["a", "b"]);
+
+      // Direct MCP rejects undocumented snake_case / string-coerced boolean aliases
+      const directSnakeRejected = (await tools.get("sqlite_text_split")?.({
+        tableName: "dot.tbl",
+        col: "dot.tbl.col",
+        delim: ",",
+        maxParts: 2,
+        trim_parts: "1",
+      })) as { success: boolean; code?: string };
+      expect(directSnakeRejected.success).toBe(false);
+      expect(directSnakeRejected.code).toBe("VALIDATION_ERROR");
 
       await adapter.executeWriteQuery(
         "CREATE TABLE wr_blob (k BLOB PRIMARY KEY, v TEXT) WITHOUT ROWID",
@@ -179,8 +190,39 @@ describe("Text Transform Tools", () => {
       expect(boundaryPart.length).toBe(999);
       expect(boundaryPart.charCodeAt(boundaryPart.length - 1)).toBe("a".charCodeAt(0));
 
-      // Qualified table.column passed in table field (with delimiter or shifted column->delimiter)
-      const qualTableSplit1 = (await tools.get("sqlite_text_split")?.({
+      // Direct MCP rejects dotted table.column shorthands in table field; Code Mode handles them
+      const directQualTableSplit1 = (await tools.get("sqlite_text_split")?.({
+        table: "texts.email",
+        delimiter: "@",
+        conditions: { id: 1 },
+      })) as { success: boolean; code?: string };
+      expect(directQualTableSplit1.success).toBe(false);
+      expect(directQualTableSplit1.code).toBe("VALIDATION_ERROR");
+
+      const directQualTableSplit2 = (await tools.get("sqlite_text_split")?.({
+        table: "texts.email",
+        column: "@",
+        conditions: { id: 1 },
+      })) as { success: boolean; code?: string };
+      expect(directQualTableSplit2.success).toBe(false);
+      expect(directQualTableSplit2.code).toBe("VALIDATION_ERROR");
+
+      const directQualTableSplit3 = (await tools.get("sqlite_text_split")?.({
+        table: "texts.email",
+        column: "email",
+        delimiter: "@",
+      })) as { success: boolean; code?: string };
+      expect(directQualTableSplit3.success).toBe(false);
+      expect(directQualTableSplit3.code).toBe("TABLE_NOT_FOUND");
+
+      const splitApi = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      });
+      const splitTextApi = splitApi.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      const qualTableSplit1 = (await splitTextApi["split"]?.({
         table: "texts.email",
         delimiter: "@",
         conditions: { id: 1 },
@@ -191,7 +233,7 @@ describe("Text Transform Tools", () => {
       expect(qualTableSplit1.success).toBe(true);
       expect(qualTableSplit1.rows[0]?.parts).toEqual(["alice", "example.com"]);
 
-      const qualTableSplit2 = (await tools.get("sqlite_text_split")?.({
+      const qualTableSplit2 = (await splitTextApi["split"]?.({
         table: "texts.email",
         column: "@",
         conditions: { id: 1 },
@@ -201,6 +243,22 @@ describe("Text Transform Tools", () => {
       };
       expect(qualTableSplit2.success).toBe(true);
       expect(qualTableSplit2.rows[0]?.parts).toEqual(["alice", "example.com"]);
+
+      const cmSnakeTrimSplit = (await splitTextApi["split"]?.({
+        tableName: "dot.tbl",
+        col: "dot.tbl.col",
+        delim: ",",
+        maxParts: 2,
+        trim_parts: "1",
+        conditions: [{ column: "other.col", operator: "=", value: "filter_val" }],
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: { rowid: number | string; parts: string[] }[];
+      };
+      expect(cmSnakeTrimSplit.success).toBe(true);
+      expect(cmSnakeTrimSplit.rowCount).toBe(1);
+      expect(cmSnakeTrimSplit.rows[0]?.parts).toEqual(["a", "b"]);
     });
   });
 
@@ -248,7 +306,7 @@ describe("Text Transform Tools", () => {
         table: "texts",
         columns: ["name"],
         separator: "",
-        whereClause: '{"id":[1,100]}',
+        conditions: '{"id":[1,100]}',
       })) as {
         success: boolean;
         rowCount: number;
@@ -259,6 +317,25 @@ describe("Text Transform Tools", () => {
       const boundaryVal = inWhereConcat.rows.find((r) => r.rowid === 100)?.value ?? "";
       expect(boundaryVal.length).toBe(9999);
       expect(boundaryVal.charCodeAt(boundaryVal.length - 1)).toBe("b".charCodeAt(0));
+
+      const concatApi = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      });
+      const concatTextApi = concatApi.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      const cmWhereJsonConcat = (await concatTextApi["concat"]?.({
+        table: "texts",
+        columns: ["name"],
+        separator: "",
+        whereClause: '{"id":[1,100]}',
+      })) as {
+        success: boolean;
+        rowCount: number;
+      };
+      expect(cmWhereJsonConcat.success).toBe(true);
+      expect(cmWhereJsonConcat.rowCount).toBe(2);
     });
 
     it("should preserve exact whitespace in TEXT columns that look like JSON literals and support aliases, TEMP table shadowing, and WITHOUT ROWID", async () => {
@@ -283,30 +360,47 @@ describe("Text Transform Tools", () => {
       expect(concatRes.rows[0]?.rowid).toBe('["p1",1]');
       expect(concatRes.rows[0]?.value).toBe('   123   |{"a":   1}');
 
-      // Comma-separated string, JSON array string, single-column alias, and implicit rowid
-      const csvConcat = (await tools.get("sqlite_text_concat")?.({
+      // Implicit rowid array & single-column alias in Direct MCP; CSV/JSON strings gated to Code Mode
+      const directArrayRowidConcat = (await tools.get("sqlite_text_concat")?.({
         table: "texts",
-        col: "rowid, name",
+        columns: ["rowid", "name"],
         separator: ":",
         conditions: { id: 1 },
       })) as {
         success: boolean;
         rows: { rowid: number | string; value: string }[];
       };
-      expect(csvConcat.success).toBe(true);
-      expect(csvConcat.rows[0]?.value).toBe("1:Alice Smith");
+      expect(directArrayRowidConcat.success).toBe(true);
+      expect(directArrayRowidConcat.rows[0]?.value).toBe("1:Alice Smith");
 
-      const jsonStrConcat = (await tools.get("sqlite_text_concat")?.({
+      const directSingleColAlias = (await tools.get("sqlite_text_concat")?.({
         table: "texts",
-        columns: '["name","email"]',
-        separator: " | ",
+        col: "rowid",
         conditions: { id: 1 },
       })) as {
         success: boolean;
         rows: { rowid: number | string; value: string }[];
       };
-      expect(jsonStrConcat.success).toBe(true);
-      expect(jsonStrConcat.rows[0]?.value).toBe("Alice Smith | alice@example.com");
+      expect(directSingleColAlias.success).toBe(true);
+      expect(directSingleColAlias.rows[0]?.value).toBe("1");
+
+      const directCsvRejected = (await tools.get("sqlite_text_concat")?.({
+        table: "texts",
+        col: "rowid, name",
+        separator: ":",
+        conditions: { id: 1 },
+      })) as { success: boolean; code?: string };
+      expect(directCsvRejected.success).toBe(false);
+      expect(directCsvRejected.code).toBe("COLUMN_NOT_FOUND");
+
+      const directJsonStrRejected = (await tools.get("sqlite_text_concat")?.({
+        table: "texts",
+        columns: '["name","email"]',
+        separator: " | ",
+        conditions: { id: 1 },
+      })) as { success: boolean; code?: string };
+      expect(directJsonStrRejected.success).toBe(false);
+      expect(directJsonStrRejected.code).toBe("COLUMN_NOT_FOUND");
 
       const wrRowidConcat = (await tools.get("sqlite_text_concat")?.({
         table: "json_like",
@@ -334,8 +428,64 @@ describe("Text Transform Tools", () => {
       expect(mainRes.success).toBe(true);
       expect(mainRes.rows[0]?.value).toBe("Alice Smith:alice@example.com");
 
-      // Swapped table.schema, qualified column in table field, and 1-arg table=columnList forms
-      const swappedTempRes = (await tools.get("sqlite_text_concat")?.({
+      // Direct MCP rejects swapped table.schema, qualified column in table field, and 1-arg table=columnList forms
+      const directSwappedTemp = (await tools.get("sqlite_text_concat")?.({
+        table: "texts.temp",
+        columns: ["name", "email"],
+        separator: ":",
+      })) as { success: boolean; code?: string };
+      expect(directSwappedTemp.success).toBe(false);
+      expect(directSwappedTemp.code).toBe("TABLE_NOT_FOUND");
+
+      const directQualFirstCol = (await tools.get("sqlite_text_concat")?.({
+        table: "main.texts.name",
+        columns: ["email"],
+        separator: " - ",
+      })) as { success: boolean; code?: string };
+      expect(directQualFirstCol.success).toBe(false);
+      expect(directQualFirstCol.code).toBe("TABLE_NOT_FOUND");
+
+      const directTblCommaList = (await tools.get("sqlite_text_concat")?.({
+        table: "main.texts.name, main.texts.email",
+        separator: " / ",
+      })) as { success: boolean; code?: string };
+      expect(directTblCommaList.success).toBe(false);
+      expect(directTblCommaList.code).toBe("VALIDATION_ERROR");
+
+      // Code Mode positional & shorthand edge cases for split and concat
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      });
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const csvConcat = (await textApi["concat"]?.({
+        table: "main.texts",
+        col: "rowid, name",
+        separator: ":",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(csvConcat.success).toBe(true);
+      expect(csvConcat.rows[0]?.value).toBe("1:Alice Smith");
+
+      const jsonStrConcat = (await textApi["concat"]?.({
+        table: "main.texts",
+        columns: '["name","email"]',
+        separator: " | ",
+        conditions: { id: 1 },
+      })) as {
+        success: boolean;
+        rows: { rowid: number | string; value: string }[];
+      };
+      expect(jsonStrConcat.success).toBe(true);
+      expect(jsonStrConcat.rows[0]?.value).toBe("Alice Smith | alice@example.com");
+
+      const swappedTempRes = (await textApi["concat"]?.({
         table: "texts.temp",
         columns: ["name", "email"],
         separator: ":",
@@ -346,7 +496,7 @@ describe("Text Transform Tools", () => {
       expect(swappedTempRes.success).toBe(true);
       expect(swappedTempRes.rows[0]?.value).toBe("Temp User:temp@x.io");
 
-      const qualFirstColRes = (await tools.get("sqlite_text_concat")?.({
+      const qualFirstColRes = (await textApi["concat"]?.({
         table: "main.texts.name",
         columns: ["email"],
         separator: " - ",
@@ -358,7 +508,7 @@ describe("Text Transform Tools", () => {
       expect(qualFirstColRes.success).toBe(true);
       expect(qualFirstColRes.rows[0]?.value).toBe("Alice Smith - alice@example.com");
 
-      const tblCommaListRes = (await tools.get("sqlite_text_concat")?.({
+      const tblCommaListRes = (await textApi["concat"]?.({
         table: "main.texts.name, main.texts.email",
         separator: " / ",
         conditions: { id: 1 },
@@ -368,15 +518,6 @@ describe("Text Transform Tools", () => {
       };
       expect(tblCommaListRes.success).toBe(true);
       expect(tblCommaListRes.rows[0]?.value).toBe("Alice Smith / alice@example.com");
-
-      // Code Mode positional edge cases for split and concat (outer-quoted 3-part, swapped table/schema, schema+[table.col], [table.col]+schema, CSV/JSON-array leading columns)
-      const api = createSqliteApi(adapter.getToolDefinitions(), {
-        scopes: ["read", "write", "admin"],
-      });
-      const textApi = api.createSandboxBindings()["text"] as Record<
-        string,
-        (...args: unknown[]) => Promise<unknown>
-      >;
 
       const cmSplitOuterQuoted3Part = (await textApi["split"]?.(
         '"temp.texts.email"',
