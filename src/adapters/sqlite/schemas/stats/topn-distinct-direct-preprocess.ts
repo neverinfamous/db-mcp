@@ -202,6 +202,15 @@ export function extractDirectDistinctDottedContext(raw: unknown): {
   return extractDirectSingleColDottedContext(raw);
 }
 
+/** Extract raw omitted-table dotted column hint for Direct MCP `sqlite_stats_frequency`. */
+export function extractDirectFrequencyDottedContext(raw: unknown): {
+  hasTable: boolean;
+  schemaHint: string | undefined;
+  dottedCol: string | undefined;
+} {
+  return extractDirectSingleColDottedContext(raw);
+}
+
 function preprocessSingleColDirect(
   raw: unknown,
   nullableFields: readonly string[],
@@ -251,6 +260,15 @@ export function preprocessTopNDirectParams(raw: unknown): unknown {
 
 /** Direct MCP preprocessor for `sqlite_stats_distinct`. */
 export function preprocessDistinctDirectParams(raw: unknown): unknown {
+  return preprocessSingleColDirect(
+    raw,
+    DISTINCT_DIRECT_NULLABLE_FIELDS,
+    DISTINCT_DIRECT_ALIAS_MAP,
+  );
+}
+
+/** Direct MCP preprocessor for `sqlite_stats_frequency`. */
+export function preprocessFrequencyDirectParams(raw: unknown): unknown {
   return preprocessSingleColDirect(
     raw,
     DISTINCT_DIRECT_NULLABLE_FIELDS,

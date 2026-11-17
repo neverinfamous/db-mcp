@@ -10,12 +10,11 @@ import {
   formatStatTable,
   buildStatWhereClause,
 } from "./helpers.js";
-import {
-  prepareSingleColumnCandidateParams,
-  resolveValidatedSingleColumnTarget,
-} from "./topn-distinct-target.js";
 import { resolveTopNDistinctInputAndTarget } from "./topn-distinct-resolution.js";
-import { extractDirectDistinctDottedContext } from "../../schemas/stats/topn-distinct-direct-preprocess.js";
+import {
+  extractDirectDistinctDottedContext,
+  extractDirectFrequencyDottedContext,
+} from "../../schemas/stats/topn-distinct-direct-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -29,12 +28,14 @@ import {
   DistinctValuesCodeModeValidationSchema,
   DistinctValuesSchema,
   DistinctValuesValidationSchema,
+  FrequencyCodeModeValidationSchema,
   FrequencyPostPreprocessSchema,
   FrequencySchema,
   FrequencyValidationSchema,
   preprocessDistinctCodeModeInput,
   preprocessDistinctDirectParams,
-  preprocessFrequencyInput,
+  preprocessFrequencyCodeModeInput,
+  preprocessFrequencyDirectParams,
   StatsDistinctOutputSchema,
   StatsFrequencyOutputSchema,
 } from "../../schemas/stats.js";
@@ -143,33 +144,29 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsFrequencyOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Frequency"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const { unwrappedRaw, candidateParams, unsplitTableOrColumnInput } =
-          await prepareSingleColumnCandidateParams(
-            adapter,
-            params,
-            "statsFrequency",
-            preprocessFrequencyInput,
-          );
-        const input = FrequencyValidationSchema.parse(candidateParams);
-
-        const target = await resolveValidatedSingleColumnTarget(
+        const resolved = await resolveTopNDistinctInputAndTarget(
           adapter,
-          unwrappedRaw,
-          input,
-          input.table,
-          input.column,
-          input.schema,
-          unsplitTableOrColumnInput,
-          "limit",
-          (overrides) => {
-            FrequencyPostPreprocessSchema.parse(overrides);
+          params,
+          context.isCodeMode === true,
+          {
+            methodName: "statsFrequency",
+            limitKey: "limit",
+            directPreprocess: preprocessFrequencyDirectParams,
+            extractDirectDotted: extractDirectFrequencyDottedContext,
+            parseDirect: (raw) => FrequencyValidationSchema.parse(raw),
+            codeModePreprocess: preprocessFrequencyCodeModeInput,
+            parseCodeMode: (raw) => FrequencyCodeModeValidationSchema.parse(raw),
+            reparsePostPreprocess: (overrides) => {
+              FrequencyPostPreprocessSchema.parse(overrides);
+            },
           },
         );
-        const tableName = target.tableName;
-        const columnName = target.columnName;
-        const tableCheck = target.tableCheck;
+        const input = resolved.input;
+        const tableName = resolved.tableName;
+        const columnName = resolved.columnName;
+        const tableCheck = resolved.tableCheck;
         const rawColName = await validateColumnExists(
           adapter,
           tableName,

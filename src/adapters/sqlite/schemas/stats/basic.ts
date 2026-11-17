@@ -1,9 +1,17 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { unwrapSingleStatsValue } from "./basic-count-preprocess.js";
-import { preprocessSummaryInput } from "./summary-preprocess.js";
+import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
+import { preprocessSummaryDirectParams } from "./summary-direct-preprocess.js";
 import {
+  preprocessSummaryCodeModeInput,
+  preprocessSummaryInput,
+} from "./summary-preprocess.js";
+import {
+  CodeModeOptString,
   coerceSelectColumns,
+  DirectSelectColsArray,
+  directTableAliasFields,
+  directWhereFields,
   DistinctPostPreprocessSchema,
   DistinctValuesCodeModeValidationSchema,
   DistinctValuesSchema,
@@ -18,7 +26,6 @@ import {
   StatsDistinctOutputSchema,
   StatsTopNOutputSchema,
   statsTableAliasFields,
-  statsWhereFields,
   TopNCodeModeValidationSchema,
   TopNPostPreprocessSchema,
   TopNSchema,
@@ -64,6 +71,8 @@ export {
   preprocessDistinctCodeModeInput,
   preprocessDistinctDirectParams,
   preprocessDistinctInput,
+  preprocessSummaryCodeModeInput,
+  preprocessSummaryDirectParams,
   preprocessSummaryInput,
   preprocessTopNCodeModeInput,
   preprocessTopNDirectParams,
@@ -104,39 +113,65 @@ export const StatsSummaryOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess, required fields, or field-level .default(...)
-// so MCP tools/list exposes all properties and additionalProperties: false
-// without rejecting or clobbering aliases during MCP SDK pre-handler parsing.
+// without top-level z.preprocess, required fields, field-level .default(...),
+// or Code Mode coercers so MCP tools/list exposes all properties and
+// additionalProperties: false without rejecting or clobbering aliases.
 export const SummaryStatsSchema = z
   .object({
-    ...statsTableAliasFields,
-    columns: SelectColsOptionalSchema.describe(
+    ...directTableAliasFields,
+    columns: DirectSelectColsArray.describe(
       "Columns to summarize (default: all numeric)",
     ),
-    column: SelectColsOptionalSchema.describe("Alias for columns"),
-    columnName: SelectColsOptionalSchema.describe("Alias for columns"),
-    col: SelectColsOptionalSchema.describe("Alias for columns"),
-    cols: SelectColsOptionalSchema.describe("Alias for columns"),
-    columnNames: SelectColsOptionalSchema.describe("Alias for columns"),
-    fields: SelectColsOptionalSchema.describe("Alias for columns"),
-    field: SelectColsOptionalSchema.describe("Alias for columns"),
-    selectColumns: SelectColsOptionalSchema.describe("Alias for columns"),
-    selectColumn: SelectColsOptionalSchema.describe("Alias for columns"),
-    returnColumns: SelectColsOptionalSchema.describe("Alias for columns"),
-    select: SelectColsOptionalSchema.describe("Alias for columns"),
-    includeColumns: SelectColsOptionalSchema.describe("Alias for columns"),
-    ...statsWhereFields,
+    column: DirectSelectColsArray.describe("Alias for columns"),
+    columnName: DirectSelectColsArray.describe("Alias for columns"),
+    col: DirectSelectColsArray.describe("Alias for columns"),
+    cols: DirectSelectColsArray.describe("Alias for columns"),
+    columnNames: DirectSelectColsArray.describe("Alias for columns"),
+    fields: DirectSelectColsArray.describe("Alias for columns"),
+    field: DirectSelectColsArray.describe("Alias for columns"),
+    selectColumns: DirectSelectColsArray.describe("Alias for columns"),
+    selectColumn: DirectSelectColsArray.describe("Alias for columns"),
+    returnColumns: DirectSelectColsArray.describe("Alias for columns"),
+    select: DirectSelectColsArray.describe("Alias for columns"),
+    includeColumns: DirectSelectColsArray.describe("Alias for columns"),
+    ...directWhereFields,
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_stats_summary`. */
+export const SummaryStatsValidationSchema = z.preprocess(
+  preprocessSummaryDirectParams,
+  SummaryStatsSchema.extend({
+    table: z.string().trim().min(1).describe("Table name"),
+  }).strict(),
+);
+
 export const SummaryPostPreprocessSchema = SummaryStatsSchema.extend({
+  ...statsTableAliasFields,
   table: z
     .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
     .describe("Table name"),
+  columns: SelectColsOptionalSchema.describe(
+    "Columns to summarize (default: all numeric)",
+  ),
+  column: SelectColsOptionalSchema.describe("Alias for columns"),
+  columnName: SelectColsOptionalSchema.describe("Alias for columns"),
+  col: SelectColsOptionalSchema.describe("Alias for columns"),
+  cols: SelectColsOptionalSchema.describe("Alias for columns"),
+  columnNames: SelectColsOptionalSchema.describe("Alias for columns"),
+  fields: SelectColsOptionalSchema.describe("Alias for columns"),
+  field: SelectColsOptionalSchema.describe("Alias for columns"),
+  selectColumns: SelectColsOptionalSchema.describe("Alias for columns"),
+  selectColumn: SelectColsOptionalSchema.describe("Alias for columns"),
+  returnColumns: SelectColsOptionalSchema.describe("Alias for columns"),
+  select: SelectColsOptionalSchema.describe("Alias for columns"),
+  includeColumns: SelectColsOptionalSchema.describe("Alias for columns"),
+  whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
-export const SummaryStatsValidationSchema = z.preprocess(
-  preprocessSummaryInput,
+/** Code Mode handler validation schema for `sqlite_stats_summary`. */
+export const SummaryStatsCodeModeValidationSchema = z.preprocess(
+  preprocessSummaryCodeModeInput,
   SummaryPostPreprocessSchema,
 );
 

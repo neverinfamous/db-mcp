@@ -1,21 +1,27 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import {
-  statsNullToUndefined,
-  unwrapSingleStatsValue,
-} from "./basic-count-preprocess.js";
-import {
+  CodeModeOptString,
+  DirectLimitInt,
+  DirectOptString,
   LimitIntOptionalSchema,
+  directSingleColumnAliasFields,
+  directTableAliasFields,
+  directWhereFields,
   statsSingleColumnAliasFields,
   statsTableAliasFields,
-  statsWhereFields,
 } from "./topn-and-distinct.js";
-import {
-  coerceStatsNumber,
-  preprocessFrequencyInput,
-} from "./topn-distinct-preprocess.js";
+import { coerceStatsNumber } from "./topn-distinct-coercion.js";
+import { preprocessFrequencyDirectParams } from "./topn-distinct-direct-preprocess.js";
+import { preprocessFrequencyCodeModeInput } from "./topn-distinct-codemode-preprocess.js";
 
-export { preprocessFrequencyInput };
+export {
+  preprocessFrequencyDirectParams,
+  preprocessFrequencyCodeModeInput,
+  preprocessFrequencyCodeModeInput as preprocessFrequencyInput,
+};
 
 export {
   HistogramSchema,
@@ -55,50 +61,73 @@ export const StatsFrequencyOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess, required fields, or field-level .default(...)
-// so MCP tools/list exposes all properties and additionalProperties: false
-// without rejecting or clobbering aliases during MCP SDK pre-handler parsing.
+// without top-level z.preprocess, required fields, field-level .default(...),
+// or Code Mode coercers so MCP tools/list exposes all properties and
+// additionalProperties: false without rejecting or clobbering aliases.
 export const FrequencySchema = z
   .object({
-    ...statsTableAliasFields,
-    ...statsSingleColumnAliasFields,
-    column: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Column to count frequency"),
-    limit: LimitIntOptionalSchema.describe(
+    ...directTableAliasFields,
+    ...directSingleColumnAliasFields,
+    column: DirectOptString.describe("Column to count frequency"),
+    limit: DirectLimitInt.describe(
       "Maximum number of frequency buckets to return (1-1000, default: 20)",
     ),
-    n: LimitIntOptionalSchema.describe("Alias for limit"),
-    top: LimitIntOptionalSchema.describe("Alias for limit"),
-    count: LimitIntOptionalSchema.describe("Alias for limit"),
-    max: LimitIntOptionalSchema.describe("Alias for limit"),
-    maxResults: LimitIntOptionalSchema.describe("Alias for limit"),
-    maxRows: LimitIntOptionalSchema.describe("Alias for limit"),
-    ...statsWhereFields,
+    n: DirectLimitInt.describe("Alias for limit"),
+    top: DirectLimitInt.describe("Alias for limit"),
+    count: DirectLimitInt.describe("Alias for limit"),
+    max: DirectLimitInt.describe("Alias for limit"),
+    maxResults: DirectLimitInt.describe("Alias for limit"),
+    maxRows: DirectLimitInt.describe("Alias for limit"),
+    ...directWhereFields,
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_stats_frequency`. */
+export const FrequencyValidationSchema = z.preprocess(
+  preprocessFrequencyDirectParams,
+  FrequencySchema.extend({
+    table: z.string().trim().min(1).describe("Table name"),
+    column: z.string().trim().min(1).describe("Column to count frequency"),
+    limit: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.number().int().min(1).max(1000).optional().default(20),
+      )
+      .describe(
+        "Maximum number of frequency buckets to return (1-1000, default: 20)",
+      ),
+  }).strict(),
+);
+
 export const FrequencyPostPreprocessSchema = FrequencySchema.extend({
+  ...statsTableAliasFields,
+  ...statsSingleColumnAliasFields,
   table: z
     .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
     .describe("Table name"),
   column: z
     .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
     .describe("Column to count frequency"),
-  limit: z.preprocess(
-    coerceStatsNumber,
-    z
-      .number()
-      .int()
-      .min(1)
-      .max(1000)
-      .default(20)
-      .describe("Maximum number of frequency buckets to return"),
-  ),
+  limit: z
+    .preprocess(
+      coerceStatsNumber,
+      z.number().int().min(1).max(1000).optional().default(20),
+    )
+    .describe(
+      "Maximum number of frequency buckets to return (1-1000, default: 20)",
+    ),
+  n: LimitIntOptionalSchema.describe("Alias for limit"),
+  top: LimitIntOptionalSchema.describe("Alias for limit"),
+  count: LimitIntOptionalSchema.describe("Alias for limit"),
+  max: LimitIntOptionalSchema.describe("Alias for limit"),
+  maxResults: LimitIntOptionalSchema.describe("Alias for limit"),
+  maxRows: LimitIntOptionalSchema.describe("Alias for limit"),
+  whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
-export const FrequencyValidationSchema = z.preprocess(
-  preprocessFrequencyInput,
+/** Code Mode handler validation schema for `sqlite_stats_frequency`. */
+export const FrequencyCodeModeValidationSchema = z.preprocess(
+  preprocessFrequencyCodeModeInput,
   FrequencyPostPreprocessSchema,
 );
 

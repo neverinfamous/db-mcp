@@ -89,7 +89,7 @@ const DISTINCT_NON_SCALAR_KEYS = new Set<string>([
 
 function unwrapTopNDistinctCodeModeContainer(
   params: unknown,
-  methodName: "statsTopN" | "statsDistinct",
+  methodName: "statsTopN" | "statsDistinct" | "statsFrequency",
 ): unknown {
   if (hasDeepDirtyStatsValue(params, true)) {
     return INVALID_STATS_INPUT;
@@ -175,7 +175,7 @@ function normalizeTwoElementTableField(preObj: Record<string, unknown>): void {
 
 function normalizeSingleColStatCodeMode(
   raw: unknown,
-  methodName: "statsTopN" | "statsDistinct",
+  methodName: "statsTopN" | "statsDistinct" | "statsFrequency",
   snakeMap: Readonly<Record<string, string>>,
   aliasMap: Readonly<Record<string, string>>,
   nonScalarKeys: ReadonlySet<string>,
@@ -270,6 +270,17 @@ export function preprocessDistinctCodeModeInput(raw: unknown): unknown {
   return normalizeSingleColStatCodeMode(
     raw,
     "statsDistinct",
+    DISTINCT_SNAKE_ALIAS_MAP,
+    DISTINCT_ALIAS_MAP,
+    DISTINCT_NON_SCALAR_KEYS,
+  );
+}
+
+/** Code Mode preprocessor for `sqlite_stats_frequency`. */
+export function preprocessFrequencyCodeModeInput(raw: unknown): unknown {
+  return normalizeSingleColStatCodeMode(
+    raw,
+    "statsFrequency",
     DISTINCT_SNAKE_ALIAS_MAP,
     DISTINCT_ALIAS_MAP,
     DISTINCT_NON_SCALAR_KEYS,

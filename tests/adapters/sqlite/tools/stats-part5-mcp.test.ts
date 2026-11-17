@@ -4,7 +4,7 @@
  * End-to-end MCP protocol (`McpServer` + `InMemoryTransport`) and handler
  * regression tests for `sqlite_stats_summary` and `sqlite_stats_frequency`:
  * - `tools/list` schema strictness (`additionalProperties: false`, no required primary lock-in,
- *   no field-level default clobbering)
+ *   zero defaults/nulls, no field-level default clobbering)
  * - MCP `tools/call` preservation of table/columns/column/limit/schema/where aliases and `<` / `>` filters
  * - Edge cases: auto-discovered numeric columns, pure-text FTS5 / `WITHOUT ROWID` / `VIEW` handling,
  *   explicit non-numeric `{ column, error: "Not numeric" }` reporting, single-row & zero-row datasets,
@@ -12,12 +12,21 @@
  *   BLOB (`<Binary Data: N bytes>`) and >256-char surrogate-safe truncation
  * - Domain & validation errors: `DATABASE_NOT_FOUND`, `INVALID_IDENTIFIER`, `TABLE_NOT_FOUND`,
  *   `COLUMN_NOT_FOUND`, `UNSAFE_WHERE_CLAUSE`, `VALIDATION_ERROR`, and non-plain object rejection
+ * - Strict `context.isCodeMode === true` gating (direct MCP rejects Code Mode coercions,
+ *   containers, snake_case, dotted-table splitting, and argument swapping)
+ * - Native & WASM E2E MCP + Code Mode parity
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import {
+  SqliteAdapter as SqliteAdapterClass,
+  type SqliteAdapter as SqliteAdapterType,
+} from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import type { RequestContext } from "../../../../src/types/index.js";
@@ -26,6 +35,58 @@ import {
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect(
+    "default" in node,
+    `Schema node at ${path} must not define a default`,
+  ).toBe(false);
+  expect(
+    node["type"] === "null",
+    `Schema node at ${path} must not allow null type`,
+  ).toBe(false);
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Schema node at ${path} must not include null type`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
+
+async function createBackendAdapter(
+  backend: BackendKind,
+): Promise<{ adapter: SqliteAdapterType; cleanup: () => Promise<void> }> {
+  const adapter =
+    backend === "native"
+      ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+      : new SqliteAdapterClass();
+  await adapter.connect({
+    type: "sqlite",
+    connectionString: ":memory:",
+  });
+  return {
+    adapter,
+    cleanup: async () => {
+      if (adapter.isConnected()) {
+        await adapter.disconnect();
+      }
+    },
+  };
+}
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -143,6 +204,7 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
+    clearToolScopes();
   });
 
   it("should expose strict tools/list schemas over MCP without required primary lock-in", async () => {
@@ -155,6 +217,7 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
     expect(Object.keys(summaryTool?.inputSchema.properties ?? {}).length).toBe(
       26,
     );
+    assertNoDefaultOrNullSchema(summaryTool?.inputSchema);
 
     const freqTool = listed.tools.find(
       (t) => t.name === "sqlite_stats_frequency",
@@ -162,6 +225,7 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
     expect(freqTool?.inputSchema.additionalProperties).toBe(false);
     expect(freqTool?.inputSchema.required).toBeUndefined();
     expect(Object.keys(freqTool?.inputSchema.properties ?? {}).length).toBe(26);
+    assertNoDefaultOrNullSchema(freqTool?.inputSchema);
   });
 
   it("should accept documented aliases, < / > filters, pure-text/VIEW/FTS5/WITHOUT ROWID edge cases, and schema disambiguation in sqlite_stats_summary over MCP", async () => {
@@ -312,7 +376,7 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
       { value: null, frequency: 1 },
     ]);
 
-    // >256-char text truncation + BLOB formatting
+    // >256-char text truncation + BLOB formatting (via omitted-table dotted column)
     const freqLong = await callMcp("sqlite_stats_frequency", {
       name: "events_freq",
       valueColumn: "note",
@@ -327,7 +391,7 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
     expect(String(topNote).endsWith("... (truncated)")).toBe(true);
 
     const freqBlob = await callMcp("sqlite_stats_frequency", {
-      table: "events_freq.payload",
+      column: "events_freq.payload",
       count: 2,
     });
     assertNoUndefinedValues(freqBlob);
@@ -499,4 +563,293 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
     expect(freqUnsplitExplicit["success"]).toBe(false);
     expect(freqUnsplitExplicit["code"]).toBe("VALIDATION_ERROR");
   });
+
+  it("should gate Code Mode heuristics behind context.isCodeMode === true and reject dirty inputs in both modes", async () => {
+    for (const [toolName, payload, expectedCode] of [
+      ["sqlite_stats_summary", { table: "products.price" }, "TABLE_NOT_FOUND"],
+      [
+        "sqlite_stats_summary",
+        { table: "products.main", columns: ["price"] },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_stats_summary",
+        { table: "products", columns: ["main", "price"] },
+        "COLUMN_NOT_FOUND",
+      ],
+      [
+        "sqlite_stats_summary",
+        { schema: "temp", table: "products.price" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_stats_summary",
+        { table: "products", columns: "price, stock" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_summary",
+        { columns: ["products", "price"] },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_summary",
+        { table_name: "products", column_names: ["price"] },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_frequency",
+        { table: "products.category" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_frequency",
+        { table: "products.main", column: "category" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_stats_frequency",
+        { table: "products", column: "category", limit: "5" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_frequency",
+        { table_name: "products", column_name: "category" },
+        "VALIDATION_ERROR",
+      ],
+    ] as const) {
+      const mcpRes = await callMcp(toolName, payload);
+      expect(mcpRes["success"], JSON.stringify(payload)).toBe(false);
+      expect(mcpRes["code"], JSON.stringify(payload)).toBe(expectedCode);
+    }
+
+    const cmCtx: RequestContext = {
+      timestamp: new Date(),
+      requestId: "test-cm-p5-gated",
+      isCodeMode: true,
+    };
+    const cmTools = new Map<string, (params: unknown) => Promise<unknown>>();
+    for (const def of adapter.getToolDefinitions()) {
+      cmTools.set(def.name, (p) => def.handler(p, cmCtx));
+    }
+
+    const cmSumDot = await cmTools.get("sqlite_stats_summary")?.({
+      table: "products.price",
+    });
+    expect(isRecord(cmSumDot) && cmSumDot["success"]).toBe(true);
+
+    const cmSumSwap = await cmTools.get("sqlite_stats_summary")?.({
+      table: "products.main",
+      columns: ["price"],
+    });
+    expect(isRecord(cmSumSwap) && cmSumSwap["success"]).toBe(true);
+
+    const cmSumSnake = await cmTools.get("sqlite_stats_summary")?.({
+      table_name: "products",
+      column_names: "price, stock",
+    });
+    expect(isRecord(cmSumSnake) && cmSumSnake["success"]).toBe(true);
+
+    const cmFreqDot = await cmTools.get("sqlite_stats_frequency")?.({
+      table: "products.category",
+      limit: "2",
+    });
+    expect(isRecord(cmFreqDot) && cmFreqDot["success"]).toBe(true);
+    expect(isRecord(cmFreqDot) ? cmFreqDot["distinctValues"] : 0).toBe(4);
+
+    const cmFreqSwap = await cmTools.get("sqlite_stats_frequency")?.({
+      table: "products.main",
+      column: "category",
+    });
+    expect(isRecord(cmFreqSwap) && cmFreqSwap["success"]).toBe(true);
+
+    const dirtyArr = Object.assign(["price"], { extra: true });
+    const ownProtoSum: Record<string, unknown> = {
+      table: "products",
+      columns: ["price"],
+    };
+    Object.defineProperty(ownProtoSum, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+    });
+    const ownProtoFreq: Record<string, unknown> = {
+      table: "products",
+      column: "category",
+    };
+    Object.defineProperty(ownProtoFreq, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+    });
+
+    for (const dirty of [
+      new Date(),
+      { table: "products", columns: dirtyArr },
+      ownProtoSum,
+      { table: "products", columns: ["price"], [Symbol("k")]: 1 },
+    ]) {
+      const directErr = await directTools.get("sqlite_stats_summary")?.(dirty);
+      const cmErr = await cmTools.get("sqlite_stats_summary")?.(dirty);
+      expect(isRecord(directErr) && directErr["success"]).toBe(false);
+      expect(isRecord(directErr) ? directErr["code"] : "").toBe(
+        "VALIDATION_ERROR",
+      );
+      expect(isRecord(cmErr) && cmErr["success"]).toBe(false);
+      expect(isRecord(cmErr) ? cmErr["code"] : "").toBe("VALIDATION_ERROR");
+    }
+
+    for (const dirty of [
+      new Date(),
+      /regex/,
+      ownProtoFreq,
+      { table: "products", column: "category", [Symbol("k")]: 1 },
+    ]) {
+      const directErr = await directTools.get("sqlite_stats_frequency")?.(
+        dirty,
+      );
+      const cmErr = await cmTools.get("sqlite_stats_frequency")?.(dirty);
+      expect(isRecord(directErr) && directErr["success"]).toBe(false);
+      expect(isRecord(directErr) ? directErr["code"] : "").toBe(
+        "VALIDATION_ERROR",
+      );
+      expect(isRecord(cmErr) && cmErr["success"]).toBe(false);
+      expect(isRecord(cmErr) ? cmErr["code"] : "").toBe("VALIDATION_ERROR");
+    }
+  });
 });
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "Stats Tools Part 5 E2E MCP + Code Mode Parity (%s)",
+  (backend) => {
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    it("executes tools/list, Direct MCP, and Code Mode parity cleanly", async () => {
+      const { adapter, cleanup } = await createBackendAdapter(backend);
+      const mcpServer = new McpServer({
+        name: `e2e-stats-p5-${backend}`,
+        version: "1.0.0",
+      });
+      applyErrorPatch(mcpServer);
+      adapter.registerTools(mcpServer, {
+        raw: "stats,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["stats"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      const client = new Client({
+        name: `e2e-client-${backend}`,
+        version: "1.0.0",
+      });
+      await mcpServer.connect(serverTransport);
+      await client.connect(clientTransport);
+
+      try {
+        await adapter.executeWriteQuery(`
+          CREATE TABLE items (
+            id INTEGER PRIMARY KEY,
+            category TEXT,
+            price REAL,
+            stock INTEGER
+          )
+        `);
+        await adapter.executeWriteQuery(`
+          INSERT INTO items VALUES
+            (1, 'electronics', 100.0, 10),
+            (2, 'electronics', 200.0, 20),
+            (3, 'office', 50.0, 30),
+            (4, NULL, NULL, 0)
+        `);
+        await adapter.executeWriteQuery(
+          "CREATE TABLE kv_wr (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO kv_wr VALUES ('a', 'alpha')",
+        );
+
+        const listed = await client.listTools();
+        const sumTool = listed.tools.find(
+          (t) => t.name === "sqlite_stats_summary",
+        );
+        const freqTool = listed.tools.find(
+          (t) => t.name === "sqlite_stats_frequency",
+        );
+        expect(sumTool?.inputSchema.additionalProperties).toBe(false);
+        expect(sumTool?.inputSchema.required).toBeUndefined();
+        assertNoDefaultOrNullSchema(sumTool?.inputSchema);
+        expect(freqTool?.inputSchema.additionalProperties).toBe(false);
+        expect(freqTool?.inputSchema.required).toBeUndefined();
+        assertNoDefaultOrNullSchema(freqTool?.inputSchema);
+
+        const callMcp = async (
+          name: string,
+          args: Record<string, unknown>,
+        ): Promise<Record<string, unknown>> =>
+          extractToolPayload(await client.callTool({ name, arguments: args }));
+
+        const sumRes = await callMcp("sqlite_stats_summary", {
+          table: "items",
+          columns: ["price", "category"],
+        });
+        expect(sumRes["success"]).toBe(true);
+        expect(sumRes["summaries"]).toEqual([
+          { column: "price", count: 3, avg: 116.66666666666667, min: 50, max: 200 },
+          { column: "category", error: "Not numeric" },
+        ]);
+
+        const wrRes = await callMcp("sqlite_stats_summary", {
+          table: "kv_wr",
+        });
+        expect(wrRes).toEqual({
+          success: true,
+          table: "kv_wr",
+          summaries: [],
+        });
+
+        const freqRes = await callMcp("sqlite_stats_frequency", {
+          table: "items",
+          column: "category",
+          limit: 2,
+        });
+        expect(freqRes["success"]).toBe(true);
+        expect(freqRes["distinctValues"]).toBe(3);
+        expect(Array.isArray(freqRes["distribution"])).toBe(true);
+        expect((freqRes["distribution"] as unknown[]).length).toBe(2);
+
+        const gatedReject = await callMcp("sqlite_stats_frequency", {
+          table: "items.category",
+        });
+        expect(gatedReject["success"]).toBe(false);
+        expect(gatedReject["code"]).toBe("VALIDATION_ERROR");
+
+        const api = createSqliteApi(adapter.getToolDefinitions(), {
+          timestamp: new Date(),
+          requestId: `e2e-cm-p5-${backend}`,
+        });
+        const bindings = api.createSandboxBindings();
+        const stats = isRecord(bindings["stats"]) ? bindings["stats"] : {};
+        const sumFn = stats["summary"];
+        const freqFn = stats["frequency"];
+        expect(typeof sumFn).toBe("function");
+        expect(typeof freqFn).toBe("function");
+        if (typeof sumFn === "function" && typeof freqFn === "function") {
+          const cmSum = await sumFn("items", "price, stock");
+          expect(isRecord(cmSum) && cmSum["success"]).toBe(true);
+
+          const cmFreq = await freqFn("items.category", 2);
+          expect(isRecord(cmFreq) && cmFreq["success"]).toBe(true);
+          expect(isRecord(cmFreq) ? cmFreq["distinctValues"] : 0).toBe(3);
+        }
+      } finally {
+        await client.close();
+        await mcpServer.close();
+        await cleanup();
+      }
+    });
+  },
+);

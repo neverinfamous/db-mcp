@@ -34,11 +34,12 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsSummaryOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Summary Stats"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const resolvedTarget = await resolveSummaryTargetAndColumns(
           adapter,
           params,
+          context.isCodeMode === true,
         );
         const {
           input,

@@ -30,7 +30,7 @@ import {
 } from "./topn-distinct-target.js";
 
 export interface TopNDistinctResolutionConfig<T> {
-  methodName: "statsTopN" | "statsDistinct";
+  methodName: "statsTopN" | "statsDistinct" | "statsFrequency";
   limitKey: "n" | "limit";
   directPreprocess: (raw: unknown) => unknown;
   extractDirectDotted: (raw: unknown) => {

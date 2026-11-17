@@ -68,11 +68,11 @@ export const StatsDistinctOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const DirectOptString = z.preprocess(
+export const DirectOptString = z.preprocess(
   statsDirectNullToUndefined,
   z.string().optional(),
 );
-const DirectLimitInt = z.preprocess(
+export const DirectLimitInt = z.preprocess(
   statsDirectNullToUndefined,
   z.number().int().min(1).max(1000).optional(),
 );
@@ -80,17 +80,17 @@ const DirectOrderDirEnum = z.preprocess(
   statsDirectNullToUndefined,
   z.enum(["asc", "desc"]).optional(),
 );
-const DirectSelectColsArray = z.preprocess(
+export const DirectSelectColsArray = z.preprocess(
   statsDirectNullToUndefined,
   z.array(z.string().trim().min(1)).min(1).max(100).optional(),
 );
 
-const CodeModeOptString = z.preprocess(
+export const CodeModeOptString = z.preprocess(
   statsNullToUndefined,
   z.string().optional(),
 );
 
-const directTableAliasFields = {
+export const directTableAliasFields = {
   table: DirectOptString.describe("Table name"),
   tableName: DirectOptString.describe("Alias for table"),
   tbl: DirectOptString.describe("Alias for table"),
@@ -103,7 +103,7 @@ const directTableAliasFields = {
   alias: DirectOptString.describe("Alias for schema"),
 };
 
-const directSingleColumnAliasFields = {
+export const directSingleColumnAliasFields = {
   column: DirectOptString.describe("Column name"),
   columnName: DirectOptString.describe("Alias for column"),
   col: DirectOptString.describe("Alias for column"),
@@ -112,7 +112,7 @@ const directSingleColumnAliasFields = {
   targetColumn: DirectOptString.describe("Alias for column"),
 };
 
-const directWhereFields = {
+export const directWhereFields = {
   conditions: z
     .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
     .describe("Optional WHERE conditions"),

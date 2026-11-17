@@ -1062,7 +1062,7 @@ describe("Statistics Tools", () => {
 
       const singleAlias = (await tools.get("sqlite_stats_summary")?.({
         table: "dot.sum",
-        cols: "dot.sum.my.num, tag.col, big.val",
+        cols: ["dot.sum.my.num", "tag.col", "big.val"],
         where: { "tag.col": "a" },
       })) as {
         success: boolean;
@@ -1075,6 +1075,35 @@ describe("Statistics Tools", () => {
         "big.val",
       ]);
       expect(singleAlias.summaries[1]?.error).toBe("Not numeric");
+
+      const directCsvReject = (await tools.get("sqlite_stats_summary")?.({
+        table: "dot.sum",
+        cols: "dot.sum.my.num, tag.col, big.val",
+      })) as { success: boolean; code?: string };
+      expect(directCsvReject.success).toBe(false);
+      expect(directCsvReject.code).toBe("VALIDATION_ERROR");
+
+      const cmSummaryDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_stats_summary");
+      const cmCsvAlias = (await cmSummaryDef?.handler(
+        {
+          table: "dot.sum",
+          cols: "dot.sum.my.num, tag.col, big.val",
+          where: { "tag.col": "a" },
+        },
+        { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+      )) as {
+        success: boolean;
+        summaries: { column: string; count?: number; error?: string }[];
+      };
+      expect(cmCsvAlias.success).toBe(true);
+      expect(cmCsvAlias.summaries.map((s) => s.column)).toEqual([
+        "my.num",
+        "tag.col",
+        "big.val",
+      ]);
+      expect(cmCsvAlias.summaries[1]?.error).toBe("Not numeric");
 
       const emptyCols = (await tools.get("sqlite_stats_summary")?.({
         table: "sales",

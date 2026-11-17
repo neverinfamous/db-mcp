@@ -294,11 +294,11 @@ const isCondToken = (v: unknown): boolean =>
   isWhereLikeString(v);
 
 /**
- * Cycle-free positional tuple mapper for `sqlite_stats_top_n` and `sqlite_stats_distinct`.
+ * Cycle-free positional tuple mapper for `sqlite_stats_top_n`, `sqlite_stats_distinct`, and `sqlite_stats_frequency`.
  */
 export function mapTopNDistinctPositionalTuple(
   tupleArr: unknown[],
-  methodName: "statsTopN" | "statsDistinct",
+  methodName: "statsTopN" | "statsDistinct" | "statsFrequency",
 ): Record<string, unknown> {
   let args = [...tupleArr];
   if (args.length >= 2 && typeof args[0] === "string") {
@@ -331,7 +331,7 @@ export function mapTopNDistinctPositionalTuple(
   if (args[0] !== undefined) out["table"] = args[0];
   if (args[1] !== undefined) out["column"] = args[1];
 
-  if (methodName === "statsDistinct") {
+  if (methodName === "statsDistinct" || methodName === "statsFrequency") {
     if (args.length >= 3) {
       if (
         Array.isArray(args[2]) ||

@@ -76,7 +76,8 @@ export async function prepareSingleColumnCandidateParams(
 }> {
   const unwrappedRaw = unwrapStatsTupleOrMapParams(params, methodName);
   let unsplitTableOrColumnInput: string | undefined;
-  let candidateParams: unknown = params;
+  let candidateParams: unknown =
+    isRecord(unwrappedRaw) && unwrappedRaw !== params ? unwrappedRaw : params;
 
   if (isRecord(unwrappedRaw)) {
     const pickFirstNonBlank = (keys: readonly string[]): unknown => {
@@ -124,7 +125,7 @@ export async function prepareSingleColumnCandidateParams(
         rawSchema,
       );
       if (split !== null) {
-        const pre = preprocessFn(params);
+        const pre = preprocessFn(candidateParams);
         if (isRecord(pre)) {
           candidateParams = {
             ...pre,
@@ -145,7 +146,7 @@ export async function prepareSingleColumnCandidateParams(
         rawSchema,
       );
       if (split !== null) {
-        const pre = preprocessFn(params);
+        const pre = preprocessFn(candidateParams);
         if (isRecord(pre)) {
           candidateParams = {
             ...pre,

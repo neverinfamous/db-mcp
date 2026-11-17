@@ -1,9 +1,10 @@
 /**
- * Input Preprocessing & Alias Normalization for sqlite_stats_summary
+ * Code Mode Input Preprocessing & Alias Normalization for sqlite_stats_summary
  *
+ * Cycle-free Code Mode preprocessor (no imports from `codemode/` or `tools/`).
  * Resolves camelCase/snake_case parameter aliases, Code Mode positional tuples,
  * Map/Set containers, omitted-`table` column list promotion, CSV/JSON `columns`,
- * and rejects non-plain objects (`Date`, `RegExp`, `TypedArray`, `ArrayBuffer`).
+ * and rejects dirty containers, Symbols, own `__proto__`, and non-plain objects.
  */
 
 import { z } from "zod";
@@ -12,19 +13,23 @@ import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
   INVALID_STATS_INPUT,
-  isNonPlainStatsObject,
+  copySafeOwnStatsProps,
+  hasDeepDirtyStatsValue,
+} from "./basic-count-direct-preprocess.js";
+import {
+  isMapValue,
+  isSetValue,
+  mapCleanMapEntries,
   unwrapSingleStatsValue,
-  unwrapStatsContainer,
-} from "./basic-count-preprocess.js";
+} from "./basic-count-codemode-preprocess.js";
 import {
   cleanupBlankAliasesAndNormalizeWhere,
   isBlankIdentString,
-  isSetValue,
   isUnsetIdent,
   moveSnakeAliases,
   unpackTwoElementTableTuple,
 } from "./percentile-corr-coercion.js";
-import { coerceSelectColumns } from "./topn-distinct-preprocess.js";
+import { coerceSelectColumns } from "./topn-distinct-coercion.js";
 
 export const SUMMARY_COLUMNS_KEYS = [
   "columns",
@@ -90,6 +95,107 @@ const SummaryColumnsPreParseSchema = z.preprocess(
 const WHERE_EXPRESSION_RE =
   /[=<>!;]|--|\/\*|\b(?:is|in|like|glob|between|and|or|not|null)\b/i;
 
+const isSummaryWhereString = (v: unknown): boolean => {
+  if (typeof v !== "string") return false;
+  const trimmed = v.trim();
+  if (
+    (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.includes("{")) ||
+    (trimmed.startsWith("{") && trimmed.endsWith("}"))
+  ) {
+    return true;
+  }
+  return !/^["'`[].*["'`\]]$/.test(trimmed) && WHERE_EXPRESSION_RE.test(trimmed);
+};
+
+const isSummaryColsList = (v: unknown): boolean => {
+  if (Array.isArray(v)) return v.every((item) => typeof item === "string");
+  if (isSetValue(v)) {
+    return Array.from(v).every((item) => typeof item === "string");
+  }
+  return false;
+};
+
+function mapSummaryPositionalTuple(tupleArr: unknown[]): Record<string, unknown> {
+  if (tupleArr.length >= 2 && isSummaryColsList(tupleArr[0])) {
+    const out: Record<string, unknown> = { columns: tupleArr[0] };
+    if (typeof tupleArr[1] === "string" && !isSummaryWhereString(tupleArr[1])) {
+      out["table"] = tupleArr[1];
+      if (tupleArr[2] !== undefined) out["conditions"] = tupleArr[2];
+    } else if (tupleArr[1] !== undefined) {
+      out["conditions"] = tupleArr[1];
+    }
+    return out;
+  }
+  const out: Record<string, unknown> = {};
+  if (tupleArr[0] !== undefined) out["table"] = tupleArr[0];
+  if (
+    tupleArr.length === 2 &&
+    ((Array.isArray(tupleArr[1]) && !isSummaryColsList(tupleArr[1])) ||
+      (isRecord(tupleArr[1]) && !isSetValue(tupleArr[1])) ||
+      (isSetValue(tupleArr[1]) && !isSummaryColsList(tupleArr[1])) ||
+      isMapValue(tupleArr[1]) ||
+      isSummaryWhereString(tupleArr[1]))
+  ) {
+    out["conditions"] = tupleArr[1];
+    return out;
+  }
+  if (tupleArr[1] !== undefined) out["columns"] = tupleArr[1];
+  if (tupleArr[2] !== undefined) out["conditions"] = tupleArr[2];
+  return out;
+}
+
+function unwrapSummaryCodeModeContainer(params: unknown): unknown {
+  if (hasDeepDirtyStatsValue(params, true)) {
+    return INVALID_STATS_INPUT;
+  }
+  if (isMapValue(params)) {
+    return mapCleanMapEntries(params);
+  }
+  let tupleArr: unknown[] | undefined;
+  if (Array.isArray(params)) {
+    tupleArr = params;
+  } else if (isSetValue(params)) {
+    tupleArr = Array.from(params);
+  } else if (isRecord(params) && "table" in params) {
+    const tblVal = params["table"];
+    const restKeys = Object.keys(params).filter((k) => k !== "table");
+    if (restKeys.length === 0) {
+      if (Array.isArray(tblVal)) tupleArr = tblVal;
+      else if (isSetValue(tblVal)) tupleArr = Array.from(tblVal);
+      else if (isMapValue(tblVal)) return mapCleanMapEntries(tblVal);
+    } else if (isMapValue(tblVal)) {
+      const rest = copySafeOwnStatsProps(params);
+      Reflect.deleteProperty(rest, "table");
+      return { ...mapCleanMapEntries(tblVal), ...rest };
+    } else if (Array.isArray(tblVal) || isSetValue(tblVal)) {
+      const arr = Array.isArray(tblVal) ? tblVal : Array.from(tblVal);
+      if (
+        arr.length >= 3 ||
+        (arr.length === 2 && !arr.every((x) => typeof x === "string"))
+      ) {
+        const unwrapped = unwrapSummaryCodeModeContainer(arr);
+        if (isRecord(unwrapped)) {
+          const rest = copySafeOwnStatsProps(params);
+          Reflect.deleteProperty(rest, "table");
+          return { ...unwrapped, ...rest };
+        }
+      }
+    }
+  }
+  if (tupleArr === undefined) return params;
+  if (tupleArr.length === 0) return {};
+  if (tupleArr.length === 1) {
+    const single = tupleArr[0];
+    if (isMapValue(single)) return mapCleanMapEntries(single);
+    if (Array.isArray(single) || isSetValue(single)) {
+      return unwrapSummaryCodeModeContainer(single);
+    }
+    if (isRecord(single)) return copySafeOwnStatsProps(single);
+    return { table: single };
+  }
+  return mapSummaryPositionalTuple(tupleArr);
+}
+
 function normalizeTwoElementSummaryTableField(
   preObj: Record<string, unknown>,
 ): void {
@@ -135,23 +241,27 @@ function normalizeTwoElementSummaryTableField(
   }
 }
 
-export function preprocessSummaryInput(raw: unknown): unknown {
-  const unwrapped = unwrapStatsContainer(raw, "statsSummary");
-  if (unwrapped === INVALID_STATS_INPUT || isNonPlainStatsObject(unwrapped)) {
+/** Code Mode preprocessor for `sqlite_stats_summary`. */
+export function preprocessSummaryCodeModeInput(raw: unknown): unknown {
+  const unwrapped = unwrapSummaryCodeModeContainer(raw);
+  if (
+    unwrapped === INVALID_STATS_INPUT ||
+    hasDeepDirtyStatsValue(unwrapped, true)
+  ) {
     return INVALID_STATS_INPUT;
   }
   if (!isRecord(unwrapped)) {
     return unwrapped;
   }
 
-  const preObj: Record<string, unknown> = { ...unwrapped };
+  const preObj = copySafeOwnStatsProps(unwrapped);
   moveSnakeAliases(preObj, SUMMARY_SNAKE_ALIAS_MAP);
   normalizeTwoElementSummaryTableField(preObj);
 
   for (const key of Object.keys(preObj)) {
     if (!SUMMARY_NON_SCALAR_KEYS.has(key)) {
       const unwrappedField = unwrapSingleStatsValue(preObj[key]);
-      preObj[key] = isNonPlainStatsObject(unwrappedField)
+      preObj[key] = hasDeepDirtyStatsValue(unwrappedField, true)
         ? INVALID_STATS_INPUT
         : unwrappedField;
     }
@@ -161,7 +271,7 @@ export function preprocessSummaryInput(raw: unknown): unknown {
   if (!isRecord(moved)) {
     return moved;
   }
-  const obj: Record<string, unknown> = { ...moved };
+  const obj = copySafeOwnStatsProps(moved);
   cleanupBlankAliasesAndNormalizeWhere(obj, SUMMARY_ALIAS_MAP);
 
   const colsVal = obj["columns"];
@@ -218,4 +328,8 @@ export function preprocessSummaryInput(raw: unknown): unknown {
   }
 
   return obj;
+}
+
+export function preprocessSummaryInput(raw: unknown): unknown {
+  return preprocessSummaryCodeModeInput(raw);
 }

@@ -2,25 +2,57 @@
  * Stats Part 5 Schema & Preprocess Contract Tests
  *
  * Synchronous Zod schema and preprocessing tests for `sqlite_stats_summary`
- * and `sqlite_stats_frequency` (`SummaryStatsSchema` / `SummaryStatsValidationSchema`
- * and `FrequencySchema` / `FrequencyValidationSchema`):
+ * and `sqlite_stats_frequency` (`SummaryStatsSchema` / `SummaryStatsValidationSchema` /
+ * `SummaryStatsCodeModeValidationSchema` and `FrequencySchema` /
+ * `FrequencyValidationSchema` / `FrequencyCodeModeValidationSchema`):
  * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, field descriptions,
- *   no required lock-in, and no field-level `default` clobbering)
- * - Pre-parse + validation idempotency across aliases, `null` fallbacks, snake_case, and tuples
- * - `Map`, `Set`, tuple, CSV/JSON `columns`, omitted-`table` promotion, and wrapper coercion
+ *   no required lock-in, zero defaults/nulls, and no field-level `default` clobbering)
+ * - Direct MCP pre-parse + validation idempotency and strict Code Mode gating
+ * - Code Mode `Map`, `Set`, tuple, CSV/JSON `columns`, omitted-`table` promotion, and wrapper coercion
  * - Boundary rejection (`limit` `<= 0` or `> 1000`, `columns: []`, hex strings)
- * - Non-plain JS object (`Date`, `RegExp`, `Uint8Array`, `ArrayBuffer`) rejection
+ * - Dirty containers, Symbols, own `__proto__`, and non-plain JS object rejection in both modes
  */
 
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import {
+  FrequencyCodeModeValidationSchema,
   FrequencySchema,
   FrequencyValidationSchema,
+  SummaryStatsCodeModeValidationSchema,
   SummaryStatsSchema,
   SummaryStatsValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/stats.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect(
+    "default" in node,
+    `Schema node at ${path} must not define a default`,
+  ).toBe(false);
+  expect(
+    node["type"] === "null",
+    `Schema node at ${path} must not allow null type`,
+  ).toBe(false);
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Schema node at ${path} must not include null type`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
 
 describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
   it("should expose full MCP JSON Schema properties, descriptions, additionalProperties: false, and no default clobbering", () => {
@@ -28,6 +60,7 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
     expect(FrequencySchema._zod.def.type).toBe("object");
 
     const summaryJson = z.toJSONSchema(SummaryStatsSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(summaryJson);
     expect(summaryJson.type).toBe("object");
     expect(summaryJson.additionalProperties).toBe(false);
     expect(summaryJson.required).toBeUndefined();
@@ -51,6 +84,7 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
     }
 
     const freqJson = z.toJSONSchema(FrequencySchema, { io: "input" });
+    assertNoDefaultOrNullSchema(freqJson);
     expect(freqJson.type).toBe("object");
     expect(freqJson.additionalProperties).toBe(false);
     expect(freqJson.required).toBeUndefined();
@@ -74,7 +108,7 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
     }
   });
 
-  it("should preserve pre-parse + validation idempotency across aliases, null fallbacks, snake_case, and tuples", () => {
+  it("should preserve Direct MCP pre-parse + validation idempotency and gate Code Mode coercions", () => {
     for (const raw of [
       { tableName: "sales" },
       {
@@ -85,7 +119,7 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       },
       {
         name: "sales",
-        fields: "price, quantity",
+        fields: ["price", "quantity"],
         database: "main",
         condition: { category: "office" },
       },
@@ -93,13 +127,13 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
         table: null,
         tableName: "sales",
         columns: null,
-        columnNames: '["price", "quantity"]',
+        columnNames: ["price", "quantity"],
         schema: null,
         alias: "main",
         whereClause: null,
       },
       { columns: ["sales.price"] },
-      { column: "sales.price", schema: "temp" },
+      { columns: ["sales.price"], schema: "temp" },
     ]) {
       const preParsed = SummaryStatsSchema.parse(raw);
       expect(SummaryStatsValidationSchema.parse(preParsed)).toEqual(
@@ -107,8 +141,44 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       );
     }
 
+    for (const codeModeOnlySummary of [
+      { table: "sales", fields: "price, quantity" },
+      { table: "sales", columnNames: '["price", "quantity"]' },
+      { column: "sales.price", schema: "temp" },
+      { columns: ["sales", "price"] },
+      { table: ["main", "sales"] },
+      {
+        table_name: "sales",
+        column_names: ["price", "quantity"],
+        where_clause: "id = 1",
+      },
+      new Map<string, unknown>([
+        ["table", ["main", "sales"]],
+        ["columns", new Set(["price, quantity"])],
+      ]),
+    ]) {
+      expect(
+        SummaryStatsValidationSchema.safeParse(codeModeOnlySummary).success,
+      ).toBe(false);
+      expect(
+        SummaryStatsCodeModeValidationSchema.safeParse(codeModeOnlySummary)
+          .success,
+      ).toBe(true);
+    }
+    for (const strictSummaryRejected of [
+      { table: "sales", fields: "price, quantity" },
+      { table: "sales", columnNames: '["price", "quantity"]' },
+      { column: "sales.price", schema: "temp" },
+      { table: ["main", "sales"] },
+      { table_name: "sales", column_names: ["price", "quantity"] },
+    ]) {
+      expect(
+        SummaryStatsSchema.safeParse(strictSummaryRejected).success,
+      ).toBe(false);
+    }
+
     expect(
-      SummaryStatsValidationSchema.parse({
+      SummaryStatsCodeModeValidationSchema.parse({
         table_name: "sales",
         column_names: ["price", "quantity"],
         where_clause: "id = 1",
@@ -120,7 +190,7 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
     });
 
     expect(
-      SummaryStatsValidationSchema.parse(
+      SummaryStatsCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["table", ["main", "sales"]],
           ["columns", new Set(["price, quantity"])],
@@ -144,7 +214,7 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       {
         name: "sales",
         valueColumn: "category",
-        top: "10",
+        top: 10,
         database: "main",
         filter: [{ column: "id", operator: "=", value: 1 }],
       },
@@ -154,12 +224,11 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
         column: null,
         targetColumn: "category",
         limit: null,
-        maxResults: 8n,
+        maxResults: 8,
         schema: null,
         alias: "main",
         whereClause: null,
       },
-      { table: "sales.category", count: 3 },
       { column: "sales.category", maxRows: 4 },
     ]) {
       const preParsed = FrequencySchema.parse(raw);
@@ -168,8 +237,40 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       );
     }
 
+    for (const codeModeOnlyFreq of [
+      { table: "sales", column: "category", top: "10" },
+      { table: "sales", column: "category", maxResults: 8n },
+      { table: "sales.category", count: 3 },
+      { table: ["main", "sales"], column: "category" },
+      {
+        table_name: "sales",
+        target_column: "category",
+        max_rows: 15,
+        where_clause: "price > 0",
+      },
+      new Map<string, unknown>([
+        ["table", "sales"],
+        ["column", "category"],
+      ]),
+    ]) {
+      expect(
+        FrequencyValidationSchema.safeParse(codeModeOnlyFreq).success,
+      ).toBe(false);
+      expect(
+        FrequencyCodeModeValidationSchema.safeParse(codeModeOnlyFreq).success,
+      ).toBe(true);
+    }
+    for (const strictFreqRejected of [
+      { table: "sales", column: "category", top: "10" },
+      { table: "sales", column: "category", maxResults: 8n },
+      { table: ["main", "sales"], column: "category" },
+      { table_name: "sales", target_column: "category", max_rows: 15 },
+    ]) {
+      expect(FrequencySchema.safeParse(strictFreqRejected).success).toBe(false);
+    }
+
     expect(
-      FrequencyValidationSchema.parse({
+      FrequencyCodeModeValidationSchema.parse({
         table_name: "sales",
         target_column: "category",
         max_rows: 15,
@@ -183,7 +284,7 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
     });
 
     expect(
-      FrequencyValidationSchema.parse({
+      FrequencyCodeModeValidationSchema.parse({
         table: ["main", "sales"],
         column: "category",
       }),
@@ -195,13 +296,39 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
     });
   });
 
-  it("should reject boundary violations, unknown keys, and non-plain JS objects", () => {
+  it("should reject boundary violations, unknown keys, dirty containers, prototype keys, Symbols, and non-plain JS objects in both modes", () => {
+    const symKeyObj = { table: "sales", column: "category", [Symbol("s")]: 1 };
+    const ownProtoObj: Record<string, unknown> = {
+      table: "sales",
+      column: "category",
+    };
+    Object.defineProperty(ownProtoObj, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+    });
+    class CustomBox {
+      table = "sales";
+      column = "category";
+    }
+    const dirtyArr = Object.assign(["price"], { extra: true });
+    const dirtyMap = Object.assign(
+      new Map<string, unknown>([
+        ["table", "sales"],
+        ["column", "category"],
+      ]),
+      { extra: true },
+    );
+
     for (const badSummary of [
       {},
       { table: "   " },
       { table: "sales", columns: [] },
       { table: "sales", columns: "   " },
-      { table: "sales", columns: Array.from({ length: 101 }, (_, i) => `c${i}`) },
+      {
+        table: "sales",
+        columns: Array.from({ length: 101 }, (_, i) => `c${String(i)}`),
+      },
       { table: "sales", unexpectedKey: true },
       new Date(),
       /regex/,
@@ -212,10 +339,25 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", where: /x/ },
       { table: "sales", columns: new Date() },
       { table: "sales", columns: [new Date()] },
+      { table: "sales", [Symbol("k")]: 1 },
+      Object.defineProperty(
+        { table: "sales" },
+        "__proto__",
+        { value: { polluted: true }, enumerable: true, configurable: true },
+      ),
+      new CustomBox(),
+      { table: "sales", columns: dirtyArr },
+      dirtyMap,
+      [Symbol("bad")],
     ]) {
+      const label = Array.isArray(badSummary) ? "[array]" : String(badSummary);
       expect(
         SummaryStatsValidationSchema.safeParse(badSummary).success,
-        `Expected SummaryStatsValidationSchema to reject ${String(badSummary)}`,
+        `Expected SummaryStatsValidationSchema to reject ${label}`,
+      ).toBe(false);
+      expect(
+        SummaryStatsCodeModeValidationSchema.safeParse(badSummary).success,
+        `Expected SummaryStatsCodeModeValidationSchema to reject ${label}`,
       ).toBe(false);
     }
 
@@ -243,10 +385,20 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       [new Date()],
       { table: "sales", column: "category", conditions: new Date() },
       { table: "sales", column: "category", filter: new Uint8Array([1]) },
+      symKeyObj,
+      ownProtoObj,
+      new CustomBox(),
+      dirtyMap,
+      [Symbol("bad")],
     ]) {
+      const label = Array.isArray(badFreq) ? "[array]" : String(badFreq);
       expect(
         FrequencyValidationSchema.safeParse(badFreq).success,
-        `Expected FrequencyValidationSchema to reject ${String(badFreq)}`,
+        `Expected FrequencyValidationSchema to reject ${label}`,
+      ).toBe(false);
+      expect(
+        FrequencyCodeModeValidationSchema.safeParse(badFreq).success,
+        `Expected FrequencyCodeModeValidationSchema to reject ${label}`,
       ).toBe(false);
     }
 
