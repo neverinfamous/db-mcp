@@ -8,9 +8,11 @@ import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/n
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import {
   WindowRunningTotalSchema,
-  WindowRunningTotalValidationSchema,
+  WindowRunningTotalCodeModePostPreprocessSchema,
+  WindowRunningTotalCodeModeValidationSchema,
   WindowMovingAvgSchema,
-  WindowMovingAvgValidationSchema,
+  WindowMovingAvgCodeModePostPreprocessSchema,
+  WindowMovingAvgCodeModeValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/index.js";
 import type {
   RequestContext,
@@ -494,21 +496,41 @@ describe("Window Function Tools - Aggregate Edge Cases", () => {
     expect(maDotOrderPartWin.valueColumn).toBe("val");
     expect(maDotOrderPartWin.rows[1]?.moving_avg).toBe(150);
 
-    // 7. WASM dual-schema parity for schema-only table + dotted column/orderBy and quoted numbers
-    const wasmRtPreParsed = WindowRunningTotalSchema.parse({
+    // 7. WASM Direct strict rejection vs Code Mode dual-schema parity for schema-only table + dotted column/orderBy and quoted numbers
+    expect(
+      WindowRunningTotalSchema.safeParse({
+        table: "main",
+        column: "p9_edge.val",
+        orderBy: "id",
+        limit: "'3'",
+        offset: '"1"',
+      }).success,
+    ).toBe(false);
+
+    const wasmRtCodeParsed = WindowRunningTotalCodeModePostPreprocessSchema.parse({
       table: "main",
       column: "p9_edge.val",
       orderBy: "id",
       limit: "'3'",
       offset: '"1"',
     });
-    const wasmRtParsed = WindowRunningTotalValidationSchema.parse(wasmRtPreParsed);
+    const wasmRtParsed =
+      WindowRunningTotalCodeModeValidationSchema.parse(wasmRtCodeParsed);
     expect(wasmRtParsed.table).toBe("main.p9_edge");
     expect(wasmRtParsed.column).toBe("val");
     expect(wasmRtParsed.limit).toBe(3);
     expect(wasmRtParsed.offset).toBe(1);
 
-    const wasmMaPreParsed = WindowMovingAvgSchema.parse({
+    expect(
+      WindowMovingAvgSchema.safeParse({
+        table: "main",
+        column: "val",
+        orderBy: "p9_edge.id DESC",
+        windowSize: "'3'",
+      }).success,
+    ).toBe(false);
+
+    const wasmMaCodeParsed = WindowMovingAvgCodeModePostPreprocessSchema.parse({
       table: "main",
       column: "val",
       orderBy: "p9_edge.id DESC",
@@ -516,7 +538,8 @@ describe("Window Function Tools - Aggregate Edge Cases", () => {
       preceding: '"1"',
       following: "`0`",
     });
-    const wasmMaParsed = WindowMovingAvgValidationSchema.parse(wasmMaPreParsed);
+    const wasmMaParsed =
+      WindowMovingAvgCodeModeValidationSchema.parse(wasmMaCodeParsed);
     expect(wasmMaParsed.table).toBe("main.p9_edge");
     expect(wasmMaParsed.orderBy).toBe("id DESC");
     expect(wasmMaParsed.windowSize).toBe(3);

@@ -245,7 +245,7 @@ describe("Window Function Tools - Part 9 Shorthands & Edge Cases", () => {
         orderBy: "category",
         partitionBy: "name",
       },
-      mockContext,
+      { ...mockContext, isCodeMode: true },
     )) as { success: boolean; rows: { name: string; running_total: number }[] };
     expect(wasmRtRes.success).toBe(true);
     expect(wasmRtRes.rows[0]?.name).toBe("Item1");
@@ -258,7 +258,7 @@ describe("Window Function Tools - Part 9 Shorthands & Edge Cases", () => {
         partitionBy: "name",
         windowSize: 2,
       },
-      mockContext,
+      { ...mockContext, isCodeMode: true },
     )) as { success: boolean; rows: { name: string; moving_avg: number }[] };
     expect(wasmMaRes.success).toBe(true);
     expect(wasmMaRes.rows[0]?.name).toBe("Item1");
@@ -324,7 +324,7 @@ describe("Window Function Tools - Part 9 Shorthands & Edge Cases", () => {
         column: '"id ASC"',
         orderBy: '["category"]',
       },
-      mockContext,
+      { ...mockContext, isCodeMode: true },
     )) as { success: boolean; rows: { running_total: number }[] };
     expect(wasmRtRecovered.success).toBe(true);
     expect(wasmRtRecovered.rows.map((r) => r.running_total)).toEqual([10, 30, 30, 80]);

@@ -41,7 +41,7 @@ export function createRunningTotalTool(
     outputSchema: WindowRunningTotalOutputSchema,
     annotations: readOnly("Window Running Total"),
     requiredScopes: ["read"],
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
         const {
@@ -50,7 +50,11 @@ export function createRunningTotalTool(
           resolvedCol,
           orderByExpr,
           sanitizedPartition,
-        } = await resolveNativeRunningTotalTarget(adapter, params);
+        } = await resolveNativeRunningTotalTarget(
+          adapter,
+          params,
+          context.isCodeMode === true,
+        );
 
         const {
           columnList: columns,

@@ -2,169 +2,230 @@
  * Dual-Schema Contract & Preprocessing for sqlite_window_moving_avg and sqlite_stats_windowMovingAvg
  *
  * - `WindowMovingAvgSchema`: top-level `.strict()` ZodObject without top-level
- *   `z.preprocess`, required fields, or field-level `.default(...)` so MCP
- *   `tools/list` exposes all properties, descriptions, and `additionalProperties: false`.
- * - `WindowMovingAvgValidationSchema`: handler-side validation schema resolving
- *   camelCase/snake_case aliases, tuple/Map/Set inputs, dotted shorthands,
- *   sliding-frame parameters (`windowSize: 7` default, `preceding`, `following`),
- *   `limit: 20` default, and rejecting non-plain JS objects.
+ *   `z.preprocess`, required fields, field-level `.default(...)`, or Code Mode
+ *   coercions so MCP `tools/list` exposes all 74 properties, descriptions,
+ *   and `additionalProperties: false`.
+ * - `WindowMovingAvgValidationSchema`: Direct MCP validation schema resolving
+ *   documented camelCase aliases literally without Code Mode coercions or containers.
+ * - `WindowMovingAvgCodeModeValidationSchema`: Code Mode validation schema resolving
+ *   snake_case aliases, tuple/Map/Set inputs, dotted shorthands, and CSV/JSON lists.
  */
 
 import { z } from "zod";
-import { unwrapSingleStatsValue } from "./basic-count-preprocess.js";
+import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import { coerceStatsNumber } from "./percentile-corr-coercion.js";
-import { statsTableAliasFields, statsWhereFields } from "./topn-and-distinct.js";
+import { coerceSelectColumns } from "./topn-distinct-coercion.js";
 import {
-  WindowNonNegativeIntOptionalSchema,
-  WindowPositiveIntOptionalSchema,
-  createWindowCumulativeColumnAliasFields,
-  windowDirectionModifierAliasFields,
-  windowLimitAliasFields,
-  windowOffsetAliasFields,
-  windowOrderByAliasFields,
-  windowPartitionAliasFields,
-  windowSelectColumnsAliasFields,
-} from "./window-common-fields.js";
-import { coerceWindowClauseField } from "./window-row-number.js";
+  CodeModeOptString,
+  directTableAliasFields,
+  directWhereFields,
+} from "./topn-and-distinct.js";
+import { DirectWindowDirectionSchema } from "./window-row-number-direct-preprocess.js";
+import { coerceWindowClauseField } from "./window-row-number-codemode.js";
 import {
-  WINDOW_RUNNING_TOTAL_ALIAS_MAP,
-  WINDOW_RUNNING_TOTAL_SNAKE_ALIAS_MAP,
-  preprocessCumulativeWindowInput,
-  preprocessCumulativeWindowPreSplit,
+  DirectNonNegativeIntOptional,
+  DirectPositiveIntOptional,
+  WINDOW_MOVING_AVG_DIRECT_ALIAS_MAP,
+  preprocessWindowMovingAvgDirectParams,
+} from "./window-cumulative-direct-preprocess.js";
+import {
+  WINDOW_MOVING_AVG_ALIAS_MAP,
+  WINDOW_MOVING_AVG_SNAKE_ALIAS_MAP,
+  preprocessWindowMovingAvgInput,
+  preprocessWindowMovingAvgPreSplit,
+} from "./window-cumulative-codemode.js";
+import {
+  createDirectCumulativeColumnAliasFields,
+  directCumulativeSharedFields,
 } from "./window-running-total.js";
 
-export const WINDOW_MOVING_AVG_SNAKE_ALIAS_MAP: Readonly<
-  Record<string, string>
-> = {
-  ...WINDOW_RUNNING_TOTAL_SNAKE_ALIAS_MAP,
-  window_size: "windowSize",
-  preceding_rows: "precedingRows",
-  following_rows: "followingRows",
+export {
+  WINDOW_MOVING_AVG_ALIAS_MAP,
+  WINDOW_MOVING_AVG_DIRECT_ALIAS_MAP,
+  WINDOW_MOVING_AVG_SNAKE_ALIAS_MAP,
+  preprocessWindowMovingAvgDirectParams,
+  preprocessWindowMovingAvgInput,
+  preprocessWindowMovingAvgPreSplit,
 };
 
-export const WINDOW_MOVING_AVG_ALIAS_MAP: Readonly<Record<string, string>> = {
-  ...WINDOW_RUNNING_TOTAL_ALIAS_MAP,
-  window: "windowSize",
-  size: "windowSize",
-  period: "windowSize",
-  periods: "windowSize",
-  span: "windowSize",
-  k: "windowSize",
-  length: "windowSize",
-  precedingRows: "preceding",
-  before: "preceding",
-  lookback: "preceding",
-  followingRows: "following",
-  after: "following",
-  lookahead: "following",
-};
+const MovingAvgCodeModeSelectColsSchema = z.preprocess(
+  coerceSelectColumns,
+  z.array(z.string().trim().min(1)).min(1).optional(),
+);
 
-const MOVING_AVG_EXTRA_NULLABLE_KEYS = [
-  "windowSize",
-  "preceding",
-  "following",
-] as const;
-
-export function preprocessWindowMovingAvgPreSplit(raw: unknown): unknown {
-  return preprocessCumulativeWindowPreSplit(
-    raw,
-    "windowMovingAvg",
-    WINDOW_MOVING_AVG_SNAKE_ALIAS_MAP,
-    WINDOW_MOVING_AVG_ALIAS_MAP,
-    MOVING_AVG_EXTRA_NULLABLE_KEYS,
-  );
-}
-
-export function preprocessWindowMovingAvgInput(raw: unknown): unknown {
-  return preprocessCumulativeWindowInput(
-    preprocessWindowMovingAvgPreSplit(raw),
-  );
-}
-
+// [INVARIANT] Top-level `.strict()` ZodObject with no top-level z.preprocess,
+// no field-level .default(...), and no Code Mode coercions for strict MCP registration.
 export const WindowMovingAvgSchema = z
   .object({
-    ...statsTableAliasFields,
-    ...createWindowCumulativeColumnAliasFields(
+    ...directTableAliasFields,
+    ...createDirectCumulativeColumnAliasFields(
       "Numeric column to calculate moving average",
     ),
-    ...windowOrderByAliasFields,
-    ...windowDirectionModifierAliasFields,
-    windowSize: WindowPositiveIntOptionalSchema.describe(
+    orderBy: directCumulativeSharedFields.orderBy,
+    order: directCumulativeSharedFields.order,
+    sort: directCumulativeSharedFields.sort,
+    sortBy: directCumulativeSharedFields.sortBy,
+    orderColumn: directCumulativeSharedFields.orderColumn,
+    sortColumn: directCumulativeSharedFields.sortColumn,
+    direction: directCumulativeSharedFields.direction,
+    orderDirection: directCumulativeSharedFields.orderDirection,
+    sortOrder: directCumulativeSharedFields.sortOrder,
+    dir: directCumulativeSharedFields.dir,
+    windowSize: DirectPositiveIntOptional.describe(
       "Number of rows for moving average window including current row (default: 7)",
     ),
-    window: WindowPositiveIntOptionalSchema.describe("Alias for windowSize"),
-    size: WindowPositiveIntOptionalSchema.describe("Alias for windowSize"),
-    period: WindowPositiveIntOptionalSchema.describe("Alias for windowSize"),
-    periods: WindowPositiveIntOptionalSchema.describe("Alias for windowSize"),
-    span: WindowPositiveIntOptionalSchema.describe("Alias for windowSize"),
-    k: WindowPositiveIntOptionalSchema.describe("Alias for windowSize"),
-    length: WindowPositiveIntOptionalSchema.describe("Alias for windowSize"),
-    preceding: WindowNonNegativeIntOptionalSchema.describe(
+    window: DirectPositiveIntOptional.describe("Alias for windowSize"),
+    size: DirectPositiveIntOptional.describe("Alias for windowSize"),
+    period: DirectPositiveIntOptional.describe("Alias for windowSize"),
+    periods: DirectPositiveIntOptional.describe("Alias for windowSize"),
+    span: DirectPositiveIntOptional.describe("Alias for windowSize"),
+    k: DirectPositiveIntOptional.describe("Alias for windowSize"),
+    length: DirectPositiveIntOptional.describe("Alias for windowSize"),
+    preceding: DirectNonNegativeIntOptional.describe(
       "Number of preceding rows in the moving window",
     ),
-    precedingRows: WindowNonNegativeIntOptionalSchema.describe(
-      "Alias for preceding",
-    ),
-    before: WindowNonNegativeIntOptionalSchema.describe("Alias for preceding"),
-    lookback: WindowNonNegativeIntOptionalSchema.describe(
-      "Alias for preceding",
-    ),
-    following: WindowNonNegativeIntOptionalSchema.describe(
+    precedingRows: DirectNonNegativeIntOptional.describe("Alias for preceding"),
+    before: DirectNonNegativeIntOptional.describe("Alias for preceding"),
+    lookback: DirectNonNegativeIntOptional.describe("Alias for preceding"),
+    following: DirectNonNegativeIntOptional.describe(
       "Number of following rows in the moving window",
     ),
-    followingRows: WindowNonNegativeIntOptionalSchema.describe(
-      "Alias for following",
-    ),
-    after: WindowNonNegativeIntOptionalSchema.describe("Alias for following"),
-    lookahead: WindowNonNegativeIntOptionalSchema.describe(
-      "Alias for following",
-    ),
-    ...windowPartitionAliasFields,
-    ...windowSelectColumnsAliasFields,
-    ...windowLimitAliasFields,
-    ...windowOffsetAliasFields,
-    ...statsWhereFields,
+    followingRows: DirectNonNegativeIntOptional.describe("Alias for following"),
+    after: DirectNonNegativeIntOptional.describe("Alias for following"),
+    lookahead: DirectNonNegativeIntOptional.describe("Alias for following"),
+    partitionBy: directCumulativeSharedFields.partitionBy,
+    partition: directCumulativeSharedFields.partition,
+    partitionColumn: directCumulativeSharedFields.partitionColumn,
+    groupBy: directCumulativeSharedFields.groupBy,
+    groupByColumn: directCumulativeSharedFields.groupByColumn,
+    groupColumn: directCumulativeSharedFields.groupColumn,
+    selectColumns: directCumulativeSharedFields.selectColumns,
+    columns: directCumulativeSharedFields.columns,
+    includeColumns: directCumulativeSharedFields.includeColumns,
+    select: directCumulativeSharedFields.select,
+    returnColumns: directCumulativeSharedFields.returnColumns,
+    cols: directCumulativeSharedFields.cols,
+    fields: directCumulativeSharedFields.fields,
+    columnNames: directCumulativeSharedFields.columnNames,
+    selectColumn: directCumulativeSharedFields.selectColumn,
+    limit: directCumulativeSharedFields.limit,
+    n: directCumulativeSharedFields.n,
+    top: directCumulativeSharedFields.top,
+    max: directCumulativeSharedFields.max,
+    count: directCumulativeSharedFields.count,
+    maxResults: directCumulativeSharedFields.maxResults,
+    maxRows: directCumulativeSharedFields.maxRows,
+    offset: directCumulativeSharedFields.offset,
+    pageOffset: directCumulativeSharedFields.pageOffset,
+    skip: directCumulativeSharedFields.skip,
+    ...directWhereFields,
   })
   .strict();
 
-export const WindowMovingAvgPostPreprocessSchema = WindowMovingAvgSchema.extend({
-  table: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
-    .describe("Table name"),
-  column: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
-    .describe("Numeric column to calculate moving average"),
-  orderBy: z
-    .preprocess(coerceWindowClauseField, z.string().trim().min(1))
-    .describe("Column(s) to order by (usually date/time)"),
-  windowSize: z
-    .preprocess(
-      coerceStatsNumber,
-      z.number().int().min(1).optional().default(7),
-    )
-    .describe(
-      "Number of rows for moving average window including current row (default: 7)",
+export const WindowMovingAvgDirectPostPreprocessSchema =
+  WindowMovingAvgSchema.extend({
+    table: z.string().trim().min(1).describe("Table name"),
+    column: z
+      .string()
+      .trim()
+      .min(1)
+      .describe("Numeric column to calculate moving average"),
+    orderBy: z
+      .string()
+      .trim()
+      .min(1)
+      .describe("Column(s) to order by (usually date/time)"),
+    direction: DirectWindowDirectionSchema.describe(
+      "Optional sort direction modifier (e.g., 'ASC', 'DESC', 'NULLS FIRST')",
     ),
-  preceding: z
-    .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
-    .describe("Number of preceding rows in the moving window"),
-  following: z
-    .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
-    .describe("Number of following rows in the moving window"),
-  partitionBy: z
-    .preprocess(coerceWindowClauseField, z.string().trim().min(1).optional())
-    .describe("Optional column(s) to partition by"),
-  limit: z
-    .preprocess(
-      coerceStatsNumber,
-      z.number().int().min(1).max(1000).optional().default(20),
-    )
-    .describe("Maximum rows to return (1-1000, default: 20)"),
-}).strict();
+    windowSize: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.number().int().min(1).optional().default(7),
+      )
+      .describe(
+        "Number of rows for moving average window including current row (default: 7)",
+      ),
+    preceding: DirectNonNegativeIntOptional.describe(
+      "Number of preceding rows in the moving window",
+    ),
+    following: DirectNonNegativeIntOptional.describe(
+      "Number of following rows in the moving window",
+    ),
+    partitionBy: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.string().trim().min(1).optional(),
+      )
+      .describe("Optional column(s) to partition by"),
+    limit: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.number().int().min(1).max(1000).optional().default(20),
+      )
+      .describe("Maximum rows to return (1-1000, default: 20)"),
+  }).strict();
 
+/** Direct MCP handler validation schema for `sqlite_window_moving_avg` / `sqlite_stats_windowMovingAvg`. */
 export const WindowMovingAvgValidationSchema = z.preprocess(
+  preprocessWindowMovingAvgDirectParams,
+  WindowMovingAvgDirectPostPreprocessSchema,
+);
+
+export const WindowMovingAvgCodeModePostPreprocessSchema =
+  WindowMovingAvgSchema.extend({
+    table: z
+      .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+      .describe("Table name"),
+    column: z
+      .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+      .describe("Numeric column to calculate moving average"),
+    orderBy: z
+      .preprocess(coerceWindowClauseField, z.string().trim().min(1))
+      .describe("Column(s) to order by (usually date/time)"),
+    direction: DirectWindowDirectionSchema.describe(
+      "Optional sort direction modifier (e.g., 'ASC', 'DESC', 'NULLS FIRST')",
+    ),
+    windowSize: z
+      .preprocess(
+        coerceStatsNumber,
+        z.number().int().min(1).optional().default(7),
+      )
+      .describe(
+        "Number of rows for moving average window including current row (default: 7)",
+      ),
+    preceding: z
+      .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
+      .describe("Number of preceding rows in the moving window"),
+    following: z
+      .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
+      .describe("Number of following rows in the moving window"),
+    partitionBy: z
+      .preprocess(coerceWindowClauseField, z.string().trim().min(1).optional())
+      .describe("Optional column(s) to partition by"),
+    selectColumns: MovingAvgCodeModeSelectColsSchema.describe(
+      "Columns to include in result (default: up to 10 non-long-content columns)",
+    ),
+    limit: z
+      .preprocess(
+        coerceStatsNumber,
+        z.number().int().min(1).max(1000).optional().default(20),
+      )
+      .describe("Maximum rows to return (1-1000, default: 20)"),
+    offset: z
+      .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
+      .describe("Number of rows to skip"),
+    whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
+  }).strict();
+
+export const WindowMovingAvgPostPreprocessSchema =
+  WindowMovingAvgCodeModePostPreprocessSchema;
+
+/** Code Mode handler validation schema for `sqlite_window_moving_avg` / `sqlite_stats_windowMovingAvg`. */
+export const WindowMovingAvgCodeModeValidationSchema = z.preprocess(
   preprocessWindowMovingAvgInput,
-  WindowMovingAvgPostPreprocessSchema,
+  WindowMovingAvgCodeModePostPreprocessSchema,
 );
 
 export type WindowMovingAvgInput = z.infer<

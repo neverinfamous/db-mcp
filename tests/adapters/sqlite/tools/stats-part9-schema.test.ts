@@ -18,14 +18,18 @@ import { z } from "zod";
 import {
   WindowRunningTotalSchema,
   WindowRunningTotalValidationSchema,
+  WindowRunningTotalCodeModeValidationSchema,
   WindowMovingAvgSchema,
   WindowMovingAvgValidationSchema,
+  WindowMovingAvgCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/stats/advanced.js";
 import {
   RunningTotalSchema,
   RunningTotalValidationSchema,
+  RunningTotalCodeModeValidationSchema,
   MovingAverageSchema,
   MovingAverageValidationSchema,
+  MovingAverageCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite-native/tools/window/schemas.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 
@@ -37,9 +41,15 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
     expect(RunningTotalValidationSchema).toBe(
       WindowRunningTotalValidationSchema,
     );
+    expect(RunningTotalCodeModeValidationSchema).toBe(
+      WindowRunningTotalCodeModeValidationSchema,
+    );
     expect(MovingAverageSchema).toBe(WindowMovingAvgSchema);
     expect(MovingAverageValidationSchema).toBe(
       WindowMovingAvgValidationSchema,
+    );
+    expect(MovingAverageCodeModeValidationSchema).toBe(
+      WindowMovingAvgCodeModeValidationSchema,
     );
 
     const rtJson = z.toJSONSchema(WindowRunningTotalSchema, { io: "input" });
@@ -144,9 +154,6 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
         alias: "main",
         whereClause: null,
       },
-      { table: "sales.amount", orderBy: "id", dir: "DESC", count: 8 },
-      { column: "sales.amount", orderBy: "id ASC" },
-      { column: "amount", orderBy: "sales.id DESC" },
     ]) {
       const preParsed = WindowRunningTotalSchema.parse(raw);
       expect(WindowRunningTotalValidationSchema.parse(preParsed)).toEqual(
@@ -154,8 +161,46 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
       );
     }
 
+    // Direct MCP schema strictly rejects Code Mode coercions, containers, snake_case, and table.column splits
+    for (const codeModeOnlyRt of [
+      { table: "sales.amount", orderBy: "id", dir: "DESC", count: 8 },
+      { table: ["sales", "amount"], orderBy: "id" },
+      { table: "sales", column: "amount", orderBy: "id", limit: "5" },
+      {
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+        selectColumns: "id, amount",
+      },
+      {
+        table_name: "sales",
+        sum_column: "amount",
+        order_by: "id",
+      },
+      new Map<string, unknown>([
+        ["table", ["main", "sales"]],
+        ["valueColumn", "amount"],
+        ["orderBy", ["id", "created_at"]],
+      ]),
+    ]) {
+      expect(
+        WindowRunningTotalValidationSchema.safeParse(codeModeOnlyRt).success,
+      ).toBe(false);
+    }
+
+    // Code Mode validation preserves dotted splitting, snake_case, containers, and CSV lists
+    for (const raw of [
+      { table: "sales.amount", orderBy: "id", dir: "DESC", count: 8 },
+      { column: "sales.amount", orderBy: "id ASC" },
+      { column: "amount", orderBy: "sales.id DESC" },
+    ]) {
+      expect(
+        WindowRunningTotalCodeModeValidationSchema.parse(raw),
+      ).toMatchObject({ table: "sales" });
+    }
+
     expect(
-      WindowRunningTotalValidationSchema.parse({
+      WindowRunningTotalCodeModeValidationSchema.parse({
         table_name: "sales",
         sum_column: "amount",
         order_by: "id",
@@ -178,7 +223,7 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
     });
 
     expect(
-      WindowRunningTotalValidationSchema.parse(
+      WindowRunningTotalCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["table", ["main", "sales"]],
           ["valueColumn", "amount"],
@@ -194,7 +239,7 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
     });
 
     expect(
-      WindowRunningTotalValidationSchema.parse({
+      WindowRunningTotalCodeModeValidationSchema.parse({
         table: ["sales", "amount"],
         orderBy: "id",
       }),
@@ -246,7 +291,6 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
         n: 22,
         offset: null,
       },
-      { table: "sales.amount", orderBy: "id", size: 6 },
     ]) {
       const preParsed = WindowMovingAvgSchema.parse(raw);
       expect(WindowMovingAvgValidationSchema.parse(preParsed)).toEqual(
@@ -254,8 +298,41 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
       );
     }
 
+    for (const codeModeOnlyMa of [
+      { table: "sales.amount", orderBy: "id", size: 6 },
+      { table: "sales", column: "amount", orderBy: "id", windowSize: "3" },
+      {
+        table_name: "sales",
+        avg_column: "amount",
+        order_by: "id",
+        window_size: 4,
+      },
+      new Map<string, unknown>([
+        ["table", "sales"],
+        ["column", "amount"],
+        ["orderBy", "id"],
+      ]),
+    ]) {
+      expect(
+        WindowMovingAvgValidationSchema.safeParse(codeModeOnlyMa).success,
+      ).toBe(false);
+    }
+
     expect(
-      WindowMovingAvgValidationSchema.parse({
+      WindowMovingAvgCodeModeValidationSchema.parse({
+        table: "sales.amount",
+        orderBy: "id",
+        size: 6,
+      }),
+    ).toMatchObject({
+      table: "sales",
+      column: "amount",
+      orderBy: "id",
+      windowSize: 6,
+    });
+
+    expect(
+      WindowMovingAvgCodeModeValidationSchema.parse({
         table_name: "sales",
         avg_column: "amount",
         order_by: "id",
@@ -321,13 +398,49 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", column: "amount", orderBy: "id", dir: '""' },
       { table: "sales", column: "amount", direction: "INVALID" },
     ]) {
-      expect(
-        WindowRunningTotalValidationSchema.safeParse(invalidRt).success,
-      ).toBe(false);
+      const rtRes = WindowRunningTotalValidationSchema.safeParse(invalidRt);
+      expect(rtRes.success).toBe(false);
+      if (!rtRes.success) {
+        expect(rtRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+      const rtCodeRes =
+        WindowRunningTotalCodeModeValidationSchema.safeParse(invalidRt);
+      expect(rtCodeRes.success).toBe(false);
+      if (!rtCodeRes.success) {
+        expect(
+          rtCodeRes.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
     }
 
+    expect(
+      WindowRunningTotalValidationSchema.safeParse({
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+        dir: "'asc'",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      WindowRunningTotalCodeModeValidationSchema.parse({
+        table: "sales.amount",
+        orderBy: "id",
+        dir: "'asc'",
+      }).orderBy,
+    ).toBe("id ASC");
+
+    expect(
+      WindowMovingAvgCodeModeValidationSchema.parse({
+        table: "sales.amount",
+        orderBy: "id",
+        dir: "'asc'",
+      }).orderBy,
+    ).toBe("id ASC");
+
     for (const [validDirInput, expectedOrderBy] of [
-      [{ table: "sales.amount", orderBy: "id", dir: "'asc'" }, "id ASC"],
       [
         {
           table: "sales",
@@ -376,9 +489,21 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", column: "amount", orderBy: "id", dir: '""' },
       { table: "sales", column: "amount", orderBy: "id", bogusProp: true },
     ]) {
-      expect(WindowMovingAvgValidationSchema.safeParse(invalidMa).success).toBe(
-        false,
-      );
+      const maRes = WindowMovingAvgValidationSchema.safeParse(invalidMa);
+      expect(maRes.success).toBe(false);
+      if (!maRes.success) {
+        expect(maRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+      const maCodeRes =
+        WindowMovingAvgCodeModeValidationSchema.safeParse(invalidMa);
+      expect(maCodeRes.success).toBe(false);
+      if (!maCodeRes.success) {
+        expect(
+          maCodeRes.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
     }
 
     expect(

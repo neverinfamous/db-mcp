@@ -13,7 +13,7 @@ import {
 } from "./helpers.js";
 import { resolveSharedMovingAvgInput } from "./cumulative-resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import type { ToolDefinition } from "../../../../../types/index.js";
+import type { RequestContext, ToolDefinition } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
@@ -31,10 +31,14 @@ export function createWindowMovingAvgTool(
     outputSchema: WindowMovingAvgOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Window Moving Average"),
-    handler: async (params: unknown) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const { input, tableCheck, resolvedCol } =
-          await resolveSharedMovingAvgInput(adapter, params);
+          await resolveSharedMovingAvgInput(
+            adapter,
+            params,
+            context.isCodeMode === true,
+          );
         const queryParams: unknown[] = [];
 
         const table = formatStatTable(input.table, tableCheck);

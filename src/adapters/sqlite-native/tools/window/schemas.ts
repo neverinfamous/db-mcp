@@ -24,13 +24,19 @@ import {
 } from "../../../sqlite/schemas/stats/window-lag-lead.js";
 import {
   WindowRunningTotalSchema,
+  WindowRunningTotalDirectPostPreprocessSchema,
+  WindowRunningTotalCodeModePostPreprocessSchema,
   WindowRunningTotalPostPreprocessSchema,
   WindowRunningTotalValidationSchema,
+  WindowRunningTotalCodeModeValidationSchema,
 } from "../../../sqlite/schemas/stats/window-running-total.js";
 import {
   WindowMovingAvgSchema,
+  WindowMovingAvgDirectPostPreprocessSchema,
+  WindowMovingAvgCodeModePostPreprocessSchema,
   WindowMovingAvgPostPreprocessSchema,
   WindowMovingAvgValidationSchema,
+  WindowMovingAvgCodeModeValidationSchema,
 } from "../../../sqlite/schemas/stats/window-moving-avg.js";
 import {
   WindowNtileSchema,
@@ -59,11 +65,17 @@ export {
   WindowLagLeadValidationSchema as LagLeadValidationSchema,
   WindowLagLeadCodeModeValidationSchema as LagLeadCodeModeValidationSchema,
   WindowRunningTotalSchema as RunningTotalSchema,
+  WindowRunningTotalDirectPostPreprocessSchema as RunningTotalDirectPostPreprocessSchema,
+  WindowRunningTotalCodeModePostPreprocessSchema as RunningTotalCodeModePostPreprocessSchema,
   WindowRunningTotalPostPreprocessSchema as RunningTotalPostPreprocessSchema,
   WindowRunningTotalValidationSchema as RunningTotalValidationSchema,
+  WindowRunningTotalCodeModeValidationSchema as RunningTotalCodeModeValidationSchema,
   WindowMovingAvgSchema as MovingAverageSchema,
+  WindowMovingAvgDirectPostPreprocessSchema as MovingAverageDirectPostPreprocessSchema,
+  WindowMovingAvgCodeModePostPreprocessSchema as MovingAverageCodeModePostPreprocessSchema,
   WindowMovingAvgPostPreprocessSchema as MovingAveragePostPreprocessSchema,
   WindowMovingAvgValidationSchema as MovingAverageValidationSchema,
+  WindowMovingAvgCodeModeValidationSchema as MovingAverageCodeModeValidationSchema,
   WindowNtileSchema as NtileSchema,
   WindowNtilePostPreprocessSchema as NtilePostPreprocessSchema,
   WindowNtileValidationSchema as NtileValidationSchema,

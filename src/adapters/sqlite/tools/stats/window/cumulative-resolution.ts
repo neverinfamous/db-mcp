@@ -1,10 +1,9 @@
 /**
- * Shared Input Preprocessing & Explicit Schema Resolution for Cumulative Window Tools
- * (`sqlite_stats_windowRunningTotal`, `sqlite_stats_windowMovingAvg`, and native counterparts)
+ * Input & Target Resolution for `sqlite_stats_windowRunningTotal` and
+ * `sqlite_stats_windowMovingAvg`.
  *
- * Enforces `WindowRunningTotalValidationSchema` / `WindowMovingAvgValidationSchema`,
- * DB-aware dotted `table.column` splitting, and explicit `schema` validation
- * (`DATABASE_NOT_FOUND`, `INVALID_IDENTIFIER`, cross-schema `TABLE_NOT_FOUND`).
+ * Gates Code Mode container/positional/table-splitting/swapped-schema heuristics
+ * behind `isCodeMode === true`; Direct MCP validates documented inputs strictly.
  */
 
 import {
@@ -15,154 +14,119 @@ import {
   resolveDottedWithOptionalSchema,
   resolveExplicitStatsSchemaTarget,
 } from "../basic-count-target.js";
-import { resolveValueColumnWindowTarget } from "./resolution.js";
+import { resolveValueColumnWindowTarget } from "./value-column-resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import {
-  ResourceNotFoundError,
-  ValidationError,
-} from "../../../../../utils/errors/index.js";
+import { ValidationError } from "../../../../../utils/errors/index.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
-import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-preprocess.js";
-import { isUnsetIdent } from "../../../schemas/stats/percentile-corr-coercion.js";
+import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-direct-preprocess.js";
+import {
+  extractDirectCumulativeDottedContext,
+  preprocessWindowMovingAvgDirectParams,
+  preprocessWindowRunningTotalDirectParams,
+} from "../../../schemas/stats/window-cumulative-direct-preprocess.js";
 import {
   WindowMovingAvgValidationSchema,
   WindowRunningTotalValidationSchema,
-  preprocessWindowMovingAvgPreSplit,
-  preprocessWindowRunningTotalPreSplit,
-  splitRowNumberDottedRef,
-  wasCumulativeSelectColumnsSingleString,
   type WindowMovingAvgInput,
   type WindowRunningTotalInput,
 } from "../../../schemas/stats/advanced.js";
+import {
+  prepareCodeModeStatsCumulativeCandidate,
+  recoverStatsCumulativeExplicitSchemaErr,
+} from "./cumulative-recovery.js";
+
+const ORDER_MODIFIER_RE =
+  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
 
 export interface PreparedCumulativePreSplit {
-  rec: Record<string, unknown>;
   unsplitTableCandidate: string | undefined;
   unsplitMissingField: "column" | "orderBy";
   rawSelectColumnsWasSingleString: boolean;
 }
 
-export async function prepareCumulativePreSplitRecord(
+async function prepareDirectStatsCumulativeCandidate(
+  adapter: SqliteAdapter,
+  params: unknown,
+  methodName: "windowRunningTotal",
+): Promise<WindowRunningTotalInput>;
+async function prepareDirectStatsCumulativeCandidate(
+  adapter: SqliteAdapter,
+  params: unknown,
+  methodName: "windowMovingAvg",
+): Promise<WindowMovingAvgInput>;
+async function prepareDirectStatsCumulativeCandidate(
   adapter: SqliteAdapter,
   params: unknown,
   methodName: "windowRunningTotal" | "windowMovingAvg",
-): Promise<PreparedCumulativePreSplit> {
-  const rawSelectColumnsWasSingleString =
-    wasCumulativeSelectColumnsSingleString(params, methodName);
-  const pre =
+): Promise<WindowRunningTotalInput | WindowMovingAvgInput> {
+  const directPre =
     methodName === "windowMovingAvg"
-      ? preprocessWindowMovingAvgPreSplit(params)
-      : preprocessWindowRunningTotalPreSplit(params);
-  if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
-    if (methodName === "windowMovingAvg") {
-      WindowMovingAvgValidationSchema.parse(params);
-    } else {
-      WindowRunningTotalValidationSchema.parse(params);
-    }
+      ? preprocessWindowMovingAvgDirectParams(params)
+      : preprocessWindowRunningTotalDirectParams(params);
+  if (directPre === INVALID_STATS_INPUT) {
     throw new ValidationError(
-      `Invalid ${methodName} parameters`,
+      `Invalid ${methodName} parameters: expected plain object with valid values`,
       "VALIDATION_ERROR",
     );
   }
+  let candidateParams: unknown = directPre;
 
-  const rec: Record<string, unknown> = { ...pre };
-  let unsplitTableCandidate: string | undefined;
-  let unsplitMissingField: "column" | "orderBy" = "column";
+  const { hasTable, schemaHint, dottedCol, dottedOrderBy } =
+    extractDirectCumulativeDottedContext(params);
 
-  const splitRefWithDb = async (
-    rawVal: string,
-  ): Promise<{ table: string; column: string } | null> => {
-    const dbSplit = await resolveDottedWithOptionalSchema(
-      adapter,
-      rawVal.trim(),
-      rec["schema"],
-    );
-    return dbSplit ?? splitRowNumberDottedRef(rawVal);
-  };
-
-  const splitOrderRefWithDb = async (
-    rawVal: string,
-  ): Promise<{ table: string; column: string } | null> => {
-    const trimmed = rawVal.trim();
-    const modMatch =
-      /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
-        trimmed,
+  if (!hasTable && isRecord(directPre)) {
+    if (dottedCol !== undefined) {
+      const split = await resolveDottedWithOptionalSchema(
+        adapter,
+        dottedCol.trim(),
+        schemaHint,
+        false,
       );
-    const modSuffix = modMatch?.[1];
-    const baseRef = modMatch
-      ? trimmed.slice(0, modMatch.index).trim()
-      : trimmed;
-    const dbSplit = await resolveDottedWithOptionalSchema(
-      adapter,
-      baseRef,
-      rec["schema"],
-    );
-    if (dbSplit !== null) {
-      return {
-        table: dbSplit.table,
-        column: modSuffix ? `${dbSplit.column} ${modSuffix}` : dbSplit.column,
-      };
-    }
-    return splitRowNumberDottedRef(rawVal);
-  };
-
-  const isTableUnset = isUnsetIdent(rec["table"]);
-  const isColumnUnset = isUnsetIdent(rec["column"]);
-  const isOrderUnset = isUnsetIdent(rec["orderBy"]);
-
-  if (typeof rec["table"] === "string" && isColumnUnset) {
-    const split = await splitRefWithDb(rec["table"]);
-    if (split !== null) {
-      unsplitTableCandidate = rec["table"];
-      unsplitMissingField = "column";
-      rec["table"] = split.table;
-      rec["column"] = split.column;
-    }
-  } else if (typeof rec["column"] === "string" && isTableUnset) {
-    const split = await splitRefWithDb(rec["column"]);
-    if (split !== null) {
-      rec["table"] = split.table;
-      rec["column"] = split.column;
-    }
-  } else if (
-    typeof rec["table"] === "string" &&
-    !isColumnUnset &&
-    isOrderUnset
-  ) {
-    const split = await splitRefWithDb(rec["table"]);
-    if (split !== null) {
-      unsplitTableCandidate = rec["table"];
-      unsplitMissingField = "orderBy";
-      rec["table"] = split.table;
-      rec["orderBy"] = rec["column"];
-      rec["column"] = split.column;
+      if (split !== null) {
+        candidateParams = {
+          ...directPre,
+          table: split.table,
+          column: split.column,
+        };
+      }
+    } else if (dottedOrderBy !== undefined && !dottedOrderBy.includes(",")) {
+      const trimmed = dottedOrderBy.trim();
+      const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
+      const directOrderStr =
+        typeof directPre["orderBy"] === "string"
+          ? directPre["orderBy"].trim()
+          : "";
+      const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
+      const modSuffix = modMatch?.[1] ?? directModSuffix;
+      const baseRef = modMatch
+        ? trimmed.slice(0, modMatch.index).trim()
+        : trimmed;
+      const split = await resolveDottedWithOptionalSchema(
+        adapter,
+        baseRef,
+        schemaHint,
+        false,
+      );
+      if (split !== null) {
+        candidateParams = {
+          ...directPre,
+          table: split.table,
+          orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
+        };
+      }
     }
   }
 
-  if (
-    typeof rec["orderBy"] === "string" &&
-    !rec["orderBy"].includes(",") &&
-    isUnsetIdent(rec["table"])
-  ) {
-    const split = await splitOrderRefWithDb(rec["orderBy"]);
-    if (split !== null) {
-      rec["table"] = split.table;
-      rec["orderBy"] = split.column;
-    }
-  }
-
-  return {
-    rec,
-    unsplitTableCandidate,
-    unsplitMissingField,
-    rawSelectColumnsWasSingleString,
-  };
+  return methodName === "windowMovingAvg"
+    ? WindowMovingAvgValidationSchema.parse(candidateParams)
+    : WindowRunningTotalValidationSchema.parse(candidateParams);
 }
 
 async function resolveSharedCumulativeTargetWithSchema(
   adapter: SqliteAdapter,
   input: WindowRunningTotalInput | WindowMovingAvgInput,
-  prepared: Omit<PreparedCumulativePreSplit, "rec">,
+  prepared: PreparedCumulativePreSplit,
+  isCodeMode: boolean,
 ): Promise<{
   tableCheck: { schema: string; table: string };
   resolvedCol: string;
@@ -175,6 +139,7 @@ async function resolveSharedCumulativeTargetWithSchema(
         input.schema,
         input.table,
         input.column,
+        isCodeMode,
       );
       input.table = explicitTarget.effectiveTable;
       if (explicitTarget.effectiveColumn !== undefined) {
@@ -182,29 +147,14 @@ async function resolveSharedCumulativeTargetWithSchema(
       }
       tableCheck = explicitTarget.tableCheck;
     } catch (schemaErr: unknown) {
-      if (
-        prepared.unsplitTableCandidate !== undefined &&
-        schemaErr instanceof ResourceNotFoundError &&
-        schemaErr.code === "TABLE_NOT_FOUND"
-      ) {
-        let unsplitExists = false;
-        try {
-          await resolveExplicitStatsSchemaTarget(
-            adapter,
-            input.schema,
-            prepared.unsplitTableCandidate,
-            "*",
-          );
-          unsplitExists = true;
-        } catch {
-          // ignore
-        }
-        if (unsplitExists) {
-          throw new ValidationError(
-            `${prepared.unsplitMissingField}: Invalid input: expected string, received undefined`,
-            "VALIDATION_ERROR",
-          );
-        }
+      if (isCodeMode) {
+        return await recoverStatsCumulativeExplicitSchemaErr(
+          adapter,
+          input.schema,
+          prepared.unsplitTableCandidate,
+          prepared.unsplitMissingField,
+          schemaErr,
+        );
       }
       throw schemaErr;
     }
@@ -223,43 +173,106 @@ async function resolveSharedCumulativeTargetWithSchema(
     prepared.unsplitTableCandidate,
     prepared.unsplitMissingField,
     prepared.rawSelectColumnsWasSingleString,
+    isCodeMode,
   );
 }
 
 export async function resolveSharedRunningTotalInput(
   adapter: SqliteAdapter,
   params: unknown,
+  isCodeMode = false,
 ): Promise<{
   input: WindowRunningTotalInput;
   tableCheck: { schema: string; table: string };
   resolvedCol: string;
 }> {
-  const prepared = await prepareCumulativePreSplitRecord(
-    adapter,
-    params,
-    "windowRunningTotal",
-  );
-  const input = WindowRunningTotalValidationSchema.parse(prepared.rec);
+  let input: WindowRunningTotalInput;
+  let prepared: PreparedCumulativePreSplit;
+
+  // [INVARIANT] Gate Code Mode positional, container, snake_case, and
+  // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
+  if (isCodeMode) {
+    const codeModeRes = await prepareCodeModeStatsCumulativeCandidate(
+      adapter,
+      params,
+      "windowRunningTotal",
+    );
+    input = codeModeRes.input;
+    prepared = {
+      unsplitTableCandidate: codeModeRes.unsplitTableCandidate,
+      unsplitMissingField: codeModeRes.unsplitMissingField,
+      rawSelectColumnsWasSingleString:
+        codeModeRes.rawSelectColumnsWasSingleString,
+    };
+  } else {
+    input = await prepareDirectStatsCumulativeCandidate(
+      adapter,
+      params,
+      "windowRunningTotal",
+    );
+    prepared = {
+      unsplitTableCandidate: undefined,
+      unsplitMissingField: "column",
+      rawSelectColumnsWasSingleString: false,
+    };
+  }
+
   const { tableCheck, resolvedCol } =
-    await resolveSharedCumulativeTargetWithSchema(adapter, input, prepared);
+    await resolveSharedCumulativeTargetWithSchema(
+      adapter,
+      input,
+      prepared,
+      isCodeMode,
+    );
   return { input, tableCheck, resolvedCol };
 }
 
 export async function resolveSharedMovingAvgInput(
   adapter: SqliteAdapter,
   params: unknown,
+  isCodeMode = false,
 ): Promise<{
   input: WindowMovingAvgInput;
   tableCheck: { schema: string; table: string };
   resolvedCol: string;
 }> {
-  const prepared = await prepareCumulativePreSplitRecord(
-    adapter,
-    params,
-    "windowMovingAvg",
-  );
-  const input = WindowMovingAvgValidationSchema.parse(prepared.rec);
+  let input: WindowMovingAvgInput;
+  let prepared: PreparedCumulativePreSplit;
+
+  // [INVARIANT] Gate Code Mode positional, container, snake_case, and
+  // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
+  if (isCodeMode) {
+    const codeModeRes = await prepareCodeModeStatsCumulativeCandidate(
+      adapter,
+      params,
+      "windowMovingAvg",
+    );
+    input = codeModeRes.input;
+    prepared = {
+      unsplitTableCandidate: codeModeRes.unsplitTableCandidate,
+      unsplitMissingField: codeModeRes.unsplitMissingField,
+      rawSelectColumnsWasSingleString:
+        codeModeRes.rawSelectColumnsWasSingleString,
+    };
+  } else {
+    input = await prepareDirectStatsCumulativeCandidate(
+      adapter,
+      params,
+      "windowMovingAvg",
+    );
+    prepared = {
+      unsplitTableCandidate: undefined,
+      unsplitMissingField: "column",
+      rawSelectColumnsWasSingleString: false,
+    };
+  }
+
   const { tableCheck, resolvedCol } =
-    await resolveSharedCumulativeTargetWithSchema(adapter, input, prepared);
+    await resolveSharedCumulativeTargetWithSchema(
+      adapter,
+      input,
+      prepared,
+      isCodeMode,
+    );
   return { input, tableCheck, resolvedCol };
 }

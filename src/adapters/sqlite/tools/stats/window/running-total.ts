@@ -13,7 +13,7 @@ import {
 } from "./helpers.js";
 import { resolveSharedRunningTotalInput } from "./cumulative-resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import type { ToolDefinition } from "../../../../../types/index.js";
+import type { RequestContext, ToolDefinition } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
@@ -31,10 +31,14 @@ export function createWindowRunningTotalTool(
     outputSchema: WindowRunningTotalOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Window Running Total"),
-    handler: async (params: unknown) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const { input, tableCheck, resolvedCol } =
-          await resolveSharedRunningTotalInput(adapter, params);
+          await resolveSharedRunningTotalInput(
+            adapter,
+            params,
+            context.isCodeMode === true,
+          );
         const queryParams: unknown[] = [];
 
         const table = formatStatTable(input.table, tableCheck);

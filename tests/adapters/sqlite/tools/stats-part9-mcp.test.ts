@@ -19,6 +19,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { createWindowRunningTotalTool } from "../../../../src/adapters/sqlite/tools/stats/window/running-total.js";
 import { createWindowMovingAvgTool } from "../../../../src/adapters/sqlite/tools/stats/window/moving-avg.js";
 import { asSqliteAdapter } from "../../../../src/adapters/sqlite-native/adapter-capabilities.js";
@@ -156,6 +157,7 @@ describe("Stats Tools Part 9 (Window Running Total & Moving Average MCP Transpor
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -471,7 +473,9 @@ describe("Stats Tools Part 9 (Window Running Total & Moving Average MCP Transpor
       ["sqlite_window_moving_avg", { table: "ledger", column: "amount", orderBy: "id", dir: '""' }, "VALIDATION_ERROR"],
     ];
     for (const [toolName, args, expectedCode] of errorCases) {
-      expect((await callMcp(toolName, args))["code"]).toBe(expectedCode);
+      const payload = await callMcp(toolName, args);
+      expect(payload["code"]).toBe(expectedCode);
+      expect(String(payload["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     for (const [name, args] of [
@@ -481,18 +485,95 @@ describe("Stats Tools Part 9 (Window Running Total & Moving Average MCP Transpor
       expect((await client.callTool({ name, arguments: args })).isError).toBe(true);
     }
 
-    // 4. Shared/WASM schema & alias parity
+    // 4. Direct MCP strictly rejects Code Mode coercions, table.column splits, snake_case, and swapped schemas
+    for (const [name, args] of [
+      ["sqlite_window_running_total", { table: "ledger", column: "amount", orderBy: "id", limit: "5" }],
+      ["sqlite_window_running_total", { table: "ledger", column: "amount", orderBy: "id", selectColumns: "id, amount" }],
+      ["sqlite_window_moving_avg", { table: "ledger", column: "amount", orderBy: "id", windowSize: "3" }],
+      ["sqlite_window_running_total", { table: "ledger", column: "amount", orderBy: "id", table_name: "ledger" }],
+    ] as const) {
+      const res = await client.callTool({ name, arguments: args });
+      expect(res.isError).toBe(true);
+    }
+
+    for (const [name, args] of [
+      ["sqlite_window_running_total", { table: "ledger.amount", orderBy: "id" }],
+      ["sqlite_window_moving_avg", { table: "ledger.amount", orderBy: "id", windowSize: 3 }],
+      ["sqlite_window_running_total", { table: "ledger", column: "main", orderBy: "amount", partitionBy: "id" }],
+      ["sqlite_window_running_total", { table: "ledger", column: "amount", orderBy: "id", dir: "'asc'" }],
+    ] as const) {
+      const directErr = await callMcp(name, args);
+      expect(directErr["success"]).toBe(false);
+      expect(String(directErr["error"] ?? "")).not.toMatch(/received symbol/i);
+    }
+
+    // Omitted-table dotted target still resolves cleanly in Direct MCP
+    const directOmittedRt = await callMcp("sqlite_window_running_total", {
+      column: "ledger.amount",
+      orderBy: "id ASC",
+    });
+    expect(directOmittedRt["success"]).toBe(true);
+    const directOmittedMa = await callMcp("sqlite_window_moving_avg", {
+      column: "amount",
+      orderBy: "ledger.id ASC",
+      windowSize: 2,
+    });
+    expect(directOmittedMa["success"]).toBe(true);
+
+    // 5. Shared/WASM Direct vs Code Mode parity + clean direction errors (no symbol leak)
     const wasmRtDirErr = await statsRtTool.handler(
       { table: "ledger", column: "amount", orderBy: "id", direction: "INVALID" },
       ctx,
     );
     expect(isRecord(wasmRtDirErr) ? wasmRtDirErr["code"] : "").toBe("VALIDATION_ERROR");
+    expect(
+      String(isRecord(wasmRtDirErr) ? wasmRtDirErr["error"] : ""),
+    ).not.toMatch(/received symbol/i);
 
     const wasmMaDirErr = await statsMaTool.handler(
       { table: "ledger", column: "amount", orderBy: "id", dir: "SIDEWAYS" },
       ctx,
     );
     expect(isRecord(wasmMaDirErr) ? wasmMaDirErr["code"] : "").toBe("VALIDATION_ERROR");
+    expect(
+      String(isRecord(wasmMaDirErr) ? wasmMaDirErr["error"] : ""),
+    ).not.toMatch(/received symbol/i);
+
+    const wasmDirectTableSplitErr = await statsRtTool.handler(
+      { table: "ledger.amount", orderBy: "id" },
+      ctx,
+    );
+    expect(
+      isRecord(wasmDirectTableSplitErr)
+        ? wasmDirectTableSplitErr["success"]
+        : true,
+    ).toBe(false);
+
+    const codeCtx = { ...ctx, isCodeMode: true };
+    const wasmCodeModeRt = await statsRtTool.handler(
+      { table: "ledger.amount", orderBy: "id", selectColumns: "id, amount", limit: "3" },
+      codeCtx,
+    );
+    expect(isRecord(wasmCodeModeRt) ? wasmCodeModeRt["success"] : false).toBe(true);
+    expect(isRecord(wasmCodeModeRt) ? wasmCodeModeRt["rowCount"] : 0).toBe(3);
+
+    const wasmCodeModeMa = await statsMaTool.handler(
+      { table_name: "ledger", avg_column: "amount", order_by: "id", window_size: "2" },
+      codeCtx,
+    );
+    expect(isRecord(wasmCodeModeMa) ? wasmCodeModeMa["success"] : false).toBe(true);
+    expect(isRecord(wasmCodeModeMa) ? wasmCodeModeMa["windowSize"] : 0).toBe(2);
+
+    const wasmCodeModeDirErr = await statsMaTool.handler(
+      { table: "ledger", column: "amount", orderBy: "id", direction: "SIDEWAYS" },
+      codeCtx,
+    );
+    expect(
+      isRecord(wasmCodeModeDirErr) ? wasmCodeModeDirErr["code"] : "",
+    ).toBe("VALIDATION_ERROR");
+    expect(
+      String(isRecord(wasmCodeModeDirErr) ? wasmCodeModeDirErr["error"] : ""),
+    ).not.toMatch(/received symbol/i);
 
     const wasmRtDbErr = await statsRtTool.handler(
       { schema: "nonexistent_db", table: "ledger", column: "amount", orderBy: "id" },

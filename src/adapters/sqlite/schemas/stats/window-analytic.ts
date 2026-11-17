@@ -334,8 +334,12 @@ export const resolveWindowMovingAvgAliases = (raw: unknown): unknown => {
 
 export {
   WindowRunningTotalSchema,
+  WindowRunningTotalDirectPostPreprocessSchema,
+  WindowRunningTotalCodeModePostPreprocessSchema,
   WindowRunningTotalPostPreprocessSchema,
   WindowRunningTotalValidationSchema,
+  WindowRunningTotalCodeModeValidationSchema,
+  preprocessWindowRunningTotalDirectParams,
   preprocessWindowRunningTotalInput,
   preprocessWindowRunningTotalPreSplit,
   wasCumulativeSelectColumnsSingleString,
@@ -344,8 +348,12 @@ export {
 
 export {
   WindowMovingAvgSchema,
+  WindowMovingAvgDirectPostPreprocessSchema,
+  WindowMovingAvgCodeModePostPreprocessSchema,
   WindowMovingAvgPostPreprocessSchema,
   WindowMovingAvgValidationSchema,
+  WindowMovingAvgCodeModeValidationSchema,
+  preprocessWindowMovingAvgDirectParams,
   preprocessWindowMovingAvgInput,
   preprocessWindowMovingAvgPreSplit,
   type WindowMovingAvgInput,

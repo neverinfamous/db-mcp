@@ -41,7 +41,7 @@ export function createMovingAverageTool(
     outputSchema: WindowMovingAvgOutputSchema,
     annotations: readOnly("Window Moving Average"),
     requiredScopes: ["read"],
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
         const {
@@ -50,7 +50,11 @@ export function createMovingAverageTool(
           resolvedCol,
           orderByExpr,
           sanitizedPartition,
-        } = await resolveNativeMovingAvgTarget(adapter, params);
+        } = await resolveNativeMovingAvgTarget(
+          adapter,
+          params,
+          context.isCodeMode === true,
+        );
 
         const {
           columnList: columns,

@@ -166,7 +166,7 @@ describe("Window Function Tools - Aggregate", () => {
           n: 10,
           skip: 0,
         },
-        mockContext,
+        { ...mockContext, isCodeMode: true },
       )) as {
         success: boolean;
         rows: { "id.col": number; running_total: number }[];
