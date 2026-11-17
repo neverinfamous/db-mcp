@@ -591,8 +591,43 @@ describe("Text Helpers", () => {
         "INSERT INTO rep_trim_edge (id, txt, _version) VALUES (1, '  hello_old  ', 1)",
       );
 
-      // Derived table from 2-part column + Set column in text_trim
-      const derivedTrim = (await tools.get("sqlite_text_trim")?.({
+      // Direct MCP rejects Code Mode container/BigInt/positional/schema-first heuristics
+      const directSetTrimRejected = (await tools.get("sqlite_text_trim")?.({
+        columns: new Set(["rep_trim_edge.txt"]),
+        mode: "both",
+        conditions: { id: 1 },
+      })) as { success: boolean; code?: string };
+      expect(directSetTrimRejected.success).toBe(false);
+
+      const directDottedReplaceRejected = (await tools.get(
+        "sqlite_text_replace",
+      )?.({
+        table: "rep_trim_edge.txt",
+        column: "new",
+        search: "final",
+        replacement: "2",
+      })) as { success: boolean; code?: string };
+      expect(directDottedReplaceRejected.success).toBe(false);
+      expect(directDottedReplaceRejected.code).toBe("TABLE_NOT_FOUND");
+
+      const directAuxTrimRejected = (await tools.get("sqlite_text_trim")?.({
+        table: "temp",
+        column: "t_aux",
+        mode: "txt",
+      })) as { success: boolean; code?: string };
+      expect(directAuxTrimRejected.success).toBe(false);
+      expect(directAuxTrimRejected.code).toBe("VALIDATION_ERROR");
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      });
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      // Derived table from 2-part column + Set column in text_trim (Code Mode)
+      const derivedTrim = (await textApi["trim"]?.({
         columns: new Set(["rep_trim_edge.txt"]),
         mode: "both",
         conditions: { id: 1 },
@@ -603,8 +638,8 @@ describe("Text Helpers", () => {
       expect(derivedTrim.success).toBe(true);
       expect(derivedTrim.results[0]?.trimmed).toBe("hello_old");
 
-      // Derived table from 3-part column + single-element Array column in text_replace
-      const derivedReplace = (await tools.get("sqlite_text_replace")?.({
+      // Derived table from 3-part column + single-element Array column in text_replace (Code Mode)
+      const derivedReplace = (await textApi["replace"]?.({
         cols: ["main.rep_trim_edge.txt"],
         search: "old",
         replacement: "new",
@@ -618,7 +653,7 @@ describe("Text Helpers", () => {
       expect(derivedReplace.rowsAffected).toBe(1);
 
       // 5-arg positional string expectedVersion recovery when mis-mapped as (schema="rep_trim_edge", table="txt", column="new", search="final", replacement="2")
-      const stringVerRecovery = (await tools.get("sqlite_text_replace")?.({
+      const stringVerRecovery = (await textApi["replace"]?.({
         table: "rep_trim_edge.txt",
         column: "new",
         search: "final",
@@ -630,7 +665,7 @@ describe("Text Helpers", () => {
       expect(stringVerRecovery.success).toBe(true);
       expect(stringVerRecovery.rowsAffected).toBe(1);
 
-      // Attached-DB / schema-first 3-arg and 4-arg positional fallback in sqlite_text_trim
+      // Attached-DB / schema-first 3-arg and 4-arg positional fallback in text.trim (Code Mode)
       await adapter.executeWriteQuery(
         "CREATE TEMP TABLE t_aux (id INTEGER PRIMARY KEY, txt TEXT, left TEXT)",
       );
@@ -638,7 +673,7 @@ describe("Text Helpers", () => {
         "INSERT INTO temp.t_aux VALUES (1, '  **padded**  ', '  **col_named_left**  ')",
       );
 
-      const aux3ArgTrim = (await tools.get("sqlite_text_trim")?.({
+      const aux3ArgTrim = (await textApi["trim"]?.({
         table: "temp",
         column: "t_aux",
         mode: "txt",
@@ -649,7 +684,7 @@ describe("Text Helpers", () => {
       expect(aux3ArgTrim.success).toBe(true);
       expect(aux3ArgTrim.results[0]?.trimmed).toBe("**padded**");
 
-      const aux4ArgModeTrim = (await tools.get("sqlite_text_trim")?.({
+      const aux4ArgModeTrim = (await textApi["trim"]?.({
         table: "temp",
         column: "t_aux",
         mode: "txt",
@@ -661,7 +696,7 @@ describe("Text Helpers", () => {
       expect(aux4ArgModeTrim.success).toBe(true);
       expect(aux4ArgModeTrim.results[0]?.trimmed).toBe("**padded**  ");
 
-      const aux4ArgCharsTrim = (await tools.get("sqlite_text_trim")?.({
+      const aux4ArgCharsTrim = (await textApi["trim"]?.({
         table: "temp",
         column: "t_aux",
         mode: "txt",
@@ -674,7 +709,7 @@ describe("Text Helpers", () => {
       expect(aux4ArgCharsTrim.results[0]?.trimmed).toBe("padded");
 
       // Also when column is named after a valid trim mode ("left") on schema-first 3-arg call
-      const auxColNamedLeftTrim = (await tools.get("sqlite_text_trim")?.({
+      const auxColNamedLeftTrim = (await textApi["trim"]?.({
         table: "temp",
         column: "t_aux",
         mode: "left",
@@ -687,7 +722,7 @@ describe("Text Helpers", () => {
       expect(auxColNamedLeftTrim.results[0]?.trimmed).toBe("col_named_left");
 
       // Dot-qualified table.column in table field for trim and replace (omitted column or shifted search/replacement)
-      const qualifiedTblTrim = (await tools.get("sqlite_text_trim")?.({
+      const qualifiedTblTrim = (await textApi["trim"]?.({
         table: "temp.t_aux.txt",
         characters: " *",
       })) as {
@@ -697,7 +732,7 @@ describe("Text Helpers", () => {
       expect(qualifiedTblTrim.success).toBe(true);
       expect(qualifiedTblTrim.results[0]?.trimmed).toBe("padded");
 
-      const qualifiedTblReplace1 = (await tools.get("sqlite_text_replace")?.({
+      const qualifiedTblReplace1 = (await textApi["replace"]?.({
         table: "rep_trim_edge.txt",
         search: "final",
         replacement: "step1",
@@ -709,7 +744,7 @@ describe("Text Helpers", () => {
       expect(qualifiedTblReplace1.success).toBe(true);
       expect(qualifiedTblReplace1.rowsAffected).toBe(1);
 
-      const qualifiedTblReplace2 = (await tools.get("sqlite_text_replace")?.({
+      const qualifiedTblReplace2 = (await textApi["replace"]?.({
         table: "rep_trim_edge.txt",
         column: "step1",
         replacement: "step2",
@@ -721,7 +756,7 @@ describe("Text Helpers", () => {
       expect(qualifiedTblReplace2.success).toBe(true);
       expect(qualifiedTblReplace2.rowsAffected).toBe(1);
 
-      const qualifiedTblReplace3 = (await tools.get("sqlite_text_replace")?.({
+      const qualifiedTblReplace3 = (await textApi["replace"]?.({
         table: "main.rep_trim_edge.txt",
         column: "step2",
         search: "step3",

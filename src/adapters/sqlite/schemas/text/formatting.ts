@@ -24,17 +24,26 @@ export {
 } from "./formatting-split-concat.js";
 export {
   INVALID_REPLACE_TRIM_INPUT,
+  extractDirectReplaceTrimDottedContext,
+  preprocessReplaceDirectParams,
+  preprocessTrimDirectParams,
+} from "./replace-trim-direct-preprocess.js";
+export {
   preprocessReplaceToolInput,
   preprocessTrimToolInput,
 } from "./replace-trim-preprocess.js";
 export {
   TextReplaceSchema,
+  TextReplaceDirectPostPreprocessSchema,
   TextReplacePostPreprocessSchema,
   TextReplaceValidationSchema,
+  TextReplaceCodeModeValidationSchema,
   type TextReplaceInput,
   TextTrimSchema,
+  TextTrimDirectPostPreprocessSchema,
   TextTrimPostPreprocessSchema,
   TextTrimValidationSchema,
+  TextTrimCodeModeValidationSchema,
   type TextTrimInput,
 } from "./formatting-replace-trim.js";
 export * from "./formatting-transforms.js";

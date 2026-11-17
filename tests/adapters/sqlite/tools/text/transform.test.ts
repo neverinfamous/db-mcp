@@ -1033,7 +1033,41 @@ describe("Text Transform Tools", () => {
         "INSERT INTO aux_rep.items VALUES (1, 'old_val')",
       );
 
-      const repSchemaTableCol = (await tools.get("sqlite_text_replace")?.({
+      // Direct MCP rejects Code Mode schema-first/swapped-schema/tuple heuristics; Code Mode handles them
+      const directRepSchemaTableCol = (await tools.get("sqlite_text_replace")?.({
+        table: "aux_rep",
+        column: "items.name",
+        search: "old",
+        replacement: "mid",
+      })) as { success: boolean; code?: string };
+      expect(directRepSchemaTableCol.success).toBe(false);
+      expect(directRepSchemaTableCol.code).toBe("TABLE_NOT_FOUND");
+
+      const directRepSwappedSchema = (await tools.get("sqlite_text_replace")?.({
+        table: "aux_rep",
+        schema: "items",
+        column: "name",
+        search: "mid",
+        replacement: "final",
+      })) as { success: boolean; code?: string };
+      expect(directRepSwappedSchema.success).toBe(false);
+      expect(directRepSwappedSchema.code).toBe("DATABASE_NOT_FOUND");
+
+      const directRepTupleInTable = (await tools.get("sqlite_text_replace")?.({
+        table: ["aux_rep.items", "name", "final", "tuple"],
+      })) as { success: boolean; code?: string };
+      expect(directRepTupleInTable.success).toBe(false);
+      expect(directRepTupleInTable.code).toBe("VALIDATION_ERROR");
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      });
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const repSchemaTableCol = (await textApi["replace"]?.({
         table: "aux_rep",
         column: "items.name",
         search: "old",
@@ -1042,7 +1076,7 @@ describe("Text Transform Tools", () => {
       expect(repSchemaTableCol.success).toBe(true);
       expect(repSchemaTableCol.rowsAffected).toBe(1);
 
-      const repSwappedSchema = (await tools.get("sqlite_text_replace")?.({
+      const repSwappedSchema = (await textApi["replace"]?.({
         table: "aux_rep",
         schema: "items",
         column: "name",
@@ -1058,19 +1092,12 @@ describe("Text Transform Tools", () => {
       expect(verifyAuxRep.rows?.[0]?.name).toBe("final_val");
 
       // Tuple unwrapping in { table: [...] } and outer-quoted 3-part OCC string version
-      const repTupleInTable = (await tools.get("sqlite_text_replace")?.({
+      const repTupleInTable = (await textApi["replace"]?.({
         table: ["aux_rep.items", "name", "final", "tuple"],
       })) as { success: boolean; rowsAffected: number };
       expect(repTupleInTable.success).toBe(true);
       expect(repTupleInTable.rowsAffected).toBe(1);
 
-      const api = createSqliteApi(adapter.getToolDefinitions(), {
-        scopes: ["read", "write", "admin"],
-      });
-      const textApi = api.createSandboxBindings()["text"] as Record<
-        string,
-        (...args: unknown[]) => Promise<unknown>
-      >;
       const cmRepOuterQuoted3PartVer = (await textApi["replace"]?.(
         '"main.occ_rep.val"',
         "final",
@@ -1236,7 +1263,55 @@ describe("Text Transform Tools", () => {
         "INSERT INTO aux_trim.items VALUES (1, '  aux_val  ', '  left_col_val  ')",
       );
 
-      const trimSchemaTableCol = (await tools.get("sqlite_text_trim")?.({
+      // Direct MCP rejects Code Mode schema-first/swapped-schema/table.column->mode/tuple heuristics
+      const directTrimSchemaTableCol = (await tools.get("sqlite_text_trim")?.({
+        table: "aux_trim",
+        column: "items.name",
+        mode: "left",
+      })) as { success: boolean; code?: string };
+      expect(directTrimSchemaTableCol.success).toBe(false);
+      expect(directTrimSchemaTableCol.code).toBe("TABLE_NOT_FOUND");
+
+      const directTrimSwappedSchema = (await tools.get("sqlite_text_trim")?.({
+        table: "aux_trim",
+        schema: "items",
+        column: "name",
+      })) as { success: boolean; code?: string };
+      expect(directTrimSwappedSchema.success).toBe(false);
+      expect(directTrimSwappedSchema.code).toBe("DATABASE_NOT_FOUND");
+
+      const directTrimSwapped3Arg = (await tools.get("sqlite_text_trim")?.({
+        table: "items",
+        column: "aux_trim",
+        mode: "name",
+        characters: "right",
+      })) as { success: boolean; code?: string };
+      expect(directTrimSwapped3Arg.success).toBe(false);
+      expect(directTrimSwapped3Arg.code).toBe("VALIDATION_ERROR");
+
+      const directTrim2PartModeShift = (await tools.get("sqlite_text_trim")?.({
+        table: "texts.description",
+        column: "left",
+        conditions: { id: 5 },
+      })) as { success: boolean; code?: string };
+      expect(directTrim2PartModeShift.success).toBe(false);
+      expect(directTrim2PartModeShift.code).toBe("TABLE_NOT_FOUND");
+
+      const directTrimTupleInTable = (await tools.get("sqlite_text_trim")?.({
+        table: ["texts", "description", "left", " ", { id: 5 }],
+      })) as { success: boolean; code?: string };
+      expect(directTrimTupleInTable.success).toBe(false);
+      expect(directTrimTupleInTable.code).toBe("VALIDATION_ERROR");
+
+      const trimApi = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      });
+      const trimTextApi = trimApi.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const trimSchemaTableCol = (await trimTextApi["trim"]?.({
         table: "aux_trim",
         column: "items.name",
         mode: "left",
@@ -1247,7 +1322,7 @@ describe("Text Transform Tools", () => {
       expect(trimSchemaTableCol.success).toBe(true);
       expect(trimSchemaTableCol.results[0]?.trimmed).toBe("aux_val  ");
 
-      const trimSwappedSchema = (await tools.get("sqlite_text_trim")?.({
+      const trimSwappedSchema = (await trimTextApi["trim"]?.({
         table: "aux_trim",
         schema: "items",
         column: "name",
@@ -1258,7 +1333,7 @@ describe("Text Transform Tools", () => {
       expect(trimSwappedSchema.success).toBe(true);
       expect(trimSwappedSchema.results[0]?.trimmed).toBe("aux_val");
 
-      const trimSwapped3Arg = (await tools.get("sqlite_text_trim")?.({
+      const trimSwapped3Arg = (await trimTextApi["trim"]?.({
         table: "items",
         column: "aux_trim",
         mode: "name",
@@ -1270,7 +1345,7 @@ describe("Text Transform Tools", () => {
       expect(trimSwapped3Arg.success).toBe(true);
       expect(trimSwapped3Arg.results[0]?.trimmed).toBe("  aux_val");
 
-      const trimSwappedColNamedLeft = (await tools.get("sqlite_text_trim")?.({
+      const trimSwappedColNamedLeft = (await trimTextApi["trim"]?.({
         table: "items",
         column: "aux_trim",
         mode: "left",
@@ -1281,7 +1356,7 @@ describe("Text Transform Tools", () => {
       expect(trimSwappedColNamedLeft.success).toBe(true);
       expect(trimSwappedColNamedLeft.results[0]?.trimmed).toBe("left_col_val");
 
-      const trim3PartModeShift = (await tools.get("sqlite_text_trim")?.({
+      const trim3PartModeShift = (await trimTextApi["trim"]?.({
         table: "aux_trim.items.name",
         column: "right",
       })) as {
@@ -1291,9 +1366,7 @@ describe("Text Transform Tools", () => {
       expect(trim3PartModeShift.success).toBe(true);
       expect(trim3PartModeShift.results[0]?.trimmed).toBe("  aux_val");
 
-      const trim2PartTableColModeShift = (await tools.get(
-        "sqlite_text_trim",
-      )?.({
+      const trim2PartTableColModeShift = (await trimTextApi["trim"]?.({
         table: "texts.description",
         column: "left",
         conditions: { id: 5 },
@@ -1306,9 +1379,7 @@ describe("Text Transform Tools", () => {
         "Needs Trimming  ",
       );
 
-      const trim2PartTableColModeAndCharsShift = (await tools.get(
-        "sqlite_text_trim",
-      )?.({
+      const trim2PartTableColModeAndCharsShift = (await trimTextApi["trim"]?.({
         table: "texts.name",
         column: "left",
         mode: "A",
@@ -1322,9 +1393,7 @@ describe("Text Transform Tools", () => {
         "lice Smith",
       );
 
-      const trim3PartTableColModeAndCharsShift = (await tools.get(
-        "sqlite_text_trim",
-      )?.({
+      const trim3PartTableColModeAndCharsShift = (await trimTextApi["trim"]?.({
         table: '"main.texts.name"',
         column: "left",
         mode: "A",
@@ -1338,7 +1407,7 @@ describe("Text Transform Tools", () => {
         "lice Smith",
       );
 
-      const trimTupleInTable = (await tools.get("sqlite_text_trim")?.({
+      const trimTupleInTable = (await trimTextApi["trim"]?.({
         table: ["texts", "description", "left", " ", { id: 5 }],
       })) as {
         success: boolean;

@@ -27,9 +27,12 @@ import {
 } from "../../../../utils/errors/index.js";
 import {
   RegexReplaceOutputSchema,
+  TextReplaceCodeModeValidationSchema,
   TextReplaceSchema,
   TextReplaceValidationSchema,
+  extractDirectReplaceTrimDottedContext,
 } from "../../schemas/text.js";
+import { resolveDirectSingleColumnTarget } from "./regex-target.js";
 
 /**
  * Replace text in column
@@ -43,9 +46,12 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: RegexReplaceOutputSchema,
     requiredScopes: ["write"],
     annotations: write("Text Replace"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = TextReplaceValidationSchema.parse(params);
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? TextReplaceCodeModeValidationSchema.parse(params)
+          : TextReplaceValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         let tableStr = input.table;
@@ -54,96 +60,116 @@ export function createTextReplaceTool(adapter: SqliteAdapter): ToolDefinition {
         let replaceStr = input.replacement;
         let expectedVersion = input.expectedVersion;
 
-        // Validate and quote identifiers, then verify target column exists in table schema
-        const resolvedTarget = {
-          table: tableStr,
-          column: columnStr,
-          schema: input.schema,
-        };
         let tableCheck: Awaited<ReturnType<typeof validateTableExists>>;
-        try {
-          tableCheck = await resolveTextTableTarget(adapter, resolvedTarget);
-          tableStr = resolvedTarget.table;
-          columnStr = resolvedTarget.column;
-        } catch (err: unknown) {
-          // [INVARIANT] Explicit `schema` forbids 5-arg positional fallback so
-          // unknown schemas surface DATABASE_NOT_FOUND rather than TABLE_NOT_FOUND.
-          if (input.schema !== undefined) {
-            throw err;
-          }
-          let parsedTbl: ReturnType<typeof parseTableReference> | undefined;
+        let resolvedCol: string;
+
+        if (!isCodeMode) {
+          const resolved = await resolveDirectSingleColumnTarget(
+            adapter,
+            params,
+            {
+              table: tableStr,
+              column: columnStr,
+              schema: input.schema,
+            },
+            extractDirectReplaceTrimDottedContext,
+            false,
+          );
+          tableStr = resolved.table;
+          columnStr = resolved.column;
+          tableCheck = resolved.tableCheck;
+          resolvedCol = resolved.resolvedCol;
+        } else {
+          // Validate and quote identifiers, then verify target column exists in table schema
+          const resolvedTarget = {
+            table: tableStr,
+            column: columnStr,
+            schema: input.schema,
+          };
           try {
-            parsedTbl = parseTableReference(tableStr);
-            if (
-              parsedTbl.schema === undefined &&
-              unquoteIdentifier(tableStr.trim()) !== tableStr.trim()
-            ) {
-              const innerTbl = parseTableReference(
-                unquoteIdentifier(tableStr.trim()),
-              );
-              if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
-                parsedTbl = innerTbl;
-              }
+            tableCheck = await resolveTextTableTarget(adapter, resolvedTarget);
+            tableStr = resolvedTarget.table;
+            columnStr = resolvedTarget.column;
+          } catch (err: unknown) {
+            // [INVARIANT] Explicit `schema` forbids 5-arg positional fallback so
+            // unknown schemas surface DATABASE_NOT_FOUND rather than TABLE_NOT_FOUND.
+            if (input.schema !== undefined) {
+              throw err;
             }
-          } catch {
-            // Ignore parse error and rethrow original validation error
-          }
-          const cleanedVer = replaceStr
-            .trim()
-            .replace(/^["'`]+|["'`]+$/g, "")
-            .trim();
-          if (
-            parsedTbl?.schema !== undefined &&
-            expectedVersion === undefined &&
-            /^[+-]?\d+$/.test(cleanedVer) &&
-            Number.isSafeInteger(Number(cleanedVer))
-          ) {
+            let parsedTbl: ReturnType<typeof parseTableReference> | undefined;
             try {
-              const fallbackCheck = await validateTableExists(
-                adapter,
-                parsedTbl.schema,
-              );
-              expectedVersion = Number(cleanedVer);
-              replaceStr = searchStr;
-              searchStr = columnStr;
-              columnStr = parsedTbl.table;
-              tableStr = parsedTbl.schema;
-              tableCheck = fallbackCheck;
-            } catch {
-              const innerCol = parseTableReference(parsedTbl.table);
+              parsedTbl = parseTableReference(tableStr);
               if (
-                innerCol.schema !== undefined &&
-                innerCol.schema !== "" &&
-                innerCol.table !== ""
+                parsedTbl.schema === undefined &&
+                unquoteIdentifier(tableStr.trim()) !== tableStr.trim()
               ) {
-                try {
-                  const threePartTbl = `${quoteSingleIdentifier(parsedTbl.schema)}.${quoteSingleIdentifier(innerCol.schema)}`;
-                  const fallback3Check = await validateTableExists(
-                    adapter,
-                    threePartTbl,
-                  );
-                  expectedVersion = Number(cleanedVer);
-                  replaceStr = searchStr;
-                  searchStr = columnStr;
-                  columnStr = innerCol.table;
-                  tableStr = threePartTbl;
-                  tableCheck = fallback3Check;
-                } catch {
+                const innerTbl = parseTableReference(
+                  unquoteIdentifier(tableStr.trim()),
+                );
+                if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
+                  parsedTbl = innerTbl;
+                }
+              }
+            } catch {
+              // Ignore parse error and rethrow original validation error
+            }
+            const cleanedVer = replaceStr
+              .trim()
+              .replace(/^["'`]+|["'`]+$/g, "")
+              .trim();
+            if (
+              parsedTbl?.schema !== undefined &&
+              expectedVersion === undefined &&
+              /^[+-]?\d+$/.test(cleanedVer) &&
+              Number.isSafeInteger(Number(cleanedVer))
+            ) {
+              try {
+                const fallbackCheck = await validateTableExists(
+                  adapter,
+                  parsedTbl.schema,
+                );
+                expectedVersion = Number(cleanedVer);
+                replaceStr = searchStr;
+                searchStr = columnStr;
+                columnStr = parsedTbl.table;
+                tableStr = parsedTbl.schema;
+                tableCheck = fallbackCheck;
+              } catch {
+                const innerCol = parseTableReference(parsedTbl.table);
+                if (
+                  innerCol.schema !== undefined &&
+                  innerCol.schema !== "" &&
+                  innerCol.table !== ""
+                ) {
+                  try {
+                    const threePartTbl = `${quoteSingleIdentifier(parsedTbl.schema)}.${quoteSingleIdentifier(innerCol.schema)}`;
+                    const fallback3Check = await validateTableExists(
+                      adapter,
+                      threePartTbl,
+                    );
+                    expectedVersion = Number(cleanedVer);
+                    replaceStr = searchStr;
+                    searchStr = columnStr;
+                    columnStr = innerCol.table;
+                    tableStr = threePartTbl;
+                    tableCheck = fallback3Check;
+                  } catch {
+                    throw err;
+                  }
+                } else {
                   throw err;
                 }
-              } else {
-                throw err;
               }
+            } else {
+              throw err;
             }
-          } else {
-            throw err;
           }
+          resolvedCol = await validateColumnExists(
+            adapter,
+            tableStr,
+            columnStr,
+          );
         }
-        const resolvedCol = await validateColumnExists(
-          adapter,
-          tableStr,
-          columnStr,
-        );
 
         if (tableCheck.table.toLowerCase().startsWith("sqlite_")) {
           throw new ValidationError("Cannot modify system tables");

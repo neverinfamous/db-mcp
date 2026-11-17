@@ -18,6 +18,7 @@ import {
   getAttachedDatabaseNames,
   validateAdminSchemaIdentifier,
 } from "../admin/helpers.js";
+import { validateColumnExists as baseValidateColumnExists } from "../column-validation.js";
 import { validateTableExists } from "../table-validation.js";
 import {
   resolveTextTableTarget,
@@ -94,7 +95,11 @@ async function resolveDirectDottedColumn(
   adapter: SqliteAdapter,
   rawDottedCol: string,
   cleanSchema?: string,
+  allowImplicitRowid = true,
 ): Promise<{ table: string; column: string } | null> {
+  const colValidator = allowImplicitRowid
+    ? validateColumnExists
+    : baseValidateColumnExists;
   const candidates = [rawDottedCol];
   const unquoted = unquoteIdentifier(rawDottedCol);
   if (unquoted !== rawDottedCol) {
@@ -118,7 +123,7 @@ async function resolveDirectDottedColumn(
         await validateTableExists(adapter, qualifiedTable, false);
         firstTableMatch ??= { table: qualifiedTable, column: nextCol };
         try {
-          await validateColumnExists(adapter, qualifiedTable, nextCol);
+          await colValidator(adapter, qualifiedTable, nextCol);
           return { table: qualifiedTable, column: nextCol };
         } catch {
           // Table exists, but column itself may contain an earlier dot segment.
@@ -157,6 +162,63 @@ async function validateDirectSchema(
 }
 
 /**
+ * Direct MCP target resolution for single-column text tools without swapped-schema
+ * or dropped-parameter Code Mode heuristics.
+ */
+export async function resolveDirectSingleColumnTarget(
+  adapter: SqliteAdapter,
+  rawParams: unknown,
+  input: { schema?: string | undefined; table: string; column: string },
+  extractDottedContext: (raw: unknown) => {
+    hasTable: boolean;
+    schemaHint: string | undefined;
+    dottedCol: string | undefined;
+  } = extractDirectRegexDottedContext,
+  allowImplicitRowid = true,
+): Promise<ResolvedRegexTarget> {
+  const colValidator = allowImplicitRowid
+    ? validateColumnExists
+    : baseValidateColumnExists;
+  const cleanSchema = await validateDirectSchema(adapter, input.schema);
+  const dottedCtx = extractDottedContext(rawParams);
+  if (!dottedCtx.hasTable && dottedCtx.dottedCol !== undefined) {
+    const resolvedDotted = await resolveDirectDottedColumn(
+      adapter,
+      dottedCtx.dottedCol,
+      cleanSchema,
+      allowImplicitRowid,
+    );
+    if (resolvedDotted !== null) {
+      const tableCheck = await validateTableExists(
+        adapter,
+        resolvedDotted.table,
+        false,
+      );
+      const resolvedCol = await colValidator(
+        adapter,
+        resolvedDotted.table,
+        resolvedDotted.column,
+      );
+      return {
+        table: resolvedDotted.table,
+        column: resolvedDotted.column,
+        tableCheck,
+        resolvedCol,
+      };
+    }
+  }
+
+  const tableCheck = await validateTableExists(adapter, input.table, false);
+  const resolvedCol = await colValidator(adapter, input.table, input.column);
+  return {
+    table: input.table,
+    column: input.column,
+    tableCheck,
+    resolvedCol,
+  };
+}
+
+/**
  * Validate schema/table/column targets for single-column text tools
  * (`sqlite_regex_extract`, `sqlite_regex_match`, `sqlite_text_split`),
  * gating swapped schema fallback to Code Mode only.
@@ -182,46 +244,7 @@ export async function resolveRegexTarget(
     };
   }
 
-  const cleanSchema = await validateDirectSchema(adapter, input.schema);
-  const dottedCtx = extractDirectRegexDottedContext(rawParams);
-  if (!dottedCtx.hasTable && dottedCtx.dottedCol !== undefined) {
-    const resolvedDotted = await resolveDirectDottedColumn(
-      adapter,
-      dottedCtx.dottedCol,
-      cleanSchema,
-    );
-    if (resolvedDotted !== null) {
-      const tableCheck = await validateTableExists(
-        adapter,
-        resolvedDotted.table,
-        false,
-      );
-      const resolvedCol = await validateColumnExists(
-        adapter,
-        resolvedDotted.table,
-        resolvedDotted.column,
-      );
-      return {
-        table: resolvedDotted.table,
-        column: resolvedDotted.column,
-        tableCheck,
-        resolvedCol,
-      };
-    }
-  }
-
-  const tableCheck = await validateTableExists(adapter, input.table, false);
-  const resolvedCol = await validateColumnExists(
-    adapter,
-    input.table,
-    input.column,
-  );
-  return {
-    table: input.table,
-    column: input.column,
-    tableCheck,
-    resolvedCol,
-  };
+  return resolveDirectSingleColumnTarget(adapter, rawParams, input);
 }
 
 /**

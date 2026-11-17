@@ -1,20 +1,33 @@
 /**
- * Preprocessing & Alias Normalization for `sqlite_text_replace` and `sqlite_text_trim`.
+ * Code Mode Preprocessing & Alias Normalization for `sqlite_text_replace` and `sqlite_text_trim`.
  *
- * Bridges raw MCP / Code Mode / legacy / snake_case inputs into canonical
- * plain objects suitable for strict post-preprocess Zod validation while
- * preserving empty-string `replacement` values and rejecting non-plain JS objects.
+ * Cycle-free Code Mode preprocessor (no imports from `tools/` or `codemode/`).
+ * Bridges raw Code Mode arguments, positional tuples, `Set`/`Map` containers,
+ * `snake_case` / camelCase aliases, and dotted `table.column` shorthands into
+ * canonical `TextReplace` / `TextTrim` payloads while preserving empty-string
+ * `replacement`/`characters` values and rejecting dirty containers and non-plain JS objects.
  */
 
 import {
-  preprocessReplaceParams,
-  preprocessTrimParams,
-} from "../../tools/text/helpers-preprocess-formatting.js";
-import { preprocessTransformToolInput } from "./case-substring-preprocess.js";
-import { hasNonPlainObjectValue } from "./regex-preprocess.js";
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  applyCodeModeDottedShorthands,
+  hasDirtyCodeModeValue,
+  isSetInstance,
+} from "./regex-codemode-helpers.js";
+import { foldNonBlankSchemaIntoTable } from "./regex-direct-preprocess.js";
+import { promoteMissingStringAlias } from "./regex-preprocess.js";
+import {
+  applyCodeModeReplaceDottedShorthands,
+  applyCodeModeTrimDottedShorthands,
+  unwrapReplaceTrimContainer,
+} from "./replace-trim-codemode-helpers.js";
+import { INVALID_REPLACE_TRIM_INPUT } from "./replace-trim-direct-preprocess.js";
+import { normalizeCodeModeSplitConcatWhere } from "./split-concat-codemode-helpers.js";
 
-/** Sentinel emitted when input contains non-plain JS objects (`Date`, `RegExp`, TypedArray, `ArrayBuffer`). */
-export const INVALID_REPLACE_TRIM_INPUT = Symbol("INVALID_REPLACE_TRIM_INPUT");
+export { INVALID_REPLACE_TRIM_INPUT };
 
 const isSetLike = (val: unknown): val is Iterable<unknown> =>
   val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
@@ -23,10 +36,7 @@ const isMapLike = (val: unknown): val is Iterable<[unknown, unknown]> =>
   val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
 
 /**
- * Registration-layer number coercer for `sqlite_text_replace` and `sqlite_text_trim`.
- * Coerces `null`/blank strings to `undefined`, single-item arrays/Sets, `-0` to `0`,
- * and safe/finite integer strings/BigInts to `number` while preserving floats and
- * out-of-range numbers so post-preprocess handler validation emits structured `VALIDATION_ERROR`.
+ * Legacy helper retained for backward compatibility with schema imports.
  */
 export function coerceReplaceTrimRegNumber(rawVal: unknown): unknown {
   let val = rawVal;
@@ -67,16 +77,20 @@ export function coerceReplaceTrimRegNumber(rawVal: unknown): unknown {
 }
 
 /**
- * Registration-layer `conditions` preprocessor for `sqlite_text_replace` and `sqlite_text_trim`.
- * Converts `null` to `undefined`, rejects non-plain objects, unwraps `Set`/`Map`,
- * and leaves arrays (including `[]`), object maps, and SQL/JSON strings intact
- * so handler validation can normalize or emit structured `VALIDATION_ERROR`.
+ * Legacy helper retained for backward compatibility with schema imports.
  */
 export function coerceReplaceTrimConditionsReg(val: unknown): unknown {
   if (val === null || val === undefined) {
     return undefined;
   }
-  if (hasNonPlainObjectValue(val)) {
+  if (
+    hasDirtyCodeModeValue(
+      val,
+      false,
+      new Set<unknown>(),
+      false,
+    )
+  ) {
     return INVALID_REPLACE_TRIM_INPUT;
   }
   if (isSetLike(val)) {
@@ -88,7 +102,77 @@ export function coerceReplaceTrimConditionsReg(val: unknown): unknown {
   return val;
 }
 
-const BASE_REPLACE_TRIM_ALIASES_TO_DELETE: readonly string[] = [
+const REPLACE_ALIAS_MAP: Readonly<Record<string, string>> = {
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+  columns: "column",
+  columnNames: "column",
+  cols: "column",
+  fields: "column",
+  tableName: "table",
+  name: "table",
+  tbl: "table",
+  columnName: "column",
+  col: "column",
+  field: "column",
+  searchPattern: "search",
+  find: "search",
+  from: "search",
+  oldText: "search",
+  replaceWith: "replacement",
+  replace: "replacement",
+  with: "replacement",
+  newText: "replacement",
+  to: "replacement",
+  value: "replacement",
+  version: "expectedVersion",
+  condition: "conditions",
+  filter: "conditions",
+  where: "whereClause",
+};
+
+const TRIM_ALIAS_MAP: Readonly<Record<string, string>> = {
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+  columns: "column",
+  columnNames: "column",
+  cols: "column",
+  fields: "column",
+  tableName: "table",
+  name: "table",
+  tbl: "table",
+  columnName: "column",
+  col: "column",
+  field: "column",
+  side: "mode",
+  direction: "mode",
+  trimMode: "mode",
+  type: "mode",
+  chars: "characters",
+  char: "characters",
+  trimChars: "characters",
+  maxResults: "limit",
+  maxRows: "limit",
+  topK: "limit",
+  skip: "offset",
+  condition: "conditions",
+  filter: "conditions",
+  where: "whereClause",
+};
+
+const EMPTY_STRING_FALLBACK_CANONICALS = new Set([
+  "table",
+  "column",
+  "search",
+  "mode",
+  "schema",
+  "limit",
+  "offset",
+]);
+
+const BASE_ALIAS_KEYS: readonly string[] = [
   "tableName",
   "table_name",
   "name",
@@ -111,20 +195,8 @@ const BASE_REPLACE_TRIM_ALIASES_TO_DELETE: readonly string[] = [
   "where_clause",
 ];
 
-const REPLACE_SNAKE_TO_CAMEL: readonly (readonly [string, string])[] = [
-  ["table_name", "tableName"],
-  ["column_name", "columnName"],
-  ["column_names", "columnNames"],
-  ["where_clause", "whereClause"],
-  ["search_pattern", "searchPattern"],
-  ["old_text", "oldText"],
-  ["replace_with", "replaceWith"],
-  ["new_text", "newText"],
-  ["expected_version", "expectedVersion"],
-];
-
 const REPLACE_ALIAS_KEYS_TO_DELETE: readonly string[] = [
-  ...BASE_REPLACE_TRIM_ALIASES_TO_DELETE,
+  ...BASE_ALIAS_KEYS,
   "searchPattern",
   "search_pattern",
   "find",
@@ -143,20 +215,8 @@ const REPLACE_ALIAS_KEYS_TO_DELETE: readonly string[] = [
   "version",
 ];
 
-const TRIM_SNAKE_TO_CAMEL: readonly (readonly [string, string])[] = [
-  ["table_name", "tableName"],
-  ["column_name", "columnName"],
-  ["column_names", "columnNames"],
-  ["where_clause", "whereClause"],
-  ["max_results", "maxResults"],
-  ["max_rows", "maxRows"],
-  ["top_k", "topK"],
-  ["trim_mode", "trimMode"],
-  ["trim_chars", "trimChars"],
-];
-
 const TRIM_ALIAS_KEYS_TO_DELETE: readonly string[] = [
-  ...BASE_REPLACE_TRIM_ALIASES_TO_DELETE,
+  ...BASE_ALIAS_KEYS,
   "maxResults",
   "max_results",
   "maxRows",
@@ -175,79 +235,222 @@ const TRIM_ALIAS_KEYS_TO_DELETE: readonly string[] = [
   "trim_chars",
 ];
 
-/**
- * Normalize and clean raw `sqlite_text_replace` input for post-preprocess Zod validation.
- */
-export function preprocessReplaceToolInput(raw: unknown): unknown {
-  return preprocessTransformToolInput(raw, {
-    invalidSentinel: INVALID_REPLACE_TRIM_INPUT,
-    includeCommonSnakePairs: false,
-    preprocessFn: preprocessReplaceParams,
-    snakePairs: REPLACE_SNAKE_TO_CAMEL,
-    stringAliases: [
-      ["table", ["tableName", "table_name", "name", "tbl"]],
-      ["column", ["columnName", "column_name", "col", "field"]],
-      ["schema", ["database", "db", "alias"]],
-      [
-        "search",
-        ["searchPattern", "search_pattern", "find", "from", "oldText", "old_text"],
-      ],
-    ],
-    valueAliases: [
-      [
-        "replacement",
-        [
-          "replaceWith",
-          "replace_with",
-          "replace",
-          "with",
-          "newText",
-          "new_text",
-          "to",
-          "value",
-        ],
-      ],
-      ["conditions", ["condition", "filter"]],
-      ["expectedVersion", ["expected_version", "version"]],
-    ],
-    aliasKeysToDelete: REPLACE_ALIAS_KEYS_TO_DELETE,
-    optionalKeys: ["schema", "conditions", "whereClause", "expectedVersion"],
-  });
+function unwrapSingleScalarString(
+  normalized: Record<string, unknown>,
+  key: string,
+  aliasKeyToDelete?: string,
+): void {
+  const raw = normalized[key];
+  if (raw === undefined) return;
+  const arr = isSetInstance(raw)
+    ? Array.from(raw)
+    : Array.isArray(raw)
+      ? raw
+      : undefined;
+  if (arr?.length === 1 && typeof arr[0] === "string") {
+    normalized[key] = arr[0];
+  }
+  if (
+    aliasKeyToDelete !== undefined &&
+    typeof normalized[key] === "string" &&
+    normalized[aliasKeyToDelete] !== undefined &&
+    typeof normalized[aliasKeyToDelete] !== "string"
+  ) {
+    Reflect.deleteProperty(normalized, aliasKeyToDelete);
+  }
+}
+
+function normalizeCodeModeReplaceTrimCore(
+  unwrapped: unknown,
+  mode: "replace" | "trim",
+): Record<string, unknown> | undefined {
+  if (!isRecord(unwrapped)) return undefined;
+
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(unwrapped)) {
+    out[k] = v;
+  }
+  for (const [k, v] of Object.entries(unwrapped)) {
+    const camelKey = k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase());
+    out[camelKey] ??= v;
+  }
+
+  const aliasMap = mode === "replace" ? REPLACE_ALIAS_MAP : TRIM_ALIAS_MAP;
+  for (const [alias, canonical] of Object.entries(aliasMap)) {
+    const cur = out[canonical];
+    const isReplaceSearch = canonical === "search" && mode === "replace";
+    const isCurEmpty =
+      cur === undefined ||
+      (cur === null && out[alias] !== null) ||
+      (typeof cur === "string" &&
+        (isReplaceSearch ? cur.length === 0 : cur.trim() === "") &&
+        EMPTY_STRING_FALLBACK_CANONICALS.has(canonical));
+    const aliasVal = out[alias];
+    const isAliasEmptyStr =
+      typeof aliasVal === "string" &&
+      (canonical === "replacement" || canonical === "characters"
+        ? false
+        : isReplaceSearch
+          ? aliasVal.length === 0
+          : aliasVal.trim() === "");
+    if (
+      isCurEmpty &&
+      aliasVal !== undefined &&
+      aliasVal !== null &&
+      !isAliasEmptyStr
+    ) {
+      out[canonical] = aliasVal;
+    }
+  }
+
+  unwrapSingleScalarString(out, "table", "tableName");
+  unwrapSingleScalarString(out, "column", "columnName");
+  for (const k of ["schema", "mode", "search"] as const) {
+    unwrapSingleScalarString(out, k);
+  }
+
+  applyCodeModeDottedShorthands(out, false);
+
+  if (mode === "replace") {
+    applyCodeModeReplaceDottedShorthands(out);
+  } else {
+    applyCodeModeTrimDottedShorthands(out);
+  }
+
+  if (
+    typeof out["schema"] === "string" &&
+    typeof out["table"] === "string" &&
+    out["table"].trim() !== ""
+  ) {
+    const rawSchemaTrimmed = out["schema"].trim();
+    if (
+      (rawSchemaTrimmed === "" ||
+        unquoteIdentifier(rawSchemaTrimmed).trim() === "") &&
+      !/^""\s*\./.test(out["table"].trim())
+    ) {
+      out["table"] = `"".${out["table"].trim()}`;
+    } else {
+      foldNonBlankSchemaIntoTable(out);
+    }
+  }
+
+  normalizeCodeModeSplitConcatWhere(out);
+
+  return out;
 }
 
 /**
- * Normalize and clean raw `sqlite_text_trim` input for post-preprocess Zod validation.
+ * Code Mode preprocessor for `sqlite_text_replace`.
+ */
+export function preprocessReplaceToolInput(raw: unknown): unknown {
+  if (
+    raw === null ||
+    raw === undefined ||
+    typeof raw !== "object" ||
+    hasDirtyCodeModeValue(
+      raw,
+      false,
+      new Set<unknown>(),
+      Array.isArray(raw) || isSetInstance(raw),
+    )
+  ) {
+    return INVALID_REPLACE_TRIM_INPUT;
+  }
+
+  const unwrapped = unwrapReplaceTrimContainer(raw, "replace");
+  const out = normalizeCodeModeReplaceTrimCore(unwrapped, "replace");
+  if (!out) return INVALID_REPLACE_TRIM_INPUT;
+
+  promoteMissingStringAlias(out, "schema", ["database", "db", "alias"]);
+  promoteMissingStringAlias(out, "whereClause", ["where", "where_clause"]);
+  promoteMissingStringAlias(out, "replacement", [
+    "replaceWith",
+    "replace_with",
+    "replace",
+    "with",
+    "newText",
+    "new_text",
+    "to",
+    "value",
+  ]);
+
+  for (const key of REPLACE_ALIAS_KEYS_TO_DELETE) {
+    Reflect.deleteProperty(out, key);
+  }
+  for (const optKey of [
+    "schema",
+    "conditions",
+    "whereClause",
+    "expectedVersion",
+  ] as const) {
+    if (out[optKey] === null || out[optKey] === undefined) {
+      Reflect.deleteProperty(out, optKey);
+    }
+  }
+  for (const reqKey of ["table", "column", "search", "replacement"] as const) {
+    if (out[reqKey] === null) {
+      Reflect.deleteProperty(out, reqKey);
+    }
+  }
+  return out;
+}
+
+/**
+ * Code Mode preprocessor for `sqlite_text_trim`.
  */
 export function preprocessTrimToolInput(raw: unknown): unknown {
-  return preprocessTransformToolInput(raw, {
-    invalidSentinel: INVALID_REPLACE_TRIM_INPUT,
-    includeCommonSnakePairs: false,
-    preprocessFn: preprocessTrimParams,
-    snakePairs: TRIM_SNAKE_TO_CAMEL,
-    stringAliases: [
-      ["table", ["tableName", "table_name", "name", "tbl"]],
-      ["column", ["columnName", "column_name", "col", "field"]],
-      ["schema", ["database", "db", "alias"]],
-      ["mode", ["trimMode", "trim_mode", "side", "direction", "type"]],
-    ],
-    valueAliases: [
-      ["characters", ["chars", "char", "trimChars", "trim_chars"]],
-      ["conditions", ["condition", "filter"]],
-      [
-        "limit",
-        ["maxResults", "max_results", "maxRows", "max_rows", "topK", "top_k"],
-      ],
-      ["offset", ["skip"]],
-    ],
-    aliasKeysToDelete: TRIM_ALIAS_KEYS_TO_DELETE,
-    optionalKeys: [
-      "schema",
-      "mode",
-      "characters",
-      "conditions",
-      "whereClause",
-      "limit",
-      "offset",
-    ],
-  });
+  if (
+    raw === null ||
+    raw === undefined ||
+    typeof raw !== "object" ||
+    hasDirtyCodeModeValue(
+      raw,
+      false,
+      new Set<unknown>(),
+      Array.isArray(raw) || isSetInstance(raw),
+    )
+  ) {
+    return INVALID_REPLACE_TRIM_INPUT;
+  }
+
+  const unwrapped = unwrapReplaceTrimContainer(raw, "trim");
+  const out = normalizeCodeModeReplaceTrimCore(unwrapped, "trim");
+  if (!out) return INVALID_REPLACE_TRIM_INPUT;
+
+  promoteMissingStringAlias(out, "schema", ["database", "db", "alias"]);
+  promoteMissingStringAlias(out, "whereClause", ["where", "where_clause"]);
+  promoteMissingStringAlias(out, "characters", [
+    "chars",
+    "char",
+    "trimChars",
+    "trim_chars",
+  ]);
+
+  for (const key of TRIM_ALIAS_KEYS_TO_DELETE) {
+    Reflect.deleteProperty(out, key);
+  }
+  for (const optKey of [
+    "schema",
+    "mode",
+    "characters",
+    "conditions",
+    "whereClause",
+    "limit",
+    "offset",
+  ] as const) {
+    if (out[optKey] === null || out[optKey] === undefined) {
+      Reflect.deleteProperty(out, optKey);
+    }
+  }
+  for (const reqKey of ["table", "column"] as const) {
+    if (out[reqKey] === null) {
+      Reflect.deleteProperty(out, reqKey);
+    }
+  }
+  return out;
 }
+
+export {
+  preprocessReplaceToolInput as preprocessReplaceCodeModeInput,
+  preprocessTrimToolInput as preprocessTrimCodeModeInput,
+};

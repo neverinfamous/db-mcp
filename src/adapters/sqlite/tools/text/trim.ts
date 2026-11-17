@@ -20,10 +20,13 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
+  TextTrimCodeModeValidationSchema,
   TextTrimOutputSchema,
   TextTrimSchema,
   TextTrimValidationSchema,
+  extractDirectReplaceTrimDottedContext,
 } from "../../schemas/text.js";
+import { resolveDirectSingleColumnTarget } from "./regex-target.js";
 import {
   VALID_TRIM_MODES,
   validateTableExists,
@@ -44,14 +47,15 @@ const DEFAULT_TRIM_WHITESPACE =
   " \t\n\r\x0b\x0c\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 
 function normalizeTrimModeString(modeStr: string | undefined): string {
-  const rawMode = modeStr
-    ? modeStr
-        .trim()
-        .replace(/^["'`]|["'`]$/g, "")
-        .trim()
-        .toLowerCase()
-        .replace(/[\s-]+/g, "_")
-    : "both";
+  const rawMode =
+    modeStr !== undefined
+      ? modeStr
+          .trim()
+          .replace(/^["'`]|["'`]$/g, "")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s-]+/g, "_")
+      : "both";
   return rawMode === "ltrim" ||
     rawMode === "start" ||
     rawMode === "leading" ||
@@ -85,206 +89,243 @@ export function createTextTrimTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: TextTrimOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Text Trim"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = TextTrimValidationSchema.parse(params);
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? TextTrimCodeModeValidationSchema.parse(params)
+          : TextTrimValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         let effectiveTable = input.table;
         let effectiveColumn = input.column;
         let effectiveCharacters = input.characters;
         let normalizedMode = normalizeTrimModeString(input.mode);
-        let preValidatedTableCheck: { schema: string; table: string } | undefined;
+        let tableCheck: { schema: string; table: string };
+        let resolvedCol: string;
 
-        const tryShiftSchemaTable = async (): Promise<
-          { schema: string; table: string } | undefined
-        > => {
-          // [INVARIANT] Explicit `schema` forbids table.column shifting so
-          // unknown schemas surface DATABASE_NOT_FOUND rather than TABLE_NOT_FOUND.
-          if (input.schema !== undefined) {
-            return undefined;
-          }
-          let parsedTable = parseTableReference(effectiveTable);
+        if (!isCodeMode) {
+          // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
           if (
-            parsedTable.schema === undefined &&
-            unquoteIdentifier(effectiveTable.trim()) !== effectiveTable.trim()
+            !VALID_TRIM_MODES.includes(
+              normalizedMode as (typeof VALID_TRIM_MODES)[number],
+            )
           ) {
-            const innerTbl = parseTableReference(
-              unquoteIdentifier(effectiveTable.trim()),
+            throw new ValidationError(
+              `Invalid mode '${input.mode}'. Must be one of: ${VALID_TRIM_MODES.join(", ")}`,
             );
-            if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
-              parsedTable = innerTbl;
-            }
           }
-          if (parsedTable.schema !== undefined) {
-            const candidateMode = normalizeTrimModeString(effectiveColumn);
-            if (
-              VALID_TRIM_MODES.includes(
-                candidateMode as (typeof VALID_TRIM_MODES)[number],
-              )
-            ) {
-              let resolved: { schema: string; table: string } | undefined;
-              let nextTable = parsedTable.schema;
-              let nextCol = parsedTable.table;
-              try {
-                resolved = await validateTableExists(
-                  adapter,
-                  parsedTable.schema,
-                );
-              } catch {
-                const innerCol = parseTableReference(parsedTable.table);
-                if (
-                  innerCol.schema !== undefined &&
-                  innerCol.schema !== "" &&
-                  innerCol.table !== ""
-                ) {
-                  try {
-                    nextTable = buildAttachedCandidateTable(
-                      parsedTable.schema,
-                      innerCol.schema,
-                    );
-                    nextCol = innerCol.table;
-                    resolved = await validateTableExists(adapter, nextTable);
-                  } catch {
-                    return undefined;
-                  }
-                } else {
-                  return undefined;
-                }
-              }
-              effectiveTable = nextTable;
-              effectiveColumn = nextCol;
-              normalizedMode = candidateMode;
-              if (
-                input.mode !== undefined &&
-                effectiveCharacters === undefined &&
-                !VALID_TRIM_MODES.includes(
-                  normalizeTrimModeString(
-                    input.mode,
-                  ) as (typeof VALID_TRIM_MODES)[number],
-                )
-              ) {
-                effectiveCharacters = input.mode;
-              }
-              return resolved;
-            }
-            return undefined;
-          }
-          if (input.mode === undefined) {
-            return undefined;
-          }
-          const candidateTable = buildAttachedCandidateTable(
-            effectiveTable,
-            effectiveColumn,
+
+          const resolved = await resolveDirectSingleColumnTarget(
+            adapter,
+            params,
+            {
+              table: effectiveTable,
+              column: effectiveColumn,
+              schema: input.schema,
+            },
+            extractDirectReplaceTrimDottedContext,
+            true,
           );
-          let resolved: { schema: string; table: string } | undefined;
-          let nextTable = candidateTable;
-          try {
-            resolved = await validateTableExists(adapter, candidateTable);
-          } catch {
-            try {
-              const dbList = await adapter.executeReadQuery(
-                "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-                [
-                  effectiveColumn
-                    .trim()
-                    .replace(/^["'`[]|["'`\]]$/g, "")
-                    .trim(),
-                ],
-              );
-              if ((dbList.rows ?? []).length > 0) {
-                nextTable = buildAttachedCandidateTable(
-                  effectiveColumn,
-                  effectiveTable,
-                );
-                resolved = await validateTableExists(adapter, nextTable);
-              }
-            } catch {
+          effectiveTable = resolved.table;
+          effectiveColumn = resolved.column;
+          tableCheck = resolved.tableCheck;
+          resolvedCol = resolved.resolvedCol;
+        } else {
+          let preValidatedTableCheck:
+            | { schema: string; table: string }
+            | undefined;
+
+          const tryShiftSchemaTable = async (): Promise<
+            { schema: string; table: string } | undefined
+          > => {
+            // [INVARIANT] Explicit `schema` forbids table.column shifting so
+            // unknown schemas surface DATABASE_NOT_FOUND rather than TABLE_NOT_FOUND.
+            if (input.schema !== undefined) {
               return undefined;
             }
-          }
-          if (resolved !== undefined) {
-            effectiveTable = nextTable;
-            effectiveColumn = input.mode;
-            if (effectiveCharacters !== undefined) {
-              const candidateMode = normalizeTrimModeString(effectiveCharacters);
+            let parsedTable = parseTableReference(effectiveTable);
+            if (
+              parsedTable.schema === undefined &&
+              unquoteIdentifier(effectiveTable.trim()) !== effectiveTable.trim()
+            ) {
+              const innerTbl = parseTableReference(
+                unquoteIdentifier(effectiveTable.trim()),
+              );
+              if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
+                parsedTable = innerTbl;
+              }
+            }
+            if (parsedTable.schema !== undefined) {
+              const candidateMode = normalizeTrimModeString(effectiveColumn);
               if (
                 VALID_TRIM_MODES.includes(
                   candidateMode as (typeof VALID_TRIM_MODES)[number],
                 )
               ) {
+                let resolved: { schema: string; table: string } | undefined;
+                let nextTable = parsedTable.schema;
+                let nextCol = parsedTable.table;
+                try {
+                  resolved = await validateTableExists(
+                    adapter,
+                    parsedTable.schema,
+                  );
+                } catch {
+                  const innerCol = parseTableReference(parsedTable.table);
+                  if (
+                    innerCol.schema !== undefined &&
+                    innerCol.schema !== "" &&
+                    innerCol.table !== ""
+                  ) {
+                    try {
+                      nextTable = buildAttachedCandidateTable(
+                        parsedTable.schema,
+                        innerCol.schema,
+                      );
+                      nextCol = innerCol.table;
+                      resolved = await validateTableExists(adapter, nextTable);
+                    } catch {
+                      return undefined;
+                    }
+                  } else {
+                    return undefined;
+                  }
+                }
+                effectiveTable = nextTable;
+                effectiveColumn = nextCol;
                 normalizedMode = candidateMode;
-                effectiveCharacters = undefined;
+                if (
+                  input.mode !== undefined &&
+                  effectiveCharacters === undefined &&
+                  !VALID_TRIM_MODES.includes(
+                    normalizeTrimModeString(
+                      input.mode,
+                    ) as (typeof VALID_TRIM_MODES)[number],
+                  )
+                ) {
+                  effectiveCharacters = input.mode;
+                }
+                return resolved;
+              }
+              return undefined;
+            }
+            if (input.mode === undefined) {
+              return undefined;
+            }
+            const candidateTable = buildAttachedCandidateTable(
+              effectiveTable,
+              effectiveColumn,
+            );
+            let resolved: { schema: string; table: string } | undefined;
+            let nextTable = candidateTable;
+            try {
+              resolved = await validateTableExists(adapter, candidateTable);
+            } catch {
+              try {
+                const dbList = await adapter.executeReadQuery(
+                  "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
+                  [
+                    effectiveColumn
+                      .trim()
+                      .replace(/^["'`[]|["'`\]]$/g, "")
+                      .trim(),
+                  ],
+                );
+                if ((dbList.rows ?? []).length > 0) {
+                  nextTable = buildAttachedCandidateTable(
+                    effectiveColumn,
+                    effectiveTable,
+                  );
+                  resolved = await validateTableExists(adapter, nextTable);
+                }
+              } catch {
+                return undefined;
+              }
+            }
+            if (resolved !== undefined) {
+              effectiveTable = nextTable;
+              effectiveColumn = input.mode;
+              if (effectiveCharacters !== undefined) {
+                const candidateMode = normalizeTrimModeString(
+                  effectiveCharacters,
+                );
+                if (
+                  VALID_TRIM_MODES.includes(
+                    candidateMode as (typeof VALID_TRIM_MODES)[number],
+                  )
+                ) {
+                  normalizedMode = candidateMode;
+                  effectiveCharacters = undefined;
+                } else {
+                  normalizedMode = "both";
+                }
               } else {
                 normalizedMode = "both";
               }
-            } else {
-              normalizedMode = "both";
             }
-          }
-          return resolved;
-        };
-
-        if (
-          !VALID_TRIM_MODES.includes(
-            normalizedMode as (typeof VALID_TRIM_MODES)[number],
-          )
-        ) {
-          preValidatedTableCheck = await tryShiftSchemaTable();
-        }
-
-        // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
-        if (
-          !VALID_TRIM_MODES.includes(
-            normalizedMode as (typeof VALID_TRIM_MODES)[number],
-          )
-        ) {
-          throw new ValidationError(
-            `Invalid mode '${input.mode}'. Must be one of: ${VALID_TRIM_MODES.join(", ")}`,
-          );
-        }
-
-        // Validate and quote identifiers, then verify column exists
-        let tableCheck: { schema: string; table: string };
-        if (preValidatedTableCheck !== undefined) {
-          tableCheck = preValidatedTableCheck;
-        } else {
-          const resolvedTarget = {
-            table: effectiveTable,
-            column: effectiveColumn,
-            schema: input.schema,
+            return resolved;
           };
-          try {
-            tableCheck = await resolveTextTableTarget(adapter, resolvedTarget);
-            effectiveTable = resolvedTarget.table;
-            effectiveColumn = resolvedTarget.column;
-          } catch (err: unknown) {
-            const shifted = await tryShiftSchemaTable();
-            if (shifted !== undefined) {
-              tableCheck = shifted;
-            } else {
-              throw err;
+
+          if (
+            !VALID_TRIM_MODES.includes(
+              normalizedMode as (typeof VALID_TRIM_MODES)[number],
+            )
+          ) {
+            preValidatedTableCheck = await tryShiftSchemaTable();
+          }
+
+          // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
+          if (
+            !VALID_TRIM_MODES.includes(
+              normalizedMode as (typeof VALID_TRIM_MODES)[number],
+            )
+          ) {
+            throw new ValidationError(
+              `Invalid mode '${input.mode}'. Must be one of: ${VALID_TRIM_MODES.join(", ")}`,
+            );
+          }
+
+          // Validate and quote identifiers, then verify column exists
+          if (preValidatedTableCheck !== undefined) {
+            tableCheck = preValidatedTableCheck;
+          } else {
+            const resolvedTarget = {
+              table: effectiveTable,
+              column: effectiveColumn,
+              schema: input.schema,
+            };
+            try {
+              tableCheck = await resolveTextTableTarget(adapter, resolvedTarget);
+              effectiveTable = resolvedTarget.table;
+              effectiveColumn = resolvedTarget.column;
+            } catch (err: unknown) {
+              const shifted = await tryShiftSchemaTable();
+              if (shifted !== undefined) {
+                tableCheck = shifted;
+              } else {
+                throw err;
+              }
             }
           }
-        }
-        let resolvedCol: string;
-        try {
-          resolvedCol = await validateColumnExists(
-            adapter,
-            effectiveTable,
-            effectiveColumn,
-          );
-        } catch (colErr: unknown) {
-          const shifted = await tryShiftSchemaTable();
-          if (shifted !== undefined) {
-            tableCheck = shifted;
+          try {
             resolvedCol = await validateColumnExists(
               adapter,
               effectiveTable,
               effectiveColumn,
             );
-          } else {
-            throw colErr;
+          } catch (colErr: unknown) {
+            const shifted = await tryShiftSchemaTable();
+            if (shifted !== undefined) {
+              tableCheck = shifted;
+              resolvedCol = await validateColumnExists(
+                adapter,
+                effectiveTable,
+                effectiveColumn,
+              );
+            } else {
+              throw colErr;
+            }
           }
         }
 
