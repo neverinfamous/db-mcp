@@ -1239,7 +1239,14 @@ describe("Text Search Tools", () => {
         expect(attQualified2Arg.success).toBe(true);
         expect(attQualified2Arg.rows[0]?.normalized).toBe("Cafe");
 
-        const normSetCols = (await tools.get("sqlite_text_normalize")?.({
+        const normSetColsDirect = (await tools.get("sqlite_text_normalize")?.({
+          columns: new Set(["norm_att.att_items.val"]),
+          mode: "strip_accents",
+          limit: '"5"',
+        })) as { success: boolean };
+        expect(normSetColsDirect.success).toBe(false);
+
+        const normSetCols = (await codeModeTools.get("sqlite_text_normalize")?.({
           columns: new Set(["norm_att.att_items.val"]),
           mode: "strip_accents",
           limit: '"5"',
@@ -1292,7 +1299,17 @@ describe("Text Search Tools", () => {
         expect(normMainTableCol.rowCount).toBe(1);
         expect(normMainTableCol.rows[0]?.normalized).toBe("café");
 
-        const normArrayAliasAndMapWhere = (await tools.get(
+        const normArrayAliasDirect = (await tools.get(
+          "sqlite_text_normalize",
+        )?.({
+          tableName: ["norm_precision"],
+          columnName: new Set(["txt"]),
+          mode: "nfc",
+          whereClause: new Map([["id", 2]]),
+        })) as { success: boolean };
+        expect(normArrayAliasDirect.success).toBe(false);
+
+        const normArrayAliasAndMapWhere = (await codeModeTools.get(
           "sqlite_text_normalize",
         )?.({
           tableName: ["norm_precision"],
@@ -1307,6 +1324,13 @@ describe("Text Search Tools", () => {
         expect(normArrayAliasAndMapWhere.success).toBe(true);
         expect(normArrayAliasAndMapWhere.rowCount).toBe(1);
         expect(normArrayAliasAndMapWhere.rows[0]?.normalized).toBe("café");
+
+        const normShiftedDirect = (await tools.get("sqlite_text_normalize")?.({
+          table: '"main.norm_precision.txt"',
+          column: "nfc",
+          mode: 2,
+        })) as { success: boolean };
+        expect(normShiftedDirect.success).toBe(false);
 
         for (const call of [
           () => normalizeFn?.('"norm_precision.txt"', "nfc", 2),
@@ -1326,7 +1350,7 @@ describe("Text Search Tools", () => {
               1,
             ),
           () =>
-            tools.get("sqlite_text_normalize")?.({
+            codeModeTools.get("sqlite_text_normalize")?.({
               table: '"main.norm_precision.txt"',
               column: "nfc",
               mode: 2,
@@ -1539,7 +1563,19 @@ describe("Text Search Tools", () => {
       expect(posNullPatternVal.success).toBe(true);
       expect(posNullPatternVal.validCount).toBe(posNullPatternVal.totalRows);
 
-      const emptyAliasFallbackVal = (await tools.get("sqlite_text_validate")?.({
+      const emptyAliasDirect = (await tools.get("sqlite_text_validate")?.({
+        table: "val_precision",
+        column: "txt",
+        pattern: null,
+        customPattern: "^[A-Z]+@",
+        customFlags: "",
+        flags: "i",
+        maxInvalid: "",
+        maxErrors: 1,
+      })) as { success: boolean };
+      expect(emptyAliasDirect.success).toBe(false);
+
+      const emptyAliasFallbackVal = (await codeModeTools.get("sqlite_text_validate")?.({
         table: "val_precision",
         column: "txt",
         pattern: null,
@@ -1559,7 +1595,15 @@ describe("Text Search Tools", () => {
       expect(emptyAliasFallbackVal.invalidCount).toBe(1);
       expect(emptyAliasFallbackVal.invalidRows.length).toBe(1);
 
-      const rxEmptyFlagsVal = (await tools.get("sqlite_text_validate")?.({
+      const rxDirect = (await tools.get("sqlite_text_validate")?.({
+        table: "val_precision",
+        column: "txt",
+        pattern: /^[A-Z]+@/i,
+        customFlags: "",
+      })) as { success: boolean };
+      expect(rxDirect.success).toBe(false);
+
+      const rxEmptyFlagsVal = (await codeModeTools.get("sqlite_text_validate")?.({
         table: "val_precision",
         column: "txt",
         pattern: /^[A-Z]+@/i,
@@ -1647,7 +1691,14 @@ describe("Text Search Tools", () => {
         expect(valTrailingRx.success).toBe(true);
         expect(valTrailingRx.validCount).toBeGreaterThan(0);
 
-        const valSetCols = (await tools.get("sqlite_text_validate")?.({
+        const valSetColsDirect = (await tools.get("sqlite_text_validate")?.({
+          cols: ["val_att.att_items.email"],
+          pattern: "email",
+          maxInvalid: '"2"',
+        })) as { success: boolean };
+        expect(valSetColsDirect.success).toBe(false);
+
+        const valSetCols = (await codeModeTools.get("sqlite_text_validate")?.({
           cols: ["val_att.att_items.email"],
           pattern: "email",
           maxInvalid: '"2"',
@@ -1688,7 +1739,19 @@ describe("Text Search Tools", () => {
         expect(valMainTableColCustom.totalRows).toBe(1);
         expect(valMainTableColCustom.validCount).toBe(1);
 
-        const valArrayAliasAndQuotedFlags = (await tools.get(
+        const valArrayAliasDirect = (await tools.get(
+          "sqlite_text_validate",
+        )?.({
+          table: new Set(["texts"]),
+          columnName: ["email"],
+          pattern: "custom",
+          customPattern: "^[A-Z]+@",
+          customFlags: " 'i' ",
+          whereClause: new Set([{ column: "id", operator: "=", value: 1 }]),
+        })) as { success: boolean };
+        expect(valArrayAliasDirect.success).toBe(false);
+
+        const valArrayAliasAndQuotedFlags = (await codeModeTools.get(
           "sqlite_text_validate",
         )?.({
           table: new Set(["texts"]),
@@ -1701,6 +1764,13 @@ describe("Text Search Tools", () => {
         expect(valArrayAliasAndQuotedFlags.success).toBe(true);
         expect(valArrayAliasAndQuotedFlags.totalRows).toBe(1);
         expect(valArrayAliasAndQuotedFlags.validCount).toBe(1);
+
+        const valShiftedDirect = (await tools.get("sqlite_text_validate")?.({
+          table: '"main.texts.email"',
+          column: "email",
+          pattern: 2,
+        })) as { success: boolean };
+        expect(valShiftedDirect.success).toBe(false);
 
         for (const call of [
           () => validateFn?.('"texts.email"', "email", 2),
@@ -1722,7 +1792,7 @@ describe("Text Search Tools", () => {
               new Map([["id", 1]]),
             ),
           () =>
-            tools.get("sqlite_text_validate")?.({
+            codeModeTools.get("sqlite_text_validate")?.({
               table: '"main.texts.email"',
               column: "email",
               pattern: 2,

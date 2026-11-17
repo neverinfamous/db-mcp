@@ -13,6 +13,7 @@ import {
   formatTextColumnValueExpr,
   truncateSurrogateSafe,
 } from "./helpers.js";
+import { resolveDirectSingleColumnTarget } from "./regex-target.js";
 import { getSchemaTableHint } from "./search-query.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -31,10 +32,13 @@ import { executeRegexSafely } from "./regex.js";
 import {
   TextNormalizeSchema,
   TextNormalizeValidationSchema,
+  TextNormalizeCodeModeValidationSchema,
   TextValidateSchema,
   TextValidateValidationSchema,
+  TextValidateCodeModeValidationSchema,
   TextNormalizeOutputSchema,
   TextValidateOutputSchema,
+  extractDirectNormalizeValidateDottedContext,
 } from "../../schemas/text.js";
 
 function pickInternalAlias(
@@ -49,8 +53,40 @@ function pickInternalAlias(
   return candidate;
 }
 
+function decodeCellText(rawValue: unknown, jsonIndent?: number): string | null {
+  if (rawValue === null || rawValue === undefined) {
+    return null;
+  }
+  if (typeof rawValue === "string") {
+    return truncateSurrogateSafe(rawValue, 500000);
+  }
+  if (rawValue instanceof Uint8Array) {
+    const slice =
+      rawValue.length > 300000 ? rawValue.subarray(0, 300000) : rawValue;
+    return new TextDecoder().decode(slice);
+  }
+  if (typeof rawValue === "object") {
+    try {
+      return JSON.stringify(
+        rawValue,
+        (_: string, v: unknown): unknown =>
+          typeof v === "bigint" ? v.toString() : v,
+        jsonIndent,
+      );
+    } catch {
+      return "[unserializable]";
+    }
+  }
+  if (typeof rawValue === "number" || typeof rawValue === "boolean") {
+    return String(rawValue);
+  }
+  return typeof rawValue === "bigint" ? rawValue.toString() : "";
+}
+
 async function fetchTargetColumnRows(
   adapter: SqliteAdapter,
+  rawParams: unknown,
+  isCodeMode: boolean,
   input: Parameters<typeof resolveTextValidateTableExists>[1] & {
     schema?: string | undefined;
     conditions?: WhereCondition[] | undefined;
@@ -66,20 +102,42 @@ async function fetchTargetColumnRows(
   existingColumns: Set<string>;
   rawRows: Record<string, unknown>[];
 }> {
-  // Validate explicit schema (if any) and identifiers, then verify column exists
-  const tableCheck = await resolveTextSchemaTarget(
-    adapter,
-    input.schema,
-    () => resolveTextValidateTableExists(adapter, input),
-    getSchemaTableHint(input.table, input.schema),
-  );
-  const resolvedCol = await validateColumnExists(
-    adapter,
-    input.table,
-    input.column,
-  );
+  let effectiveTable: string;
+  let tableCheck: { schema: string; table: string };
+  let resolvedCol: string;
 
-  const table = formatRegexTable(input.table, tableCheck);
+  if (!isCodeMode) {
+    const resolved = await resolveDirectSingleColumnTarget(
+      adapter,
+      rawParams,
+      {
+        table: input.table,
+        column: input.column,
+        schema: input.schema,
+      },
+      extractDirectNormalizeValidateDottedContext,
+      true,
+    );
+    effectiveTable = resolved.table;
+    tableCheck = resolved.tableCheck;
+    resolvedCol = resolved.resolvedCol;
+  } else {
+    // Validate explicit schema (if any) and identifiers, then verify column exists
+    tableCheck = await resolveTextSchemaTarget(
+      adapter,
+      input.schema,
+      () => resolveTextValidateTableExists(adapter, input),
+      getSchemaTableHint(input.table, input.schema),
+    );
+    effectiveTable = input.table;
+    resolvedCol = await validateColumnExists(
+      adapter,
+      effectiveTable,
+      input.column,
+    );
+  }
+
+  const table = formatRegexTable(effectiveTable, tableCheck);
   const existingColumns = await getTableColumnSet(adapter, tableCheck);
   const colName = resolveBareColumnName(
     resolvedCol,
@@ -102,7 +160,7 @@ async function fetchTargetColumnRows(
   if (input.conditions || input.whereClause) {
     const { whereSql, whereParams } = await buildRegexWhereClause(
       adapter,
-      input.table,
+      effectiveTable,
       table,
       tableCheck.table,
       input,
@@ -142,9 +200,12 @@ export function createTextNormalizeTool(
     outputSchema: TextNormalizeOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Text Normalize"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = TextNormalizeValidationSchema.parse(params);
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? TextNormalizeCodeModeValidationSchema.parse(params)
+          : TextNormalizeValidationSchema.parse(params);
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         const rawMode = input.mode
@@ -182,7 +243,13 @@ export function createTextNormalizeTool(
           colName,
           valueAlias: normAlias,
           rawRows,
-        } = await fetchTargetColumnRows(adapter, input, "__mcp_norm_value__");
+        } = await fetchTargetColumnRows(
+          adapter,
+          params,
+          isCodeMode,
+          input,
+          "__mcp_norm_value__",
+        );
         const n = rawRows.length;
         const rows: {
           rowid: number | string;
@@ -196,7 +263,8 @@ export function createTextNormalizeTool(
             const rowid = extractRowId(row, i);
             const rawOriginal =
               row[normAlias] !== undefined ? row[normAlias] : row[colName];
-            if (rawOriginal === null || rawOriginal === undefined) {
+            const original = decodeCellText(rawOriginal);
+            if (original === null) {
               rows.push({
                 rowid,
                 normalized: null,
@@ -204,43 +272,16 @@ export function createTextNormalizeTool(
               });
               continue;
             }
-            let original: string;
-            if (typeof rawOriginal === "string") {
-              original = truncateSurrogateSafe(rawOriginal, 500000);
-            } else if (rawOriginal instanceof Uint8Array) {
-              const slice =
-                rawOriginal.length > 300000
-                  ? rawOriginal.subarray(0, 300000)
-                  : rawOriginal;
-              original = new TextDecoder().decode(slice);
-            } else if (typeof rawOriginal === "object") {
-              try {
-                original = JSON.stringify(
-                  rawOriginal,
-                  (_: string, v: unknown): unknown =>
-                    typeof v === "bigint" ? v.toString() : v,
-                );
-              } catch {
-                original = "[unserializable]";
-              }
-            } else {
-              original =
-                typeof rawOriginal === "number" ||
-                typeof rawOriginal === "boolean"
-                  ? String(rawOriginal)
-                  : typeof rawOriginal === "bigint"
-                    ? rawOriginal.toString()
-                    : "";
-            }
-            let normalized: string;
-
-            if (normalizedMode === "strip_accents") {
-              normalized = stripAccents(original);
-            } else {
-              normalized = original.normalize(
-                normalizedMode.toUpperCase() as "NFC" | "NFD" | "NFKC" | "NFKD",
-              );
-            }
+            const normalized =
+              normalizedMode === "strip_accents"
+                ? stripAccents(original)
+                : original.normalize(
+                    normalizedMode.toUpperCase() as
+                      | "NFC"
+                      | "NFD"
+                      | "NFKC"
+                      | "NFKD",
+                  );
             const matches = original === normalized;
 
             const displayOriginal = truncateSurrogateSafe(
@@ -288,9 +329,12 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: TextValidateOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Text Validate"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = TextValidateValidationSchema.parse(params);
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? TextValidateCodeModeValidationSchema.parse(params)
+          : TextValidateValidationSchema.parse(params);
 
         // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
         const rawPattern = input.pattern
@@ -356,49 +400,25 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
           }
         };
 
-        const { colName, valueAlias: valAlias, existingColumns, rawRows } =
-          await fetchTargetColumnRows(
-            adapter,
-            input,
-            "__mcp_val_value__",
-            resolvePattern,
-          );
+        const {
+          colName,
+          valueAlias: valAlias,
+          existingColumns,
+          rawRows,
+        } = await fetchTargetColumnRows(
+          adapter,
+          params,
+          isCodeMode,
+          input,
+          "__mcp_val_value__",
+          resolvePattern,
+        );
 
         const values = rawRows.map((row) => {
           const rawValue =
             row[valAlias] !== undefined ? row[valAlias] : row[colName];
-          let value: string | null;
-          if (rawValue === null || rawValue === undefined) {
-            value = null;
-          } else if (typeof rawValue === "string") {
-            value = truncateSurrogateSafe(rawValue, 500000);
-          } else if (rawValue instanceof Uint8Array) {
-            const slice =
-              rawValue.length > 300000
-                ? rawValue.subarray(0, 300000)
-                : rawValue;
-            value = new TextDecoder().decode(slice);
-          } else if (typeof rawValue === "object") {
-            try {
-              value = JSON.stringify(
-                rawValue,
-                (_: string, v: unknown): unknown =>
-                  typeof v === "bigint" ? v.toString() : v,
-                2,
-              );
-            } catch {
-              value = "[unserializable]";
-            }
-          } else {
-            value =
-              typeof rawValue === "number" || typeof rawValue === "boolean"
-                ? String(rawValue)
-                : typeof rawValue === "bigint"
-                  ? rawValue.toString()
-                  : "";
-          }
           // Do not truncate the string to 100 chars here, so regex validation runs on the full value
-          return value;
+          return decodeCellText(rawValue, 2);
         });
 
         const matchResultsRaw = executeRegexSafely(
@@ -411,8 +431,10 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
         );
         const matchResults = matchResultsRaw.map((x) => x === true);
 
-        const invalidRows: { value: string | null; rowid?: number | string }[] =
-          [];
+        const invalidRows: {
+          value: string | null;
+          rowid?: number | string;
+        }[] = [];
         let validCount = 0;
 
         for (let i = 0; i < rawRows.length; i++) {

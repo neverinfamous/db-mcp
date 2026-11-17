@@ -7,7 +7,7 @@
  * `McpServer` + `Client` + `InMemoryTransport` + `applyErrorPatch`.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -15,6 +15,7 @@ import {
   isJsonbSupported,
   setJsonbSupported,
 } from "../../../../src/adapters/sqlite/json-utils.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 import {
@@ -152,6 +153,10 @@ describe("Text Part 6 MCP End-to-End Tests (normalize & validate)", () => {
     client = new Client({ name: "test-client-part6", version: "1.0.0" });
     await mcpServer.connect(serverTransport);
     await client.connect(clientTransport);
+  });
+
+  afterEach(() => {
+    clearToolScopes();
   });
 
   afterAll(async () => {
@@ -562,5 +567,221 @@ describe("Text Part 6 MCP End-to-End Tests (normalize & validate)", () => {
     });
     expect(redosRes["success"]).toBe(false);
     expect(redosRes["code"]).toBe("REGEX_TIMEOUT");
+  });
+
+  it("supports snake_case aliases and omitted-table dotted columns while gating Code Mode heuristics and emitting structured boundary errors", async () => {
+    const snakeNorm = await callToolJson("sqlite_text_normalize", {
+      table_name: "mcp_norm_users",
+      column_name: "name",
+      mode: "strip_accents",
+      where_clause: "id = 1",
+      max_results: 5,
+    });
+    expect(snakeNorm.raw.isError).not.toBe(true);
+    expect(snakeNorm.data["success"]).toBe(true);
+    expect(getRows(snakeNorm.data)[0]?.["normalized"]).toBe("Cafe Decor Light");
+
+    const snakeVal = await callToolJson("sqlite_text_validate", {
+      table_name: "mcp_norm_users",
+      column_name: "email",
+      validation_type: "custom",
+      custom_pattern: "^[A-Z.]+@",
+      custom_flags: "i",
+      max_invalid: 2,
+      max_rows: 3,
+      conditions: { id: 1 },
+    });
+    expect(snakeVal.raw.isError).not.toBe(true);
+    expect(snakeVal.data["success"]).toBe(true);
+    expect(snakeVal.data["validCount"]).toBe(1);
+
+    // Omitted-table dotted column works in Direct MCP
+    const omittedNorm = await callToolJson("sqlite_text_normalize", {
+      column: "mcp_norm_users.name",
+      mode: "strip_accents",
+      conditions: { id: 1 },
+    });
+    expect(omittedNorm.raw.isError).not.toBe(true);
+    expect(omittedNorm.data["success"]).toBe(true);
+    expect(getRows(omittedNorm.data)[0]?.["normalized"]).toBe("Cafe Decor Light");
+
+    const omittedVal = await callToolJson("sqlite_text_validate", {
+      column: "mcp_norm_users.email",
+      pattern: "email",
+      conditions: { id: 1 },
+    });
+    expect(omittedVal.raw.isError).not.toBe(true);
+    expect(omittedVal.data["success"]).toBe(true);
+    expect(omittedVal.data["validCount"]).toBe(1);
+
+    // Boundary & condition validation errors return structured handler payloads (not -32602)
+    for (const [toolName, args] of [
+      ["sqlite_text_normalize", {}],
+      ["sqlite_text_validate", {}],
+      [
+        "sqlite_text_normalize",
+        { table: "mcp_norm_users", column: "name", mode: "nfc", limit: 0 },
+      ],
+      [
+        "sqlite_text_normalize",
+        { table: "mcp_norm_users", column: "name", mode: "nfc", limit: 10001 },
+      ],
+      [
+        "sqlite_text_normalize",
+        { table: "mcp_norm_users", column: "name", mode: "nfc", offset: -1 },
+      ],
+      [
+        "sqlite_text_normalize",
+        { table: "mcp_norm_users", column: "name", mode: "nfc", conditions: [] },
+      ],
+      [
+        "sqlite_text_normalize",
+        {
+          table: "mcp_norm_users",
+          column: "name",
+          mode: "nfc",
+          conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+        },
+      ],
+      [
+        "sqlite_text_validate",
+        {
+          table: "mcp_norm_users",
+          column: "email",
+          pattern: "custom",
+          customPattern: "^a",
+          customFlags: "z",
+        },
+      ],
+      [
+        "sqlite_text_validate",
+        {
+          table: "mcp_norm_users",
+          column: "email",
+          pattern: "custom",
+          customPattern: "a".repeat(201),
+        },
+      ],
+      [
+        "sqlite_text_validate",
+        {
+          table: "mcp_norm_users",
+          column: "email",
+          pattern: "email",
+          maxInvalid: -1,
+        },
+      ],
+      [
+        "sqlite_text_validate",
+        {
+          table: "mcp_norm_users",
+          column: "email",
+          pattern: "email",
+          limit: 10001,
+        },
+      ],
+      [
+        "sqlite_text_validate",
+        {
+          table: "mcp_norm_users",
+          column: "email",
+          pattern: "email",
+          conditions: [],
+        },
+      ],
+    ] as const) {
+      const res = await callToolJson(toolName, { ...args });
+      expect(res.raw.isError, `${toolName} ${JSON.stringify(args)}`).not.toBe(
+        true,
+      );
+      expect(res.data["success"], `${toolName} ${JSON.stringify(args)}`).toBe(
+        false,
+      );
+      expect(res.data["code"], `${toolName} ${JSON.stringify(args)}`).toBe(
+        "VALIDATION_ERROR",
+      );
+      expect(
+        typeof res.data["recoverable"],
+        `${toolName} ${JSON.stringify(args)} recoverable`,
+      ).toBe("boolean");
+    }
+
+    // Direct MCP gates Code Mode swapped-schema and table.column->mode/pattern heuristics
+    for (const [toolName, args, expectedCode] of [
+      [
+        "sqlite_text_normalize",
+        {
+          table: "main",
+          schema: "mcp_norm_users",
+          column: "name",
+          mode: "nfc",
+        },
+        "DATABASE_NOT_FOUND",
+      ],
+      [
+        "sqlite_text_validate",
+        {
+          table: "main",
+          schema: "mcp_norm_users",
+          column: "email",
+          pattern: "email",
+        },
+        "DATABASE_NOT_FOUND",
+      ],
+      [
+        "sqlite_text_normalize",
+        { table: "mcp_norm_users.name", column: "nfc" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_text_validate",
+        { table: "mcp_norm_users.email", column: "email" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_text_normalize",
+        { table: "mcp_norm_users.name", column: "name", mode: "nfc" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_text_validate",
+        { table: "mcp_norm_users.email", column: "email", pattern: "email" },
+        "TABLE_NOT_FOUND",
+      ],
+    ] as const) {
+      const res = await callToolJson(toolName, { ...args });
+      expect(res.raw.isError, `${toolName} ${JSON.stringify(args)}`).not.toBe(
+        true,
+      );
+      expect(res.data["success"], `${toolName} ${JSON.stringify(args)}`).toBe(
+        false,
+      );
+      expect(res.data["code"], `${toolName} ${JSON.stringify(args)}`).toBe(
+        expectedCode,
+      );
+    }
+
+    // Direct MCP rejects Code Mode stringified numeric coercions at registration boundary
+    for (const [toolName, args] of [
+      [
+        "sqlite_text_normalize",
+        { table: "mcp_norm_users", column: "name", mode: "nfc", limit: "5" },
+      ],
+      [
+        "sqlite_text_validate",
+        {
+          table: "mcp_norm_users",
+          column: "email",
+          pattern: "email",
+          maxInvalid: "1",
+        },
+      ],
+    ] as const) {
+      const res = await callToolJson(toolName, { ...args });
+      expect(res.raw.isError, `${toolName} ${JSON.stringify(args)}`).toBe(true);
+      expect(res.data["code"], `${toolName} ${JSON.stringify(args)}`).toBe(
+        "VALIDATION_ERROR",
+      );
+    }
   });
 });

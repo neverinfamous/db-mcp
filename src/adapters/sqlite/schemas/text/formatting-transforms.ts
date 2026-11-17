@@ -8,7 +8,6 @@ import {
   coerceNumber,
   nullToUndefined,
   sharedSplitConcatPostFields,
-  sharedSplitConcatRegistrationFields,
 } from "./formatting-split-concat.js";
 import {
   preprocessCaseDirectParams,
@@ -18,13 +17,26 @@ import {
   preprocessCaseToolInput,
   preprocessSubstringToolInput,
 } from "./case-substring-preprocess.js";
+import {
+  INVALID_NORMALIZE_VALIDATE_INPUT,
+  coerceDirectNormalizeValidateConditionsGuard,
+  extractDirectNormalizeValidateDottedContext,
+  preprocessNormalizeDirectParams,
+} from "./normalize-validate-direct-preprocess.js";
 import { preprocessNormalizeToolInput } from "./normalize-validate-preprocess.js";
 import {
   DirectRegConditionsOptional,
   DirectRegNumberOptional,
   DirectRegStringOptional,
   DirectRegStringOrArrayOptional,
+  RegexConditionRegItemSchema,
 } from "./regex.js";
+
+export {
+  INVALID_NORMALIZE_VALIDATE_INPUT,
+  extractDirectNormalizeValidateDottedContext,
+  preprocessNormalizeDirectParams,
+};
 import {
   coerceReplaceTrimConditionsReg,
   coerceReplaceTrimRegNumber,
@@ -404,13 +416,24 @@ export const TextSubstringCodeModeValidationSchema = z.preprocess(
   TextSubstringPostPreprocessSchema,
 );
 
+const DirectNormalizeConditionsOptional = z.preprocess(
+  coerceDirectNormalizeValidateConditionsGuard,
+  z
+    .union([
+      z.array(RegexConditionRegItemSchema),
+      z.record(z.string(), z.unknown()),
+      z.string(),
+    ])
+    .optional(),
+);
+
 const sharedNormalizeModeAliases = {
-  form: TextStringOptional.describe("Alias for mode"),
-  normalization: TextStringOptional.describe("Alias for mode"),
-  type: TextStringOptional.describe("Alias for mode"),
-  operation: TextStringOptional.describe("Alias for mode"),
-  action: TextStringOptional.describe("Alias for mode"),
-  format: TextStringOptional.describe("Alias for mode"),
+  form: DirectRegStringOptional.describe("Alias for mode"),
+  normalization: DirectRegStringOptional.describe("Alias for mode"),
+  type: DirectRegStringOptional.describe("Alias for mode"),
+  operation: DirectRegStringOptional.describe("Alias for mode"),
+  action: DirectRegStringOptional.describe("Alias for mode"),
+  format: DirectRegStringOptional.describe("Alias for mode"),
 };
 
 /**
@@ -421,12 +444,27 @@ const sharedNormalizeModeAliases = {
  */
 export const TextNormalizeSchema = z
   .object({
-    ...sharedSplitConcatRegistrationFields,
-    ...buildTransformColumnRegistrationFields("Column to normalize"),
-    mode: TextStringOptional.describe(
+    ...sharedDirectCaseSubstringRegistrationFields,
+    conditions: DirectNormalizeConditionsOptional.describe(
+      "Optional WHERE conditions",
+    ),
+    ...buildDirectTransformColumnRegistrationFields("Column to normalize"),
+    mode: DirectRegStringOptional.describe(
       "Normalization mode: 'nfc', 'nfd', 'nfkc', 'nfkd', 'strip_accents', or 'accents'",
     ),
     ...sharedNormalizeModeAliases,
+  })
+  .strict();
+
+export const TextNormalizeDirectPostPreprocessSchema = z
+  .object({
+    ...sharedDirectTransformPostFields,
+    column: buildTransformColumnPostField("Column to normalize"),
+    mode: z
+      .string()
+      .describe(
+        "Normalization mode: 'nfc', 'nfd', 'nfkc', 'nfkd', 'strip_accents', or 'accents'",
+      ),
   })
   .strict();
 
@@ -443,6 +481,11 @@ export const TextNormalizePostPreprocessSchema = z
   .strict();
 
 export const TextNormalizeValidationSchema = z.preprocess(
+  preprocessNormalizeDirectParams,
+  TextNormalizeDirectPostPreprocessSchema,
+);
+
+export const TextNormalizeCodeModeValidationSchema = z.preprocess(
   preprocessNormalizeToolInput,
   TextNormalizePostPreprocessSchema,
 );

@@ -1,22 +1,30 @@
 /**
  * Schema & Preprocessing Unit Tests for `sqlite_text_normalize` and `sqlite_text_validate`
  *
- * Audits `TextNormalizeSchema`, `TextValidateSchema`, `TextNormalizeValidationSchema`,
- * `TextValidateValidationSchema`, and `preprocessNormalizeToolInput` /
- * `preprocessValidateToolInput` invariants.
+ * Audits `TextNormalizeSchema`, `TextValidateSchema`, Direct MCP
+ * `*ValidationSchema` / `*DirectPostPreprocessSchema`, Code Mode
+ * `*CodeModeValidationSchema` / `*PostPreprocessSchema`, and
+ * `preprocessNormalizeDirectParams` / `preprocessValidateDirectParams` /
+ * `preprocessNormalizeToolInput` / `preprocessValidateToolInput` invariants.
  */
 
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  TextNormalizeCodeModeValidationSchema,
+  TextNormalizeDirectPostPreprocessSchema,
   TextNormalizePostPreprocessSchema,
   TextNormalizeSchema,
   TextNormalizeValidationSchema,
+  preprocessNormalizeDirectParams,
 } from "../../../../src/adapters/sqlite/schemas/text/formatting.js";
 import {
+  TextValidateCodeModeValidationSchema,
+  TextValidateDirectPostPreprocessSchema,
   TextValidatePostPreprocessSchema,
   TextValidateSchema,
   TextValidateValidationSchema,
+  preprocessValidateDirectParams,
 } from "../../../../src/adapters/sqlite/schemas/text/validation.js";
 import {
   INVALID_NORMALIZE_VALIDATE_INPUT,
@@ -28,7 +36,7 @@ import { isRecord } from "../../../../src/utils/type-guards.js";
 import { createTestAdapter } from "../../../utils/test-adapter.js";
 
 function toJsonSchemaRecord(schema: z.ZodType): Record<string, unknown> {
-  const converted = z.toJSONSchema(schema);
+  const converted = z.toJSONSchema(schema, { io: "input" });
   if (!isRecord(converted)) {
     throw new Error("Expected z.toJSONSchema() to return an object");
   }
@@ -38,14 +46,17 @@ function toJsonSchemaRecord(schema: z.ZodType): Record<string, unknown> {
 const COMMON_REGISTRATION_KEYS = [
   "table",
   "tableName",
+  "table_name",
   "name",
   "tbl",
   "column",
   "columnName",
+  "column_name",
   "col",
   "field",
   "columns",
   "columnNames",
+  "column_names",
   "cols",
   "fields",
   "schema",
@@ -56,11 +67,15 @@ const COMMON_REGISTRATION_KEYS = [
   "condition",
   "filter",
   "whereClause",
+  "where_clause",
   "where",
   "limit",
   "maxResults",
+  "max_results",
   "maxRows",
+  "max_rows",
   "topK",
+  "top_k",
   "offset",
   "skip",
 ] as const;
@@ -79,22 +94,30 @@ const VALIDATE_EXTRA_KEYS = [
   "pattern",
   "type",
   "validationType",
+  "validation_type",
   "format",
   "mode",
   "rule",
   "validator",
   "customPattern",
+  "custom_pattern",
   "regex",
   "regexp",
   "customRegex",
+  "custom_regex",
   "expr",
   "expression",
   "customFlags",
+  "custom_flags",
   "flags",
   "regexFlags",
+  "regex_flags",
   "maxInvalid",
+  "max_invalid",
   "maxInvalidRows",
+  "max_invalid_rows",
   "maxErrors",
+  "max_errors",
 ] as const;
 
 describe("Text Part 6 Registration & Validation Schemas", () => {
@@ -144,6 +167,83 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
         }
       }
     }
+
+    // Registration schemas must forward domain-invalid bounds & conditions so handlers emit structured errors
+    for (const normReg of [
+      { table_name: "t", column_name: "c", mode: "nfc", limit: 0 },
+      { table: "t", column: "c", mode: "nfc", limit: 10001 },
+      { table: "t", column: "c", mode: "nfc", offset: -1 },
+      { table: "t", column: "c", mode: "nfc", conditions: [] },
+      {
+        table: "t",
+        column: "c",
+        mode: "nfc",
+        conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+      },
+    ]) {
+      expect(
+        TextNormalizeSchema.safeParse(normReg).success,
+        `TextNormalizeSchema ${JSON.stringify(normReg)}`,
+      ).toBe(true);
+    }
+
+    for (const valReg of [
+      {
+        table_name: "t",
+        column_name: "c",
+        validation_type: "custom",
+        custom_pattern: "^a",
+        custom_flags: "z",
+        max_invalid: -1,
+        max_results: 0,
+        where_clause: "id = 1",
+      },
+      {
+        table: "t",
+        column: "c",
+        pattern: "custom",
+        customPattern: "x".repeat(201),
+      },
+      { table: "t", column: "c", pattern: "email", conditions: [] },
+      {
+        table: "t",
+        column: "c",
+        pattern: "email",
+        conditions: [{ column: "id", operator: "INVALID", value: 1 }],
+      },
+    ]) {
+      expect(
+        TextValidateSchema.safeParse(valReg).success,
+        `TextValidateSchema ${JSON.stringify(valReg)}`,
+      ).toBe(true);
+    }
+
+    // Registration schemas reject Code Mode stringified numbers and Set/Map/dirty containers
+    for (const badReg of [
+      { table: "t", column: "c", mode: "nfc", limit: "5" },
+      {
+        table: "t",
+        column: "c",
+        mode: "nfc",
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      },
+      { table: "t", column: "c", mode: "nfc", conditions: [new Date()] },
+    ]) {
+      expect(TextNormalizeSchema.safeParse(badReg).success).toBe(false);
+    }
+    for (const badValReg of [
+      { table: "t", column: "c", pattern: "email", maxInvalid: "5" },
+      { table: "t", column: "c", pattern: "email", limit: "5" },
+      {
+        table: "t",
+        column: "c",
+        pattern: "email",
+        conditions: new Map([["id", 1]]),
+      },
+      { table: "t", column: "c", pattern: "email", conditions: [new Date()] },
+    ]) {
+      expect(TextValidateSchema.safeParse(badValReg).success).toBe(false);
+    }
   });
 
   it("applies strict post-preprocess defaults only in PostPreprocess schemas", () => {
@@ -155,6 +255,13 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
     });
     expect(normRegParsed["limit"]).toBeUndefined();
     expect(normRegParsed["maxResults"]).toBe(5);
+
+    const normDirectPost = TextNormalizeDirectPostPreprocessSchema.parse({
+      table: "t",
+      column: "c",
+      mode: "nfc",
+    });
+    expect(normDirectPost.limit).toBe(100);
 
     const normPostParsed = TextNormalizePostPreprocessSchema.parse({
       table: "t",
@@ -173,6 +280,14 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
     expect(valRegParsed["maxInvalid"]).toBeUndefined();
     expect(valRegParsed["maxErrors"]).toBe(3);
 
+    const valDirectPost = TextValidateDirectPostPreprocessSchema.parse({
+      table: "t",
+      column: "c",
+      pattern: "email",
+    });
+    expect(valDirectPost.limit).toBe(100);
+    expect(valDirectPost.maxInvalid).toBe(20);
+
     const valPostParsed = TextValidatePostPreprocessSchema.parse({
       table: "t",
       column: "c",
@@ -182,14 +297,14 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
     expect(valPostParsed.maxInvalid).toBe(20);
   });
 
-  it("normalizes all TextNormalize aliases, enforces precedence, preserves empty schema/where, and rejects unknown keys", () => {
+  it("normalizes Direct MCP TextNormalize aliases literally while gating Code Mode coercions and tuples", () => {
     const aliased = TextNormalizeValidationSchema.parse({
       tbl: "products",
       col: "title",
       db: "main",
       normalization: "strip_accents",
-      maxRows: "15",
-      skip: "2",
+      maxRows: 15,
+      skip: 2,
       filter: "id > 0",
     });
     expect(aliased).toEqual({
@@ -201,6 +316,7 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
       offset: 2,
       whereClause: "id > 0",
     });
+    expect(TextNormalizeValidationSchema.parse(aliased)).toEqual(aliased);
 
     const snakeAliased = TextNormalizeValidationSchema.parse({
       table_name: "products",
@@ -251,6 +367,13 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
     expect(nullFallback.limit).toBe(100);
     expect(nullFallback.offset).toBeUndefined();
 
+    const omittedDotted = TextNormalizeValidationSchema.parse({
+      column: "products.title",
+      mode: "nfc",
+    });
+    expect(omittedDotted.table).toBe("products");
+    expect(omittedDotted.column).toBe("title");
+
     expect(() =>
       TextNormalizeValidationSchema.parse({
         table: "products",
@@ -277,9 +400,33 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
         unknownProp: true,
       }),
     ).toThrow();
+
+    // Direct MCP rejects Code Mode coercions, containers, tuples, and table.column->mode shifts
+    for (const codeModeOnly of [
+      { table: "products", column: "title", mode: "nfc", limit: "15" },
+      { table: "products", column: "title", mode: "nfc", offset: BigInt(2) },
+      { table: ["products", "title", "nfc"] },
+      new Set(["products", "title", "nfc"]),
+      new Map([
+        ["table", "products"],
+        ["column", "title"],
+        ["mode", "nfc"],
+      ]),
+      { table: "products.title", column: "nfc" },
+      {
+        table: "products",
+        column: "title",
+        mode: "nfc",
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      },
+    ]) {
+      expect(TextNormalizeValidationSchema.safeParse(codeModeOnly).success).toBe(
+        false,
+      );
+    }
   });
 
-  it("normalizes all TextValidate aliases, supports regex slots, and prevents default clobbering", () => {
+  it("normalizes Direct MCP TextValidate aliases literally while gating Code Mode RegExps and coercions", () => {
     const aliased = TextValidateValidationSchema.parse({
       tbl: "users",
       cols: ["email"],
@@ -304,15 +451,26 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
       offset: 1,
       whereClause: "id >= 1",
     });
+    expect(TextValidateValidationSchema.parse(aliased)).toEqual(aliased);
 
-    const inferredCustom = TextValidateValidationSchema.parse({
+    const snakeAliased = TextValidateValidationSchema.parse({
+      table_name: "users",
+      column_name: "email",
+      validation_type: "custom",
+      custom_pattern: "^[a-z]+@",
+      custom_flags: "i",
+      max_invalid: 4,
+      max_rows: 10,
+    });
+    expect(snakeAliased).toEqual({
       table: "users",
       column: "email",
-      regexp: /^[a-z]+@/i,
+      pattern: "custom",
+      customPattern: "^[a-z]+@",
+      customFlags: "i",
+      maxInvalid: 4,
+      limit: 10,
     });
-    expect(inferredCustom.pattern).toBe("custom");
-    expect(inferredCustom.customPattern).toBe("^[a-z]+@");
-    expect(inferredCustom.customFlags).toBe("i");
 
     const nullEmptyFallback = TextValidateValidationSchema.parse({
       table: "users",
@@ -321,7 +479,7 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
       customPattern: "^[a-z]+@",
       customFlags: "",
       flags: "i",
-      maxInvalid: "",
+      maxInvalid: null,
       maxInvalidRows: 5,
     });
     expect(nullEmptyFallback.pattern).toBe("custom");
@@ -336,9 +494,67 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
         extraBad: 1,
       }),
     ).toThrow();
+
+    // Direct MCP rejects JS RegExp, stringified numbers, containers, tuples, and table.column->pattern shifts
+    for (const codeModeOnly of [
+      { table: "users", column: "email", regexp: /^[a-z]+@/i },
+      { table: "users", column: "email", pattern: "email", maxInvalid: "" },
+      { table: "users", column: "email", pattern: "email", limit: "5" },
+      {
+        table: "users",
+        column: "email",
+        pattern: "custom",
+        customPattern: "^a",
+        customFlags: "'i'",
+      },
+      { table: "users.email", column: "email" },
+      { table: ["users", "email", "email"] },
+    ]) {
+      expect(TextValidateValidationSchema.safeParse(codeModeOnly).success).toBe(
+        false,
+      );
+    }
   });
 
-  it("rejects disallowed non-plain JS objects (Date, RegExp in non-regex slots, TypedArrays, ArrayBuffer) and stays idempotent", () => {
+  it("supports Code Mode coercions, RegExp slots, containers, and idempotency in CodeMode schemas", () => {
+    const cmNorm = TextNormalizeCodeModeValidationSchema.parse({
+      tbl: "products",
+      col: "title",
+      db: "main",
+      normalization: "strip_accents",
+      maxRows: "15",
+      skip: "2",
+      filter: "id > 0",
+    });
+    expect(cmNorm).toEqual({
+      table: "main.products",
+      schema: "main",
+      column: "title",
+      mode: "strip_accents",
+      limit: 15,
+      offset: 2,
+      whereClause: "id > 0",
+    });
+
+    const cmValRegex = TextValidateCodeModeValidationSchema.parse({
+      table: "users",
+      column: "email",
+      regexp: /^[a-z]+@/i,
+      maxInvalid: "",
+      maxInvalidRows: 5,
+    });
+    expect(cmValRegex.pattern).toBe("custom");
+    expect(cmValRegex.customPattern).toBe("^[a-z]+@");
+    expect(cmValRegex.customFlags).toBe("i");
+    expect(cmValRegex.maxInvalid).toBe(5);
+
+    // Rejects disallowed non-plain JS objects in both Direct and Code Mode preprocessors
+    expect(preprocessNormalizeDirectParams(new Date())).toBe(
+      INVALID_NORMALIZE_VALIDATE_INPUT,
+    );
+    expect(preprocessValidateDirectParams(/users/)).toBe(
+      INVALID_NORMALIZE_VALIDATE_INPUT,
+    );
     expect(preprocessNormalizeToolInput(new Date())).toBe(
       INVALID_NORMALIZE_VALIDATE_INPUT,
     );
@@ -393,7 +609,7 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
       }),
     ).toBe(INVALID_NORMALIZE_VALIDATE_INPUT);
 
-    // Idempotency across normalize and validate payloads
+    // Idempotency across Direct and Code Mode preprocessors
     const normInputs: unknown[] = [
       {
         tableName: "norm_tbl",
