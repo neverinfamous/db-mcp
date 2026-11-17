@@ -753,6 +753,101 @@ describe("Text Part 4 MCP End-to-End Tests (case & substring)", () => {
       expect(res.data["code"], toolName).toBe("VALIDATION_ERROR");
     }
 
+    // Omitted-table dotted column resolution works in Direct MCP
+    const omittedCase = await callToolJson("sqlite_text_case", {
+      column: "mcp_users.username",
+      mode: "upper",
+      conditions: { id: 1 },
+    });
+    expect(omittedCase.data["success"]).toBe(true);
+    expect(getResults(omittedCase.data)).toEqual([
+      { rowid: 1, transformed: "JOHNDOE" },
+    ]);
+
+    const omittedSub = await callToolJson("sqlite_text_substring", {
+      column: "mcp_users.username",
+      start: 1,
+      length: 4,
+      conditions: { id: 1 },
+    });
+    expect(omittedSub.data["success"]).toBe(true);
+    expect(getResults(omittedSub.data)).toEqual([
+      { rowid: 1, substring: "john" },
+    ]);
+
+    // Direct MCP must NOT apply Code Mode swapping/shifting heuristics
+    const directGatedCases: readonly [
+      "sqlite_text_case" | "sqlite_text_substring",
+      Record<string, unknown>,
+      string,
+    ][] = [
+      [
+        "sqlite_text_case",
+        { table: "mcp_users.username", column: "upper" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_text_case",
+        { table: "mcp_users", column: "main", mode: "username" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_text_case",
+        { table: "main", schema: "mcp_users", column: "username", mode: "upper" },
+        "DATABASE_NOT_FOUND",
+      ],
+      [
+        "sqlite_text_case",
+        { table: "mcp_users.main", column: "username", mode: "upper" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_text_substring",
+        { table: "mcp_users.username", column: "2" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_text_substring",
+        { table: "main", schema: "mcp_users", column: "username", start: 1 },
+        "DATABASE_NOT_FOUND",
+      ],
+      [
+        "sqlite_text_substring",
+        { table: "mcp_users.main", column: "username", start: 1 },
+        "TABLE_NOT_FOUND",
+      ],
+    ];
+    for (const [toolName, args, expectedCode] of directGatedCases) {
+      const res = await callToolJson(toolName, args);
+      expect(res.raw.isError, `${toolName} ${JSON.stringify(args)}`).not.toBe(
+        true,
+      );
+      expect(res.data["success"], `${toolName} ${JSON.stringify(args)}`).toBe(
+        false,
+      );
+      expect(res.data["code"], `${toolName} ${JSON.stringify(args)}`).toBe(
+        expectedCode,
+      );
+    }
+
+    // Wrong JSON types rejected strictly by MCP SDK registration schema / applyErrorPatch
+    const badLimitType = await callToolJson("sqlite_text_case", {
+      table: "mcp_users",
+      column: "username",
+      mode: "upper",
+      limit: "5",
+    });
+    expect(badLimitType.raw.isError).toBe(true);
+    expect(badLimitType.data["code"]).toBe("VALIDATION_ERROR");
+
+    const badStartType = await callToolJson("sqlite_text_substring", {
+      table: "mcp_users",
+      column: "username",
+      start: "1",
+    });
+    expect(badStartType.raw.isError).toBe(true);
+    expect(badStartType.data["code"]).toBe("VALIDATION_ERROR");
+
     // Missing table, missing column, unsafe whereClause
     const missingTable = await callToolJson("sqlite_text_substring", {
       table: "no_such_table",

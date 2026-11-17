@@ -20,6 +20,7 @@ import {
 describe("Text Case & Substring Edge Cases", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -54,9 +55,19 @@ describe("Text Case & Substring Edge Cases", () => {
     `);
 
     tools = new Map();
-    const context = { scopes: ["read", "write", "admin"] };
+    codeModeTools = new Map();
+    const directContext = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
     for (const tool of adapter.getToolDefinitions()) {
-      tools.set(tool.name, (params) => tool.handler(params, context as never));
+      tools.set(tool.name, (params) =>
+        tool.handler(params, directContext as never),
+      );
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
@@ -85,9 +96,17 @@ describe("Text Case & Substring Edge Cases", () => {
       "texts",
       "name",
       "upper",
+    ])) as { success: boolean; code?: string };
+    expect(caseDirectTuple.success).toBe(false);
+    expect(caseDirectTuple.code).toBe("VALIDATION_ERROR");
+
+    const caseCodeModeTuple = (await codeModeTools.get("sqlite_text_case")?.([
+      "texts",
+      "name",
+      "upper",
     ])) as { success: boolean; results: { transformed: string }[] };
-    expect(caseDirectTuple.success).toBe(true);
-    expect(caseDirectTuple.results[0]?.transformed).toBe("ALICE SMITH");
+    expect(caseCodeModeTuple.success).toBe(true);
+    expect(caseCodeModeTuple.results[0]?.transformed).toBe("ALICE SMITH");
 
     const subNestedTuple = (await api.text.substring({
       table: ["texts", "name", 1, 5],
@@ -113,9 +132,18 @@ describe("Text Case & Substring Edge Cases", () => {
       "name",
       1,
       5,
-    ])) as { success: boolean; results: { substring: string }[] };
-    expect(subDirectTuple.success).toBe(true);
-    expect(subDirectTuple.results[0]?.substring).toBe("Alice");
+    ])) as { success: boolean; code?: string };
+    expect(subDirectTuple.success).toBe(false);
+    expect(subDirectTuple.code).toBe("VALIDATION_ERROR");
+
+    const subCodeModeTuple = (await codeModeTools.get(
+      "sqlite_text_substring",
+    )?.(["texts", "name", 1, 5])) as {
+      success: boolean;
+      results: { substring: string }[];
+    };
+    expect(subCodeModeTuple.success).toBe(true);
+    expect(subCodeModeTuple.results[0]?.substring).toBe("Alice");
   });
 
   it("should resolve dotted tables with leading/swapped schema, 4-part identifiers, and fixed-mode upper/lower column collisions", async () => {

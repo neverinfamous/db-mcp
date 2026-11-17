@@ -20,10 +20,13 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
+  TextCaseCodeModeValidationSchema,
   TextCaseOutputSchema,
   TextCaseSchema,
   TextCaseValidationSchema,
+  extractDirectCaseSubstringDottedContext,
 } from "../../schemas/text.js";
+import { resolveDirectSingleColumnTarget } from "./regex-target.js";
 import {
   VALID_TEXT_CASE_MODES,
   validateTableExists,
@@ -72,162 +75,198 @@ export function createTextCaseTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: TextCaseOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Text Case"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = TextCaseValidationSchema.parse(params);
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? TextCaseCodeModeValidationSchema.parse(params)
+          : TextCaseValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         let effectiveTable = input.table;
         let effectiveColumn = input.column;
         let normalizedMode = normalizeCaseModeString(input.mode);
-        let preValidatedTableCheck: { schema: string; table: string } | undefined;
+        let tableCheck: { schema: string; table: string };
+        let resolvedCol: string;
 
-        const tryShiftSchemaTable = async (): Promise<
-          { schema: string; table: string } | undefined
-        > => {
-          // [INVARIANT] Explicit `schema` forbids table.column shifting so
-          // unknown schemas surface DATABASE_NOT_FOUND rather than TABLE_NOT_FOUND.
-          if (input.schema !== undefined) {
-            return undefined;
-          }
-          let parsedTable = parseTableReference(effectiveTable);
+        if (!isCodeMode) {
+          // Handler-side enum validation (schema uses z.string() to provide friendly error messages)
           if (
-            parsedTable.schema === undefined &&
-            unquoteIdentifier(effectiveTable.trim()) !== effectiveTable.trim()
+            !normalizedMode ||
+            !VALID_TEXT_CASE_MODES.includes(
+              normalizedMode as (typeof VALID_TEXT_CASE_MODES)[number],
+            )
           ) {
-            const innerTbl = parseTableReference(
-              unquoteIdentifier(effectiveTable.trim()),
+            throw new ValidationError(
+              `Invalid mode '${input.mode}'. Must be one of: ${VALID_TEXT_CASE_MODES.join(", ")}`,
             );
-            if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
-              parsedTable = innerTbl;
-            }
           }
-          if (parsedTable.schema !== undefined) {
-            const candidateMode = normalizeCaseModeString(effectiveColumn);
+
+          const resolved = await resolveDirectSingleColumnTarget(
+            adapter,
+            params,
+            {
+              table: effectiveTable,
+              column: effectiveColumn,
+              schema: input.schema,
+            },
+            extractDirectCaseSubstringDottedContext,
+            true,
+          );
+          effectiveTable = resolved.table;
+          effectiveColumn = resolved.column;
+          tableCheck = resolved.tableCheck;
+          resolvedCol = resolved.resolvedCol;
+        } else {
+          let preValidatedTableCheck:
+            | { schema: string; table: string }
+            | undefined;
+
+          const tryShiftSchemaTable = async (): Promise<
+            { schema: string; table: string } | undefined
+          > => {
+            // [INVARIANT] Explicit `schema` forbids table.column shifting so
+            // unknown schemas surface DATABASE_NOT_FOUND rather than TABLE_NOT_FOUND.
+            if (input.schema !== undefined) {
+              return undefined;
+            }
+            let parsedTable = parseTableReference(effectiveTable);
             if (
-              VALID_TEXT_CASE_MODES.includes(
-                candidateMode as (typeof VALID_TEXT_CASE_MODES)[number],
-              )
+              parsedTable.schema === undefined &&
+              unquoteIdentifier(effectiveTable.trim()) !== effectiveTable.trim()
             ) {
-              let resolved: { schema: string; table: string } | undefined;
-              let nextTable = parsedTable.schema;
-              let nextCol = parsedTable.table;
-              try {
-                resolved = await validateTableExists(
-                  adapter,
-                  parsedTable.schema,
-                );
-              } catch {
-                const cleanTbl = unquoteIdentifier(effectiveTable.trim());
-                const tblParts = splitUnquotedDots(cleanTbl).filter(
-                  (p) => p !== "",
-                );
-                if (tblParts.length >= 2) {
-                  const candidateTblPart = tblParts.slice(0, -1).join(".");
-                  const candidateColPart = tblParts[tblParts.length - 1] ?? "";
-                  try {
-                    nextTable = candidateTblPart;
-                    nextCol = candidateColPart;
-                    resolved = await validateTableExists(adapter, nextTable);
-                  } catch {
-                    const innerCol = parseTableReference(parsedTable.table);
-                    if (
-                      innerCol.schema !== undefined &&
-                      innerCol.schema !== "" &&
-                      innerCol.table !== ""
-                    ) {
-                      try {
-                        nextTable = buildAttachedCandidateTable(
-                          parsedTable.schema,
-                          innerCol.schema,
-                        );
-                        nextCol = innerCol.table;
-                        resolved = await validateTableExists(
-                          adapter,
-                          nextTable,
-                        );
-                      } catch {
+              const innerTbl = parseTableReference(
+                unquoteIdentifier(effectiveTable.trim()),
+              );
+              if (innerTbl.schema !== undefined && innerTbl.schema !== "") {
+                parsedTable = innerTbl;
+              }
+            }
+            if (parsedTable.schema !== undefined) {
+              const candidateMode = normalizeCaseModeString(effectiveColumn);
+              if (
+                VALID_TEXT_CASE_MODES.includes(
+                  candidateMode as (typeof VALID_TEXT_CASE_MODES)[number],
+                )
+              ) {
+                let resolved: { schema: string; table: string } | undefined;
+                let nextTable = parsedTable.schema;
+                let nextCol = parsedTable.table;
+                try {
+                  resolved = await validateTableExists(
+                    adapter,
+                    parsedTable.schema,
+                  );
+                } catch {
+                  const cleanTbl = unquoteIdentifier(effectiveTable.trim());
+                  const tblParts = splitUnquotedDots(cleanTbl).filter(
+                    (p) => p !== "",
+                  );
+                  if (tblParts.length >= 2) {
+                    const candidateTblPart = tblParts.slice(0, -1).join(".");
+                    const candidateColPart = tblParts[tblParts.length - 1] ?? "";
+                    try {
+                      nextTable = candidateTblPart;
+                      nextCol = candidateColPart;
+                      resolved = await validateTableExists(adapter, nextTable);
+                    } catch {
+                      const innerCol = parseTableReference(parsedTable.table);
+                      if (
+                        innerCol.schema !== undefined &&
+                        innerCol.schema !== "" &&
+                        innerCol.table !== ""
+                      ) {
+                        try {
+                          nextTable = buildAttachedCandidateTable(
+                            parsedTable.schema,
+                            innerCol.schema,
+                          );
+                          nextCol = innerCol.table;
+                          resolved = await validateTableExists(
+                            adapter,
+                            nextTable,
+                          );
+                        } catch {
+                          return undefined;
+                        }
+                      } else {
                         return undefined;
                       }
-                    } else {
-                      return undefined;
                     }
+                  } else {
+                    return undefined;
                   }
-                } else {
-                  return undefined;
                 }
+                effectiveTable = nextTable;
+                effectiveColumn = nextCol;
+                normalizedMode = candidateMode;
+                return resolved;
               }
-              effectiveTable = nextTable;
-              effectiveColumn = nextCol;
-              normalizedMode = candidateMode;
-              return resolved;
             }
-          }
-          return undefined;
-        };
-
-        if (
-          !normalizedMode ||
-          !VALID_TEXT_CASE_MODES.includes(
-            normalizedMode as (typeof VALID_TEXT_CASE_MODES)[number],
-          )
-        ) {
-          preValidatedTableCheck = await tryShiftSchemaTable();
-        }
-
-        // Handler-side enum validation (schema uses z.string() to provide friendly error messages)
-        if (
-          !normalizedMode ||
-          !VALID_TEXT_CASE_MODES.includes(
-            normalizedMode as (typeof VALID_TEXT_CASE_MODES)[number],
-          )
-        ) {
-          throw new ValidationError(
-            `Invalid mode '${input.mode ?? ""}'. Must be one of: ${VALID_TEXT_CASE_MODES.join(", ")}`,
-          );
-        }
-
-        // Validate and quote identifiers, then verify column exists
-        let tableCheck: { schema: string; table: string };
-        if (preValidatedTableCheck !== undefined) {
-          tableCheck = preValidatedTableCheck;
-        } else {
-          const resolvedTarget = {
-            table: effectiveTable,
-            column: effectiveColumn,
-            schema: input.schema,
+            return undefined;
           };
-          try {
-            tableCheck = await resolveTextTableTarget(adapter, resolvedTarget);
-            effectiveTable = resolvedTarget.table;
-            effectiveColumn = resolvedTarget.column;
-          } catch (err: unknown) {
-            const shifted = await tryShiftSchemaTable();
-            if (shifted !== undefined) {
-              tableCheck = shifted;
-            } else {
-              throw err;
+
+          if (
+            !normalizedMode ||
+            !VALID_TEXT_CASE_MODES.includes(
+              normalizedMode as (typeof VALID_TEXT_CASE_MODES)[number],
+            )
+          ) {
+            preValidatedTableCheck = await tryShiftSchemaTable();
+          }
+
+          // Handler-side enum validation (schema uses z.string() to provide friendly error messages)
+          if (
+            !normalizedMode ||
+            !VALID_TEXT_CASE_MODES.includes(
+              normalizedMode as (typeof VALID_TEXT_CASE_MODES)[number],
+            )
+          ) {
+            throw new ValidationError(
+              `Invalid mode '${input.mode ?? ""}'. Must be one of: ${VALID_TEXT_CASE_MODES.join(", ")}`,
+            );
+          }
+
+          // Validate and quote identifiers, then verify column exists
+          if (preValidatedTableCheck !== undefined) {
+            tableCheck = preValidatedTableCheck;
+          } else {
+            const resolvedTarget = {
+              table: effectiveTable,
+              column: effectiveColumn,
+              schema: input.schema,
+            };
+            try {
+              tableCheck = await resolveTextTableTarget(adapter, resolvedTarget);
+              effectiveTable = resolvedTarget.table;
+              effectiveColumn = resolvedTarget.column;
+            } catch (err: unknown) {
+              const shifted = await tryShiftSchemaTable();
+              if (shifted !== undefined) {
+                tableCheck = shifted;
+              } else {
+                throw err;
+              }
             }
           }
-        }
-        let resolvedCol: string;
-        try {
-          resolvedCol = await validateColumnExists(
-            adapter,
-            effectiveTable,
-            effectiveColumn,
-          );
-        } catch (colErr: unknown) {
-          const shifted = await tryShiftSchemaTable();
-          if (shifted !== undefined) {
-            tableCheck = shifted;
+          try {
             resolvedCol = await validateColumnExists(
               adapter,
               effectiveTable,
               effectiveColumn,
             );
-          } else {
-            throw colErr;
+          } catch (colErr: unknown) {
+            const shifted = await tryShiftSchemaTable();
+            if (shifted !== undefined) {
+              tableCheck = shifted;
+              resolvedCol = await validateColumnExists(
+                adapter,
+                effectiveTable,
+                effectiveColumn,
+              );
+            } else {
+              throw colErr;
+            }
           }
         }
 

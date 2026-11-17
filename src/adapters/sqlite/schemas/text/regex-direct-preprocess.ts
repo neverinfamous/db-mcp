@@ -328,16 +328,24 @@ export function normalizeDirectWherePolymorphism(obj: Record<string, unknown>): 
     const whereVal = obj["where"];
     if (whereVal === null || whereVal === undefined) {
       Reflect.deleteProperty(obj, "where");
-    } else if (
-      typeof whereVal === "string" &&
-      (obj["whereClause"] === undefined || obj["whereClause"] === null)
-    ) {
-      obj["whereClause"] = whereVal;
-      Reflect.deleteProperty(obj, "where");
-    } else if (obj["conditions"] === undefined || obj["conditions"] === null) {
-      obj["conditions"] = whereVal;
+    } else if (typeof whereVal === "string") {
+      let isStructuredWhere = false;
+      try {
+        const parsedWhere: unknown = JSON.parse(whereVal);
+        if (Array.isArray(parsedWhere) || isRecord(parsedWhere)) {
+          isStructuredWhere = true;
+        }
+      } catch {
+        // Plain SQL string belongs to whereClause, never conditions
+      }
+      if (isStructuredWhere) {
+        obj["conditions"] ??= whereVal;
+      } else {
+        obj["whereClause"] ??= whereVal;
+      }
       Reflect.deleteProperty(obj, "where");
     } else {
+      obj["conditions"] ??= whereVal;
       Reflect.deleteProperty(obj, "where");
     }
   }

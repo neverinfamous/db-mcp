@@ -117,7 +117,7 @@ const TRIM_OPTION_KEYS = new Set([
 const TRIM_MODE_PATTERN =
   /^['"`]?\s*(?:both|left|right|ltrim|rtrim|trim|start|end|leading|trailing|trim[\s_-]*(?:start|end|left|right)|all|sides)\s*['"`]?$/i;
 
-const isWhereStringLocal = (v: unknown): v is string => {
+export const isWhereStringLocal = (v: unknown): v is string => {
   if (typeof v !== "string") return false;
   const trimmed = v.trim();
   if (
@@ -132,7 +132,7 @@ const isWhereStringLocal = (v: unknown): v is string => {
   );
 };
 
-const isNumericLikeArg = (v: unknown): boolean => {
+export const isNumericLikeArg = (v: unknown): boolean => {
   if (typeof v === "number" || typeof v === "bigint") return true;
   if (typeof v === "string") {
     const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
@@ -141,7 +141,7 @@ const isNumericLikeArg = (v: unknown): boolean => {
   return false;
 };
 
-function isTrailingOptionsObject(
+export function isTrailingOptionsObject(
   val: unknown,
   knownKeys: ReadonlySet<string>,
 ): val is Record<string, unknown> {
@@ -264,12 +264,12 @@ function mapPositionalTrimTuple(args: unknown[]): Record<string, unknown> {
 }
 
 /**
- * Unwrap top-level or `table:`-wrapped `Array`/`Set`/`Map` tuples for
- * Code Mode `sqlite_text_replace` and `sqlite_text_trim`.
+ * Shared container unwrapper for top-level or `table:`-wrapped `Array`/`Set`/`Map`
+ * Code Mode inputs.
  */
-export function unwrapReplaceTrimContainer(
+export function unwrapCodeModeTupleOrMapContainer(
   params: unknown,
-  mode: "replace" | "trim",
+  mapTuple: (args: unknown[]) => Record<string, unknown>,
 ): unknown {
   if (isMapInstance(params)) {
     return mapToCleanRecord(params);
@@ -312,7 +312,7 @@ export function unwrapReplaceTrimContainer(
     const single = tupleArr[0];
     if (isMapInstance(single)) return mergeExtra(mapToCleanRecord(single));
     if (Array.isArray(single) || isSetInstance(single)) {
-      return mergeExtra(unwrapReplaceTrimContainer(single, mode));
+      return mergeExtra(unwrapCodeModeTupleOrMapContainer(single, mapTuple));
     }
     if (isRecord(single)) return mergeExtra(copySafeOwnRegexProps(single));
     return mergeExtra({ table: single });
@@ -321,10 +321,20 @@ export function unwrapReplaceTrimContainer(
     extraProps !== undefined && !isRecord(tupleArr[tupleArr.length - 1])
       ? [...tupleArr, extraProps]
       : tupleArr;
-  return mergeExtra(
-    mode === "replace"
-      ? mapPositionalReplaceTuple(combinedArgs)
-      : mapPositionalTrimTuple(combinedArgs),
+  return mergeExtra(mapTuple(combinedArgs));
+}
+
+/**
+ * Unwrap top-level or `table:`-wrapped `Array`/`Set`/`Map` tuples for
+ * Code Mode `sqlite_text_replace` and `sqlite_text_trim`.
+ */
+export function unwrapReplaceTrimContainer(
+  params: unknown,
+  mode: "replace" | "trim",
+): unknown {
+  return unwrapCodeModeTupleOrMapContainer(
+    params,
+    mode === "replace" ? mapPositionalReplaceTuple : mapPositionalTrimTuple,
   );
 }
 

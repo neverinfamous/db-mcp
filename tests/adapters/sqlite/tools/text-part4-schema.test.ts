@@ -9,15 +9,23 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  TextCaseCodeModeValidationSchema,
+  TextCaseDirectPostPreprocessSchema,
   TextCasePostPreprocessSchema,
   TextCaseSchema,
   TextCaseValidationSchema,
+  TextSubstringCodeModeValidationSchema,
+  TextSubstringDirectPostPreprocessSchema,
   TextSubstringPostPreprocessSchema,
   TextSubstringSchema,
   TextSubstringValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/text/formatting.js";
 import {
   INVALID_CASE_SUBSTRING_INPUT,
+  preprocessCaseDirectParams,
+  preprocessSubstringDirectParams,
+} from "../../../../src/adapters/sqlite/schemas/text/case-substring-direct-preprocess.js";
+import {
   preprocessCaseToolInput,
   preprocessSubstringToolInput,
 } from "../../../../src/adapters/sqlite/schemas/text/case-substring-preprocess.js";
@@ -234,6 +242,39 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
         `TextSubstringSchema ${JSON.stringify(regSubInput)}`,
       ).toBe(true);
     }
+
+    // Registration schemas reject stringified numbers and Set/Map containers at Direct MCP boundary
+    expect(
+      TextCaseSchema.safeParse({
+        table: "test_users",
+        column: "username",
+        mode: "upper",
+        limit: "5",
+      }).success,
+    ).toBe(false);
+    expect(
+      TextCaseSchema.safeParse({
+        table: "test_users",
+        column: "username",
+        mode: "upper",
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      }).success,
+    ).toBe(false);
+    expect(
+      TextSubstringSchema.safeParse({
+        table: "test_users",
+        column: "username",
+        start: "1",
+      }).success,
+    ).toBe(false);
+    expect(
+      TextSubstringSchema.safeParse({
+        table: "test_users",
+        column: "username",
+        start: 1,
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      }).success,
+    ).toBe(false);
   });
 
   it("registers TextCaseSchema and TextSubstringSchema on getTextTools", () => {
@@ -361,7 +402,62 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
     });
     const second = TextCaseValidationSchema.parse(first);
     expect(second).toEqual(first);
+    expect(TextCaseDirectPostPreprocessSchema.parse(first)).toEqual(first);
     expect(TextCasePostPreprocessSchema.parse(first)).toEqual(first);
+
+    // Direct MCP supports omitted-table dotted column; rejects Code Mode tuples, containers, coercions, and table.column->mode shifts
+    const directOmittedCase = TextCaseValidationSchema.parse({
+      column: "test_users.username",
+      mode: "upper",
+    });
+    expect(directOmittedCase.table).toBe("test_users");
+    expect(directOmittedCase.column).toBe("username");
+
+    for (const codeModeOnly of [
+      { table: "test_users", column: "username", mode: "upper", limit: "5" },
+      { table: "test_users", column: "username", mode: "upper", offset: BigInt(1) },
+      { table: ["test_users", "username", "upper"] },
+      ["test_users", "username", "upper"],
+      new Map([
+        ["table", "test_users"],
+        ["column", "username"],
+        ["mode", "upper"],
+      ]),
+      {
+        table: "test_users",
+        column: "username",
+        mode: "upper",
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      },
+      { table: "test_users.username", column: "upper" },
+    ]) {
+      expect(TextCaseValidationSchema.safeParse(codeModeOnly).success).toBe(
+        false,
+      );
+    }
+
+    const cmCaseTuple = TextCaseCodeModeValidationSchema.parse({
+      table: ["test_users", "username", "upper", new Map([["id", 1]]), "5", "1"],
+    });
+    expect(cmCaseTuple).toEqual({
+      table: "test_users",
+      column: "username",
+      mode: "upper",
+      conditions: [{ column: "id", operator: "=", value: 1 }],
+      limit: 5,
+      offset: 1,
+    });
+
+    const cmCaseDottedShift = TextCaseCodeModeValidationSchema.parse({
+      table: "test_users.username",
+      column: "upper",
+    });
+    expect(cmCaseDottedShift).toEqual({
+      table: "test_users",
+      column: "username",
+      mode: "upper",
+      limit: 100,
+    });
   });
 
   it("normalizes aliases, boundaries, and precedence for TextSubstringValidationSchema", () => {
@@ -381,8 +477,8 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
     const aliasParsed = TextSubstringValidationSchema.parse({
       tbl: "test_users",
       field: "email",
-      startIndex: "-5",
-      numChars: "4",
+      startIndex: -5,
+      numChars: 4,
       topK: 3,
       skip: 1,
       db: "temp",
@@ -454,7 +550,67 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
     });
     const second = TextSubstringValidationSchema.parse(first);
     expect(second).toEqual(first);
+    expect(TextSubstringDirectPostPreprocessSchema.parse(first)).toEqual(first);
     expect(TextSubstringPostPreprocessSchema.parse(first)).toEqual(first);
+
+    // Direct MCP supports omitted-table dotted column; rejects Code Mode coercions, tuples, containers, and table.column->start shifts
+    const directOmittedSub = TextSubstringValidationSchema.parse({
+      column: "test_users.email",
+      start: 1,
+      length: 4,
+    });
+    expect(directOmittedSub.table).toBe("test_users");
+    expect(directOmittedSub.column).toBe("email");
+
+    for (const codeModeSubOnly of [
+      { table: "test_users", column: "email", startIndex: "-5", numChars: "4" },
+      { table: "test_users", column: "email", start: BigInt(1) },
+      { table: ["test_users", "email", 1, 4] },
+      ["test_users", "email", 1, 4],
+      {
+        table: "test_users",
+        column: "email",
+        start: 1,
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      },
+      { table: "test_users.email", column: "2" },
+    ]) {
+      expect(
+        TextSubstringValidationSchema.safeParse(codeModeSubOnly).success,
+      ).toBe(false);
+    }
+
+    const cmSubParsed = TextSubstringCodeModeValidationSchema.parse({
+      tbl: "test_users",
+      field: "email",
+      startIndex: "-5",
+      numChars: "4",
+      topK: "3",
+      skip: "1",
+      db: "temp",
+      where: "id > 0",
+    });
+    expect(cmSubParsed).toEqual({
+      table: "temp.test_users",
+      schema: "temp",
+      column: "email",
+      start: -5,
+      length: 4,
+      limit: 3,
+      offset: 1,
+      whereClause: "id > 0",
+    });
+
+    const cmSubDottedShift = TextSubstringCodeModeValidationSchema.parse({
+      table: "test_users.email",
+      column: "2",
+    });
+    expect(cmSubDottedShift).toEqual({
+      table: "test_users",
+      column: "email",
+      start: 2,
+      limit: 100,
+    });
   });
 
   it("prevents false table.column shifting when explicit schema is provided and rejects invalid inputs", () => {
@@ -492,13 +648,54 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
       },
     ];
     for (const bad of nonPlainInputs) {
+      expect(preprocessCaseDirectParams(bad)).toBe(
+        INVALID_CASE_SUBSTRING_INPUT,
+      );
+      expect(preprocessSubstringDirectParams(bad)).toBe(
+        INVALID_CASE_SUBSTRING_INPUT,
+      );
       expect(preprocessCaseToolInput(bad)).toBe(INVALID_CASE_SUBSTRING_INPUT);
       expect(preprocessSubstringToolInput(bad)).toBe(
         INVALID_CASE_SUBSTRING_INPUT,
       );
       expect(TextCaseValidationSchema.safeParse(bad).success).toBe(false);
+      expect(TextCaseCodeModeValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
       expect(TextSubstringValidationSchema.safeParse(bad).success).toBe(false);
+      expect(TextSubstringCodeModeValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
     }
+
+    // Own __proto__ and Symbols rejected cleanly
+    const protoPayload = Object.defineProperty(
+      { table: "t", column: "c", mode: "upper" },
+      "__proto__",
+      { value: { admin: true }, enumerable: true, configurable: true },
+    );
+    expect(preprocessCaseDirectParams(protoPayload)).toBe(
+      INVALID_CASE_SUBSTRING_INPUT,
+    );
+    expect(preprocessCaseToolInput(protoPayload)).toBe(
+      INVALID_CASE_SUBSTRING_INPUT,
+    );
+    expect(
+      preprocessSubstringDirectParams({
+        table: "t",
+        column: "c",
+        start: 1,
+        sym: Symbol("x"),
+      }),
+    ).toBe(INVALID_CASE_SUBSTRING_INPUT);
+    expect(
+      preprocessSubstringToolInput({
+        table: "t",
+        column: "c",
+        start: 1,
+        sym: Symbol("x"),
+      }),
+    ).toBe(INVALID_CASE_SUBSTRING_INPUT);
 
     // Strict rejection on registration and validation schemas (unknown & cross-tool keys)
     expect(

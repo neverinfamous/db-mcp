@@ -260,9 +260,22 @@ function unwrapSingleScalarString(
   }
 }
 
-function normalizeCodeModeReplaceTrimCore(
+export interface CodeModeTransformCoreConfig {
+  aliasMap: Readonly<Record<string, string>>;
+  emptyStringFallbackCanonicals: ReadonlySet<string>;
+  isReplaceSearch?: boolean;
+  preserveEmptyStringCanonical?: (canonical: string) => boolean;
+  unwrapScalarKeys: readonly string[];
+  applySpecificDottedShorthands: (out: Record<string, unknown>) => void;
+}
+
+/**
+ * Shared Code Mode normalization core for single-column transform tools
+ * (`replace`, `trim`, `case`, `substring`).
+ */
+export function normalizeCodeModeTransformCore(
   unwrapped: unknown,
-  mode: "replace" | "trim",
+  config: CodeModeTransformCoreConfig,
 ): Record<string, unknown> | undefined {
   if (!isRecord(unwrapped)) return undefined;
 
@@ -275,20 +288,20 @@ function normalizeCodeModeReplaceTrimCore(
     out[camelKey] ??= v;
   }
 
-  const aliasMap = mode === "replace" ? REPLACE_ALIAS_MAP : TRIM_ALIAS_MAP;
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
+  for (const [alias, canonical] of Object.entries(config.aliasMap)) {
     const cur = out[canonical];
-    const isReplaceSearch = canonical === "search" && mode === "replace";
+    const isReplaceSearch =
+      config.isReplaceSearch === true && canonical === "search";
     const isCurEmpty =
       cur === undefined ||
       (cur === null && out[alias] !== null) ||
       (typeof cur === "string" &&
         (isReplaceSearch ? cur.length === 0 : cur.trim() === "") &&
-        EMPTY_STRING_FALLBACK_CANONICALS.has(canonical));
+        config.emptyStringFallbackCanonicals.has(canonical));
     const aliasVal = out[alias];
     const isAliasEmptyStr =
       typeof aliasVal === "string" &&
-      (canonical === "replacement" || canonical === "characters"
+      (config.preserveEmptyStringCanonical?.(canonical) === true
         ? false
         : isReplaceSearch
           ? aliasVal.length === 0
@@ -305,17 +318,11 @@ function normalizeCodeModeReplaceTrimCore(
 
   unwrapSingleScalarString(out, "table", "tableName");
   unwrapSingleScalarString(out, "column", "columnName");
-  for (const k of ["schema", "mode", "search"] as const) {
+  for (const k of config.unwrapScalarKeys) {
     unwrapSingleScalarString(out, k);
   }
 
   applyCodeModeDottedShorthands(out, false);
-
-  if (mode === "replace") {
-    applyCodeModeReplaceDottedShorthands(out);
-  } else {
-    applyCodeModeTrimDottedShorthands(out);
-  }
 
   if (
     typeof out["schema"] === "string" &&
@@ -334,9 +341,29 @@ function normalizeCodeModeReplaceTrimCore(
     }
   }
 
+  config.applySpecificDottedShorthands(out);
+
   normalizeCodeModeSplitConcatWhere(out);
 
   return out;
+}
+
+function normalizeCodeModeReplaceTrimCore(
+  unwrapped: unknown,
+  mode: "replace" | "trim",
+): Record<string, unknown> | undefined {
+  return normalizeCodeModeTransformCore(unwrapped, {
+    aliasMap: mode === "replace" ? REPLACE_ALIAS_MAP : TRIM_ALIAS_MAP,
+    emptyStringFallbackCanonicals: EMPTY_STRING_FALLBACK_CANONICALS,
+    isReplaceSearch: mode === "replace",
+    preserveEmptyStringCanonical: (c) =>
+      c === "replacement" || c === "characters",
+    unwrapScalarKeys: ["schema", "mode", "search"],
+    applySpecificDottedShorthands:
+      mode === "replace"
+        ? applyCodeModeReplaceDottedShorthands
+        : applyCodeModeTrimDottedShorthands,
+  });
 }
 
 /**

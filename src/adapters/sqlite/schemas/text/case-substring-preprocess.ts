@@ -1,34 +1,24 @@
 /**
- * Preprocessing & Alias Normalization for `sqlite_text_case` and `sqlite_text_substring`
+ * Code Mode Preprocessing & Alias Normalization for `sqlite_text_case` and `sqlite_text_substring`
  *
- * Bridges raw MCP / Code Mode / legacy / snake_case inputs into canonical
- * plain objects suitable for strict post-preprocess Zod validation.
+ * Cycle-free Code Mode preprocessor (no imports from `tools/` or `codemode/`).
+ * Bridges raw Code Mode arguments, positional tuples, `Set`/`Map` containers,
+ * `snake_case` / camelCase aliases, and dotted `table.column` shorthands into
+ * canonical `TextCase` / `TextSubstring` payloads while rejecting dirty
+ * containers, Symbols, own `__proto__`, and non-plain JS objects.
  */
 
-import { isRecord } from "../../../../utils/type-guards.js";
 import {
-  preprocessCaseParams,
-  preprocessSubstringParams,
-} from "../../tools/text/helpers-preprocess-formatting.js";
-import {
-  hasNonPlainObjectValue,
-  promoteMissingStringAlias,
-} from "./regex-preprocess.js";
+  applyCodeModeCaseDottedShorthands,
+  applyCodeModeSubstringDottedShorthands,
+  unwrapCaseSubstringContainer,
+} from "./case-substring-codemode-helpers.js";
+import { INVALID_CASE_SUBSTRING_INPUT } from "./case-substring-direct-preprocess.js";
+import { hasDirtyCodeModeValue } from "./regex-codemode-helpers.js";
+import { promoteMissingStringAlias } from "./regex-preprocess.js";
+import { normalizeCodeModeTransformCore } from "./replace-trim-preprocess.js";
 
-/** Sentinel value emitted when input contains non-plain JS objects (`Date`, `RegExp`, TypedArray, `ArrayBuffer`). */
-export const INVALID_CASE_SUBSTRING_INPUT = Symbol(
-  "INVALID_CASE_SUBSTRING_INPUT",
-);
-
-const COMMON_SNAKE_TO_CAMEL: readonly (readonly [string, string])[] = [
-  ["table_name", "tableName"],
-  ["column_name", "columnName"],
-  ["column_names", "columnNames"],
-  ["where_clause", "whereClause"],
-  ["max_results", "maxResults"],
-  ["max_rows", "maxRows"],
-  ["top_k", "topK"],
-];
+export { INVALID_CASE_SUBSTRING_INPUT };
 
 const COMMON_ALIAS_KEYS_TO_DELETE: readonly string[] = [
   "tableName",
@@ -60,9 +50,69 @@ const COMMON_ALIAS_KEYS_TO_DELETE: readonly string[] = [
   "skip",
 ];
 
-const CASE_SNAKE_TO_CAMEL: readonly (readonly [string, string])[] = [
-  ["case_mode", "caseMode"],
-];
+const CASE_ALIAS_MAP: Readonly<Record<string, string>> = {
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+  columns: "column",
+  columnNames: "column",
+  cols: "column",
+  fields: "column",
+  tableName: "table",
+  name: "table",
+  tbl: "table",
+  columnName: "column",
+  col: "column",
+  field: "column",
+  caseMode: "mode",
+  case: "mode",
+  type: "mode",
+  operation: "mode",
+  action: "mode",
+  format: "mode",
+  to: "mode",
+  direction: "mode",
+  maxResults: "limit",
+  maxRows: "limit",
+  topK: "limit",
+  skip: "offset",
+  condition: "conditions",
+  filter: "conditions",
+  where: "whereClause",
+};
+
+const SUBSTRING_ALIAS_MAP: Readonly<Record<string, string>> = {
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+  columns: "column",
+  columnNames: "column",
+  cols: "column",
+  fields: "column",
+  tableName: "table",
+  name: "table",
+  tbl: "table",
+  columnName: "column",
+  col: "column",
+  field: "column",
+  startIndex: "start",
+  startPos: "start",
+  position: "start",
+  pos: "start",
+  from: "start",
+  index: "start",
+  len: "length",
+  count: "length",
+  size: "length",
+  numChars: "length",
+  maxResults: "limit",
+  maxRows: "limit",
+  topK: "limit",
+  skip: "offset",
+  condition: "conditions",
+  filter: "conditions",
+  where: "whereClause",
+};
 
 const CASE_ALIAS_KEYS_TO_DELETE: readonly string[] = [
   ...COMMON_ALIAS_KEYS_TO_DELETE,
@@ -75,12 +125,6 @@ const CASE_ALIAS_KEYS_TO_DELETE: readonly string[] = [
   "format",
   "to",
   "direction",
-];
-
-const SUBSTRING_SNAKE_TO_CAMEL: readonly (readonly [string, string])[] = [
-  ["start_index", "startIndex"],
-  ["start_pos", "startPos"],
-  ["num_chars", "numChars"],
 ];
 
 const SUBSTRING_ALIAS_KEYS_TO_DELETE: readonly string[] = [
@@ -100,7 +144,7 @@ const SUBSTRING_ALIAS_KEYS_TO_DELETE: readonly string[] = [
   "num_chars",
 ];
 
-const COMMON_OPTIONAL_KEYS: readonly string[] = [
+const CASE_OPTIONAL_KEYS: readonly string[] = [
   "schema",
   "conditions",
   "whereClause",
@@ -108,170 +152,101 @@ const COMMON_OPTIONAL_KEYS: readonly string[] = [
   "offset",
 ];
 
-export function promoteMissingValueAlias(
-  out: Record<string, unknown>,
-  canonical: string,
-  aliases: readonly string[],
-): void {
-  if (out[canonical] !== undefined && out[canonical] !== null) return;
-  for (const alias of aliases) {
-    const candidate = out[alias];
-    if (candidate !== undefined && candidate !== null) {
-      out[canonical] = candidate;
-      return;
-    }
-  }
-}
+const SUBSTRING_OPTIONAL_KEYS: readonly string[] = [
+  ...CASE_OPTIONAL_KEYS,
+  "length",
+];
 
-export function normalizeSnakeAliasesBeforePreprocess(
+const EMPTY_STRING_FALLBACK_CANONICALS = new Set([
+  "table",
+  "column",
+  "schema",
+  "mode",
+  "start",
+  "length",
+  "limit",
+  "offset",
+]);
+
+function preprocessCaseSubstringCodeMode(
   raw: unknown,
-  snakePairs: readonly (readonly [string, string])[],
+  mode: "case" | "substring",
 ): unknown {
-  if (!isRecord(raw)) return raw;
-  let clone: Record<string, unknown> | undefined;
-  for (const [snakeKey, camelKey] of snakePairs) {
-    const snakeVal = raw[snakeKey];
-    if (
-      snakeVal !== undefined &&
-      snakeVal !== null &&
-      (raw[camelKey] === undefined || raw[camelKey] === null)
-    ) {
-      clone ??= { ...raw };
-      clone[camelKey] = snakeVal;
-    }
-  }
-  return clone ?? raw;
-}
-
-export interface TransformPreprocessConfig {
-  invalidSentinel?: symbol;
-  includeCommonSnakePairs?: boolean;
-  preprocessFn: (raw: unknown) => unknown;
-  snakePairs: readonly (readonly [string, string])[];
-  stringAliases: readonly (readonly [string, readonly string[]])[];
-  valueAliases: readonly (readonly [string, readonly string[]])[];
-  aliasKeysToDelete: readonly string[];
-  optionalKeys: readonly string[];
-}
-
-export function preprocessTransformToolInput(
-  raw: unknown,
-  config: TransformPreprocessConfig,
-): unknown {
-  const sentinel = config.invalidSentinel ?? INVALID_CASE_SUBSTRING_INPUT;
-  if (hasNonPlainObjectValue(raw)) {
-    return sentinel;
+  if (
+    raw === null ||
+    raw === undefined ||
+    typeof raw !== "object" ||
+    hasDirtyCodeModeValue(
+      raw,
+      false,
+      new Set<unknown>(),
+      false,
+    )
+  ) {
+    return INVALID_CASE_SUBSTRING_INPUT;
   }
 
-  const allSnakePairs =
-    config.includeCommonSnakePairs === false
-      ? config.snakePairs
-      : [...COMMON_SNAKE_TO_CAMEL, ...config.snakePairs];
-  const normalizedRaw = normalizeSnakeAliasesBeforePreprocess(
-    raw,
-    allSnakePairs,
-  );
-  const preprocessed = config.preprocessFn(normalizedRaw);
-  if (!isRecord(preprocessed)) {
-    return preprocessed;
-  }
-  if (hasNonPlainObjectValue(preprocessed)) {
-    return sentinel;
+  const unwrapped = unwrapCaseSubstringContainer(raw, mode);
+  const out = normalizeCodeModeTransformCore(unwrapped, {
+    aliasMap: mode === "case" ? CASE_ALIAS_MAP : SUBSTRING_ALIAS_MAP,
+    emptyStringFallbackCanonicals: EMPTY_STRING_FALLBACK_CANONICALS,
+    unwrapScalarKeys: ["schema", "mode"],
+    applySpecificDottedShorthands:
+      mode === "case"
+        ? applyCodeModeCaseDottedShorthands
+        : applyCodeModeSubstringDottedShorthands,
+  });
+  if (!out) {
+    return INVALID_CASE_SUBSTRING_INPUT;
   }
 
-  const out: Record<string, unknown> = { ...preprocessed };
-  for (const [canonical, aliases] of config.stringAliases) {
-    promoteMissingStringAlias(out, canonical, aliases);
-  }
+  promoteMissingStringAlias(out, "schema", ["database", "db", "alias"]);
   if (out["conditions"] === undefined || out["conditions"] === null) {
     promoteMissingStringAlias(out, "whereClause", ["where", "where_clause"]);
   }
-  for (const [canonical, aliases] of config.valueAliases) {
-    promoteMissingValueAlias(out, canonical, aliases);
+
+  const keysToDelete =
+    mode === "case" ? CASE_ALIAS_KEYS_TO_DELETE : SUBSTRING_ALIAS_KEYS_TO_DELETE;
+  for (const key of keysToDelete) {
+    Reflect.deleteProperty(out, key);
   }
-  for (const aliasKey of config.aliasKeysToDelete) {
-    Reflect.deleteProperty(out, aliasKey);
-  }
-  for (const optKey of config.optionalKeys) {
-    if (out[optKey] === null) {
+
+  const optionalKeys =
+    mode === "case" ? CASE_OPTIONAL_KEYS : SUBSTRING_OPTIONAL_KEYS;
+  for (const optKey of optionalKeys) {
+    if (out[optKey] === null || out[optKey] === undefined) {
       Reflect.deleteProperty(out, optKey);
     }
   }
+
+  const requiredKeys =
+    mode === "case"
+      ? (["table", "column", "mode"] as const)
+      : (["table", "column", "start"] as const);
+  for (const reqKey of requiredKeys) {
+    if (out[reqKey] === null) {
+      Reflect.deleteProperty(out, reqKey);
+    }
+  }
+
   return out;
 }
 
 /**
- * Normalize and clean raw `sqlite_text_case` input for post-preprocess Zod validation.
+ * Code Mode preprocessor for `sqlite_text_case`.
  */
 export function preprocessCaseToolInput(raw: unknown): unknown {
-  return preprocessTransformToolInput(raw, {
-    preprocessFn: preprocessCaseParams,
-    snakePairs: CASE_SNAKE_TO_CAMEL,
-    stringAliases: [
-      ["table", ["tableName", "table_name", "name", "tbl"]],
-      ["column", ["columnName", "column_name", "col", "field"]],
-      ["schema", ["database", "db", "alias"]],
-      [
-        "mode",
-        [
-          "caseMode",
-          "case_mode",
-          "case",
-          "type",
-          "operation",
-          "action",
-          "format",
-          "to",
-          "direction",
-        ],
-      ],
-    ],
-    valueAliases: [
-      [
-        "limit",
-        ["maxResults", "max_results", "maxRows", "max_rows", "topK", "top_k"],
-      ],
-      ["offset", ["skip"]],
-    ],
-    aliasKeysToDelete: CASE_ALIAS_KEYS_TO_DELETE,
-    optionalKeys: COMMON_OPTIONAL_KEYS,
-  });
+  return preprocessCaseSubstringCodeMode(raw, "case");
 }
 
 /**
- * Normalize and clean raw `sqlite_text_substring` input for post-preprocess Zod validation.
+ * Code Mode preprocessor for `sqlite_text_substring`.
  */
 export function preprocessSubstringToolInput(raw: unknown): unknown {
-  return preprocessTransformToolInput(raw, {
-    preprocessFn: preprocessSubstringParams,
-    snakePairs: SUBSTRING_SNAKE_TO_CAMEL,
-    stringAliases: [
-      ["table", ["tableName", "table_name", "name", "tbl"]],
-      ["column", ["columnName", "column_name", "col", "field"]],
-      ["schema", ["database", "db", "alias"]],
-    ],
-    valueAliases: [
-      [
-        "start",
-        [
-          "startIndex",
-          "start_index",
-          "startPos",
-          "start_pos",
-          "position",
-          "pos",
-          "from",
-          "index",
-        ],
-      ],
-      ["length", ["len", "count", "size", "numChars", "num_chars"]],
-      [
-        "limit",
-        ["maxResults", "max_results", "maxRows", "max_rows", "topK", "top_k"],
-      ],
-      ["offset", ["skip"]],
-    ],
-    aliasKeysToDelete: SUBSTRING_ALIAS_KEYS_TO_DELETE,
-    optionalKeys: [...COMMON_OPTIONAL_KEYS, "length"],
-  });
+  return preprocessCaseSubstringCodeMode(raw, "substring");
 }
+
+export {
+  preprocessCaseToolInput as preprocessCaseCodeModeInput,
+  preprocessSubstringToolInput as preprocessSubstringCodeModeInput,
+};

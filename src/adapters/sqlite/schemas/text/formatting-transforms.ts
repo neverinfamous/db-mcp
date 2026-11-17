@@ -1,18 +1,30 @@
 import { z } from "zod";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
   TextStringOptional,
   TextStringOrArrayOptional,
   coerceNumber,
+  nullToUndefined,
   sharedSplitConcatPostFields,
   sharedSplitConcatRegistrationFields,
 } from "./formatting-split-concat.js";
+import {
+  preprocessCaseDirectParams,
+  preprocessSubstringDirectParams,
+} from "./case-substring-direct-preprocess.js";
 import {
   preprocessCaseToolInput,
   preprocessSubstringToolInput,
 } from "./case-substring-preprocess.js";
 import { preprocessNormalizeToolInput } from "./normalize-validate-preprocess.js";
+import {
+  DirectRegConditionsOptional,
+  DirectRegNumberOptional,
+  DirectRegStringOptional,
+  DirectRegStringOrArrayOptional,
+} from "./regex.js";
 import {
   coerceReplaceTrimConditionsReg,
   coerceReplaceTrimRegNumber,
@@ -164,16 +176,100 @@ export const TextSubstringOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const sharedDirectCaseSubstringRegistrationFields = {
+  table: DirectRegStringOptional.describe("Table name"),
+  tableName: DirectRegStringOptional.describe("Legacy alias for table"),
+  table_name: DirectRegStringOptional.describe("Alias for table"),
+  name: DirectRegStringOptional.describe("Alias for table"),
+  tbl: DirectRegStringOptional.describe("Alias for table"),
+  schema: DirectRegStringOptional.describe(
+    "Optional database schema alias (e.g., 'main', 'temp', or attached database)",
+  ),
+  database: DirectRegStringOptional.describe("Alias for schema"),
+  db: DirectRegStringOptional.describe("Alias for schema"),
+  alias: DirectRegStringOptional.describe("Alias for schema"),
+  column_name: DirectRegStringOptional.describe("Alias for column"),
+  column_names: DirectRegStringOrArrayOptional.describe("Alias for column"),
+  conditions: DirectRegConditionsOptional.describe("Optional WHERE conditions"),
+  condition: z.unknown().optional().describe("Alias for conditions"),
+  filter: z.unknown().optional().describe("Alias for conditions"),
+  whereClause: DirectRegStringOptional.describe(
+    "Deprecated: Use conditions instead",
+  ),
+  where_clause: DirectRegStringOptional.describe("Alias for whereClause"),
+  where: z
+    .unknown()
+    .optional()
+    .describe("Alias for whereClause or conditions"),
+  limit: DirectRegNumberOptional.describe("Maximum number of rows to return"),
+  maxResults: DirectRegNumberOptional.describe("Alias for limit"),
+  max_results: DirectRegNumberOptional.describe("Alias for limit"),
+  maxRows: DirectRegNumberOptional.describe("Alias for limit"),
+  max_rows: DirectRegNumberOptional.describe("Alias for limit"),
+  topK: DirectRegNumberOptional.describe("Alias for limit"),
+  top_k: DirectRegNumberOptional.describe("Alias for limit"),
+  offset: DirectRegNumberOptional.describe("Offset for pagination"),
+  skip: DirectRegNumberOptional.describe("Alias for offset"),
+};
+
+function buildDirectTransformColumnRegistrationFields(
+  columnDescription: string,
+): {
+  column: typeof DirectRegStringOptional;
+  columnName: typeof DirectRegStringOptional;
+  col: typeof DirectRegStringOptional;
+  field: typeof DirectRegStringOptional;
+  columns: typeof DirectRegStringOrArrayOptional;
+  columnNames: typeof DirectRegStringOrArrayOptional;
+  cols: typeof DirectRegStringOrArrayOptional;
+  fields: typeof DirectRegStringOrArrayOptional;
+} {
+  return {
+    column: DirectRegStringOptional.describe(columnDescription),
+    columnName: DirectRegStringOptional.describe("Legacy alias for column"),
+    col: DirectRegStringOptional.describe("Alias for column"),
+    field: DirectRegStringOptional.describe("Alias for column"),
+    columns: DirectRegStringOrArrayOptional.describe("Alias for column"),
+    columnNames: DirectRegStringOrArrayOptional.describe("Alias for column"),
+    cols: DirectRegStringOrArrayOptional.describe("Alias for column"),
+    fields: DirectRegStringOrArrayOptional.describe("Alias for column"),
+  };
+}
+
+const sharedDirectTransformPostFields = {
+  table: sharedSplitConcatPostFields.table,
+  schema: sharedSplitConcatPostFields.schema,
+  conditions: z
+    .preprocess(
+      (v) => (v === null ? undefined : normalizeConditions(v)),
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
+    )
+    .describe("Optional WHERE conditions"),
+  whereClause: sharedSplitConcatPostFields.whereClause,
+  limit: z
+    .preprocess(
+      nullToUndefined,
+      z.number().int().min(1).max(10000).optional().default(100),
+    )
+    .describe("Maximum number of rows to return"),
+  offset: z
+    .preprocess(nullToUndefined, z.number().int().min(0).optional())
+    .describe("Offset for pagination"),
+};
+
 const sharedCaseModeAliases = {
-  caseMode: TextStringOptional.describe("Alias for mode"),
-  case_mode: TextStringOptional.describe("Alias for mode"),
-  case: TextStringOptional.describe("Alias for mode"),
-  type: TextStringOptional.describe("Alias for mode"),
-  operation: TextStringOptional.describe("Alias for mode"),
-  action: TextStringOptional.describe("Alias for mode"),
-  format: TextStringOptional.describe("Alias for mode"),
-  to: TextStringOptional.describe("Alias for mode"),
-  direction: TextStringOptional.describe("Alias for mode"),
+  caseMode: DirectRegStringOptional.describe("Alias for mode"),
+  case_mode: DirectRegStringOptional.describe("Alias for mode"),
+  case: DirectRegStringOptional.describe("Alias for mode"),
+  type: DirectRegStringOptional.describe("Alias for mode"),
+  operation: DirectRegStringOptional.describe("Alias for mode"),
+  action: DirectRegStringOptional.describe("Alias for mode"),
+  format: DirectRegStringOptional.describe("Alias for mode"),
+  to: DirectRegStringOptional.describe("Alias for mode"),
+  direction: DirectRegStringOptional.describe("Alias for mode"),
 };
 
 /**
@@ -184,11 +280,20 @@ const sharedCaseModeAliases = {
  */
 export const TextCaseSchema = z
   .object({
-    ...sharedTransformTableAndWhereRegistrationFields,
-    ...sharedTransformPaginationRegistrationFields,
-    ...buildTransformColumnRegistrationFields("Column to transform"),
-    mode: TextStringOptional.describe("Case transformation: 'upper' or 'lower'"),
+    ...sharedDirectCaseSubstringRegistrationFields,
+    ...buildDirectTransformColumnRegistrationFields("Column to transform"),
+    mode: DirectRegStringOptional.describe(
+      "Case transformation: 'upper' or 'lower'",
+    ),
     ...sharedCaseModeAliases,
+  })
+  .strict();
+
+export const TextCaseDirectPostPreprocessSchema = z
+  .object({
+    ...sharedDirectTransformPostFields,
+    column: buildTransformColumnPostField("Column to transform"),
+    mode: z.string().describe("Case transformation: 'upper' or 'lower'"),
   })
   .strict();
 
@@ -201,27 +306,32 @@ export const TextCasePostPreprocessSchema = z
   .strict();
 
 export const TextCaseValidationSchema = z.preprocess(
+  preprocessCaseDirectParams,
+  TextCaseDirectPostPreprocessSchema,
+);
+
+export const TextCaseCodeModeValidationSchema = z.preprocess(
   preprocessCaseToolInput,
   TextCasePostPreprocessSchema,
 );
 
 const sharedSubstringStartAliases = {
-  startIndex: TextTransformRegNumberOptional.describe("Alias for start"),
-  start_index: TextTransformRegNumberOptional.describe("Alias for start"),
-  startPos: TextTransformRegNumberOptional.describe("Alias for start"),
-  start_pos: TextTransformRegNumberOptional.describe("Alias for start"),
-  position: TextTransformRegNumberOptional.describe("Alias for start"),
-  pos: TextTransformRegNumberOptional.describe("Alias for start"),
-  from: TextTransformRegNumberOptional.describe("Alias for start"),
-  index: TextTransformRegNumberOptional.describe("Alias for start"),
+  startIndex: DirectRegNumberOptional.describe("Alias for start"),
+  start_index: DirectRegNumberOptional.describe("Alias for start"),
+  startPos: DirectRegNumberOptional.describe("Alias for start"),
+  start_pos: DirectRegNumberOptional.describe("Alias for start"),
+  position: DirectRegNumberOptional.describe("Alias for start"),
+  pos: DirectRegNumberOptional.describe("Alias for start"),
+  from: DirectRegNumberOptional.describe("Alias for start"),
+  index: DirectRegNumberOptional.describe("Alias for start"),
 };
 
 const sharedSubstringLengthAliases = {
-  len: TextTransformRegNumberOptional.describe("Alias for length"),
-  count: TextTransformRegNumberOptional.describe("Alias for length"),
-  size: TextTransformRegNumberOptional.describe("Alias for length"),
-  numChars: TextTransformRegNumberOptional.describe("Alias for length"),
-  num_chars: TextTransformRegNumberOptional.describe("Alias for length"),
+  len: DirectRegNumberOptional.describe("Alias for length"),
+  count: DirectRegNumberOptional.describe("Alias for length"),
+  size: DirectRegNumberOptional.describe("Alias for length"),
+  numChars: DirectRegNumberOptional.describe("Alias for length"),
+  num_chars: DirectRegNumberOptional.describe("Alias for length"),
 };
 
 /**
@@ -232,17 +342,42 @@ const sharedSubstringLengthAliases = {
  */
 export const TextSubstringSchema = z
   .object({
-    ...sharedTransformTableAndWhereRegistrationFields,
-    ...sharedTransformPaginationRegistrationFields,
-    ...buildTransformColumnRegistrationFields("Column to extract from"),
-    start: TextTransformRegNumberOptional.describe(
+    ...sharedDirectCaseSubstringRegistrationFields,
+    ...buildDirectTransformColumnRegistrationFields("Column to extract from"),
+    start: DirectRegNumberOptional.describe(
       "Start position (1-indexed; negative counts from end)",
     ),
     ...sharedSubstringStartAliases,
-    length: TextTransformRegNumberOptional.describe(
+    length: DirectRegNumberOptional.describe(
       "Number of characters (omit for remainder; negative extracts before start)",
     ),
     ...sharedSubstringLengthAliases,
+  })
+  .strict();
+
+export const TextSubstringDirectPostPreprocessSchema = z
+  .object({
+    ...sharedDirectTransformPostFields,
+    column: buildTransformColumnPostField("Column to extract from"),
+    start: z
+      .number()
+      .int()
+      .min(Number.MIN_SAFE_INTEGER)
+      .max(Number.MAX_SAFE_INTEGER)
+      .describe("Start position (1-indexed; negative counts from end)"),
+    length: z
+      .preprocess(
+        nullToUndefined,
+        z
+          .number()
+          .int()
+          .min(Number.MIN_SAFE_INTEGER)
+          .max(Number.MAX_SAFE_INTEGER)
+          .optional(),
+      )
+      .describe(
+        "Number of characters (omit for remainder; negative extracts before start)",
+      ),
   })
   .strict();
 
@@ -260,6 +395,11 @@ export const TextSubstringPostPreprocessSchema = z
   .strict();
 
 export const TextSubstringValidationSchema = z.preprocess(
+  preprocessSubstringDirectParams,
+  TextSubstringDirectPostPreprocessSchema,
+);
+
+export const TextSubstringCodeModeValidationSchema = z.preprocess(
   preprocessSubstringToolInput,
   TextSubstringPostPreprocessSchema,
 );

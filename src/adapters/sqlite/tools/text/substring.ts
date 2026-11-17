@@ -20,10 +20,13 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
+  TextSubstringCodeModeValidationSchema,
   TextSubstringOutputSchema,
   TextSubstringSchema,
   TextSubstringValidationSchema,
+  extractDirectCaseSubstringDottedContext,
 } from "../../schemas/text.js";
+import { resolveDirectSingleColumnTarget } from "./regex-target.js";
 
 /**
  * Extract substring
@@ -39,28 +42,51 @@ export function createTextSubstringTool(
     outputSchema: TextSubstringOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Text Substring"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = TextSubstringValidationSchema.parse(params);
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? TextSubstringCodeModeValidationSchema.parse(params)
+          : TextSubstringValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         // Validate and quote identifiers, then verify column exists
-        const resolvedTarget = {
-          table: input.table,
-          column: input.column,
-          schema: input.schema,
-        };
-        const tableCheck = await resolveTextTableTarget(
-          adapter,
-          resolvedTarget,
-        );
-        const effectiveTable = resolvedTarget.table;
-        const effectiveColumn = resolvedTarget.column;
-        const resolvedCol = await validateColumnExists(
-          adapter,
-          effectiveTable,
-          effectiveColumn,
-        );
+        let effectiveTable: string;
+        let effectiveColumn: string;
+        let tableCheck: { schema: string; table: string };
+        let resolvedCol: string;
+
+        if (!isCodeMode) {
+          const resolved = await resolveDirectSingleColumnTarget(
+            adapter,
+            params,
+            {
+              table: input.table,
+              column: input.column,
+              schema: input.schema,
+            },
+            extractDirectCaseSubstringDottedContext,
+            true,
+          );
+          effectiveTable = resolved.table;
+          effectiveColumn = resolved.column;
+          tableCheck = resolved.tableCheck;
+          resolvedCol = resolved.resolvedCol;
+        } else {
+          const resolvedTarget = {
+            table: input.table,
+            column: input.column,
+            schema: input.schema,
+          };
+          tableCheck = await resolveTextTableTarget(adapter, resolvedTarget);
+          effectiveTable = resolvedTarget.table;
+          effectiveColumn = resolvedTarget.column;
+          resolvedCol = await validateColumnExists(
+            adapter,
+            effectiveTable,
+            effectiveColumn,
+          );
+        }
 
         const table = formatRegexTable(effectiveTable, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);

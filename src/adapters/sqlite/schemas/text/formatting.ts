@@ -46,4 +46,14 @@ export {
   TextTrimCodeModeValidationSchema,
   type TextTrimInput,
 } from "./formatting-replace-trim.js";
+export {
+  INVALID_CASE_SUBSTRING_INPUT,
+  extractDirectCaseSubstringDottedContext,
+  preprocessCaseDirectParams,
+  preprocessSubstringDirectParams,
+} from "./case-substring-direct-preprocess.js";
+export {
+  preprocessCaseToolInput,
+  preprocessSubstringToolInput,
+} from "./case-substring-preprocess.js";
 export * from "./formatting-transforms.js";

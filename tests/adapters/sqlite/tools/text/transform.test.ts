@@ -1526,7 +1526,43 @@ describe("Text Transform Tools", () => {
       await adapter.executeWriteQuery(
         "INSERT INTO aux_case.items VALUES (1, 'AuX_CaSe')",
       );
-      const auxCaseFallback = (await tools.get("sqlite_text_case")?.({
+      // Direct MCP rejects Code Mode schema-first/swapped-schema/table.column->mode/tuple heuristics; Code Mode handles them
+      const directAuxCaseFallback = (await tools.get("sqlite_text_case")?.({
+        table: "aux_case",
+        column: "items.label",
+        mode: "upper",
+      })) as { success: boolean; code?: string };
+      expect(directAuxCaseFallback.success).toBe(false);
+      expect(directAuxCaseFallback.code).toBe("TABLE_NOT_FOUND");
+
+      const directAuxCaseSwapped = (await tools.get("sqlite_text_case")?.({
+        table: "items.label",
+        column: "aux_case",
+        mode: "lower",
+      })) as { success: boolean; code?: string };
+      expect(directAuxCaseSwapped.success).toBe(false);
+      expect(directAuxCaseSwapped.code).toBe("TABLE_NOT_FOUND");
+
+      const directCaseModeShift = (await tools.get("sqlite_text_case")?.({
+        table: "texts.name",
+        column: "upper",
+      })) as { success: boolean; code?: string };
+      expect(directCaseModeShift.success).toBe(false);
+      expect(directCaseModeShift.code).toBe("VALIDATION_ERROR");
+
+      const directCaseTupleInTable = (await tools.get("sqlite_text_case")?.({
+        table: ["texts", "name", "upper"],
+      })) as { success: boolean; code?: string };
+      expect(directCaseTupleInTable.success).toBe(false);
+      expect(directCaseTupleInTable.code).toBe("VALIDATION_ERROR");
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const auxCaseFallback = (await textApi["case"]?.({
         table: "aux_case",
         column: "items.label",
         mode: "upper",
@@ -1537,7 +1573,7 @@ describe("Text Transform Tools", () => {
       expect(auxCaseFallback.success).toBe(true);
       expect(auxCaseFallback.results[0]?.transformed).toBe("AUX_CASE");
 
-      const auxCaseSwapped = (await tools.get("sqlite_text_case")?.({
+      const auxCaseSwapped = (await textApi["case"]?.({
         table: "items.label",
         column: "aux_case",
         mode: "lower",
@@ -1548,7 +1584,7 @@ describe("Text Transform Tools", () => {
       expect(auxCaseSwapped.success).toBe(true);
       expect(auxCaseSwapped.results[0]?.transformed).toBe("aux_case");
 
-      const auxCaseOuterQuotedCol = (await tools.get("sqlite_text_case")?.({
+      const auxCaseOuterQuotedCol = (await textApi["case"]?.({
         table: "aux_case",
         column: '"items.label"',
         mode: "upper",
@@ -1559,7 +1595,7 @@ describe("Text Transform Tools", () => {
       expect(auxCaseOuterQuotedCol.success).toBe(true);
       expect(auxCaseOuterQuotedCol.results[0]?.transformed).toBe("AUX_CASE");
 
-      const auxCaseOuterQuotedSwapped = (await tools.get("sqlite_text_case")?.({
+      const auxCaseOuterQuotedSwapped = (await textApi["case"]?.({
         table: '"items.label"',
         column: "aux_case",
         mode: "lower",
@@ -1569,12 +1605,6 @@ describe("Text Transform Tools", () => {
       };
       expect(auxCaseOuterQuotedSwapped.success).toBe(true);
       expect(auxCaseOuterQuotedSwapped.results[0]?.transformed).toBe("aux_case");
-
-      const api = createSqliteApi(adapter.getToolDefinitions());
-      const textApi = api.text as Record<
-        string,
-        (...args: unknown[]) => Promise<unknown>
-      >;
       const cmUpper1ArgQuoted = (await textApi["upper"]?.(
         '"texts.name"',
       )) as {
@@ -1765,7 +1795,47 @@ describe("Text Transform Tools", () => {
       await adapter.executeWriteQuery(
         "INSERT INTO aux_sub.items VALUES (1, 'AuX_SuB')",
       );
-      const auxSubFallback = (await tools.get("sqlite_text_substring")?.({
+      // Direct MCP rejects Code Mode schema-first/swapped-schema/table.column->start/tuple heuristics; Code Mode handles them
+      const directAuxSubFallback = (await tools.get("sqlite_text_substring")?.({
+        table: "aux_sub",
+        column: "items.label",
+        start: 5,
+        length: 3,
+      })) as { success: boolean; code?: string };
+      expect(directAuxSubFallback.success).toBe(false);
+      expect(directAuxSubFallback.code).toBe("TABLE_NOT_FOUND");
+
+      const directAuxSubSwapped = (await tools.get("sqlite_text_substring")?.({
+        table: "items.label",
+        column: "aux_sub",
+        start: 1,
+        length: 3,
+      })) as { success: boolean; code?: string };
+      expect(directAuxSubSwapped.success).toBe(false);
+      expect(directAuxSubSwapped.code).toBe("TABLE_NOT_FOUND");
+
+      const directSubStartShift = (await tools.get("sqlite_text_substring")?.({
+        table: "texts.email",
+        column: "1",
+      })) as { success: boolean; code?: string };
+      expect(directSubStartShift.success).toBe(false);
+      expect(directSubStartShift.code).toBe("VALIDATION_ERROR");
+
+      const directSubTupleInTable = (await tools.get(
+        "sqlite_text_substring",
+      )?.({
+        table: ["texts", "email", 1, 5],
+      })) as { success: boolean; code?: string };
+      expect(directSubTupleInTable.success).toBe(false);
+      expect(directSubTupleInTable.code).toBe("VALIDATION_ERROR");
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const textApi = api.createSandboxBindings()["text"] as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      const auxSubFallback = (await textApi["substring"]?.({
         table: "aux_sub",
         column: "items.label",
         start: 5,
@@ -1777,7 +1847,7 @@ describe("Text Transform Tools", () => {
       expect(auxSubFallback.success).toBe(true);
       expect(auxSubFallback.results[0]?.substring).toBe("SuB");
 
-      const auxSubSwapped = (await tools.get("sqlite_text_substring")?.({
+      const auxSubSwapped = (await textApi["substring"]?.({
         table: "items.label",
         column: "aux_sub",
         start: 1,
@@ -1789,7 +1859,7 @@ describe("Text Transform Tools", () => {
       expect(auxSubSwapped.success).toBe(true);
       expect(auxSubSwapped.results[0]?.substring).toBe("AuX");
 
-      const auxSubOuterQuotedCol = (await tools.get("sqlite_text_substring")?.({
+      const auxSubOuterQuotedCol = (await textApi["substring"]?.({
         table: "aux_sub",
         column: '"items.label"',
         start: 5,
@@ -1801,9 +1871,7 @@ describe("Text Transform Tools", () => {
       expect(auxSubOuterQuotedCol.success).toBe(true);
       expect(auxSubOuterQuotedCol.results[0]?.substring).toBe("SuB");
 
-      const auxSubOuterQuotedSwapped = (await tools.get(
-        "sqlite_text_substring",
-      )?.({
+      const auxSubOuterQuotedSwapped = (await textApi["substring"]?.({
         table: '"items.label"',
         column: "aux_sub",
         start: 1,
@@ -1814,12 +1882,6 @@ describe("Text Transform Tools", () => {
       };
       expect(auxSubOuterQuotedSwapped.success).toBe(true);
       expect(auxSubOuterQuotedSwapped.results[0]?.substring).toBe("AuX");
-
-      const api = createSqliteApi(adapter.getToolDefinitions());
-      const textApi = api.text as Record<
-        string,
-        (...args: unknown[]) => Promise<unknown>
-      >;
       const cmSub2PartQuoted = (await textApi["substring"]?.(
         '"texts.email"',
         1,

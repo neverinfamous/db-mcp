@@ -235,20 +235,32 @@ export function extractDirectReplaceTrimDottedContext(raw: unknown): {
   };
 }
 
+export interface DirectTransformPreprocessConfig {
+  invalidSentinel: symbol;
+  aliasMap: Readonly<Record<string, string>>;
+  optionalNullableKeys: readonly string[];
+  requiredKeys: readonly string[];
+  normalizeNegZeroKeys?: readonly string[];
+}
+
 /**
- * Direct MCP preprocessor for `sqlite_text_replace`.
+ * Shared Direct MCP preprocessing pipeline for single-column transform tools
+ * (`replace`, `trim`, `case`, `substring`).
  */
-export function preprocessReplaceDirectParams(raw: unknown): unknown {
+export function preprocessDirectTransformToolInput(
+  raw: unknown,
+  config: DirectTransformPreprocessConfig,
+): unknown {
   if (
     !isPlainZeroArgObject(raw) ||
     !isRecord(raw) ||
     hasDeepDirtyRegexValue(raw, false)
   ) {
-    return INVALID_REPLACE_TRIM_INPUT;
+    return config.invalidSentinel;
   }
 
   const obj = copySafeOwnRegexProps(raw);
-  resolveReplaceTrimDirectAliases(obj, REPLACE_DIRECT_ALIAS_MAP);
+  resolveReplaceTrimDirectAliases(obj, config.aliasMap);
   normalizeDirectWherePolymorphism(obj);
 
   if (obj["table"] === undefined && typeof obj["column"] === "string") {
@@ -263,14 +275,22 @@ export function preprocessReplaceDirectParams(raw: unknown): unknown {
 
   foldNonBlankSchemaIntoTable(obj);
 
-  for (const key of REPLACE_DIRECT_OPTIONAL_NULLABLE_KEYS) {
+  for (const key of config.optionalNullableKeys) {
     if (obj[key] === null || obj[key] === undefined) {
       Reflect.deleteProperty(obj, key);
     }
   }
-  for (const reqKey of ["table", "column", "search", "replacement"] as const) {
+  for (const reqKey of config.requiredKeys) {
     if (obj[reqKey] === null) {
       Reflect.deleteProperty(obj, reqKey);
+    }
+  }
+  if (config.normalizeNegZeroKeys !== undefined) {
+    for (const numKey of config.normalizeNegZeroKeys) {
+      const val = obj[numKey];
+      if (typeof val === "number" && Object.is(val, -0)) {
+        obj[numKey] = 0;
+      }
     }
   }
 
@@ -278,43 +298,25 @@ export function preprocessReplaceDirectParams(raw: unknown): unknown {
 }
 
 /**
+ * Direct MCP preprocessor for `sqlite_text_replace`.
+ */
+export function preprocessReplaceDirectParams(raw: unknown): unknown {
+  return preprocessDirectTransformToolInput(raw, {
+    invalidSentinel: INVALID_REPLACE_TRIM_INPUT,
+    aliasMap: REPLACE_DIRECT_ALIAS_MAP,
+    optionalNullableKeys: REPLACE_DIRECT_OPTIONAL_NULLABLE_KEYS,
+    requiredKeys: ["table", "column", "search", "replacement"],
+  });
+}
+
+/**
  * Direct MCP preprocessor for `sqlite_text_trim`.
  */
 export function preprocessTrimDirectParams(raw: unknown): unknown {
-  if (
-    !isPlainZeroArgObject(raw) ||
-    !isRecord(raw) ||
-    hasDeepDirtyRegexValue(raw, false)
-  ) {
-    return INVALID_REPLACE_TRIM_INPUT;
-  }
-
-  const obj = copySafeOwnRegexProps(raw);
-  resolveReplaceTrimDirectAliases(obj, TRIM_DIRECT_ALIAS_MAP);
-  normalizeDirectWherePolymorphism(obj);
-
-  if (obj["table"] === undefined && typeof obj["column"] === "string") {
-    const split =
-      splitRegexDottedRef(obj["column"]) ??
-      splitRegexDottedRef(unquoteIdentifier(obj["column"]));
-    if (split !== null) {
-      obj["table"] = split.table;
-      obj["column"] = split.column;
-    }
-  }
-
-  foldNonBlankSchemaIntoTable(obj);
-
-  for (const key of TRIM_DIRECT_OPTIONAL_NULLABLE_KEYS) {
-    if (obj[key] === null || obj[key] === undefined) {
-      Reflect.deleteProperty(obj, key);
-    }
-  }
-  for (const reqKey of ["table", "column"] as const) {
-    if (obj[reqKey] === null) {
-      Reflect.deleteProperty(obj, reqKey);
-    }
-  }
-
-  return obj;
+  return preprocessDirectTransformToolInput(raw, {
+    invalidSentinel: INVALID_REPLACE_TRIM_INPUT,
+    aliasMap: TRIM_DIRECT_ALIAS_MAP,
+    optionalNullableKeys: TRIM_DIRECT_OPTIONAL_NULLABLE_KEYS,
+    requiredKeys: ["table", "column"],
+  });
 }
