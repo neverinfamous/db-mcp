@@ -69,6 +69,7 @@ export const coerceEnumValues =
 export async function validateWindowTableExists(
   adapter: NativeSqliteAdapter,
   table: string,
+  allowSwappedSchema = true,
 ): Promise<{ schema?: string; table: string }> {
   const unquoted = unquoteIdentifier(table);
   const parsed = parseTableReference(table);
@@ -127,7 +128,11 @@ export async function validateWindowTableExists(
       }
     }
 
-    if ((!listCheck.rows || listCheck.rows.length === 0) && explicitSchema) {
+    if (
+      allowSwappedSchema &&
+      (!listCheck.rows || listCheck.rows.length === 0) &&
+      explicitSchema
+    ) {
       // Fallback for swapped (table, schema) references (e.g. '"test_products"."main"' or '"aux_tbl"."aux_db"')
       let swappedMappedTable = explicitSchema;
       if (swappedMappedTable.toLowerCase() === "sqlite_master")

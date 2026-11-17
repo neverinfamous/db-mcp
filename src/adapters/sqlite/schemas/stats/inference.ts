@@ -5,14 +5,23 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
+import {
   statsNullToUndefined,
   unwrapSingleStatsValue,
-} from "./basic-count-preprocess.js";
+} from "./basic-count-codemode-preprocess.js";
 import {
-  statsSingleColumnAliasFields,
-  statsTableAliasFields,
-  statsWhereFields,
+  DirectOptString,
+  directSingleColumnAliasFields,
+  directTableAliasFields,
+  directWhereFields,
 } from "./topn-and-distinct.js";
+import {
+  DirectHypothesisNumberOptionalSchema,
+  DirectHypothesisTestTypeOptionalSchema,
+  preprocessHypothesisDirectParams,
+} from "./hypothesis-direct-preprocess.js";
 import {
   coerceHypothesisColumnsField,
   coerceHypothesisExpectedMean,
@@ -21,7 +30,13 @@ import {
   preprocessHypothesisPreSplit,
 } from "./hypothesis-preprocess.js";
 
-export { preprocessHypothesisInput, preprocessHypothesisPreSplit };
+export {
+  preprocessHypothesisDirectParams,
+  preprocessHypothesisInput,
+  preprocessHypothesisPreSplit,
+  preprocessHypothesisInput as preprocessHypothesisCodeModeInput,
+  preprocessHypothesisPreSplit as preprocessHypothesisCodeModePreSplit,
+};
 
 export {
   CorrelationSchema,
@@ -75,14 +90,9 @@ export const StatsHypothesisOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const HypothesisTestTypeOptionalSchema = z.preprocess(
-  coerceHypothesisTestType,
-  z.enum(["ttest_one", "ttest_two", "chi_square"]).optional(),
-);
-
-const HypothesisExpectedMeanOptionalSchema = z.preprocess(
-  coerceHypothesisExpectedMean,
-  z.number().optional(),
+const DirectHypothesisColumnsRawSchema = z.preprocess(
+  statsDirectNullToUndefined,
+  z.array(z.string()).optional(),
 );
 
 // [INVARIANT] Keep registration schemas as top-level ZodObjects (.strict())
@@ -90,84 +100,125 @@ const HypothesisExpectedMeanOptionalSchema = z.preprocess(
 // exposes all properties and additionalProperties: false without clobbering aliases.
 export const HypothesisSchema = z
   .object({
-    ...statsTableAliasFields,
-    testType: HypothesisTestTypeOptionalSchema.describe(
+    ...directTableAliasFields,
+    testType: DirectHypothesisTestTypeOptionalSchema.describe(
       "Test type: 'ttest_one', 'ttest_two', or 'chi_square'",
     ),
-    test: HypothesisTestTypeOptionalSchema.describe("Alias for testType"),
-    type: HypothesisTestTypeOptionalSchema.describe("Alias for testType"),
-    ...statsSingleColumnAliasFields,
-    column: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Primary column for analysis"),
-    column1: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for column"),
-    col1: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for column"),
-    field1: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for column"),
-    columnName1: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for column"),
-    column2: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Second numeric column for two-column ttest_two"),
-    col2: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for column2"),
-    field2: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for column2"),
-    columnName2: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for column2"),
-    groupColumn: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe(
-        "Grouping column for chi_square or 2-group independent ttest_two",
-      ),
-    group: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for groupColumn"),
-    groupBy: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for groupColumn"),
-    groupByColumn: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for groupColumn"),
-    groupField: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for groupColumn"),
-    columns: z
-      .preprocess(coerceHypothesisColumnsField, z.array(z.string()).optional())
-      .describe("Column tuple shorthand ([column1, column2] or [column, groupColumn])"),
-    cols: z
-      .preprocess(coerceHypothesisColumnsField, z.array(z.string()).optional())
-      .describe("Alias for columns"),
-    expectedMean: HypothesisExpectedMeanOptionalSchema.describe(
+    test: DirectHypothesisTestTypeOptionalSchema.describe("Alias for testType"),
+    type: DirectHypothesisTestTypeOptionalSchema.describe("Alias for testType"),
+    ...directSingleColumnAliasFields,
+    column: DirectOptString.describe("Primary column for analysis"),
+    column1: DirectOptString.describe("Alias for column"),
+    col1: DirectOptString.describe("Alias for column"),
+    field1: DirectOptString.describe("Alias for column"),
+    columnName1: DirectOptString.describe("Alias for column"),
+    column2: DirectOptString.describe(
+      "Second numeric column for two-column ttest_two",
+    ),
+    col2: DirectOptString.describe("Alias for column2"),
+    field2: DirectOptString.describe("Alias for column2"),
+    columnName2: DirectOptString.describe("Alias for column2"),
+    groupColumn: DirectOptString.describe(
+      "Grouping column for chi_square or 2-group independent ttest_two",
+    ),
+    group: DirectOptString.describe("Alias for groupColumn"),
+    groupBy: DirectOptString.describe("Alias for groupColumn"),
+    groupByColumn: DirectOptString.describe("Alias for groupColumn"),
+    groupField: DirectOptString.describe("Alias for groupColumn"),
+    columns: DirectHypothesisColumnsRawSchema.describe(
+      "Column tuple shorthand ([column1, column2] or [column, groupColumn])",
+    ),
+    cols: DirectHypothesisColumnsRawSchema.describe("Alias for columns"),
+    expectedMean: DirectHypothesisNumberOptionalSchema.describe(
       "Expected population mean for ttest_one (default: 0)",
     ),
-    mean: HypothesisExpectedMeanOptionalSchema.describe(
+    mean: DirectHypothesisNumberOptionalSchema.describe("Alias for expectedMean"),
+    mu: DirectHypothesisNumberOptionalSchema.describe("Alias for expectedMean"),
+    hypothesizedMean: DirectHypothesisNumberOptionalSchema.describe(
       "Alias for expectedMean",
     ),
-    mu: HypothesisExpectedMeanOptionalSchema.describe("Alias for expectedMean"),
-    hypothesizedMean: HypothesisExpectedMeanOptionalSchema.describe(
+    populationMean: DirectHypothesisNumberOptionalSchema.describe(
       "Alias for expectedMean",
     ),
-    populationMean: HypothesisExpectedMeanOptionalSchema.describe(
+    targetMean: DirectHypothesisNumberOptionalSchema.describe(
       "Alias for expectedMean",
     ),
-    targetMean: HypothesisExpectedMeanOptionalSchema.describe(
-      "Alias for expectedMean",
-    ),
-    ...statsWhereFields,
+    ...directWhereFields,
   })
   .strict();
 
-export const HypothesisPostPreprocessSchema = HypothesisSchema.extend({
+function applyHypothesisColumnValidation(
+  data: {
+    testType: "ttest_one" | "ttest_two" | "chi_square";
+    column?: string | undefined;
+    columns?: string[] | undefined;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (data.columns !== undefined) {
+    if (data.testType === "ttest_one") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["columns"],
+        message:
+          "The 'columns' tuple shorthand is only supported for 'ttest_two' and 'chi_square'; use 'column' for 'ttest_one'",
+      });
+    } else if (data.columns.length !== 2) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["columns"],
+        message: "'columns' must contain exactly 2 non-empty column names",
+      });
+    }
+  }
+  if (data.column === undefined && data.columns === undefined) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["column"],
+      message: "Primary column ('column') is required",
+    });
+  }
+}
+
+export const HypothesisDirectPostPreprocessSchema = HypothesisSchema.extend({
+  table: z.string().trim().min(1).describe("Table name"),
+  testType: z
+    .enum(["ttest_one", "ttest_two", "chi_square"])
+    .describe("Test type: 'ttest_one', 'ttest_two', or 'chi_square'"),
+  column: z
+    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .describe("Primary column for analysis"),
+  column2: z
+    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .describe("Second numeric column for two-column ttest_two"),
+  groupColumn: z
+    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .describe(
+      "Grouping column for chi_square or 2-group independent ttest_two",
+    ),
+  columns: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.array(z.string().trim().min(1)).optional(),
+    )
+    .describe(
+      "Column tuple shorthand ([column1, column2] or [column, groupColumn])",
+    ),
+})
+  .strict()
+  .superRefine(applyHypothesisColumnValidation)
+  .transform((data) => ({
+    ...data,
+    column: data.column ?? "",
+  }));
+
+/** Direct MCP handler validation schema for `sqlite_stats_hypothesis`. */
+export const HypothesisValidationSchema = z.preprocess(
+  preprocessHypothesisDirectParams,
+  HypothesisDirectPostPreprocessSchema,
+);
+
+const HypothesisCodeModeBaseSchema = HypothesisSchema.extend({
   table: z
     .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
     .describe("Table name"),
@@ -178,7 +229,7 @@ export const HypothesisPostPreprocessSchema = HypothesisSchema.extend({
     )
     .describe("Test type: 'ttest_one', 'ttest_two', or 'chi_square'"),
   column: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1).optional())
     .describe("Primary column for analysis"),
   column2: z
     .preprocess(statsNullToUndefined, z.string().trim().min(1).optional())
@@ -188,11 +239,35 @@ export const HypothesisPostPreprocessSchema = HypothesisSchema.extend({
     .describe(
       "Grouping column for chi_square or 2-group independent ttest_two",
     ),
-}).strict();
+  columns: z
+    .preprocess(
+      coerceHypothesisColumnsField,
+      z.array(z.string().trim().min(1)).optional(),
+    )
+    .describe(
+      "Column tuple shorthand ([column1, column2] or [column, groupColumn])",
+    ),
+  expectedMean: z
+    .preprocess(coerceHypothesisExpectedMean, z.number().optional())
+    .describe("Expected population mean for ttest_one (default: 0)"),
+})
+  .strict()
+  .superRefine(applyHypothesisColumnValidation)
+  .transform((data) => ({
+    ...data,
+    column: data.column ?? "",
+  }));
 
-export const HypothesisValidationSchema = z.preprocess(
+export const HypothesisCodeModePostPreprocessSchema =
+  HypothesisCodeModeBaseSchema;
+
+export const HypothesisPostPreprocessSchema =
+  HypothesisCodeModePostPreprocessSchema;
+
+/** Code Mode handler validation schema for `sqlite_stats_hypothesis`. */
+export const HypothesisCodeModeValidationSchema = z.preprocess(
   preprocessHypothesisInput,
-  HypothesisPostPreprocessSchema,
+  HypothesisCodeModePostPreprocessSchema,
 );
 
 export type HypothesisInput = z.infer<typeof HypothesisValidationSchema>;

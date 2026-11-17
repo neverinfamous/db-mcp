@@ -273,10 +273,16 @@ export {
 } from "./window-rank.js";
 export {
   WindowRowNumberSchema,
+  WindowRowNumberDirectPostPreprocessSchema,
+  WindowRowNumberCodeModePostPreprocessSchema,
   WindowRowNumberPostPreprocessSchema,
   WindowRowNumberValidationSchema,
+  WindowRowNumberCodeModeValidationSchema,
+  preprocessWindowRowNumberDirectParams,
   preprocessWindowRowNumberInput,
+  preprocessWindowRowNumberCodeModeInput,
   preprocessWindowRowNumberPreSplit,
+  preprocessWindowRowNumberCodeModePreSplit,
   splitRowNumberDottedRef,
   type WindowRowNumberInput,
 } from "./window-row-number.js";

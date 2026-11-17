@@ -239,9 +239,9 @@ describe("Window Function Tools - Ranking", () => {
       const res = (await getTool().handler(
         {
           tableName: "dotted_t",
-          sort: ["main.dotted_t.val.1 DESC", '"dotted_t.col" ASC'],
-          partition: ["cat.name"],
-          columns: '"rowid", "val.1", "dotted_t.col", "a,b"',
+          sort: 'main.dotted_t."val.1" DESC, "dotted_t.col" ASC',
+          partition: "cat.name",
+          columns: ["rowid", "val.1", "dotted_t.col", "a,b"],
           where: { "dotted_t.col": 200 },
         },
         mockContext,
@@ -252,6 +252,23 @@ describe("Window Function Tools - Ranking", () => {
       expect(res.rows[0]?.["val.1"]).toBe(20);
       expect(res.rows[0]?.["dotted_t.col"]).toBe(200);
       expect(res.rows[0]?.["a,b"]).toBe("y");
+
+      const codeModeRes = (await getTool().handler(
+        {
+          tableName: "dotted_t",
+          sort: ["main.dotted_t.val.1 DESC", '"dotted_t.col" ASC'],
+          partition: ["cat.name"],
+          columns: '"rowid", "val.1", "dotted_t.col", "a,b"',
+          where: { "dotted_t.col": 200 },
+        },
+        { ...mockContext, isCodeMode: true },
+      )) as { success: boolean; rowCount: number; rows: Record<string, unknown>[] };
+
+      expect(codeModeRes.success).toBe(true);
+      expect(codeModeRes.rowCount).toBe(1);
+      expect(codeModeRes.rows[0]?.["val.1"]).toBe(20);
+      expect(codeModeRes.rows[0]?.["dotted_t.col"]).toBe(200);
+      expect(codeModeRes.rows[0]?.["a,b"]).toBe("y");
     });
   });
 

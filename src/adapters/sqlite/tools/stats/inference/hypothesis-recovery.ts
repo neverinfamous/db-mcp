@@ -1,0 +1,354 @@
+/**
+ * Code Mode target preparation and table/schema recovery helpers
+ * for `sqlite_stats_hypothesis`.
+ */
+
+import {
+  validateColumnsExist,
+  validateTableExists,
+  splitDottedTableColumn,
+  resolveDottedTableAndColumn,
+} from "../helpers.js";
+import {
+  resolveDottedWithOptionalSchema,
+  resolveExplicitStatsSchemaTarget,
+} from "../basic-count-target.js";
+import type { SqliteAdapter } from "../../../sqlite-adapter.js";
+import { unquoteIdentifier } from "../../../../../utils/index.js";
+import {
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../../../utils/errors/index.js";
+import { isRecord } from "../../../../../utils/type-guards.js";
+import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-direct-preprocess.js";
+import {
+  preprocessHypothesisInput,
+  preprocessHypothesisPreSplit,
+  splitHypothesisDottedRef,
+} from "../../../schemas/stats/hypothesis-preprocess.js";
+import {
+  HypothesisCodeModePostPreprocessSchema,
+  HypothesisCodeModeValidationSchema,
+  type HypothesisInput,
+} from "../../../schemas/stats.js";
+
+const isUnsetStr = (v: unknown): boolean =>
+  v === undefined ||
+  v === null ||
+  (typeof v === "string" && unquoteIdentifier(v.trim()).trim() === "");
+
+export interface HypothesisRecoveryState {
+  effectiveTable: string;
+  effectiveColumn: string;
+  effectiveColumn2: string | undefined;
+  effectiveGroupColumn: string | undefined;
+  tableCheck: { schema: string; table: string };
+}
+
+/**
+ * Prepare and validate Code Mode inputs for `sqlite_stats_hypothesis`.
+ */
+export async function prepareHypothesisCodeModeCandidate(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<{
+  input: HypothesisInput;
+  rawExpectedMeanInput: unknown;
+  unsplitTableCandidate: string | undefined;
+}> {
+  const pre = preprocessHypothesisPreSplit(params);
+  if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
+    HypothesisCodeModeValidationSchema.parse(params);
+    throw new ValidationError(
+      "Invalid hypothesis parameters",
+      "VALIDATION_ERROR",
+    );
+  }
+
+  const rawExpectedMeanInput = pre["expectedMean"];
+  const rec: Record<string, unknown> = { ...pre };
+  let unsplitTableCandidate: string | undefined;
+
+  const splitWithDbHint = async (
+    val: string,
+  ): Promise<{ table: string; column: string } | null> =>
+    (await resolveDottedWithOptionalSchema(adapter, val, rec["schema"])) ??
+    splitHypothesisDottedRef(val);
+
+  if (rec["columns"] === undefined) {
+    if (typeof rec["table"] === "string" && isUnsetStr(rec["column"])) {
+      const split = await splitWithDbHint(rec["table"]);
+      if (split !== null) {
+        unsplitTableCandidate = rec["table"];
+        rec["table"] = split.table;
+        rec["column"] = split.column;
+      }
+    } else if (
+      typeof rec["column"] === "string" &&
+      (isUnsetStr(rec["table"]) ||
+        /^(?:main|temp)$/i.test(
+          unquoteIdentifier(String(rec["table"]).trim()).trim(),
+        ))
+    ) {
+      const isSchemaOnlyTbl =
+        typeof rec["table"] === "string" &&
+        /^(?:main|temp)$/i.test(unquoteIdentifier(rec["table"].trim()).trim());
+      if (isSchemaOnlyTbl && isUnsetStr(rec["schema"])) {
+        rec["schema"] = rec["table"];
+      }
+      const split = await splitWithDbHint(rec["column"]);
+      if (
+        split !== null &&
+        (!isSchemaOnlyTbl ||
+          !/^(?:main|temp)$/i.test(
+            unquoteIdentifier(split.table.trim()).trim(),
+          ))
+      ) {
+        rec["table"] = split.table;
+        rec["column"] = split.column;
+      }
+    }
+  }
+
+  const expanded = preprocessHypothesisInput(rec);
+  const input = HypothesisCodeModePostPreprocessSchema.parse(expanded);
+  return { input, rawExpectedMeanInput, unsplitTableCandidate };
+}
+
+/**
+ * Recover explicit-schema errors in Code Mode when `table.column` was split.
+ */
+export async function recoverHypothesisExplicitSchemaErr(
+  adapter: SqliteAdapter,
+  schemaInput: string,
+  unsplitTableCandidate: string | undefined,
+  schemaErr: unknown,
+): Promise<never> {
+  if (
+    unsplitTableCandidate !== undefined &&
+    schemaErr instanceof ResourceNotFoundError &&
+    schemaErr.code === "TABLE_NOT_FOUND"
+  ) {
+    let unsplitExists = false;
+    try {
+      await resolveExplicitStatsSchemaTarget(
+        adapter,
+        schemaInput,
+        unsplitTableCandidate,
+        "*",
+      );
+      unsplitExists = true;
+    } catch {
+      // ignore
+    }
+    if (unsplitExists) {
+      throw new ValidationError(
+        "column: Invalid input: expected string, received undefined",
+        "VALIDATION_ERROR",
+      );
+    }
+  }
+  throw schemaErr;
+}
+
+/**
+ * Recover un-qualified Code Mode table lookup failures caused by dotted names or swapped args.
+ */
+export async function recoverHypothesisTableLookup(
+  adapter: SqliteAdapter,
+  input: HypothesisInput,
+  initial: Omit<HypothesisRecoveryState, "tableCheck">,
+  unsplitTableCandidate: string | undefined,
+  err: unknown,
+): Promise<HypothesisRecoveryState> {
+  const { effectiveTable, effectiveColumn } = initial;
+  let { effectiveColumn2, effectiveGroupColumn } = initial;
+
+  if (unsplitTableCandidate !== undefined) {
+    let unsplitExists = false;
+    try {
+      await validateTableExists(adapter, unsplitTableCandidate);
+      unsplitExists = true;
+    } catch {
+      // ignore
+    }
+    if (unsplitExists) {
+      throw new ValidationError(
+        "column: Invalid input: expected string, received undefined",
+        "VALIDATION_ERROR",
+      );
+    }
+  }
+
+  if (effectiveTable.includes(".")) {
+    const splitSwapped =
+      (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
+      splitDottedTableColumn(effectiveTable) ??
+      splitDottedTableColumn(unquoteIdentifier(effectiveTable));
+    const canRecombine =
+      input.testType === "ttest_one" ||
+      Boolean(effectiveColumn2) ||
+      Boolean(effectiveGroupColumn);
+    const recombinedSplit = canRecombine
+      ? await resolveDottedTableAndColumn(
+          adapter,
+          `${effectiveTable}.${effectiveColumn}`,
+        )
+      : null;
+    if (recombinedSplit !== null) {
+      try {
+        const tableCheck = await validateTableExists(
+          adapter,
+          recombinedSplit.table,
+        );
+        await validateColumnsExist(adapter, recombinedSplit.table, [
+          recombinedSplit.column,
+        ]);
+        return {
+          effectiveTable: recombinedSplit.table,
+          effectiveColumn: recombinedSplit.column,
+          effectiveColumn2,
+          effectiveGroupColumn,
+          tableCheck,
+        };
+      } catch {
+        // fall through
+      }
+    }
+    if (splitSwapped !== null) {
+      if (
+        (input.testType === "ttest_two" &&
+          effectiveColumn2 === undefined &&
+          effectiveGroupColumn === undefined) ||
+        (input.testType === "chi_square" && effectiveGroupColumn === undefined)
+      ) {
+        try {
+          const tableCheck = await validateTableExists(
+            adapter,
+            splitSwapped.table,
+          );
+          if (input.testType === "ttest_two") {
+            effectiveColumn2 = effectiveColumn;
+          } else {
+            effectiveGroupColumn = effectiveColumn;
+          }
+          return {
+            effectiveTable: splitSwapped.table,
+            effectiveColumn: splitSwapped.column,
+            effectiveColumn2,
+            effectiveGroupColumn,
+            tableCheck,
+          };
+        } catch {
+          // fall through
+        }
+      } else if (
+        input.testType === "ttest_one" &&
+        effectiveColumn2 === undefined &&
+        effectiveGroupColumn === undefined
+      ) {
+        const schemaTableCandidate = `${effectiveColumn.trim()}.${splitSwapped.table}`;
+        try {
+          const tableCheck = await validateTableExists(
+            adapter,
+            schemaTableCandidate,
+          );
+          return {
+            effectiveTable: schemaTableCandidate,
+            effectiveColumn: splitSwapped.column,
+            effectiveColumn2,
+            effectiveGroupColumn,
+            tableCheck,
+          };
+        } catch {
+          // fall through
+        }
+      }
+      const swappedTable = `${splitSwapped.column}.${splitSwapped.table}`;
+      try {
+        const tableCheck = await validateTableExists(adapter, swappedTable);
+        return {
+          effectiveTable: swappedTable,
+          effectiveColumn,
+          effectiveColumn2,
+          effectiveGroupColumn,
+          tableCheck,
+        };
+      } catch {
+        throw err;
+      }
+    }
+    throw err;
+  }
+
+  if (effectiveColumn.includes(".")) {
+    const splitCol =
+      splitDottedTableColumn(effectiveColumn) ??
+      splitDottedTableColumn(unquoteIdentifier(effectiveColumn));
+    if (splitCol !== null) {
+      const combinedCandidate = `${effectiveTable.trim()}.${splitCol.table}`;
+      try {
+        const tableCheck = await validateTableExists(adapter, combinedCandidate);
+        return {
+          effectiveTable: combinedCandidate,
+          effectiveColumn: splitCol.column,
+          effectiveColumn2,
+          effectiveGroupColumn,
+          tableCheck,
+        };
+      } catch {
+        const swappedCandidate = `${splitCol.table}.${effectiveTable.trim()}`;
+        try {
+          const tableCheck = await validateTableExists(
+            adapter,
+            swappedCandidate,
+          );
+          return {
+            effectiveTable: swappedCandidate,
+            effectiveColumn: splitCol.column,
+            effectiveColumn2,
+            effectiveGroupColumn,
+            tableCheck,
+          };
+        } catch {
+          throw err;
+        }
+      }
+    }
+    throw err;
+  }
+
+  if (
+    input.testType === "ttest_one" &&
+    (effectiveColumn2 !== undefined || effectiveGroupColumn !== undefined)
+  ) {
+    const secondCol = effectiveColumn2 ?? effectiveGroupColumn ?? "";
+    const combinedCandidate = `${effectiveTable.trim()}.${effectiveColumn.trim()}`;
+    try {
+      const tableCheck = await validateTableExists(adapter, combinedCandidate);
+      return {
+        effectiveTable: combinedCandidate,
+        effectiveColumn: secondCol,
+        effectiveColumn2: undefined,
+        effectiveGroupColumn: undefined,
+        tableCheck,
+      };
+    } catch {
+      const swappedCandidate = `${effectiveColumn.trim()}.${effectiveTable.trim()}`;
+      try {
+        const tableCheck = await validateTableExists(adapter, swappedCandidate);
+        return {
+          effectiveTable: swappedCandidate,
+          effectiveColumn: secondCol,
+          effectiveColumn2: undefined,
+          effectiveGroupColumn: undefined,
+          tableCheck,
+        };
+      } catch {
+        throw err;
+      }
+    }
+  }
+
+  throw err;
+}

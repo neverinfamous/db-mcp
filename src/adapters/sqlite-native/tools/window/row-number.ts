@@ -39,7 +39,7 @@ export function createRowNumberTool(
     outputSchema: WindowRowNumberOutputSchema,
     annotations: readOnly("Window Row Number"),
     requiredScopes: ["read"],
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
         const {
@@ -48,7 +48,11 @@ export function createRowNumberTool(
           tableCheck,
           orderByExpr,
           sanitizedPartition,
-        } = await resolveNativeRowNumberTarget(adapter, params);
+        } = await resolveNativeRowNumberTarget(
+          adapter,
+          params,
+          context.isCodeMode === true,
+        );
         input.table = effectiveTable;
 
         const {

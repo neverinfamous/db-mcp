@@ -19,6 +19,7 @@ import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { asSqliteAdapter } from "../../../../src/adapters/sqlite-native/adapter-capabilities.js";
 import { createWindowRowNumberTool } from "../../../../src/adapters/sqlite/tools/stats/window/row-number.js";
 import {
+  WindowRowNumberCodeModeValidationSchema,
   WindowRowNumberSchema,
   WindowRowNumberValidationSchema,
   preprocessWindowRowNumberPreSplit,
@@ -61,28 +62,27 @@ function extractToolPayload(
 
 describe("Stats Part 7 Regressions", () => {
   describe("WindowRowNumber direction & dotted table.column handling", () => {
-    it("preserves direction on dotted table.column shorthand and stays schema-idempotent", () => {
+    it("preserves direction on dotted references cleanly across Direct MCP and Code Mode", () => {
       const preSplit = preprocessWindowRowNumberPreSplit({
         table: "sales.price",
         direction: "DESC",
       });
       expect(preSplit).toEqual({ table: "sales.price", direction: "DESC" });
 
-      for (const raw of [
-        { table: "sales.price", direction: "DESC", limit: 3 },
-        { table: "sales.price", sortOrder: "DESC NULLS LAST" },
-        { tbl: "sales.price", dir: "'asc'" },
-        { table: "sales.price", orderDirection: "NULLS FIRST" },
+      for (const directRaw of [
+        { orderBy: "sales.price", direction: "DESC", limit: 3 },
+        { orderBy: "sales.price", sortOrder: "DESC NULLS LAST" },
+        { table: "sales", orderBy: "price", orderDirection: "NULLS FIRST" },
       ]) {
-        const preParsed = WindowRowNumberSchema.parse(raw);
+        const preParsed = WindowRowNumberSchema.parse(directRaw);
         expect(WindowRowNumberValidationSchema.parse(preParsed)).toEqual(
-          WindowRowNumberValidationSchema.parse(raw),
+          WindowRowNumberValidationSchema.parse(directRaw),
         );
       }
 
       expect(
         WindowRowNumberValidationSchema.parse({
-          table: "sales.price",
+          orderBy: "sales.price",
           direction: "DESC",
           limit: 3,
         }),
@@ -103,30 +103,76 @@ describe("Stats Part 7 Regressions", () => {
         orderBy: "price",
         limit: 20,
       });
+
+      // Direct MCP rejects dotted table.column splitting and quoted direction
+      expect(
+        WindowRowNumberValidationSchema.safeParse({
+          table: "sales.price",
+          direction: "DESC",
+          limit: 3,
+        }).success,
+      ).toBe(false);
+      expect(
+        WindowRowNumberValidationSchema.safeParse({
+          table: "sales",
+          orderBy: "price",
+          dir: "'asc'",
+        }).success,
+      ).toBe(false);
+
+      // Code Mode retains dotted table.column splitting & quoted direction
+      for (const codeModeRaw of [
+        { table: "sales.price", direction: "DESC", limit: 3 },
+        { table: "sales.price", sortOrder: "DESC NULLS LAST" },
+        { tbl: "sales.price", dir: "'asc'" },
+        { table: "sales.price", orderDirection: "NULLS FIRST" },
+      ]) {
+        expect(
+          WindowRowNumberCodeModeValidationSchema.safeParse(codeModeRaw).success,
+        ).toBe(true);
+      }
+      expect(
+        WindowRowNumberCodeModeValidationSchema.parse({
+          table: "sales.price",
+          direction: "DESC",
+          limit: 3,
+        }),
+      ).toEqual({
+        table: "sales",
+        orderBy: "price DESC",
+        limit: 3,
+      });
     });
 
-    it("rejects invalid non-empty sort direction strings", () => {
+    it("rejects invalid non-empty sort direction strings without symbol leaks", () => {
       for (const badDir of [
+        "SIDEWAYS",
         "INVALID_DIR",
         "UP",
         "ASC; DROP TABLE sales",
         "ASC NULLS",
         '""',
       ]) {
-        expect(
-          WindowRowNumberValidationSchema.safeParse({
-            table: "sales",
-            orderBy: "price",
-            direction: badDir,
-          }).success,
-        ).toBe(false);
+        const directRes = WindowRowNumberValidationSchema.safeParse({
+          table: "sales",
+          orderBy: "price",
+          direction: badDir,
+        });
+        expect(directRes.success).toBe(false);
+        if (!directRes.success) {
+          const msg = directRes.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toContain("received symbol");
+        }
 
-        expect(
-          WindowRowNumberValidationSchema.safeParse({
-            table: "sales.price",
-            sortOrder: badDir,
-          }).success,
-        ).toBe(false);
+        const codeModeRes = WindowRowNumberCodeModeValidationSchema.safeParse({
+          table: "sales.price",
+          sortOrder: badDir,
+        });
+        expect(codeModeRes.success).toBe(false);
+        if (!codeModeRes.success) {
+          const msg = codeModeRes.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toContain("received symbol");
+        }
       }
     });
   });
@@ -240,9 +286,10 @@ describe("Stats Part 7 Regressions", () => {
       }
     });
 
-    it("honors direction on dotted table.column and rejects invalid direction over MCP and shared handler", async () => {
+    it("honors direction on omitted-table dotted orderBy in Direct MCP, gates table.column splitting to Code Mode, and rejects invalid direction cleanly", async () => {
+      // Direct MCP accepts omitted-table dotted orderBy + direction
       const mcpDesc = await callMcp("sqlite_window_row_number", {
-        table: "items.price",
+        orderBy: "items.price",
         direction: "DESC",
         limit: 3,
       });
@@ -252,27 +299,56 @@ describe("Stats Part 7 Regressions", () => {
         mcpRows.map((r) => (isRecord(r) ? r["price"] : undefined)),
       ).toEqual([300, 200, 100]);
 
+      // Direct MCP rejects dotted table.column splitting (`table: "items.price"`)
+      const directDottedTable = await callMcp("sqlite_window_row_number", {
+        table: "items.price",
+        direction: "DESC",
+        limit: 3,
+      });
+      expect(directDottedTable["success"]).toBe(false);
+
       const sharedTool = createWindowRowNumberTool(asSqliteAdapter(adapter));
-      const sharedDesc = await sharedTool.handler(
-        { table: "items.price", direction: "DESC", limit: 3 },
+      const sharedDirect = await sharedTool.handler(
+        { orderBy: "items.price", direction: "DESC", limit: 3 },
         { timestamp: new Date(), requestId: "reg-shared-desc" },
       );
-      expect(isRecord(sharedDesc) && sharedDesc["success"]).toBe(true);
+      expect(isRecord(sharedDirect) && sharedDirect["success"]).toBe(true);
+
+      const sharedDottedDirect = await sharedTool.handler(
+        { table: "items.price", direction: "DESC", limit: 3 },
+        { timestamp: new Date(), requestId: "reg-shared-dotted-direct" },
+      );
+      expect(isRecord(sharedDottedDirect) && sharedDottedDirect["success"]).toBe(
+        false,
+      );
+
+      // Code Mode retains `table: "items.price"` splitting
+      const sharedCodeMode = await sharedTool.handler(
+        { table: "items.price", direction: "DESC", limit: 3 },
+        { timestamp: new Date(), requestId: "reg-shared-cm", isCodeMode: true },
+      );
+      expect(isRecord(sharedCodeMode) && sharedCodeMode["success"]).toBe(true);
       const sharedRows =
-        isRecord(sharedDesc) && Array.isArray(sharedDesc["rows"])
-          ? sharedDesc["rows"]
+        isRecord(sharedCodeMode) && Array.isArray(sharedCodeMode["rows"])
+          ? sharedCodeMode["rows"]
           : [];
       expect(
         sharedRows.map((r) => (isRecord(r) ? r["price"] : undefined)),
       ).toEqual([300, 200, 100]);
 
-      const invalidDirRes = await callMcp("sqlite_window_row_number", {
-        table: "items",
-        orderBy: "price",
-        direction: "INVALID_DIR",
-      });
-      expect(invalidDirRes["success"]).toBe(false);
-      expect(invalidDirRes["code"]).toBe("VALIDATION_ERROR");
+      for (const badDir of ["INVALID_DIR", "SIDEWAYS"]) {
+        const invalidDirRes = await callMcp("sqlite_window_row_number", {
+          table: "items",
+          orderBy: "price",
+          direction: badDir,
+        });
+        expect(invalidDirRes["success"]).toBe(false);
+        expect(invalidDirRes["code"]).toBe("VALIDATION_ERROR");
+        expect(String(invalidDirRes["error"] ?? "")).toContain("direction");
+        expect(String(invalidDirRes["error"] ?? "")).not.toContain(
+          "received symbol",
+        );
+      }
     });
 
     it("returns accurate pValue and significance for df=3 t-test and zero chi-square via MCP", async () => {

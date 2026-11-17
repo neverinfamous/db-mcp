@@ -64,7 +64,7 @@ describe("Statistics Hypothesis & Window RowNumber Edge Cases", () => {
       table: "dot.hyp",
       column: "dot.hyp.val1",
       column2: "dot.hyp.val2",
-      test: "two_sample_ttest",
+      test: "ttest_two",
     })) as {
       success: boolean;
       testType: string;
@@ -77,7 +77,7 @@ describe("Statistics Hypothesis & Window RowNumber Edge Cases", () => {
     const resOne = (await tools.get("sqlite_stats_hypothesis")?.({
       tableName: "dot.hyp",
       col: "dot.hyp.val1",
-      test: "one_sample_ttest",
+      test: "ttest_one",
       populationMean: 15.0,
     })) as {
       success: boolean;
@@ -92,7 +92,7 @@ describe("Statistics Hypothesis & Window RowNumber Edge Cases", () => {
       table: "dot.hyp",
       column: "dot.hyp.grp",
       groupColumn: "dot.hyp.val1",
-      type: "chi_squared",
+      type: "chi_square",
     })) as {
       success: boolean;
       testType: string;
@@ -101,6 +101,37 @@ describe("Statistics Hypothesis & Window RowNumber Edge Cases", () => {
     expect(resChi.success).toBe(true);
     expect(resChi.testType).toBe("chi_square");
     expect(Number.isFinite(resChi.statistic)).toBe(true);
+
+    const hypTool = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_stats_hypothesis");
+    for (const [aliasType, canonicalType, extra] of [
+      ["two_sample_ttest", "ttest_two", { column2: "dot.hyp.val2" }],
+      ["one_sample_ttest", "ttest_one", { populationMean: 15.0 }],
+      ["chi_squared", "chi_square", { column: "dot.hyp.grp", groupColumn: "dot.hyp.val1" }],
+    ] as const) {
+      const directSynonym = (await tools.get("sqlite_stats_hypothesis")?.({
+        table: "dot.hyp",
+        column: "dot.hyp.val1",
+        test: aliasType,
+        ...extra,
+      })) as { success: boolean; code: string };
+      expect(directSynonym.success).toBe(false);
+      expect(directSynonym.code).toBe("VALIDATION_ERROR");
+
+      const codeModeRes = (await hypTool?.handler(
+        {
+          table: "dot.hyp",
+          column: "dot.hyp.val1",
+          test: aliasType,
+          ...extra,
+        },
+        { scopes: ["read"], isCodeMode: true } as never,
+      )) as { success: boolean; testType: string; statistic: number };
+      expect(codeModeRes.success).toBe(true);
+      expect(codeModeRes.testType).toBe(canonicalType);
+      expect(Number.isFinite(codeModeRes.statistic)).toBe(true);
+    }
   });
 
   it("supports direction/orderDirection aliases and swapped positional (table, partitionBy, { orderBy }) in windowRowNumber", async () => {

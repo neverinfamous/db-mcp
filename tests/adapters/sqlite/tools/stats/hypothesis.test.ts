@@ -436,9 +436,16 @@ describe("hypothesis handler - chi_square", () => {
     });
 
     const tool = createHypothesisTool(adapter);
+    const directResult = (await tool.handler(
+      { table: "test", test: "chi_square", columns: ["category", "group"] },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(directResult.success).toBe(true);
+    expect(directResult.testType).toBe("chi_square");
+
     const result = (await tool.handler(
       { table: "test", test: "chi-square", columns: ["category", "group"] },
-      ctx,
+      { ...ctx, isCodeMode: true },
     )) as Record<string, unknown>;
 
     expect(result.success).toBe(true);
@@ -458,9 +465,16 @@ describe("hypothesis handler - chi_square", () => {
     });
 
     const tool = createHypothesisTool(adapter);
+    const directResult = (await tool.handler(
+      { table: "test", column: "value", testType: "ttest_one", mu: 1e-200 },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(directResult.success).toBe(true);
+    expect(directResult.testType).toBe("ttest_one");
+
     const result = (await tool.handler(
       { table: "test", column: "value", testType: "ttest", mu: 1e-200 },
-      ctx,
+      { ...ctx, isCodeMode: true },
     )) as Record<string, unknown>;
 
     expect(result.success).toBe(true);
@@ -500,11 +514,18 @@ describe("hypothesis handler - chi_square", () => {
     expect(res1.code).toBe("STATS_COMPUTATION_FAILED");
 
     const res2 = (await tool.handler(
-      { tbl: "test", columns: "value, value2", testType: "ttest_two" },
+      { tbl: "test", columns: ["value", "value2"], testType: "ttest_two" },
       ctx,
     )) as Record<string, unknown>;
     expect(res2.success).toBe(false);
     expect(res2.code).toBe("STATS_COMPUTATION_FAILED");
+
+    const res2CodeMode = (await tool.handler(
+      { tbl: "test", columns: "value, value2", testType: "ttest_two" },
+      { ...ctx, isCodeMode: true },
+    )) as Record<string, unknown>;
+    expect(res2CodeMode.success).toBe(false);
+    expect(res2CodeMode.code).toBe("STATS_COMPUTATION_FAILED");
   });
 
   it("should apply 64-bit integer baseline shifting in ttest_one for integers >= 2^52", async () => {

@@ -12,7 +12,10 @@ import {
 import { pickSafeWindowAlias, getWindowColumnList } from "./helpers.js";
 import { resolveOrderOnlyWindowClauses } from "./resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import type { ToolDefinition } from "../../../../../types/index.js";
+import type {
+  RequestContext,
+  ToolDefinition,
+} from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import {
@@ -21,12 +24,20 @@ import {
   ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
-import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-preprocess.js";
+import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-direct-preprocess.js";
 import {
+  extractDirectRowNumberDottedContext,
+  preprocessWindowRowNumberDirectParams,
+} from "../../../schemas/stats/window-row-number-direct-preprocess.js";
+import {
+  WindowRowNumberCodeModePostPreprocessSchema,
+  WindowRowNumberCodeModeValidationSchema,
   WindowRowNumberSchema,
   WindowRowNumberValidationSchema,
+  preprocessWindowRowNumberInput,
   preprocessWindowRowNumberPreSplit,
   splitRowNumberDottedRef,
+  type WindowRowNumberInput,
 } from "../../../schemas/stats/advanced.js";
 import { WindowRowNumberOutputSchema } from "../../../schemas/native.js";
 
@@ -41,26 +52,16 @@ export function createWindowRowNumberTool(
     outputSchema: WindowRowNumberOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Window Row Number"),
-    handler: async (params: unknown) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const pre = preprocessWindowRowNumberPreSplit(params);
-        if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
-          WindowRowNumberValidationSchema.parse(params);
-          throw new ValidationError(
-            "Invalid windowRowNumber parameters",
-            "VALIDATION_ERROR",
-          );
-        }
-
-        const rec: Record<string, unknown> = { ...pre };
+        const isCodeMode = context.isCodeMode === true;
+        let input: WindowRowNumberInput;
         let unsplitTableCandidate: string | undefined;
-        const isOrderUnset =
-          rec["orderBy"] === undefined ||
-          rec["orderBy"] === null ||
-          (typeof rec["orderBy"] === "string" && rec["orderBy"].trim() === "");
 
         const splitOrderRefWithDb = async (
           rawVal: string,
+          schemaHint: unknown,
+          allowSwapped: boolean,
         ): Promise<{ table: string; column: string } | null> => {
           const trimmed = rawVal.trim();
           const modMatch =
@@ -74,7 +75,8 @@ export function createWindowRowNumberTool(
           const dbSplit = await resolveDottedWithOptionalSchema(
             adapter,
             baseRef,
-            rec["schema"],
+            schemaHint,
+            allowSwapped,
           );
           if (dbSplit !== null) {
             return {
@@ -84,30 +86,100 @@ export function createWindowRowNumberTool(
                 : dbSplit.column,
             };
           }
-          return splitRowNumberDottedRef(rawVal);
+          return allowSwapped ? splitRowNumberDottedRef(rawVal) : null;
         };
 
-        if (typeof rec["table"] === "string" && isOrderUnset) {
-          const split = await splitOrderRefWithDb(rec["table"]);
-          if (split !== null) {
-            unsplitTableCandidate = rec["table"];
-            rec["table"] = split.table;
-            rec["orderBy"] = split.column;
+        // [INVARIANT] Gate Code Mode positional, container, snake_case, and
+        // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
+        if (isCodeMode) {
+          const pre = preprocessWindowRowNumberPreSplit(params);
+          if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
+            WindowRowNumberCodeModeValidationSchema.parse(params);
+            throw new ValidationError(
+              "Invalid windowRowNumber parameters",
+              "VALIDATION_ERROR",
+            );
           }
-        } else if (
-          typeof rec["orderBy"] === "string" &&
-          (rec["table"] === undefined ||
-            rec["table"] === null ||
-            (typeof rec["table"] === "string" && rec["table"].trim() === ""))
-        ) {
-          const split = await splitOrderRefWithDb(rec["orderBy"]);
-          if (split !== null) {
-            rec["table"] = split.table;
-            rec["orderBy"] = split.column;
-          }
-        }
 
-        const input = WindowRowNumberValidationSchema.parse(rec);
+          const rec: Record<string, unknown> = { ...pre };
+          const isOrderUnset =
+            rec["orderBy"] === undefined ||
+            rec["orderBy"] === null ||
+            (typeof rec["orderBy"] === "string" &&
+              rec["orderBy"].trim() === "");
+
+          if (typeof rec["table"] === "string" && isOrderUnset) {
+            const split = await splitOrderRefWithDb(
+              rec["table"],
+              rec["schema"],
+              true,
+            );
+            if (split !== null) {
+              unsplitTableCandidate = rec["table"];
+              rec["table"] = split.table;
+              rec["orderBy"] = split.column;
+            }
+          } else if (
+            typeof rec["orderBy"] === "string" &&
+            (rec["table"] === undefined ||
+              rec["table"] === null ||
+              (typeof rec["table"] === "string" && rec["table"].trim() === ""))
+          ) {
+            const split = await splitOrderRefWithDb(
+              rec["orderBy"],
+              rec["schema"],
+              true,
+            );
+            if (split !== null) {
+              rec["table"] = split.table;
+              rec["orderBy"] = split.column;
+            }
+          }
+
+          const expanded = preprocessWindowRowNumberInput(rec);
+          input = WindowRowNumberCodeModePostPreprocessSchema.parse(expanded);
+        } else {
+          const directPre = preprocessWindowRowNumberDirectParams(params);
+          let candidateParams: unknown = directPre;
+          const { hasTable, schemaHint, dottedOrderBy } =
+            extractDirectRowNumberDottedContext(params);
+
+          if (
+            !hasTable &&
+            dottedOrderBy !== undefined &&
+            isRecord(directPre) &&
+            !dottedOrderBy.includes(",")
+          ) {
+            const directOrderStr =
+              typeof directPre["orderBy"] === "string"
+                ? directPre["orderBy"].trim()
+                : "";
+            const directModMatch =
+              /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
+                directOrderStr,
+              );
+            const hasExplicitMod =
+              /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i.test(
+                dottedOrderBy.trim(),
+              );
+            const split = await splitOrderRefWithDb(
+              dottedOrderBy,
+              schemaHint,
+              false,
+            );
+            if (split !== null) {
+              candidateParams = {
+                ...directPre,
+                table: split.table,
+                orderBy:
+                  !hasExplicitMod && directModMatch?.[1] !== undefined
+                    ? `${split.column} ${directModMatch[1]}`
+                    : split.column,
+              };
+            }
+          }
+          input = WindowRowNumberValidationSchema.parse(candidateParams);
+        }
 
         if (input.schema !== undefined) {
           try {
@@ -116,6 +188,7 @@ export function createWindowRowNumberTool(
               input.schema,
               input.table,
               input.orderBy,
+              isCodeMode,
             );
             input.table = explicitTarget.effectiveTable;
             if (explicitTarget.effectiveColumn !== undefined) {
@@ -124,6 +197,7 @@ export function createWindowRowNumberTool(
             unsplitTableCandidate = undefined;
           } catch (schemaErr: unknown) {
             if (
+              isCodeMode &&
               unsplitTableCandidate !== undefined &&
               schemaErr instanceof ResourceNotFoundError &&
               schemaErr.code === "TABLE_NOT_FOUND"
@@ -149,7 +223,7 @@ export function createWindowRowNumberTool(
             }
             throw schemaErr;
           }
-        } else if (input.table.includes(".")) {
+        } else if (isCodeMode && input.table.includes(".")) {
           const exists = await validateTableExists(adapter, input.table).then(
             () => true,
             () => false,
@@ -183,6 +257,7 @@ export function createWindowRowNumberTool(
             adapter,
             input,
             unsplitTableCandidate,
+            isCodeMode,
           );
 
         const table = formatStatTable(input.table, tableCheck);

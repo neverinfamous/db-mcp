@@ -154,7 +154,7 @@ describe("Stats Tools Part 7 (Hypothesis & Window RowNumber MCP Transport)", () 
     const oneRes = await callMcp("sqlite_stats_hypothesis", {
       tableName: "trials",
       col: "score",
-      test: "one_sample_ttest",
+      test: "ttest_one",
       mu: 2,
       db: "main",
       where: "id > 0 AND id < 7",
@@ -495,5 +495,91 @@ describe("Stats Tools Part 7 (Hypothesis & Window RowNumber MCP Transport)", () 
     expect(
       isRecord(statsWinDbMissing) ? statsWinDbMissing["code"] : "",
     ).toBe("DATABASE_NOT_FOUND");
+  });
+
+  it("should gate Code Mode coercions and reject invalid columns/direction without symbol leaks", async () => {
+    // 1. Direct MCP rejects Code Mode synonyms, string numbers, snake_case, CSV lists, and table.column splitting
+    for (const [toolName, directRejected] of [
+      [
+        "sqlite_stats_hypothesis",
+        {
+          table: "trials",
+          column: "score",
+          test: "one_sample_ttest",
+          expectedMean: 2,
+        },
+      ],
+      [
+        "sqlite_stats_hypothesis",
+        {
+          table: "trials",
+          column: "score",
+          testType: "ttest_one",
+          expectedMean: "2",
+        },
+      ],
+      [
+        "sqlite_stats_hypothesis",
+        { table_name: "trials", column: "score", testType: "ttest_one" },
+      ],
+      [
+        "sqlite_stats_hypothesis",
+        { table: "trials.score", testType: "ttest_one" },
+      ],
+      [
+        "sqlite_window_row_number",
+        { table: "seq_30", orderBy: "id", selectColumns: "id, label" },
+      ],
+      [
+        "sqlite_window_row_number",
+        { table: "seq_30", orderBy: "id", limit: "5" },
+      ],
+      [
+        "sqlite_window_row_number",
+        { table: "seq_30.id", direction: "ASC" },
+      ],
+    ] as const) {
+      const res = await callMcp(toolName, directRejected);
+      expect(res["success"]).toBe(false);
+    }
+
+    // 2. Regression: invalid `columns` tuple/arity must report readable field errors (no `received symbol`)
+    for (const badColsArgs of [
+      { table: "trials", testType: "ttest_one", columns: ["score", "baseline"] },
+      { table: "trials", testType: "ttest_one", columns: [] },
+      { table: "trials", testType: "ttest_two", columns: ["score", "baseline", "cohort"] },
+    ]) {
+      const res = await callMcp("sqlite_stats_hypothesis", badColsArgs);
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+      expect(String(res["error"] ?? "")).not.toContain("received symbol");
+    }
+
+    // 3. Regression: invalid `direction` must report readable direction error (no `received symbol`)
+    const badNativeDir = await callMcp("sqlite_window_row_number", {
+      table: "seq_30",
+      orderBy: "id",
+      direction: "SIDEWAYS",
+    });
+    expect(badNativeDir["success"]).toBe(false);
+    expect(badNativeDir["code"]).toBe("VALIDATION_ERROR");
+    expect(String(badNativeDir["error"] ?? "")).toContain("direction");
+    expect(String(badNativeDir["error"] ?? "")).not.toContain("received symbol");
+
+    const statsWinTool = createWindowRowNumberTool(asSqliteAdapter(adapter));
+    const badStatsDir = await statsWinTool.handler(
+      { table: "seq_30", orderBy: "id", direction: "SIDEWAYS" },
+      { timestamp: new Date(), requestId: "test-bad-stats-dir" },
+    );
+    expect(isRecord(badStatsDir) && badStatsDir["success"]).toBe(false);
+    expect(isRecord(badStatsDir) ? badStatsDir["code"] : "").toBe(
+      "VALIDATION_ERROR",
+    );
+    expect(isRecord(badStatsDir) ? String(badStatsDir["error"] ?? "") : "").toContain(
+      "direction",
+    );
+    expect(
+      isRecord(badStatsDir) ? String(badStatsDir["error"] ?? "") : "",
+    ).not.toContain("received symbol");
   });
 });

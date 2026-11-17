@@ -1,41 +1,35 @@
 /**
- * Input & Target Resolution for sqlite_window_row_number
+ * Input & Target Resolution for `sqlite_window_row_number`.
  *
- * Validates inputs via `RowNumberValidationSchema`, enforces explicit `schema`
- * validation (`DATABASE_NOT_FOUND` / `INVALID_IDENTIFIER` / cross-schema
- * `TABLE_NOT_FOUND`), handles DB-aware dotted `table.column` splitting and
- * attached-DB / swapped positional recovery, and validates ORDER BY / PARTITION BY.
+ * Gates Code Mode container/positional/table-splitting/swapped-schema heuristics
+ * behind `isCodeMode === true`; Direct MCP validates documented inputs strictly.
  */
 
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { asSqliteAdapter } from "../../adapter-capabilities.js";
-import {
-  ResourceNotFoundError,
-  ValidationError,
-} from "../../../../utils/errors/index.js";
-import {
-  parseTableReference,
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { INVALID_STATS_INPUT } from "../../../sqlite/schemas/stats/basic-count-preprocess.js";
 import {
-  preprocessWindowRowNumberPreSplit,
-  splitRowNumberDottedRef,
-  type WindowRowNumberInput,
-} from "../../../sqlite/schemas/stats/window-row-number.js";
+  extractDirectRowNumberDottedContext,
+  preprocessWindowRowNumberDirectParams,
+} from "../../../sqlite/schemas/stats/window-row-number-direct-preprocess.js";
+import type { WindowRowNumberInput } from "../../../sqlite/schemas/stats/window-row-number.js";
 import {
   resolveDottedWithOptionalSchema,
   resolveExplicitStatsSchemaTarget,
 } from "../../../sqlite/tools/stats/basic-count-target.js";
-import { splitDottedTableColumn } from "../../../sqlite/tools/stats/helpers.js";
 import { RowNumberValidationSchema } from "./schemas.js";
 import {
   validateOrderByColumns,
   validatePartitionByColumns,
   validateWindowTableExists,
 } from "./helpers.js";
+import {
+  prepareCodeModeRowNumberCandidate,
+  recoverNativeRowNumberExplicitSchemaErr,
+  recoverNativeRowNumberOrderByErr,
+  recoverNativeRowNumberPartitionErr,
+  recoverNativeRowNumberTableLookup,
+} from "./row-number-recovery.js";
 
 export interface ResolvedNativeRowNumberTarget {
   input: WindowRowNumberInput;
@@ -45,59 +39,73 @@ export interface ResolvedNativeRowNumberTarget {
   sanitizedPartition: string;
 }
 
-export async function resolveNativeRowNumberTarget(
+const ORDER_MODIFIER_RE =
+  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
+
+async function prepareDirectNativeRowNumberCandidate(
   adapter: NativeSqliteAdapter,
   params: unknown,
-): Promise<ResolvedNativeRowNumberTarget> {
-  const sqliteAdapter = asSqliteAdapter(adapter);
-  const pre = preprocessWindowRowNumberPreSplit(params);
-  if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
-    RowNumberValidationSchema.parse(params);
-    throw new ValidationError(
-      "Invalid windowRowNumber parameters",
-      "VALIDATION_ERROR",
-    );
-  }
+): Promise<WindowRowNumberInput> {
+  const directPre = preprocessWindowRowNumberDirectParams(params);
+  let candidateParams: unknown = directPre;
 
-  const rec: Record<string, unknown> = { ...pre };
-  let unsplitTableCandidate: string | undefined;
-  const isOrderUnset =
-    rec["orderBy"] === undefined ||
-    rec["orderBy"] === null ||
-    (typeof rec["orderBy"] === "string" && rec["orderBy"].trim() === "");
+  const { hasTable, schemaHint, dottedOrderBy } =
+    extractDirectRowNumberDottedContext(params);
 
-  if (typeof rec["table"] === "string" && isOrderUnset) {
-    const trimmedTbl = rec["table"].trim();
-    const modMatch =
-      /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
-        trimmedTbl,
-      );
-    const modSuffix = modMatch?.[1];
+  if (
+    !hasTable &&
+    dottedOrderBy !== undefined &&
+    isRecord(directPre) &&
+    !dottedOrderBy.includes(",")
+  ) {
+    const trimmed = dottedOrderBy.trim();
+    const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
+    const directOrderStr =
+      typeof directPre["orderBy"] === "string"
+        ? directPre["orderBy"].trim()
+        : "";
+    const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
+    const modSuffix = modMatch?.[1] ?? directModSuffix;
     const baseRef = modMatch
-      ? trimmedTbl.slice(0, modMatch.index).trim()
-      : trimmedTbl;
-    const dbSplit = await resolveDottedWithOptionalSchema(
-      sqliteAdapter,
+      ? trimmed.slice(0, modMatch.index).trim()
+      : trimmed;
+    const split = await resolveDottedWithOptionalSchema(
+      asSqliteAdapter(adapter),
       baseRef,
-      rec["schema"],
+      schemaHint,
+      false,
     );
-    const split =
-      dbSplit !== null
-        ? {
-            table: dbSplit.table,
-            column: modSuffix
-              ? `${dbSplit.column} ${modSuffix}`
-              : dbSplit.column,
-          }
-        : splitRowNumberDottedRef(rec["table"]);
     if (split !== null) {
-      unsplitTableCandidate = rec["table"];
-      rec["table"] = split.table;
-      rec["orderBy"] = split.column;
+      candidateParams = {
+        ...directPre,
+        table: split.table,
+        orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
+      };
     }
   }
 
-  const input = RowNumberValidationSchema.parse(rec);
+  return RowNumberValidationSchema.parse(candidateParams);
+}
+
+export async function resolveNativeRowNumberTarget(
+  adapter: NativeSqliteAdapter,
+  params: unknown,
+  isCodeMode = false,
+): Promise<ResolvedNativeRowNumberTarget> {
+  const sqliteAdapter = asSqliteAdapter(adapter);
+  let input: WindowRowNumberInput;
+  let unsplitTableCandidate: string | undefined;
+
+  // [INVARIANT] Gate Code Mode positional, container, snake_case, and
+  // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
+  if (isCodeMode) {
+    const prepared = await prepareCodeModeRowNumberCandidate(adapter, params);
+    input = prepared.input;
+    unsplitTableCandidate = prepared.unsplitTableCandidate;
+  } else {
+    input = await prepareDirectNativeRowNumberCandidate(adapter, params);
+  }
+
   let effectiveTable = input.table;
   let effectiveOrderBy = input.orderBy;
   let effectivePartitionBy = input.partitionBy;
@@ -110,6 +118,7 @@ export async function resolveNativeRowNumberTarget(
         input.schema,
         effectiveTable,
         effectiveOrderBy,
+        isCodeMode,
       );
       effectiveTable = explicitTarget.effectiveTable;
       if (explicitTarget.effectiveColumn !== undefined) {
@@ -117,176 +126,37 @@ export async function resolveNativeRowNumberTarget(
       }
       tableCheck = explicitTarget.tableCheck;
     } catch (schemaErr: unknown) {
-      if (
-        unsplitTableCandidate !== undefined &&
-        schemaErr instanceof ResourceNotFoundError &&
-        schemaErr.code === "TABLE_NOT_FOUND"
-      ) {
-        let unsplitExists = false;
-        try {
-          await resolveExplicitStatsSchemaTarget(
-            sqliteAdapter,
-            input.schema,
-            unsplitTableCandidate,
-            "*",
-          );
-          unsplitExists = true;
-        } catch {
-          // ignore
-        }
-        if (unsplitExists) {
-          throw new ValidationError(
-            "orderBy: Invalid input: expected string, received undefined",
-            "VALIDATION_ERROR",
-          );
-        }
+      if (isCodeMode) {
+        return await recoverNativeRowNumberExplicitSchemaErr(
+          adapter,
+          input.schema,
+          unsplitTableCandidate,
+          schemaErr,
+        );
       }
       throw schemaErr;
     }
   } else {
     try {
-      tableCheck = await validateWindowTableExists(adapter, effectiveTable);
+      tableCheck = await validateWindowTableExists(
+        adapter,
+        effectiveTable,
+        isCodeMode,
+      );
     } catch (err: unknown) {
-      if (unsplitTableCandidate !== undefined) {
-        let unsplitExists = false;
-        try {
-          await validateWindowTableExists(adapter, unsplitTableCandidate);
-          unsplitExists = true;
-        } catch {
-          // ignore
-        }
-        if (unsplitExists) {
-          throw new ValidationError(
-            "orderBy: Invalid input: expected string, received undefined",
-            "VALIDATION_ERROR",
-          );
-        }
-      }
-      const cleanSchemaCandidate = unquoteIdentifier(effectiveTable.trim());
-      if (effectiveTable.includes(".")) {
-        let recoveredCheck: { schema?: string; table: string } | undefined;
-        const splitTbl =
-          splitDottedTableColumn(effectiveTable) ??
-          splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-        const cleanOrderSchema = unquoteIdentifier(effectiveOrderBy.trim());
-        if (
-          splitTbl !== null &&
-          effectivePartitionBy === undefined &&
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)
-        ) {
-          const schemaTableCandidate = `${cleanOrderSchema}.${splitTbl.table}`;
-          try {
-            recoveredCheck = await validateWindowTableExists(
-              adapter,
-              schemaTableCandidate,
-            );
-            effectiveTable = schemaTableCandidate;
-            effectiveOrderBy = splitTbl.column;
-          } catch {
-            // fall through
-          }
-        }
-        if (recoveredCheck !== undefined) {
-          tableCheck = recoveredCheck;
-        } else {
-          const parsedFailed = parseTableReference(effectiveTable);
-          if (
-            parsedFailed.schema !== undefined &&
-            parsedFailed.schema !== "" &&
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
-          ) {
-            const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-              parsedFailed.schema,
-            )
-              ? parsedFailed.schema
-              : quoteSingleIdentifier(parsedFailed.schema);
-            const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
-            try {
-              tableCheck = await validateWindowTableExists(
-                adapter,
-                swappedSchemaTable,
-              );
-              effectiveTable = swappedSchemaTable;
-            } catch {
-              throw err;
-            }
-          } else {
-            throw err;
-          }
-        }
-      } else if (
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
-        effectivePartitionBy !== undefined &&
-        effectivePartitionBy.trim() !== ""
-      ) {
-        const rawPartition = effectivePartitionBy;
-        const candidateFromPartition = `${cleanSchemaCandidate}.${rawPartition.trim()}`;
-        try {
-          tableCheck = await validateWindowTableExists(
-            adapter,
-            candidateFromPartition,
-          );
-          effectiveTable = candidateFromPartition;
-          effectivePartitionBy = undefined;
-        } catch {
-          const candidateFromOrder = `${cleanSchemaCandidate}.${effectiveOrderBy.trim()}`;
-          try {
-            tableCheck = await validateWindowTableExists(
-              adapter,
-              candidateFromOrder,
-            );
-            effectiveTable = candidateFromOrder;
-            effectiveOrderBy = rawPartition;
-            effectivePartitionBy = undefined;
-          } catch {
-            const swappedFromPartition = `${unquoteIdentifier(rawPartition.trim())}.${effectiveTable.trim()}`;
-            try {
-              tableCheck = await validateWindowTableExists(
-                adapter,
-                swappedFromPartition,
-              );
-              effectiveTable = swappedFromPartition;
-              effectivePartitionBy = undefined;
-            } catch {
-              throw err;
-            }
-          }
-        }
-      } else if (
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
-        effectiveOrderBy.includes(".")
-      ) {
-        const splitOrder =
-          splitDottedTableColumn(effectiveOrderBy) ??
-          splitDottedTableColumn(unquoteIdentifier(effectiveOrderBy));
-        if (splitOrder !== null) {
-          const candidateFromOrderSplit = `${cleanSchemaCandidate}.${splitOrder.table}`;
-          try {
-            tableCheck = await validateWindowTableExists(
-              adapter,
-              candidateFromOrderSplit,
-            );
-            effectiveTable = candidateFromOrderSplit;
-            effectiveOrderBy = splitOrder.column;
-          } catch {
-            const swappedFromOrderSplit = `${unquoteIdentifier(splitOrder.table)}.${effectiveTable.trim()}`;
-            try {
-              tableCheck = await validateWindowTableExists(
-                adapter,
-                swappedFromOrderSplit,
-              );
-              effectiveTable = swappedFromOrderSplit;
-              effectiveOrderBy = splitOrder.column;
-            } catch {
-              throw err;
-            }
-          }
-        } else {
-          throw err;
-        }
-      } else {
+      if (!isCodeMode) {
         throw err;
       }
+      const recovered = await recoverNativeRowNumberTableLookup(
+        adapter,
+        { effectiveTable, effectiveOrderBy, effectivePartitionBy },
+        unsplitTableCandidate,
+        err,
+      );
+      effectiveTable = recovered.effectiveTable;
+      effectiveOrderBy = recovered.effectiveOrderBy;
+      effectivePartitionBy = recovered.effectivePartitionBy;
+      tableCheck = recovered.tableCheck;
     }
   }
 
@@ -298,57 +168,21 @@ export async function resolveNativeRowNumberTarget(
       effectiveOrderBy,
     );
   } catch (orderErr: unknown) {
-    if (
-      !effectiveTable.includes(".") &&
-      effectivePartitionBy !== undefined &&
-      effectivePartitionBy.trim() !== ""
-    ) {
-      const rawPart = effectivePartitionBy;
-      const cleanOrderSchema = unquoteIdentifier(effectiveOrderBy.trim());
-      const cleanTableSchema = unquoteIdentifier(effectiveTable.trim());
-      const swappedFromOrder = `${cleanOrderSchema}.${effectiveTable.trim()}`;
-      const candidateFromOrder = `${cleanTableSchema}.${effectiveOrderBy.trim()}`;
-      let resolvedCandidate: string | undefined;
-      if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)) {
-        try {
-          tableCheck = await validateWindowTableExists(
-            adapter,
-            swappedFromOrder,
-          );
-          resolvedCandidate = swappedFromOrder;
-        } catch {
-          // ignore
-        }
-      }
-      if (
-        resolvedCandidate === undefined &&
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTableSchema)
-      ) {
-        try {
-          tableCheck = await validateWindowTableExists(
-            adapter,
-            candidateFromOrder,
-          );
-          resolvedCandidate = candidateFromOrder;
-        } catch {
-          // ignore
-        }
-      }
-      if (resolvedCandidate !== undefined) {
-        effectiveTable = resolvedCandidate;
-        effectiveOrderBy = rawPart;
-        effectivePartitionBy = undefined;
-        orderByExpr = await validateOrderByColumns(
-          adapter,
-          effectiveTable,
-          effectiveOrderBy,
-        );
-      } else {
-        throw orderErr;
-      }
-    } else {
+    if (!isCodeMode) {
       throw orderErr;
     }
+    const recovered = await recoverNativeRowNumberOrderByErr(
+      adapter,
+      effectiveTable,
+      effectiveOrderBy,
+      effectivePartitionBy,
+      orderErr,
+    );
+    effectiveTable = recovered.effectiveTable;
+    effectiveOrderBy = recovered.effectiveOrderBy;
+    effectivePartitionBy = recovered.effectivePartitionBy;
+    tableCheck = recovered.tableCheck;
+    orderByExpr = recovered.orderByExpr;
   }
 
   let sanitizedPartition = "";
@@ -360,31 +194,20 @@ export async function resolveNativeRowNumberTarget(
         effectivePartitionBy,
       );
     } catch (partErr: unknown) {
-      const cleanPartSchema = unquoteIdentifier(effectivePartitionBy.trim());
-      if (
-        !effectiveTable.includes(".") &&
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanPartSchema)
-      ) {
-        const swappedFromPartition = `${cleanPartSchema}.${effectiveTable.trim()}`;
-        try {
-          tableCheck = await validateWindowTableExists(
-            adapter,
-            swappedFromPartition,
-          );
-          effectiveTable = swappedFromPartition;
-          effectivePartitionBy = undefined;
-          orderByExpr = await validateOrderByColumns(
-            adapter,
-            effectiveTable,
-            effectiveOrderBy,
-          );
-          sanitizedPartition = "";
-        } catch {
-          throw partErr;
-        }
-      } else {
+      if (!isCodeMode) {
         throw partErr;
       }
+      const recovered = await recoverNativeRowNumberPartitionErr(
+        adapter,
+        effectiveTable,
+        effectiveOrderBy,
+        effectivePartitionBy,
+        partErr,
+      );
+      effectiveTable = recovered.effectiveTable;
+      tableCheck = recovered.tableCheck;
+      orderByExpr = recovered.orderByExpr;
+      sanitizedPartition = recovered.sanitizedPartition;
     }
   }
 

@@ -17,14 +17,17 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import {
+  HypothesisCodeModeValidationSchema,
   HypothesisSchema,
   HypothesisValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/stats.js";
 import {
+  WindowRowNumberCodeModeValidationSchema,
   WindowRowNumberSchema,
   WindowRowNumberValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/stats/advanced.js";
 import {
+  RowNumberCodeModeValidationSchema,
   RowNumberSchema,
   RowNumberValidationSchema,
 } from "../../../../src/adapters/sqlite-native/tools/window/schemas.js";
@@ -36,6 +39,9 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
     expect(WindowRowNumberSchema._zod.def.type).toBe("object");
     expect(RowNumberSchema).toBe(WindowRowNumberSchema);
     expect(RowNumberValidationSchema).toBe(WindowRowNumberValidationSchema);
+    expect(RowNumberCodeModeValidationSchema).toBe(
+      WindowRowNumberCodeModeValidationSchema,
+    );
 
     const hypJson = z.toJSONSchema(HypothesisSchema, { io: "input" });
     expect(hypJson.type).toBe("object");
@@ -92,19 +98,19 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
     }
   });
 
-  it("should preserve pre-parse + validation idempotency across aliases, null fallbacks, snake_case, and containers", () => {
-    for (const raw of [
+  it("should preserve Direct MCP idempotency while gating Code Mode coercions and containers", () => {
+    for (const directHyp of [
       {
         tableName: "sales",
         col: "price",
-        test: "one_sample_ttest",
+        test: "ttest_one",
         mu: 25,
       },
       {
         tbl: "sales",
         col1: "price",
         col2: "quantity",
-        type: "2_sample_ttest",
+        type: "ttest_two",
         db: "main",
         where: "price >= 10",
       },
@@ -119,7 +125,7 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
       {
         table: "sales",
         columns: ["category", "status"],
-        test: "chi2",
+        test: "chi_square",
       },
       {
         table: null,
@@ -134,17 +140,54 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
         alias: "main",
         whereClause: null,
       },
-      { table: "sales.price", testType: "ttest_one", mean: "15" },
       { column: "sales.price", testType: "ttest_one", targetMean: 0 },
     ]) {
-      const preParsed = HypothesisSchema.parse(raw);
+      const preParsed = HypothesisSchema.parse(directHyp);
       expect(HypothesisValidationSchema.parse(preParsed)).toEqual(
-        HypothesisValidationSchema.parse(raw),
+        HypothesisValidationSchema.parse(directHyp),
       );
     }
 
+    // Direct MCP rejects Code Mode synonyms, string numbers, BigInts, snake_case, containers, and dotted table splitting
+    for (const codeModeOnlyHyp of [
+      { tableName: "sales", col: "price", test: "one_sample_ttest", mu: 25 },
+      { table: "sales", column: "price", testType: "ttest_one", mean: "15" },
+      { table: "sales", column: "price", testType: "ttest_one", mean: 15n },
+      { table: "sales.price", testType: "ttest_one" },
+      {
+        table_name: "sales",
+        target_column: "price",
+        group_by_column: "category",
+        test_type: "two_sample_t",
+      },
+      new Map<string, unknown>([
+        ["table", ["main", "sales"]],
+        ["column", new Set(["price"])],
+        ["test_type", "ttest_one"],
+      ]),
+    ]) {
+      expect(
+        HypothesisValidationSchema.safeParse(codeModeOnlyHyp).success,
+      ).toBe(false);
+    }
+
+    // Code Mode schemas retain full synonym/container/snake_case/dotted-table parity
     expect(
-      HypothesisValidationSchema.parse({
+      HypothesisCodeModeValidationSchema.parse({
+        tableName: "sales",
+        col: "price",
+        test: "one_sample_ttest",
+        mu: "15",
+      }),
+    ).toEqual({
+      table: "sales",
+      column: "price",
+      testType: "ttest_one",
+      expectedMean: 15,
+    });
+
+    expect(
+      HypothesisCodeModeValidationSchema.parse({
         table_name: "sales",
         target_column: "price",
         group_by_column: "category",
@@ -160,7 +203,7 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
     });
 
     expect(
-      HypothesisValidationSchema.parse(
+      HypothesisCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["table", ["main", "sales"]],
           ["column", new Set(["price"])],
@@ -176,7 +219,7 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
       expectedMean: 50,
     });
 
-    for (const raw of [
+    for (const directRn of [
       { tableName: "sales", sortBy: "price DESC", n: 5 },
       {
         tbl: "sales",
@@ -206,17 +249,43 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
         alias: "main",
         whereClause: null,
       },
-      { table: "sales.price DESC", count: 8 },
       { orderBy: "sales.price DESC", max: 6 },
     ]) {
-      const preParsed = WindowRowNumberSchema.parse(raw);
+      const preParsed = WindowRowNumberSchema.parse(directRn);
       expect(WindowRowNumberValidationSchema.parse(preParsed)).toEqual(
-        WindowRowNumberValidationSchema.parse(raw),
+        WindowRowNumberValidationSchema.parse(directRn),
       );
     }
 
+    // Direct MCP rejects Code Mode containers, CSV lists, string ints, snake_case, and dotted table splitting
+    for (const codeModeOnlyRn of [
+      { table: "sales.price DESC", count: 8 },
+      { table: "sales", orderBy: ["price DESC", "id ASC"] },
+      { table: "sales", orderBy: "price", partitionBy: ["category", "region"] },
+      { table: "sales", orderBy: "price", includeColumns: "id, price" },
+      { table: "sales", orderBy: "price", limit: "40" },
+      { table: "sales", orderBy: "price", offset: 5n },
+      { table: "sales", orderBy: "price", dir: "'asc'" },
+      { table_name: "sales", order_by: "price" },
+    ]) {
+      expect(
+        WindowRowNumberValidationSchema.safeParse(codeModeOnlyRn).success,
+      ).toBe(false);
+    }
+
     expect(
-      WindowRowNumberValidationSchema.parse({
+      WindowRowNumberCodeModeValidationSchema.parse({
+        table: "sales.price DESC",
+        count: 8,
+      }),
+    ).toEqual({
+      table: "sales",
+      orderBy: "price DESC",
+      limit: 8,
+    });
+
+    expect(
+      WindowRowNumberCodeModeValidationSchema.parse({
         table_name: "sales",
         order_column: "price",
         order_direction: "DESC NULLS LAST",
@@ -299,5 +368,48 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
         unexpectedParam: true,
       }),
     ).toThrow();
+
+    // Symbol-leak regressions: invalid `columns` and `direction` emit field errors without `received symbol`
+    for (const [schemaName, schema, badInput] of [
+      [
+        "HypothesisValidationSchema (ttest_one columns)",
+        HypothesisValidationSchema,
+        { table: "sales", columns: ["a", "b"], testType: "ttest_one" },
+      ],
+      [
+        "HypothesisValidationSchema (empty columns)",
+        HypothesisValidationSchema,
+        { table: "sales", columns: [], testType: "ttest_one" },
+      ],
+      [
+        "HypothesisValidationSchema (3 columns)",
+        HypothesisValidationSchema,
+        { table: "sales", columns: ["a", "b", "c"], testType: "ttest_two" },
+      ],
+      [
+        "HypothesisCodeModeValidationSchema (ttest_one columns)",
+        HypothesisCodeModeValidationSchema,
+        { table: "sales", columns: ["a", "b"], testType: "ttest_one" },
+      ],
+      [
+        "WindowRowNumberValidationSchema (SIDEWAYS direction)",
+        WindowRowNumberValidationSchema,
+        { table: "sales", orderBy: "price", direction: "SIDEWAYS" },
+      ],
+      [
+        "WindowRowNumberCodeModeValidationSchema (SIDEWAYS direction)",
+        WindowRowNumberCodeModeValidationSchema,
+        { table: "sales", orderBy: "price", direction: "SIDEWAYS" },
+      ],
+    ] as const) {
+      const parsed = schema.safeParse(badInput);
+      expect(parsed.success, `Expected ${schemaName} to reject`).toBe(false);
+      if (!parsed.success) {
+        const msg = parsed.error.issues.map((i) => i.message).join("; ");
+        expect(msg, `${schemaName} must not leak symbol`).not.toContain(
+          "received symbol",
+        );
+      }
+    }
   });
 });

@@ -108,6 +108,7 @@ export async function resolveOrderOnlyWindowClauses(
   adapter: SqliteAdapter,
   input: OrderOnlyWindowInput,
   unsplitTableCandidate: string | undefined,
+  isCodeMode = true,
 ): Promise<{
   tableCheck: { schema: string; table: string };
   orderByExpr: string;
@@ -115,8 +116,9 @@ export async function resolveOrderOnlyWindowClauses(
 }> {
   let tableCheck: { schema: string; table: string } | undefined;
   try {
-    tableCheck = await validateTableExists(adapter, input.table);
+    tableCheck = await validateTableExists(adapter, input.table, isCodeMode);
   } catch (err: unknown) {
+    if (!isCodeMode) throw err;
     if (
       unsplitTableCandidate !== undefined &&
       (await tryValidateTable(adapter, unsplitTableCandidate)) !== undefined
@@ -263,7 +265,8 @@ export async function resolveOrderOnlyWindowClauses(
   try {
     orderByExpr = await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table);
   } catch (orderErr: unknown) {
-    if (parseTableReference(input.table).schema === undefined && input.partitionBy !== undefined && input.partitionBy.trim() !== "") {
+    const canSwapOrder = isCodeMode && parseTableReference(input.table).schema === undefined;
+    if (canSwapOrder && input.partitionBy !== undefined && input.partitionBy.trim() !== "") {
       const rawPart = input.partitionBy;
       const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
       const cleanTableSchema = unquoteIdentifier(input.table.trim());
@@ -288,7 +291,8 @@ export async function resolveOrderOnlyWindowClauses(
       partitionExpr = await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table);
     } catch (partErr: unknown) {
       const cleanPartSchema = unquoteIdentifier(input.partitionBy.trim());
-      if (parseTableReference(input.table).schema === undefined && IDENT_RE.test(cleanPartSchema)) {
+      const canSwapPart = isCodeMode && parseTableReference(input.table).schema === undefined;
+      if (canSwapPart && IDENT_RE.test(cleanPartSchema)) {
         const swappedFromPartition = `${cleanPartSchema}.${input.table.trim()}`;
         const check = await tryValidateTable(adapter, swappedFromPartition);
         if (!check) throw partErr;

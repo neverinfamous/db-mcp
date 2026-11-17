@@ -327,7 +327,7 @@ function mapRegressionPositionalTuple(
   return out;
 }
 
-function unwrapStatsContainerGeneric(
+export function unwrapStatsContainerGeneric(
   raw: unknown,
   mapPositional: (tupleArr: unknown[]) => Record<string, unknown>,
 ): unknown {

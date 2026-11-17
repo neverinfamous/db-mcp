@@ -38,7 +38,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsHypothesisOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Hypothesis Testing"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const {
           input,
@@ -51,7 +51,11 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           resolvedColumn,
           resolvedColumn2,
           resolvedGroupColumn,
-        } = await resolveHypothesisInputAndTarget(adapter, params);
+        } = await resolveHypothesisInputAndTarget(
+          adapter,
+          params,
+          context.isCodeMode === true,
+        );
 
         const safeTable = formatStatTable(effectiveTable, tableCheck);
         const safeColumn = quoteSingleIdentifier(resolvedColumn);

@@ -1,7 +1,10 @@
 import {
   WindowRowNumberSchema,
+  WindowRowNumberDirectPostPreprocessSchema,
+  WindowRowNumberCodeModePostPreprocessSchema,
   WindowRowNumberPostPreprocessSchema,
   WindowRowNumberValidationSchema,
+  WindowRowNumberCodeModeValidationSchema,
 } from "../../../sqlite/schemas/stats/window-row-number.js";
 import {
   WindowRankSchema,
@@ -32,8 +35,11 @@ import {
 // Schemas
 export {
   WindowRowNumberSchema as RowNumberSchema,
+  WindowRowNumberDirectPostPreprocessSchema as RowNumberDirectPostPreprocessSchema,
+  WindowRowNumberCodeModePostPreprocessSchema as RowNumberCodeModePostPreprocessSchema,
   WindowRowNumberPostPreprocessSchema as RowNumberPostPreprocessSchema,
   WindowRowNumberValidationSchema as RowNumberValidationSchema,
+  WindowRowNumberCodeModeValidationSchema as RowNumberCodeModeValidationSchema,
   WindowRankSchema as RankSchema,
   WindowRankPostPreprocessSchema as RankPostPreprocessSchema,
   WindowRankValidationSchema as RankValidationSchema,

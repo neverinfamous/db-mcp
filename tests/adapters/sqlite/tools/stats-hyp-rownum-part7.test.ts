@@ -65,7 +65,7 @@ describe("statsHypothesis & windowRowNumber Part 7 Edge Cases", () => {
       table: "mixed_int_real",
       column: "c1",
       testType: "ttest_one",
-      expectedMean: "9007199254740992",
+      expectedMean: 9007199254740992,
     })) as {
       success: boolean;
       statistic: number;
@@ -75,6 +75,36 @@ describe("statsHypothesis & windowRowNumber Part 7 Edge Cases", () => {
     expect(oneRes.details.sampleSize).toBe(3);
     expect(oneRes.details.sampleStdDev).toBeCloseTo(Math.sqrt(1 / 3), 6);
     expect(oneRes.statistic).toBeCloseTo(1, 6);
+
+    // Direct MCP must reject string expectedMean; Code Mode accepts & preserves precision
+    const directStringMean = (await tools.get("sqlite_stats_hypothesis")?.({
+      table: "mixed_int_real",
+      column: "c1",
+      testType: "ttest_one",
+      expectedMean: "9007199254740992",
+    })) as { success: boolean; code: string };
+    expect(directStringMean.success).toBe(false);
+    expect(directStringMean.code).toBe("VALIDATION_ERROR");
+
+    const hypDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_stats_hypothesis");
+    const codeModeMean = (await hypDef?.handler(
+      {
+        table: "mixed_int_real",
+        column: "c1",
+        testType: "ttest_one",
+        expectedMean: "9007199254740992",
+      },
+      { scopes: ["read"], isCodeMode: true } as never,
+    )) as {
+      success: boolean;
+      statistic: number;
+      details: { sampleStdDev: number; sampleSize: number };
+    };
+    expect(codeModeMean.success).toBe(true);
+    expect(codeModeMean.details.sampleSize).toBe(3);
+    expect(codeModeMean.statistic).toBeCloseTo(1, 6);
 
     const twoRes = (await tools.get("sqlite_stats_hypothesis")?.({
       table: "mixed_int_real",
