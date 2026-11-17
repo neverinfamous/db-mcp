@@ -25,6 +25,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import {
   JsonGroupArrayOutputSchema,
+  JsonGroupArrayPostPreprocessSchema,
   JsonGroupArraySchema,
   JsonGroupArrayValidationSchema,
   preprocessJsonGroupArrayInput,
@@ -62,27 +63,39 @@ export function createJsonGroupArrayTool(
     outputSchema: JsonGroupArrayOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Group Array"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
       let input;
       try {
-        const unwrapped = unwrapCleanJsonTupleOrMap(
-          params,
-          "groupArray",
-          unwrapJsonTupleOrMapParams,
-        );
-        if (typeof unwrapped === "symbol") {
-          input = JsonGroupArrayValidationSchema.parse(unwrapped);
+        if (isCodeMode) {
+          const unwrapped = unwrapCleanJsonTupleOrMap(
+            params,
+            "groupArray",
+            unwrapJsonTupleOrMapParams,
+          );
+          if (typeof unwrapped === "symbol") {
+            input = JsonGroupArrayValidationSchema.parse(unwrapped);
+          } else {
+            const pre = preprocessJsonGroupArrayInput(unwrapped, true);
+            if (typeof pre === "symbol") {
+              input = JsonGroupArrayValidationSchema.parse(pre);
+            } else {
+              const aliasedParams = await resolveGroupArrayTableAndColumns(
+                adapter,
+                pre,
+              );
+              input = JsonGroupArrayPostPreprocessSchema.parse(
+                preprocessJsonGroupArrayInput(aliasedParams, true),
+              );
+            }
+          }
         } else {
-          const pre = preprocessJsonGroupArrayInput(unwrapped);
+          const pre = preprocessJsonGroupArrayInput(params, false);
           if (typeof pre === "symbol") {
             input = JsonGroupArrayValidationSchema.parse(pre);
           } else {
-            const aliasedParams = await resolveGroupArrayTableAndColumns(
-              adapter,
-              pre,
-            );
-            input = JsonGroupArrayValidationSchema.parse(aliasedParams);
+            input = JsonGroupArrayPostPreprocessSchema.parse(pre);
           }
         }
       } catch (error: unknown) {
@@ -93,12 +106,14 @@ export function createJsonGroupArrayTool(
         const tableError = await validateConvenienceTableExists(
           adapter,
           input.table,
+          isCodeMode,
         );
         if (tableError) return tableError;
 
         const resolvedTarget = await resolveConvenienceTableTarget(
           adapter,
           input.table,
+          isCodeMode,
         );
         const safeTable = resolvedTarget.safeTable;
         const subqueryAlias = quoteSingleIdentifier(resolvedTarget.table);

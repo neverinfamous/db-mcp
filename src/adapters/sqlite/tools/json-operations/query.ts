@@ -21,6 +21,7 @@ import {
   JsonKeysPostPreprocessSchema,
   JsonKeysSchema,
   JsonKeysValidationSchema,
+  JsonEachPostPreprocessSchema,
   JsonEachSchema,
   JsonEachValidationSchema,
   preprocessJsonKeysInput,
@@ -188,32 +189,44 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: JsonEachOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("JSON Each"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
       let input;
       try {
-        const unwrapped = unwrapCleanJsonTupleOrMap(
-          params,
-          "each",
-          unwrapJsonTupleOrMapParams,
-        );
-        if (typeof unwrapped === "symbol") {
-          input = JsonEachValidationSchema.parse(unwrapped);
+        if (isCodeMode) {
+          const unwrapped = unwrapCleanJsonTupleOrMap(
+            params,
+            "each",
+            unwrapJsonTupleOrMapParams,
+          );
+          if (typeof unwrapped === "symbol") {
+            input = JsonEachValidationSchema.parse(unwrapped);
+          } else {
+            const pre = preprocessJsonEachInput(unwrapped, true);
+            if (typeof pre === "symbol") {
+              input = JsonEachValidationSchema.parse(pre);
+            } else {
+              let aliasedParams = await resolveAttachedSchemaPositionalShift(
+                adapter,
+                pre,
+                "path",
+              );
+              aliasedParams = await resolveDottedTableColumnParam(
+                adapter,
+                aliasedParams,
+              );
+              input = JsonEachPostPreprocessSchema.parse(
+                preprocessJsonEachInput(aliasedParams, true),
+              );
+            }
+          }
         } else {
-          const pre = preprocessJsonEachInput(unwrapped);
+          const pre = preprocessJsonEachInput(params, false);
           if (typeof pre === "symbol") {
             input = JsonEachValidationSchema.parse(pre);
           } else {
-            let aliasedParams = await resolveAttachedSchemaPositionalShift(
-              adapter,
-              pre,
-              "path",
-            );
-            aliasedParams = await resolveDottedTableColumnParam(
-              adapter,
-              aliasedParams,
-            );
-            input = JsonEachValidationSchema.parse(aliasedParams);
+            input = JsonEachPostPreprocessSchema.parse(pre);
           }
         }
       } catch (error: unknown) {
@@ -227,12 +240,14 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
         const tableError = await validateConvenienceTableExists(
           adapter,
           input.table,
+          isCodeMode,
         );
         if (tableError) return tableError;
 
         const resolvedTarget = await resolveConvenienceTableTarget(
           adapter,
           input.table,
+          isCodeMode,
         );
         const safeTable = resolvedTarget.safeTable;
         const { safeColumn, normalizedConditions } =

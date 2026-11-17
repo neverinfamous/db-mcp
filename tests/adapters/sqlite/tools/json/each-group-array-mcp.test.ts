@@ -445,10 +445,21 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       offset: 0,
     });
 
-    const eachUnpacked = preprocessJsonEachInput({
+    const directEachUnpacked = preprocessJsonEachInput({
       table: "docs",
       conditions: { col: "tags", jsonPath: "$.items" },
     });
+    expect(
+      JsonEachPostPreprocessSchema.safeParse(directEachUnpacked).success,
+    ).toBe(false);
+
+    const eachUnpacked = preprocessJsonEachInput(
+      {
+        table: "docs",
+        conditions: { col: "tags", jsonPath: "$.items" },
+      },
+      true,
+    );
     expect(eachUnpacked).toEqual({
       table: "docs",
       column: "tags",
@@ -484,14 +495,32 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       offset: 2,
     });
 
-    const gaSwapped = preprocessJsonGroupArrayInput({
+    const gaDirectLiteral = preprocessJsonGroupArrayInput({
       schema: "events_tbl",
       table: "main",
       col: "user_id",
       allowExpressions: "0",
       offset: -0,
     });
-    expect(JsonGroupArrayValidationSchema.parse(gaSwapped)).toEqual({
+    expect(JsonGroupArrayValidationSchema.parse(gaDirectLiteral)).toEqual({
+      table: "events_tbl.main",
+      valueColumn: "user_id",
+      allowExpressions: false,
+      limit: 100,
+      offset: 0,
+    });
+
+    const gaSwapped = preprocessJsonGroupArrayInput(
+      {
+        schema: "events_tbl",
+        table: "main",
+        col: "user_id",
+        allowExpressions: "0",
+        offset: -0,
+      },
+      true,
+    );
+    expect(JsonGroupArrayPostPreprocessSchema.parse(gaSwapped)).toEqual({
       table: "main.events_tbl",
       valueColumn: "user_id",
       allowExpressions: false,
@@ -499,10 +528,21 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       offset: 0,
     });
 
-    const gaUnpacked = preprocessJsonGroupArrayInput({
+    const directGaUnpacked = preprocessJsonGroupArrayInput({
       table: "events_tbl",
       conditions: { col: "user_id", groupBy: "event_type", topK: "3" },
     });
+    expect(
+      JsonGroupArrayPostPreprocessSchema.safeParse(directGaUnpacked).success,
+    ).toBe(false);
+
+    const gaUnpacked = preprocessJsonGroupArrayInput(
+      {
+        table: "events_tbl",
+        conditions: { col: "user_id", groupBy: "event_type", topK: "3" },
+      },
+      true,
+    );
     expect(JsonGroupArrayPostPreprocessSchema.parse(gaUnpacked)).toEqual({
       table: "events_tbl",
       valueColumn: "user_id",
@@ -510,6 +550,46 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       allowExpressions: false,
       limit: 3,
       offset: 0,
+    });
+
+    expect(
+      preprocessJsonEachInput({
+        table: ["aux", "ext_docs"],
+        column: "payload",
+      }),
+    ).toBe(INVALID_JSON_CORE_INPUT);
+    expect(
+      preprocessJsonEachInput(
+        {
+          table: ["aux", "ext_docs"],
+          column: "payload",
+        },
+        true,
+      ),
+    ).toEqual({
+      table: "aux.ext_docs",
+      column: "payload",
+    });
+
+    expect(
+      preprocessJsonGroupArrayInput(
+        new Map([
+          ["table", "events_tbl"],
+          ["valueColumn", "user_id"],
+        ]),
+      ),
+    ).toBe(INVALID_JSON_CORE_INPUT);
+    expect(
+      preprocessJsonGroupArrayInput(
+        new Map([
+          ["table", "events_tbl"],
+          ["valueColumn", "user_id"],
+        ]),
+        true,
+      ),
+    ).toEqual({
+      table: "events_tbl",
+      valueColumn: "user_id",
     });
 
     const condArr = [{ column: "id", operator: "=", value: 1 }];
@@ -1084,6 +1164,92 @@ describe.each(["native", "wasm"] as const)(
             },
             code: "JSON_PARSE_ERROR",
           },
+          // Direct MCP must validate literal inputs strictly without Code Mode positional/swap heuristics
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl.doc" },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { column: "docs_tbl.doc" },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl.doc", column: "doc" },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { schema: "docs_tbl", table: "main", column: "doc" },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl.main", column: "doc" },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "aux", column: "ext_docs", path: "payload" },
+            code: "INVALID_JSON_PATH",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: ["aux", "ext_docs"], column: "payload" },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl.user_id" },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { valueColumn: "events_tbl.user_id" },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl.user_id", valueColumn: "user_id" },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              schema: "events_tbl",
+              table: "main",
+              valueColumn: "user_id",
+            },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl.main", valueColumn: "user_id" },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "aux", valueColumn: "ext_docs", groupByColumn: "id" },
+            code: "TABLE_NOT_FOUND",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: {
+              table: "docs_tbl",
+              conditions: { col: "tags", jsonPath: "$.items" },
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "events_tbl",
+              conditions: { col: "user_id", groupBy: "event_type" },
+            },
+            code: "VALIDATION_ERROR",
+          },
         ];
 
         for (const tc of negativeCases) {
@@ -1153,7 +1319,7 @@ describe.each(["native", "wasm"] as const)(
         if (eachTool && gaTool) {
           const dirtyEachTuple = await eachTool.handler(
             Object.assign(["docs_tbl", "doc"], { extra: 1 }),
-            ctx,
+            { ...ctx, isCodeMode: true },
           );
           expect(dirtyEachTuple).toMatchObject({
             success: false,
@@ -1162,16 +1328,38 @@ describe.each(["native", "wasm"] as const)(
 
           const dirtyGaTuple = await gaTool.handler(
             Object.assign(["events_tbl", "user_id"], { extra: 1 }),
-            ctx,
+            { ...ctx, isCodeMode: true },
           );
           expect(dirtyGaTuple).toMatchObject({
             success: false,
             code: "VALIDATION_ERROR",
           });
 
-          const cleanEachTuple = await eachTool.handler(
+          const directEachTupleErr = await eachTool.handler(
             ["docs_tbl", "doc", "$.nested.level1", { id: 1 }],
             ctx,
+          );
+          expect(directEachTupleErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const directEachDottedMapErr = await eachTool.handler(
+            {
+              table: "docs_tbl.doc",
+              column: "$.nested.level1",
+              conditions: new Map([["id", 1]]),
+            },
+            ctx,
+          );
+          expect(directEachDottedMapErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const cleanEachTuple = await eachTool.handler(
+            ["docs_tbl", "doc", "$.nested.level1", { id: 1 }],
+            { ...ctx, isCodeMode: true },
           );
           expect(cleanEachTuple).toEqual({
             success: true,
@@ -1181,11 +1369,63 @@ describe.each(["native", "wasm"] as const)(
             ],
           });
 
-          const cleanGaTuple = await gaTool.handler(
+          const codeModeEachDottedMap = await eachTool.handler(
+            {
+              table: "docs_tbl.doc",
+              column: "$.nested.level1",
+              conditions: new Map([["id", 1]]),
+            },
+            { ...ctx, isCodeMode: true },
+          );
+          expect(codeModeEachDottedMap).toEqual({
+            success: true,
+            rowCount: 1,
+            elements: [
+              { row_id: 1, key: "level2", value: "deep", type: "text" },
+            ],
+          });
+
+          const directGaTupleErr = await gaTool.handler(
             ["events_tbl", "user_id", "event_type", { id: 1 }],
             ctx,
           );
+          expect(directGaTupleErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const directGaDottedMapErr = await gaTool.handler(
+            {
+              table: "events_tbl.user_id",
+              valueColumn: "event_type",
+              conditions: new Map([["id", 1]]),
+            },
+            ctx,
+          );
+          expect(directGaDottedMapErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const cleanGaTuple = await gaTool.handler(
+            ["events_tbl", "user_id", "event_type", { id: 1 }],
+            { ...ctx, isCodeMode: true },
+          );
           expect(cleanGaTuple).toEqual({
+            success: true,
+            rowCount: 1,
+            rows: [{ event_type: "click", array_result: [10] }],
+          });
+
+          const codeModeGaDottedMap = await gaTool.handler(
+            {
+              table: "events_tbl.user_id",
+              valueColumn: "event_type",
+              conditions: new Map([["id", 1]]),
+            },
+            { ...ctx, isCodeMode: true },
+          );
+          expect(codeModeGaDottedMap).toEqual({
             success: true,
             rowCount: 1,
             rows: [{ event_type: "click", array_result: [10] }],
@@ -1200,6 +1440,34 @@ describe.each(["native", "wasm"] as const)(
           { id: 1 },
         );
         expect(cmEach).toEqual({
+          success: true,
+          rowCount: 1,
+          elements: [
+            { row_id: 1, key: "level2", value: "deep", type: "text" },
+          ],
+        });
+
+        const cmEachDotted = await api.json.each(
+          "docs_tbl.doc",
+          "$.nested.level1",
+          { id: 1 },
+        );
+        expect(cmEachDotted).toEqual({
+          success: true,
+          rowCount: 1,
+          elements: [
+            { row_id: 1, key: "level2", value: "deep", type: "text" },
+          ],
+        });
+
+        const cmEachSwapped = await api.json.each(
+          "docs_tbl",
+          "main",
+          "doc",
+          "$.nested.level1",
+          { id: 1 },
+        );
+        expect(cmEachSwapped).toEqual({
           success: true,
           rowCount: 1,
           elements: [
@@ -1227,6 +1495,28 @@ describe.each(["native", "wasm"] as const)(
             { event_type: "click", array_result: [10, 30, 50] },
             { event_type: "login", array_result: [20] },
           ],
+        });
+
+        const cmGaDotted = await api.json.groupArray(
+          "events_tbl.user_id",
+          "event_type",
+          { id: 1 },
+        );
+        expect(cmGaDotted).toEqual({
+          success: true,
+          rowCount: 1,
+          rows: [{ event_type: "click", array_result: [10] }],
+        });
+
+        const cmGaSwapped = await api.json.groupArray(
+          "events_tbl",
+          "main",
+          "user_id",
+          "event_type",
+        );
+        expect(cmGaSwapped).toMatchObject({
+          success: true,
+          rowCount: 3,
         });
 
         const cmGaAux = await api.json.groupArray("aux", "ext_docs", "id", "grp");

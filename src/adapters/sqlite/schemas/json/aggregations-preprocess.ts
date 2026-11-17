@@ -10,10 +10,12 @@
 
 import {
   applyConditionPolymorphism,
+  resolveConditionsPolymorphism,
+} from "../../../../utils/conditions-polymorphism.js";
+import {
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
-import { resolveConditionsPolymorphism } from "../../tools/json-operations/helpers.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { applySchemaToTable } from "../core/upsert-and-batch-coercion.js";
 import {
   type AliasGroup,
@@ -170,6 +172,7 @@ const hasDeepDirtyOrProto = (val: unknown): boolean => {
 
 const normalizeConditionPolymorphismSafe = (
   target: Record<string, unknown>,
+  isCodeMode: boolean,
 ): void => {
   const rawCondArr = target["conditions"];
   const rawCondMap: unknown = Array.isArray(rawCondArr)
@@ -187,7 +190,10 @@ const normalizeConditionPolymorphismSafe = (
     }
   } else if (
     target["whereClause"] !== undefined &&
-    typeof target["whereClause"] !== "string"
+    typeof target["whereClause"] !== "string" &&
+    (isCodeMode ||
+      Array.isArray(target["whereClause"]) ||
+      isPlainRecord(target["whereClause"]))
   ) {
     applyConditionPolymorphism(target);
   }
@@ -206,28 +212,36 @@ const normalizeConditionPolymorphismSafe = (
 
 /**
  * [BOUNDARY] Idempotent preprocessor for `sqlite_json_each`.
- * Wraps `preprocessJsonInspectInput`, supports option-conditions unpacking when
- * `column` is omitted, and handles SQL string `conditions` / array `whereClause`.
+ * Wraps `preprocessJsonInspectInput`, supports option-conditions unpacking in
+ * Code Mode when `column` is omitted, and handles SQL string `conditions` /
+ * array `whereClause`.
  */
-export const preprocessJsonEachInput = (rawVal: unknown): unknown => {
+export const preprocessJsonEachInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
   if (rawVal === INVALID_JSON_CORE_INPUT) {
     return INVALID_JSON_CORE_INPUT;
   }
-  const pre = preprocessJsonInspectInput(rawVal);
+  const pre = preprocessJsonInspectInput(rawVal, isCodeMode);
   if (typeof pre === "symbol" || !isRecord(pre)) {
     return pre;
   }
-  if (pre["column"] === undefined && isPlainRecord(pre["conditions"])) {
+  if (
+    isCodeMode &&
+    pre["column"] === undefined &&
+    isPlainRecord(pre["conditions"])
+  ) {
     const resolved = resolveConditionsPolymorphism(pre);
     if (
       isRecord(resolved) &&
       resolved["conditions"] === undefined &&
       Object.keys(resolved).length > 0
     ) {
-      return preprocessJsonInspectInput(resolved);
+      return preprocessJsonInspectInput(resolved, isCodeMode);
     }
   }
-  normalizeConditionPolymorphismSafe(pre);
+  normalizeConditionPolymorphismSafe(pre, isCodeMode);
   return pre;
 };
 
@@ -250,11 +264,19 @@ const isGroupArrayOptionConditions = (
 /**
  * [BOUNDARY] Idempotent preprocessor for `sqlite_json_group_array`.
  * Normalizes aliases, clean 1-element string containers, `schema`+`table`,
- * polymorphic `conditions`/`whereClause`, and option-conditions while rejecting
- * dirty containers, Symbols, and own `__proto__`.
+ * polymorphic `conditions`/`whereClause`, and (in Code Mode) Maps, swapped
+ * `(schema, main|temp)` pairs, and option-conditions while rejecting dirty
+ * containers, Symbols, and own `__proto__`.
  */
-export const preprocessJsonGroupArrayInput = (rawVal: unknown): unknown => {
-  const safe = extractSafeTopLevelRecord(rawVal, ["table", "tableName"]);
+export const preprocessJsonGroupArrayInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
+  const safe = extractSafeTopLevelRecord(
+    rawVal,
+    isCodeMode ? ["table", "tableName"] : [],
+    isCodeMode,
+  );
   if (typeof safe === "symbol" || !isRecord(safe)) {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -275,7 +297,9 @@ export const preprocessJsonGroupArrayInput = (rawVal: unknown): unknown => {
     }
     if (Array.isArray(condVal)) {
       const rawMap: unknown = Reflect.get(condVal, "_rawConditionMap");
-      const mapped = condVal.map(normalizeCleanMapCondition);
+      const mapped = isCodeMode
+        ? condVal.map(normalizeCleanMapCondition)
+        : condVal;
       if (rawMap !== undefined) {
         Object.defineProperty(mapped, "_rawConditionMap", {
           value: rawMap,
@@ -283,7 +307,7 @@ export const preprocessJsonGroupArrayInput = (rawVal: unknown): unknown => {
         });
       }
       safe[condKey] = mapped;
-    } else {
+    } else if (isCodeMode) {
       safe[condKey] = normalizeCleanMapCondition(condVal);
     }
   }
@@ -291,6 +315,7 @@ export const preprocessJsonGroupArrayInput = (rawVal: unknown): unknown => {
   promoteAliasGroups(safe, JSON_GROUP_ARRAY_ALIAS_GROUPS);
 
   if (
+    isCodeMode &&
     safe["valueColumn"] === undefined &&
     isPlainRecord(safe["conditions"]) &&
     isGroupArrayOptionConditions(safe["conditions"])
@@ -340,12 +365,10 @@ export const preprocessJsonGroupArrayInput = (rawVal: unknown): unknown => {
     }
   }
 
-  if (
-    typeof safe["schema"] === "string" &&
-    typeof safe["table"] === "string" &&
-    safe["table"].trim() !== ""
-  ) {
-    applySchemaToTable(safe);
+  if (typeof safe["schema"] === "string") {
+    if (typeof safe["table"] === "string" && safe["table"].trim() !== "") {
+      applySchemaToTable(safe, isCodeMode);
+    }
     Reflect.deleteProperty(safe, "schema");
   } else if (safe["schema"] === null || safe["schema"] === undefined) {
     Reflect.deleteProperty(safe, "schema");
@@ -364,7 +387,7 @@ export const preprocessJsonGroupArrayInput = (rawVal: unknown): unknown => {
     }
   }
 
-  normalizeConditionPolymorphismSafe(safe);
+  normalizeConditionPolymorphismSafe(safe, isCodeMode);
 
   if (
     safe["allowExpressions"] !== undefined &&

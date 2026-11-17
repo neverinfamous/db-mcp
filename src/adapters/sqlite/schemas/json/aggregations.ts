@@ -81,7 +81,7 @@ export const JsonEachPostPreprocessSchema = JsonExtractPostPreprocessSchema;
 
 /** Handler-side validation schema for `sqlite_json_each`. */
 export const JsonEachValidationSchema = z.preprocess(
-  preprocessJsonEachInput,
+  (val) => preprocessJsonEachInput(val, false),
   JsonEachPostPreprocessSchema,
 );
 
@@ -211,7 +211,7 @@ export const JsonGroupArrayPostPreprocessSchema = z
 
 /** Handler-side validation schema for `sqlite_json_group_array`. */
 export const JsonGroupArrayValidationSchema = z.preprocess(
-  preprocessJsonGroupArrayInput,
+  (val) => preprocessJsonGroupArrayInput(val, false),
   JsonGroupArrayPostPreprocessSchema,
 );
 
