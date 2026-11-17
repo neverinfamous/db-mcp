@@ -441,19 +441,48 @@ describe("Preprocessor idempotency & dirty-container guards", () => {
       },
     ];
     for (const sample of samples) {
-      const once = preprocessJsonMergeInput(sample);
-      const twice = preprocessJsonMergeInput(once);
+      const once = preprocessJsonMergeInput(sample, true);
+      const twice = preprocessJsonMergeInput(once, true);
       expect(twice).toEqual(once);
     }
 
-    const parsedTuple = JsonMergeValidationSchema.parse({
-      table: ["docs", "main"],
-      col: new Set(["doc"]),
-      patch: '{"k":"v"}',
-      where: { id: 5 },
-      deepMerge: "1",
-      version: BigInt(3),
+    expect(
+      JsonMergeValidationSchema.safeParse({
+        table: ["docs", "main"],
+        col: new Set(["doc"]),
+        patch: '{"k":"v"}',
+        where: { id: 5 },
+        deepMerge: "1",
+        version: BigInt(3),
+      }).success,
+    ).toBe(false);
+
+    expect(
+      JsonMergeValidationSchema.parse({
+        table: "main",
+        schema: "docs",
+        column: "doc",
+        mergeData: { k: "v" },
+      }),
+    ).toMatchObject({
+      table: "docs.main",
+      column: "doc",
+      mergeData: { k: "v" },
     });
+
+    const parsedTuple = JsonMergePostPreprocessSchema.parse(
+      preprocessJsonMergeInput(
+        {
+          table: ["docs", "main"],
+          col: new Set(["doc"]),
+          patch: '{"k":"v"}',
+          where: { id: 5 },
+          deepMerge: "1",
+          version: BigInt(3),
+        },
+        true,
+      ),
+    );
     expect(parsedTuple).toMatchObject({
       table: "main.docs",
       column: "doc",
@@ -685,12 +714,68 @@ describe.each(["native", "wasm"] as const)(
         });
 
         // 4. sqlite_json_merge E2E via MCP + Code Mode
-        // Shallow merge with alias + dotted table.column
+        // Direct MCP calls must validate literal table/schema/column inputs deterministically
+        for (const [args, expectedCode] of [
+          [
+            {
+              table: "docs.doc",
+              patch: { meta: { role: "admin" } },
+              filter: { id: 1 },
+            },
+            "VALIDATION_ERROR",
+          ],
+          [
+            {
+              column: "docs.doc",
+              mergeData: { meta: { role: "admin" } },
+              conditions: { id: 1 },
+            },
+            "VALIDATION_ERROR",
+          ],
+          [
+            {
+              table: "docs.doc",
+              column: "nonexistent_col",
+              mergeData: { id: 1 },
+            },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            {
+              table: "main",
+              schema: "docs",
+              column: "doc",
+              mergeData: { a: 1 },
+            },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            {
+              table: "auxdb",
+              schema: "aux_docs",
+              column: "doc",
+              mergeData: { a: 1 },
+            },
+            "TABLE_NOT_FOUND",
+          ],
+        ] as const) {
+          const gatedErr = parseToolResponse(
+            await pair.client.callTool({
+              name: "sqlite_json_merge",
+              arguments: { ...args },
+            }),
+          );
+          expect(gatedErr["success"]).toBe(false);
+          expect(gatedErr["code"]).toBe(expectedCode);
+        }
+
+        // Shallow merge with aliases
         const shallowMcp = parseToolResponse(
           await pair.client.callTool({
             name: "sqlite_json_merge",
             arguments: {
-              table: "docs.doc",
+              table: "docs",
+              column: "doc",
               patch: { meta: { role: "admin" } },
               filter: { id: 1 },
             },
@@ -945,7 +1030,7 @@ describe.each(["native", "wasm"] as const)(
           code: "INVALID_JSON_PATH",
         });
 
-        // Code Mode positional parity
+        // Code Mode positional & heuristic parity
         const cmMergePos = (await api.json.merge(
           "docs",
           "doc",
@@ -954,10 +1039,51 @@ describe.each(["native", "wasm"] as const)(
           true,
         )) as Record<string, unknown>;
         expect(cmMergePos).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmMergeDotted = (await api.json.merge(
+          "docs.doc",
+          { cmDotted: true },
+          { id: 2 },
+        )) as Record<string, unknown>;
+        expect(cmMergeDotted).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmMergeColDerived = (await api.json.merge({
+          column: "docs.doc",
+          mergeData: { cmColDerived: true },
+          conditions: { id: 2 },
+        })) as Record<string, unknown>;
+        expect(cmMergeColDerived).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
+
+        const cmMergeAux = (await api.json.merge(
+          "auxdb",
+          "aux_docs",
+          "doc",
+          { cmAux: true },
+        )) as Record<string, unknown>;
+        expect(cmMergeAux).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmMergeAuxSwapped = (await api.json.merge({
+          table: "auxdb",
+          schema: "aux_docs",
+          column: "doc",
+          mergeData: { cmAuxSwapped: true },
+        })) as Record<string, unknown>;
+        expect(cmMergeAuxSwapped).toMatchObject({
+          success: true,
+          rowsAffected: 1,
+        });
+
         const afterCm = await adapter.executeReadQuery(
-          "SELECT json_extract(doc, '$.cm') AS cm FROM docs WHERE id = 2",
+          "SELECT json_extract(doc, '$.cm') AS cm, json_extract(doc, '$.cmDotted') AS cmDotted, json_extract(doc, '$.cmColDerived') AS cmColDerived FROM docs WHERE id = 2",
         );
-        expect(afterCm.rows?.[0]?.["cm"]).toBe(1);
+        expect(afterCm.rows?.[0]).toEqual({
+          cm: 1,
+          cmDotted: 1,
+          cmColDerived: 1,
+        });
       } finally {
         await pair.close();
         await cleanup();

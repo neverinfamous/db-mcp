@@ -246,7 +246,7 @@ export const JsonMergePostPreprocessSchema = z
 
 /** Full handler validation pipeline for `sqlite_json_merge`. */
 export const JsonMergeValidationSchema = z.preprocess(
-  preprocessJsonMergeInput,
+  (val) => preprocessJsonMergeInput(val, false),
   JsonMergePostPreprocessSchema,
 );
 

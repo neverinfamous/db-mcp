@@ -7,6 +7,7 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
   JsonMergeOutputSchema,
+  JsonMergePostPreprocessSchema,
   JsonMergeSchema,
   JsonMergeValidationSchema,
   preprocessJsonMergeInput,
@@ -92,14 +93,15 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: JsonMergeOutputSchema,
     requiredScopes: ["write"],
     annotations: write("JSON Merge"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
       let input: JsonMergeInput;
       try {
-        const pre = preprocessJsonMergeInput(params);
+        const pre = preprocessJsonMergeInput(params, isCodeMode);
         if (typeof pre === "symbol") {
           input = JsonMergeValidationSchema.parse(pre);
-        } else {
+        } else if (isCodeMode) {
           let aliasedParams = unwrapSingleStringFields(
             preprocessTableParams(pre),
             ["table", "column"],
@@ -110,17 +112,29 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
             "mergeData",
           );
           aliasedParams = resolveConditionsPolymorphism(aliasedParams);
-          input = JsonMergeValidationSchema.parse(aliasedParams);
+          input = JsonMergePostPreprocessSchema.parse(
+            preprocessJsonMergeInput(aliasedParams, true),
+          );
+        } else {
+          input = JsonMergeValidationSchema.parse(pre);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       try {
-        const tableError = await validateConvenienceTableExists(adapter, input.table);
+        const tableError = await validateConvenienceTableExists(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         if (tableError) return tableError;
 
-        const resolvedTarget = await resolveConvenienceTableTarget(adapter, input.table);
+        const resolvedTarget = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         const safeTable = resolvedTarget.safeTable;
         const rawSafeMainCol = quoteTableColumn(
           input.column,

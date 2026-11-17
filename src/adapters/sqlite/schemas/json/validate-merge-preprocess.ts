@@ -319,7 +319,10 @@ export const preprocessJsonValidatePathInput = (rawVal: unknown): unknown => {
  * resolves all table/schema/column/mergeData/filter/version/deep aliases,
  * unpacks `[schema, table]` tuples, and normalizes polymorphism consistently.
  */
-export const preprocessJsonMergeInput = (rawVal: unknown): unknown => {
+export const preprocessJsonMergeInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
   if (typeof rawVal === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -357,6 +360,7 @@ export const preprocessJsonMergeInput = (rawVal: unknown): unknown => {
       return INVALID_JSON_CORE_INPUT;
     }
     if (
+      isCodeMode &&
       (extracted["schema"] === undefined || extracted["schema"] === null) &&
       Array.isArray(tableTuple) &&
       tableTuple.length === 2 &&
@@ -387,7 +391,7 @@ export const preprocessJsonMergeInput = (rawVal: unknown): unknown => {
   if (extracted["schema"] === null || extracted["schema"] === undefined) {
     delete extracted["schema"];
   }
-  applySchemaToTable(extracted);
+  applySchemaToTable(extracted, isCodeMode);
   if (
     typeof extracted["schema"] === "string" &&
     typeof extracted["table"] === "string" &&
