@@ -1,10 +1,11 @@
 /**
- * Input Preprocessing & Alias Normalization for sqlite_stats_outliers and sqlite_stats_regression
+ * Code Mode Input Preprocessing & Alias Normalization for sqlite_stats_outliers and sqlite_stats_regression
  *
+ * Cycle-free Code Mode preprocessor (no imports from `codemode/` or `tools/`).
  * Resolves camelCase/snake_case parameter aliases, Code Mode positional tuples,
  * Map/Set containers, dotted `table.column` shorthands, `columns` 2-element and
- * 3-element tuple/CSV shorthands, and rejects non-plain objects (`Date`,
- * `RegExp`, `ArrayBuffer`, `TypedArray`).
+ * 3-element tuple/CSV shorthands, and rejects dirty containers, Symbols, own
+ * `__proto__`, and non-plain objects (`Date`, `RegExp`, `ArrayBuffer`, `TypedArray`).
  */
 
 import { resolveAliasesMoved } from "../../types.js";
@@ -12,12 +13,11 @@ import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
   INVALID_STATS_INPUT,
-  isNonPlainStatsObject,
+  copySafeOwnStatsProps,
+  hasDeepDirtyStatsValue,
   splitDottedRef,
-  unwrapSingleStatsValue,
-  unwrapStatsContainer,
-} from "./basic-count-preprocess.js";
-import { coerceDegree, coerceOutlierMethod } from "./helpers.js";
+} from "./basic-count-direct-preprocess.js";
+import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import {
   cleanupBlankAliasesAndNormalizeWhere,
   coerceStatsNumber,
@@ -28,8 +28,30 @@ import {
   splitCommaCorrelationColumns,
   unpackTwoElementTableTuple,
 } from "./percentile-corr-coercion.js";
+import {
+  OUTLIER_ALIAS_MAP,
+  OUTLIER_SNAKE_ALIAS_MAP,
+  REGRESSION_ALIAS_MAP,
+  REGRESSION_SNAKE_ALIAS_MAP,
+  coerceOutlierMethodStrict,
+  coerceRegressionColumnsField,
+  coerceRegressionDegree,
+  unwrapOutlierCodeModeContainer,
+  unwrapRegressionCodeModeContainer,
+} from "./outliers-reg-coercion.js";
 
-export { coerceStatsNumber };
+export {
+  OUTLIER_ALIAS_MAP,
+  OUTLIER_SNAKE_ALIAS_MAP,
+  REGRESSION_ALIAS_MAP,
+  REGRESSION_SNAKE_ALIAS_MAP,
+  coerceOutlierMethodStrict,
+  coerceRegressionColumnsField,
+  coerceRegressionDegree,
+  coerceStatsNumber,
+  unwrapOutlierCodeModeContainer,
+  unwrapRegressionCodeModeContainer,
+};
 
 export const splitCommaRegressionColumns = splitCommaCorrelationColumns;
 export const parseRegressionColumnsList = parseCorrelationColumnsList;
@@ -58,128 +80,6 @@ const REGRESSION_NON_SCALAR_KEYS = new Set<string>([
   "filter",
   "where",
 ]);
-
-export const OUTLIER_SNAKE_ALIAS_MAP: Readonly<Record<string, string>> = {
-  table_name: "tableName",
-  column_name: "columnName",
-  value_column: "valueColumn",
-  target_column: "targetColumn",
-  z_threshold: "zThreshold",
-  iqr_multiplier: "iqrMultiplier",
-  max_outliers: "maxOutliers",
-  max_results: "maxResults",
-  max_rows: "maxRows",
-  where_clause: "whereClause",
-};
-
-export const OUTLIER_ALIAS_MAP: Readonly<Record<string, string>> = {
-  tableName: "table",
-  tbl: "table",
-  name: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  columnName: "column",
-  col: "column",
-  field: "column",
-  valueColumn: "column",
-  targetColumn: "column",
-  multiplier: "threshold",
-  zThreshold: "threshold",
-  iqrMultiplier: "threshold",
-  max: "maxOutliers",
-  maxResults: "maxOutliers",
-  maxRows: "maxOutliers",
-  n: "maxOutliers",
-  top: "maxOutliers",
-  count: "maxOutliers",
-};
-
-export const REGRESSION_SNAKE_ALIAS_MAP: Readonly<Record<string, string>> = {
-  table_name: "tableName",
-  where_clause: "whereClause",
-  x_column: "xColumn",
-  x_column_name: "xColumnName",
-  column_1: "column1",
-  col_1: "col1",
-  column_name_1: "columnName1",
-  column1_name: "column1Name",
-  field_1: "field1",
-  target_column_1: "targetColumn1",
-  column_x: "columnX",
-  col_x: "colX",
-  independent_column: "independent",
-  y_column: "yColumn",
-  y_column_name: "yColumnName",
-  column_2: "column2",
-  col_2: "col2",
-  column_name_2: "columnName2",
-  column2_name: "column2Name",
-  field_2: "field2",
-  target_column_2: "targetColumn2",
-  column_y: "columnY",
-  col_y: "colY",
-  dependent_column: "dependent",
-  poly_degree: "polyDegree",
-  polynomial_degree: "polynomialDegree",
-};
-
-export const REGRESSION_ALIAS_MAP: Readonly<Record<string, string>> = {
-  tableName: "table",
-  tbl: "table",
-  name: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  x: "xColumn",
-  col1: "xColumn",
-  column1: "xColumn",
-  independent: "xColumn",
-  xColumnName: "xColumn",
-  columnName1: "xColumn",
-  column1Name: "xColumn",
-  field1: "xColumn",
-  targetColumn1: "xColumn",
-  columnX: "xColumn",
-  colX: "xColumn",
-  y: "yColumn",
-  col2: "yColumn",
-  column2: "yColumn",
-  dependent: "yColumn",
-  yColumnName: "yColumn",
-  columnName2: "yColumn",
-  column2Name: "yColumn",
-  field2: "yColumn",
-  targetColumn2: "yColumn",
-  columnY: "yColumn",
-  colY: "yColumn",
-  order: "degree",
-  polyDegree: "degree",
-  polynomialDegree: "degree",
-  type: "degree",
-};
-
-export const coerceOutlierMethodStrict = (rawVal: unknown): unknown => {
-  if (isNonPlainStatsObject(rawVal)) return INVALID_STATS_INPUT;
-  const unwrapped = unwrapSingleStatsValue(rawVal);
-  if (isNonPlainStatsObject(unwrapped)) return INVALID_STATS_INPUT;
-  return coerceOutlierMethod(unwrapped);
-};
-
-export const coerceRegressionDegree = (rawVal: unknown): unknown => {
-  if (isNonPlainStatsObject(rawVal)) return INVALID_STATS_INPUT;
-  const unwrapped = unwrapSingleStatsValue(rawVal);
-  if (isNonPlainStatsObject(unwrapped)) return INVALID_STATS_INPUT;
-  const coerced = coerceDegree(unwrapped);
-  return typeof coerced === "number" ? coerced : coerceStatsNumber(coerced);
-};
-
-export const coerceRegressionColumnsField = (rawCols: unknown): unknown => {
-  if (rawCols === undefined || rawCols === null) return undefined;
-  if (isNonPlainStatsObject(rawCols)) return INVALID_STATS_INPUT;
-  const parsed = parseRegressionColumnsList(rawCols);
-  return parsed ?? rawCols;
-};
 
 function normalizeOutlierTwoElementTableField(
   preObj: Record<string, unknown>,
@@ -211,23 +111,27 @@ function normalizeOutlierTwoElementTableField(
   }
 }
 
-export function preprocessOutlierPreSplit(raw: unknown): unknown {
-  const unwrapped = unwrapStatsContainer(raw, "statsOutliers");
-  if (unwrapped === INVALID_STATS_INPUT || isNonPlainStatsObject(unwrapped)) {
+/** Code Mode pre-split preprocessor for `sqlite_stats_outliers`. */
+export function preprocessOutlierCodeModePreSplit(raw: unknown): unknown {
+  const unwrapped = unwrapOutlierCodeModeContainer(raw);
+  if (
+    unwrapped === INVALID_STATS_INPUT ||
+    hasDeepDirtyStatsValue(unwrapped, true)
+  ) {
     return INVALID_STATS_INPUT;
   }
   if (!isRecord(unwrapped)) {
     return unwrapped;
   }
 
-  const preObj: Record<string, unknown> = { ...unwrapped };
+  const preObj = copySafeOwnStatsProps(unwrapped);
   moveSnakeAliases(preObj, OUTLIER_SNAKE_ALIAS_MAP);
   normalizeOutlierTwoElementTableField(preObj);
 
   for (const key of Object.keys(preObj)) {
     if (!OUTLIER_NON_SCALAR_KEYS.has(key)) {
       const unwrappedField = unwrapSingleStatsValue(preObj[key]);
-      preObj[key] = isNonPlainStatsObject(unwrappedField)
+      preObj[key] = hasDeepDirtyStatsValue(unwrappedField, true)
         ? INVALID_STATS_INPUT
         : unwrappedField;
     }
@@ -237,17 +141,18 @@ export function preprocessOutlierPreSplit(raw: unknown): unknown {
   if (!isRecord(moved)) {
     return moved;
   }
-  const obj: Record<string, unknown> = { ...moved };
+  const obj = copySafeOwnStatsProps(moved);
   cleanupBlankAliasesAndNormalizeWhere(obj, OUTLIER_ALIAS_MAP);
   return obj;
 }
 
-export function preprocessOutlierInput(raw: unknown): unknown {
-  const pre = preprocessOutlierPreSplit(raw);
+/** Code Mode preprocessor for `sqlite_stats_outliers`. */
+export function preprocessOutlierCodeModeInput(raw: unknown): unknown {
+  const pre = preprocessOutlierCodeModePreSplit(raw);
   if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
     return pre;
   }
-  const obj: Record<string, unknown> = { ...pre };
+  const obj = copySafeOwnStatsProps(pre);
 
   if (typeof obj["table"] === "string" && isUnsetIdent(obj["column"])) {
     const split =
@@ -270,23 +175,27 @@ export function preprocessOutlierInput(raw: unknown): unknown {
   return obj;
 }
 
-export function preprocessRegressionPreSplit(raw: unknown): unknown {
-  const unwrapped = unwrapStatsContainer(raw, "statsRegression");
-  if (unwrapped === INVALID_STATS_INPUT || isNonPlainStatsObject(unwrapped)) {
+/** Code Mode pre-split preprocessor for `sqlite_stats_regression`. */
+export function preprocessRegressionCodeModePreSplit(raw: unknown): unknown {
+  const unwrapped = unwrapRegressionCodeModeContainer(raw);
+  if (
+    unwrapped === INVALID_STATS_INPUT ||
+    hasDeepDirtyStatsValue(unwrapped, true)
+  ) {
     return INVALID_STATS_INPUT;
   }
   if (!isRecord(unwrapped)) {
     return unwrapped;
   }
 
-  const preObj: Record<string, unknown> = { ...unwrapped };
+  const preObj = copySafeOwnStatsProps(unwrapped);
   moveSnakeAliases(preObj, REGRESSION_SNAKE_ALIAS_MAP);
   unpackTwoElementTableTuple(preObj);
 
   for (const key of Object.keys(preObj)) {
     if (!REGRESSION_NON_SCALAR_KEYS.has(key)) {
       const unwrappedField = unwrapSingleStatsValue(preObj[key]);
-      preObj[key] = isNonPlainStatsObject(unwrappedField)
+      preObj[key] = hasDeepDirtyStatsValue(unwrappedField, true)
         ? INVALID_STATS_INPUT
         : unwrappedField;
     }
@@ -297,7 +206,7 @@ export function preprocessRegressionPreSplit(raw: unknown): unknown {
     if (colsVal === null || colsVal === undefined) {
       Reflect.deleteProperty(preObj, "cols");
     } else if (preObj["columns"] === undefined || preObj["columns"] === null) {
-      preObj["columns"] = isNonPlainStatsObject(colsVal)
+      preObj["columns"] = hasDeepDirtyStatsValue(colsVal, true)
         ? INVALID_STATS_INPUT
         : colsVal;
       Reflect.deleteProperty(preObj, "cols");
@@ -305,7 +214,7 @@ export function preprocessRegressionPreSplit(raw: unknown): unknown {
   }
   if (preObj["columns"] === null) {
     Reflect.deleteProperty(preObj, "columns");
-  } else if (isNonPlainStatsObject(preObj["columns"])) {
+  } else if (hasDeepDirtyStatsValue(preObj["columns"], true)) {
     preObj["columns"] = INVALID_STATS_INPUT;
   }
 
@@ -313,17 +222,18 @@ export function preprocessRegressionPreSplit(raw: unknown): unknown {
   if (!isRecord(moved)) {
     return moved;
   }
-  const obj: Record<string, unknown> = { ...moved };
+  const obj = copySafeOwnStatsProps(moved);
   cleanupBlankAliasesAndNormalizeWhere(obj, REGRESSION_ALIAS_MAP);
   return obj;
 }
 
-export function preprocessRegressionInput(raw: unknown): unknown {
-  const pre = preprocessRegressionPreSplit(raw);
+/** Code Mode preprocessor for `sqlite_stats_regression`. */
+export function preprocessRegressionCodeModeInput(raw: unknown): unknown {
+  const pre = preprocessRegressionCodeModePreSplit(raw);
   if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
     return pre;
   }
-  const obj: Record<string, unknown> = { ...pre };
+  const obj = copySafeOwnStatsProps(pre);
 
   if (obj["columns"] !== undefined) {
     const parsedCols = parseRegressionColumnsList(obj["columns"]);
@@ -404,3 +314,10 @@ export function preprocessRegressionInput(raw: unknown): unknown {
 
   return obj;
 }
+
+export {
+  preprocessOutlierCodeModePreSplit as preprocessOutlierPreSplit,
+  preprocessOutlierCodeModeInput as preprocessOutlierInput,
+  preprocessRegressionCodeModePreSplit as preprocessRegressionPreSplit,
+  preprocessRegressionCodeModeInput as preprocessRegressionInput,
+};

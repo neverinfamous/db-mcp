@@ -40,7 +40,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsOutliersOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Outlier Detection"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const {
           input,
@@ -49,7 +49,11 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           resolvedCol,
           hasExplicitLimit,
           hasExplicitMaxOutliers,
-        } = await resolveOutlierInputAndTarget(adapter, params);
+        } = await resolveOutlierInputAndTarget(
+          adapter,
+          params,
+          context.isCodeMode === true,
+        );
 
         const safeTable = formatStatTable(effectiveTable, tableCheck);
         const safeColumn = quoteSingleIdentifier(resolvedCol);

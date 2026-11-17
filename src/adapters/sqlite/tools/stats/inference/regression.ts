@@ -40,10 +40,14 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsRegressionOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Regression Analysis"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const { input, effectiveTable, tableCheck, xColumnName, yColumnName } =
-          await resolveRegressionInputAndColumns(adapter, params);
+          await resolveRegressionInputAndColumns(
+            adapter,
+            params,
+            context.isCodeMode === true,
+          );
 
         const safeTable = formatStatTable(effectiveTable, tableCheck);
         const safeXColumn = quoteSingleIdentifier(xColumnName);

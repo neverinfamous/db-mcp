@@ -1248,10 +1248,21 @@ describe("Statistics Tools", () => {
         `INSERT INTO "dot.out" VALUES ('r1', 1e155, 'a'), ('r2', 1e155, 'a'), ('r3', 1e155, 'a'), ('r4', 1e155, 'a'), ('r5', 2e155, 'a'), ('r6', 9e155, 'b')`,
       );
 
-      const zRes = (await tools.get("sqlite_stats_outliers")?.({
+      const directZCoerceReject = (await tools.get("sqlite_stats_outliers")?.({
         name: "dot.out",
         col: "dot.out.val.col",
         method: " z-score ",
+        threshold: 1.5,
+        limit: 1,
+        where: { "tag.col": "a" },
+      })) as { success: boolean; code?: string };
+      expect(directZCoerceReject.success).toBe(false);
+      expect(directZCoerceReject.code).toBe("VALIDATION_ERROR");
+
+      const zRes = (await tools.get("sqlite_stats_outliers")?.({
+        name: "dot.out",
+        col: "dot.out.val.col",
+        method: "zscore",
         threshold: 1.5,
         limit: 1,
         where: { "tag.col": "a" },
@@ -1289,12 +1300,26 @@ describe("Statistics Tools", () => {
       expect(badCond.success).toBe(false);
       expect(badCond.code).toBe("COLUMN_NOT_FOUND");
 
-      // Swapped ("table.column", "schema") recovery
-      const swappedSchemaRes = (await tools.get("sqlite_stats_outliers")?.({
+      // Direct MCP rejects swapped ("table.column", "schema"), while Code Mode recovers it
+      const directSwappedReject = (await tools.get("sqlite_stats_outliers")?.({
         table: "sales.price",
         column: "main",
         method: "iqr",
-      })) as {
+      })) as { success: boolean; code?: string };
+      expect(directSwappedReject.success).toBe(false);
+      expect(directSwappedReject.code).toBe("TABLE_NOT_FOUND");
+
+      const cmOutliersDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_stats_outliers");
+      const swappedSchemaRes = (await cmOutliersDef?.handler(
+        {
+          table: "sales.price",
+          column: "main",
+          method: "iqr",
+        },
+        { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+      )) as {
         success: boolean;
         outliers: { value: number; rowid?: number }[];
       };
@@ -1439,7 +1464,7 @@ describe("Statistics Tools", () => {
       expect(badCond.success).toBe(false);
       expect(badCond.code).toBe("COLUMN_NOT_FOUND");
 
-      // Dotted table.column recovery, schema-first recovery, swapped schema recovery, and original TABLE_NOT_FOUND preservation
+      // Direct MCP derives omitted table from dotted column while gating table-splitting, schema-first, and swapped schema behind Code Mode
       const regDottedY = (await tools.get("sqlite_stats_regression")?.({
         xColumn: "quantity",
         yColumn: "sales.price",
@@ -1447,34 +1472,73 @@ describe("Statistics Tools", () => {
       expect(regDottedY.success).toBe(true);
       expect(regDottedY.sampleSize).toBe(10);
 
-      const regDottedTableAndY = (await tools.get("sqlite_stats_regression")?.({
-        table: "sales.quantity",
-        xColumn: "price",
-      })) as { success: boolean; sampleSize: number };
+      for (const [directPayload, expectedCode] of [
+        [{ table: "sales.quantity", xColumn: "price" }, "VALIDATION_ERROR"],
+        [
+          { table: "main", xColumn: "sales.quantity", yColumn: "price" },
+          "TABLE_NOT_FOUND",
+        ],
+        [
+          { table: "sales.quantity", xColumn: "main", yColumn: "price" },
+          "TABLE_NOT_FOUND",
+        ],
+        [
+          { table: "sales.quantity", xColumn: "price", yColumn: "main" },
+          "TABLE_NOT_FOUND",
+        ],
+      ] as const) {
+        const directReject = (await tools.get("sqlite_stats_regression")?.(
+          directPayload,
+        )) as { success: boolean; code?: string };
+        expect(directReject.success).toBe(false);
+        expect(directReject.code).toBe(expectedCode);
+      }
+
+      const cmRegDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_stats_regression");
+      const cmCtx = { scopes: ["read", "write", "admin"], isCodeMode: true };
+
+      const regDottedTableAndY = (await cmRegDef?.handler(
+        {
+          table: "sales.quantity",
+          xColumn: "price",
+        },
+        cmCtx as never,
+      )) as { success: boolean; sampleSize: number };
       expect(regDottedTableAndY.success).toBe(true);
       expect(regDottedTableAndY.sampleSize).toBe(10);
 
-      const regSchemaFirst = (await tools.get("sqlite_stats_regression")?.({
-        table: "main",
-        xColumn: "sales.quantity",
-        yColumn: "price",
-      })) as { success: boolean; sampleSize: number };
+      const regSchemaFirst = (await cmRegDef?.handler(
+        {
+          table: "main",
+          xColumn: "sales.quantity",
+          yColumn: "price",
+        },
+        cmCtx as never,
+      )) as { success: boolean; sampleSize: number };
       expect(regSchemaFirst.success).toBe(true);
       expect(regSchemaFirst.sampleSize).toBe(10);
 
-      const regDottedSchemaCol = (await tools.get("sqlite_stats_regression")?.({
-        table: "sales.quantity",
-        xColumn: "main",
-        yColumn: "price",
-      })) as { success: boolean; sampleSize: number };
+      const regDottedSchemaCol = (await cmRegDef?.handler(
+        {
+          table: "sales.quantity",
+          xColumn: "main",
+          yColumn: "price",
+        },
+        cmCtx as never,
+      )) as { success: boolean; sampleSize: number };
       expect(regDottedSchemaCol.success).toBe(true);
       expect(regDottedSchemaCol.sampleSize).toBe(10);
 
-      const regDottedColSchema = (await tools.get("sqlite_stats_regression")?.({
-        table: "sales.quantity",
-        xColumn: "price",
-        yColumn: "main",
-      })) as { success: boolean; sampleSize: number };
+      const regDottedColSchema = (await cmRegDef?.handler(
+        {
+          table: "sales.quantity",
+          xColumn: "price",
+          yColumn: "main",
+        },
+        cmCtx as never,
+      )) as { success: boolean; sampleSize: number };
       expect(regDottedColSchema.success).toBe(true);
       expect(regDottedColSchema.sampleSize).toBe(10);
 
