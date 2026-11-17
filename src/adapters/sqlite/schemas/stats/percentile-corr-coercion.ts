@@ -1,24 +1,62 @@
 /**
- * Coercion Helpers & Alias Maps for sqlite_stats_percentile and sqlite_stats_correlation
+ * Code Mode Coercion Helpers & Alias Maps for sqlite_stats_percentile and sqlite_stats_correlation
+ *
+ * Cycle-free Code Mode coercion utilities (no imports from `codemode/` or `tools/`).
  */
 
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import {
   INVALID_STATS_INPUT,
-  isNonPlainStatsObject,
-} from "./basic-count-preprocess.js";
-import { coerceStatsNumber } from "./groupby-hist-preprocess.js";
+  hasDeepDirtyStatsValue,
+  normalizeWherePolymorphism,
+} from "./basic-count-direct-preprocess.js";
+import {
+  isMapValue,
+  isSetValue,
+} from "./basic-count-codemode-preprocess.js";
+import {
+  coerceStatsNumber,
+  isBlankIdentString,
+  isUnsetIdent,
+} from "./groupby-hist-coercion.js";
 
-export { coerceStatsNumber };
+export {
+  coerceStatsNumber,
+  isBlankIdentString,
+  isMapValue,
+  isSetValue,
+  isUnsetIdent,
+};
 
 const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 
-export const isSetValue = (v: unknown): v is Iterable<unknown> =>
-  v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+const PERCENTILE_ARRAY_KEYS = new Set([
+  "percentiles",
+  "percentile",
+  "p",
+  "pct",
+  "pcts",
+  "pts",
+  "q",
+  "quantile",
+  "quantiles",
+]);
 
-export const isMapValue = (v: unknown): v is Map<unknown, unknown> =>
-  v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
+const hasOwnProto = (val: object): boolean =>
+  Object.hasOwn(val, "__proto__") ||
+  Object.getOwnPropertyNames(val).includes("__proto__");
+
+const isInvalidMapKey = (key: unknown): boolean =>
+  typeof key === "symbol" ||
+  typeof key === "function" ||
+  (typeof key === "object" && key !== null) ||
+  key === "__proto__";
 
 const isIterableObject = (v: object): v is Iterable<unknown> =>
   Symbol.iterator in v && typeof v[Symbol.iterator] === "function";
@@ -41,16 +79,79 @@ export const isNumericTypedArray = (
   return false;
 };
 
-export const isBlankIdentString = (v: string): boolean =>
-  v
-    .trim()
-    .replace(/^["'`[]|["'`\]]$/g, "")
-    .trim() === "";
-
-export const isUnsetIdent = (v: unknown): boolean =>
-  v === undefined ||
-  v === null ||
-  (typeof v === "string" && isBlankIdentString(v));
+/**
+ * Dirty-value guard for `sqlite_stats_percentile` Code Mode inputs:
+ * rejects Symbols, functions, own `__proto__`, dirty containers, non-plain objects,
+ * and `TypedArray`s anywhere EXCEPT inside `percentiles` alias fields or positional
+ * percentile slots (`index >= 1` in multi-element tuples).
+ */
+export function hasDeepDirtyPercentileValue(
+  val: unknown,
+  allowTypedArrayAtLeaf = false,
+): boolean {
+  if (val === null || val === undefined) return false;
+  if (typeof val === "symbol" || typeof val === "function") return true;
+  if (typeof val !== "object") return false;
+  if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
+    return true;
+  }
+  if (isNumericTypedArray(val)) {
+    return !(allowTypedArrayAtLeaf && !hasExtraContainerProperties(val, true));
+  }
+  if (Array.isArray(val)) {
+    if (hasExtraContainerProperties(val, true)) return true;
+    if (
+      allowTypedArrayAtLeaf &&
+      val.length === 1 &&
+      isNumericTypedArray(val[0]) &&
+      !hasExtraContainerProperties(val[0], true)
+    ) {
+      return false;
+    }
+    if (val.length === 1 && !allowTypedArrayAtLeaf) {
+      return hasDeepDirtyPercentileValue(val[0], false);
+    }
+    if (val.length >= 2 && !allowTypedArrayAtLeaf) {
+      return val.some((item, idx) =>
+        hasDeepDirtyPercentileValue(item, idx >= 1),
+      );
+    }
+    return val.some((item) => hasDeepDirtyStatsValue(item, true));
+  }
+  if (isSetValue(val)) {
+    if (hasExtraContainerProperties(val, false)) return true;
+    const arr = Array.from(val);
+    if (arr.length === 1 && !allowTypedArrayAtLeaf) {
+      return hasDeepDirtyPercentileValue(arr[0], false);
+    }
+    if (arr.length >= 2 && !allowTypedArrayAtLeaf) {
+      return arr.some((item, idx) =>
+        hasDeepDirtyPercentileValue(item, idx >= 1),
+      );
+    }
+    return arr.some((item) => hasDeepDirtyStatsValue(item, true));
+  }
+  if (isMapValue(val)) {
+    if (hasExtraContainerProperties(val, false)) return true;
+    for (const entry of val) {
+      if (!Array.isArray(entry) || entry.length !== 2) return true;
+      const [k, v] = entry;
+      if (isInvalidMapKey(k)) return true;
+      const allowTyped =
+        typeof k === "string" && PERCENTILE_ARRAY_KEYS.has(k);
+      if (hasDeepDirtyPercentileValue(v, allowTyped)) return true;
+    }
+    return false;
+  }
+  if (isPlainZeroArgObject(val) && isRecord(val)) {
+    for (const [k, v] of Object.entries(val)) {
+      const allowTyped = PERCENTILE_ARRAY_KEYS.has(k);
+      if (hasDeepDirtyPercentileValue(v, allowTyped)) return true;
+    }
+    return false;
+  }
+  return true;
+}
 
 export function splitCommaCorrelationColumns(trimmed: string): string[] | null {
   const parts: string[] = [];
@@ -365,68 +466,10 @@ export function cleanupBlankAliasesAndNormalizeWhere(
     }
   }
 
-  if (isNonPlainStatsObject(obj["conditions"])) {
-    obj["conditions"] = INVALID_STATS_INPUT;
-  }
-  for (const condAlias of ["condition", "filter"] as const) {
-    if (!(condAlias in obj)) continue;
-    const aliasVal = obj[condAlias];
-    if (aliasVal === null || aliasVal === undefined) {
-      Reflect.deleteProperty(obj, condAlias);
-    } else if (obj["conditions"] === undefined || obj["conditions"] === null) {
-      obj["conditions"] = isNonPlainStatsObject(aliasVal)
-        ? INVALID_STATS_INPUT
-        : aliasVal;
-      Reflect.deleteProperty(obj, condAlias);
+  for (const condKey of ["conditions", "condition", "filter", "where"] as const) {
+    if (condKey in obj && hasDeepDirtyStatsValue(obj[condKey], true)) {
+      obj[condKey] = INVALID_STATS_INPUT;
     }
   }
-
-  if ("where" in obj) {
-    const whereVal = obj["where"];
-    if (whereVal === null || whereVal === undefined) {
-      Reflect.deleteProperty(obj, "where");
-    } else if (
-      typeof whereVal === "string" &&
-      (obj["whereClause"] === undefined || obj["whereClause"] === null)
-    ) {
-      obj["whereClause"] = whereVal;
-      Reflect.deleteProperty(obj, "where");
-    } else if (obj["conditions"] === undefined || obj["conditions"] === null) {
-      obj["conditions"] = isNonPlainStatsObject(whereVal)
-        ? INVALID_STATS_INPUT
-        : whereVal;
-      Reflect.deleteProperty(obj, "where");
-    }
-  }
-
-  const rawWhereObj =
-    typeof obj["whereClause"] === "object" &&
-    obj["whereClause"] !== null &&
-    !isNonPlainStatsObject(obj["whereClause"])
-      ? obj["whereClause"]
-      : undefined;
-  if (rawWhereObj !== undefined) {
-    Reflect.deleteProperty(obj, "whereClause");
-  }
-  if (
-    typeof obj["conditions"] === "string" &&
-    (obj["whereClause"] === undefined || obj["whereClause"] === null)
-  ) {
-    try {
-      const parsed: unknown = JSON.parse(obj["conditions"]);
-      if (typeof parsed !== "object" || parsed === null) {
-        obj["whereClause"] = obj["conditions"];
-        Reflect.deleteProperty(obj, "conditions");
-      }
-    } catch {
-      obj["whereClause"] = obj["conditions"];
-      Reflect.deleteProperty(obj, "conditions");
-    }
-  }
-  if (
-    rawWhereObj !== undefined &&
-    (obj["conditions"] === undefined || obj["conditions"] === null)
-  ) {
-    obj["conditions"] = rawWhereObj;
-  }
+  normalizeWherePolymorphism(obj);
 }

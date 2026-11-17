@@ -26,7 +26,11 @@ export { preprocessHypothesisInput, preprocessHypothesisPreSplit };
 export {
   CorrelationSchema,
   CorrelationValidationSchema,
+  CorrelationCodeModeValidationSchema,
   StatsCorrelationOutputSchema,
+  preprocessCorrelationDirectParams,
+  preprocessCorrelationCodeModeInput,
+  preprocessCorrelationCodeModePreSplit,
   preprocessCorrelationInput,
   preprocessCorrelationPreSplit,
   type CorrelationInput,

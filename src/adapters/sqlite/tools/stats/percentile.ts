@@ -4,15 +4,16 @@ import {
   validateTableExists,
   formatStatTable,
   buildStatWhereClause,
-  splitDottedTableColumn,
-  resolveDottedTableAndColumn,
-  unwrapStatsTupleOrMapParams,
 } from "./helpers.js";
 import {
   assertDynamicNumericColumn,
   resolveDottedWithOptionalSchema,
   resolveExplicitStatsSchemaTarget,
 } from "./basic-count-target.js";
+import {
+  preparePercentileCodeModeCandidate,
+  recoverPercentileCodeModeTableTarget,
+} from "./percentile-recovery.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -20,10 +21,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
@@ -31,12 +29,13 @@ import {
 } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { rowNumber } from "../../../../utils/row-accessors.js";
-import { unwrapSingleStatsValue } from "../../schemas/stats/basic-count-preprocess.js";
+import { extractDirectPercentileDottedContext } from "../../schemas/stats/percentile-corr-direct-preprocess.js";
 import {
   StatsPercentileOutputSchema,
   PercentileSchema,
   PercentileValidationSchema,
-  preprocessPercentileInput,
+  PercentileCodeModeValidationSchema,
+  preprocessPercentileDirectParams,
 } from "../../schemas/stats.js";
 
 /**
@@ -52,101 +51,45 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsPercentileOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Percentile"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
-        const unwrappedRaw = unwrapStatsTupleOrMapParams(
-          params,
-          "statsPercentile",
-        );
-        const isUnsetStr = (v: unknown): boolean =>
-          v === undefined ||
-          v === null ||
-          (typeof v === "string" &&
-            v
-              .trim()
-              .replace(/^["'`[]|["'`\]]$/g, "")
-              .trim() === "");
         let unsplitTableOrColumnInput: string | undefined;
         let candidateParams: unknown = params;
 
-        if (isRecord(unwrappedRaw)) {
-          const pickFirstNonBlank = (keys: readonly string[]): unknown => {
-            for (const k of keys) {
-              const val = unwrapSingleStatsValue(unwrappedRaw[k]);
-              if (!isUnsetStr(val)) return val;
-            }
-            return undefined;
-          };
-          const rawTable = pickFirstNonBlank([
-            "table",
-            "tableName",
-            "tbl",
-            "name",
-            "table_name",
-          ]);
-          const rawCol = pickFirstNonBlank([
-            "column",
-            "columnName",
-            "col",
-            "field",
-            "valueColumn",
-            "targetColumn",
-            "column_name",
-            "value_column",
-            "target_column",
-          ]);
-          const rawSchema = pickFirstNonBlank([
-            "schema",
-            "database",
-            "db",
-            "alias",
-          ]);
-          if (
-            typeof rawTable === "string" &&
-            rawCol === undefined &&
-            rawTable.includes(".")
-          ) {
-            unsplitTableOrColumnInput = rawTable;
+        // [INVARIANT] Gate Code Mode positional, container, snake_case, and
+        // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
+        if (isCodeMode) {
+          const prepared = await preparePercentileCodeModeCandidate(
+            adapter,
+            params,
+          );
+          candidateParams = prepared.candidateParams;
+          unsplitTableOrColumnInput = prepared.unsplitTableOrColumnInput;
+        } else {
+          const directPre = preprocessPercentileDirectParams(params);
+          candidateParams = directPre;
+          const { hasTable, schemaHint, dottedCol } =
+            extractDirectPercentileDottedContext(params);
+          if (!hasTable && dottedCol !== undefined && isRecord(directPre)) {
             const split = await resolveDottedWithOptionalSchema(
               adapter,
-              rawTable,
-              rawSchema,
+              dottedCol,
+              schemaHint,
             );
             if (split !== null) {
-              const pre = preprocessPercentileInput(params);
-              if (isRecord(pre)) {
-                candidateParams = {
-                  ...pre,
-                  table: split.table,
-                  column: split.column,
-                };
-              }
-            }
-          } else if (
-            typeof rawCol === "string" &&
-            rawTable === undefined &&
-            rawCol.includes(".")
-          ) {
-            unsplitTableOrColumnInput = rawCol;
-            const split = await resolveDottedWithOptionalSchema(
-              adapter,
-              rawCol,
-              rawSchema,
-            );
-            if (split !== null) {
-              const pre = preprocessPercentileInput(params);
-              if (isRecord(pre)) {
-                candidateParams = {
-                  ...pre,
-                  table: split.table,
-                  column: split.column,
-                };
-              }
+              candidateParams = {
+                ...directPre,
+                table: split.table,
+                column: split.column,
+              };
             }
           }
         }
 
-        const input = PercentileValidationSchema.parse(candidateParams);
+        const input = isCodeMode
+          ? PercentileCodeModeValidationSchema.parse(candidateParams)
+          : PercentileValidationSchema.parse(candidateParams);
 
         let effectiveTable = input.table;
         let effectiveColumn = input.column;
@@ -158,6 +101,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
               input.schema,
               effectiveTable,
               effectiveColumn,
+              isCodeMode,
             );
             effectiveTable = explicitTarget.effectiveTable;
             if (explicitTarget.effectiveColumn !== undefined) {
@@ -166,6 +110,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
             tableCheck = explicitTarget.tableCheck;
           } catch (schemaErr: unknown) {
             if (
+              isCodeMode &&
               unsplitTableOrColumnInput !== undefined &&
               schemaErr instanceof ResourceNotFoundError &&
               schemaErr.code === "TABLE_NOT_FOUND"
@@ -177,6 +122,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
                   input.schema,
                   unsplitTableOrColumnInput,
                   "*",
+                  true,
                 );
                 unsplitExists = true;
               } catch {
@@ -192,183 +138,28 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           }
         } else {
           try {
-            tableCheck = await validateTableExists(adapter, effectiveTable);
+            tableCheck = await validateTableExists(
+              adapter,
+              effectiveTable,
+              isCodeMode,
+            );
           } catch (tableErr: unknown) {
-            if (unsplitTableOrColumnInput !== undefined) {
-              let unsplitExists = false;
-              try {
-                await validateTableExists(adapter, unsplitTableOrColumnInput);
-                unsplitExists = true;
-              } catch {
-                // ignore
-              }
-              if (unsplitExists) {
-                throw new ValidationError(
-                  "column: Invalid input: expected string, received undefined",
-                );
-              }
+            if (!isCodeMode) {
+              throw tableErr;
             }
-            const fmtRef = (s: string): string =>
-              s.includes(".") && !/^["'`[].*["'`\]]$/.test(s.trim())
-                ? quoteSingleIdentifier(unquoteIdentifier(s))
-                : s;
-            let recovered: { schema: string; table: string } | undefined;
-            if (
-              !effectiveTable.includes(".") &&
-              effectiveColumn.includes(".")
-            ) {
-              const resolvedFromSchemaAndCol =
-                await resolveDottedTableAndColumn(
-                  adapter,
-                  `${unquoteIdentifier(effectiveTable)}.${unquoteIdentifier(effectiveColumn)}`,
-                );
-              if (resolvedFromSchemaAndCol !== null) {
-                try {
-                  recovered = await validateTableExists(
-                    adapter,
-                    resolvedFromSchemaAndCol.table,
-                  );
-                  effectiveTable = resolvedFromSchemaAndCol.table;
-                  effectiveColumn = resolvedFromSchemaAndCol.column;
-                } catch {
-                  // ignore
-                }
-              }
-              if (!recovered) {
-                const splitCol =
-                  (await resolveDottedTableAndColumn(
-                    adapter,
-                    effectiveColumn,
-                  )) ??
-                  splitDottedTableColumn(effectiveColumn) ??
-                  splitDottedTableColumn(unquoteIdentifier(effectiveColumn));
-                if (splitCol !== null) {
-                  const colTblRef = fmtRef(splitCol.table);
-                  for (const candidate of [
-                    `${effectiveTable}.${colTblRef}`,
-                    `${colTblRef}.${effectiveTable}`,
-                  ]) {
-                    try {
-                      recovered = await validateTableExists(adapter, candidate);
-                      effectiveTable = candidate;
-                      effectiveColumn = splitCol.column;
-                      break;
-                    } catch {
-                      // ignore
-                    }
-                  }
-                }
-              }
-            }
-            if (!recovered && effectiveTable.includes(".")) {
-              if (!effectiveColumn.includes(".")) {
-                const resolvedFromColSchemaAndTbl =
-                  await resolveDottedTableAndColumn(
-                    adapter,
-                    `${unquoteIdentifier(effectiveColumn)}.${unquoteIdentifier(effectiveTable)}`,
-                  );
-                if (resolvedFromColSchemaAndTbl !== null) {
-                  try {
-                    recovered = await validateTableExists(
-                      adapter,
-                      resolvedFromColSchemaAndTbl.table,
-                    );
-                    effectiveTable = resolvedFromColSchemaAndTbl.table;
-                    effectiveColumn = resolvedFromColSchemaAndTbl.column;
-                  } catch {
-                    // ignore
-                  }
-                }
-              }
-              if (!recovered) {
-                const splitTbl =
-                  splitDottedTableColumn(effectiveTable) ??
-                  splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-                const dotIdx = effectiveTable.indexOf(".");
-                const partA =
-                  splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
-                const partB =
-                  splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
-                try {
-                  const swappedTbl = `${fmtRef(partB)}.${fmtRef(partA)}`;
-                  recovered = await validateTableExists(adapter, swappedTbl);
-                  effectiveTable = swappedTbl;
-                } catch {
-                  if (!effectiveColumn.includes(".")) {
-                    try {
-                      const schemaQualifiedTbl = `${effectiveColumn}.${fmtRef(partA)}`;
-                      recovered = await validateTableExists(
-                        adapter,
-                        schemaQualifiedTbl,
-                      );
-                      effectiveTable = schemaQualifiedTbl;
-                      effectiveColumn = partB;
-                    } catch {
-                      // ignore
-                    }
-                  }
-                  if (!recovered) {
-                    const resolvedCombined = await resolveDottedTableAndColumn(
-                      adapter,
-                      `${effectiveTable}.${effectiveColumn}`,
-                    );
-                    if (resolvedCombined !== null) {
-                      try {
-                        const candidateCheck = await validateTableExists(
-                          adapter,
-                          resolvedCombined.table,
-                        );
-                        await validateColumnExists(
-                          adapter,
-                          resolvedCombined.table,
-                          resolvedCombined.column,
-                        );
-                        recovered = candidateCheck;
-                        effectiveTable = resolvedCombined.table;
-                        effectiveColumn = resolvedCombined.column;
-                      } catch {
-                        // ignore
-                      }
-                    }
-                    if (!recovered) {
-                      const specSplit =
-                        (await resolveDottedTableAndColumn(
-                          adapter,
-                          effectiveTable,
-                        )) ?? splitDottedTableColumn(effectiveTable);
-                      if (specSplit !== null) {
-                        let specTableExists = false;
-                        try {
-                          await validateTableExists(adapter, specSplit.table);
-                          specTableExists = true;
-                        } catch {
-                          // ignore
-                        }
-                        if (specTableExists) {
-                          await validateColumnExists(
-                            adapter,
-                            specSplit.table,
-                            specSplit.column,
-                          );
-                          await validateNumericColumn(
-                            adapter,
-                            specSplit.table,
-                            specSplit.column,
-                          );
-                          throw new ValidationError(
-                            `percentiles: Invalid input '${effectiveColumn}' (expected percentile number/array between 0 and 100 or a valid WHERE clause)`,
-                          );
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-            if (!recovered) throw tableErr;
-            tableCheck = recovered;
+            const recovered = await recoverPercentileCodeModeTableTarget(
+              adapter,
+              effectiveTable,
+              effectiveColumn,
+              unsplitTableOrColumnInput,
+              tableErr,
+            );
+            effectiveTable = recovered.effectiveTable;
+            effectiveColumn = recovered.effectiveColumn;
+            tableCheck = recovered.tableCheck;
           }
         }
+
         const resolvedCol = await validateColumnExists(
           adapter,
           effectiveTable,

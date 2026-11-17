@@ -4,7 +4,7 @@
  * End-to-end MCP protocol (`McpServer` + `InMemoryTransport`) and handler
  * regression tests for `sqlite_stats_percentile` and `sqlite_stats_correlation`:
  * - `tools/list` schema strictness (`additionalProperties: false`, no required primary lock-in,
- *   no field-level default clobbering)
+ *   zero defaults/nulls, no field-level default clobbering)
  * - MCP `tools/call` preservation of table/column/percentiles/x/y/columns/schema/where aliases
  *   and `<` / `>` filters
  * - Edge cases: default `[25, 50, 75]` & `[0, ..., 99.9, 100]` percentiles, single-row & empty
@@ -13,12 +13,19 @@
  *   insufficient points, and FTS5 / pure-text VIEW dynamic non-numeric rejection
  * - Domain & validation errors: `DATABASE_NOT_FOUND`, `INVALID_IDENTIFIER`, `TABLE_NOT_FOUND`,
  *   `COLUMN_NOT_FOUND`, `UNSAFE_WHERE_CLAUSE`, `VALIDATION_ERROR`, and non-plain object rejection
+ * - Strict `context.isCodeMode === true` gating (direct MCP rejects Code Mode coercions,
+ *   containers, snake_case, dotted-table splitting, and argument swapping)
+ * - Native & WASM E2E MCP + Code Mode parity
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import type { RequestContext } from "../../../../src/types/index.js";
@@ -27,6 +34,35 @@ import {
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect("default" in node, `Unexpected "default" property at ${path}`).toBe(
+    false,
+  );
+  expect(node["type"] === "null", `Unexpected "null" type at ${path}`).toBe(
+    false,
+  );
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Unexpected nullable type array at ${path}`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -141,6 +177,7 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -151,6 +188,7 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
     const pctTool = listed.tools.find(
       (t) => t.name === "sqlite_stats_percentile",
     );
+    assertNoDefaultOrNullSchema(pctTool?.inputSchema);
     expect(pctTool?.inputSchema.additionalProperties).toBe(false);
     expect(pctTool?.inputSchema.required).toBeUndefined();
     expect(Object.keys(pctTool?.inputSchema.properties ?? {}).length).toBe(28);
@@ -158,6 +196,7 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
     const corrTool = listed.tools.find(
       (t) => t.name === "sqlite_stats_correlation",
     );
+    assertNoDefaultOrNullSchema(corrTool?.inputSchema);
     expect(corrTool?.inputSchema.additionalProperties).toBe(false);
     expect(corrTool?.inputSchema.required).toBeUndefined();
     expect(Object.keys(corrTool?.inputSchema.properties ?? {}).length).toBe(37);
@@ -212,9 +251,9 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
       { percentile: 100, value: 40 },
     ]);
 
-    // Dotted table.column shorthand over MCP
+    // Table derived from qualified column when table is genuinely omitted over MCP
     const dottedPct = await callMcp("sqlite_stats_percentile", {
-      table: "main.sales.price",
+      column: "main.sales.price",
       quantiles: [0, 100],
     });
     expect(dottedPct["percentiles"]).toEqual([
@@ -262,7 +301,7 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
       direction: "positive",
     });
 
-    // Attached database explicit schema + table-prefixed columns + Code Mode bindings
+    // Attached database explicit schema + table-prefixed columns (table genuinely omitted) + Code Mode bindings
     await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_stats");
     await adapter.executeWriteQuery(
       "CREATE TABLE aux_stats.aux_sales (x REAL, y REAL)",
@@ -281,6 +320,7 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
     const api = createSqliteApi(adapter.getToolDefinitions(), {
       timestamp: new Date(),
       requestId: "test-part3-cm",
+      isCodeMode: true,
     });
     const statsBindings = api.createSandboxBindings()["stats"];
     if (isRecord(statsBindings)) {
@@ -622,4 +662,356 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
     expect(oneElemCols["success"]).toBe(false);
     expect(oneElemCols["code"]).toBe("VALIDATION_ERROR");
   });
+
+  it("should gate Code Mode heuristics behind context.isCodeMode === true and reject dirty inputs in both modes", async () => {
+    // 1. Direct MCP rejects argument swapping, dotted-table splitting, snake_case, containers, and scalar/string coercions
+    for (const [args, expectedCode] of [
+      [{ table: "main.sales.price" }, "VALIDATION_ERROR"],
+      [{ table: "sales.price" }, "VALIDATION_ERROR"],
+      [{ table: "sales.main", column: "price" }, "TABLE_NOT_FOUND"],
+      [{ table: '"sales"."main"', column: "price" }, "TABLE_NOT_FOUND"],
+      [{ table: "main", column: "sales.price" }, "TABLE_NOT_FOUND"],
+      [{ schema: "sales", table: "main", column: "price" }, "DATABASE_NOT_FOUND"],
+      [{ schema: "main", table: "sales.price" }, "VALIDATION_ERROR"],
+      [{ schema: "main", table: "sales.price", column: "price" }, "TABLE_NOT_FOUND"],
+      [{ table_name: "sales", column_name: "price" }, "VALIDATION_ERROR"],
+      [{ table: ["sales"], column: "price" }, "VALIDATION_ERROR"],
+      [{ table: "sales", column: "price", percentiles: 50 }, "VALIDATION_ERROR"],
+      [{ table: "sales", column: "price", pct: "25, 75" }, "VALIDATION_ERROR"],
+      [{ table: "sales", column: "price", percentiles: ["50"] }, "VALIDATION_ERROR"],
+    ] as const) {
+      const res = await callMcp("sqlite_stats_percentile", args);
+      expect(res["success"], JSON.stringify(args)).toBe(false);
+      expect(res["code"], JSON.stringify(args)).toBe(expectedCode);
+    }
+
+    for (const [args, expectedCode] of [
+      [{ table: "sales.price", column1: "quantity" }, "VALIDATION_ERROR"],
+      [
+        { table: "sales.main", column1: "price", column2: "quantity" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        { table: '"sales"."main"', column1: "price", column2: "quantity" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        { table: "main", column1: "sales.price", column2: "quantity" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        {
+          schema: "sales",
+          table: "main",
+          column1: "price",
+          column2: "quantity",
+        },
+        "DATABASE_NOT_FOUND",
+      ],
+      [
+        { table: "sales", column1: "main", column2: "quantity" },
+        "COLUMN_NOT_FOUND",
+      ],
+      [
+        { table_name: "sales", x_column: "price", y_column: "quantity" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { table: ["sales"], column1: "price", column2: "quantity" },
+        "VALIDATION_ERROR",
+      ],
+      [{ table: "sales", columns: "price, quantity" }, "VALIDATION_ERROR"],
+      [{ table: "sales", cols: "price, quantity" }, "VALIDATION_ERROR"],
+    ] as const) {
+      const res = await callMcp("sqlite_stats_correlation", args);
+      expect(res["success"], JSON.stringify(args)).toBe(false);
+      expect(res["code"], JSON.stringify(args)).toBe(expectedCode);
+    }
+
+    const directMapCond = (await directTools.get("sqlite_stats_percentile")?.({
+      table: "sales",
+      column: "price",
+      conditions: new Map([["category", "office"]]),
+    })) as { success: boolean; code?: string };
+    expect(directMapCond.success).toBe(false);
+    expect(directMapCond.code).toBe("VALIDATION_ERROR");
+
+    const directSetCols = (await directTools.get("sqlite_stats_correlation")?.({
+      table: "sales",
+      columns: new Set(["price", "quantity"]),
+    })) as { success: boolean; code?: string };
+    expect(directSetCols.success).toBe(false);
+    expect(directSetCols.code).toBe("VALIDATION_ERROR");
+
+    // 2. Dirty containers, non-plain prototypes, Symbols, and own __proto__ fail in BOTH Direct MCP and Code Mode
+    const dirtyArr = Object.assign(["sales", "price"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["sales"]), { extra: 1 });
+    const dirtyMap = Object.assign(
+      new Map([
+        ["table", "sales"],
+        ["column", "price"],
+      ]),
+      { extra: 1 },
+    );
+    const symObj: Record<string | symbol, unknown> = {
+      table: "sales",
+      column: "price",
+      column1: "price",
+      column2: "quantity",
+      [Symbol("k")]: 1,
+    };
+    const protoPct = JSON.parse(
+      '{"table":"sales","column":"price","__proto__":{"polluted":true}}',
+    ) as unknown;
+    const protoCorr = JSON.parse(
+      '{"table":"sales","column1":"price","column2":"quantity","__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    const pctDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_stats_percentile");
+    const corrDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_stats_correlation");
+
+    for (const [toolName, def, protoInput] of [
+      ["sqlite_stats_percentile", pctDef, protoPct],
+      ["sqlite_stats_correlation", corrDef, protoCorr],
+    ] as const) {
+      const directFn = directTools.get(toolName);
+      for (const dirtyInput of [
+        Object.create({ table: "sales", column: "price" }),
+        new Error("boom"),
+        new URL("https://example.com"),
+        dirtyArr,
+        dirtySet,
+        dirtyMap,
+        symObj,
+        protoInput,
+      ]) {
+        const directRes = (await directFn?.(dirtyInput)) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+
+        const cmRes = (await def?.handler(dirtyInput, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string };
+        expect(cmRes.success).toBe(false);
+        expect(cmRes.code).toBe("VALIDATION_ERROR");
+      }
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
+
+    // 3. Code Mode retains positional, dotted-table splitting, swapped schema, snake_case, and coercions
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    } as never);
+    const statsApi = api.stats as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const cmPctDotted = (await statsApi["statsPercentile"]?.({
+      table: "main.sales.price",
+      pct: "25, 75",
+    })) as { success: boolean; count?: number; percentiles?: unknown[] };
+    expect(cmPctDotted.success).toBe(true);
+    expect(cmPctDotted.count).toBe(5);
+    expect(cmPctDotted.percentiles).toEqual([
+      { percentile: 25, value: 20 },
+      { percentile: 75, value: 40 },
+    ]);
+
+    const cmPctSwapped = (await statsApi["statsPercentile"]?.(
+      "sales",
+      "main",
+      "price",
+      50,
+    )) as { success: boolean; count?: number };
+    expect(cmPctSwapped.success).toBe(true);
+    expect(cmPctSwapped.count).toBe(5);
+
+    const cmCorrDotted = (await statsApi["statsCorrelation"]?.({
+      table: "sales.price",
+      column1: "quantity",
+    })) as { success: boolean; n?: number; correlation?: number };
+    expect(cmCorrDotted.success).toBe(true);
+    expect(cmCorrDotted.n).toBe(4);
+    expect(cmCorrDotted.correlation).toBe(-1);
+
+    const cmCorrSwapped = (await statsApi["statsCorrelation"]?.(
+      "sales",
+      "main",
+      "price",
+      "quantity",
+    )) as { success: boolean; n?: number; correlation?: number };
+    expect(cmCorrSwapped.success).toBe(true);
+    expect(cmCorrSwapped.n).toBe(4);
+    expect(cmCorrSwapped.correlation).toBe(-1);
+
+    const cmCorrCsvCols = (await statsApi["statsCorrelation"]?.({
+      table_name: "sales",
+      cols: "price, quantity",
+    })) as { success: boolean; n?: number; correlation?: number };
+    expect(cmCorrCsvCols.success).toBe(true);
+    expect(cmCorrCsvCols.n).toBe(4);
+    expect(cmCorrCsvCols.correlation).toBe(-1);
+  });
 });
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "Stats Tools Part 3 E2E MCP + Code Mode Parity (%s)",
+  (backend) => {
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    it("executes direct MCP calls and Code Mode positional calls consistently", async () => {
+      const adapter: SqliteAdapterType =
+        backend === "native"
+          ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+          : new SqliteAdapter();
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_metrics (id INTEGER PRIMARY KEY, tier TEXT, x REAL, y REAL)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_metrics (id, tier, x, y) VALUES (1, 'gold', 10.0, 100.0), (2, 'gold', 20.0, 200.0), (3, 'gold', 30.0, 300.0), (4, 'silver', NULL, 999.0)",
+        );
+
+        const server = new McpServer({
+          name: `stats3-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(server);
+        adapter.registerTools(server, {
+          raw: "stats,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["stats"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+        const client = new Client({ name: "parity-client", version: "1.0.0" });
+        const [ct, st] = InMemoryTransport.createLinkedPair();
+        await Promise.all([server.connect(st), client.connect(ct)]);
+
+        try {
+          const directPct = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_stats_percentile",
+              arguments: {
+                table: "parity_metrics",
+                column: "x",
+                percentiles: [0, 50, 100],
+              },
+            }),
+          );
+          expect(directPct).toEqual({
+            success: true,
+            column: "x",
+            count: 3,
+            percentiles: [
+              { percentile: 0, value: 10 },
+              { percentile: 50, value: 20 },
+              { percentile: 100, value: 30 },
+            ],
+          });
+
+          const directNoSwap = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_stats_percentile",
+              arguments: {
+                table: "parity_metrics.main",
+                column: "x",
+              },
+            }),
+          );
+          expect(directNoSwap).toMatchObject({
+            success: false,
+            code: "TABLE_NOT_FOUND",
+          });
+
+          const directCorr = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_stats_correlation",
+              arguments: {
+                table: "parity_metrics",
+                column1: "x",
+                column2: "y",
+              },
+            }),
+          );
+          expect(directCorr).toEqual({
+            success: true,
+            column1: "x",
+            column2: "y",
+            n: 3,
+            sampleSize: 3,
+            correlation: 1,
+            strength: "very strong",
+            direction: "positive",
+          });
+
+          const api = createSqliteApi(adapter.getToolDefinitions(), {
+            scopes: ["read", "write", "admin"],
+            isCodeMode: true,
+          } as never);
+          const statsApi = api.stats as Record<
+            string,
+            (...args: unknown[]) => Promise<unknown>
+          >;
+
+          const cmPct = (await statsApi["statsPercentile"]?.(
+            "parity_metrics.x",
+            0,
+            50,
+            100,
+          )) as {
+            success: boolean;
+            column?: string;
+            count?: number;
+            percentiles?: unknown[];
+          };
+          expect(cmPct).toEqual({
+            success: true,
+            column: "x",
+            count: 3,
+            percentiles: [
+              { percentile: 0, value: 10 },
+              { percentile: 50, value: 20 },
+              { percentile: 100, value: 30 },
+            ],
+          });
+
+          const cmCorr = (await statsApi["statsCorrelation"]?.(
+            "parity_metrics",
+            "x, y",
+            { tier: "gold" },
+          )) as {
+            success: boolean;
+            n?: number;
+            correlation?: number | null;
+          };
+          expect(cmCorr).toMatchObject({
+            success: true,
+            n: 3,
+            correlation: 1,
+          });
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      } finally {
+        await adapter.disconnect();
+      }
+    });
+  },
+);

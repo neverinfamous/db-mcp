@@ -43,10 +43,14 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsCorrelationOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Correlation"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const { input, effectiveTable, tableCheck, bareCol1, bareCol2 } =
-          await resolveCorrelationInputAndColumns(adapter, params);
+          await resolveCorrelationInputAndColumns(
+            adapter,
+            params,
+            context.isCodeMode === true,
+          );
 
         const table = formatStatTable(effectiveTable, tableCheck);
         const col1 = quoteSingleIdentifier(bareCol1);

@@ -30,7 +30,10 @@ export {
 export {
   PercentileSchema,
   PercentileValidationSchema,
+  PercentileCodeModeValidationSchema,
   StatsPercentileOutputSchema,
+  preprocessPercentileDirectParams,
+  preprocessPercentileCodeModeInput,
   preprocessPercentileInput,
   type PercentileInput,
 } from "./percentile-and-correlation.js";

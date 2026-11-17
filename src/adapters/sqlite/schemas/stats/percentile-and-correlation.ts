@@ -3,33 +3,51 @@
  *
  * Dual-schema architecture:
  * - `PercentileSchema` / `CorrelationSchema`: top-level `.strict()` ZodObjects
- *   without top-level `z.preprocess` or field-level `.default(...)`, preserving
- *   full MCP `tools/list` JSON Schema property exposure and `additionalProperties: false`
- *   without clobbering or stripping aliases during MCP SDK pre-handler parsing.
- * - `PercentileValidationSchema` / `CorrelationValidationSchema`: handler-side
- *   validation schemas resolving aliases, snake_case keys, tuple/Map/Set/TypedArray
- *   inputs, dotted `table.column` shorthands, defaults, and non-plain object rejection.
+ *   without top-level `z.preprocess`, field-level `.default(...)`, or Code Mode
+ *   coercers, preserving full MCP `tools/list` JSON Schema property exposure
+ *   and `additionalProperties: false` without clobbering aliases or accepting
+ *   Code Mode coercions over direct MCP.
+ * - `PercentileValidationSchema` / `CorrelationValidationSchema`: Direct MCP
+ *   handler-side validation schemas rejecting containers/non-plain/snake_case
+ *   inputs and resolving documented aliases literally.
+ * - `PercentileCodeModeValidationSchema` / `CorrelationCodeModeValidationSchema`:
+ *   Code Mode handler-side validation schemas resolving snake_case keys,
+ *   tuple/Map/Set/TypedArray inputs, scalar coercions, and dotted `table.column`
+ *   shorthands.
  */
 
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
+import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
 import {
   statsNullToUndefined,
   unwrapSingleStatsValue,
-} from "./basic-count-preprocess.js";
+} from "./basic-count-codemode-preprocess.js";
+import {
+  preprocessCorrelationDirectParams,
+  preprocessPercentileDirectParams,
+} from "./percentile-corr-direct-preprocess.js";
 import {
   coerceCorrelationColumnsField,
   coercePercentilesOptional,
   coerceStatsNumber,
+  preprocessCorrelationCodeModeInput,
+  preprocessCorrelationCodeModePreSplit,
   preprocessCorrelationInput,
   preprocessCorrelationPreSplit,
+  preprocessPercentileCodeModeInput,
   preprocessPercentileInput,
 } from "./percentile-corr-preprocess.js";
 
 export {
+  preprocessCorrelationCodeModeInput,
+  preprocessCorrelationCodeModePreSplit,
+  preprocessCorrelationDirectParams,
   preprocessCorrelationInput,
   preprocessCorrelationPreSplit,
+  preprocessPercentileCodeModeInput,
+  preprocessPercentileDirectParams,
   preprocessPercentileInput,
 };
 
@@ -63,51 +81,24 @@ export const StatsCorrelationOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const statsTableAliasFields = {
-  table: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Table name"),
-  tableName: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for table"),
-  tbl: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for table"),
-  name: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for table"),
-  schema: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe(
-      "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
-    ),
-  database: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for schema"),
-  db: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for schema"),
-  alias: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for schema"),
-};
+const DirectOptString = z.preprocess(
+  statsDirectNullToUndefined,
+  z.string().optional(),
+);
+const DirectPercentilesArray = z.preprocess(
+  statsDirectNullToUndefined,
+  z.array(z.number().min(0).max(100)).min(1).max(100).optional(),
+);
+const DirectColumnsArray = z.preprocess(
+  statsDirectNullToUndefined,
+  z.array(z.string()).optional(),
+);
 
-const statsWhereFields = {
-  conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
-    .describe("Optional WHERE conditions"),
-  condition: z.unknown().optional().describe("Alias for conditions"),
-  filter: z.unknown().optional().describe("Alias for conditions"),
-  whereClause: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Deprecated: Use conditions instead"),
-  where: z
-    .unknown()
-    .optional()
-    .describe("Alias for whereClause or conditions"),
-};
-
-const PercentileOptionalArraySchema = z.preprocess(
+const CodeModeOptString = z.preprocess(
+  statsNullToUndefined,
+  z.string().optional(),
+);
+const CodeModePercentilesArray = z.preprocess(
   coercePercentilesOptional,
   z
     .array(z.preprocess(coerceStatsNumber, z.number().min(0).max(100)))
@@ -116,130 +107,177 @@ const PercentileOptionalArraySchema = z.preprocess(
     .optional(),
 );
 
+const statsTableAliasFields = {
+  table: DirectOptString.describe("Table name"),
+  tableName: DirectOptString.describe("Alias for table"),
+  tbl: DirectOptString.describe("Alias for table"),
+  name: DirectOptString.describe("Alias for table"),
+  schema: DirectOptString.describe(
+    "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
+  ),
+  database: DirectOptString.describe("Alias for schema"),
+  db: DirectOptString.describe("Alias for schema"),
+  alias: DirectOptString.describe("Alias for schema"),
+};
+
+const codeModeTableAliasFields = {
+  tableName: CodeModeOptString.describe("Alias for table"),
+  tbl: CodeModeOptString.describe("Alias for table"),
+  name: CodeModeOptString.describe("Alias for table"),
+  schema: CodeModeOptString.describe(
+    "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
+  ),
+  database: CodeModeOptString.describe("Alias for schema"),
+  db: CodeModeOptString.describe("Alias for schema"),
+  alias: CodeModeOptString.describe("Alias for schema"),
+};
+
+const statsWhereFields = {
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
+  condition: z.unknown().optional().describe("Alias for conditions"),
+  filter: z.unknown().optional().describe("Alias for conditions"),
+  whereClause: DirectOptString.describe("Deprecated: Use conditions instead"),
+  where: z
+    .unknown()
+    .optional()
+    .describe("Alias for whereClause or conditions"),
+};
+
 const percentileAliasFields = {
-  percentiles: PercentileOptionalArraySchema.describe(
+  percentiles: DirectPercentilesArray.describe(
     "Percentiles to compute (0-100, default: [25, 50, 75])",
   ),
-  percentile: PercentileOptionalArraySchema.describe("Alias for percentiles"),
-  p: PercentileOptionalArraySchema.describe("Alias for percentiles"),
-  pct: PercentileOptionalArraySchema.describe("Alias for percentiles"),
-  pcts: PercentileOptionalArraySchema.describe("Alias for percentiles"),
-  pts: PercentileOptionalArraySchema.describe("Alias for percentiles"),
-  q: PercentileOptionalArraySchema.describe("Alias for percentiles"),
-  quantile: PercentileOptionalArraySchema.describe("Alias for percentiles"),
-  quantiles: PercentileOptionalArraySchema.describe("Alias for percentiles"),
+  percentile: DirectPercentilesArray.describe("Alias for percentiles"),
+  p: DirectPercentilesArray.describe("Alias for percentiles"),
+  pct: DirectPercentilesArray.describe("Alias for percentiles"),
+  pcts: DirectPercentilesArray.describe("Alias for percentiles"),
+  pts: DirectPercentilesArray.describe("Alias for percentiles"),
+  q: DirectPercentilesArray.describe("Alias for percentiles"),
+  quantile: DirectPercentilesArray.describe("Alias for percentiles"),
+  quantiles: DirectPercentilesArray.describe("Alias for percentiles"),
+};
+
+const codeModePercentileAliasFields = {
+  percentile: CodeModePercentilesArray.describe("Alias for percentiles"),
+  p: CodeModePercentilesArray.describe("Alias for percentiles"),
+  pct: CodeModePercentilesArray.describe("Alias for percentiles"),
+  pcts: CodeModePercentilesArray.describe("Alias for percentiles"),
+  pts: CodeModePercentilesArray.describe("Alias for percentiles"),
+  q: CodeModePercentilesArray.describe("Alias for percentiles"),
+  quantile: CodeModePercentilesArray.describe("Alias for percentiles"),
+  quantiles: CodeModePercentilesArray.describe("Alias for percentiles"),
 };
 
 const correlationCol1Fields = {
-  column1: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("First numeric column"),
-  col1: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column1"),
-  columnName1: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column1"),
-  column1Name: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column1"),
-  field1: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column1"),
-  targetColumn1: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column1"),
-  xColumn: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column1"),
-  xColumnName: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column1"),
-  columnX: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column1"),
-  colX: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column1"),
-  x: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column1"),
+  column1: DirectOptString.describe("First numeric column"),
+  col1: DirectOptString.describe("Alias for column1"),
+  columnName1: DirectOptString.describe("Alias for column1"),
+  column1Name: DirectOptString.describe("Alias for column1"),
+  field1: DirectOptString.describe("Alias for column1"),
+  targetColumn1: DirectOptString.describe("Alias for column1"),
+  xColumn: DirectOptString.describe("Alias for column1"),
+  xColumnName: DirectOptString.describe("Alias for column1"),
+  columnX: DirectOptString.describe("Alias for column1"),
+  colX: DirectOptString.describe("Alias for column1"),
+  x: DirectOptString.describe("Alias for column1"),
 };
 
 const correlationCol2Fields = {
-  column2: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Second numeric column"),
-  col2: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column2"),
-  columnName2: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column2"),
-  column2Name: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column2"),
-  field2: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column2"),
-  targetColumn2: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column2"),
-  yColumn: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column2"),
-  yColumnName: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column2"),
-  columnY: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column2"),
-  colY: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column2"),
-  y: z
-    .preprocess(statsNullToUndefined, z.string().optional())
-    .describe("Alias for column2"),
+  column2: DirectOptString.describe("Second numeric column"),
+  col2: DirectOptString.describe("Alias for column2"),
+  columnName2: DirectOptString.describe("Alias for column2"),
+  column2Name: DirectOptString.describe("Alias for column2"),
+  field2: DirectOptString.describe("Alias for column2"),
+  targetColumn2: DirectOptString.describe("Alias for column2"),
+  yColumn: DirectOptString.describe("Alias for column2"),
+  yColumnName: DirectOptString.describe("Alias for column2"),
+  columnY: DirectOptString.describe("Alias for column2"),
+  colY: DirectOptString.describe("Alias for column2"),
+  y: DirectOptString.describe("Alias for column2"),
+};
+
+const codeModeCorrelationCol1AliasFields = {
+  col1: CodeModeOptString.describe("Alias for column1"),
+  columnName1: CodeModeOptString.describe("Alias for column1"),
+  column1Name: CodeModeOptString.describe("Alias for column1"),
+  field1: CodeModeOptString.describe("Alias for column1"),
+  targetColumn1: CodeModeOptString.describe("Alias for column1"),
+  xColumn: CodeModeOptString.describe("Alias for column1"),
+  xColumnName: CodeModeOptString.describe("Alias for column1"),
+  columnX: CodeModeOptString.describe("Alias for column1"),
+  colX: CodeModeOptString.describe("Alias for column1"),
+  x: CodeModeOptString.describe("Alias for column1"),
+};
+
+const codeModeCorrelationCol2AliasFields = {
+  col2: CodeModeOptString.describe("Alias for column2"),
+  columnName2: CodeModeOptString.describe("Alias for column2"),
+  column2Name: CodeModeOptString.describe("Alias for column2"),
+  field2: CodeModeOptString.describe("Alias for column2"),
+  targetColumn2: CodeModeOptString.describe("Alias for column2"),
+  yColumn: CodeModeOptString.describe("Alias for column2"),
+  yColumnName: CodeModeOptString.describe("Alias for column2"),
+  columnY: CodeModeOptString.describe("Alias for column2"),
+  colY: CodeModeOptString.describe("Alias for column2"),
+  y: CodeModeOptString.describe("Alias for column2"),
 };
 
 // [INVARIANT] Keep registration schemas as top-level ZodObjects (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode
+// coercers so MCP tools/list exposes all properties and additionalProperties: false.
 export const PercentileSchema = z
   .object({
     ...statsTableAliasFields,
-    column: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Numeric column"),
-    columnName: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for column"),
-    col: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for column"),
-    field: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for column"),
-    valueColumn: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for column"),
-    targetColumn: z
-      .preprocess(statsNullToUndefined, z.string().optional())
-      .describe("Alias for column"),
+    column: DirectOptString.describe("Numeric column"),
+    columnName: DirectOptString.describe("Alias for column"),
+    col: DirectOptString.describe("Alias for column"),
+    field: DirectOptString.describe("Alias for column"),
+    valueColumn: DirectOptString.describe("Alias for column"),
+    targetColumn: DirectOptString.describe("Alias for column"),
     ...percentileAliasFields,
     ...statsWhereFields,
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_stats_percentile`. */
 export const PercentileValidationSchema = z.preprocess(
-  preprocessPercentileInput,
+  preprocessPercentileDirectParams,
   PercentileSchema.extend({
+    table: z.string().trim().min(1).describe("Table name"),
+    column: z.string().trim().min(1).describe("Numeric column"),
+    percentiles: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z
+          .array(z.number().min(0).max(100))
+          .min(1)
+          .max(100)
+          .optional()
+          .default([25, 50, 75]),
+      )
+      .describe("Percentiles to compute (0-100, default: [25, 50, 75])"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_stats_percentile`. */
+export const PercentileCodeModeValidationSchema = z.preprocess(
+  preprocessPercentileCodeModeInput,
+  PercentileSchema.extend({
+    ...codeModeTableAliasFields,
     table: z
       .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
       .describe("Table name"),
     column: z
       .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
       .describe("Numeric column"),
+    columnName: CodeModeOptString.describe("Alias for column"),
+    col: CodeModeOptString.describe("Alias for column"),
+    field: CodeModeOptString.describe("Alias for column"),
+    valueColumn: CodeModeOptString.describe("Alias for column"),
+    targetColumn: CodeModeOptString.describe("Alias for column"),
+    ...codeModePercentileAliasFields,
     percentiles: z
       .preprocess(
         coercePercentilesOptional,
@@ -251,6 +289,7 @@ export const PercentileValidationSchema = z.preprocess(
           .default([25, 50, 75]),
       )
       .describe("Percentiles to compute (0-100, default: [25, 50, 75])"),
+    whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
   }).strict(),
 );
 
@@ -259,19 +298,43 @@ export const CorrelationSchema = z
     ...statsTableAliasFields,
     ...correlationCol1Fields,
     ...correlationCol2Fields,
-    columns: z
-      .preprocess(coerceCorrelationColumnsField, z.array(z.string()).optional())
-      .describe("Two-column tuple shorthand [column1, column2]"),
-    cols: z
-      .preprocess(coerceCorrelationColumnsField, z.array(z.string()).optional())
-      .describe("Alias for columns"),
+    columns: DirectColumnsArray.describe(
+      "Two-column tuple shorthand [column1, column2]",
+    ),
+    cols: DirectColumnsArray.describe("Alias for columns"),
     ...statsWhereFields,
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_stats_correlation`. */
 export const CorrelationValidationSchema = z.preprocess(
-  preprocessCorrelationInput,
+  preprocessCorrelationDirectParams,
   CorrelationSchema.extend({
+    table: z.string().trim().min(1).describe("Table name"),
+    column1: z.string().trim().min(1).describe("First numeric column"),
+    column2: z.string().trim().min(1).describe("Second numeric column"),
+    columns: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.array(z.string().trim().min(1)).length(2).optional(),
+      )
+      .describe("Two-column tuple shorthand [column1, column2]"),
+    cols: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.array(z.string().trim().min(1)).length(2).optional(),
+      )
+      .describe("Alias for columns"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_stats_correlation`. */
+export const CorrelationCodeModeValidationSchema = z.preprocess(
+  preprocessCorrelationCodeModeInput,
+  CorrelationSchema.extend({
+    ...codeModeTableAliasFields,
+    ...codeModeCorrelationCol1AliasFields,
+    ...codeModeCorrelationCol2AliasFields,
     table: z
       .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
       .describe("Table name"),
@@ -281,6 +344,19 @@ export const CorrelationValidationSchema = z.preprocess(
     column2: z
       .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
       .describe("Second numeric column"),
+    columns: z
+      .preprocess(
+        coerceCorrelationColumnsField,
+        z.array(z.string().trim().min(1)).length(2).optional(),
+      )
+      .describe("Two-column tuple shorthand [column1, column2]"),
+    cols: z
+      .preprocess(
+        coerceCorrelationColumnsField,
+        z.array(z.string().trim().min(1)).length(2).optional(),
+      )
+      .describe("Alias for columns"),
+    whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
   }).strict(),
 );
 

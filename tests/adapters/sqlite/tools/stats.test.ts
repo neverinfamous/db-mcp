@@ -501,7 +501,7 @@ describe("Statistics Tools", () => {
       expect(result.percentiles[0].value).toBeNull();
     });
 
-    it("should resolve dotted table and column names, table-qualified dotted columns, literal table-prefixed columns, and string percentiles", async () => {
+    it("should resolve dotted table and column names, table-qualified dotted columns, literal table-prefixed columns, and gate Code Mode string/Set percentiles", async () => {
       await adapter.executeWriteQuery(
         'CREATE TABLE "dot.perc" ("my.val" REAL, "dot.perc.literal" REAL, "tag.col" TEXT, "dot.perc.tag.col" REAL)',
       );
@@ -509,10 +509,19 @@ describe("Statistics Tools", () => {
         `INSERT INTO "dot.perc" VALUES (10, 100, 'a', 15), (20, 200, 'a', 25), (30, 300, 'b', 35)`,
       );
 
-      const result = (await tools.get("sqlite_stats_percentile")?.({
+      const directCoercionErr = (await tools.get("sqlite_stats_percentile")?.({
         name: "dot.perc",
         col: "dot.perc.my.val",
         percentile: "50, 100",
+        filter: [{ column: "dot.perc.tag.col", operator: "=", value: "a" }],
+      })) as { success: boolean; code?: string };
+      expect(directCoercionErr.success).toBe(false);
+      expect(directCoercionErr.code).toBe("VALIDATION_ERROR");
+
+      const result = (await tools.get("sqlite_stats_percentile")?.({
+        name: "dot.perc",
+        col: "dot.perc.my.val",
+        percentile: [50, 100],
         filter: [{ column: "dot.perc.tag.col", operator: "=", value: "a" }],
       })) as {
         success: boolean;
@@ -530,7 +539,7 @@ describe("Statistics Tools", () => {
       const litRes = (await tools.get("sqlite_stats_percentile")?.({
         table: "dot.perc",
         column: "dot.perc.literal",
-        percentiles: "[50]",
+        percentiles: [50],
       })) as {
         success: boolean;
         count: number;
@@ -544,7 +553,7 @@ describe("Statistics Tools", () => {
       const quotedShadowRes = (await tools.get("sqlite_stats_percentile")?.({
         table: "dot.perc",
         column: '"dot.perc.tag.col"',
-        percentiles: new Set([50]),
+        percentiles: [50],
       })) as {
         success: boolean;
         count: number;
@@ -553,6 +562,47 @@ describe("Statistics Tools", () => {
       expect(quotedShadowRes.success).toBe(true);
       expect(quotedShadowRes.count).toBe(3);
       expect(quotedShadowRes.percentiles).toEqual([{ percentile: 50, value: 25 }]);
+
+      const { createSqliteApi } = await import("../../../../src/codemode/api.js");
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsPercentile: (p: Record<string, unknown>) => Promise<{
+            success: boolean;
+            count: number;
+            percentiles: { percentile: number; value: number }[];
+          }>;
+        };
+      };
+      const cmStrRes = await sqlite.stats.statsPercentile({
+        name: "dot.perc",
+        col: "dot.perc.my.val",
+        percentile: "50, 100",
+        filter: [{ column: "dot.perc.tag.col", operator: "=", value: "a" }],
+      });
+      expect(cmStrRes.success).toBe(true);
+      expect(cmStrRes.count).toBe(2);
+      expect(cmStrRes.percentiles).toEqual([
+        { percentile: 50, value: 10 },
+        { percentile: 100, value: 20 },
+      ]);
+
+      const cmBracketRes = await sqlite.stats.statsPercentile({
+        table: "dot.perc",
+        column: "dot.perc.literal",
+        percentiles: "[50]",
+      });
+      expect(cmBracketRes.success).toBe(true);
+      expect(cmBracketRes.percentiles).toEqual([{ percentile: 50, value: 200 }]);
+
+      const cmSetRes = await sqlite.stats.statsPercentile({
+        table: "dot.perc",
+        column: '"dot.perc.tag.col"',
+        percentiles: new Set([50]),
+      });
+      expect(cmSetRes.success).toBe(true);
+      expect(cmSetRes.percentiles).toEqual([{ percentile: 50, value: 25 }]);
     });
 
     it("should reject empty percentiles array and hex strings", async () => {
@@ -626,13 +676,40 @@ describe("Statistics Tools", () => {
       expect(res2.n).toBe(3);
       expect(res2.correlation).toBe(1);
 
-      const resQuotedShadow = (await tools.get("sqlite_stats_correlation")?.({
+      const directSetErr = (await tools.get("sqlite_stats_correlation")?.({
         table: "dot.corr",
         columns: new Set(['"dot.corr.tag.col"', '"my.y"']),
+      })) as { success: boolean; code?: string };
+      expect(directSetErr.success).toBe(false);
+      expect(directSetErr.code).toBe("VALIDATION_ERROR");
+
+      const resQuotedShadow = (await tools.get("sqlite_stats_correlation")?.({
+        table: "dot.corr",
+        columns: ['"dot.corr.tag.col"', '"my.y"'],
       })) as { success: boolean; n: number; correlation: number };
       expect(resQuotedShadow.success).toBe(true);
       expect(resQuotedShadow.n).toBe(3);
       expect(resQuotedShadow.correlation).toBe(1);
+
+      const { createSqliteApi } = await import("../../../../src/codemode/api.js");
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsCorrelation: (p: Record<string, unknown>) => Promise<{
+            success: boolean;
+            n: number;
+            correlation: number;
+          }>;
+        };
+      };
+      const cmSetShadow = await sqlite.stats.statsCorrelation({
+        table: "dot.corr",
+        columns: new Set(['"dot.corr.tag.col"', '"my.y"']),
+      });
+      expect(cmSetShadow.success).toBe(true);
+      expect(cmSetShadow.n).toBe(3);
+      expect(cmSetShadow.correlation).toBe(1);
     });
 
     it("should reject quoted and table-qualified non-numeric columns", async () => {
@@ -2033,16 +2110,13 @@ describe("Statistics Tools", () => {
       expect(result.code).toBe("COLUMN_NOT_FOUND");
     });
 
-    it("should resolve dotted table.column, schema-first, and swapped schema in percentile and correlation", async () => {
-      const pctFromTable = (await tools.get("sqlite_stats_percentile")?.({
+    it("should derive table from qualified columns directly and gate table-splitting, schema-first, and swapped schema behind Code Mode", async () => {
+      const pctFromTableDirect = (await tools.get("sqlite_stats_percentile")?.({
         table: "sales.price",
         percentiles: [50],
-      })) as {
-        success: boolean;
-        percentiles: { percentile: number; value: number }[];
-      };
-      expect(pctFromTable.success).toBe(true);
-      expect(pctFromTable.percentiles[0]?.percentile).toBe(50);
+      })) as { success: boolean; code?: string };
+      expect(pctFromTableDirect.success).toBe(false);
+      expect(pctFromTableDirect.code).toBe("VALIDATION_ERROR");
 
       const pctFromCol = (await tools.get("sqlite_stats_percentile")?.({
         column: "sales.price",
@@ -2054,19 +2128,21 @@ describe("Statistics Tools", () => {
       expect(pctFromCol.success).toBe(true);
       expect(pctFromCol.percentiles[0]?.percentile).toBe(50);
 
-      const pctSchemaFirst = (await tools.get("sqlite_stats_percentile")?.({
+      const pctSchemaFirstDirect = (await tools.get("sqlite_stats_percentile")?.({
         table: "main",
         column: "sales.price",
         percentiles: [50],
-      })) as { success: boolean };
-      expect(pctSchemaFirst.success).toBe(true);
+      })) as { success: boolean; code?: string };
+      expect(pctSchemaFirstDirect.success).toBe(false);
+      expect(pctSchemaFirstDirect.code).toBe("TABLE_NOT_FOUND");
 
-      const pctSwapped = (await tools.get("sqlite_stats_percentile")?.({
+      const pctSwappedDirect = (await tools.get("sqlite_stats_percentile")?.({
         table: "sales.price",
         column: "main",
         percentiles: [50],
-      })) as { success: boolean };
-      expect(pctSwapped.success).toBe(true);
+      })) as { success: boolean; code?: string };
+      expect(pctSwappedDirect.success).toBe(false);
+      expect(pctSwappedDirect.code).toBe("TABLE_NOT_FOUND");
 
       const corrFromCol1 = (await tools.get("sqlite_stats_correlation")?.({
         column1: "sales.price",
@@ -2081,19 +2157,72 @@ describe("Statistics Tools", () => {
       expect(corrFromCols.success).toBe(true);
       expect(corrFromCols.correlation).toBe(corrFromCol1.correlation);
 
-      const corrSchemaFirst = (await tools.get("sqlite_stats_correlation")?.({
+      const corrSchemaFirstDirect = (await tools.get("sqlite_stats_correlation")?.({
         table: "main",
         column1: "sales.price",
         column2: "quantity",
-      })) as { success: boolean; correlation: number | null };
-      expect(corrSchemaFirst.success).toBe(true);
-      expect(corrSchemaFirst.correlation).toBe(corrFromCol1.correlation);
+      })) as { success: boolean; code?: string };
+      expect(corrSchemaFirstDirect.success).toBe(false);
+      expect(corrSchemaFirstDirect.code).toBe("TABLE_NOT_FOUND");
 
-      const corrSwapped = (await tools.get("sqlite_stats_correlation")?.({
+      const corrSwappedDirect = (await tools.get("sqlite_stats_correlation")?.({
         table: "sales.main",
         column1: "price",
         column2: "quantity",
-      })) as { success: boolean; correlation: number | null };
+      })) as { success: boolean; code?: string };
+      expect(corrSwappedDirect.success).toBe(false);
+      expect(corrSwappedDirect.code).toBe("TABLE_NOT_FOUND");
+
+      const { createSqliteApi } = await import("../../../../src/codemode/api.js");
+      const sqlite = createSqliteApi(
+        adapter.getToolDefinitions(),
+      ).createSandboxBindings() as {
+        stats: {
+          statsPercentile: (p: Record<string, unknown>) => Promise<{
+            success: boolean;
+            percentiles: { percentile: number; value: number }[];
+          }>;
+          statsCorrelation: (p: Record<string, unknown>) => Promise<{
+            success: boolean;
+            correlation: number | null;
+          }>;
+        };
+      };
+
+      const pctFromTable = await sqlite.stats.statsPercentile({
+        table: "sales.price",
+        percentiles: [50],
+      });
+      expect(pctFromTable.success).toBe(true);
+      expect(pctFromTable.percentiles[0]?.percentile).toBe(50);
+
+      const pctSchemaFirst = await sqlite.stats.statsPercentile({
+        table: "main",
+        column: "sales.price",
+        percentiles: [50],
+      });
+      expect(pctSchemaFirst.success).toBe(true);
+
+      const pctSwapped = await sqlite.stats.statsPercentile({
+        table: "sales.price",
+        column: "main",
+        percentiles: [50],
+      });
+      expect(pctSwapped.success).toBe(true);
+
+      const corrSchemaFirst = await sqlite.stats.statsCorrelation({
+        table: "main",
+        column1: "sales.price",
+        column2: "quantity",
+      });
+      expect(corrSchemaFirst.success).toBe(true);
+      expect(corrSchemaFirst.correlation).toBe(corrFromCol1.correlation);
+
+      const corrSwapped = await sqlite.stats.statsCorrelation({
+        table: "sales.main",
+        column1: "price",
+        column2: "quantity",
+      });
       expect(corrSwapped.success).toBe(true);
       expect(corrSwapped.correlation).toBe(corrFromCol1.correlation);
     });

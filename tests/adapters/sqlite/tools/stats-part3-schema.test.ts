@@ -2,13 +2,13 @@
  * Stats Part 3 Schema & Preprocess Contract Tests
  *
  * Synchronous Zod schema and preprocessing tests for `sqlite_stats_percentile`
- * and `sqlite_stats_correlation` (`PercentileSchema` / `PercentileValidationSchema`
- * and `CorrelationSchema` / `CorrelationValidationSchema`):
- * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, field descriptions,
- *   no required lock-in, and no field-level `default` clobbering)
- * - Pre-parse + validation idempotency across aliases, `null` fallbacks, snake_case, and tuples
- * - `Map`, `Set`, `TypedArray`, tuple, and single-element wrapper coercion
- * - Non-plain JS object (`Date`, `RegExp`, `Uint8Array`, `ArrayBuffer`) rejection
+ * and `sqlite_stats_correlation` (`PercentileSchema` / `PercentileValidationSchema` /
+ * `PercentileCodeModeValidationSchema` and `CorrelationSchema` /
+ * `CorrelationValidationSchema` / `CorrelationCodeModeValidationSchema`):
+ * - Top-level ZodObject JSON Schema exposure (`additionalProperties: false`, field descriptions, zero defaults/nulls)
+ * - Pre-parse + direct validation idempotency across documented aliases and `null` fallbacks
+ * - Strict gating of Code Mode coercions (`snake_case`, `Map`, `Set`, `TypedArray`, tuples, string/scalar coercions, dotted `table` splitting)
+ * - Out-of-range/empty percentiles, invalid `columns` lengths, non-plain JS object, dirty container, Symbol, and own `__proto__` rejection
  */
 
 import { describe, it, expect } from "vitest";
@@ -16,28 +16,51 @@ import { z } from "zod";
 import {
   CorrelationSchema,
   CorrelationValidationSchema,
+  CorrelationCodeModeValidationSchema,
   PercentileSchema,
   PercentileValidationSchema,
+  PercentileCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/stats.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect("default" in node, `Unexpected "default" property at ${path}`).toBe(
+    false,
+  );
+  expect(node["type"] === "null", `Unexpected "null" type at ${path}`).toBe(
+    false,
+  );
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Unexpected nullable type array at ${path}`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
+
 describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
-  it("should expose full MCP JSON Schema properties, descriptions, additionalProperties: false, and no default clobbering", () => {
+  it("should expose full MCP JSON Schema properties, descriptions, zero defaults/nulls, and additionalProperties: false", () => {
     expect(PercentileSchema._zod.def.type).toBe("object");
     expect(CorrelationSchema._zod.def.type).toBe("object");
 
     const pctJson = z.toJSONSchema(PercentileSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(pctJson);
     expect(pctJson.type).toBe("object");
     expect(pctJson.additionalProperties).toBe(false);
     expect(pctJson.required).toBeUndefined();
     expect(Object.keys(pctJson.properties ?? {}).length).toBe(28);
-    const pctProp = isRecord(pctJson.properties)
-      ? pctJson.properties["percentiles"]
-      : undefined;
-    expect(
-      isRecord(pctProp) && "default" in pctProp,
-      "PercentileSchema 'percentiles' must not define a pre-parse default",
-    ).toBe(false);
     for (const [propName, propDef] of Object.entries(
       pctJson.properties ?? {},
     )) {
@@ -50,6 +73,7 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
     }
 
     const corrJson = z.toJSONSchema(CorrelationSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(corrJson);
     expect(corrJson.type).toBe("object");
     expect(corrJson.additionalProperties).toBe(false);
     expect(corrJson.required).toBeUndefined();
@@ -66,7 +90,7 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
     }
   });
 
-  it("should preserve pre-parse + validation idempotency across aliases, null fallbacks, snake_case, TypedArrays, and tuples", () => {
+  it("should preserve pre-parse + direct validation idempotency and gate Code Mode coercions", () => {
     for (const raw of [
       { tableName: "sales", columnName: "price" },
       {
@@ -79,7 +103,7 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
       {
         name: "sales",
         valueColumn: "price",
-        quantiles: new Float64Array([10, 50, 90]),
+        quantiles: [10, 50, 90],
         database: "main",
         condition: { category: "office" },
       },
@@ -89,44 +113,18 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
         column: null,
         targetColumn: "price",
         percentiles: null,
-        pct: "25, 75",
+        pct: [25, 75],
         schema: null,
         alias: "main",
         whereClause: null,
       },
-      { table: "sales.price" },
-      { column: "sales.price", quantile: 50 },
+      { column: "sales.price", quantile: [50] },
     ]) {
       const preParsed = PercentileSchema.parse(raw);
       expect(PercentileValidationSchema.parse(preParsed)).toEqual(
         PercentileValidationSchema.parse(raw),
       );
     }
-
-    expect(
-      PercentileValidationSchema.parse({
-        table_name: "sales",
-        value_column: "price",
-        where_clause: "id = 1",
-      }),
-    ).toEqual({
-      table: "sales",
-      column: "price",
-      percentiles: [25, 50, 75],
-      whereClause: "id = 1",
-    });
-
-    expect(
-      PercentileValidationSchema.parse([
-        "sales",
-        "price",
-        new Float64Array([-0, 50, 100]),
-      ]),
-    ).toEqual({
-      table: "sales",
-      column: "price",
-      percentiles: [0, 50, 100],
-    });
 
     for (const raw of [
       { tableName: "sales", col1: "price", col2: "quantity" },
@@ -156,10 +154,9 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
         whereClause: null,
       },
       { table: "sales", columns: ["price", "quantity"] },
-      { tableName: "sales", cols: "price, quantity" },
+      { tableName: "sales", cols: ["price", "quantity"] },
       { column1: "sales.price", column2: "quantity" },
       { columns: ["sales.price", "quantity"] },
-      { table: "sales.price", column1: "quantity" },
     ]) {
       const preParsed = CorrelationSchema.parse(raw);
       expect(CorrelationValidationSchema.parse(preParsed)).toEqual(
@@ -167,8 +164,151 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
       );
     }
 
+    // Registration schemas and Direct validation reject Code Mode coercions & containers
     expect(
-      CorrelationValidationSchema.parse({
+      PercentileSchema.safeParse({ table: ["sales"], column: "price" }).success,
+    ).toBe(false);
+    expect(
+      PercentileSchema.safeParse({
+        table: "sales",
+        column: "price",
+        percentiles: 50,
+      }).success,
+    ).toBe(false);
+    expect(
+      PercentileSchema.safeParse({
+        table: "sales",
+        column: "price",
+        pct: "25, 75",
+      }).success,
+    ).toBe(false);
+    expect(
+      PercentileSchema.safeParse({
+        table: "sales",
+        column: "price",
+        quantiles: new Float64Array([10, 50, 90]),
+      }).success,
+    ).toBe(false);
+    expect(
+      CorrelationSchema.safeParse({
+        table: ["sales"],
+        column1: "price",
+        column2: "quantity",
+      }).success,
+    ).toBe(false);
+    expect(
+      CorrelationSchema.safeParse({
+        table: "sales",
+        cols: "price, quantity",
+      }).success,
+    ).toBe(false);
+
+    for (const badDirectPct of [
+      { table: "sales.price" },
+      { table_name: "sales", value_column: "price" },
+      { table: ["sales"], column: "price" },
+      { table: "sales", column: "price", percentiles: 50 },
+      { table: "sales", column: "price", pct: "25, 75" },
+      { table: "sales", column: "price", percentiles: ["50"] },
+      {
+        table: "sales",
+        column: "price",
+        quantiles: new Float64Array([10, 50, 90]),
+      },
+      ["sales", "price", [50]],
+      new Set(["sales", "price"]),
+      new Map<string, unknown>([
+        ["table", "sales"],
+        ["column", "price"],
+      ]),
+      { table: "sales", column: "price", conditions: new Map([["id", 1]]) },
+    ]) {
+      expect(PercentileValidationSchema.safeParse(badDirectPct).success).toBe(
+        false,
+      );
+    }
+
+    for (const badDirectCorr of [
+      { table: "sales.price", column1: "quantity" },
+      { table_name: "sales", x_column: "price", y_column: "quantity" },
+      { table: ["sales"], column1: "price", column2: "quantity" },
+      { table: "sales", columns: "price, quantity" },
+      { table: "sales", cols: '["price", "quantity"]' },
+      { table: "sales", columns: new Set(["price", "quantity"]) },
+      ["sales", "price", "quantity"],
+      new Set(["sales", "price", "quantity"]),
+      new Map<string, unknown>([
+        ["tableName", "sales"],
+        ["x", "price"],
+        ["y", "quantity"],
+      ]),
+      {
+        table: "sales",
+        column1: "price",
+        column2: "quantity",
+        where: new Set(["id = 1"]),
+      },
+    ]) {
+      expect(CorrelationValidationSchema.safeParse(badDirectCorr).success).toBe(
+        false,
+      );
+    }
+
+    // Code Mode schemas retain snake_case, dotted table splitting, Map/Set/TypedArray/tuples, and coercions
+    expect(
+      PercentileCodeModeValidationSchema.parse({
+        table_name: "sales",
+        value_column: "price",
+        where_clause: "id = 1",
+      }),
+    ).toEqual({
+      table: "sales",
+      column: "price",
+      percentiles: [25, 50, 75],
+      whereClause: "id = 1",
+    });
+
+    expect(
+      PercentileCodeModeValidationSchema.parse({
+        table: "sales.price",
+        pct: "25, 75",
+      }),
+    ).toEqual({
+      table: "sales",
+      column: "price",
+      percentiles: [25, 75],
+    });
+
+    expect(
+      PercentileCodeModeValidationSchema.parse([
+        "sales",
+        "price",
+        new Float64Array([-0, 50, 100]),
+      ]),
+    ).toEqual({
+      table: "sales",
+      column: "price",
+      percentiles: [0, 50, 100],
+    });
+
+    expect(
+      PercentileCodeModeValidationSchema.parse({
+        name: "sales",
+        valueColumn: "price",
+        quantiles: new Float64Array([10, 50, 90]),
+        database: "main",
+        condition: { category: "office" },
+      }),
+    ).toEqual({
+      table: "sales",
+      column: "price",
+      percentiles: [10, 50, 90],
+      schema: "main",
+      conditions: [{ column: "category", operator: "=", value: "office" }],
+    });
+
+    expect(
+      CorrelationCodeModeValidationSchema.parse({
         table_name: "sales",
         x_column: "price",
         y_column: "quantity",
@@ -182,7 +322,29 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
     });
 
     expect(
-      CorrelationValidationSchema.parse(
+      CorrelationCodeModeValidationSchema.parse({
+        table: "sales.price",
+        column1: "quantity",
+      }),
+    ).toEqual({
+      table: "sales",
+      column1: "price",
+      column2: "quantity",
+    });
+
+    expect(
+      CorrelationCodeModeValidationSchema.parse({
+        tableName: "sales",
+        cols: "price, quantity",
+      }),
+    ).toEqual({
+      table: "sales",
+      column1: "price",
+      column2: "quantity",
+    });
+
+    expect(
+      CorrelationCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["tableName", "sales"],
           ["x", "price"],
@@ -196,7 +358,7 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
     });
   });
 
-  it("should reject out-of-range/empty percentiles, invalid columns lengths, and non-plain JS objects", () => {
+  it("should reject out-of-range/empty percentiles, invalid columns lengths, non-plain JS objects, dirty containers, Symbols, and own __proto__ in both Direct and Code Mode", () => {
     for (const badPct of [
       {},
       { table: "sales", column: "price", percentiles: [] },
@@ -207,6 +369,9 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", column: "price", percentiles: [null] },
     ]) {
       expect(PercentileValidationSchema.safeParse(badPct).success).toBe(false);
+      expect(PercentileCodeModeValidationSchema.safeParse(badPct).success).toBe(
+        false,
+      );
     }
 
     for (const badCorr of [
@@ -218,7 +383,22 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
       expect(CorrelationValidationSchema.safeParse(badCorr).success).toBe(
         false,
       );
+      expect(
+        CorrelationCodeModeValidationSchema.safeParse(badCorr).success,
+      ).toBe(false);
     }
+
+    const dirtyArr = Object.assign(["sales", "price"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["sales", "price"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["table", "sales"]]), { extra: 1 });
+    const symObj: Record<string | symbol, unknown> = {
+      table: "sales",
+      column: "price",
+      [Symbol("k")]: 1,
+    };
+    const protoObj = JSON.parse(
+      '{"table":"sales","column":"price","column1":"price","column2":"quantity","__proto__":{"polluted":true}}',
+    ) as unknown;
 
     for (const nonPlain of [
       new Date(),
@@ -226,30 +406,38 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
       new Uint8Array([1, 2, 3]),
       new ArrayBuffer(8),
       [new Date()],
-    ]) {
-      expect(PercentileValidationSchema.safeParse(nonPlain).success).toBe(
-        false,
-      );
-      expect(CorrelationValidationSchema.safeParse(nonPlain).success).toBe(
-        false,
-      );
-    }
-
-    expect(
-      PercentileValidationSchema.safeParse({
-        table: "sales",
-        column: "price",
-        conditions: new Date(),
-      }).success,
-    ).toBe(false);
-
-    expect(
-      CorrelationValidationSchema.safeParse({
+      Object.create({ table: "sales", column: "price" }),
+      new Error("boom"),
+      new URL("https://example.com"),
+      dirtyArr,
+      dirtySet,
+      dirtyMap,
+      symObj,
+      protoObj,
+      { table: "sales", column: "price", conditions: new Date() },
+      {
         table: "sales",
         column1: "price",
         column2: "quantity",
         where: new RegExp("x"),
-      }).success,
-    ).toBe(false);
+      },
+    ]) {
+      expect(PercentileValidationSchema.safeParse(nonPlain).success).toBe(
+        false,
+      );
+      expect(
+        PercentileCodeModeValidationSchema.safeParse(nonPlain).success,
+      ).toBe(false);
+      expect(CorrelationValidationSchema.safeParse(nonPlain).success).toBe(
+        false,
+      );
+      expect(
+        CorrelationCodeModeValidationSchema.safeParse(nonPlain).success,
+      ).toBe(false);
+    }
+
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
   });
 });
