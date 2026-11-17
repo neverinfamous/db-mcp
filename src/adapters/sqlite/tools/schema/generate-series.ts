@@ -17,6 +17,7 @@ import {
 import {
   GenerateSeriesSchema,
   GenerateSeriesValidationSchema,
+  GenerateSeriesCodeModeValidationSchema,
   GenerateSeriesOutputSchema,
 } from "../../schemas/schema.js";
 
@@ -45,11 +46,16 @@ export function createGenerateSeriesTool(
     outputSchema: GenerateSeriesOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Generate Series"),
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
 
       try {
-        input = GenerateSeriesValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/snake_case/numeric-string
+        // heuristics behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? GenerateSeriesCodeModeValidationSchema.parse(params)
+          : GenerateSeriesValidationSchema.parse(params);
       } catch (error: unknown) {
         return Promise.resolve({
           ...formatHandlerError(error),

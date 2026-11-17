@@ -1,5 +1,11 @@
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import { hasDeepDirtySchemaValue } from "./tables-direct-preprocess.js";
+import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
+import {
   cleanSchemaStr,
   isMapLike,
   isNonPlainObject,
@@ -11,6 +17,7 @@ import {
   unwrapDropObjectParams,
   unwrapManageTargetFields,
 } from "./tables-manage-preprocess.js";
+import { INVALID_CREATE_VIEW_INPUT } from "./views-direct-preprocess.js";
 
 export {
   unwrapListViewsParams,
@@ -154,14 +161,19 @@ export const unwrapCreateViewParams = (val: unknown): unknown => {
 };
 
 export const preprocessCreateViewInput = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-create-view-input");
+  if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
+    return INVALID_CREATE_VIEW_INPUT;
   }
   const unwrapped = unwrapCreateViewParams(val);
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-create-view-input");
+  if (
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
+  ) {
+    return INVALID_CREATE_VIEW_INPUT;
   }
-  const resolved = resolveAliasesMoved(unwrapped, {
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, {
     view: "viewName",
     view_name: "viewName",
     name: "viewName",
@@ -181,12 +193,8 @@ export const preprocessCreateViewInput = (val: unknown): unknown => {
     db: "schema",
     alias: "schema",
   });
-  if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
-  ) {
-    const rec: Record<string, unknown> = { ...resolved };
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
     stripNullFields(rec, [
       "viewName",
       "view_name",

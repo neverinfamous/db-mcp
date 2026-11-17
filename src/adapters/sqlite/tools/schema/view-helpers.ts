@@ -157,7 +157,11 @@ export async function resolveViewTarget(
   adapter: SqliteAdapter,
   inputViewName: string,
   inputSchema: string | undefined,
-  options: { checkLiteralOnConflict: boolean; viewOnly: boolean },
+  options: {
+    checkLiteralOnConflict: boolean;
+    viewOnly: boolean;
+    isCodeMode?: boolean;
+  },
 ): Promise<{
   effectiveViewInput: string;
   rawUnquotedView: string;
@@ -201,6 +205,7 @@ export async function resolveViewTarget(
     : "type IN ('table', 'view')";
 
   if (
+    options.isCodeMode !== false &&
     normalizedExplicitSchema !== undefined &&
     normalizedExplicitSchema !== "" &&
     !dbNamesLower.includes(normalizedExplicitSchema.toLowerCase()) &&

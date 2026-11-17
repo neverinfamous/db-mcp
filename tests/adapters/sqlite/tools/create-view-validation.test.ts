@@ -223,7 +223,16 @@ describe("sqlite_create_view definition validation", () => {
     expect(swappedPos.success).toBe(true);
     expect(swappedPos.sql).toContain('"temp"."swapped_pos_v"');
 
-    const swappedObj = (await createView({
+    const directSwappedObj = await createView({
+      tbl: "temp",
+      schema: "swapped_obj_v",
+      selectQuery: "SELECT 2 AS b",
+      orReplace: true,
+    });
+    expect(directSwappedObj.success).toBe(false);
+    expect(directSwappedObj.code).toBe("DATABASE_NOT_FOUND");
+
+    const swappedObj = (await schemaApi["createView"]?.({
       tbl: "temp",
       schema: "swapped_obj_v",
       selectQuery: "SELECT 2 AS b",
@@ -296,7 +305,17 @@ describe("sqlite_create_view definition validation", () => {
     expect(tupleView.success).toBe(true);
     expect(tupleView.sql).toContain('"temp"."v_tuple_view"');
 
-    const wrappedFields = (await createView({
+    const directWrappedFields = await createView({
+      viewName: ["temp", "v_arr_field"],
+      name: "",
+      selectQuery: new Set(["SELECT 3 AS z"]),
+      sql: "   ",
+      replace: ["on"],
+    });
+    expect(directWrappedFields.success).toBe(false);
+    expect(directWrappedFields.code).toBe("VALIDATION_ERROR");
+
+    const wrappedFields = (await schemaApi["createView"]?.({
       viewName: ["temp", "v_arr_field"],
       name: "",
       selectQuery: new Set(["SELECT 3 AS z"]),

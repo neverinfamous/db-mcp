@@ -20,15 +20,53 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   CreateViewSchema,
   CreateViewValidationSchema,
+  CreateViewCodeModeValidationSchema,
   GenerateSeriesSchema,
   GenerateSeriesValidationSchema,
+  GenerateSeriesCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
+
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  if (!path.endsWith(".properties")) {
+    expect("default" in node, `Unexpected "default" property at ${path}`).toBe(
+      false,
+    );
+  }
+  expect(node["type"] === "null", `Unexpected "null" type at ${path}`).toBe(
+    false,
+  );
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Unexpected nullable type array at ${path}`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -130,6 +168,7 @@ describe("Schema Tools Part 7 (Generate Series & Create View MCP Contract)", () 
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
+    clearToolScopes();
   });
 
   it("should expose full MCP JSON Schema properties, descriptions, and additionalProperties: false", async () => {
@@ -216,12 +255,14 @@ describe("Schema Tools Part 7 (Generate Series & Create View MCP Contract)", () 
     const viewTool = listResult.tools.find(
       (t) => t.name === "sqlite_create_view",
     );
+    assertNoDefaultOrNullSchema(seriesTool?.inputSchema);
     expect(seriesTool?.inputSchema.additionalProperties).toBe(false);
     expect(
       seriesTool?.inputSchema.properties !== undefined
         ? Object.keys(seriesTool.inputSchema.properties).sort()
         : [],
     ).toEqual(expectedSeriesProps);
+    assertNoDefaultOrNullSchema(viewTool?.inputSchema);
     expect(viewTool?.inputSchema.additionalProperties).toBe(false);
     expect(
       viewTool?.inputSchema.properties !== undefined
@@ -251,8 +292,27 @@ describe("Schema Tools Part 7 (Generate Series & Create View MCP Contract)", () 
       limit: 2,
     });
 
+    // Direct registration & validation schemas reject snake_case aliases, string numbers, BigInts, and string booleans
     expect(
-      GenerateSeriesValidationSchema.parse({
+      GenerateSeriesSchema.safeParse({ start: "2", stop: 5 }).success,
+    ).toBe(false);
+    expect(
+      GenerateSeriesValidationSchema.safeParse({
+        start: 1,
+        step_size: 4,
+        max_results: 3,
+      }).success,
+    ).toBe(false);
+    expect(
+      GenerateSeriesValidationSchema.safeParse({
+        start: 1n,
+        stop: 5n,
+      }).success,
+    ).toBe(false);
+
+    // Code Mode validation schema preserves snake_case aliases, BigInt, and quoted numeric strings
+    expect(
+      GenerateSeriesCodeModeValidationSchema.parse({
         start: 1,
         step_size: 4,
         max_results: 3,
@@ -284,11 +344,27 @@ describe("Schema Tools Part 7 (Generate Series & Create View MCP Contract)", () 
     });
 
     expect(
-      CreateViewValidationSchema.parse({
+      CreateViewSchema.safeParse({
+        viewName: "v_str_bool",
+        selectQuery: "SELECT 1",
+        replace: "yes",
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateViewValidationSchema.safeParse({
         view_name: "v_snake",
         select_query: "SELECT 1",
         or_replace: true,
         if_not_exists: false,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      CreateViewCodeModeValidationSchema.parse({
+        view_name: "v_snake",
+        select_query: "SELECT 1",
+        or_replace: "yes",
+        if_not_exists: "off",
       }),
     ).toMatchObject({
       viewName: "v_snake",
@@ -569,11 +645,15 @@ describe("Schema Tools Part 7 (Generate Series & Create View MCP Contract)", () 
       const directFn = directTools.get(toolName);
       expect(directFn).toBeDefined();
       for (const nonPlain of [
+        undefined,
+        null,
         new Date(),
         /regex/,
         new Uint8Array([1, 2, 3]),
         new ArrayBuffer(4),
         [new Date()],
+        new Error("boom"),
+        new URL("https://example.com"),
       ]) {
         const res = await directFn?.(nonPlain);
         expect(isRecord(res) && res["success"]).toBe(false);
@@ -581,4 +661,300 @@ describe("Schema Tools Part 7 (Generate Series & Create View MCP Contract)", () 
       }
     }
   });
+
+  it("should gate Code Mode heuristics behind context.isCodeMode === true on generate_series and create_view", async () => {
+    // 1. Direct MCP does NOT swap { viewName, schema }
+    const directSwappedMain = await callMcp("sqlite_create_view", {
+      viewName: "main",
+      schema: "v_no_direct_swap",
+      selectQuery: "SELECT 1 AS ok",
+    });
+    expect(directSwappedMain).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+    });
+    expect(String(directSwappedMain["error"])).toContain("v_no_direct_swap");
+
+    const directSwappedTbl = await callMcp("sqlite_create_view", {
+      viewName: "v_no_direct_swap_tbl",
+      schema: "customers",
+      selectQuery: "SELECT 1 AS ok",
+    });
+    expect(directSwappedTbl).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+    });
+    expect(String(directSwappedTbl["error"])).toContain("customers");
+
+    // 2. Direct MCP rejects string numbers, BigInt, snake_case, string booleans, and container inputs
+    for (const badDirectSeries of [
+      { start: "1", stop: "5" },
+      { start: 1, stop: 5, step: "2" },
+      { start: 1, stop: 5, limit: "3" },
+      { start: 1, step_size: 2, max_results: 3 },
+      { start: [1], stop: 5 },
+    ]) {
+      const res = await callMcp("sqlite_generate_series", badDirectSeries);
+      expect(res["success"], JSON.stringify(badDirectSeries)).toBe(false);
+      expect(res["code"], JSON.stringify(badDirectSeries)).toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+
+    for (const badDirectView of [
+      { view_name: "v_s1", select_query: "SELECT 1" },
+      { viewName: "v_s2", selectQuery: "SELECT 1", or_replace: true },
+      { viewName: "v_s3", selectQuery: "SELECT 1", if_not_exists: true },
+      { viewName: "v_s4", selectQuery: "SELECT 1", replace: "yes" },
+      { viewName: "v_s5", selectQuery: "SELECT 1", orReplace: '"true"' },
+      { viewName: "v_s6", selectQuery: "SELECT 1", temporary: "on" },
+      { viewName: "v_s7", selectQuery: "SELECT 1", ifNotExists: 1 },
+      { viewName: ["temp", "v_s8"], selectQuery: "SELECT 1" },
+    ]) {
+      const res = await callMcp("sqlite_create_view", badDirectView);
+      expect(res["success"], JSON.stringify(badDirectView)).toBe(false);
+      expect(res["code"], JSON.stringify(badDirectView)).toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+
+    // 3. Dirty containers, non-plain prototypes, Symbols, and own __proto__ fail in BOTH Direct MCP and Code Mode
+    const dirtyArr = Object.assign([1, 5], { extra: 1 });
+    const dirtySet = Object.assign(new Set([1, 5]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["start", 1]]), { extra: 1 });
+    const symObj: Record<string | symbol, unknown> = {
+      start: 1,
+      viewName: "v_sym",
+      selectQuery: "SELECT 1",
+      [Symbol("k")]: 1,
+    };
+    const protoSeries = JSON.parse(
+      '{"start":1,"stop":5,"__proto__":{"polluted":true}}',
+    ) as unknown;
+    const protoView = JSON.parse(
+      '{"viewName":"v_p","selectQuery":"SELECT 1","__proto__":{"polluted":true}}',
+    ) as unknown;
+
+    const seriesDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_generate_series");
+    const viewDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_create_view");
+
+    for (const [toolName, def, dirtyList] of [
+      [
+        "sqlite_generate_series",
+        seriesDef,
+        [
+          Object.create({ start: 1, stop: 5 }),
+          dirtyArr,
+          dirtySet,
+          dirtyMap,
+          symObj,
+          protoSeries,
+        ],
+      ],
+      [
+        "sqlite_create_view",
+        viewDef,
+        [
+          Object.create({ viewName: "v_o", selectQuery: "SELECT 1" }),
+          dirtyArr,
+          dirtySet,
+          dirtyMap,
+          symObj,
+          protoView,
+        ],
+      ],
+    ] as const) {
+      const directFn = directTools.get(toolName);
+      for (const dirtyInput of dirtyList) {
+        const directRes = (await directFn?.(dirtyInput)) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+
+        const cmRes = (await def?.handler(dirtyInput, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string };
+        expect(cmRes.success).toBe(false);
+        expect(cmRes.code).toBe("VALIDATION_ERROR");
+      }
+    }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
+
+    // Direct MCP also rejects clean containers and BigInts
+    const directSeriesTuple = (await directTools.get("sqlite_generate_series")?.(
+      [1, 5],
+    )) as { success: boolean; code?: string };
+    expect(directSeriesTuple).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+    const directSeriesBigInt = (await directTools.get(
+      "sqlite_generate_series",
+    )?.({ start: 1n, stop: 5n })) as { success: boolean; code?: string };
+    expect(directSeriesBigInt).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+    const directViewSet = (await directTools.get("sqlite_create_view")?.({
+      viewName: "v_direct_set",
+      selectQuery: new Set(["SELECT 1"]),
+    })) as { success: boolean; code?: string };
+    expect(directViewSet).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+
+    // 4. Code Mode retains positional tuples, Maps/Sets, BigInts, string coercions, snake_case, and swapped schema
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    } as never);
+
+    const cmSeries = (await api.schema["generateSeries"]?.(
+      "2",
+      "8",
+      "3",
+    )) as { success: boolean; values?: number[] };
+    expect(cmSeries.success).toBe(true);
+    expect(cmSeries.values).toEqual([2, 5, 8]);
+
+    const cmSeriesMap = (await api.schema["generateSeries"]?.(
+      new Map<string, unknown>([
+        ["start", 1n],
+        ["stop", 5n],
+        ["step_size", 2n],
+      ]),
+    )) as { success: boolean; values?: number[] };
+    expect(cmSeriesMap.success).toBe(true);
+    expect(cmSeriesMap.values).toEqual([1, 3, 5]);
+
+    const cmViewSwap = (await api.schema["createView"]?.({
+      viewName: "temp",
+      schema: "cm_swapped_view",
+      select_query: "SELECT 42 AS answer",
+      or_replace: "yes",
+    })) as { success: boolean; sql?: string };
+    expect(cmViewSwap.success).toBe(true);
+    expect(cmViewSwap.sql).toContain('"temp"."cm_swapped_view"');
+  });
 });
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "Schema Tools Part 7 E2E MCP + Code Mode Parity (%s)",
+  (backend) => {
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    it("executes direct MCP calls and Code Mode positional calls consistently", async () => {
+      const adapter: SqliteAdapterType =
+        backend === "native"
+          ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+          : new SqliteAdapter();
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p7_orders (id INTEGER PRIMARY KEY, tier TEXT NOT NULL, amount REAL NOT NULL) STRICT",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_p7_orders (id, tier, amount) VALUES (1, 'gold', 150.0), (2, 'silver', 40.0), (3, 'gold', 220.0)",
+        );
+
+        const server = new McpServer({
+          name: `schema7-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(server);
+        adapter.registerTools(server, {
+          raw: "schema,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["schema"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+        const client = new Client({ name: "parity-client", version: "1.0.0" });
+        const [ct, st] = InMemoryTransport.createLinkedPair();
+        await Promise.all([server.connect(st), client.connect(ct)]);
+
+        try {
+          const seriesDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_generate_series",
+              arguments: { start: 10, stop: 2, step: -4 },
+            }),
+          );
+          expect(seriesDirect).toMatchObject({
+            success: true,
+            count: 3,
+            values: [10, 6, 2],
+          });
+
+          const viewDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_create_view",
+              arguments: {
+                viewName: "v_parity_gold",
+                selectQuery:
+                  "SELECT id, amount FROM parity_p7_orders WHERE tier = 'gold' AND amount > 100",
+              },
+            }),
+          );
+          expect(viewDirect["success"]).toBe(true);
+
+          const badDirectSwap = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_create_view",
+              arguments: {
+                viewName: "main",
+                schema: "v_parity_no_swap",
+                selectQuery: "SELECT 1 AS a",
+              },
+            }),
+          );
+          expect(badDirectSwap).toMatchObject({
+            success: false,
+            code: "DATABASE_NOT_FOUND",
+          });
+
+          const api = createSqliteApi(adapter.getToolDefinitions(), {
+            scopes: ["read", "write", "admin"],
+            isCodeMode: true,
+          } as never);
+          const seriesCm = (await api.schema["generateSeries"]?.(
+            10,
+            2,
+            -4,
+          )) as { success: boolean; count?: number; values?: number[] };
+          expect(seriesCm).toMatchObject({
+            success: true,
+            count: 3,
+            values: [10, 6, 2],
+          });
+
+          const viewCm = (await api.schema["createView"]?.(
+            "temp",
+            "v_parity_cm_temp",
+            "SELECT id FROM parity_p7_orders WHERE amount < 100",
+            true,
+          )) as { success: boolean; sql?: string };
+          expect(viewCm.success).toBe(true);
+          expect(viewCm.sql).toContain('"temp"."v_parity_cm_temp"');
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      } finally {
+        await adapter.disconnect();
+      }
+    });
+  },
+);

@@ -2,12 +2,27 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import {
+  hasDeepDirtySchemaValue,
+} from "./tables-direct-preprocess.js";
+import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
+import {
   isMapLike,
   isNonPlainObject,
   isSetLike,
   mapToRecord,
+  nullToUndefined,
   stripNullFields,
 } from "./tables-preprocess.js";
+import {
+  INVALID_GENERATE_SERIES_INPUT,
+  preprocessGenerateSeriesDirectParams,
+} from "./views-direct-preprocess.js";
+
+export { preprocessGenerateSeriesDirectParams };
 
 const coerceNumber = (val: unknown): unknown => {
   if (typeof val === "bigint") {
@@ -130,14 +145,19 @@ const SERIES_NUMERIC_KEYS = [
 ] as const;
 
 export const preprocessGenerateSeriesInput = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-generate-series-input");
+  if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
+    return INVALID_GENERATE_SERIES_INPUT;
   }
   const unwrapped = unwrapGenerateSeriesParams(val);
-  if (isNonPlainObject(unwrapped)) {
-    return Symbol.for("db-mcp.invalid-generate-series-input");
+  if (
+    isNonPlainObject(unwrapped) ||
+    !isPlainZeroArgObject(unwrapped) ||
+    !isRecord(unwrapped)
+  ) {
+    return INVALID_GENERATE_SERIES_INPUT;
   }
-  const resolved = resolveAliasesMoved(unwrapped, {
+  const safeInput = copySafeOwnProps(unwrapped);
+  const resolved = resolveAliasesMoved(safeInput, {
     from: "start",
     end: "stop",
     to: "stop",
@@ -152,12 +172,8 @@ export const preprocessGenerateSeriesInput = (val: unknown): unknown => {
     max: "limit",
     count: "limit",
   });
-  if (
-    typeof resolved === "object" &&
-    resolved !== null &&
-    !Array.isArray(resolved)
-  ) {
-    const rec: Record<string, unknown> = { ...resolved };
+  if (isRecord(resolved)) {
+    const rec = copySafeOwnProps(resolved);
     stripNullFields(rec, [
       "start",
       "from",
@@ -194,7 +210,7 @@ export const preprocessGenerateSeriesInput = (val: unknown): unknown => {
 };
 
 const seriesRangeOptionalField = z.preprocess(
-  coerceNullNumber,
+  nullToUndefined,
   z
     .number()
     .min(Number.MIN_SAFE_INTEGER)
@@ -203,7 +219,7 @@ const seriesRangeOptionalField = z.preprocess(
 );
 
 const seriesStepOptionalField = z.preprocess(
-  coerceNullNumber,
+  nullToUndefined,
   z
     .number()
     .min(Number.MIN_SAFE_INTEGER)
@@ -213,13 +229,37 @@ const seriesStepOptionalField = z.preprocess(
 );
 
 const seriesLimitOptionalField = z.preprocess(
+  nullToUndefined,
+  z.number().int().min(1).max(1000).optional(),
+);
+
+const seriesRangeCodeModeField = z.preprocess(
+  coerceNullNumber,
+  z
+    .number()
+    .min(Number.MIN_SAFE_INTEGER)
+    .max(Number.MAX_SAFE_INTEGER)
+    .optional(),
+);
+
+const seriesStepCodeModeField = z.preprocess(
+  coerceNullNumber,
+  z
+    .number()
+    .min(Number.MIN_SAFE_INTEGER)
+    .max(Number.MAX_SAFE_INTEGER)
+    .refine((val) => val !== 0, { message: "Step cannot be zero" })
+    .optional(),
+);
+
+const seriesLimitCodeModeField = z.preprocess(
   coerceNullNumber,
   z.number().int().min(1).max(1000).optional(),
 );
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
 export const GenerateSeriesSchema = z
   .object({
     start: seriesRangeOptionalField.describe("Start value"),
@@ -241,7 +281,49 @@ export const GenerateSeriesSchema = z
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_generate_series`. */
 export const GenerateSeriesValidationSchema = z.preprocess(
+  preprocessGenerateSeriesDirectParams,
+  GenerateSeriesSchema.extend({
+    start: z
+      .number()
+      .min(Number.MIN_SAFE_INTEGER)
+      .max(Number.MAX_SAFE_INTEGER)
+      .describe("Start value"),
+    stop: z
+      .preprocess(
+        nullToUndefined,
+        z
+          .number()
+          .min(Number.MIN_SAFE_INTEGER)
+          .max(Number.MAX_SAFE_INTEGER)
+          .optional()
+          .default(4294967295),
+      )
+      .describe("Stop value (default: 4294967295)"),
+    step: z
+      .preprocess(
+        nullToUndefined,
+        z
+          .number()
+          .min(Number.MIN_SAFE_INTEGER)
+          .max(Number.MAX_SAFE_INTEGER)
+          .refine((val) => val !== 0, { message: "Step cannot be zero" })
+          .optional()
+          .default(1),
+      )
+      .describe("Step value"),
+    limit: z
+      .preprocess(
+        nullToUndefined,
+        z.number().int().min(1).max(1000).optional().default(100),
+      )
+      .describe("Maximum number of values to return (default: 100, max: 1000)"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_generate_series`. */
+export const GenerateSeriesCodeModeValidationSchema = z.preprocess(
   preprocessGenerateSeriesInput,
   GenerateSeriesSchema.extend({
     start: z
@@ -250,6 +332,7 @@ export const GenerateSeriesValidationSchema = z.preprocess(
         z.number().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
       )
       .describe("Start value"),
+    from: seriesRangeCodeModeField.describe("Alias for start"),
     stop: z
       .preprocess(
         coerceNullNumber,
@@ -261,6 +344,8 @@ export const GenerateSeriesValidationSchema = z.preprocess(
           .default(4294967295),
       )
       .describe("Stop value (default: 4294967295)"),
+    end: seriesRangeCodeModeField.describe("Alias for stop"),
+    to: seriesRangeCodeModeField.describe("Alias for stop"),
     step: z
       .preprocess(
         coerceNullNumber,
@@ -273,12 +358,19 @@ export const GenerateSeriesValidationSchema = z.preprocess(
           .default(1),
       )
       .describe("Step value"),
+    increment: seriesStepCodeModeField.describe("Alias for step"),
+    by: seriesStepCodeModeField.describe("Alias for step"),
+    stepSize: seriesStepCodeModeField.describe("Alias for step"),
     limit: z
       .preprocess(
         coerceNullNumber,
         z.number().int().min(1).max(1000).optional().default(100),
       )
       .describe("Maximum number of values to return (default: 100, max: 1000)"),
+    maxResults: seriesLimitCodeModeField.describe("Alias for limit"),
+    maxRows: seriesLimitCodeModeField.describe("Alias for limit"),
+    max: seriesLimitCodeModeField.describe("Alias for limit"),
+    count: seriesLimitCodeModeField.describe("Alias for limit"),
   }).strict(),
 );
 

@@ -10,6 +10,9 @@ import {
   preprocessDropViewInput,
   preprocessListViewsInput,
 } from "./views-preprocess.js";
+import { preprocessCreateViewDirectParams } from "./views-direct-preprocess.js";
+
+export { preprocessCreateViewDirectParams };
 
 /**
  * View entry for list_views
@@ -43,8 +46,8 @@ export const DropViewOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess or field-level .default(...) so MCP tools/list
-// exposes all properties and additionalProperties: false without clobbering aliases.
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
 export const CreateViewSchema = z
   .object({
     viewName: z
@@ -92,28 +95,47 @@ export const CreateViewSchema = z
       .preprocess(nullToUndefined, z.string().optional())
       .describe("Alias for selectQuery"),
     replace: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe(
         "Whether to replace the view if it already exists (default: false)",
       ),
     orReplace: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Alias for replace"),
     ifNotExists: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe(
         "Whether to use IF NOT EXISTS when creating the view (default: false)",
       ),
     temporary: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Whether to create a temporary view (default: false)"),
     temp: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .preprocess(nullToUndefined, z.boolean().optional())
       .describe("Alias for temporary"),
   })
   .strict();
 
+/** Direct MCP handler validation schema for `sqlite_create_view`. */
 export const CreateViewValidationSchema = z.preprocess(
+  preprocessCreateViewDirectParams,
+  CreateViewSchema.extend({
+    viewName: z.string().describe("Name of the view"),
+    selectQuery: z.string().describe("SELECT query for view definition"),
+    replace: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Whether to replace the view if it already exists"),
+    ifNotExists: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Whether to use IF NOT EXISTS when creating the view"),
+    temporary: z
+      .preprocess(nullToUndefined, z.boolean().optional().default(false))
+      .describe("Whether to create a temporary view"),
+  }).strict(),
+);
+
+/** Code Mode handler validation schema for `sqlite_create_view`. */
+export const CreateViewCodeModeValidationSchema = z.preprocess(
   preprocessCreateViewInput,
   CreateViewSchema.extend({
     viewName: z.string().describe("Name of the view"),
@@ -121,12 +143,18 @@ export const CreateViewValidationSchema = z.preprocess(
     replace: z
       .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
       .describe("Whether to replace the view if it already exists"),
+    orReplace: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Alias for replace"),
     ifNotExists: z
       .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
       .describe("Whether to use IF NOT EXISTS when creating the view"),
     temporary: z
       .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
       .describe("Whether to create a temporary view"),
+    temp: z
+      .preprocess(coerceNullBoolean, z.boolean().optional())
+      .describe("Alias for temporary"),
   }).strict(),
 );
 

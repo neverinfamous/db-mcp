@@ -29,6 +29,7 @@ import {
   CreateTableOutputSchema,
   CreateViewSchema,
   CreateViewValidationSchema,
+  CreateViewCodeModeValidationSchema,
 } from "../../schemas/schema.js";
 import {
   isSpatialiteSystemView,
@@ -64,9 +65,14 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: CreateTableOutputSchema,
     requiredScopes: ["admin"],
     annotations: idempotent("Create View"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
-        const input = CreateViewValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode positional/container/swapping/snake_case/coercion
+        // heuristics behind context.isCodeMode === true so direct MCP calls validate literally.
+        const input = isCodeMode
+          ? CreateViewCodeModeValidationSchema.parse(params)
+          : CreateViewValidationSchema.parse(params);
 
         try {
           validateTargetIdentifier(input.viewName, "View");
@@ -88,6 +94,7 @@ export function createCreateViewTool(adapter: SqliteAdapter): ToolDefinition {
           {
             checkLiteralOnConflict: input.replace || input.ifNotExists,
             viewOnly: false,
+            isCodeMode,
           },
         );
         const {
