@@ -7,6 +7,7 @@
  */
 
 import { isRecord } from "../../../../utils/type-guards.js";
+import { INVALID_FUZZY_PHONETIC_INPUT } from "./fuzzy-phonetic-direct-preprocess.js";
 import { hasNonPlainObjectValue } from "./regex-preprocess.js";
 import {
   deriveTableFromQualifiedColumn,
@@ -16,10 +17,7 @@ import {
   unwrapSingleColumnValue,
 } from "./search-helpers.js";
 
-/** Sentinel value emitted when input contains non-plain JS objects (Date, RegExp, TypedArray, ArrayBuffer). */
-export const INVALID_FUZZY_PHONETIC_INPUT = Symbol(
-  "INVALID_FUZZY_PHONETIC_INPUT",
-);
+export { INVALID_FUZZY_PHONETIC_INPUT };
 
 const isSetLike = (val: unknown): val is Iterable<unknown> =>
   val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";

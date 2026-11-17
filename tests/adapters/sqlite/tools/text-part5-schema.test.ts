@@ -10,12 +10,18 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  FuzzyMatchCodeModeValidationSchema,
+  FuzzyMatchDirectPostPreprocessSchema,
   FuzzyMatchPostPreprocessSchema,
   FuzzyMatchSchema,
   FuzzyMatchValidationSchema,
+  PhoneticMatchCodeModeValidationSchema,
+  PhoneticMatchDirectPostPreprocessSchema,
   PhoneticMatchPostPreprocessSchema,
   PhoneticMatchSchema,
   PhoneticMatchValidationSchema,
+  preprocessFuzzyDirectParams,
+  preprocessPhoneticDirectParams,
   resolveFuzzyMatchAliases,
   resolvePhoneticMatchAliases,
 } from "../../../../src/adapters/sqlite/schemas/text/search-fuzzy-phonetic.js";
@@ -178,10 +184,10 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         tableName: "products",
         col: "name",
         query: "laptop",
-        distance: "2",
-        tokenized: "false",
-        maxResults: "5",
-        skip: "1",
+        distance: 2,
+        tokenized: false,
+        maxResults: 5,
+        skip: 1,
         database: "main",
         where: "id = 1",
       });
@@ -201,8 +207,8 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         field: "name",
         term: "laptop",
         algo: "metaphone",
-        includeRow: "true",
-        topK: "7",
+        includeRow: true,
+        topK: 7,
         alias: "main",
       });
       expect(phoneticRes.success).toBe(true);
@@ -213,6 +219,41 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         expect(phoneticRes.data.algo).toBe("metaphone");
         expect(phoneticRes.data.includeRow).toBe(true);
         expect(phoneticRes.data.topK).toBe(7);
+      }
+
+      // Direct MCP registration schemas reject Code Mode stringified numbers/booleans and Set/Map containers
+      for (const badReg of [
+        { table: "products", column: "name", search: "lap", distance: "2" },
+        { table: "products", column: "name", search: "lap", tokenized: "false" },
+        { table: "products", column: "name", search: "lap", limit: "5" },
+        {
+          table: "products",
+          column: "name",
+          search: "lap",
+          conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+        },
+        {
+          table: "products",
+          column: "name",
+          search: "lap",
+          conditions: new Map([["id", 1]]),
+        },
+      ]) {
+        expect(FuzzyMatchSchema.safeParse(badReg).success).toBe(false);
+      }
+      for (const badPhoneticReg of [
+        { table: "products", column: "name", search: "lap", includeRow: "true" },
+        { table: "products", column: "name", search: "lap", topK: "7" },
+        {
+          table: "products",
+          column: "name",
+          search: "lap",
+          conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+        },
+      ]) {
+        expect(PhoneticMatchSchema.safeParse(badPhoneticReg).success).toBe(
+          false,
+        );
       }
     });
 
@@ -301,7 +342,7 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
     });
   });
 
-  describe("FuzzyMatchValidationSchema & Preprocessing", () => {
+  describe("FuzzyMatchValidationSchema & Direct Preprocessing", () => {
     it("applies canonical defaults and resolves all fuzzy aliases while deleting consumed keys", () => {
       const defaults = FuzzyMatchValidationSchema.parse({
         table: "products",
@@ -322,10 +363,10 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         columns: ["name"],
         database: "main",
         searchTerm: "laptop",
-        editDistance: "1",
-        splitWords: "false",
-        maxRows: "4",
-        skip: "2",
+        editDistance: 1,
+        splitWords: false,
+        maxRows: 4,
+        skip: 2,
         condition: { column: "category", operator: "=", value: "tech" },
       });
       expect(aliased).toEqual({
@@ -340,7 +381,7 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         conditions: [{ column: "category", operator: "=", value: "tech" }],
       });
       expect(
-        FuzzyMatchPostPreprocessSchema.safeParse(aliased).success,
+        FuzzyMatchDirectPostPreprocessSchema.safeParse(aliased).success,
       ).toBe(true);
     });
 
@@ -418,7 +459,7 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
       });
     });
 
-    it("derives table from qualified column and keeps preprocessFuzzyToolInput idempotent", () => {
+    it("derives table from omitted-table qualified column, keeps preprocessFuzzyDirectParams idempotent, and rejects Code Mode heuristics", () => {
       const inputs = [
         {
           database: "main",
@@ -445,11 +486,85 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
       ];
 
       for (const raw of inputs) {
-        const once = preprocessFuzzyToolInput(raw);
-        const twice = preprocessFuzzyToolInput(once);
+        const once = preprocessFuzzyDirectParams(raw);
+        const twice = preprocessFuzzyDirectParams(once);
         expect(twice).toEqual(once);
-        expect(resolveFuzzyMatchAliases(raw)).toEqual(once);
       }
+
+      const derived = FuzzyMatchValidationSchema.parse({
+        col: "products.name",
+        pattern: "lamp",
+      });
+      expect(derived.table).toBe("products");
+      expect(derived.column).toBe("name");
+
+      // Direct MCP rejects Code Mode coercions, containers, tuples, and table.column->search shifts
+      for (const codeModeOnly of [
+        { table: "products", column: "name", search: "lap", maxDistance: "2" },
+        { table: "products", column: "name", search: "lap", tokenize: "false" },
+        { table: "products", column: "name", search: "lap", limit: "5" },
+        { table: "products", column: "name", search: "lap", offset: BigInt(1) },
+        {
+          table: "products",
+          column: "name",
+          search: "lap",
+          conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+        },
+        {
+          table: "products",
+          column: "name",
+          search: "lap",
+          conditions: new Map([["id", 1]]),
+        },
+        ["products", "name", "lap"],
+        { table: ["products", "name", "lap"] },
+        { table: "products.name", column: "lap" },
+      ]) {
+        expect(FuzzyMatchValidationSchema.safeParse(codeModeOnly).success).toBe(
+          false,
+        );
+      }
+
+      // Code Mode validation preserves string/BigInt coercions and alias resolution
+      const cmParsed = FuzzyMatchCodeModeValidationSchema.parse({
+        tbl: "products",
+        columns: ["name"],
+        database: "main",
+        searchTerm: "laptop",
+        editDistance: "1",
+        splitWords: "false",
+        maxRows: "4",
+        skip: "2",
+        condition: { column: "category", operator: "=", value: "tech" },
+      });
+      expect(cmParsed).toEqual({
+        schema: "main",
+        table: "main.products",
+        column: "name",
+        search: "laptop",
+        maxDistance: 1,
+        tokenize: false,
+        limit: 4,
+        offset: 2,
+        conditions: [{ column: "category", operator: "=", value: "tech" }],
+      });
+      expect(FuzzyMatchPostPreprocessSchema.safeParse(cmParsed).success).toBe(
+        true,
+      );
+      const cmRaw = {
+        database: "main",
+        tableName: "products",
+        columns: ["name"],
+        query: "lap",
+        threshold: 2,
+        tokenized: false,
+        topK: 5,
+        skip: 1,
+        where: "id = 1",
+      };
+      expect(
+        resolveFuzzyMatchAliases(resolveFuzzyMatchAliases(cmRaw)),
+      ).toEqual(resolveFuzzyMatchAliases(cmRaw));
     });
 
     it("rejects non-plain JS objects recursively and invalid boundaries", () => {
@@ -471,7 +586,10 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         },
       ];
       for (const payload of nonPlain) {
-        expect(preprocessFuzzyToolInput(payload)).toBe(
+        expect(preprocessFuzzyDirectParams(payload)).toBe(
+          INVALID_FUZZY_PHONETIC_INPUT,
+        );
+        expect(resolveFuzzyMatchAliases(payload)).toBe(
           INVALID_FUZZY_PHONETIC_INPUT,
         );
         expect(FuzzyMatchValidationSchema.safeParse(payload).success).toBe(
@@ -500,7 +618,7 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
     });
   });
 
-  describe("PhoneticMatchValidationSchema & Preprocessing", () => {
+  describe("PhoneticMatchValidationSchema & Direct/CodeMode Preprocessing", () => {
     it("applies canonical defaults and resolves all phonetic aliases while deleting consumed keys", () => {
       const defaults = PhoneticMatchValidationSchema.parse({
         table: "users",
@@ -522,7 +640,7 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         db: "main",
         value: "Smythe",
         phoneticAlgorithm: "metaphone",
-        returnRowData: "true",
+        returnRowData: true,
         maxResults: 15,
         skip: 3,
         where: "active = 1",
@@ -539,11 +657,11 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         whereClause: "active = 1",
       });
       expect(
-        PhoneticMatchPostPreprocessSchema.safeParse(aliased).success,
+        PhoneticMatchDirectPostPreprocessSchema.safeParse(aliased).success,
       ).toBe(true);
     });
 
-    it("supports snake_case keys, idempotency, and recursive non-plain object rejection", () => {
+    it("supports snake_case keys, Direct idempotency, Code Mode parity, and non-plain object rejection", () => {
       const snake = PhoneticMatchValidationSchema.parse({
         table_name: "users",
         column_name: "username",
@@ -561,7 +679,7 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         limit: 25,
       });
 
-      const raw = {
+      const directRaw = {
         alias: "main",
         tbl: "users",
         cols: ["username"],
@@ -571,13 +689,50 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         topK: 12,
         skip: 2,
       };
-      const once = preprocessPhoneticToolInput(raw);
-      const twice = preprocessPhoneticToolInput(once);
-      expect(twice).toEqual(once);
-      expect(resolvePhoneticMatchAliases(raw)).toEqual(once);
+      const directOnce = preprocessPhoneticDirectParams(directRaw);
+      expect(preprocessPhoneticDirectParams(directOnce)).toEqual(directOnce);
+
+      for (const codeModeOnly of [
+        { table: "users", column: "username", search: "jon", includeRow: "true" },
+        { table: "users", column: "username", search: "jon", limit: "15" },
+        { table: "users.username", column: "jon" },
+        ["users", "username", "jon"],
+      ]) {
+        expect(PhoneticMatchValidationSchema.safeParse(codeModeOnly).success).toBe(
+          false,
+        );
+      }
+
+      const cmAliased = PhoneticMatchCodeModeValidationSchema.parse({
+        name: "users",
+        field: "last_name",
+        db: "main",
+        value: "Smythe",
+        phoneticAlgorithm: "metaphone",
+        returnRowData: "true",
+        maxResults: "15",
+        skip: 3,
+        where: "active = 1",
+      });
+      expect(
+        PhoneticMatchPostPreprocessSchema.safeParse(cmAliased).success,
+      ).toBe(true);
+      expect(cmAliased.includeRowData).toBe(true);
+      expect(cmAliased.limit).toBe(15);
+
+      const once = resolvePhoneticMatchAliases(directRaw);
+      expect(resolvePhoneticMatchAliases(once)).toEqual(once);
 
       expect(
-        preprocessPhoneticToolInput({
+        preprocessPhoneticDirectParams({
+          table: "users",
+          column: "username",
+          search: "jon",
+          where: new RegExp("abc"),
+        }),
+      ).toBe(INVALID_FUZZY_PHONETIC_INPUT);
+      expect(
+        resolvePhoneticMatchAliases({
           table: "users",
           column: "username",
           search: "jon",

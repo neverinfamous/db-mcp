@@ -15,6 +15,7 @@ import { createSqliteApi } from "../../../../../src/codemode/api.js";
 describe("Text Search Tools", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -45,11 +46,19 @@ describe("Text Search Tools", () => {
 
     // Get tools as a map for easy access
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
@@ -304,7 +313,19 @@ describe("Text Search Tools", () => {
         `INSERT INTO fuzzy_edge VALUES (2, 42, ?)`,
         [long258WithSub],
       );
-      const noFalsePositive = (await tools.get("sqlite_fuzzy_match")?.({
+      const directBigIntLimitRejected = (await tools.get("sqlite_fuzzy_match")?.({
+        schema: "main",
+        name: "fuzzy_edge",
+        column: "emoji_text",
+        search: "A".repeat(255),
+        maxDistance: 3,
+        tokenize: false,
+        limit: 10n,
+      })) as { success: boolean; code?: string };
+      expect(directBigIntLimitRejected.success).toBe(false);
+      expect(directBigIntLimitRejected.code).toBe("VALIDATION_ERROR");
+
+      const noFalsePositive = (await codeModeTools.get("sqlite_fuzzy_match")?.({
         schema: "main",
         name: "fuzzy_edge",
         column: "emoji_text",
@@ -321,7 +342,7 @@ describe("Text Search Tools", () => {
       expect(noFalsePositive.success).toBe(true);
       expect(noFalsePositive.matchCount).toBe(0);
 
-      const exactDist4 = (await tools.get("sqlite_fuzzy_match")?.({
+      const exactDist4 = (await codeModeTools.get("sqlite_fuzzy_match")?.({
         schema: "main",
         name: "fuzzy_edge",
         column: "emoji_text",
@@ -553,7 +574,7 @@ describe("Text Search Tools", () => {
       expect(schemaPosPhonetic.success).toBe(true);
       expect(schemaPosPhonetic.matchCount).toBe(2);
 
-      const aliasFallbackPhonetic = (await tools.get("sqlite_phonetic_match")?.({
+      const aliasFallbackPhonetic = (await codeModeTools.get("sqlite_phonetic_match")?.({
         schema: "main",
         name: "phonetic_conds",
         column: "name",
@@ -587,7 +608,7 @@ describe("Text Search Tools", () => {
         `INSERT INTO phonetic_gen_rowid (id, first_name) VALUES (1, 'Stephen')`,
       );
 
-      const fmGen = (await tools.get("sqlite_fuzzy_match")?.({
+      const fmGen = (await codeModeTools.get("sqlite_fuzzy_match")?.({
         table: "phonetic_gen_rowid",
         column: "first_name",
         search: "Steven X",
@@ -772,8 +793,56 @@ describe("Text Search Tools", () => {
         expect(pSwappedOpts.success).toBe(true);
         expect(pSwappedOpts.matchCount).toBe(1);
 
-        // 2-part table with omitted column or shifted search in object calls
-        const fQualTable = (await tools.get("sqlite_fuzzy_match")?.({
+        // Direct MCP rejects Code Mode table-splitting, Set/string-coercion, and shifted-search heuristics
+        for (const [toolName, args] of [
+          [
+            "sqlite_fuzzy_match",
+            { schema: "text_att", table: "att_items.title", search: "strawbery" },
+          ],
+          [
+            "sqlite_phonetic_match",
+            { table: "text_att.att_items.title", column: "Stevens" },
+          ],
+          [
+            "sqlite_fuzzy_match",
+            {
+              columns: new Set(["text_att.att_items.title"]),
+              search: "strawbery",
+              maxDistance: "'2'",
+              tokenize: 1n,
+            },
+          ],
+          [
+            "sqlite_phonetic_match",
+            {
+              cols: ["texts.name"],
+              search: "Smyth",
+              algorithm: "soundex",
+              includeRowData: "'true'",
+              limit: '"5"',
+            },
+          ],
+          [
+            "sqlite_fuzzy_match",
+            { table: '"texts.name"', search: "Alice" },
+          ],
+          [
+            "sqlite_phonetic_match",
+            {
+              table: '"main.texts.name"',
+              column: "Smyth",
+              search: "soundex",
+            },
+          ],
+        ] as const) {
+          const directRes = (await tools.get(toolName)?.(args)) as {
+            success: boolean;
+          };
+          expect(directRes.success).toBe(false);
+        }
+
+        // 2-part table with omitted column or shifted search in Code Mode object calls
+        const fQualTable = (await codeModeTools.get("sqlite_fuzzy_match")?.({
           schema: "text_att",
           table: "att_items.title",
           search: "strawbery",
@@ -781,7 +850,7 @@ describe("Text Search Tools", () => {
         expect(fQualTable.success).toBe(true);
         expect(fQualTable.matchCount).toBe(1);
 
-        const pShiftedCol = (await tools.get("sqlite_phonetic_match")?.({
+        const pShiftedCol = (await codeModeTools.get("sqlite_phonetic_match")?.({
           table: "text_att.att_items.title",
           column: "Stevens",
         })) as { success: boolean; matchCount: number };
@@ -789,7 +858,7 @@ describe("Text Search Tools", () => {
         expect(pShiftedCol.matchCount).toBe(1);
 
         // Omitted table with 3-part attached-DB column + Set/Array column + BigInt/quoted boolean/numeric coercion
-        const fDerived3Part = (await tools.get("sqlite_fuzzy_match")?.({
+        const fDerived3Part = (await codeModeTools.get("sqlite_fuzzy_match")?.({
           columns: new Set(["text_att.att_items.title"]),
           search: "strawbery",
           maxDistance: "'2'",
@@ -799,7 +868,7 @@ describe("Text Search Tools", () => {
         expect(fDerived3Part.tokenized).toBe(true);
         expect(fDerived3Part.matchCount).toBe(1);
 
-        const pDerived2Part = (await tools.get("sqlite_phonetic_match")?.({
+        const pDerived2Part = (await codeModeTools.get("sqlite_phonetic_match")?.({
           cols: ["texts.name"],
           search: "Smyth",
           algorithm: "soundex",
@@ -828,12 +897,12 @@ describe("Text Search Tools", () => {
               search: "Alice",
             }),
           () =>
-            tools.get("sqlite_fuzzy_match")?.({
+            codeModeTools.get("sqlite_fuzzy_match")?.({
               table: '"texts.name"',
               search: "Alice",
             }),
           () =>
-            tools.get("sqlite_fuzzy_match")?.({
+            codeModeTools.get("sqlite_fuzzy_match")?.({
               table: '"main.texts.name"',
               column: "Alice",
               search: 2,
@@ -865,12 +934,12 @@ describe("Text Search Tools", () => {
               search: "Smyth",
             }),
           () =>
-            tools.get("sqlite_phonetic_match")?.({
+            codeModeTools.get("sqlite_phonetic_match")?.({
               table: '"texts.name"',
               search: "Smyth",
             }),
           () =>
-            tools.get("sqlite_phonetic_match")?.({
+            codeModeTools.get("sqlite_phonetic_match")?.({
               table: '"main.texts.name"',
               column: "Smyth",
               search: "soundex",

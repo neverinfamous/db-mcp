@@ -1,22 +1,3 @@
-import {
-  VALID_PHONETIC_ALGORITHMS,
-  validateColumnExists,
-  preprocessFuzzyParams,
-  preprocessPhoneticParams,
-  getTableColumnSet,
-  formatRegexTable,
-  resolveBareColumnName,
-  extractRowId,
-  buildRegexSelectSql,
-  buildRegexWhereClause,
-  sanitizeCleanRow,
-  truncateSurrogateSafe,
-  extractShiftedSearchFallback,
-  parseSearchInputWithFallback,
-  resolveSearchTableExists,
-  resolvePhoneticAlgorithm,
-  resolveTextSchemaTarget,
-} from "./helpers.js";
 /**
  * Text Search and Analysis Tools
  *
@@ -29,33 +10,30 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  quoteSingleIdentifier,
-} from "../../../../utils/index.js";
-import {
-  formatHandlerError,
-  ValidationError,
-} from "../../../../utils/errors/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   FuzzySearchOutputSchema,
   SoundexOutputSchema,
   FuzzyMatchSchema,
-  FuzzyMatchValidationSchema,
   PhoneticMatchSchema,
-  PhoneticMatchValidationSchema,
 } from "../../schemas/text.js";
 import { levenshtein, metaphone, soundex } from "./formatting.js";
 import { isJsonbSupported } from "../../json-utils.js";
-import { getSchemaTableHint } from "./search-query.js";
-
-function resolveSearchTarget(
-  adapter: SqliteAdapter,
-  input: Parameters<typeof resolveSearchTableExists>[1] & { schema?: string | undefined },
-  shiftedFallback?: Parameters<typeof resolveSearchTableExists>[2],
-  deferredError?: Error,
-): Promise<{ schema: string; table: string }> {
-  return resolveTextSchemaTarget(adapter, input.schema, () => resolveSearchTableExists(adapter, input, shiftedFallback, deferredError), getSchemaTableHint(input.table, input.schema));
-}
+import {
+  getTableColumnSet,
+  formatRegexTable,
+  resolveBareColumnName,
+  extractRowId,
+  buildRegexSelectSql,
+  buildRegexWhereClause,
+  sanitizeCleanRow,
+  truncateSurrogateSafe,
+} from "./helpers.js";
+import {
+  resolveFuzzyMatchRequest,
+  resolvePhoneticMatchRequest,
+} from "./search-query.js";
 
 function normalizeSearchCellValue(rawValue: unknown): string {
   let value = "";
@@ -104,30 +82,23 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: FuzzySearchOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Fuzzy Match"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const shiftedFallback = extractShiftedSearchFallback(params, "fuzzy");
-        const { input, deferredError } = parseSearchInputWithFallback(
-          FuzzyMatchValidationSchema,
-          preprocessFuzzyParams(params),
-          shiftedFallback,
-        );
-
-        // Validate table, column, and WHERE conditions before checking empty search
-        const tableCheck = await resolveSearchTarget(adapter, input, shiftedFallback, deferredError);
-        const resolvedCol = await validateColumnExists(
-          adapter,
-          input.table,
-          input.column,
-        );
+        const { input, tableCheck, resolvedCol } =
+          await resolveFuzzyMatchRequest(
+            adapter,
+            params,
+            context.isCodeMode === true,
+          );
 
         const table = formatRegexTable(input.table, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
           resolvedCol,
           tableCheck.table,
-          existingColumns, tableCheck.schema,
+          existingColumns,
+          tableCheck.schema,
         );
         const column =
           !existingColumns.has(colName.toLowerCase()) &&
@@ -306,52 +277,23 @@ export function createPhoneticMatchTool(
     outputSchema: SoundexOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Phonetic Match"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const shiftedFallback = extractShiftedSearchFallback(
-          params,
-          "phonetic",
-        );
-        const { input, deferredError } = parseSearchInputWithFallback(
-          PhoneticMatchValidationSchema,
-          preprocessPhoneticParams(params),
-          shiftedFallback,
-        );
-        const queryParams: unknown[] = [];
-
-        const tableBeforeAlgo = input.table;
-        let algorithm = await resolvePhoneticAlgorithm(adapter, input);
-
-        // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
-        if (
-          !VALID_PHONETIC_ALGORITHMS.includes(
-            algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
-          )
-        ) {
-          throw new ValidationError(
-            `Invalid algorithm '${input.algorithm}'. Must be one of: ${VALID_PHONETIC_ALGORITHMS.join(", ")}`,
+        const { input, tableCheck, resolvedCol, algorithm } =
+          await resolvePhoneticMatchRequest(
+            adapter,
+            params,
+            context.isCodeMode === true,
           );
-        }
-
-        // Validate table, column, and WHERE conditions
-        const tableCheck = await resolveSearchTarget(adapter, input, input.table === tableBeforeAlgo ? shiftedFallback : undefined, deferredError);
-        algorithm = input.algorithm
-          .trim()
-          .replace(/^["'`]|["'`]$/g, "")
-          .trim()
-          .toLowerCase();
-        const resolvedCol = await validateColumnExists(
-          adapter,
-          input.table,
-          input.column,
-        );
+        const queryParams: unknown[] = [];
 
         const table = formatRegexTable(input.table, tableCheck);
         const existingColumns = await getTableColumnSet(adapter, tableCheck);
         const colName = resolveBareColumnName(
           resolvedCol,
           tableCheck.table,
-          existingColumns, tableCheck.schema,
+          existingColumns,
+          tableCheck.schema,
         );
         const column =
           !existingColumns.has(colName.toLowerCase()) &&

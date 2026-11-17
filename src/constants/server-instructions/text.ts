@@ -109,13 +109,13 @@ sqlite_fuzzy_match({
 sqlite_fuzzy_match({
   table: "products",
   column: "name",
-  search: "laptob",
+  search: "laptob pro 15",
   maxDistance: 2,
   tokenize: false,
 }); // full value
 
 // Phonetic matching — finds words that sound alike (matches against any word in value)
-// Use includeRowData: false for lighter payloads when only matching values are needed
+// includeRowData defaults to false (lightweight); pass includeRowData: true to include full row data
 sqlite_phonetic_match({
   table: "products",
   column: "name",
@@ -126,8 +126,9 @@ sqlite_phonetic_match({
   table: "products",
   column: "name",
   search: "laptop",
-  includeRowData: false,
-}); // lighter
+  algorithm: "metaphone",
+  includeRowData: true,
+}); // include full row
 
 // Advanced search — combines exact, fuzzy, and phonetic techniques
 // fuzzyThreshold: 0.3-0.4 = loose matching (more results), 0.6-0.8 = strict matching (fewer results)

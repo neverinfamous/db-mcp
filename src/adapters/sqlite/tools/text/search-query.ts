@@ -1,11 +1,32 @@
 /**
- * Search Schema Hint & Fallback Helpers for Fuzzy & Phonetic Matching
+ * Search Schema Hint, Fallback, and Direct/CodeMode Resolution Helpers
+ * for Fuzzy & Phonetic Matching
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
+import { ValidationError } from "../../../../utils/errors/index.js";
+import { parseTableReference, unquoteIdentifier } from "../../../../utils/identifiers.js";
+import {
+  FuzzyMatchCodeModeValidationSchema,
+  FuzzyMatchValidationSchema,
+  PhoneticMatchCodeModeValidationSchema,
+  PhoneticMatchValidationSchema,
+  extractDirectSearchDottedContext,
+  type FuzzyMatchInput,
+  type PhoneticMatchInput,
+} from "../../schemas/text.js";
 import { validateTableExists } from "./helpers-columns.js";
-import { splitUnquotedDots } from "./helpers-preprocess-core.js";
+import { splitUnquotedDots, VALID_PHONETIC_ALGORITHMS } from "./helpers-preprocess-core.js";
+import { preprocessFuzzyParams, preprocessPhoneticParams } from "./helpers-preprocess-search.js";
+import { resolveTextSchemaTarget } from "./helpers-schema-target.js";
+import {
+  extractShiftedSearchFallback,
+  parseSearchInputWithFallback,
+  resolveSearchTableExists,
+} from "./helpers-table-resolution.js";
+import { resolvePhoneticAlgorithm } from "./helpers-validate-resolution.js";
+import { validateColumnExists } from "./helpers.js";
+import { resolveDirectSingleColumnTarget } from "./regex-target.js";
 
 /**
  * Strip matching explicit `schema` prefix from `table` so `resolveTextSchemaTarget`
@@ -25,6 +46,149 @@ export function getSchemaTableHint(
     return parsed.table;
   }
   return table;
+}
+
+function resolveSearchTarget(
+  adapter: SqliteAdapter,
+  input: Parameters<typeof resolveSearchTableExists>[1] & { schema?: string | undefined },
+  shiftedFallback?: Parameters<typeof resolveSearchTableExists>[2],
+  deferredError?: Error,
+): Promise<{ schema: string; table: string }> {
+  return resolveTextSchemaTarget(
+    adapter,
+    input.schema,
+    () => resolveSearchTableExists(adapter, input, shiftedFallback, deferredError),
+    getSchemaTableHint(input.table, input.schema),
+  );
+}
+
+function normalizePhoneticAlgorithmValue(rawAlgorithm: string): string {
+  return rawAlgorithm
+    .trim()
+    .replace(/^["'`]|["'`]$/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+function assertValidPhoneticAlgorithm(algorithm: string, rawAlgorithm: string): void {
+  if (
+    !VALID_PHONETIC_ALGORITHMS.includes(
+      algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
+    )
+  ) {
+    throw new ValidationError(
+      `Invalid algorithm '${rawAlgorithm}'. Must be one of: ${VALID_PHONETIC_ALGORITHMS.join(", ")}`,
+    );
+  }
+}
+
+/**
+ * Resolve Direct MCP or Code Mode parameters, schema, table, and column for `sqlite_fuzzy_match`.
+ */
+export async function resolveFuzzyMatchRequest(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+): Promise<{
+  input: FuzzyMatchInput;
+  tableCheck: { schema: string; table: string };
+  resolvedCol: string;
+}> {
+  if (!isCodeMode) {
+    const input = FuzzyMatchValidationSchema.parse(params);
+    const resolved = await resolveDirectSingleColumnTarget(
+      adapter,
+      params,
+      {
+        table: input.table,
+        column: input.column,
+        schema: input.schema,
+      },
+      extractDirectSearchDottedContext,
+      true,
+    );
+    input.table = resolved.table;
+    input.column = resolved.column;
+    return {
+      input,
+      tableCheck: resolved.tableCheck,
+      resolvedCol: resolved.resolvedCol,
+    };
+  }
+
+  const shiftedFallback = extractShiftedSearchFallback(params, "fuzzy");
+  const { input, deferredError } = parseSearchInputWithFallback(
+    FuzzyMatchCodeModeValidationSchema,
+    preprocessFuzzyParams(params),
+    shiftedFallback,
+  );
+  const tableCheck = await resolveSearchTarget(
+    adapter,
+    input,
+    shiftedFallback,
+    deferredError,
+  );
+  const resolvedCol = await validateColumnExists(adapter, input.table, input.column);
+  return { input, tableCheck, resolvedCol };
+}
+
+/**
+ * Resolve Direct MCP or Code Mode parameters, algorithm, schema, table, and column
+ * for `sqlite_phonetic_match`.
+ */
+export async function resolvePhoneticMatchRequest(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+): Promise<{
+  input: PhoneticMatchInput;
+  tableCheck: { schema: string; table: string };
+  resolvedCol: string;
+  algorithm: string;
+}> {
+  if (!isCodeMode) {
+    const input = PhoneticMatchValidationSchema.parse(params);
+    const algorithm = normalizePhoneticAlgorithmValue(input.algorithm);
+    assertValidPhoneticAlgorithm(algorithm, input.algorithm);
+    const resolved = await resolveDirectSingleColumnTarget(
+      adapter,
+      params,
+      {
+        table: input.table,
+        column: input.column,
+        schema: input.schema,
+      },
+      extractDirectSearchDottedContext,
+      true,
+    );
+    input.table = resolved.table;
+    input.column = resolved.column;
+    return {
+      input,
+      tableCheck: resolved.tableCheck,
+      resolvedCol: resolved.resolvedCol,
+      algorithm,
+    };
+  }
+
+  const shiftedFallback = extractShiftedSearchFallback(params, "phonetic");
+  const { input, deferredError } = parseSearchInputWithFallback(
+    PhoneticMatchCodeModeValidationSchema,
+    preprocessPhoneticParams(params),
+    shiftedFallback,
+  );
+  const tableBeforeAlgo = input.table;
+  let algorithm = await resolvePhoneticAlgorithm(adapter, input);
+  assertValidPhoneticAlgorithm(algorithm, input.algorithm);
+  const tableCheck = await resolveSearchTarget(
+    adapter,
+    input,
+    input.table === tableBeforeAlgo ? shiftedFallback : undefined,
+    deferredError,
+  );
+  algorithm = normalizePhoneticAlgorithmValue(input.algorithm);
+  const resolvedCol = await validateColumnExists(adapter, input.table, input.column);
+  return { input, tableCheck, resolvedCol, algorithm };
 }
 
 /**

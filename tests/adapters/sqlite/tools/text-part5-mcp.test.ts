@@ -262,10 +262,10 @@ describe("Text Part 5 MCP End-to-End Integration", () => {
         tableName: "products",
         col: "name",
         query: "lamp",
-        distance: "1",
-        tokenized: "false",
-        maxResults: "5",
-        skip: "0",
+        distance: 1,
+        tokenized: false,
+        maxResults: 5,
+        skip: 0,
         database: "main",
         where: "price > 20 AND price < 100",
       });
@@ -577,6 +577,63 @@ describe("Text Part 5 MCP End-to-End Integration", () => {
       });
       expect(unknownKey.isError).toBe(true);
       expect(unknownKey.data["code"]).toBe("VALIDATION_ERROR");
+
+      // Direct MCP supports omitted-table dotted column
+      const omittedTable = await callToolJson(client, "sqlite_fuzzy_match", {
+        column: "products.name",
+        search: "lptop",
+        maxDistance: 2,
+      });
+      expect(omittedTable.isError).toBe(false);
+      expect(omittedTable.data["success"]).toBe(true);
+      expect(omittedTable.data["matchCount"]).toBe(1);
+
+      // Direct MCP rejects Code Mode coercions strictly
+      for (const badTypeArgs of [
+        { table: "products", column: "name", search: "laptop", maxDistance: "2" },
+        { table: "products", column: "name", search: "laptop", tokenize: "false" },
+        { table: "products", column: "name", search: "laptop", limit: "5" },
+      ]) {
+        const res = await callToolJson(client, "sqlite_fuzzy_match", badTypeArgs);
+        expect(res.isError).toBe(true);
+        expect(res.data["code"]).toBe("VALIDATION_ERROR");
+      }
+
+      // Direct MCP gates Code Mode swapping/shifting heuristics behind isCodeMode
+      for (const [args, expectedCode] of [
+        [{ table: "products.name", column: "laptop" }, "VALIDATION_ERROR"],
+        [
+          {
+            table: "main",
+            column: "products",
+            search: "name",
+            whereClause: "laptop",
+          },
+          "TABLE_NOT_FOUND",
+        ],
+        [
+          {
+            table: "products",
+            column: "main",
+            search: "name",
+            whereClause: "laptop",
+          },
+          "COLUMN_NOT_FOUND",
+        ],
+        [
+          { table: "aux_db", column: "aux_items.title", search: "Metapone" },
+          "TABLE_NOT_FOUND",
+        ],
+        [
+          { table: "aux_items.title", column: "aux_db", search: "Metapone" },
+          "TABLE_NOT_FOUND",
+        ],
+      ] as const) {
+        const res = await callToolJson(client, "sqlite_fuzzy_match", args);
+        expect(res.isError).toBe(false);
+        expect(res.data["success"]).toBe(false);
+        expect(res.data["code"]).toBe(expectedCode);
+      }
     });
   });
 
@@ -871,6 +928,74 @@ describe("Text Part 5 MCP End-to-End Integration", () => {
           typeof res.data["recoverable"],
           `phonetic ${label} recoverable`,
         ).toBe("boolean");
+      }
+
+      // Direct MCP supports omitted-table dotted column
+      const omittedPhonetic = await callToolJson(
+        client,
+        "sqlite_phonetic_match",
+        {
+          column: "products.name",
+          search: "Smyth",
+        },
+      );
+      expect(omittedPhonetic.isError).toBe(false);
+      expect(omittedPhonetic.data["success"]).toBe(true);
+      expect(omittedPhonetic.data["matchCount"]).toBe(1);
+
+      // Direct MCP rejects Code Mode coercions strictly
+      for (const badTypeArgs of [
+        {
+          table: "products",
+          column: "name",
+          search: "Smith",
+          includeRowData: "true",
+        },
+        { table: "products", column: "name", search: "Smith", limit: "5" },
+      ]) {
+        const res = await callToolJson(
+          client,
+          "sqlite_phonetic_match",
+          badTypeArgs,
+        );
+        expect(res.isError).toBe(true);
+        expect(res.data["code"]).toBe("VALIDATION_ERROR");
+      }
+
+      // Direct MCP gates Code Mode swapping/shifting heuristics behind isCodeMode
+      for (const [args, expectedCode] of [
+        [{ table: "products.name", column: "Smyth" }, "VALIDATION_ERROR"],
+        [
+          {
+            table: "main",
+            column: "products",
+            search: "name",
+            whereClause: "Smyth",
+          },
+          "TABLE_NOT_FOUND",
+        ],
+        [
+          {
+            table: "products",
+            column: "main",
+            search: "name",
+            whereClause: "Smyth",
+          },
+          "COLUMN_NOT_FOUND",
+        ],
+        [
+          { table: "aux_db", column: "aux_items.title", search: "Metaphone" },
+          "TABLE_NOT_FOUND",
+        ],
+        [
+          { table: "aux_items.title", column: "aux_db", search: "Metaphone" },
+          "TABLE_NOT_FOUND",
+        ],
+      ] as const) {
+        const res = await callToolJson(client, "sqlite_phonetic_match", args);
+        expect(res.isError).toBe(false);
+        expect(res.data["success"]).toBe(false);
+        expect(res.data["code"]).toBe(expectedCode);
       }
     });
   });
