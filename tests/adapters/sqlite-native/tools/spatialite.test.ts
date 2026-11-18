@@ -677,19 +677,48 @@ describe("SpatiaLite Tools", () => {
       expect(r3.success).toBe(true);
       expect(r3.indexed).toBe(false);
 
-      // Outer-quoted shorthand with nonexistent column on existing table should return COLUMN_NOT_FOUND
-      const r4 = (await tools.get("sqlite_spatialite_index")?.({
+      // Direct MCP rejects table.column shorthands inside tableName, while Code Mode preserves them
+      const r4Direct = (await tools.get("sqlite_spatialite_index")?.({
         tableName: '"idx_qual_tbl.nonexistent_col"',
         action: "check",
       })) as { success: boolean; code?: string };
-      expect(r4.success).toBe(false);
-      expect(r4.code).toBe("COLUMN_NOT_FOUND");
+      expect(r4Direct.success).toBe(false);
+      expect(r4Direct.code).toBe("VALIDATION_ERROR");
 
-      // Unregistered table.column shorthand on nonexistent table should return TABLE_NOT_FOUND
-      const r5 = (await tools.get("sqlite_spatialite_index")?.({
+      const r5Direct = (await tools.get("sqlite_spatialite_index")?.({
         tableName: "nonexistent_idx_tbl.geom",
         action: "check",
       })) as { success: boolean; code?: string };
+      expect(r5Direct.success).toBe(false);
+      expect(r5Direct.code).toBe("VALIDATION_ERROR");
+
+      const indexDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_spatialite_index");
+      const codeModeCtx = {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
+
+      // Code Mode outer-quoted shorthand with nonexistent column on existing table returns COLUMN_NOT_FOUND
+      const r4 = (await indexDef?.handler(
+        {
+          tableName: '"idx_qual_tbl.nonexistent_col"',
+          action: "check",
+        },
+        codeModeCtx as never,
+      )) as { success: boolean; code?: string };
+      expect(r4.success).toBe(false);
+      expect(r4.code).toBe("COLUMN_NOT_FOUND");
+
+      // Code Mode unregistered table.column shorthand on nonexistent table returns TABLE_NOT_FOUND
+      const r5 = (await indexDef?.handler(
+        {
+          tableName: "nonexistent_idx_tbl.geom",
+          action: "check",
+        },
+        codeModeCtx as never,
+      )) as { success: boolean; code?: string };
       expect(r5.success).toBe(false);
       expect(r5.code).toBe("TABLE_NOT_FOUND");
     });
@@ -717,11 +746,30 @@ describe("SpatiaLite Tools", () => {
       });
       expect(preParsedShorthand.geometryColumn).toBeUndefined();
 
-      const checkRes = (await tools.get("sqlite_spatialite_index")?.(
+      // Direct MCP rejects table.column shorthand in tableName; Code Mode accepts it
+      const directShorthandRes = (await tools.get("sqlite_spatialite_index")?.(
         preParsedShorthand,
+      )) as { success: boolean; code?: string };
+      expect(directShorthandRes.success).toBe(false);
+      expect(directShorthandRes.code).toBe("VALIDATION_ERROR");
+
+      const indexDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_spatialite_index");
+      const checkRes = (await indexDef?.handler(
+        preParsedShorthand,
+        { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
       )) as { success: boolean; indexed?: boolean };
       expect(checkRes.success).toBe(true);
       expect(checkRes.indexed).toBe(false);
+
+      // Direct MCP auto-detects omitted geometryColumn when tableName is clean
+      const directAutoDetect = (await tools.get("sqlite_spatialite_index")?.({
+        tableName: "idx_custom_col",
+        action: "check",
+      })) as { success: boolean; indexed?: boolean };
+      expect(directAutoDetect.success).toBe(true);
+      expect(directAutoDetect.indexed).toBe(false);
 
       const preParsedTempSchema = SpatialIndexSchema.parse({
         tableName: "idx_custom_col",

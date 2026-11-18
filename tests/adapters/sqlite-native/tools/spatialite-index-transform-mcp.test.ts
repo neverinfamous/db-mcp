@@ -5,8 +5,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import {
+  GeometryTransformCodeModeValidationSchema,
   GeometryTransformSchema,
   GeometryTransformValidationSchema,
+  SpatialIndexCodeModeValidationSchema,
   SpatialIndexSchema,
   SpatialIndexValidationSchema,
 } from "../../../../src/adapters/sqlite-native/tools/spatialite/schemas.js";
@@ -265,6 +267,11 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
         SpatialIndexValidationSchema.safeParse({
           geometryColumn: "pts.geom",
         }).success,
+      ).toBe(false);
+      expect(
+        SpatialIndexCodeModeValidationSchema.safeParse({
+          geometryColumn: "pts.geom",
+        }).success,
       ).toBe(true);
       expect(
         GeometryTransformValidationSchema.safeParse({
@@ -272,6 +279,20 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
           wkt: "POINT(0 0)",
           radius: 1,
           tolerance: 0.05,
+        }).success,
+      ).toBe(true);
+      expect(
+        GeometryTransformSchema.safeParse({
+          operation: "buffer",
+          geometry1: "POINT(0 0)",
+          distance: "1",
+        }).success,
+      ).toBe(false);
+      expect(
+        GeometryTransformCodeModeValidationSchema.safeParse({
+          operation: "buffer",
+          geometry1: "POINT(0 0)",
+          distance: "1",
         }).success,
       ).toBe(true);
 
@@ -433,12 +454,23 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
         expect(txRes["recoverable"]).toBe(false);
       }
 
+      const circularGeo: Record<string, unknown> = {
+        type: "Point",
+        coordinates: [0, 0],
+      };
+      circularGeo["self"] = circularGeo;
+
       const badGeoPayloads: unknown[] = [
         { operation: "centroid", geometry1: symGeoObj },
         { operation: "centroid", geometry1: protoGeoObj },
+        { operation: "centroid", geometry1: circularGeo },
         {
           operation: "centroid",
           geometry1: { type: "Point", coordinates: dirtyCoords },
+        },
+        {
+          operation: "centroid",
+          geometry1: { type: "Point", coordinates: [10n, 20] },
         },
         {
           operation: "centroid",
@@ -452,6 +484,53 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
 
       for (const badGeo of badGeoPayloads) {
         const res = (await txFn(badGeo, createMockContext())) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["recoverable"]).toBe(false);
+      }
+
+      for (const badDirectIdx of [
+        new Map([["tableName", "pts"]]),
+        [{ tableName: "pts" }],
+        new Set([{ tableName: "pts" }]),
+        { tableName: ["pts"], action: "check" },
+        { tableName: "pts", action: ["check"] },
+        { tableName: "", tbl: "pts", action: "check" },
+        { tableName: "pts", tbl: 123, action: "check" },
+        { tableName: "pts", action: "   " },
+        { tableName: "pts", action: "" },
+        { tableName: "pts", geometryColumn: "   ", action: "check" },
+        { tableName: "pts", action: '"check"' },
+        { geometryColumn: "pts.geom", action: "check" },
+      ]) {
+        const res = (await idxFn(badDirectIdx, createMockContext())) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["recoverable"]).toBe(false);
+      }
+
+      for (const badDirectTx of [
+        new Map([
+          ["operation", "centroid"],
+          ["geometry1", "POINT(0 0)"],
+        ]),
+        { operation: ["centroid"], geometry1: "POINT(0 0)" },
+        { operation: "centroid", geometry1: ["POINT(0 0)"] },
+        { operation: "", op: "centroid", geometry1: "POINT(0 0)" },
+        { operation: "centroid", geometry1: "POINT(0 0)", geometry2: "   " },
+        { operation: "buffer", geometry1: "POINT(0 0)", distance: "1" },
+        { operation: "buffer", geometry1: "POINT(0 0)", srid: 4326n },
+        { operation: "buffer", geometry1: "POINT(0 0)", distance: 1, radius: "bad" },
+        { operation: '"centroid"', geometry1: "POINT(0 0)" },
+        { operation: "st-buffer", geometry1: "POINT(0 0)", distance: 0.1 },
+      ]) {
+        const res = (await txFn(badDirectTx, createMockContext())) as Record<
           string,
           unknown
         >;
@@ -623,6 +702,67 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
         )) as Record<string, unknown>;
         expect(cmTx["success"]).toBe(true);
         expect(String(cmTx["result"])).toContain("POINT(1 1)");
+
+        // Code Mode retains shorthands, quoted/hyphenated operations, string numbers, and string GeoJSON coordinates
+        const cmIdxShorthand = (await geoApi.spatialiteIndex({
+          geometryColumn: "cm_pts.shape",
+          action: '"check"',
+        })) as Record<string, unknown>;
+        expect(cmIdxShorthand["success"]).toBe(true);
+        expect(cmIdxShorthand["indexed"]).toBe(true);
+
+        const cmTxCoerced = (await geoApi.spatialiteTransform({
+          op: '"st-buffer"',
+          geom: { type: "Point", coordinates: ["0", "0"] },
+          distance: "0.01",
+          epsg: "4326",
+        })) as Record<string, unknown>;
+        expect(cmTxCoerced["success"]).toBe(true);
+        expect(cmTxCoerced["operation"]).toBe("buffer");
+        expect(String(cmTxCoerced["result"])).toContain("POLYGON");
+
+        // Direct MCP over McpServer rejects blank actions/columns, blank canonical overrides,
+        // quoted actions/ops, hyphenated st- ops, string-coerced numbers, and Code Mode shorthands
+        for (const gatedIdxArgs of [
+          { tableName: "cm_pts", action: "   " },
+          { tableName: "cm_pts", action: "" },
+          { tableName: "cm_pts", geometryColumn: "   ", action: "check" },
+          { tableName: "", tbl: "cm_pts", action: "check" },
+          { tableName: "cm_pts", schema: "", db: "main", action: "check" },
+          { tableName: "cm_pts", action: '"check"' },
+          { geometryColumn: "cm_pts.shape", action: "check" },
+          { tableName: "cm_pts.shape", action: "check" },
+        ]) {
+          const gatedIdxRes = parseMcpTextJson(
+            await client.callTool({
+              name: "sqlite_spatialite_index",
+              arguments: gatedIdxArgs,
+            }),
+          );
+          expect(gatedIdxRes["success"]).toBe(false);
+          expect(gatedIdxRes["code"]).toBe("VALIDATION_ERROR");
+          expect(gatedIdxRes["recoverable"]).toBe(false);
+        }
+
+        for (const gatedTxArgs of [
+          { operation: "", op: "centroid", geometry1: "POINT(0 0)" },
+          { operation: "centroid", geometry1: "POINT(0 0)", geometry2: "   " },
+          { operation: '"centroid"', geometry1: "POINT(0 0)" },
+          { operation: "st-buffer", geometry1: "POINT(0 0)", distance: 0.1 },
+          { operation: "buffer", geometry1: "POINT(0 0)", distance: "0.1" },
+          { operation: "buffer", geometry1: "POINT(0 0)", srid: "4326" },
+          { operation: "centroid", geometry1: { type: "Point", coordinates: ["1", "2"] } },
+        ]) {
+          const gatedTxRes = parseMcpTextJson(
+            await client.callTool({
+              name: "sqlite_spatialite_transform",
+              arguments: gatedTxArgs,
+            }),
+          );
+          expect(gatedTxRes["success"]).toBe(false);
+          expect(gatedTxRes["code"]).toBe("VALIDATION_ERROR");
+          expect(gatedTxRes["category"]).toBe("validation");
+        }
 
         // Existing literal dotted table must return VALIDATION_ERROR rather than splitting into table='dot' TABLE_NOT_FOUND
         await adapter.executeWriteQuery(

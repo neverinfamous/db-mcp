@@ -11,6 +11,7 @@ import {
 import { rowStringOrNull } from "../../../../utils/row-accessors.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
+  GeometryTransformCodeModeValidationSchema,
   GeometryTransformSchema,
   GeometryTransformValidationSchema,
   VALID_OPERATIONS,
@@ -28,6 +29,7 @@ function prepareGeometryInput(
   rawGeom: string,
   defaultSrid: number,
   sridWasExplicit: boolean,
+  isCodeMode: boolean,
 ): PreparedGeometryInput {
   const trimmed = rawGeom.trim();
   if (trimmed.startsWith("{")) {
@@ -44,7 +46,7 @@ function prepareGeometryInput(
         isRecord(parsed["geometry"])
       ) {
         geoJsonStr = JSON.stringify(
-          sanitizeGeoJsonGeometry(parsed["geometry"]),
+          sanitizeGeoJsonGeometry(parsed["geometry"], isCodeMode),
         );
       } else if (
         isRecord(parsed) &&
@@ -55,7 +57,7 @@ function prepareGeometryInput(
         const geometries: Record<string, unknown>[] = [];
         for (const feat of parsed["features"]) {
           if (isRecord(feat) && isRecord(feat["geometry"])) {
-            geometries.push(sanitizeGeoJsonGeometry(feat["geometry"]));
+            geometries.push(sanitizeGeoJsonGeometry(feat["geometry"], isCodeMode));
           } else if (isRecord(feat) && feat["geometry"] === null) {
             continue;
           } else {
@@ -67,14 +69,19 @@ function prepareGeometryInput(
           geoJsonStr = JSON.stringify(geometries[0]);
         } else if (geometries.length > 1) {
           geoJsonStr = JSON.stringify(
-            sanitizeGeoJsonGeometry({
-              type: "GeometryCollection",
-              geometries,
-            }),
+            sanitizeGeoJsonGeometry(
+              {
+                type: "GeometryCollection",
+                geometries,
+              },
+              isCodeMode,
+            ),
           );
         }
       } else if (isRecord(parsed)) {
-        geoJsonStr = JSON.stringify(sanitizeGeoJsonGeometry(parsed));
+        geoJsonStr = JSON.stringify(
+          sanitizeGeoJsonGeometry(parsed, isCodeMode),
+        );
       }
     } catch {
       // Let SpatiaLite GeomFromGeoJSON reject invalid JSON
@@ -137,7 +144,10 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const input = GeometryTransformValidationSchema.parse(params);
+        const isCodeMode = _context.isCodeMode === true;
+        const input = isCodeMode
+          ? GeometryTransformCodeModeValidationSchema.parse(params)
+          : GeometryTransformValidationSchema.parse(params);
         const sridWasExplicit = input.srid !== undefined;
         const distanceWasExplicit = input.distance !== undefined;
         const effectiveSrid = input.srid ?? 4326;
@@ -145,12 +155,17 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
 
         ensureSpatialite(adapter);
 
-        const rawOp = input.operation
-          .trim()
-          .replace(/^["'`[]|["'`\]]$/g, "")
-          .trim()
-          .toLowerCase();
-        const normalizedOp = rawOp.replace(/^st[_-]/, "");
+        const rawOp = (
+          isCodeMode
+            ? input.operation
+                .trim()
+                .replace(/^["'`[]|["'`\]]$/g, "")
+                .trim()
+            : input.operation.trim()
+        ).toLowerCase();
+        const normalizedOp = isCodeMode
+          ? rawOp.replace(/^st[_-]/, "")
+          : rawOp.replace(/^st_/, "");
 
         // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
         if (
@@ -174,6 +189,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
           input.geometry1,
           effectiveSrid,
           sridWasExplicit,
+          isCodeMode,
         );
         const g2 =
           input.geometry2 !== undefined
@@ -181,6 +197,7 @@ export function createGeometryTransformTool(adapter: NativeSqliteAdapter): ToolD
                 input.geometry2,
                 effectiveSrid,
                 sridWasExplicit,
+                isCodeMode,
               )
             : undefined;
 

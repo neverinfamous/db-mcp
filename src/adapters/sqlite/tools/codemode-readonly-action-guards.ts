@@ -23,7 +23,7 @@ import {
 } from "../schemas/admin/backup-analyze-preprocess.js";
 import { extractSafeAdminRecord } from "../schemas/admin/reindex-wal-preprocess.js";
 import { MigrationRollbackValidationSchema } from "../schemas/migration.js";
-import { SpatialIndexValidationSchema } from "../../sqlite-native/tools/spatialite/schemas.js";
+import { SpatialIndexCodeModeValidationSchema } from "../../sqlite-native/tools/spatialite/schemas.js";
 
 export function createWalReadonlyGuard(
   methodName: string,
@@ -73,7 +73,7 @@ export function createSpatialiteIndexReadonlyGuard(
       return Promise.resolve(createReadonlyViolationResponse(methodName));
     }
 
-    const parsed = SpatialIndexValidationSchema.safeParse(normalizedParams);
+    const parsed = SpatialIndexCodeModeValidationSchema.safeParse(normalizedParams);
     if (!parsed.success) {
       return Promise.resolve(createReadonlyViolationResponse(methodName));
     }

@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { nullToUndefined } from "../../../sqlite/schemas/core/queries-preprocess.js";
 import {
   coerceGeometryData,
   coerceNumber,
@@ -7,26 +6,50 @@ import {
   coerceSingleString,
 } from "./schema-coercers.js";
 import {
+  coerceDirectSpatialNumber,
+  directSpatialNullToUndefined,
+} from "./query-analysis-direct-preprocess.js";
+import {
+  coerceDirectGeometryData,
+  coerceDirectOptionalGeometryData,
+  preprocessGeometryTransformDirectInput,
+  preprocessSpatialIndexDirectInput,
+} from "./index-transform-direct-preprocess.js";
+import {
   coerceOptionalGeometryData,
   preprocessGeometryTransformInput,
   preprocessSpatialIndexInput,
 } from "./index-transform-preprocess.js";
 
 const optStr = (desc: string): z.ZodType<string | undefined> =>
-  z.preprocess(nullToUndefined, z.string().optional()).describe(desc);
+  z.preprocess(directSpatialNullToUndefined, z.string().optional()).describe(desc);
+
+const NonBlankDirectString = z.string().refine((val) => val.trim().length > 0, {
+  message: "Identifier cannot be empty or whitespace-only",
+});
+
+const NonBlankOptionalDirectString = z.preprocess(
+  directSpatialNullToUndefined,
+  NonBlankDirectString.optional(),
+);
 
 const optGeom = (
   desc: string,
 ): z.ZodType<string | Record<string, unknown> | undefined> =>
   z
     .preprocess(
-      nullToUndefined,
+      directSpatialNullToUndefined,
       z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
     )
     .describe(desc);
 
+const OptionalDirectNumber = z.preprocess(
+  coerceDirectSpatialNumber,
+  z.number().optional(),
+);
+
 const optNum = (desc: string): z.ZodType<number | undefined> =>
-  z.preprocess(coerceNumber, z.number().optional()).describe(desc);
+  OptionalDirectNumber.describe(desc);
 
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_spatialite_index`.
@@ -37,7 +60,7 @@ const optNum = (desc: string): z.ZodType<number | undefined> =>
 export const SpatialIndexSchema = z
   .object({
     tableName: optStr(
-      "Name of the spatial table (required unless provided via an alias or qualified geometryColumn)",
+      "Name of the spatial table (required unless provided via an alias)",
     ),
     table: optStr("Alias for tableName"),
     tbl: optStr("Alias for tableName"),
@@ -73,7 +96,21 @@ export const SpatialIndexSchema = z
   })
   .strict();
 
-const SpatialIndexPostPreprocessSchema = z
+const SpatialIndexDirectPostSchema = z
+  .object({
+    tableName: NonBlankDirectString,
+    geometryColumn: NonBlankOptionalDirectString,
+    action: NonBlankOptionalDirectString,
+    schema: NonBlankOptionalDirectString,
+  })
+  .strict();
+
+export const SpatialIndexValidationSchema = z.preprocess(
+  preprocessSpatialIndexDirectInput,
+  SpatialIndexDirectPostSchema,
+);
+
+const SpatialIndexCodeModePostSchema = z
   .object({
     tableName: z.string(),
     geometryColumn: z.preprocess(coerceOptionalString, z.string().optional()),
@@ -82,9 +119,9 @@ const SpatialIndexPostPreprocessSchema = z
   })
   .strict();
 
-export const SpatialIndexValidationSchema = z.preprocess(
+export const SpatialIndexCodeModeValidationSchema = z.preprocess(
   preprocessSpatialIndexInput,
-  SpatialIndexPostPreprocessSchema,
+  SpatialIndexCodeModePostSchema,
 );
 
 /**
@@ -148,7 +185,37 @@ export const GeometryTransformSchema = z
   })
   .strict();
 
-const GeometryTransformPostPreprocessSchema = z
+const GeometryTransformDirectPostSchema = z
+  .object({
+    operation: z.string(),
+    geometry1: z.preprocess(
+      coerceDirectGeometryData,
+      z
+        .string()
+        .max(50000, "WKT geometry exceeds maximum length of 50,000 characters"),
+    ),
+    geometry2: z.preprocess(
+      coerceDirectOptionalGeometryData,
+      z
+        .string()
+        .max(50000, "WKT geometry exceeds maximum length of 50,000 characters")
+        .optional(),
+    ),
+    distance: OptionalDirectNumber,
+    srid: z.preprocess(
+      coerceDirectSpatialNumber,
+      z.number().int().min(-1).max(9999999).optional(),
+    ),
+    simplifyTolerance: OptionalDirectNumber,
+  })
+  .strict();
+
+export const GeometryTransformValidationSchema = z.preprocess(
+  preprocessGeometryTransformDirectInput,
+  GeometryTransformDirectPostSchema,
+);
+
+const GeometryTransformCodeModePostSchema = z
   .object({
     operation: z.string(),
     geometry1: z.preprocess(
@@ -173,7 +240,7 @@ const GeometryTransformPostPreprocessSchema = z
   })
   .strict();
 
-export const GeometryTransformValidationSchema = z.preprocess(
+export const GeometryTransformCodeModeValidationSchema = z.preprocess(
   preprocessGeometryTransformInput,
-  GeometryTransformPostPreprocessSchema,
+  GeometryTransformCodeModePostSchema,
 );

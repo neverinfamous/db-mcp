@@ -113,6 +113,7 @@ function normalizeGeoJsonCoordinates(coords: unknown): unknown {
  */
 export function sanitizeGeoJsonGeometry(
   geom: Record<string, unknown>,
+  coerceCoords = true,
 ): Record<string, unknown> {
   const rawTypeVal = geom["type"];
   const typeVal =
@@ -134,7 +135,7 @@ export function sanitizeGeoJsonGeometry(
       if (!isRecord(g)) {
         throw new Error("Invalid geometry in GeometryCollection");
       }
-      const child = sanitizeGeoJsonGeometry(g);
+      const child = sanitizeGeoJsonGeometry(g, coerceCoords);
       const childType = child["type"];
       const coords = child["coordinates"];
       if (
@@ -185,7 +186,9 @@ export function sanitizeGeoJsonGeometry(
   }
   return {
     type: typeVal,
-    coordinates: normalizeGeoJsonCoordinates(geom["coordinates"]),
+    coordinates: coerceCoords
+      ? normalizeGeoJsonCoordinates(geom["coordinates"])
+      : geom["coordinates"],
   };
 }
 

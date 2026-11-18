@@ -4,8 +4,8 @@ import {
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { coerceGeometryData, coerceSingleString } from "./schema-coercers.js";
 import { deriveTableNameFromGeometryColumn } from "./table-helpers.js";
 import {
@@ -13,72 +13,18 @@ import {
   hasForbiddenContainerKey,
   resolveAliasGroup,
 } from "./query-analysis-preprocess.js";
-
-const INDEX_TABLE_ALIASES = [
-  "table",
-  "tbl",
-  "sourceTable",
-  "name",
-  "table_name",
-  "source_table",
-] as const;
-
-const INDEX_GEOM_COL_ALIASES = [
-  "geomColumn",
-  "column",
-  "col",
-  "geom",
-  "geometry",
-  "columnName",
-  "colName",
-  "geometry_column",
-  "geom_column",
-  "column_name",
-] as const;
-
-const INDEX_ACTION_ALIASES = [
-  "operation",
-  "op",
-  "act",
-  "mode",
-  "type",
-] as const;
-
-const SCHEMA_ALIASES = ["database", "db", "alias"] as const;
-
-const TRANSFORM_OP_ALIASES = ["op", "type", "action", "mode"] as const;
-
-const TRANSFORM_GEOM1_ALIASES = [
-  "geometry",
-  "geom",
-  "geom1",
-  "wkt",
-  "wkt1",
-  "geojson",
-  "geojson1",
-  "geometry_1",
-  "wkt_1",
-  "geojson_1",
-] as const;
-
-const TRANSFORM_GEOM2_ALIASES = [
-  "geom2",
-  "wkt2",
-  "geojson2",
-  "other",
-  "target",
-  "otherGeometry",
-  "targetGeometry",
-  "geometry_2",
-  "wkt_2",
-  "geojson_2",
-  "other_geometry",
-  "target_geometry",
-] as const;
-
-const TRANSFORM_DISTANCE_ALIASES = ["radius", "width", "tolerance"] as const;
-const TRANSFORM_SRID_ALIASES = ["epsg", "crs", "srs"] as const;
-const TRANSFORM_SIMPLIFY_ALIASES = ["simplify", "simplify_tolerance"] as const;
+import { SCHEMA_ALIASES } from "./query-analysis-direct-preprocess.js";
+import {
+  INDEX_ACTION_ALIASES,
+  INDEX_GEOM_COL_ALIASES,
+  INDEX_TABLE_ALIASES,
+  TRANSFORM_DISTANCE_ALIASES,
+  TRANSFORM_GEOM1_ALIASES,
+  TRANSFORM_GEOM2_ALIASES,
+  TRANSFORM_OP_ALIASES,
+  TRANSFORM_SIMPLIFY_ALIASES,
+  TRANSFORM_SRID_ALIASES,
+} from "./index-transform-direct-preprocess.js";
 
 function isSetObject(val: unknown): val is object & Iterable<unknown> {
   return (
@@ -99,12 +45,18 @@ function isUnsetValue(val: unknown): boolean {
  * Recursively reject non-plain objects, dirty containers, Symbol keys, and
  * prototype-pollution own properties inside nested values (including GeoJSON).
  */
-function hasUnsafeOrDirtyNestedValue(val: unknown): boolean {
+function hasUnsafeOrDirtyNestedValue(
+  val: unknown,
+  seen = new WeakSet(),
+): boolean {
   if (typeof val === "symbol" || typeof val === "function") {
     return true;
   }
   if (typeof val !== "object" || val === null) {
     return false;
+  }
+  if (seen.has(val)) {
+    return true;
   }
   if (isSetObject(val)) {
     if (
@@ -113,11 +65,14 @@ function hasUnsafeOrDirtyNestedValue(val: unknown): boolean {
     ) {
       return true;
     }
+    seen.add(val);
     for (const item of val) {
-      if (hasUnsafeOrDirtyNestedValue(item)) {
+      if (hasUnsafeOrDirtyNestedValue(item, seen)) {
+        seen.delete(val);
         return true;
       }
     }
+    seen.delete(val);
     return false;
   }
   if (Array.isArray(val)) {
@@ -127,7 +82,10 @@ function hasUnsafeOrDirtyNestedValue(val: unknown): boolean {
     ) {
       return true;
     }
-    return val.some((item) => hasUnsafeOrDirtyNestedValue(item));
+    seen.add(val);
+    const dirty = val.some((item) => hasUnsafeOrDirtyNestedValue(item, seen));
+    seen.delete(val);
+    return dirty;
   }
   if (
     !isPlainZeroArgObject(val) ||
@@ -136,7 +94,12 @@ function hasUnsafeOrDirtyNestedValue(val: unknown): boolean {
   ) {
     return true;
   }
-  return Object.values(val).some((v) => hasUnsafeOrDirtyNestedValue(v));
+  seen.add(val);
+  const dirty = Object.values(val).some((v) =>
+    hasUnsafeOrDirtyNestedValue(v, seen),
+  );
+  seen.delete(val);
+  return dirty;
 }
 
 function extractSafeIndexTransformRecord(rawVal: unknown): unknown {

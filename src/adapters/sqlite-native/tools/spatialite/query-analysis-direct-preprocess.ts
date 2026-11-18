@@ -261,7 +261,7 @@ export const coerceDirectSpatialParams = (val: unknown): unknown => {
   return INVALID_SPATIAL_DIRECT_INPUT;
 };
 
-const extractSafeDirectSpatialRecord = (rawVal: unknown): unknown => {
+export const extractSafeDirectSpatialRecord = (rawVal: unknown): unknown => {
   if (rawVal === undefined) {
     return {};
   }
@@ -286,7 +286,7 @@ const extractSafeDirectSpatialRecord = (rawVal: unknown): unknown => {
   return copy;
 };
 
-const omitNullishDocumentedKeys = (
+export const omitNullishDocumentedKeys = (
   obj: Record<string, unknown>,
   documentedKeys: readonly string[],
 ): Record<string, unknown> => {
@@ -305,7 +305,7 @@ const omitNullishDocumentedKeys = (
   return copy;
 };
 
-const resolveDirectAliasGroup = (
+export const resolveDirectAliasGroup = (
   record: Record<string, unknown>,
   canonical: string,
   aliases: readonly string[],

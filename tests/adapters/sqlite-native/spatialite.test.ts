@@ -998,9 +998,18 @@ describe("createSpatialIndexTool", () => {
       }
       return Promise.resolve({ rows: [] });
     });
-    const orphanColRes = (await createSpatialIndexTool(orphanColAdapter).handler(
+    const directQuotedActionRes = (await createSpatialIndexTool(
+      orphanColAdapter,
+    ).handler(
       { tableName: "places", geometryColumn: "geom", action: '"check"' },
       ctx,
+    )) as any;
+    expect(directQuotedActionRes.success).toBe(false);
+    expect(directQuotedActionRes.code).toBe("VALIDATION_ERROR");
+
+    const orphanColRes = (await createSpatialIndexTool(orphanColAdapter).handler(
+      { tableName: "places", geometryColumn: "geom", action: '"check"' },
+      codeModeCtx,
     )) as any;
     expect(orphanColRes.success).toBe(false);
     expect(orphanColRes.code).toBe("COLUMN_NOT_FOUND");
@@ -1031,9 +1040,16 @@ describe("createSpatialIndexTool", () => {
       ["places", "location_pt"],
     );
 
-    const emptyDefaultsRes = (await aliasIdxTool.handler(
+    const directEmptyDefaultsRejected = (await aliasIdxTool.handler(
       { tableName: "places", geometryColumn: "   ", action: "" },
       ctx,
+    )) as any;
+    expect(directEmptyDefaultsRejected.success).toBe(false);
+    expect(directEmptyDefaultsRejected.code).toBe("VALIDATION_ERROR");
+
+    const emptyDefaultsRes = (await aliasIdxTool.handler(
+      { tableName: "places", geometryColumn: "   ", action: "" },
+      codeModeCtx,
     )) as any;
     expect(emptyDefaultsRes.success).toBe(true);
     expect(emptyDefaultsRes.action).toBe("create");
@@ -1103,10 +1119,17 @@ describe("createSpatialIndexTool", () => {
       'DROP TABLE IF EXISTS "main"."idx_places_geom"',
     );
 
-    // 7. Omitted tableName derivation from 2-part/3-part geometryColumn shorthand
-    const omitTblIdxRes = (await aliasIdxTool.handler(
+    // 7. Omitted tableName derivation from 2-part/3-part geometryColumn shorthand (Code Mode only)
+    const directOmitTblRejected = (await aliasIdxTool.handler(
       { geometryColumn: "main.places.location_pt", action: "check" },
       ctx,
+    )) as any;
+    expect(directOmitTblRejected.success).toBe(false);
+    expect(directOmitTblRejected.code).toBe("VALIDATION_ERROR");
+
+    const omitTblIdxRes = (await aliasIdxTool.handler(
+      { geometryColumn: "main.places.location_pt", action: "check" },
+      codeModeCtx,
     )) as any;
     expect(omitTblIdxRes.success).toBe(true);
     expect(omitTblIdxRes.action).toBe("check");
@@ -1116,7 +1139,7 @@ describe("createSpatialIndexTool", () => {
     );
 
     // 8. 1-element Set/Array unwrapping, empty collection defaults, and Code Mode leading options/placeholder normalization
-    const setIdxRes = (await aliasIdxTool.handler(
+    const directSetIdxRejected = (await aliasIdxTool.handler(
       new Set([
         {
           tableName: new Set(["places"]),
@@ -1126,6 +1149,20 @@ describe("createSpatialIndexTool", () => {
         },
       ]),
       ctx,
+    )) as any;
+    expect(directSetIdxRejected.success).toBe(false);
+    expect(directSetIdxRejected.code).toBe("VALIDATION_ERROR");
+
+    const setIdxRes = (await aliasIdxTool.handler(
+      new Set([
+        {
+          tableName: new Set(["places"]),
+          geometryColumn: [],
+          action: new Set(["check"]),
+          schema: ["main"],
+        },
+      ]),
+      codeModeCtx,
     )) as any;
     expect(setIdxRes.success).toBe(true);
     expect(setIdxRes.action).toBe("check");
@@ -2082,7 +2119,24 @@ describe("createGeometryTransformTool", () => {
     expect(simpFallback.operation).toBe("simplify");
     expect(simpFallback.result).toBe("POLYGON((0 0, 1 1, 1 0, 0 0))");
 
-    // GeoJSON Feature object input with radius alias
+    // Direct MCP rejects string-coerced radius/simplify, while Code Mode preserves them
+    const directStrNumRejected = (await tool.handler(
+      {
+        type: "BUFFER",
+        geometry: {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [0, 0] },
+          properties: {},
+        },
+        radius: "1",
+        simplify: "0.1",
+      },
+      ctx,
+    )) as any;
+    expect(directStrNumRejected.success).toBe(false);
+    expect(directStrNumRejected.code).toBe("VALIDATION_ERROR");
+
+    // GeoJSON Feature object input with radius alias (Code Mode string-coerced numbers)
     adapter.executeReadQuery.mockResolvedValueOnce({
       rows: [{ result: "POLYGON((1 0, 0 -1, -1 0, 0 1, 1 0))" }],
     });
@@ -2097,7 +2151,7 @@ describe("createGeometryTransformTool", () => {
         radius: "1",
         simplify: "0.1",
       },
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(geojsonRes.success).toBe(true);
     expect(geojsonRes.operation).toBe("buffer");
@@ -2217,7 +2271,20 @@ describe("createGeometryTransformTool", () => {
     expect(invalidEwktSridRes.code).toBe("VALIDATION_ERROR");
     expect(String(invalidEwktSridRes.error)).toContain("Invalid EWKT SRID");
 
-    // Coerce BigInt, numeric-string, and -0 coordinates in GeoJSON geometry objects
+    // Coerce BigInt, numeric-string, and -0 coordinates in GeoJSON geometry objects (Code Mode only)
+    const directBigIntCoordsRejected = (await tool.handler(
+      {
+        operation: "centroid",
+        geometry1: {
+          type: "Point",
+          coordinates: [10n, "-20", -0],
+        },
+      },
+      ctx,
+    )) as any;
+    expect(directBigIntCoordsRejected.success).toBe(false);
+    expect(directBigIntCoordsRejected.code).toBe("VALIDATION_ERROR");
+
     adapter.executeReadQuery.mockResolvedValueOnce({
       rows: [{ result: "POINT(10 20)" }],
     });
@@ -2229,7 +2296,7 @@ describe("createGeometryTransformTool", () => {
           coordinates: [10n, "-20", -0],
         },
       },
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(bigIntCoordsRes.success).toBe(true);
     expect(adapter.executeReadQuery).toHaveBeenLastCalledWith(
@@ -2238,6 +2305,21 @@ describe("createGeometryTransformTool", () => {
     );
 
     // 1-element Set/Array unwrapping, blank/empty-collection geometry2 coercion, case-insensitive GeoJSON type, and Code Mode leading options/placeholder
+    const directSetTransRejected = (await tool.handler(
+      new Set([
+        {
+          operation: new Set(["centroid"]),
+          geometry1: [{ type: "point", coordinates: [1, 2] }],
+          geometry2: "   ",
+          distance: null,
+          srid: new Set([4326]),
+        },
+      ]),
+      ctx,
+    )) as any;
+    expect(directSetTransRejected.success).toBe(false);
+    expect(directSetTransRejected.code).toBe("VALIDATION_ERROR");
+
     adapter.executeReadQuery.mockResolvedValueOnce({
       rows: [{ result: "POINT(1 2)" }],
     });
@@ -2251,7 +2333,7 @@ describe("createGeometryTransformTool", () => {
           srid: new Set([4326]),
         },
       ]),
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(setTransRes.success).toBe(true);
     expect(setTransRes.operation).toBe("centroid");
@@ -2266,7 +2348,7 @@ describe("createGeometryTransformTool", () => {
         geometry1: ["POINT(0 0)"],
         geometry2: [],
       },
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(blankG2BinRes.success).toBe(false);
     expect(blankG2BinRes.code).toBe("VALIDATION_ERROR");

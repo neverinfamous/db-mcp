@@ -48,8 +48,10 @@ export {
 export {
   SpatialIndexSchema,
   SpatialIndexValidationSchema,
+  SpatialIndexCodeModeValidationSchema,
   GeometryTransformSchema,
   GeometryTransformValidationSchema,
+  GeometryTransformCodeModeValidationSchema,
 } from "./index-transform-schemas.js";
 
 export {

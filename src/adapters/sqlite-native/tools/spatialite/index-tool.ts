@@ -15,37 +15,20 @@ import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
   formatHandlerError,
   ValidationError,
-  ResourceNotFoundError,
   InternalError,
 } from "../../../../utils/errors/index.js";
 import { createReadonlyViolationResponse } from "../../../../codemode/readonly-context.js";
 import { write } from "../../../../utils/annotations.js";
+import { unquoteIdentifier } from "../../../../utils/index.js";
 import {
-  validateIdentifier,
-  parseTableReference,
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
-import {
+  SpatialIndexCodeModeValidationSchema,
   SpatialIndexSchema,
   SpatialIndexValidationSchema,
   VALID_INDEX_ACTIONS,
 } from "./schemas.js";
 import { ensureSpatialite } from "./loader.js";
 import { SpatialiteIndexOutputSchema } from "../../../sqlite/schemas/index.js";
-import {
-  detectRegisteredGeometryColumn,
-  trySplitTableAndColumnShorthand,
-} from "./identifiers.js";
-import {
-  getKnownSchemas,
-  getSpatialTableColumnNames,
-  literalTableExists,
-} from "./analysis-targets.js";
-import {
-  normalizeSpatialColumnName,
-  normalizeSpatialTableName,
-} from "./table-helpers.js";
+import { resolveSpatialIndexTarget } from "./index-target.js";
 
 /**
  * Spatial index management
@@ -64,12 +47,17 @@ export function createSpatialIndexTool(
     annotations: write("SpatiaLite Index"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = SpatialIndexValidationSchema.parse(params);
+        const isCodeMode = _context.isCodeMode === true;
+        const input = isCodeMode
+          ? SpatialIndexCodeModeValidationSchema.parse(params)
+          : SpatialIndexValidationSchema.parse(params);
         if (input.schema !== undefined) {
           const trimmedSchema = input.schema.trim();
-          const normSchema = unquoteIdentifier(trimmedSchema)
-            .trim()
-            .toLowerCase();
+          const normSchema = (
+            isCodeMode
+              ? unquoteIdentifier(trimmedSchema).trim()
+              : trimmedSchema
+          ).toLowerCase();
           if (trimmedSchema === "" || normSchema === "") {
             throw new ValidationError(
               `Invalid identifier: schema cannot be empty.`,
@@ -83,74 +71,15 @@ export function createSpatialIndexTool(
             );
           }
         }
-        let rawGeometryColumnProvided = input.geometryColumn !== undefined;
         const actionInput = input.action ?? "create";
-        const normalizedAction = unquoteIdentifier(actionInput.trim())
-          .trim()
-          .toLowerCase();
+        const normalizedAction = (
+          isCodeMode
+            ? unquoteIdentifier(actionInput.trim()).trim()
+            : actionInput.trim()
+        ).toLowerCase();
 
         if (_context.readonly === true && normalizedAction !== "check") {
           return createReadonlyViolationResponse("spatialiteIndex");
-        }
-
-        ensureSpatialite(adapter);
-
-        let rawTableInput = input.tableName;
-        let rawGeomColInput = input.geometryColumn ?? "geom";
-        const shorthandSplit = await trySplitTableAndColumnShorthand(adapter, rawTableInput);
-        if (
-          shorthandSplit !== null &&
-          (!rawGeometryColumnProvided ||
-            normalizeSpatialColumnName(rawGeomColInput, normalizeSpatialTableName(shorthandSplit.table)).toLowerCase() === shorthandSplit.column.toLowerCase())
-        ) {
-          rawTableInput = shorthandSplit.table;
-          rawGeomColInput = shorthandSplit.column;
-          rawGeometryColumnProvided = true;
-        }
-
-        let tableName = normalizeSpatialTableName(rawTableInput);
-        const parsedTableRef = parseTableReference(tableName);
-        if (
-          parsedTableRef.schema !== undefined &&
-          parsedTableRef.schema.toLowerCase() !== "main" &&
-          !(await literalTableExists(adapter, tableName))
-        ) {
-          const schemaLower = parsedTableRef.schema.toLowerCase();
-          const knownSchemas =
-            schemaLower === "temp"
-              ? ["main", "temp"]
-              : await getKnownSchemas(adapter);
-          if (
-            !knownSchemas.includes(schemaLower) &&
-            parsedTableRef.table.trim() !== "" &&
-            !parsedTableRef.table.includes(".") &&
-            (!rawGeometryColumnProvided ||
-              normalizeSpatialColumnName(rawGeomColInput, parsedTableRef.schema).toLowerCase() === parsedTableRef.table.toLowerCase())
-          ) {
-            tableName = parsedTableRef.schema;
-            rawGeomColInput = parsedTableRef.table;
-            rawGeometryColumnProvided = true;
-          } else {
-            throw new ValidationError(
-              `Invalid identifier "${tableName}": SpatiaLite spatial indexes are only supported in the 'main' schema.`,
-              "VALIDATION_ERROR",
-            );
-          }
-        }
-        let geometryColumn = normalizeSpatialColumnName(
-          rawGeomColInput,
-          tableName,
-        );
-
-        // Validate names
-        // Use canonical identifier validation (CWE-89 remediation)
-        try {
-          validateIdentifier(tableName);
-        } catch (e) {
-          throw new ValidationError(
-            e instanceof Error ? e.message : "Invalid identifier",
-            "VALIDATION_ERROR"
-          );
         }
 
         // Handler-level enum validation (schema uses z.string() to avoid silent coercion)
@@ -159,113 +88,19 @@ export function createSpatialIndexTool(
         ) {
           throw new ValidationError(
             `Invalid action: '${actionInput.substring(0, 50)}'. Must be one of: ${VALID_INDEX_ACTIONS.join(", ")}`,
-            "VALIDATION_ERROR"
+            "VALIDATION_ERROR",
           );
         }
 
-        // Validate geometry column name (CWE-89 remediation — M-1a)
-        try {
-          validateIdentifier(geometryColumn);
-        } catch (e) {
-          throw new ValidationError(
-            e instanceof Error ? e.message : "Invalid identifier",
-            "VALIDATION_ERROR"
-          );
-        }
+        ensureSpatialite(adapter);
 
-        // Validate table exists before attempting index operations
-        const tableCheck = await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type='table' AND LOWER(name) = LOWER(?)`,
-          [tableName],
-        );
-        if (!tableCheck.rows || tableCheck.rows.length === 0) {
-          throw new ResourceNotFoundError(
-            `Table '${tableName}' does not exist`,
-            "TABLE_NOT_FOUND",
-            {
-              resourceType: "table",
-              resourceName: tableName,
-            },
-          );
-        }
-
-        // Helper: get geometry column info
-        const getGeoColumn = async (
-          colName: string,
-        ): Promise<Record<string, unknown> | undefined> => {
-          const check = await adapter.executeReadQuery(
-            `SELECT spatial_index_enabled FROM geometry_columns WHERE LOWER(f_table_name) = LOWER(?) AND LOWER(f_geometry_column) = LOWER(?)`,
-            [tableName, colName],
-          );
-          return check.rows?.[0];
-        };
-
-        let geoCol = await getGeoColumn(geometryColumn);
-        if (!geoCol && !rawGeometryColumnProvided) {
-          const detectedCol = await detectRegisteredGeometryColumn(
+        const { tableName, geometryColumn, geoCol } =
+          await resolveSpatialIndexTarget(
             adapter,
-            {
-              sqlExpr: `"main".${quoteSingleIdentifier(tableName)}`,
-              canonicalKey: `main.${tableName.toLowerCase()}`,
-              pragmaTable: tableName,
-              pragmaSchema: "main",
-              hasExplicitSchema: true,
-            },
-            geometryColumn,
-            getSpatialTableColumnNames,
+            input.tableName,
+            input.geometryColumn,
+            isCodeMode,
           );
-          if (detectedCol !== undefined) {
-            const candidateCol = normalizeSpatialColumnName(
-              detectedCol,
-              tableName,
-            );
-            try {
-              validateIdentifier(candidateCol);
-            } catch (e) {
-              throw new ValidationError(
-                e instanceof Error ? e.message : "Invalid identifier",
-                "VALIDATION_ERROR",
-              );
-            }
-            geometryColumn = candidateCol;
-            geoCol = await getGeoColumn(geometryColumn);
-          }
-        }
-        if (!geoCol) {
-          throw new ResourceNotFoundError(
-            `Geometry column '${geometryColumn}' not found in table '${tableName}' or not registered as a spatial column`,
-            "COLUMN_NOT_FOUND",
-            {
-              resourceType: "column",
-              resourceName: geometryColumn,
-            },
-          );
-        }
-
-        // Verify the physical geometry column actually exists on main.<tableName>
-        // (guards against orphaned geometry_columns metadata if the column was dropped)
-        const colInfo = await adapter.executeReadQuery(
-          `SELECT name FROM pragma_table_info(?, 'main')`,
-          [tableName],
-        );
-        if (
-          colInfo.rows !== undefined &&
-          colInfo.rows.length > 0 &&
-          !colInfo.rows.some(
-            (r) =>
-              typeof r["name"] === "string" &&
-              r["name"].toLowerCase() === geometryColumn.toLowerCase(),
-          )
-        ) {
-          throw new ResourceNotFoundError(
-            `Geometry column '${geometryColumn}' does not exist in table '${tableName}' (orphaned spatial metadata in geometry_columns)`,
-            "COLUMN_NOT_FOUND",
-            {
-              resourceType: "column",
-              resourceName: geometryColumn,
-            },
-          );
-        }
 
         const indexExists = (): boolean => {
           const val = geoCol["spatial_index_enabled"];
