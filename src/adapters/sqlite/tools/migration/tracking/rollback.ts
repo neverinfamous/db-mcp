@@ -5,6 +5,7 @@ import type {
 } from "../../../../../types/index.js";
 import { write } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import { createReadonlyViolationResponse } from "../../../../../codemode/readonly-context.js";
 import {
   MigrationRollbackSchema,
   MigrationRollbackValidationSchema,
@@ -35,6 +36,10 @@ export function createMigrationRollbackTool(
       const releaseLock = await migrationMutex.acquire();
       try {
         const input = MigrationRollbackValidationSchema.parse(params);
+
+        if (_context.readonly === true && input.dryRun !== true) {
+          return createReadonlyViolationResponse("migrationRollback");
+        }
 
         if (!(await isMigrationTableInitialized(adapter))) {
           return {

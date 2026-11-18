@@ -8,11 +8,13 @@
  * - Reads tool definitions from the adapter
  * - Groups tools by their `group` property
  * - Converts tool names to camelCase method names
- * - Creates proxy methods that normalize positional args and call handlers
+ * - Creates proxy methods that normalize positional args, enforce scopes/readonly,
+ *   wire AuditInterceptor (for pre-mutation DDL snapshots & audit trails), and call handlers
  * - Exposes `help()` at top level and per-group for discoverability
  */
 
 import type { ToolDefinition, RequestContext } from "../types/index.js";
+import type { AuditInterceptor } from "../audit/interceptor.js";
 import type { ApiBindings, ApiBindingFn } from "./types.js";
 import { buildProgressContext, sendProgress } from "../utils/progress-utils.js";
 import {
@@ -27,33 +29,30 @@ import {
   AuthorizationError,
 } from "../utils/errors/index.js";
 import { normalizeParams } from "./normalization/index.js";
+import { runInReadonlyContext } from "./readonly-context.js";
+
+export interface SqliteApiOptions {
+  /** Whether execution is restricted to read-only operations */
+  readonly?: boolean | undefined;
+  /** Optional audit interceptor for per-tool audit logs and pre-mutation DDL snapshots */
+  auditInterceptor?: AuditInterceptor | null | undefined;
+  /** Unfiltered adapter tools used to attach structured scope-denial stubs on stripped methods/groups */
+  allCandidateTools?: ToolDefinition[] | undefined;
+}
 
 /**
  * Convert tool name to camelCase method name.
- *
- * Examples:
- *   sqlite_read_query (core) → readQuery
- *   sqlite_json_extract (json) → extract
- *   sqlite_stats_basic (stats) → statsBasic
- *   sqlite_vector_search (vector) → search
- *   sqlite_geo_distance (geo) → distance
- *   sqlite_backup (admin) → backup
- *   sqlite_transaction_begin (admin) → transactionBegin
- *   sqlite_transaction_begin (transactions) → begin
  */
 export function toolNameToMethodName(
   toolName: string,
   groupName: string,
 ): string {
-  // Remove sqlite_ prefix
   let name = toolName.replace(/^sqlite_/, "");
 
-  // Normalize WASM stats_window* tool names (e.g., sqlite_stats_windowRank → windowRank)
   if (groupName === "stats" && name.startsWith("stats_window")) {
     name = name.substring("stats_".length);
   }
 
-  // For groups not in KEEP_PREFIX_GROUPS, strip the group prefix
   if (!KEEP_PREFIX_GROUPS.has(groupName)) {
     const groupPrefix = GROUP_PREFIX_MAP[groupName] ?? groupName + "_";
     if (name.startsWith(groupPrefix) && groupPrefix !== "") {
@@ -61,7 +60,6 @@ export function toolNameToMethodName(
     }
   }
 
-  // Convert snake_case to camelCase
   return name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
 }
 
@@ -69,7 +67,6 @@ export function toolNameToMethodName(
 // Group API Factory
 // =============================================================================
 
-/** Type alias for group API record */
 type GroupApiRecord = Record<string, ApiBindingFn>;
 
 const ALIASES_WITH_CUSTOM_NORMALIZATION = new Set([
@@ -91,6 +88,22 @@ const ALIASES_WITH_CUSTOM_NORMALIZATION = new Set([
   "toLowerCase",
 ]);
 
+function createScopeDeniedStub(toolName: string): ApiBindingFn {
+  return () =>
+    Promise.resolve(
+      formatHandlerError(
+        new AuthorizationError(
+          `Forbidden: Required scope for tool '${toolName}' not granted.`,
+          "INSUFFICIENT_SCOPE",
+          {
+            suggestion:
+              "Authenticate with a token granting the required scope (read < write < admin).",
+          },
+        ),
+      ),
+    );
+}
+
 /**
  * Create a group API from tool definitions.
  * Each tool becomes a method on the group object.
@@ -99,9 +112,15 @@ function createGroupApi(
   groupName: string,
   tools: ToolDefinition[],
   baseContext?: RequestContext,
-): GroupApiRecord {
+  options?: SqliteApiOptions,
+  deniedTools?: ToolDefinition[],
+): { api: GroupApiRecord; discoverableMethods: Set<string> } {
   const api: GroupApiRecord = {};
+  const discoverableMethods = new Set<string>();
   const toolByCanonicalName = new Map<string, ToolDefinition>();
+  const isReadonly =
+    options?.readonly === true || baseContext?.readonly === true;
+  const auditInterceptor = options?.auditInterceptor ?? null;
 
   const createBoundMethod =
     (invokedName: string, tool: ToolDefinition): ApiBindingFn =>
@@ -113,6 +132,7 @@ function createGroupApi(
           ) {
             throw new AuthorizationError(
               `Forbidden: Required scope for tool '${tool.name}' not granted.`,
+              "INSUFFICIENT_SCOPE",
             );
           }
         }
@@ -123,6 +143,7 @@ function createGroupApi(
           timestamp: baseContext?.timestamp ?? new Date(),
           requestId: baseContext?.requestId ?? crypto.randomUUID(),
           isCodeMode: true,
+          ...(isReadonly ? { readonly: true } : {}),
         };
         if (baseContext?.server !== undefined)
           context.server = baseContext.server;
@@ -132,9 +153,21 @@ function createGroupApi(
         if (baseContext?.clientIp !== undefined)
           context.clientIp = baseContext.clientIp;
 
-        const result = await tool.handler(normalizedParams, context);
+        const invokeHandler = (): Promise<unknown> =>
+          isReadonly
+            ? runInReadonlyContext(() => tool.handler(normalizedParams, context))
+            : tool.handler(normalizedParams, context);
 
-        return result;
+        if (auditInterceptor !== null) {
+          return await auditInterceptor.around(
+            tool.name,
+            normalizedParams,
+            context.requestId,
+            invokeHandler,
+          );
+        }
+
+        return await invokeHandler();
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -144,13 +177,14 @@ function createGroupApi(
     const methodName = toolNameToMethodName(tool.name, groupName);
     toolByCanonicalName.set(methodName, tool);
     api[methodName] = createBoundMethod(methodName, tool);
+    discoverableMethods.add(methodName);
   }
 
-  // Add method aliases
   const aliases = METHOD_ALIASES[groupName];
   if (aliases) {
     for (const [aliasName, canonicalName] of Object.entries(aliases)) {
       if (api[canonicalName] !== undefined) {
+        discoverableMethods.add(aliasName);
         const targetTool = toolByCanonicalName.get(canonicalName);
         if (
           targetTool !== undefined &&
@@ -164,18 +198,29 @@ function createGroupApi(
     }
   }
 
-  // Add help() for discoverability
+  // Attach structured scope-denial stubs for tools stripped by OAuth scopes
+  // so calling e.g. sqlite.admin.vacuum() under `write` scope returns a
+  // structured AuthorizationError instead of throwing TypeError on undefined.
+  if (deniedTools !== undefined && deniedTools.length > 0) {
+    for (const denied of deniedTools) {
+      const deniedMethod = toolNameToMethodName(denied.name, groupName);
+      api[deniedMethod] ??= createScopeDeniedStub(denied.name);
+      if (aliases) {
+        for (const [aliasName, canonicalName] of Object.entries(aliases)) {
+          if (canonicalName === deniedMethod) {
+            api[aliasName] ??= createScopeDeniedStub(denied.name);
+          }
+        }
+      }
+    }
+  }
+
   api["help"] = (): Promise<{
     group: string;
     methods: string[];
     examples: string[];
   }> => {
-    const methods: string[] = [];
-    for (const k in api) {
-      if (k !== "help") methods.push(k);
-    }
-    methods.sort();
-
+    const methods = [...discoverableMethods].sort();
     return Promise.resolve({
       group: groupName,
       methods,
@@ -183,12 +228,28 @@ function createGroupApi(
     });
   };
 
-  return api;
+  return { api, discoverableMethods };
 }
 
 // =============================================================================
 // SqliteApi Class
 // =============================================================================
+
+const ALL_API_GROUPS = [
+  "core",
+  "json",
+  "text",
+  "stats",
+  "vector",
+  "admin",
+  "transactions",
+  "geo",
+  "introspection",
+  "migration",
+  "schema",
+  "performance",
+  "monitoring",
+] as const;
 
 /**
  * Main API class exposing all SQLite tool groups.
@@ -210,87 +271,64 @@ export class SqliteApi {
   readonly monitoring: GroupApiRecord;
 
   private readonly toolsByGroup: Map<string, ToolDefinition[]>;
+  private readonly deniedToolsByGroup: Map<string, ToolDefinition[]>;
+  private readonly discoverableByGroup: Map<string, Set<string>>;
   private readonly baseContext: RequestContext | undefined;
 
-  constructor(tools: ToolDefinition[], baseContext?: RequestContext) {
+  constructor(
+    tools: ToolDefinition[],
+    baseContext?: RequestContext,
+    options?: SqliteApiOptions,
+  ) {
     this.baseContext = baseContext;
-    // Group tools by their group property
     this.toolsByGroup = new Map();
-    for (const tool of tools) {
-      // Skip codemode tools (no recursion)
-      if (tool.group === "codemode") continue;
+    this.deniedToolsByGroup = new Map();
+    this.discoverableByGroup = new Map();
 
+    const accessibleNames = new Set(tools.map((t) => t.name));
+
+    for (const tool of tools) {
+      if (tool.group === "codemode") continue;
       const existing = this.toolsByGroup.get(tool.group) ?? [];
       existing.push(tool);
       this.toolsByGroup.set(tool.group, existing);
     }
 
-    // Create group-specific APIs for all groups
-    this.core = createGroupApi(
-      "core",
-      this.toolsByGroup.get("core") ?? [],
-      baseContext,
-    );
-    this.json = createGroupApi(
-      "json",
-      this.toolsByGroup.get("json") ?? [],
-      baseContext,
-    );
-    this.text = createGroupApi(
-      "text",
-      this.toolsByGroup.get("text") ?? [],
-      baseContext,
-    );
-    this.stats = createGroupApi(
-      "stats",
-      this.toolsByGroup.get("stats") ?? [],
-      baseContext,
-    );
-    this.vector = createGroupApi(
-      "vector",
-      this.toolsByGroup.get("vector") ?? [],
-      baseContext,
-    );
-    this.admin = createGroupApi(
-      "admin",
-      this.toolsByGroup.get("admin") ?? [],
-      baseContext,
-    );
-    this.transactions = createGroupApi(
-      "transactions",
-      this.toolsByGroup.get("transactions") ?? [],
-      baseContext,
-    );
-    this.geo = createGroupApi(
-      "geo",
-      this.toolsByGroup.get("geo") ?? [],
-      baseContext,
-    );
-    this.introspection = createGroupApi(
-      "introspection",
-      this.toolsByGroup.get("introspection") ?? [],
-      baseContext,
-    );
-    this.migration = createGroupApi(
-      "migration",
-      this.toolsByGroup.get("migration") ?? [],
-      baseContext,
-    );
-    this.schema = createGroupApi(
-      "schema",
-      this.toolsByGroup.get("schema") ?? [],
-      baseContext,
-    );
-    this.performance = createGroupApi(
-      "performance",
-      this.toolsByGroup.get("performance") ?? [],
-      baseContext,
-    );
-    this.monitoring = createGroupApi(
-      "monitoring",
-      this.toolsByGroup.get("monitoring") ?? [],
-      baseContext,
-    );
+    if (options?.allCandidateTools !== undefined) {
+      for (const candidate of options.allCandidateTools) {
+        if (candidate.group === "codemode") continue;
+        if (accessibleNames.has(candidate.name)) continue;
+        const existing = this.deniedToolsByGroup.get(candidate.group) ?? [];
+        existing.push(candidate);
+        this.deniedToolsByGroup.set(candidate.group, existing);
+      }
+    }
+
+    const buildGroup = (groupName: string): GroupApiRecord => {
+      const built = createGroupApi(
+        groupName,
+        this.toolsByGroup.get(groupName) ?? [],
+        baseContext,
+        options,
+        this.deniedToolsByGroup.get(groupName),
+      );
+      this.discoverableByGroup.set(groupName, built.discoverableMethods);
+      return built.api;
+    };
+
+    this.core = buildGroup("core");
+    this.json = buildGroup("json");
+    this.text = buildGroup("text");
+    this.stats = buildGroup("stats");
+    this.vector = buildGroup("vector");
+    this.admin = buildGroup("admin");
+    this.transactions = buildGroup("transactions");
+    this.geo = buildGroup("geo");
+    this.introspection = buildGroup("introspection");
+    this.migration = buildGroup("migration");
+    this.schema = buildGroup("schema");
+    this.performance = buildGroup("performance");
+    this.monitoring = buildGroup("monitoring");
   }
 
   /**
@@ -304,10 +342,14 @@ export class SqliteApi {
    * Get method names for a group
    */
   getGroupMethods(group: string): string[] {
-    const groupApi = Reflect.get(this, group) as GroupApiRecord | undefined;
-    if (!groupApi || typeof groupApi !== "object") return [];
+    const discoverable = this.discoverableByGroup.get(group);
+    if (discoverable !== undefined && discoverable.size > 0) {
+      return [...discoverable].sort();
+    }
+    const rawGroup: unknown = Reflect.get(this, group);
+    if (typeof rawGroup !== "object" || rawGroup === null) return [];
     const methods: string[] = [];
-    for (const k in groupApi) {
+    for (const k of Object.keys(rawGroup)) {
       if (k !== "help") methods.push(k);
     }
     methods.sort();
@@ -321,32 +363,34 @@ export class SqliteApi {
    */
   createSandboxBindings(): ApiBindings {
     const bindings: ApiBindings = {};
-
-    // Only expose groups that actually have tools in the current environment
     const activeGroups = this.getGroups();
-    for (const group of activeGroups) {
-      const groupApi = Reflect.get(this, group) as GroupApiRecord | undefined;
-      if (groupApi !== undefined) {
-        bindings[group] = groupApi;
+    const exposedGroups = new Set<string>([
+      ...activeGroups,
+      ...this.deniedToolsByGroup.keys(),
+    ]);
+
+    for (const group of ALL_API_GROUPS) {
+      if (!exposedGroups.has(group)) continue;
+      const rawGroup: unknown = Reflect.get(this, group);
+      if (typeof rawGroup === "object" && rawGroup !== null) {
+        bindings[group] = rawGroup as GroupApiRecord;
       }
     }
 
-    // Top-level convenience aliases (if core group is active)
-    if (activeGroups.includes("core")) {
+    if (exposedGroups.has("core")) {
       const rq = this.core["readQuery"];
       if (rq) bindings["readQuery"] = rq;
       const wq = this.core["writeQuery"];
       if (wq) bindings["writeQuery"] = wq;
     }
 
-    if (activeGroups.includes("schema")) {
+    if (exposedGroups.has("schema")) {
       const lt = this.schema["listTables"];
       if (lt) bindings["listTables"] = lt;
       const dt = this.schema["describeTable"];
       if (dt) bindings["describeTable"] = dt;
     }
 
-    // Progress notification reporting
     bindings["reportProgress"] = async (
       progress: unknown,
       total?: unknown,
@@ -363,7 +407,6 @@ export class SqliteApi {
       }
     };
 
-    // Top-level help
     bindings["help"] = (): Promise<{
       groups: string[];
       totalMethods: number;
@@ -390,13 +433,10 @@ export class SqliteApi {
 // Factory Function
 // =============================================================================
 
-/**
- * Create a SqliteApi instance from tool definitions.
- * Convenience factory for use in tool handler setup.
- */
 export function createSqliteApi(
   tools: ToolDefinition[],
   baseContext?: RequestContext,
+  options?: SqliteApiOptions,
 ): SqliteApi {
-  return new SqliteApi(tools, baseContext);
+  return new SqliteApi(tools, baseContext, options);
 }

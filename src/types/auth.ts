@@ -113,4 +113,9 @@ export interface RequestContext {
    * Whether the request is originating from Code Mode execution
    */
   isCodeMode?: boolean;
+
+  /**
+   * Whether the request is restricted to read-only operations
+   */
+  readonly?: boolean;
 }

@@ -120,8 +120,8 @@ export const DEFAULT_SECURITY_CONFIG: SecurityConfig = {
     /\beval\b/, // No eval() or indirect eval
     /\bFunction\b/, // No Function constructor
     /\b__proto__\b/, // No prototype pollution
-    /\bconstructor\.constructor/, // No constructor chaining
-    /(?:\b\w+|\)|\])\.constructor\s*(?:\(|`)/, // Block constructor execution bypass
+    /\bconstructor\s*\.\s*constructor/, // No constructor chaining
+    /(?:\b\w+|\)|\])\s*\.\s*constructor\s*(?:\(|`)/, // Block constructor execution bypass
     /\[['"]constructor['"]\]/i, // No bracket-notation constructor access
     /(?!\b(?:return|throw|new|await|typeof|void|delete|yield|in|instanceof|case|of|default)\b)(?:\b\w+|\)|\])\s*\[\s*[^\]]*\+[^\]]*\]/, // Block string concatenation inside brackets (e.g. obj[a + b])
     /\[\s*`[^`]*\$\{[^`]*`\s*\]/, // Block template literal interpolation inside brackets

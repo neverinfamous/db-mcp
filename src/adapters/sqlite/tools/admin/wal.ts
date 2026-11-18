@@ -12,6 +12,7 @@ import type {
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import { createReadonlyViolationResponse } from "../../../../codemode/readonly-context.js";
 import {
   quoteSingleIdentifier,
   unquoteIdentifier,
@@ -170,6 +171,10 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
         const input = WalValidationSchema.parse(normalizedParams);
+
+        if (_context.readonly === true && input.action !== "status") {
+          return createReadonlyViolationResponse("wal");
+        }
 
         const cleanSchema =
           input.schema !== undefined

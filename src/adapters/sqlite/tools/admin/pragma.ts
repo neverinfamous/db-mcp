@@ -18,13 +18,15 @@ import {
   formatHandlerError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
+import { createReadonlyViolationResponse } from "../../../../codemode/readonly-context.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 
 import {
   PragmaDatabaseListOutputSchema,
   PragmaOptimizeOutputSchema,
   PragmaTableInfoOutputSchema,
-  PragmaDatabaseListSchema, PragmaDatabaseListValidationSchema,
+  PragmaDatabaseListSchema,
+  PragmaDatabaseListValidationSchema,
   PragmaOptimizeSchema,
   PragmaOptimizeValidationSchema,
   PragmaTableInfoSchema,
@@ -40,6 +42,8 @@ import {
 export {
   stripBalancedPragmaQuotes,
   createPragmaSettingsTool,
+  resolvePragmaSettingsIntent,
+  MUTATING_READLESS_PRAGMAS,
 } from "./pragma-settings.js";
 export {
   createAttachDatabaseTool,
@@ -172,6 +176,16 @@ export function createPragmaOptimizeTool(
             ? `${quoteSingleIdentifier(cleanSchema)}.`
             : "";
 
+        const isAnalysis =
+          input.mask !== undefined && (Math.trunc(input.mask) & 0x01) !== 0;
+
+        if (_context.readonly === true && !isAnalysis) {
+          return createReadonlyViolationResponse(
+            "pragmaOptimize",
+            "Remove readonly: true, set readonly: false, or pass a dry-run analysis mask with bit 0x01 set (e.g., mask: 1).",
+          );
+        }
+
         const sql =
           input.mask !== undefined
             ? `PRAGMA ${prefix}optimize(${Math.trunc(input.mask)})`
@@ -180,8 +194,6 @@ export function createPragmaOptimizeTool(
 
         const duration = Date.now() - start;
 
-        const isAnalysis =
-          input.mask !== undefined && (Math.trunc(input.mask) & 0x01) !== 0;
         let queries: string[] | undefined;
 
         if (isAnalysis && result.rows) {

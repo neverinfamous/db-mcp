@@ -26,6 +26,7 @@ import type { BackupManager, SnapshotQueryAdapter } from "./backup-manager.js";
 import type { AuditCategory } from "./types.js";
 import { getAuthContext } from "../auth/auth-context.js";
 import { getRequiredScope } from "../auth/scope-map.js";
+import { hasWriteScope } from "../auth/scopes/validation.js";
 import { sanitizeErrorMessage } from "../utils/errors/format.js";
 import { metrics } from "../observability/metrics.js";
 import { estimateTokens } from "../utils/index.js";
@@ -124,9 +125,29 @@ export interface AuditInterceptor {
 
 /**
  * Write/admin scopes are always audited.
- * Read scope is audited only when `auditReads` is enabled.
+ * Read scope is audited only when `auditReads` is enabled, EXCEPT Code Mode
+ * (`execute_code` / `sqlite_execute_code`) which is always audited because it
+ * can invoke write/admin operations unless running in readonly mode.
  */
 const ALWAYS_AUDITED_SCOPES = new Set(["write", "admin"]);
+const ALWAYS_AUDITED_TOOLS = new Set(["execute_code", "sqlite_execute_code"]);
+
+function isReadonlyCodeModeInvocation(
+  args: unknown,
+  scopes: string[] | undefined,
+): boolean {
+  if (scopes !== undefined && !hasWriteScope(scopes)) {
+    return true;
+  }
+  if (isRecord(args)) {
+    return (
+      args["readonly"] === true ||
+      args["readOnly"] === true ||
+      args["read_only"] === true
+    );
+  }
+  return false;
+}
 
 /**
  * Map a scope string to an AuditCategory.
@@ -164,14 +185,19 @@ export function createAuditInterceptor(
       options?: { logAs?: string },
     ): Promise<T> {
       const scope = getRequiredScope(toolName);
+      const authCtx = getAuthContext();
+      const isCodeModeTool = ALWAYS_AUDITED_TOOLS.has(toolName);
 
-      // Read-scoped tools are only audited when --audit-reads is enabled
-      if (!ALWAYS_AUDITED_SCOPES.has(scope) && !auditReads) {
+      // Read-scoped tools are only audited when --audit-reads is enabled (except Code Mode)
+      if (!ALWAYS_AUDITED_SCOPES.has(scope) && !isCodeModeTool && !auditReads) {
         return fn();
       }
 
-      const isReadScope = scope === "read";
-      const authCtx = getAuthContext();
+      const effectiveScope =
+        isCodeModeTool && !isReadonlyCodeModeInvocation(args, authCtx?.scopes)
+          ? "write"
+          : scope;
+      const isReadScope = effectiveScope === "read";
       const start = performance.now();
       let success = true;
       let error: string | undefined;
@@ -283,7 +309,7 @@ export function createAuditInterceptor(
             requestId,
             tool: options?.logAs ?? toolName,
             category: "read",
-            scope,
+            scope: effectiveScope,
             durationMs,
             success,
             error,
@@ -294,8 +320,8 @@ export function createAuditInterceptor(
             timestamp: new Date().toISOString(),
             requestId,
             tool: options?.logAs ?? toolName,
-            category: scopeToCategory(scope),
-            scope,
+            category: scopeToCategory(effectiveScope),
+            scope: effectiveScope,
             user: authCtx?.claims?.sub ?? null,
             scopes: authCtx?.scopes ?? [],
             durationMs,

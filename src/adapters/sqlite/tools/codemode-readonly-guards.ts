@@ -1,8 +1,9 @@
 /**
  * db-mcp - Code Mode Readonly Guards
  *
- * Wraps write tools in the Code Mode API with readonly guard functions,
- * including specialized pragma and action-aware readonly guards.
+ * Wraps write tools and all shorthand/top-level aliases in the Code Mode API
+ * with post-normalization readonly guard functions, followed by a fail-closed
+ * function-reference sweep across every group object and top-level binding.
  */
 
 import type { SqliteAdapter } from "../sqlite-adapter.js";
@@ -12,17 +13,29 @@ import {
   type SqliteApi,
 } from "../../../codemode/api.js";
 import { METHOD_ALIASES } from "../../../codemode/api-constants.js";
+import { normalizeParams } from "../../../codemode/normalization/index.js";
+import { createReadonlyViolationResponse } from "../../../codemode/readonly-context.js";
 import { logger } from "../../../utils/logger/index.js";
-import {
-  ALLOWED_WRITE_PRAGMAS,
-  getAttachedDatabaseNames,
-  validateAndFormatPragmaValue,
-} from "./admin/helpers.js";
+import { PragmaOptimizeValidationSchema } from "../schemas/admin.js";
+import { resolvePragmaSettingsIntent } from "./admin/pragma-settings.js";
 import {
   createWalReadonlyGuard,
   createSpatialiteIndexReadonlyGuard,
   createMigrationRollbackReadonlyGuard,
 } from "./codemode-readonly-action-guards.js";
+
+const PRAGMA_OPTIMIZE_READONLY_SUGGESTION =
+  "Remove readonly: true, set readonly: false, or pass a dry-run analysis mask with bit 0x01 set (e.g., mask: 1).";
+
+type AsyncMethodFn = (...args: unknown[]) => Promise<unknown>;
+
+function isAsyncMethodFn(val: unknown): val is AsyncMethodFn {
+  return typeof val === "function";
+}
+
+function isObjectRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null;
+}
 
 /**
  * Check if a tool is a write tool (not read-safe).
@@ -39,216 +52,146 @@ export function isWriteTool(tool: ToolDefinition): boolean {
 /**
  * Create a readonly guard stub that returns a structured error.
  */
-export function createReadonlyGuard(
-  methodName: string,
-): (...args: unknown[]) => Promise<unknown> {
-  return () =>
-    Promise.resolve({
-      success: false,
-      error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
-      code: "CODEMODE_READONLY_VIOLATION",
-      category: "permission",
-      suggestion:
-        "Remove readonly: true or set readonly: false to access write operations.",
-      recoverable: false,
-    });
+export function createReadonlyGuard(methodName: string): AsyncMethodFn {
+  return () => Promise.resolve(createReadonlyViolationResponse(methodName));
 }
 
 function createPragmaSettingsReadonlyGuard(
-  methodName: string,
-  originalMethod: ((...args: unknown[]) => Promise<unknown>) | undefined,
+  invokedName: string,
+  originalMethod: AsyncMethodFn | undefined,
   adapter: SqliteAdapter | undefined,
-): (...args: unknown[]) => Promise<unknown> {
-  const mutatingReadlessPragmas = new Set([
-    "wal_checkpoint",
-    "incremental_vacuum",
-    "optimize",
-    "shrink_memory",
-  ]);
-  const hasWriteProp = (obj: object): boolean =>
-    ("value" in obj && obj.value !== undefined && obj.value !== null) ||
-    ("newValue" in obj &&
-      obj.newValue !== undefined &&
-      obj.newValue !== null) ||
-    ("new_value" in obj &&
-      obj.new_value !== undefined &&
-      obj.new_value !== null) ||
-    ("val" in obj && obj.val !== undefined && obj.val !== null);
-  const extractObjPragma = (obj: object): string | undefined => {
-    if ("pragma" in obj && typeof obj.pragma === "string") return obj.pragma;
-    if ("name" in obj && typeof obj.name === "string") return obj.name;
-    if ("setting" in obj && typeof obj.setting === "string") {
-      return obj.setting;
+  groupName = "admin",
+): AsyncMethodFn {
+  return async (...rawArgs: unknown[]) => {
+    let normalizedParams: unknown;
+    try {
+      normalizedParams = normalizeParams(invokedName, rawArgs, groupName) ?? {};
+    } catch {
+      return createReadonlyViolationResponse(invokedName);
     }
-    return undefined;
-  };
-  const cleanPragmaToken = (s: string): string =>
-    s
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim()
-      .toLowerCase();
-  const isMutatingPragmaStr = (s: string): boolean => {
-    const parts = s.trim().split(".");
-    const baseName = (parts.length === 2 ? parts[1] : parts[0]) ?? "";
-    return mutatingReadlessPragmas.has(cleanPragmaToken(baseName));
-  };
 
-  return async (...args: unknown[]) => {
-    let isWrite = false;
-    for (const arg of args) {
-      if (typeof arg === "string" && isMutatingPragmaStr(arg)) {
-        isWrite = true;
-        break;
-      }
-      if (typeof arg === "object" && arg !== null && !Array.isArray(arg)) {
-        const p = extractObjPragma(arg);
-        if (p !== undefined && isMutatingPragmaStr(p)) {
-          isWrite = true;
-          break;
-        }
-        if (hasWriteProp(arg)) {
-          isWrite = true;
-          break;
-        }
-      }
+    let isMutating: boolean;
+    try {
+      const intent = await resolvePragmaSettingsIntent(
+        normalizedParams,
+        adapter,
+        true,
+      );
+      isMutating = intent.isMutating;
+    } catch {
+      // Fail-closed when input fails validation or disambiguation in readonly mode
+      isMutating = true;
     }
-    if (!isWrite && args.length >= 3) {
-      const arg1 = args[1];
-      const arg2 = args[2];
-      if (typeof arg2 === "object" && arg2 !== null && !Array.isArray(arg2)) {
-        if (arg1 !== undefined && arg1 !== null && typeof arg1 !== "string") {
-          isWrite = true;
-        }
-      } else if (
-        arg1 !== undefined &&
-        arg1 !== null &&
-        arg2 !== undefined &&
-        arg2 !== null
-      ) {
-        isWrite = true;
-      }
-    } else if (!isWrite && args.length === 2) {
-      const arg0 = args[0];
-      const arg1 = args[1];
-      if (
-        arg1 !== undefined &&
-        arg1 !== null &&
-        (typeof arg1 !== "object" || Array.isArray(arg1))
-      ) {
-        if (typeof arg0 === "string" && typeof arg1 === "string") {
-          const c0 = cleanPragmaToken(arg0);
-          const c1 = cleanPragmaToken(arg1);
-          if (
-            c0 !== "main" &&
-            c0 !== "temp" &&
-            c1 !== "main" &&
-            c1 !== "temp"
-          ) {
-            let isValidWriteVal = false;
-            if (ALLOWED_WRITE_PRAGMAS.has(c0)) {
-              try {
-                validateAndFormatPragmaValue(c0, c0, arg1);
-                isValidWriteVal = true;
-              } catch {
-                isValidWriteVal = false;
-              }
-            }
-            if (isValidWriteVal) {
-              isWrite = true;
-            } else if (adapter !== undefined) {
-              const dbNames = await getAttachedDatabaseNames(adapter);
-              const isAttachedPair = dbNames.some(
-                (n) => n.toLowerCase() === c0 || n.toLowerCase() === c1,
-              );
-              if (!isAttachedPair) {
-                isWrite = true;
-              }
-            } else {
-              isWrite = true;
-            }
-          }
-        } else {
-          isWrite = true;
-        }
-      }
+
+    if (isMutating) {
+      return createReadonlyViolationResponse(invokedName);
     }
-    if (isWrite) {
-      return {
-        success: false,
-        error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
-        code: "CODEMODE_READONLY_VIOLATION",
-        category: "permission",
-        suggestion:
-          "Remove readonly: true or set readonly: false to access write operations.",
-        recoverable: false,
-      };
-    }
+
     if (originalMethod !== undefined) {
-      return originalMethod(...args);
+      return originalMethod(...rawArgs);
     }
-    return createReadonlyGuard(methodName)(...args);
+    return createReadonlyViolationResponse(invokedName);
   };
 }
 
 function createPragmaOptimizeReadonlyGuard(
-  methodName: string,
-  originalMethod: ((...args: unknown[]) => Promise<unknown>) | undefined,
-): (...args: unknown[]) => Promise<unknown> {
-  const parseMask = (val: unknown): number | undefined => {
-    if (typeof val === "number" && Number.isInteger(val)) return val;
-    if (typeof val === "bigint") {
-      const num = Number(val);
-      return Number.isSafeInteger(num) ? num : undefined;
+  invokedName: string,
+  originalMethod: AsyncMethodFn | undefined,
+  groupName = "admin",
+): AsyncMethodFn {
+  return (...rawArgs: unknown[]) => {
+    let normalizedParams: unknown;
+    try {
+      normalizedParams = normalizeParams(invokedName, rawArgs, groupName) ?? {};
+    } catch {
+      return Promise.resolve(
+        createReadonlyViolationResponse(
+          invokedName,
+          PRAGMA_OPTIMIZE_READONLY_SUGGESTION,
+        ),
+      );
     }
-    if (typeof val === "string" && /^\d+$/.test(val.trim())) {
-      return Number(val.trim());
-    }
-    return undefined;
-  };
-  const extractMaskFromArg = (arg: unknown): number | undefined => {
-    if (typeof arg === "object" && arg !== null && !Array.isArray(arg)) {
-      if ("mask" in arg) {
-        return parseMask(arg.mask);
-      }
-      return undefined;
-    }
-    return parseMask(arg);
-  };
 
-  return (...args: unknown[]) => {
-    let maskVal: number | undefined;
-    for (const arg of args) {
-      maskVal = extractMaskFromArg(arg);
-      if (maskVal !== undefined) break;
-    }
+    const parsed = PragmaOptimizeValidationSchema.safeParse(normalizedParams);
     const isDryRunAnalysis =
-      maskVal !== undefined &&
-      maskVal >= 0 &&
-      maskVal <= 2147483647 &&
-      (maskVal & 0x01) !== 0;
+      parsed.success &&
+      parsed.data.mask !== undefined &&
+      parsed.data.mask >= 0 &&
+      parsed.data.mask <= 2147483647 &&
+      (Math.trunc(parsed.data.mask) & 0x01) !== 0;
+
     if (!isDryRunAnalysis) {
-      return Promise.resolve({
-        success: false,
-        error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
-        code: "CODEMODE_READONLY_VIOLATION",
-        category: "permission",
-        suggestion:
-          "Remove readonly: true, set readonly: false, or pass a dry-run analysis mask with bit 0x01 set (e.g., mask: 1).",
-        recoverable: false,
-      });
+      return Promise.resolve(
+        createReadonlyViolationResponse(
+          invokedName,
+          PRAGMA_OPTIMIZE_READONLY_SUGGESTION,
+        ),
+      );
     }
+
     if (originalMethod !== undefined) {
-      return originalMethod(...args);
+      return originalMethod(...rawArgs);
     }
-    return Promise.resolve(createReadonlyGuard(methodName)(...args));
+    return Promise.resolve(
+      createReadonlyViolationResponse(
+        invokedName,
+        PRAGMA_OPTIMIZE_READONLY_SUGGESTION,
+      ),
+    );
   };
 }
 
+function buildReadonlyGuardForTool(
+  tool: ToolDefinition,
+  invokedName: string,
+  originalMethod: AsyncMethodFn | undefined,
+  adapter: SqliteAdapter | undefined,
+): AsyncMethodFn {
+  const fallback = createReadonlyGuard(invokedName);
+  switch (tool.name) {
+    case "sqlite_pragma_settings":
+      return createPragmaSettingsReadonlyGuard(
+        invokedName,
+        originalMethod,
+        adapter,
+        tool.group,
+      );
+    case "sqlite_pragma_optimize":
+      return createPragmaOptimizeReadonlyGuard(
+        invokedName,
+        originalMethod,
+        tool.group,
+      );
+    case "sqlite_wal":
+      return createWalReadonlyGuard(
+        invokedName,
+        originalMethod,
+        fallback,
+        tool.group,
+      );
+    case "sqlite_spatialite_index":
+      return createSpatialiteIndexReadonlyGuard(
+        invokedName,
+        originalMethod,
+        fallback,
+        tool.group,
+      );
+    case "sqlite_migration_rollback":
+      return createMigrationRollbackReadonlyGuard(
+        invokedName,
+        originalMethod,
+        fallback,
+        tool.group,
+      );
+    default:
+      return fallback;
+  }
+}
+
 /**
- * Wrap write methods in the API with readonly guards.
- * Methods are kept in help() output for discoverability but return
- * structured errors when invoked in readonly mode.
+ * Wrap write methods and all shorthand/top-level aliases in the API with readonly guards.
+ * Methods are kept in help() output for discoverability but return structured errors
+ * when invoked in readonly mode.
  */
 export function wrapReadonlyGuards(
   api: SqliteApi,
@@ -257,6 +200,7 @@ export function wrapReadonlyGuards(
   adapter?: SqliteAdapter,
 ): void {
   const writeTools = allTools.filter(isWriteTool);
+  const unguardedFnRegistry = new Map<AsyncMethodFn, ToolDefinition>();
 
   for (const tool of writeTools) {
     if (!tool.annotations) {
@@ -270,79 +214,103 @@ export function wrapReadonlyGuards(
     }
 
     const methodName = toolNameToMethodName(tool.name, tool.group);
-    const groupApi = Reflect.get(api, tool.group) as
-      | Record<string, unknown>
-      | undefined;
+    const rawGroup: unknown = Reflect.get(api, tool.group);
+    const groupApi = isObjectRecord(rawGroup) ? rawGroup : undefined;
 
-    let guard: (...args: unknown[]) => Promise<unknown>;
-    if (tool.name === "sqlite_pragma_settings" && groupApi !== undefined) {
-      const originalMethod = groupApi[methodName] as
-        | ((...args: unknown[]) => Promise<unknown>)
-        | undefined;
-      guard = createPragmaSettingsReadonlyGuard(
-        methodName,
-        originalMethod,
-        adapter,
-      );
-    } else if (
-      tool.name === "sqlite_pragma_optimize" &&
-      groupApi !== undefined
-    ) {
-      const originalMethod = groupApi[methodName] as
-        | ((...args: unknown[]) => Promise<unknown>)
-        | undefined;
-      guard = createPragmaOptimizeReadonlyGuard(methodName, originalMethod);
-    } else if (tool.name === "sqlite_wal" && groupApi !== undefined) {
-      const originalMethod = groupApi[methodName] as
-        | ((...args: unknown[]) => Promise<unknown>)
-        | undefined;
-      guard = createWalReadonlyGuard(
-        methodName,
-        originalMethod,
-        createReadonlyGuard(methodName),
-      );
-    } else if (
-      tool.name === "sqlite_spatialite_index" &&
-      groupApi !== undefined
-    ) {
-      const originalMethod = groupApi[methodName] as
-        | ((...args: unknown[]) => Promise<unknown>)
-        | undefined;
-      guard = createSpatialiteIndexReadonlyGuard(
-        methodName,
-        originalMethod,
-        createReadonlyGuard(methodName),
-      );
-    } else if (
-      tool.name === "sqlite_migration_rollback" &&
-      groupApi !== undefined
-    ) {
-      guard = createMigrationRollbackReadonlyGuard(
-        methodName,
-        groupApi[methodName],
-        createReadonlyGuard(methodName),
-      );
-    } else {
-      guard = createReadonlyGuard(methodName);
+    const originalCanonical =
+      groupApi !== undefined && isAsyncMethodFn(groupApi[methodName])
+        ? groupApi[methodName]
+        : undefined;
+    if (originalCanonical !== undefined) {
+      unguardedFnRegistry.set(originalCanonical, tool);
     }
 
-    if (groupApi !== undefined && typeof groupApi === "object") {
+    const canonicalGuard = buildReadonlyGuardForTool(
+      tool,
+      methodName,
+      originalCanonical,
+      adapter,
+    );
+
+    if (groupApi !== undefined) {
       if (methodName in groupApi) {
-        groupApi[methodName] = guard;
+        groupApi[methodName] = canonicalGuard;
       }
 
       const aliases = METHOD_ALIASES[tool.group];
-      if (aliases) {
+      if (aliases !== undefined) {
         for (const [aliasName, canonicalName] of Object.entries(aliases)) {
           if (canonicalName === methodName && aliasName in groupApi) {
-            groupApi[aliasName] = guard;
+            const originalAlias = isAsyncMethodFn(groupApi[aliasName])
+              ? groupApi[aliasName]
+              : originalCanonical;
+            if (originalAlias !== undefined) {
+              unguardedFnRegistry.set(originalAlias, tool);
+            }
+            groupApi[aliasName] = buildReadonlyGuardForTool(
+              tool,
+              aliasName,
+              originalAlias,
+              adapter,
+            );
           }
         }
       }
     }
 
     if (methodName in bindings) {
-      bindings[methodName] = guard;
+      bindings[methodName] = canonicalGuard;
+    }
+  }
+
+  // [INVARIANT] Fail-closed reference sweep: guarantee zero unguarded write function
+  // references survive under any top-level or group alias on `api` or `bindings`.
+  if (unguardedFnRegistry.size > 0) {
+    for (const group of api.getGroups()) {
+      const rawGroup: unknown = Reflect.get(api, group);
+      if (isObjectRecord(rawGroup)) {
+        for (const [key, val] of Object.entries(rawGroup)) {
+          if (key !== "help" && isAsyncMethodFn(val)) {
+            const matchedTool = unguardedFnRegistry.get(val);
+            if (matchedTool !== undefined) {
+              rawGroup[key] = buildReadonlyGuardForTool(
+                matchedTool,
+                key,
+                val,
+                adapter,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    for (const [key, val] of Object.entries(bindings)) {
+      if (key !== "help" && key !== "reportProgress" && isAsyncMethodFn(val)) {
+        const matchedTool = unguardedFnRegistry.get(val);
+        if (matchedTool !== undefined) {
+          bindings[key] = buildReadonlyGuardForTool(
+            matchedTool,
+            key,
+            val,
+            adapter,
+          );
+        }
+      } else if (isObjectRecord(val)) {
+        for (const [subKey, subVal] of Object.entries(val)) {
+          if (subKey !== "help" && isAsyncMethodFn(subVal)) {
+            const matchedTool = unguardedFnRegistry.get(subVal);
+            if (matchedTool !== undefined) {
+              val[subKey] = buildReadonlyGuardForTool(
+                matchedTool,
+                subKey,
+                subVal,
+                adapter,
+              );
+            }
+          }
+        }
+      }
     }
   }
 }

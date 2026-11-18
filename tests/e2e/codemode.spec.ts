@@ -233,37 +233,45 @@ test.describe("Code Mode: Readonly", () => {
     }
   });
 
-  test("write operations blocked in readonly (native) or allowed (WASM)", async ({}, testInfo) => {
+  test("write operations and shorthand aliases blocked in readonly (Native & WASM)", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: `return await sqlite.core.writeQuery("INSERT INTO test_products (name) VALUES ('blocked')");`,
+        code: `
+          const canonical = await sqlite.core.writeQuery("INSERT INTO test_products (name) VALUES ('blocked')");
+          const alias = await sqlite.core.exec("INSERT INTO test_products (name) VALUES ('blocked_alias')");
+          return { canonical, alias };
+        `,
         readonly: true,
       });
-      // Native: success: false with CODEMODE_READONLY_VIOLATION
-      // WASM: readonly not enforced in code mode — may succeed
-      expect(typeof p.success).toBe("boolean");
+      expectSuccess(p);
+      const res = p.result as Record<string, Record<string, unknown>>;
+      expect(res.canonical.success).toBe(false);
+      expect(res.canonical.code).toBe("CODEMODE_READONLY_VIOLATION");
+      expect(res.alias.success).toBe(false);
+      expect(res.alias.code).toBe("CODEMODE_READONLY_VIOLATION");
     } finally {
       await client.close();
     }
   });
 
-  test("create table blocked in readonly (native) or allowed (WASM)", async ({}, testInfo) => {
+  test("create table and alias blocked in readonly (Native & WASM)", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: `return await sqlite.schema.createTable({ table: "_e2e_readonly_test", columns: [{name: "id", type: "INTEGER"}] });`,
+        code: `
+          const canonical = await sqlite.schema.createTable({ table: "_e2e_readonly_test", columns: [{name: "id", type: "INTEGER"}] });
+          const alias = await sqlite.schema.create({ table: "_e2e_readonly_test", columns: [{name: "id", type: "INTEGER"}] });
+          return { canonical, alias };
+        `,
         readonly: true,
       });
-      // Native: success: false with CODEMODE_READONLY_VIOLATION
-      // WASM: readonly not enforced — may succeed
-      expect(typeof p.success).toBe("boolean");
-      // Cleanup in case WASM created it
-      if (p.success) {
-        await callToolAndParse(client, "sqlite_execute_code", {
-          code: `return await sqlite.schema.dropTable({ table: "_e2e_readonly_test" });`,
-        });
-      }
+      expectSuccess(p);
+      const res = p.result as Record<string, Record<string, unknown>>;
+      expect(res.canonical.success).toBe(false);
+      expect(res.canonical.code).toBe("CODEMODE_READONLY_VIOLATION");
+      expect(res.alias.success).toBe(false);
+      expect(res.alias.code).toBe("CODEMODE_READONLY_VIOLATION");
     } finally {
       await client.close();
     }

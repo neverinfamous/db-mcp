@@ -17,6 +17,7 @@ import {
   ResourceNotFoundError,
   PermissionError,
 } from "../../../../utils/errors/index.js";
+import { createReadonlyViolationResponse } from "../../../../codemode/readonly-context.js";
 import {
   PragmaSettingsOutputSchema,
   PragmaSettingsSchema,
@@ -50,6 +51,180 @@ export const stripBalancedPragmaQuotes = (part: string): string => {
   return t;
 };
 
+export const MUTATING_READLESS_PRAGMAS: ReadonlySet<string> = new Set([
+  "wal_checkpoint",
+  "incremental_vacuum",
+  "optimize",
+  "shrink_memory",
+]);
+
+export interface ResolvedPragmaSettingsIntent {
+  targetSchema: string | undefined;
+  cleanPragmaName: string;
+  basePragmaName: string;
+  targetValue: string | number | boolean | undefined;
+  canonicalPragma: string;
+  sqlPragma: string;
+  isMutating: boolean;
+}
+
+/**
+ * Parse and disambiguate `sqlite_pragma_settings` parameters identically for both
+ * Code Mode readonly guard inspection and live handler execution (preventing TOCTOU).
+ */
+export async function resolvePragmaSettingsIntent(
+  params: unknown,
+  adapter: SqliteAdapter | undefined,
+  isCodeMode: boolean,
+): Promise<ResolvedPragmaSettingsIntent> {
+  const input = PragmaSettingsValidationSchema.parse(params);
+  let targetValue =
+    input.value ?? input.newValue ?? input.new_value ?? input.val;
+
+  const rawParts = stripBalancedPragmaQuotes(input.pragma).split(".");
+  if (rawParts.length > 2) {
+    throw new ValidationError("Invalid PRAGMA name", "VALIDATION_ERROR", {
+      suggestion:
+        "PRAGMA names must be alphanumeric and underscores only, optionally prefixed with a schema",
+    });
+  }
+
+  const pragmaParts = rawParts.map(stripBalancedPragmaQuotes);
+  for (const part of pragmaParts) {
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(part)) {
+      throw new ValidationError("Invalid PRAGMA name", "VALIDATION_ERROR", {
+        suggestion:
+          "PRAGMA names must be alphanumeric and underscores only, optionally prefixed with a schema",
+      });
+    }
+  }
+
+  const explicitSchema =
+    input.schema !== undefined
+      ? validateAdminSchemaIdentifier(input.schema)
+      : undefined;
+
+  if (
+    pragmaParts.length === 2 &&
+    explicitSchema !== undefined &&
+    pragmaParts[0] !== undefined &&
+    pragmaParts[0].toLowerCase() !== explicitSchema.toLowerCase()
+  ) {
+    throw new ValidationError(
+      `Conflicting schema specifications: '${pragmaParts[0]}' in pragma vs '${explicitSchema}' in schema parameter`,
+      "VALIDATION_ERROR",
+      {
+        suggestion:
+          "Specify the schema either in the pragma string or in the schema parameter, not both with different values.",
+      },
+    );
+  }
+
+  let targetSchema =
+    explicitSchema ?? (pragmaParts.length === 2 ? pragmaParts[0] : undefined);
+  let cleanPragmaName =
+    (pragmaParts.length === 2 ? pragmaParts[1] : pragmaParts[0]) ?? "";
+  let basePragmaName = cleanPragmaName.toLowerCase();
+
+  // [INVARIANT] Only apply positional/swapped (pragma, schema) or 3-arg rotation heuristics in Code Mode;
+  // direct MCP calls validate literal parameter bindings deterministically.
+  if (pragmaParts.length === 1 && isCodeMode) {
+    if (explicitSchema === undefined && typeof targetValue === "string") {
+      let isValidWriteVal = false;
+      if (ALLOWED_WRITE_PRAGMAS.has(basePragmaName)) {
+        try {
+          validateAndFormatPragmaValue(
+            cleanPragmaName,
+            basePragmaName,
+            targetValue,
+          );
+          isValidWriteVal = true;
+        } catch {
+          isValidWriteVal = false;
+        }
+      }
+      if (!isValidWriteVal) {
+        const strippedVal = stripBalancedPragmaQuotes(targetValue);
+        if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(strippedVal)) {
+          const dbNames =
+            adapter !== undefined
+              ? await getAttachedDatabaseNames(adapter)
+              : ["main", "temp"];
+          if (
+            dbNames.some((n) => n.toLowerCase() === strippedVal.toLowerCase())
+          ) {
+            targetSchema = strippedVal;
+            targetValue = undefined;
+          } else if (
+            basePragmaName !== "main" &&
+            basePragmaName !== "temp" &&
+            dbNames.some((n) => n.toLowerCase() === basePragmaName)
+          ) {
+            targetSchema = cleanPragmaName;
+            cleanPragmaName = strippedVal;
+            basePragmaName = cleanPragmaName.toLowerCase();
+            targetValue = undefined;
+          }
+        }
+      }
+    } else if (
+      targetSchema !== undefined &&
+      targetSchema.toLowerCase() !== "main" &&
+      targetSchema.toLowerCase() !== "temp" &&
+      basePragmaName !== "main" &&
+      basePragmaName !== "temp" &&
+      (targetValue !== undefined ||
+        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(targetSchema))
+    ) {
+      const dbNames =
+        adapter !== undefined
+          ? await getAttachedDatabaseNames(adapter)
+          : ["main", "temp"];
+      if (
+        !dbNames.some((n) => n.toLowerCase() === targetSchema?.toLowerCase()) &&
+        dbNames.some((n) => n.toLowerCase() === basePragmaName)
+      ) {
+        const swappedSchema = cleanPragmaName;
+        if (
+          targetValue !== undefined &&
+          typeof targetValue === "string" &&
+          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(stripBalancedPragmaQuotes(targetValue))
+        ) {
+          cleanPragmaName = stripBalancedPragmaQuotes(targetValue);
+          basePragmaName = cleanPragmaName.toLowerCase();
+          targetValue = input.schema ?? targetSchema;
+          targetSchema = swappedSchema;
+        } else {
+          cleanPragmaName = targetSchema;
+          basePragmaName = cleanPragmaName.toLowerCase();
+          targetSchema = swappedSchema;
+        }
+      }
+    }
+  }
+
+  const canonicalPragma =
+    targetSchema !== undefined
+      ? `${targetSchema}.${cleanPragmaName}`
+      : cleanPragmaName;
+  const sqlPragma =
+    targetSchema !== undefined
+      ? `${quoteSingleIdentifier(targetSchema)}.${cleanPragmaName}`
+      : cleanPragmaName;
+  const isMutating =
+    targetValue !== undefined || MUTATING_READLESS_PRAGMAS.has(basePragmaName);
+
+  return {
+    targetSchema,
+    cleanPragmaName,
+    basePragmaName,
+    targetValue,
+    canonicalPragma,
+    sqlPragma,
+    isMutating,
+  };
+}
+
 /**
  * Get or set PRAGMA values
  */
@@ -66,150 +241,22 @@ export function createPragmaSettingsTool(
     annotations: admin("PRAGMA Settings"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const input = PragmaSettingsValidationSchema.parse(_params);
-        let targetValue =
-          input.value ?? input.newValue ?? input.new_value ?? input.val;
+        const {
+          targetSchema,
+          basePragmaName,
+          targetValue,
+          canonicalPragma,
+          sqlPragma,
+          isMutating,
+        } = await resolvePragmaSettingsIntent(
+          _params,
+          adapter,
+          _context.isCodeMode === true,
+        );
 
-        const rawParts = stripBalancedPragmaQuotes(input.pragma).split(".");
-        if (rawParts.length > 2) {
-          throw new ValidationError(
-            "Invalid PRAGMA name",
-            "VALIDATION_ERROR",
-            {
-              suggestion:
-                "PRAGMA names must be alphanumeric and underscores only, optionally prefixed with a schema",
-            },
-          );
+        if (_context.readonly === true && isMutating) {
+          return createReadonlyViolationResponse("pragmaSettings");
         }
-
-        const pragmaParts = rawParts.map(stripBalancedPragmaQuotes);
-        for (const part of pragmaParts) {
-          if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(part)) {
-            throw new ValidationError(
-              "Invalid PRAGMA name",
-              "VALIDATION_ERROR",
-              {
-                suggestion:
-                  "PRAGMA names must be alphanumeric and underscores only, optionally prefixed with a schema",
-              },
-            );
-          }
-        }
-
-        const explicitSchema =
-          input.schema !== undefined
-            ? validateAdminSchemaIdentifier(input.schema)
-            : undefined;
-
-        if (
-          pragmaParts.length === 2 &&
-          explicitSchema !== undefined &&
-          pragmaParts[0] !== undefined &&
-          pragmaParts[0].toLowerCase() !== explicitSchema.toLowerCase()
-        ) {
-          throw new ValidationError(
-            `Conflicting schema specifications: '${pragmaParts[0]}' in pragma vs '${explicitSchema}' in schema parameter`,
-            "VALIDATION_ERROR",
-            {
-              suggestion:
-                "Specify the schema either in the pragma string or in the schema parameter, not both with different values.",
-            },
-          );
-        }
-
-        let targetSchema =
-          explicitSchema ??
-          (pragmaParts.length === 2 ? pragmaParts[0] : undefined);
-        let cleanPragmaName =
-          (pragmaParts.length === 2 ? pragmaParts[1] : pragmaParts[0]) ?? "";
-        let basePragmaName = cleanPragmaName.toLowerCase();
-        // [INVARIANT] Only apply positional/swapped (pragma, schema) or 3-arg rotation heuristics in Code Mode;
-        // direct MCP calls validate literal parameter bindings deterministically.
-        if (pragmaParts.length === 1 && _context.isCodeMode === true) {
-          if (
-            explicitSchema === undefined &&
-            typeof targetValue === "string"
-          ) {
-            let isValidWriteVal = false;
-            if (ALLOWED_WRITE_PRAGMAS.has(basePragmaName)) {
-              try {
-                validateAndFormatPragmaValue(
-                  cleanPragmaName,
-                  basePragmaName,
-                  targetValue,
-                );
-                isValidWriteVal = true;
-              } catch {
-                isValidWriteVal = false;
-              }
-            }
-            if (!isValidWriteVal) {
-              const strippedVal = stripBalancedPragmaQuotes(targetValue);
-              if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(strippedVal)) {
-                const dbNames = await getAttachedDatabaseNames(adapter);
-                if (
-                  dbNames.some(
-                    (n) => n.toLowerCase() === strippedVal.toLowerCase(),
-                  )
-                ) {
-                  targetSchema = strippedVal;
-                  targetValue = undefined;
-                } else if (
-                  basePragmaName !== "main" &&
-                  basePragmaName !== "temp" &&
-                  dbNames.some((n) => n.toLowerCase() === basePragmaName)
-                ) {
-                  targetSchema = cleanPragmaName;
-                  cleanPragmaName = strippedVal;
-                  basePragmaName = cleanPragmaName.toLowerCase();
-                  targetValue = undefined;
-                }
-              }
-            }
-          } else if (
-            targetSchema !== undefined &&
-            targetSchema.toLowerCase() !== "main" &&
-            targetSchema.toLowerCase() !== "temp" &&
-            basePragmaName !== "main" &&
-            basePragmaName !== "temp" &&
-            (targetValue !== undefined ||
-              /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(targetSchema))
-          ) {
-            const dbNames = await getAttachedDatabaseNames(adapter);
-            if (
-              !dbNames.some(
-                (n) => n.toLowerCase() === targetSchema?.toLowerCase(),
-              ) &&
-              dbNames.some((n) => n.toLowerCase() === basePragmaName)
-            ) {
-              const swappedSchema = cleanPragmaName;
-              if (
-                targetValue !== undefined &&
-                typeof targetValue === "string" &&
-                /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-                  stripBalancedPragmaQuotes(targetValue),
-                )
-              ) {
-                cleanPragmaName = stripBalancedPragmaQuotes(targetValue);
-                basePragmaName = cleanPragmaName.toLowerCase();
-                targetValue = input.schema ?? targetSchema;
-                targetSchema = swappedSchema;
-              } else {
-                cleanPragmaName = targetSchema;
-                basePragmaName = cleanPragmaName.toLowerCase();
-                targetSchema = swappedSchema;
-              }
-            }
-          }
-        }
-        const canonicalPragma =
-          targetSchema !== undefined
-            ? `${targetSchema}.${cleanPragmaName}`
-            : cleanPragmaName;
-        const sqlPragma =
-          targetSchema !== undefined
-            ? `${quoteSingleIdentifier(targetSchema)}.${cleanPragmaName}`
-            : cleanPragmaName;
 
         if (
           targetValue !== undefined &&

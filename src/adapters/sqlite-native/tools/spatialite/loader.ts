@@ -1,5 +1,7 @@
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
+import type { Database as BetterSqliteDb } from "better-sqlite3";
 import { ExtensionNotAvailableError } from "../../../../utils/errors/index.js";
+import { isReadonlyContextActive } from "../../../../codemode/readonly-context.js";
 import { EXTENSIONS_DIR, PROJECT_ROOT } from "../../extensions.js";
 import { createRequire } from "module";
 import fs from "node:fs";
@@ -41,8 +43,21 @@ const SPATIALITE_PATHS = getSpatialitePaths();
 /** Exported for use by tool schemas */
 export { SPATIALITE_PATHS };
 
-// Track loaded state per database
-const loadedDatabases = new WeakSet();
+// Track loaded state per database (metadata initialized)
+const loadedDatabases = new WeakSet<BetterSqliteDb>();
+
+function hasSpatialMetadataTables(db: BetterSqliteDb): boolean {
+  try {
+    const row: unknown = db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND LOWER(name) = 'spatial_ref_sys' LIMIT 1",
+      )
+      .get();
+    return row !== undefined && row !== null;
+  } catch {
+    return false;
+  }
+}
 
 interface Win32DllAddon {
   addDllDirectory(path: string): unknown;
@@ -133,21 +148,27 @@ export function tryLoadSpatialite(adapter: NativeSqliteAdapter): {
       continue;
     }
 
-    try {
-      // Initialize spatial metadata (pass 0 when already inside an active transaction)
-      const txArg = db.inTransaction ? 0 : 1;
-      db.exec(`SELECT InitSpatialMetaData(${String(txArg)})`);
-    } catch (err) {
-      if (win32Dll !== null && dllCookie !== null) {
-        win32Dll.removeDllDirectory(dllCookie);
+    const readonlyActive = isReadonlyContextActive();
+    const alreadyInitialized = hasSpatialMetadataTables(db);
+    if (!alreadyInitialized && !readonlyActive) {
+      try {
+        // Initialize spatial metadata (pass 0 when already inside an active transaction)
+        const txArg = db.inTransaction ? 0 : 1;
+        db.exec(`SELECT InitSpatialMetaData(${String(txArg)})`);
+      } catch (err) {
+        if (win32Dll !== null && dllCookie !== null) {
+          win32Dll.removeDllDirectory(dllCookie);
+        }
+        return {
+          success: false,
+          error: `Extension loaded, but failed to initialize metadata: ${err instanceof Error ? err.message : String(err)}`,
+        };
       }
-      return {
-        success: false,
-        error: `Extension loaded, but failed to initialize metadata: ${err instanceof Error ? err.message : String(err)}`
-      };
+      loadedDatabases.add(db);
+    } else if (alreadyInitialized) {
+      loadedDatabases.add(db);
     }
 
-    loadedDatabases.add(db);
     if (win32Dll !== null && dllCookie !== null) {
       win32Dll.removeDllDirectory(dllCookie);
     }
@@ -173,11 +194,16 @@ export function isSpatialiteLoaded(adapter: NativeSqliteAdapter): boolean {
 
   try {
     db.exec("SELECT spatialite_version()");
-    // Extension is loaded but not tracked - ensure metadata tables exist
-    // InitSpatialMetaData safely skips if already initialized
-    const txArg = db.inTransaction ? 0 : 1;
-    db.exec(`SELECT InitSpatialMetaData(${String(txArg)})`);
-    loadedDatabases.add(db);
+    const alreadyInitialized = hasSpatialMetadataTables(db);
+    if (!alreadyInitialized && !isReadonlyContextActive()) {
+      // Extension is loaded but not tracked - ensure metadata tables exist
+      // InitSpatialMetaData safely skips if already initialized
+      const txArg = db.inTransaction ? 0 : 1;
+      db.exec(`SELECT InitSpatialMetaData(${String(txArg)})`);
+      loadedDatabases.add(db);
+    } else if (alreadyInitialized) {
+      loadedDatabases.add(db);
+    }
     return true;
   } catch {
     return false;

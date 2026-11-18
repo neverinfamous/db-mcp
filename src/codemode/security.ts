@@ -18,6 +18,109 @@ import { InternalError } from "../utils/errors/classes.js";
 import { sanitizePromptInjection } from "../utils/index.js";
 
 /**
+ * Strip JS line (`//`) and block (`/* ... *\/`) comments while preserving string
+ * and template literals so URLs like `"https://..."` are not truncated and comment
+ * insertion (`([]).\/*x*\/constructor(...)`) cannot evade static regex validation.
+ */
+function stripJsComments(code: string): string {
+  let out = "";
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i] ?? "";
+    const next = code[i + 1] ?? "";
+
+    if (inLineComment) {
+      if (ch === "\n" || ch === "\r") {
+        inLineComment = false;
+        out += ch;
+      }
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        out += " ";
+        i++;
+      } else if (ch === "\n" || ch === "\r") {
+        out += ch;
+      }
+      continue;
+    }
+
+    if (inSingle) {
+      out += ch;
+      if (ch === "\\") {
+        if (i + 1 < code.length) {
+          out += next;
+          i++;
+        }
+      } else if (ch === "'") {
+        inSingle = false;
+      }
+      continue;
+    }
+
+    if (inDouble) {
+      out += ch;
+      if (ch === "\\") {
+        if (i + 1 < code.length) {
+          out += next;
+          i++;
+        }
+      } else if (ch === '"') {
+        inDouble = false;
+      }
+      continue;
+    }
+
+    if (inTemplate) {
+      out += ch;
+      if (ch === "\\") {
+        if (i + 1 < code.length) {
+          out += next;
+          i++;
+        }
+      } else if (ch === "`") {
+        inTemplate = false;
+      }
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      inLineComment = true;
+      out += " ";
+      i++;
+      continue;
+    }
+
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      out += " ";
+      i++;
+      continue;
+    }
+
+    if (ch === "'") {
+      inSingle = true;
+    } else if (ch === '"') {
+      inDouble = true;
+    } else if (ch === "`") {
+      inTemplate = true;
+    }
+
+    out += ch;
+  }
+
+  return out;
+}
+
+/**
  * Security manager for Code Mode executions
  */
 export class CodeModeSecurityManager {
@@ -80,8 +183,8 @@ export class CodeModeSecurityManager {
       return { valid: false, errors };
     }
 
-    // Check for blocked patterns
-    const strippedCode = code.normalize("NFKC");
+    // Normalize and strip comments before testing blocked patterns
+    const strippedCode = stripJsComments(code.normalize("NFKC"));
 
     for (const pattern of this.config.blockedPatterns) {
       if (pattern.test(strippedCode)) {

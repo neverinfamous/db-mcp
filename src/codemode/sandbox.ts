@@ -70,29 +70,93 @@ export class CodeModeSandbox {
           ecmaVersion: "latest",
           sourceType: "script",
         });
-        const validateAst = (node: unknown): void => {
+        const FORBIDDEN_IDENTIFIERS = new Set([
+          "process",
+          "require",
+          "global",
+          "globalThis",
+          "eval",
+          "Function",
+        ]);
+        const FORBIDDEN_MEMBER_PROPS = new Set([
+          "constructor",
+          "__proto__",
+          "__defineGetter__",
+          "__defineSetter__",
+          "__lookupGetter__",
+          "__lookupSetter__",
+        ]);
+        const validateAst = (
+          node: unknown,
+          parentType?: string,
+          parentKey?: string,
+        ): void => {
           if (node === null || node === undefined || typeof node !== "object")
             return;
-          if ("type" in node && node.type === "WithStatement") {
+          const nodeType =
+            "type" in node && typeof node.type === "string" ? node.type : "";
+          if (nodeType === "WithStatement") {
             throw new ValidationError(
               "'with' statements are forbidden in sandbox code.",
             );
           }
           if (
-            "type" in node &&
-            node.type === "Identifier" &&
+            nodeType === "MemberExpression" &&
+            "property" in node &&
+            typeof node.property === "object" &&
+            node.property !== null
+          ) {
+            const computed =
+              "computed" in node && node.computed === true;
+            const prop = node.property;
+            if (
+              !computed &&
+              "type" in prop &&
+              prop.type === "Identifier" &&
+              "name" in prop &&
+              typeof prop.name === "string" &&
+              FORBIDDEN_MEMBER_PROPS.has(prop.name)
+            ) {
+              throw new ValidationError(
+                `Property access to '${prop.name}' is forbidden.`,
+              );
+            }
+            if (
+              computed &&
+              "type" in prop &&
+              prop.type === "Literal" &&
+              "value" in prop &&
+              typeof prop.value === "string" &&
+              FORBIDDEN_MEMBER_PROPS.has(prop.value)
+            ) {
+              throw new ValidationError(
+                `Property access to '${prop.value}' is forbidden.`,
+              );
+            }
+          }
+          const isNonComputedPropertyKey =
+            (parentType === "MemberExpression" && parentKey === "property") ||
+            (parentType === "Property" && parentKey === "key") ||
+            (parentType === "MethodDefinition" && parentKey === "key");
+          if (
+            nodeType === "Identifier" &&
+            !isNonComputedPropertyKey &&
             "name" in node &&
             typeof node.name === "string"
           ) {
-            if (
-              ["process", "require", "global", "globalThis"].includes(node.name)
-            ) {
+            if (FORBIDDEN_IDENTIFIERS.has(node.name)) {
               throw new ValidationError(`Access to '${node.name}' is forbidden.`);
             }
           }
           for (const [key, value] of Object.entries(node)) {
             if (key !== "loc" && key !== "start" && key !== "end") {
-              validateAst(value);
+              if (Array.isArray(value)) {
+                for (const item of value) {
+                  validateAst(item, nodeType, key);
+                }
+              } else {
+                validateAst(value, nodeType, key);
+              }
             }
           }
         };

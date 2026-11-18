@@ -24,6 +24,7 @@ export {
   BLOCKED_PRAGMAS,
   extractMainStatementAfterWith,
   hasBalancedParentheses,
+  isReadOnlySqlStatement,
   validateReadOnlySpatialFunctions,
 } from "./query-validation-lexing.js";
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../utils/errors/error-response-fields.js";
+import { isPlainZeroArgObject } from "../../../codemode/normalization/primitives.js";
 
 /**
  * Coerce string values to numbers for MCP parameter safety.
@@ -13,6 +14,69 @@ const coerceNumber = (val: unknown): unknown => {
   }
   return val;
 };
+
+const INVALID_CODEMODE_INPUT = Symbol("INVALID_CODEMODE_INPUT");
+
+/**
+ * Preprocess handler-level `sqlite_execute_code` parameters to resolve `readOnly`
+ * and `read_only` aliases with fail-safe OR semantics:
+ * - If any of `readonly`, `readOnly`, or `read_only` is `true`, `readonly` resolves to `true`.
+ * - If any provided alias is a non-boolean (e.g., `"false"`, `123`), pass it through
+ *   so `z.boolean()` rejects cleanly with `VALIDATION_ERROR` instead of failing open.
+ */
+function preprocessExecuteCodeInput(rawVal: unknown): unknown {
+  if (!isPlainZeroArgObject(rawVal)) {
+    return rawVal;
+  }
+
+  const readonlyKeys = ["readonly", "readOnly", "read_only"] as const;
+  let hasTrue = false;
+  let hasExplicitFalse = false;
+  let invalidReadonlyVal: unknown = INVALID_CODEMODE_INPUT;
+
+  for (const key of readonlyKeys) {
+    if (key in rawVal) {
+      const val: unknown = Reflect.get(rawVal, key);
+      if (val === undefined || val === null) {
+        continue;
+      }
+      if (typeof val !== "boolean") {
+        invalidReadonlyVal = val;
+        break;
+      }
+      if (val) {
+        hasTrue = true;
+      } else {
+        hasExplicitFalse = true;
+      }
+    }
+  }
+
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rawVal)) {
+    if (k === "readOnly" || k === "read_only") {
+      continue;
+    }
+    Object.defineProperty(out, k, {
+      value: v,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+
+  if (invalidReadonlyVal !== INVALID_CODEMODE_INPUT) {
+    out["readonly"] = invalidReadonlyVal;
+  } else if (hasTrue) {
+    out["readonly"] = true;
+  } else if (hasExplicitFalse) {
+    out["readonly"] = false;
+  } else if (out["readonly"] === null) {
+    Reflect.deleteProperty(out, "readonly");
+  }
+
+  return out;
+}
 
 // =============================================================================
 // Input Schemas
@@ -43,8 +107,15 @@ export const ExecuteCodeSchema = z.object({
     .boolean()
     .optional()
     .default(false)
-    .describe("Restrict to read-only operations (default: false)"),
+    .describe(
+      "Restrict to read-only operations (default: false). Also accepts readOnly / read_only aliases.",
+    ),
 });
+
+export const ExecuteCodeValidationSchema = z.preprocess(
+  preprocessExecuteCodeInput,
+  ExecuteCodeSchema,
+);
 
 // =============================================================================
 // Output Schemas

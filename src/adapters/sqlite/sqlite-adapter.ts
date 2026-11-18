@@ -36,6 +36,11 @@ import { getPromptDefinitions } from "./prompts/index.js";
 import { executeRead, executeWrite, executeGeneral } from "./query-executor.js";
 
 import { isDDL } from "../sqlite-helpers.js";
+import { isReadOnlySqlStatement } from "../query-validation.js";
+import {
+  assertWriteAllowedInContext,
+  isReadonlyContextActive,
+} from "../../codemode/readonly-context.js";
 import { ReadWriteLock, type ReadWriteLockStats } from "./read-write-lock.js";
 
 import {
@@ -153,6 +158,9 @@ export class SqliteAdapter extends DatabaseAdapter {
     params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
     this.ensureConnected();
+    if (isReadonlyContextActive() && !isReadOnlySqlStatement(sql)) {
+      assertWriteAllowedInContext("write query");
+    }
     this.validateQuery(sql, true);
     const release = await this.rwLock.acquireRead();
     try {
@@ -170,6 +178,7 @@ export class SqliteAdapter extends DatabaseAdapter {
     params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
     this.ensureConnected();
+    assertWriteAllowedInContext("write query");
     this.validateQuery(sql, false);
 
     const release = await this.rwLock.acquireWrite();
@@ -181,15 +190,7 @@ export class SqliteAdapter extends DatabaseAdapter {
     }
 
     // Auto-invalidate schema cache on DDL operations
-    if (isDDL(sql)) {
-      const match = DDL_NAME_REGEX.exec(sql);
-      if (match?.[1] && this.schemaManager) {
-        this.schemaManager.clearTableCache(match[1]);
-      } else {
-        this.clearSchemaCache();
-      }
-      this.emit("schemaChanged");
-    }
+    this.invalidateCacheIfDdl(sql);
 
     return result;
   }
@@ -202,6 +203,9 @@ export class SqliteAdapter extends DatabaseAdapter {
     params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
     this.ensureConnected();
+    if (!isReadOnlySqlStatement(sql, { allowDryRunOptimize: true })) {
+      assertWriteAllowedInContext("write query");
+    }
     this.validateQuery(sql, false);
 
     const release = await this.rwLock.acquireWrite();
@@ -212,16 +216,7 @@ export class SqliteAdapter extends DatabaseAdapter {
       release();
     }
 
-    // Auto-invalidate schema cache on DDL operations
-    if (isDDL(sql)) {
-      const match = DDL_NAME_REGEX.exec(sql);
-      if (match?.[1] && this.schemaManager) {
-        this.schemaManager.clearTableCache(match[1]);
-      } else {
-        this.clearSchemaCache();
-      }
-      this.emit("schemaChanged");
-    }
+    this.invalidateCacheIfDdl(sql);
 
     return result;
   }
@@ -231,6 +226,7 @@ export class SqliteAdapter extends DatabaseAdapter {
    */
   override async executeScript(sql: string): Promise<void> {
     this.ensureConnected();
+    assertWriteAllowedInContext("SQL script execution");
     const release = await this.rwLock.acquireWrite();
     try {
       this.ensureDb().run(sql);
@@ -455,13 +451,10 @@ export class SqliteAdapter extends DatabaseAdapter {
    * Execute raw SQL and return results (for tools)
    */
   async rawQuery(sql: string, params?: unknown[]): Promise<QueryResult> {
-    const trimmed = sql.trim().toUpperCase();
-    const isRead =
-      trimmed.startsWith("SELECT") ||
-      trimmed.startsWith("EXPLAIN") ||
-      (trimmed.startsWith("PRAGMA") &&
-        !sql.includes("=") &&
-        !trimmed.startsWith("PRAGMA WAL_CHECKPOINT"));
+    const isRead = isReadOnlySqlStatement(sql, { allowDryRunOptimize: true });
+    if (!isRead) {
+      assertWriteAllowedInContext("write query");
+    }
 
     const release = isRead
       ? await this.rwLock.acquireRead()
@@ -470,21 +463,25 @@ export class SqliteAdapter extends DatabaseAdapter {
     try {
       const result = await executeGeneral(this.ensureDb(), sql, params);
       
-      // Auto-invalidate schema cache on DDL operations executed via rawQuery
-      if (!isRead && isDDL(sql)) {
-        const match = DDL_NAME_REGEX.exec(sql);
-        if (match?.[1] && this.schemaManager) {
-          this.schemaManager.clearTableCache(match[1]);
-        } else {
-          this.clearSchemaCache();
-        }
-        this.emit("schemaChanged");
+      if (!isRead) {
+        this.invalidateCacheIfDdl(sql);
       }
-      
+
       return result;
     } finally {
       release();
     }
+  }
+
+  private invalidateCacheIfDdl(sql: string): void {
+    if (!isDDL(sql)) return;
+    const match = DDL_NAME_REGEX.exec(sql);
+    if (match?.[1] && this.schemaManager) {
+      this.schemaManager.clearTableCache(match[1]);
+    } else {
+      this.clearSchemaCache();
+    }
+    this.emit("schemaChanged");
   }
 }
 

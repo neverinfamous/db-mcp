@@ -3,6 +3,7 @@
  */
 
 import { ValidationError } from "../utils/errors/index.js";
+import { stripSqlComments } from "./sqlite-helpers.js";
 
 /**
  * Functions that are generally dangerous in untrusted queries
@@ -351,4 +352,76 @@ export function validateReadOnlySpatialFunctions(sql: string): void {
       "DB_READ_ONLY_VIOLATION",
     );
   }
+}
+
+const READ_ONLY_PRAGMA_CALL_PATTERN =
+  /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|integrity_check|quick_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list)["'`\]]?\s*\(/i;
+
+const DRY_RUN_PRAGMA_OPTIMIZE_PATTERN =
+  /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)\s*\.\s*)?["'`[]?optimize["'`\]]?\s*\(\s*(\d+)\s*\)(?:\s*;|\s*$)/i;
+
+const MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN =
+  /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|'(?:[^`']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)\s*\.\s*)?["'`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'`\]]?(?:\s*;|\s*$)/i;
+
+/**
+ * Determine whether a SQL statement is strictly read-only (`SELECT`, `EXPLAIN`,
+ * `VALUES`, `WITH ... SELECT/EXPLAIN/VALUES`, read-only `PRAGMA`, or optionally
+ * dry-run `PRAGMA optimize(mask)` with bit `0x01` set) and contains no mutating
+ * SpatiaLite calls.
+ */
+export function isReadOnlySqlStatement(
+  sql: string,
+  options?: { allowDryRunOptimize?: boolean },
+): boolean {
+  const cleanSql = stripSqlComments(sql).replace(/^[;\s]+/, "").trim();
+  if (cleanSql === "") {
+    return true;
+  }
+
+  try {
+    validateReadOnlySpatialFunctions(cleanSql);
+  } catch {
+    return false;
+  }
+
+  const cleanUpper = cleanSql.toUpperCase();
+
+  if (cleanUpper.startsWith("PRAGMA")) {
+    if (cleanSql.includes("=") || cleanSql.includes("(")) {
+      if (READ_ONLY_PRAGMA_CALL_PATTERN.test(cleanSql)) {
+        return true;
+      }
+      if (options?.allowDryRunOptimize === true) {
+        const optMatch = DRY_RUN_PRAGMA_OPTIMIZE_PATTERN.exec(cleanSql);
+        if (optMatch?.[1] !== undefined) {
+          const mask = Number(optMatch[1]);
+          return (
+            Number.isSafeInteger(mask) &&
+            mask >= 0 &&
+            mask <= 2147483647 &&
+            (mask & 0x01) !== 0
+          );
+        }
+      }
+      return false;
+    }
+    return !MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN.test(cleanSql);
+  }
+
+  if (
+    cleanUpper.startsWith("SELECT") ||
+    cleanUpper.startsWith("EXPLAIN") ||
+    cleanUpper.startsWith("VALUES")
+  ) {
+    return true;
+  }
+
+  if (cleanUpper.startsWith("WITH")) {
+    const mainStmt = extractMainStatementAfterWith(cleanSql);
+    return (
+      mainStmt !== null && /^\s*(?:SELECT|EXPLAIN|VALUES)\b/i.test(mainStmt)
+    );
+  }
+
+  return false;
 }

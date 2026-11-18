@@ -18,6 +18,7 @@ import {
   ResourceNotFoundError,
   InternalError,
 } from "../../../../utils/errors/index.js";
+import { createReadonlyViolationResponse } from "../../../../codemode/readonly-context.js";
 import { write } from "../../../../utils/annotations.js";
 import {
   validateIdentifier,
@@ -84,6 +85,13 @@ export function createSpatialIndexTool(
         }
         let rawGeometryColumnProvided = input.geometryColumn !== undefined;
         const actionInput = input.action ?? "create";
+        const normalizedAction = unquoteIdentifier(actionInput.trim())
+          .trim()
+          .toLowerCase();
+
+        if (_context.readonly === true && normalizedAction !== "check") {
+          return createReadonlyViolationResponse("spatialiteIndex");
+        }
 
         ensureSpatialite(adapter);
 
@@ -144,10 +152,6 @@ export function createSpatialIndexTool(
             "VALIDATION_ERROR"
           );
         }
-
-        const normalizedAction = unquoteIdentifier(actionInput.trim())
-          .trim()
-          .toLowerCase();
 
         // Handler-level enum validation (schema uses z.string() to avoid silent coercion)
         if (

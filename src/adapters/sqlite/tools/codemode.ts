@@ -12,6 +12,7 @@ import type { SqliteAdapter } from "../sqlite-adapter.js";
 import { getNativeDatabase, rollbackNativeTransaction } from "../native-db.js";
 import type { ToolDefinition, RequestContext } from "../../../types/index.js";
 import { createSqliteApi } from "../../../codemode/api.js";
+import { runInReadonlyContext } from "../../../codemode/readonly-context.js";
 import { CodeModeSecurityManager } from "../../../codemode/security.js";
 import {
   createSandboxPool,
@@ -29,6 +30,7 @@ import {
 } from "../../../utils/errors/index.js";
 import {
   ExecuteCodeSchema,
+  ExecuteCodeValidationSchema,
   ExecuteCodeOutputSchema,
 } from "../schemas/codemode.js";
 import { hasWriteScope } from "../../../auth/scopes/validation.js";
@@ -75,7 +77,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
     group: "codemode",
     inputSchema: ExecuteCodeSchema,
     outputSchema: ExecuteCodeOutputSchema,
-    requiredScopes: ["write"],
+    requiredScopes: ["read"],
     annotations: {
       title: "Execute Code (Sandbox)",
       readOnlyHint: false,
@@ -90,7 +92,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
     ): Promise<unknown> => {
       let wasInTransaction = false;
       try {
-        const parsed = ExecuteCodeSchema.parse(params);
+        const parsed = ExecuteCodeValidationSchema.parse(params);
         const { code, timeout: timeoutMs, readonly: requestedReadonly } = parsed;
 
         // Force readonly if client is authenticated but lacks write scope
@@ -161,7 +163,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
             ? adapter.getAvailableToolDefinitions()
             : adapter.getToolDefinitions();
 
-        // Enforce user scope matching so write users can't execute admin tools via Code Mode
+        // Enforce user scope matching so write/read users can't execute higher-scoped tools via Code Mode
         const effectiveScopes =
           _context.auth !== undefined ? (_context.auth.scopes ?? []) : ["admin"];
         const accessibleToolNames = new Set(getAccessibleTools(effectiveScopes));
@@ -175,15 +177,31 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
           );
         });
 
-        const api = createSqliteApi(allTools, _context);
-        const bindings = api.createSandboxBindings();
+        const auditInterceptor =
+          "getAuditInterceptor" in adapter &&
+          typeof adapter.getAuditInterceptor === "function"
+            ? adapter.getAuditInterceptor()
+            : null;
 
-        // If readonly, wrap write methods with guards that return
-        // structured errors instead of executing
+        const apiContext: RequestContext = isReadonly
+          ? { ..._context, readonly: true }
+          : _context;
+        const api = createSqliteApi(allTools, apiContext, {
+          readonly: isReadonly,
+          auditInterceptor,
+          allCandidateTools: _context.auth !== undefined ? baseTools : undefined,
+        });
+
+        // Guard write methods & aliases on `api` FIRST, then create sandbox bindings
+        // and re-verify bindings via wrapReadonlyGuards' fail-closed reference sweep.
+        if (isReadonly) {
+          wrapReadonlyGuards(api, allTools, {}, adapter);
+        }
+        const bindings = api.createSandboxBindings();
         if (isReadonly) {
           wrapReadonlyGuards(api, allTools, bindings, adapter);
         }
-        // Execute in sandbox
+
         if (!pool) {
           throw new DbMcpError(
             "Sandbox pool not initialized",
@@ -192,7 +210,12 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
           );
         }
 
-        const result = await pool.execute(code, bindings, timeoutMs);
+        const activePool = pool;
+        const result = isReadonly
+          ? await runInReadonlyContext(() =>
+              activePool.execute(code, bindings, timeoutMs),
+            )
+          : await activePool.execute(code, bindings, timeoutMs);
 
         // Sanitize result
         const sanitizedResult = result.success
@@ -328,10 +351,6 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
 // Pool Management
 // =============================================================================
 
-/**
- * Initialize the sandbox pool.
- * Reads CODEMODE_ISOLATION env var to select sandbox mode.
- */
 function initializePool(): void {
   const mode: SandboxMode = "isolate";
 

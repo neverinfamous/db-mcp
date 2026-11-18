@@ -75,15 +75,15 @@ Code Mode executes user-provided JavaScript inside a **process-level `isolated-v
 - ✅ **Strict Memory Separation** — `isolated-vm` enforces true, native V8 isolates. The executing code has absolutely no memory access to the host Node.js environment, `worker_threads`, or shared `vm` namespaces.
 - ✅ **Blocked globals** — `require`, `process`, `global`, `globalThis`, `module`, `exports`, `setTimeout`, `setInterval`, `setImmediate`, `Proxy` are strictly undefined.
 - ✅ **Blocked patterns** — 29 static regex rules reject code containing `require()`, `import()`, `eval()`, `Function()`, `__proto__`, `constructor.constructor`, `Reflect.*`, `Symbol.*`, `new Proxy()`, `fetch()`, `WebSocket`, `Object.getPrototypeOf`, `Object.defineProperty`, and filesystem/network/child_process references. Code comments (`/* ... */` and `//`) are stripped, and `\u` / `\x` escapes are explicitly blocked prior to validation to prevent pattern evasion.
-- ✅ **RPC boundary enforcement** — Host-side API capabilities (e.g. `sqlite.*` tools) are explicitly bridged into the isolate via explicit C++ `Reference` instances. The isolate cannot bridge out to host functions arbitrarily.
-- ✅ **Readonly Proxy traps** — group API objects are wrapped in Proxy traps that throw structured errors when stripped (readonly) methods are called, halting execution instead of silently returning undefined.
+- ✅ **RPC boundary enforcement** — Host-side API capabilities (e.g. `sqlite.*` tools) are explicitly bridged into the isolate via private lexical-closure C++ `Reference` instances (`evalClosureSync`), leaving zero host `Reference` handles exposed on `globalThis`. The isolate cannot bridge out to host functions arbitrarily.
+- ✅ **Multi-layer Readonly & Scope Guards** — In `readonly: true` mode (and `readOnly` / `read_only` fail-safe aliases, or when forced for `read`-scoped OAuth clients), every write tool, shorthand `METHOD_ALIASES` entry, and top-level binding is wrapped with post-normalization + Dual-Schema Zod readonly guards and backed by a fail-closed reference sweep plus an `AsyncLocalStorage` adapter-level readonly barrier across both Native and WASM backends. Scope-restricted groups/methods return structured `INSUFFICIENT_SCOPE` authorization errors instead of undefined property exceptions.
 - ✅ **Execution timeout** — 30s hard limit (configurable), enforced strictly by the isolate engine.
-- ✅ **Input limits** — 50KB code input, 10MB result output.
-- ✅ **Rate limiting** — 10 executions per minute per client for Code Mode (internal map capped at 10,000 active clients to prevent memory exhaustion DoS).
-- ✅ **Sandbox pooling** — Isolate instances are managed via a strict LRU pool (`maxInstances: 5`) to prevent memory exhaustion and host starvation during concurrency bursts.
-- ✅ **Audit logging** — every execution logged with UUID, client ID, metrics, and code preview (truncated to 200 chars, credential patterns redacted).
-- ✅ **Forensic traceability** — each isolate script execution uses a unique `randomUUID()` filename for distinguishable stack traces. Stack traces are strictly stripped from worker error responses in production (`NODE_ENV=production`) to prevent internal path and dependency leakage.
-- ✅ **Admin scope** — Code Mode requires `admin` scope when OAuth is enabled.
+- ✅ **Input limits** — 50KB code input, 10MB result output, 50 host RPC calls per execution (`MAX_RPC_CALLS`).
+- ✅ **Rate limiting** — 60 executions per minute per client for Code Mode (configurable via `MCP_CODEMODE_RATE_LIMIT`, backed by Redis in production or an LRU-bounded map capped at 10,000 active clients).
+- ✅ **Sandbox pooling** — Isolate instances are managed via a bounded pool (`maxInstances: 10`, max 4 idle instances retained) to prevent memory exhaustion and host starvation during concurrency bursts.
+- ✅ **Audit logging & DDL snapshots** — every Code Mode execution and inner write/admin tool call is audited via `AuditInterceptor` (including `BackupManager` pre-mutation DDL snapshots before destructive operations), with code previews truncated to 200 chars and credential patterns redacted.
+- ✅ **Forensic traceability** — each isolate script execution uses a unique `code-mode-<UUID>.js` filename for distinguishable stack traces.
+- ✅ **Tiered OAuth Scope Enforcement** — When OAuth is enabled, `read`-scoped tokens are automatically forced into `readonly: true` mode and restricted to `read`-scoped tools; `write`-scoped tokens can run read/write tools (with `admin` tools stubbed to return `INSUFFICIENT_SCOPE`); `admin`/`full` tokens have full Code Mode access.
 
 > **⚠️ Threat Model:** Code Mode is designed for use by **trusted AI agents**, not for executing arbitrary untrusted code from end users. While `isolated-vm` provides robust security against context escapes, this server still runs the isolation within the main Node.js process space.
 >
@@ -279,15 +279,15 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Global AST pre-parsing rejection for mutating PRAGMAs (with multi-line comment stripping evasion protection)
 - [x] Strict escaping for DDL identifiers (foreign keys, check constraints)
 - [x] JWT claims sanitization (prototype pollution prevention)
-- [x] Code Mode sandbox isolation (worker_threads V8 isolate + vm.createContext)
-- [x] Code Mode V8 codeGeneration restrictions (eval/Function disabled at engine level)
-- [x] Code Mode frozen built-in prototypes (constructor chain escape prevention)
-- [x] Code Mode blocked patterns (29 static regex rules)
-- [x] Code Mode Proxy constructor nullified in sandbox context
-- [x] Code Mode RPC allowlist validation (host-side method authorization)
-- [x] Code Mode readonly Proxy traps (structured errors for stripped methods)
+- [x] Code Mode sandbox isolation (`isolated-vm` native V8 isolate with strict C++ memory boundary)
+- [x] Code Mode AST & lexer-aware comment stripping validation (blocking `eval`, `Function`, `.constructor`, `.__proto__`, and `with`)
+- [x] Code Mode private closure `Reference` bridging (zero host references exposed on `globalThis`)
+- [x] Code Mode blocked patterns (32 static regex rules + Unicode escape blocking)
+- [x] Code Mode `Proxy` constructor nullified in sandbox context after `sqlite.*` initialization
+- [x] Code Mode RPC allowlist & tiered OAuth scope validation (host-side method authorization)
+- [x] Code Mode multi-layer readonly guards (canonical + `METHOD_ALIASES` + post-normalization hybrid guards + `AsyncLocalStorage` adapter barrier)
 - [x] Code Mode execution timeout (30s hard limit)
-- [x] Code Mode RPC bridge quota enforcement (100 calls/execution)
+- [x] Code Mode RPC bridge quota enforcement (50 calls/execution)
 - [x] Code Mode Regex input truncation (10,000 chars) for ReDoS mitigation
 - [x] Code Mode rate limiting (60 executions/min)
 - [x] LRU eviction algorithm for rate-limit map to prevent starvation DoS
@@ -414,6 +414,7 @@ docker pull writenotenow/db-mcp:latest
 
 | Version | Supported |
 | ------- | --------- |
+| 5.x.x   | ✅        |
 | 4.x.x   | ✅        |
 | 3.x.x   | ✅        |
 | 2.x.x   | ✅        |

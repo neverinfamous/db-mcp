@@ -8,17 +8,11 @@
 import type { Database as BetterSqliteDb } from "better-sqlite3";
 import type { QueryResult } from "../../types/index.js";
 import type { ModuleLogger } from "../../utils/logger/index.js";
-import { normalizeSqliteParams, stripSqlComments } from "../sqlite-helpers.js";
-import { extractMainStatementAfterWith } from "../query-validation.js";
+import { normalizeSqliteParams } from "../sqlite-helpers.js";
+import { isReadOnlySqlStatement } from "../query-validation.js";
 import { translateSqliteError } from "../sqlite/query-executor.js";
 import { ValidationError } from "../../utils/errors/index.js";
 import { isRecord } from "../../utils/type-guards.js";
-
-const READ_ONLY_PRAGMA_FN_PATTERN =
-  /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|integrity_check|quick_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list)["'`\]]?\s*\(/i;
-
-const MUTATING_ARG_LESS_PRAGMA_PATTERN =
-  /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)\s*\.\s*)?["'`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'`\]]?(?:\s*;|\s*$)/i;
 
 const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
@@ -41,33 +35,11 @@ function normalizeSafeIntegerRow(
 
 /**
  * Determine whether a SQL string is a read-only query (SELECT, EXPLAIN, VALUES,
- * WITH ... SELECT/VALUES, or read-only PRAGMA) after stripping leading SQL comments.
+ * WITH ... SELECT/EXPLAIN/VALUES, read-only PRAGMA, or dry-run PRAGMA optimize)
+ * after stripping leading SQL comments.
  */
 export function isNativeReadQuery(sql: string): boolean {
-  const cleanSql = stripSqlComments(sql).replace(/^[;\s]+/, "").trim();
-  const cleanUpper = cleanSql.toUpperCase();
-
-  if (cleanUpper.startsWith("PRAGMA")) {
-    if (cleanSql.includes("=") || cleanSql.includes("(")) {
-      return READ_ONLY_PRAGMA_FN_PATTERN.test(cleanSql);
-    }
-    return !MUTATING_ARG_LESS_PRAGMA_PATTERN.test(cleanSql);
-  }
-
-  if (
-    cleanUpper.startsWith("SELECT") ||
-    cleanUpper.startsWith("EXPLAIN") ||
-    cleanUpper.startsWith("VALUES")
-  ) {
-    return true;
-  }
-
-  if (cleanUpper.startsWith("WITH")) {
-    const mainStmt = extractMainStatementAfterWith(cleanSql);
-    return mainStmt !== null && /^\s*(?:SELECT|VALUES)\b/i.test(mainStmt);
-  }
-
-  return false;
+  return isReadOnlySqlStatement(sql);
 }
 
 /**
