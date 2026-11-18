@@ -6,9 +6,13 @@
  *   field-level `.default(...)` so MCP `tools/list` emits full JSON Schema
  *   properties, descriptions, and `additionalProperties: false` without
  *   clobbering aliases during SDK pre-parse.
- * - `*ValidationSchema`: handler-side validation schemas preserving Code Mode
- *   collection/alias normalization while rejecting non-plain JS objects (`Date`,
- *   `RegExp`, TypedArrays, `ArrayBuffer`, custom class instances).
+ * - `*ValidationSchema`: Direct MCP handler validation schemas validating
+ *   plain objects literally and rejecting containers (`Map`/`Set`/`Array`),
+ *   non-plain JS objects (`Date`, `RegExp`, TypedArrays, `ArrayBuffer`, custom
+ *   class instances), `Symbol` keys, own `__proto__`, and unknown keys.
+ * - `*CodeModeValidationSchema`: Code Mode handler validation schemas
+ *   preserving collection/alias/positional normalization when
+ *   `context.isCodeMode === true`.
  */
 
 import { z } from "zod";
@@ -20,7 +24,11 @@ import {
 } from "../../../codemode/normalization/groups/transactions.js";
 import { mergeZeroArgOptions } from "../../../codemode/normalization/primitives.js";
 import { unquoteIdentifier } from "../../../utils/identifiers.js";
-import { isRecord } from "../../../utils/type-guards.js";
+import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../utils/type-guards.js";
 
 /** [INVARIANT] Sentinel returned when non-plain JS objects or invalid containers appear */
 export const INVALID_TX_INPUT = Symbol.for("db-mcp.invalid-tx-input");
@@ -54,6 +62,32 @@ export const SAVEPOINT_ALIAS_KEYS = [
 ] as const;
 
 export const SAVEPOINT_NAME_KEYS = ["name", ...SAVEPOINT_ALIAS_KEYS] as const;
+
+const hasOwnProtoKey = (val: object): boolean =>
+  Object.prototype.hasOwnProperty.call(val, "__proto__");
+
+const defineOwnProp = (
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void => {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+};
+
+const clonePlainRecord = (
+  val: Record<string, unknown>,
+): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(val)) {
+    defineOwnProp(out, key, val[key]);
+  }
+  return out;
+};
 
 const hasNonEmptyUnquotedString = (v: unknown): boolean =>
   typeof v === "string" && unquoteIdentifier(v.trim()).trim().length > 0;
@@ -134,12 +168,25 @@ const unwrapTxCollectionInput = (
     }
     const merged: Record<string, unknown> = {};
     for (const item of topList) {
+      if (isRecord(item) && hasOwnProtoKey(item)) {
+        return INVALID_TX_INPUT;
+      }
+      if (isMapInstance(item)) {
+        for (const [k] of item) {
+          if (k === "__proto__") return INVALID_TX_INPUT;
+        }
+      }
       const unwrappedItem = isMapInstance(item)
         ? Object.fromEntries(item)
         : item;
       if (isRecord(unwrappedItem)) {
+        if (hasOwnProtoKey(unwrappedItem)) {
+          return INVALID_TX_INPUT;
+        }
         for (const [k, v] of Object.entries(unwrappedItem)) {
-          if (v !== undefined) merged[k] = v;
+          if (v !== undefined || !(k in merged)) {
+            defineOwnProp(merged, k, v);
+          }
         }
       } else if (
         typeof unwrappedItem === "string" &&
@@ -176,8 +223,14 @@ export const preprocessSingleStringTxSchema = (
     primaryKey,
     allowNullTopLevel,
   );
+  if (unwrapped === INVALID_TX_INPUT) {
+    return INVALID_TX_INPUT;
+  }
   if (isRecord(unwrapped)) {
-    const obj: Record<string, unknown> = { ...unwrapped };
+    if (hasOwnProtoKey(unwrapped)) {
+      return INVALID_TX_INPUT;
+    }
+    const obj = clonePlainRecord(unwrapped);
     for (const k of allKeys) {
       if (k in obj) obj[k] = unwrapSingleFieldValue(obj[k], allKeys);
     }
@@ -203,10 +256,73 @@ export const preprocessSingleStringTxSchema = (
   return unwrapped;
 };
 
+export const preprocessDirectBeginTransactionInput = (
+  rawVal: unknown,
+): unknown => {
+  if (rawVal === undefined) {
+    return {};
+  }
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasOwnProtoKey(rawVal) ||
+    hasNonPlainTxValue(rawVal)
+  ) {
+    return INVALID_TX_INPUT;
+  }
+
+  const obj = clonePlainRecord(rawVal);
+  if (obj["mode"] === undefined || obj["mode"] === null) {
+    const definedAlias = BEGIN_ALIAS_KEYS.find(
+      (k) => obj[k] !== undefined && obj[k] !== null,
+    );
+    if (definedAlias !== undefined) {
+      defineOwnProp(obj, "mode", obj[definedAlias]);
+    } else {
+      Reflect.deleteProperty(obj, "mode");
+    }
+  }
+  for (const k of BEGIN_ALIAS_KEYS) {
+    Reflect.deleteProperty(obj, k);
+  }
+  return obj;
+};
+
+export const preprocessDirectStatusTransactionInput = (
+  val: unknown,
+): unknown => {
+  if (val === undefined) {
+    return {};
+  }
+  if (
+    !isPlainZeroArgObject(val) ||
+    !isRecord(val) ||
+    hasOwnProtoKey(val) ||
+    hasNonPlainTxValue(val)
+  ) {
+    return INVALID_TX_INPUT;
+  }
+  return clonePlainRecord(val);
+};
+
 export const preprocessStatusTransactionInput = (val: unknown): unknown => {
   if (val === undefined) return {};
   if (hasNonPlainTxValue(val)) return INVALID_TX_INPUT;
-  if (isMapInstance(val)) return Object.fromEntries(val);
+  if (isMapInstance(val)) {
+    if (hasExtraContainerProperties(val, false)) return INVALID_TX_INPUT;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of val) {
+      if (
+        typeof k === "symbol" ||
+        (typeof k === "object" && k !== null) ||
+        String(k) === "__proto__"
+      ) {
+        return INVALID_TX_INPUT;
+      }
+      defineOwnProp(out, String(k), v);
+    }
+    return out;
+  }
   const listVal = isSetInstance(val)
     ? Array.from(val)
     : Array.isArray(val)
@@ -216,8 +332,10 @@ export const preprocessStatusTransactionInput = (val: unknown): unknown => {
     const merged = mergeZeroArgOptions(listVal);
     return merged ?? INVALID_TX_INPUT;
   }
-  if (!isRecord(val)) return INVALID_TX_INPUT;
-  return val;
+  if (!isRecord(val) || !isPlainZeroArgObject(val) || hasOwnProtoKey(val)) {
+    return INVALID_TX_INPUT;
+  }
+  return clonePlainRecord(val);
 };
 
 export const coerceBeginModeField = (val: unknown): unknown => {
@@ -255,21 +373,28 @@ export const BeginTransactionSchema = z
   })
   .strict();
 
-export const BeginTransactionPostPreprocessSchema = BeginTransactionSchema.extend({
-  mode: z
-    .preprocess(
-      coerceBeginModeField,
-      z
-        .enum(["deferred", "immediate", "exclusive"])
-        .optional()
-        .default("deferred"),
-    )
-    .describe(
-      "Transaction mode: deferred waits for first write, immediate acquires lock immediately, exclusive blocks all access",
-    ),
-}).strict();
+export const BeginTransactionPostPreprocessSchema = z
+  .object({
+    mode: z
+      .preprocess(
+        coerceBeginModeField,
+        z
+          .enum(["deferred", "immediate", "exclusive"])
+          .optional()
+          .default("deferred"),
+      )
+      .describe(
+        "Transaction mode: deferred waits for first write, immediate acquires lock immediately, exclusive blocks all access",
+      ),
+  })
+  .strict();
 
 export const BeginTransactionValidationSchema = z.preprocess(
+  preprocessDirectBeginTransactionInput,
+  BeginTransactionPostPreprocessSchema,
+);
+
+export const BeginTransactionCodeModeValidationSchema = z.preprocess(
   (val) =>
     preprocessSingleStringTxSchema(
       val,
@@ -288,6 +413,11 @@ export const BeginTransactionValidationSchema = z.preprocess(
 export const StatusTransactionSchema = z.object({}).strict();
 
 export const StatusTransactionValidationSchema = z.preprocess(
+  preprocessDirectStatusTransactionInput,
+  StatusTransactionSchema,
+);
+
+export const StatusTransactionCodeModeValidationSchema = z.preprocess(
   preprocessStatusTransactionInput,
   StatusTransactionSchema,
 );

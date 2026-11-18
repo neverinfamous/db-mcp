@@ -23,9 +23,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import {
+  StatusTransactionCodeModeValidationSchema,
   StatusTransactionSchema,
   StatusTransactionValidationSchema,
 } from "../../../../src/adapters/sqlite-native/tools/transaction-schemas.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   TransactionCommitOutputSchema,
   TransactionRollbackOutputSchema,
@@ -119,6 +121,7 @@ describe("Transactions Part 2 (Commit & Rollback MCP Contract, Dual Schemas & Co
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -150,11 +153,20 @@ describe("Transactions Part 2 (Commit & Rollback MCP Contract, Dual Schemas & Co
   it("should preserve pre-parse + validation idempotency and zero-arg collection unwrapping", () => {
     const preParsed = StatusTransactionSchema.parse({});
     expect(StatusTransactionValidationSchema.parse(preParsed)).toEqual({});
+    expect(StatusTransactionCodeModeValidationSchema.parse(preParsed)).toEqual(
+      {},
+    );
 
-    const validInputs: unknown[] = [
+    const directValidInputs: unknown[] = [
       undefined,
       {},
       Object.create(null),
+    ];
+    for (const input of directValidInputs) {
+      expect(StatusTransactionValidationSchema.parse(input)).toEqual({});
+    }
+
+    const codeModeContainerInputs: unknown[] = [
       [],
       [undefined],
       [null],
@@ -164,8 +176,13 @@ describe("Transactions Part 2 (Commit & Rollback MCP Contract, Dual Schemas & Co
       new Set(),
     ];
 
-    for (const input of validInputs) {
-      expect(StatusTransactionValidationSchema.parse(input)).toEqual({});
+    for (const input of codeModeContainerInputs) {
+      expect(StatusTransactionValidationSchema.safeParse(input).success).toBe(
+        false,
+      );
+      expect(StatusTransactionCodeModeValidationSchema.parse(input)).toEqual(
+        {},
+      );
     }
   });
 

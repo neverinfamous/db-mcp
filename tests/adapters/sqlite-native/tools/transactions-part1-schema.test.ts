@@ -20,11 +20,16 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import {
+  BeginTransactionCodeModeValidationSchema,
+  BeginTransactionPostPreprocessSchema,
   BeginTransactionSchema,
   BeginTransactionValidationSchema,
+  StatusTransactionCodeModeValidationSchema,
   StatusTransactionSchema,
   StatusTransactionValidationSchema,
 } from "../../../../src/adapters/sqlite-native/tools/transaction-schemas.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import type { RequestContext } from "../../../../src/types/index.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
@@ -113,6 +118,7 @@ describe("Transactions Part 1 (Begin & Status MCP Contract & Dual Schemas)", () 
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -286,11 +292,18 @@ describe("Transactions Part 1 (Begin & Status MCP Contract & Dual Schemas)", () 
       "none",
       [new Date()],
       ["status"],
+      [],
+      [{}],
+      new Set(),
       new Set([1]),
       new Set([new Date()]),
+      new Map(),
       new Map<unknown, unknown>([["extra", true]]),
       new Map<unknown, unknown>([["a", new Date()]]),
       { active: true },
+      { extra: undefined },
+      { [Symbol("s")]: 1 },
+      JSON.parse('{"__proto__":{}}'),
     ];
 
     for (const bad of nestedBadStatus) {
@@ -298,6 +311,135 @@ describe("Transactions Part 1 (Begin & Status MCP Contract & Dual Schemas)", () 
         false,
       );
     }
+
+    const directOnlyRejectedBegin: unknown[] = [
+      null,
+      ["immediate"],
+      ["", "exclusive"],
+      [null, "immediate"],
+      [],
+      new Set(),
+      new Set(["exclusive"]),
+      new Map([["mode", "immediate"]]),
+      { mode: ["immediate"] },
+      { type: new Set(["exclusive"]) },
+      { mode: { lockMode: "immediate" } },
+      { mode: '""', type: "exclusive" },
+      { mode: "deferred", extra: undefined },
+      { [Symbol("s")]: 1 },
+      JSON.parse('{"mode":"deferred","__proto__":{}}'),
+    ];
+
+    for (const badDirect of directOnlyRejectedBegin) {
+      expect(
+        BeginTransactionValidationSchema.safeParse(badDirect).success,
+      ).toBe(false);
+      const beginRes = (await directTools.get("sqlite_transaction_begin")?.(
+        badDirect,
+      )) as Record<string, unknown>;
+      expect(beginRes).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+    }
+
+    expect(
+      BeginTransactionPostPreprocessSchema.safeParse({
+        mode: "deferred",
+        type: "exclusive",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("should gate Code Mode normalization behind context.isCodeMode === true and reject __proto__/undefined dirty tuples", async () => {
+    const codeModeBeginCases: [unknown, string][] = [
+      [null, "deferred"],
+      [["immediate"], "immediate"],
+      [new Set(["exclusive"]), "exclusive"],
+      [new Map([["mode", "immediate"]]), "immediate"],
+      [{ mode: ["immediate"] }, "immediate"],
+      [{ type: new Set(["exclusive"]) }, "exclusive"],
+      [{ mode: { lockMode: "immediate" } }, "immediate"],
+      [{ mode: '""', type: "exclusive" }, "exclusive"],
+    ];
+
+    for (const [input, expectedMode] of codeModeBeginCases) {
+      expect(BeginTransactionCodeModeValidationSchema.parse(input)).toEqual({
+        mode: expectedMode,
+      });
+    }
+
+    for (const validStatus of [
+      undefined,
+      {},
+      [],
+      [{}],
+      new Set(),
+      new Map(),
+    ]) {
+      expect(
+        StatusTransactionCodeModeValidationSchema.parse(validStatus),
+      ).toEqual({});
+    }
+
+    const dirtyCodeModeInputs: unknown[] = [
+      [JSON.parse('{"__proto__":{}}'), "deferred"],
+      [{ extra: undefined }, "deferred"],
+      new Map<unknown, unknown>([
+        ["__proto__", {}],
+        ["mode", "deferred"],
+      ]),
+      Object.assign(["immediate"], { extra: 1 }),
+    ];
+
+    for (const dirty of dirtyCodeModeInputs) {
+      expect(
+        BeginTransactionCodeModeValidationSchema.safeParse(dirty).success,
+      ).toBe(false);
+    }
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), mockContext);
+    const beginCm = api.transactions["begin"];
+    const statusCm = api.transactions["status"];
+    const rollbackCm = api.transactions["rollback"];
+    if (!beginCm || !statusCm || !rollbackCm) {
+      throw new Error("Missing transactions Code Mode methods");
+    }
+
+    expect(await beginCm(["immediate"])).toMatchObject({
+      success: true,
+      mode: "immediate",
+    });
+    expect(await statusCm([])).toMatchObject({
+      success: true,
+      status: "active",
+      active: true,
+    });
+    expect(await rollbackCm(new Map())).toMatchObject({
+      success: true,
+      message: "Transaction rolled back",
+    });
+
+    // Disconnected adapter returns structured DB_NOT_CONNECTED errors for begin and status
+    const disconnected = new NativeSqliteAdapter();
+    const disconnectedTools = new Map(
+      disconnected.getToolDefinitions().map((d) => [d.name, d.handler]),
+    );
+    expect(
+      await disconnectedTools.get("sqlite_transaction_begin")?.({}, mockContext),
+    ).toMatchObject({
+      success: false,
+      code: "DB_NOT_CONNECTED",
+      category: "connection",
+    });
+    expect(
+      await disconnectedTools.get("sqlite_transaction_status")?.({}, mockContext),
+    ).toMatchObject({
+      success: false,
+      code: "DB_NOT_CONNECTED",
+      category: "connection",
+    });
   });
 
   it("should execute begin modes, aliases, status checks, double-begin domain error, and validation errors via MCP", async () => {

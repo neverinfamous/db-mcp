@@ -25,21 +25,25 @@ import {
   ExecuteInTransactionValidationSchema,
 } from "./transaction-execute.js";
 import {
+  BeginTransactionCodeModeValidationSchema,
   BeginTransactionSchema,
   BeginTransactionValidationSchema,
   SavepointSchema,
   SavepointValidationSchema,
+  StatusTransactionCodeModeValidationSchema,
   StatusTransactionSchema,
   StatusTransactionValidationSchema,
 } from "./transaction-schemas.js";
 
 export {
+  BeginTransactionCodeModeValidationSchema,
   BeginTransactionSchema,
   BeginTransactionValidationSchema,
   ExecuteInTransactionSchema,
   ExecuteInTransactionValidationSchema,
   SavepointSchema,
   SavepointValidationSchema,
+  StatusTransactionCodeModeValidationSchema,
   StatusTransactionSchema,
   StatusTransactionValidationSchema,
 };
@@ -77,9 +81,13 @@ function createBeginTransactionTool(
     outputSchema: TransactionBeginOutputSchema,
     annotations: write("Begin Transaction"),
     requiredScopes: ["write"],
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
       try {
-        const input = BeginTransactionValidationSchema.parse(
+        const validationSchema =
+          context.isCodeMode === true
+            ? BeginTransactionCodeModeValidationSchema
+            : BeginTransactionValidationSchema;
+        const input = validationSchema.parse(
           params === undefined ? {} : params,
         );
 
@@ -114,9 +122,13 @@ function createTransactionStatusTool(
     outputSchema: TransactionStatusOutputSchema,
     annotations: readOnly("Transaction Status"),
     requiredScopes: ["read"],
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
       try {
-        StatusTransactionValidationSchema.parse(
+        const validationSchema =
+          context.isCodeMode === true
+            ? StatusTransactionCodeModeValidationSchema
+            : StatusTransactionValidationSchema;
+        validationSchema.parse(
           params === undefined ? {} : params,
         );
         const db = adapter.getDatabase();
@@ -152,9 +164,13 @@ function createCommitTransactionTool(
     outputSchema: TransactionCommitOutputSchema,
     annotations: write("Commit Transaction"),
     requiredScopes: ["write"],
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
       try {
-        StatusTransactionValidationSchema.parse(
+        const validationSchema =
+          context.isCodeMode === true
+            ? StatusTransactionCodeModeValidationSchema
+            : StatusTransactionValidationSchema;
+        validationSchema.parse(
           params === undefined ? {} : params,
         );
         adapter.commitTransaction();
@@ -184,9 +200,13 @@ function createRollbackTransactionTool(
     inputSchema: StatusTransactionSchema,
     annotations: write("Rollback Transaction"),
     requiredScopes: ["write"],
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
       try {
-        StatusTransactionValidationSchema.parse(
+        const validationSchema =
+          context.isCodeMode === true
+            ? StatusTransactionCodeModeValidationSchema
+            : StatusTransactionValidationSchema;
+        validationSchema.parse(
           params === undefined ? {} : params,
         );
         adapter.rollbackTransaction();

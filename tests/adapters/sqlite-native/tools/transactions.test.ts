@@ -126,10 +126,10 @@ describe("Transaction Tools", () => {
         mockContext,
       );
       expect(emptyQuotedWithAlias).toMatchObject({
-        success: true,
-        mode: "exclusive",
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
       });
-      adapter.rollbackTransaction();
 
       const nullModeBadAlias = await getTool().handler(
         { mode: null, type: 123 },
@@ -147,6 +147,7 @@ describe("Transaction Tools", () => {
         (...args: unknown[]) => Promise<unknown>
       >;
       for (const [call, expectedMode] of [
+        [() => tx["begin"]?.({ mode: '""', type: "exclusive" }), "exclusive"],
         [() => tx["begin"]?.(new Map([["mode", "immediate"]])), "immediate"],
         [() => tx["begin"]?.(new Set(["exclusive"])), "exclusive"],
         [() => tx["begin"]?.(["immediate"]), "immediate"],
