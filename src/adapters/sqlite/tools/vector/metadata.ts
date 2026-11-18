@@ -33,6 +33,7 @@ import {
   VectorNormalizeValidationSchema,
   VectorDistanceSchema,
   VectorDistanceValidationSchema,
+  VectorDistanceDirectValidationSchema,
   VectorDimensionsSchema,
   VectorDimensionsValidationSchema,
   VectorDimensionsDirectValidationSchema,
@@ -199,9 +200,14 @@ export function createVectorDistanceTool(): ToolDefinition {
     outputSchema: VectorDistanceOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Vector Distance"),
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
       try {
-        const input = VectorDistanceValidationSchema.parse(params);
+        const isCodeMode = context.isCodeMode === true;
+        const input = (
+          isCodeMode
+            ? VectorDistanceValidationSchema
+            : VectorDistanceDirectValidationSchema
+        ).parse(params);
 
         if (input.vector1.length === 0 || input.vector2.length === 0) {
           throw new ValidationError(

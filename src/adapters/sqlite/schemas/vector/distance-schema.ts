@@ -6,7 +6,7 @@
  */
 
 import { z } from "zod";
-import { isPlainZeroArgObject } from "../../../../codemode/normalization/primitives.js";
+import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
 import { coerceNumberArray } from "./helpers-coercion.js";
 import { normalizeVectorMetric } from "./helpers-id-meta.js";
 import {
@@ -168,13 +168,16 @@ export const VectorDistancePostPreprocessSchema = z
   })
   .strict();
 
-const preprocessStrictVectorDistance = (val: unknown): unknown => {
-  const candidate = tryParseDistanceJsonRoot(val);
+const preprocessStrictVectorDistance = (
+  val: unknown,
+  isCodeMode: boolean,
+): unknown => {
+  const candidate = isCodeMode ? tryParseDistanceJsonRoot(val) : val;
   if (hasInvalidDistanceRawValue(candidate)) {
     return INVALID_VECTOR_INPUT;
   }
 
-  const normalized = normalizeVectorDistanceInput(candidate);
+  const normalized = normalizeVectorDistanceInput(candidate, isCodeMode);
   if (normalized === INVALID_VECTOR_INPUT) {
     return INVALID_VECTOR_INPUT;
   }
@@ -239,13 +242,26 @@ const preprocessStrictVectorDistance = (val: unknown): unknown => {
   return cleaned;
 };
 
+function createVectorDistanceValidationSchema(
+  isCodeMode: boolean,
+): z.ZodType<z.infer<typeof VectorDistancePostPreprocessSchema>> {
+  return z.preprocess(
+    (val) => preprocessStrictVectorDistance(val, isCodeMode),
+    VectorDistancePostPreprocessSchema,
+  );
+}
+
 /**
- * Full preprocessing + strict validation schema for sqlite_vector_distance handlers and Code Mode.
+ * Full preprocessing + strict validation schema for sqlite_vector_distance Code Mode.
  */
-export const VectorDistanceValidationSchema = z.preprocess(
-  preprocessStrictVectorDistance,
-  VectorDistancePostPreprocessSchema,
-);
+export const VectorDistanceValidationSchema =
+  createVectorDistanceValidationSchema(true);
+
+/**
+ * Strict validation schema for Direct MCP sqlite_vector_distance calls (no Code Mode heuristics).
+ */
+export const VectorDistanceDirectValidationSchema =
+  createVectorDistanceValidationSchema(false);
 
 export type VectorDistanceInput = z.infer<
   typeof VectorDistancePostPreprocessSchema

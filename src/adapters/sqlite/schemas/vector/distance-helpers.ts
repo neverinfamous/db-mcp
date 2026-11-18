@@ -150,9 +150,10 @@ export const isVectorOrWrappedVector = (v: unknown): boolean => {
 
 export const extractVectorPairTuple = (
   v: unknown,
+  isCodeMode = true,
 ): [unknown, unknown] | undefined => {
   let candidate: unknown = v;
-  if (isSetInstance(v)) {
+  if (isCodeMode && isSetInstance(v)) {
     candidate = Array.from(v);
   } else if (typeof v === "string" && v.trim().startsWith("[")) {
     try {
@@ -161,8 +162,8 @@ export const extractVectorPairTuple = (
       return undefined;
     }
   }
-  if (Array.isArray(candidate) && candidate.length === 1) {
-    return extractVectorPairTuple(candidate[0]);
+  if (isCodeMode && Array.isArray(candidate) && candidate.length === 1) {
+    return extractVectorPairTuple(candidate[0], isCodeMode);
   }
   if (
     Array.isArray(candidate) &&

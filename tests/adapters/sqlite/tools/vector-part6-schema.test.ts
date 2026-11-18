@@ -15,6 +15,7 @@ import {
   VECTOR_DISTANCE_ALIASES,
   VectorDistanceSchema,
   VectorDistanceValidationSchema,
+  VectorDistanceDirectValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
 import type { RequestContext } from "../../../../src/types/index.js";
 
@@ -612,5 +613,137 @@ describe("Vector Part 6 (sqlite_vector_distance) Dual Schema, 11-Tool Sweep & Do
     >;
     expect(cmZeroCosine["success"]).toBe(false);
     expect(cmZeroCosine["code"]).toBe("ZERO_VECTOR");
+  });
+
+  it("gates Code Mode positional, container-unpacking, and slot-swapping heuristics behind isCodeMode while validating Direct MCP literally", async () => {
+    const directRejectCases: Record<string, unknown>[] = [
+      { v1: [0, 0], vector1: "euclidean", vector2: [3, 4] },
+      { vector1: "euclidean", vectors: [[0, 0], [3, 4]] },
+      { vector1: "[[0, 0], [3, 4]]", vector2: "euclidean" },
+      { vector1: "[[0, 0], [3, 4]]" },
+      { vector2: "[[0, 0], [3, 4]]" },
+      { vector1: '[[0, 0], [3, 4], "euclidean"]' },
+      { vector1: { vector1: [0, 0], vector2: [3, 4], metric: "euclidean" } },
+      { vectors: ["euclidean", "[0, 0]", "[3, 4]"] },
+      { vectors: ["[0, 0]", "[3, 4]", "euclidean"] },
+      { vectors: [[0, 0], [3, 4]], vector2: "euclidean" },
+      { vectors: [[0, 0], [3, 4]], vector1: [1, 2] },
+    ];
+    for (const invalidArgs of directRejectCases) {
+      const mcpRes = await callMcp("sqlite_vector_distance", invalidArgs);
+      expect(
+        mcpRes.parsed["success"],
+        `Expected Direct MCP rejection for ${JSON.stringify(invalidArgs)}`,
+      ).toBe(false);
+      expect(mcpRes.parsed["code"]).toBe("VALIDATION_ERROR");
+
+      const directRes = await callDirect("sqlite_vector_distance", invalidArgs);
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    const wrappedInvalidV1 = await callMcp("sqlite_vector_distance", {
+      vector1: { vector: [1, 2], vector2: [3, 4] },
+      vector2: [5, 6],
+    });
+    expect(wrappedInvalidV1.parsed["success"]).toBe(false);
+    expect(wrappedInvalidV1.parsed["code"]).toBe("VALIDATION_ERROR");
+    expect(String(wrappedInvalidV1.parsed["error"])).toContain("vector1");
+    expect(String(wrappedInvalidV1.parsed["error"])).not.toContain("metric");
+
+    // Direct MCP wrapped document metadata like `type: "dot"` must not hijack omitted metric
+    const wrappedMetaNoHijack = await callMcp("sqlite_vector_distance", {
+      vector1: { vector: [3, 0], type: "dot" },
+      vector2: { vector: [0, 4] },
+    });
+    expect(wrappedMetaNoHijack.isError).toBe(false);
+    expect(wrappedMetaNoHijack.parsed).toEqual({
+      success: true,
+      metric: "cosine",
+      distance: 1,
+    });
+
+    // Direct validation schema rejects Code Mode tuples, Maps, JSON roots, slot swaps, and fallback keys
+    const directSchemaRejectInputs: unknown[] = [
+      [[0, 0], [3, 4]],
+      [[0, 0], [3, 4], "euclidean"],
+      [{ vector1: [0, 0], vector2: [3, 4] }],
+      new Map<string, unknown>([
+        ["vector1", [0, 0]],
+        ["vector2", [3, 4]],
+      ]),
+      '{"vector1":[0,0],"vector2":[3,4]}',
+      { vector1: "euclidean", vector2: [0, 0], metric: [3, 4] },
+      { vector1: [0, 0], vector2: "euclidean", metric: [3, 4] },
+      { vector1: [0, 0], vector: [3, 4] },
+      { vectors: [[[0, 0], [3, 4]]] },
+      { vectors: [[0, 0], [3, 4]], vector1: null },
+      { vector1: [{ vector: [3, 0] }], vector2: [0, 4] },
+    ];
+    for (const invalidDirectInput of directSchemaRejectInputs) {
+      expect(
+        VectorDistanceDirectValidationSchema.safeParse(invalidDirectInput)
+          .success,
+      ).toBe(false);
+      const directRes = await callDirect(
+        "sqlite_vector_distance",
+        invalidDirectInput,
+      );
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Code Mode retains positional, tuple, slot-swapping, and wrapped metric heuristics
+    const api = createSqliteApi(adapter.getToolDefinitions());
+
+    expect(await api.vector.distance([[0, 0], [3, 4]], "euclidean")).toEqual({
+      success: true,
+      metric: "euclidean",
+      distance: 5,
+    });
+    expect(
+      await api.vector.distance({
+        v1: [0, 0],
+        vector1: "euclidean",
+        vector2: [3, 4],
+      }),
+    ).toEqual({
+      success: true,
+      metric: "euclidean",
+      distance: 5,
+    });
+    expect(
+      await api.vector.distance({
+        vector1: "euclidean",
+        vectors: [
+          [0, 0],
+          [3, 4],
+        ],
+      }),
+    ).toEqual({
+      success: true,
+      metric: "euclidean",
+      distance: 5,
+    });
+    expect(
+      await api.vector.distance({
+        vector1: "[[0, 0], [3, 4]]",
+        vector2: "euclidean",
+      }),
+    ).toEqual({
+      success: true,
+      metric: "euclidean",
+      distance: 5,
+    });
+    expect(
+      await api.vector.distance({
+        vector1: { vector: [3, 0], type: "dot" },
+        vector2: { vector: [0, 4] },
+      }),
+    ).toEqual({
+      success: true,
+      metric: "dot",
+      distance: 0,
+    });
   });
 });
