@@ -36,6 +36,7 @@ export async function executeGeoJsonImport(
   initialGeomColInfo: { sqlIdent: string; colName: string },
   rawDataRecord: Record<string, unknown> | undefined,
   rawGeometryColumnProvided: boolean,
+  isCodeMode = false,
 ): Promise<{ success: true; message: string; rowsAffected: number }> {
   let tableInfo = initialTableInfo;
   let geomColInfo = initialGeomColInfo;
@@ -47,6 +48,7 @@ export async function executeGeoJsonImport(
       input.additionalData,
       tableInfo.pragmaTable,
       input.tableName,
+      isCodeMode,
     );
 
     if (featuresToImport.length === 0) {
@@ -104,6 +106,7 @@ export async function executeGeoJsonImport(
         )
         .filter((n) => n !== "");
       if (
+        isCodeMode &&
         (existingCols.length === 0 ||
           !existingCols.includes(geomColInfo.colName.toLowerCase())) &&
         rawGeometryColumnProvided
@@ -135,9 +138,8 @@ export async function executeGeoJsonImport(
       }
       if (existingCols.length === 0) {
         const missingTableName =
-          tableInfo.hasExplicitSchema &&
-          tableInfo.pragmaSchema.toLowerCase() !== "main" &&
-          tableInfo.pragmaSchema.toLowerCase() !== "temp"
+          tableInfo.hasExplicitSchema === true &&
+          tableInfo.pragmaSchema.toLowerCase() !== "main"
             ? `${tableInfo.pragmaSchema}.${tableInfo.pragmaTable}`
             : tableInfo.pragmaTable;
         throw new ResourceNotFoundError(
@@ -330,6 +332,7 @@ export async function executeGeoJsonImport(
                   geomColInfo,
                   input.tableName,
                   rawGeometryColumnProvided,
+                  isCodeMode,
                 )
               : null;
           if (fallback !== null) {
@@ -345,6 +348,7 @@ export async function executeGeoJsonImport(
                 input.additionalData,
                 tableInfo.pragmaTable,
                 input.tableName,
+                isCodeMode,
               );
               item = featuresToImport[idx] ?? item;
             }

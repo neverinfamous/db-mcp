@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import {
+  SpatialImportCodeModeValidationSchema,
   SpatialImportSchema,
   SpatialImportValidationSchema,
 } from "../../../../src/adapters/sqlite-native/tools/spatialite/schemas.js";
@@ -225,6 +226,22 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_import", () => {
         SpatialImportValidationSchema.safeParse({
           tbl: "pts",
           wkt: "POINT(0 0)",
+          epsg: 4326,
+          extra: { label: "a" },
+        }).success,
+      ).toBe(true);
+      expect(
+        SpatialImportValidationSchema.safeParse({
+          tbl: "pts",
+          wkt: "POINT(0 0)",
+          epsg: "4326",
+          extra: { label: "a" },
+        }).success,
+      ).toBe(false);
+      expect(
+        SpatialImportCodeModeValidationSchema.safeParse({
+          tbl: "pts",
+          wkt: "POINT(0 0)",
           epsg: "4326",
           extra: { label: "a" },
         }).success,
@@ -338,12 +355,67 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_import", () => {
       const nestedProtoAdd = JSON.parse(
         '{"meta":{"__proto__":{"polluted":true}}}',
       ) as Record<string, unknown>;
+      const circularGeo: Record<string, unknown> = {
+        type: "Point",
+        coordinates: [0, 0],
+      };
+      circularGeo["self"] = circularGeo;
+      const circularAdd: Record<string, unknown> = { label: "ok" };
+      circularAdd["self"] = circularAdd;
 
       const badPayloads: unknown[] = [
         new CustomImportParam(),
         dirtyMap,
         dirtyArrWrapper,
         dirtySetWrapper,
+        new Map([
+          ["tableName", "pts"],
+          ["format", "wkt"],
+          ["data", "POINT(0 0)"],
+        ]),
+        [{ tableName: "pts", format: "wkt", data: "POINT(0 0)" }],
+        new Set([{ tableName: "pts", format: "wkt", data: "POINT(0 0)" }]),
+        { tableName: ["pts"], format: "wkt", data: "POINT(0 0)" },
+        { tableName: new Set(["pts"]), format: "wkt", data: "POINT(0 0)" },
+        { tableName: "pts", format: ["wkt"], data: "POINT(0 0)" },
+        { tableName: "pts", format: "wkt", data: ["POINT(0 0)"] },
+        { tableName: "pts", format: "wkt", data: "POINT(0 0)", srid: "4326" },
+        { tableName: "pts", format: "wkt", data: "POINT(0 0)", srid: 4326n },
+        {
+          tableName: "pts",
+          format: "geojson",
+          data: { type: "Point", coordinates: [1n, 2] },
+        },
+        {
+          tableName: "pts",
+          format: "geojson",
+          data: { type: "Point", coordinates: [Number.NaN, 2] },
+        },
+        { tableName: "pts", format: "geojson", data: circularGeo },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: circularAdd,
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: new Map([["label", "x"]]),
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: new Set([{ label: "x" }]),
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: "",
+        },
         symTop,
         protoPayload,
         { tableName: "pts", format: "wkt", data: dirtyDataArr },
@@ -553,8 +625,9 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_import", () => {
         expect(explicitWrongCol["success"]).toBe(false);
         expect(explicitWrongCol["code"]).toBe("COLUMN_NOT_FOUND");
 
-        // 6. Shorthand table.wrong_col still fails with COLUMN_NOT_FOUND
-        const shorthandWrongCol = parseMcpTextJson(
+        // 6. Direct MCP does not split table.wrong_col shorthand (returns TABLE_NOT_FOUND);
+        // Code Mode splits it (returns COLUMN_NOT_FOUND)
+        const shorthandWrongColDirect = parseMcpTextJson(
           await client.callTool({
             name: "sqlite_spatialite_import",
             arguments: {
@@ -564,11 +637,11 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_import", () => {
             },
           }),
         );
-        expect(shorthandWrongCol["success"]).toBe(false);
-        expect(shorthandWrongCol["code"]).toBe("COLUMN_NOT_FOUND");
+        expect(shorthandWrongColDirect["success"]).toBe(false);
+        expect(shorthandWrongColDirect["code"]).toBe("TABLE_NOT_FOUND");
 
-        // 7. Derived tableName from `col: "mcp_custom_imp.shape"` alias
-        const derivedRes = parseMcpTextJson(
+        // 7. Direct MCP rejects omitted tableName with `col: "mcp_custom_imp.shape"`
+        const directOmittedTblErr = parseMcpTextJson(
           await client.callTool({
             name: "sqlite_spatialite_import",
             arguments: {
@@ -579,10 +652,10 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_import", () => {
             },
           }),
         );
-        expect(derivedRes["success"]).toBe(true);
-        expect(derivedRes["rowsAffected"]).toBe(1);
+        expect(directOmittedTblErr["success"]).toBe(false);
+        expect(directOmittedTblErr["code"]).toBe("VALIDATION_ERROR");
 
-        // 8. Code Mode parity with custom column & omitted geometryColumn
+        // 8. Code Mode parity with custom column, omitted geometryColumn, shorthand, and derived tableName
         const geoApi = createSqliteApi(adapter.getToolDefinitions()).geo as {
           spatialiteImport: (...args: unknown[]) => Promise<unknown>;
         };
@@ -595,10 +668,154 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_import", () => {
         expect(cmRes["success"]).toBe(true);
         expect(cmRes["rowsAffected"]).toBe(1);
 
+        const cmDerivedRes = (await geoApi.spatialiteImport({
+          schema: "main",
+          col: "mcp_custom_imp.shape",
+          wkt: "POINT Z(13 23 33)",
+          extra: { label: "derived_col" },
+        })) as Record<string, unknown>;
+        expect(cmDerivedRes["success"]).toBe(true);
+        expect(cmDerivedRes["rowsAffected"]).toBe(1);
+
+        const cmShorthandWrongCol = (await geoApi.spatialiteImport({
+          tableName: "mcp_custom_imp.wrong_col",
+          format: "wkt",
+          data: "POINT Z(1 2 3)",
+        })) as Record<string, unknown>;
+        expect(cmShorthandWrongCol["success"]).toBe(false);
+        expect(cmShorthandWrongCol["code"]).toBe("COLUMN_NOT_FOUND");
+
+        const cmCoercedRes = (await geoApi.spatialiteImport({
+          tableName: "mcp_custom_imp",
+          format: "geo_json",
+          srid: "4326",
+          data: { type: "Point", coordinates: ["15", "25", "35"] },
+          additionalData: new Map([["label", "cm_coerced"]]),
+        })) as Record<string, unknown>;
+        expect(cmCoercedRes["success"]).toBe(true);
+        expect(cmCoercedRes["rowsAffected"]).toBe(1);
+
+        // 9. Direct MCP over McpServer rejects blank overrides, undocumented format variants,
+        // string-coerced srid/coordinates, quoted/dotted schemas, and shifted (schema, table)
+        for (const gatedArgs of [
+          {
+            tableName: "",
+            tbl: "mcp_custom_imp",
+            format: "wkt",
+            data: "POINT Z(1 2 3)",
+          },
+          {
+            tableName: "mcp_custom_imp",
+            schema: "",
+            db: "main",
+            format: "wkt",
+            data: "POINT Z(1 2 3)",
+          },
+          {
+            tableName: "mcp_custom_imp",
+            geometryColumn: "   ",
+            format: "wkt",
+            data: "POINT Z(1 2 3)",
+          },
+          {
+            tableName: "mcp_custom_imp",
+            format: "",
+            data: "POINT Z(1 2 3)",
+          },
+          {
+            tableName: "mcp_custom_imp",
+            data: "   ",
+            wkt: "POINT Z(1 2 3)",
+          },
+          {
+            tableName: "mcp_custom_imp",
+            format: "wkt",
+            data: "POINT Z(1 2 3)",
+            additionalData: "",
+          },
+          {
+            tableName: "mcp_custom_imp",
+            format: '"wkt"',
+            data: "POINT Z(1 2 3)",
+          },
+          {
+            tableName: "mcp_custom_imp",
+            format: "ewkt",
+            data: "SRID=4326;POINT Z(1 2 3)",
+          },
+          {
+            tableName: "mcp_custom_imp",
+            format: "geo_json",
+            data: { type: "Point", coordinates: [1, 2, 3] },
+          },
+          {
+            tableName: "mcp_custom_imp",
+            format: "geo-json",
+            data: { type: "Point", coordinates: [1, 2, 3] },
+          },
+          {
+            tableName: "mcp_custom_imp",
+            schema: '"main"',
+            format: "wkt",
+            data: "POINT Z(1 2 3)",
+          },
+          {
+            tableName: "mcp_custom_imp",
+            schema: "main.sub",
+            format: "wkt",
+            data: "POINT Z(1 2 3)",
+          },
+          {
+            tableName: "mcp_custom_imp",
+            format: "geojson",
+            data: { type: "Point", coordinates: ["1", "2", "3"] },
+          },
+        ]) {
+          const gatedRes = parseMcpTextJson(
+            await client.callTool({
+              name: "sqlite_spatialite_import",
+              arguments: gatedArgs,
+            }),
+          );
+          expect(gatedRes["success"], `expected failure for ${JSON.stringify(gatedArgs)}`).toBe(false);
+          expect(gatedRes["code"]).toBe("VALIDATION_ERROR");
+          expect(gatedRes["category"]).toBe("validation");
+          expect(gatedRes["recoverable"]).toBe(false);
+        }
+
+        const gatedSridStrRes = parseMcpTextJson(
+          await client.callTool({
+            name: "sqlite_spatialite_import",
+            arguments: {
+              tableName: "mcp_custom_imp",
+              format: "wkt",
+              data: "POINT Z(1 2 3)",
+              srid: "4326",
+            },
+          }),
+        );
+        expect(gatedSridStrRes["success"]).toBe(false);
+        expect(gatedSridStrRes["code"]).toBe("VALIDATION_ERROR");
+        expect(gatedSridStrRes["category"]).toBe("validation");
+
+        const directShiftedRes = parseMcpTextJson(
+          await client.callTool({
+            name: "sqlite_spatialite_import",
+            arguments: {
+              tableName: "main",
+              geometryColumn: "mcp_custom_imp",
+              format: "wkt",
+              data: "POINT Z(1 2 3)",
+            },
+          }),
+        );
+        expect(directShiftedRes["success"]).toBe(false);
+        expect(directShiftedRes["code"]).toBe("TABLE_NOT_FOUND");
+
         const countRes = await adapter.executeReadQuery(
           "SELECT COUNT(*) AS cnt FROM mcp_custom_imp WHERE shape IS NOT NULL",
         );
-        expect(countRes.rows?.[0]?.["cnt"]).toBe(4);
+        expect(countRes.rows?.[0]?.["cnt"]).toBe(5);
       } finally {
         await close();
       }

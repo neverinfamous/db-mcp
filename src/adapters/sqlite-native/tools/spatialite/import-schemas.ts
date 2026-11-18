@@ -1,10 +1,17 @@
 import { z } from "zod";
-import { nullToUndefined } from "../../../sqlite/schemas/core/queries-preprocess.js";
+import {
+  coerceDirectAdditionalData,
+  preprocessSpatialImportDirectInput,
+} from "./import-direct-preprocess.js";
 import {
   coerceAdditionalData,
   preprocessSpatialImportInput,
   unwrapSingleDataItem,
 } from "./import-preprocess.js";
+import {
+  coerceDirectSpatialNumber,
+  directSpatialNullToUndefined,
+} from "./query-analysis-direct-preprocess.js";
 import {
   coerceNumber,
   coerceOptionalString,
@@ -12,17 +19,17 @@ import {
 } from "./schema-coercers.js";
 
 const optStr = (desc: string): z.ZodType<string | undefined> =>
-  z.preprocess(nullToUndefined, z.string().optional()).describe(desc);
+  z.preprocess(directSpatialNullToUndefined, z.string().optional()).describe(desc);
 
 const optNum = (desc: string): z.ZodType<number | undefined> =>
-  z.preprocess(coerceNumber, z.number().optional()).describe(desc);
+  z.preprocess(coerceDirectSpatialNumber, z.number().optional()).describe(desc);
 
 const optGeom = (
   desc: string,
 ): z.ZodType<string | Record<string, unknown> | undefined> =>
   z
     .preprocess(
-      nullToUndefined,
+      directSpatialNullToUndefined,
       z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
     )
     .describe(desc);
@@ -32,10 +39,16 @@ const optAdditionalData = (
 ): z.ZodType<Record<string, unknown> | string | undefined> =>
   z
     .preprocess(
-      nullToUndefined,
+      directSpatialNullToUndefined,
       z.union([z.record(z.string(), z.unknown()), z.string()]).optional(),
     )
     .describe(desc);
+
+const NonBlankDirectString = z.string().refine((val) => val.trim().length > 0, {
+  message: "Identifier cannot be empty or whitespace-only",
+});
+
+const NonBlankOptionalDirectString = NonBlankDirectString.optional();
 
 const PlainGeoJsonObjectSchema = z
   .record(z.string(), z.unknown())
@@ -124,6 +137,26 @@ export const SpatialImportSchema = z
   })
   .strict();
 
+const SpatialImportDirectPostSchema = z
+  .object({
+    tableName: NonBlankDirectString,
+    schema: NonBlankOptionalDirectString,
+    format: NonBlankDirectString,
+    data: z.union([NonBlankDirectString, PlainGeoJsonObjectSchema]),
+    geometryColumn: NonBlankOptionalDirectString,
+    srid: z.number().int().min(-1).max(9999999).optional(),
+    additionalData: z.preprocess(
+      coerceDirectAdditionalData,
+      z.record(z.string(), z.unknown()).optional(),
+    ),
+  })
+  .strict();
+
+export const SpatialImportValidationSchema = z.preprocess(
+  preprocessSpatialImportDirectInput,
+  SpatialImportDirectPostSchema,
+);
+
 const SpatialImportPostPreprocessSchema = z
   .object({
     tableName: z.string(),
@@ -145,7 +178,7 @@ const SpatialImportPostPreprocessSchema = z
   })
   .strict();
 
-export const SpatialImportValidationSchema = z.preprocess(
+export const SpatialImportCodeModeValidationSchema = z.preprocess(
   preprocessSpatialImportInput,
   SpatialImportPostPreprocessSchema,
 );

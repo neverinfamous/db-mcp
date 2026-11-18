@@ -1,8 +1,8 @@
 import {
   hasExtraContainerProperties,
+  isArrayBuffer,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import { isArrayBuffer } from "../../../../utils/type-guards.js";
+} from "../../../../utils/type-guards.js";
 import { hasForbiddenContainerKey } from "./query-analysis-preprocess.js";
 
 export function isSetObject(val: unknown): val is object & Iterable<unknown> {
@@ -72,26 +72,48 @@ export function unwrapCleanSingleCollection(
   return { ok: true, value: curr };
 }
 
-export function hasUnsafeStrictNestedValue(val: unknown): boolean {
+export function hasUnsafeStrictNestedValue(
+  val: unknown,
+  seen = new WeakSet(),
+  rejectBigIntAndNonFinite = false,
+): boolean {
   if (typeof val === "symbol" || typeof val === "function") {
     return true;
+  }
+  if (rejectBigIntAndNonFinite) {
+    if (typeof val === "bigint") {
+      return true;
+    }
+    if (typeof val === "number" && !Number.isFinite(val)) {
+      return true;
+    }
   }
   if (typeof val !== "object" || val === null) {
     return false;
   }
+  if (seen.has(val)) {
+    return true;
+  }
   if (isSetObject(val)) {
     if (
+      rejectBigIntAndNonFinite ||
       hasExtraContainerProperties(val, false) ||
       Object.getOwnPropertySymbols(val).length > 0
     ) {
       return true;
     }
+    seen.add(val);
     for (const item of val) {
-      if (hasUnsafeStrictNestedValue(item)) {
+      if (hasUnsafeStrictNestedValue(item, seen, rejectBigIntAndNonFinite)) {
+        seen.delete(val);
         return true;
       }
     }
+    seen.delete(val);
     return false;
+  }
+  if (isMapObject(val)) {
+    return true;
   }
   if (Array.isArray(val)) {
     if (
@@ -100,7 +122,12 @@ export function hasUnsafeStrictNestedValue(val: unknown): boolean {
     ) {
       return true;
     }
-    return val.some((item) => hasUnsafeStrictNestedValue(item));
+    seen.add(val);
+    const dirty = val.some((item) =>
+      hasUnsafeStrictNestedValue(item, seen, rejectBigIntAndNonFinite),
+    );
+    seen.delete(val);
+    return dirty;
   }
   if (
     !isPlainZeroArgObject(val) ||
@@ -109,21 +136,32 @@ export function hasUnsafeStrictNestedValue(val: unknown): boolean {
   ) {
     return true;
   }
-  return Object.values(val).some((v) => hasUnsafeStrictNestedValue(v));
+  seen.add(val);
+  const dirty = Object.values(val).some((v) =>
+    hasUnsafeStrictNestedValue(v, seen, rejectBigIntAndNonFinite),
+  );
+  seen.delete(val);
+  return dirty;
 }
 
 /**
  * Validate a column leaf value inside `additionalData` or GeoJSON `Feature.properties`.
  * Preserves binary buffers/views (`Buffer`, `ArrayBuffer`, `Uint8Array`) and `Date`
  * instances supported by `processAdditionalData` while rejecting custom classes,
- * Symbol keys, dirty containers, and prototype-pollution own properties.
+ * Symbol keys, dirty containers, circular refs, and prototype-pollution own properties.
  */
-function hasUnsafeColumnValue(val: unknown): boolean {
+function hasUnsafeColumnValue(
+  val: unknown,
+  seen = new WeakSet(),
+): boolean {
   if (typeof val === "symbol" || typeof val === "function") {
     return true;
   }
   if (typeof val !== "object" || val === null) {
     return false;
+  }
+  if (seen.has(val)) {
+    return true;
   }
   if (
     Buffer.isBuffer(val) ||
@@ -143,7 +181,10 @@ function hasUnsafeColumnValue(val: unknown): boolean {
     ) {
       return true;
     }
-    return val.some((item) => hasUnsafeStrictNestedValue(item));
+    seen.add(val);
+    const dirty = val.some((item) => hasUnsafeStrictNestedValue(item, seen));
+    seen.delete(val);
+    return dirty;
   }
   if (
     !isPlainZeroArgObject(val) ||
@@ -152,10 +193,23 @@ function hasUnsafeColumnValue(val: unknown): boolean {
   ) {
     return true;
   }
-  return Object.values(val).some((v) => hasUnsafeStrictNestedValue(v));
+  seen.add(val);
+  const dirty = Object.values(val).some((v) =>
+    hasUnsafeStrictNestedValue(v, seen),
+  );
+  seen.delete(val);
+  return dirty;
 }
 
-export function hasUnsafeColumnRecord(val: unknown): boolean {
+export function hasUnsafeColumnRecord(
+  val: unknown,
+  seen = new WeakSet(),
+): boolean {
+  if (typeof val === "object" && val !== null) {
+    if (seen.has(val)) {
+      return true;
+    }
+  }
   if (isMapObject(val)) {
     if (
       hasExtraContainerProperties(val, false) ||
@@ -163,11 +217,14 @@ export function hasUnsafeColumnRecord(val: unknown): boolean {
     ) {
       return true;
     }
+    seen.add(val);
     for (const v of val.values()) {
-      if (hasUnsafeColumnValue(v)) {
+      if (hasUnsafeColumnValue(v, seen)) {
+        seen.delete(val);
         return true;
       }
     }
+    seen.delete(val);
     return false;
   }
   if (
@@ -177,7 +234,10 @@ export function hasUnsafeColumnRecord(val: unknown): boolean {
   ) {
     return true;
   }
-  return Object.values(val).some((v) => hasUnsafeColumnValue(v));
+  seen.add(val);
+  const dirty = Object.values(val).some((v) => hasUnsafeColumnValue(v, seen));
+  seen.delete(val);
+  return dirty;
 }
 
 export function hasUnsafeAdditionalDataInput(val: unknown): boolean {
@@ -206,28 +266,100 @@ export function hasUnsafeAdditionalDataInput(val: unknown): boolean {
   return hasUnsafeColumnRecord(inner);
 }
 
-function hasUnsafeGeoFeatureObject(feature: Record<string, unknown>): boolean {
+function hasUnsafeGeoFeatureObject(
+  feature: Record<string, unknown>,
+  seen: WeakSet<object>,
+  rejectBigIntAndNonFinite = false,
+): boolean {
   if (
+    seen.has(feature) ||
     !isPlainZeroArgObject(feature) ||
     Object.getOwnPropertySymbols(feature).length > 0 ||
     hasForbiddenContainerKey(feature)
   ) {
     return true;
   }
+  seen.add(feature);
   for (const [k, v] of Object.entries(feature)) {
     if (k === "properties") {
       if (v !== null && v !== undefined && typeof v === "object") {
-        if (hasUnsafeColumnRecord(v)) {
+        if (isMapObject(v) && rejectBigIntAndNonFinite) {
+          seen.delete(feature);
           return true;
         }
-      } else if (typeof v === "symbol" || typeof v === "function") {
+        if (hasUnsafeColumnRecord(v, seen)) {
+          seen.delete(feature);
+          return true;
+        }
+      } else if (
+        typeof v === "symbol" ||
+        typeof v === "function" ||
+        (rejectBigIntAndNonFinite && typeof v === "bigint")
+      ) {
+        seen.delete(feature);
         return true;
       }
-    } else if (hasUnsafeStrictNestedValue(v)) {
+    } else if (
+      hasUnsafeStrictNestedValue(v, seen, rejectBigIntAndNonFinite)
+    ) {
+      seen.delete(feature);
       return true;
     }
   }
+  seen.delete(feature);
   return false;
+}
+
+function hasUnsafeGeoRecord(
+  obj: Record<string, unknown>,
+  rejectBigIntAndNonFinite: boolean,
+): boolean {
+  const seen = new WeakSet();
+  if (obj["type"] === "Feature") {
+    return hasUnsafeGeoFeatureObject(obj, seen, rejectBigIntAndNonFinite);
+  }
+  if (obj["type"] === "FeatureCollection") {
+    seen.add(obj);
+    for (const [k, v] of Object.entries(obj)) {
+      if (k === "features" && Array.isArray(v)) {
+        if (
+          seen.has(v) ||
+          hasExtraContainerProperties(v, true) ||
+          Object.getOwnPropertySymbols(v).length > 0
+        ) {
+          seen.delete(obj);
+          return true;
+        }
+        seen.add(v);
+        for (const item of v) {
+          if (isPlainZeroArgObject(item)) {
+            if (
+              hasUnsafeGeoFeatureObject(item, seen, rejectBigIntAndNonFinite)
+            ) {
+              seen.delete(v);
+              seen.delete(obj);
+              return true;
+            }
+          } else if (
+            hasUnsafeStrictNestedValue(item, seen, rejectBigIntAndNonFinite)
+          ) {
+            seen.delete(v);
+            seen.delete(obj);
+            return true;
+          }
+        }
+        seen.delete(v);
+      } else if (
+        hasUnsafeStrictNestedValue(v, seen, rejectBigIntAndNonFinite)
+      ) {
+        seen.delete(obj);
+        return true;
+      }
+    }
+    seen.delete(obj);
+    return false;
+  }
+  return hasUnsafeStrictNestedValue(obj, seen, rejectBigIntAndNonFinite);
 }
 
 export function hasUnsafeGeoDataInput(val: unknown): boolean {
@@ -259,32 +391,29 @@ export function hasUnsafeGeoDataInput(val: unknown): boolean {
   ) {
     return true;
   }
-  if (inner["type"] === "Feature") {
-    return hasUnsafeGeoFeatureObject(inner);
-  }
-  if (inner["type"] === "FeatureCollection") {
-    for (const [k, v] of Object.entries(inner)) {
-      if (k === "features" && Array.isArray(v)) {
-        if (
-          hasExtraContainerProperties(v, true) ||
-          Object.getOwnPropertySymbols(v).length > 0
-        ) {
-          return true;
-        }
-        for (const item of v) {
-          if (isPlainZeroArgObject(item)) {
-            if (hasUnsafeGeoFeatureObject(item)) {
-              return true;
-            }
-          } else if (hasUnsafeStrictNestedValue(item)) {
-            return true;
-          }
-        }
-      } else if (hasUnsafeStrictNestedValue(v)) {
-        return true;
-      }
-    }
+  return hasUnsafeGeoRecord(inner, false);
+}
+
+/**
+ * Direct MCP validation for GeoJSON `data` object/string values:
+ * rejects containers (`Array`/`Set`/`Map`), non-plain objects, circular refs,
+ * `BigInt`/non-finite numbers in geometry members, `Symbol` keys, and
+ * prototype-pollution own properties while preserving binary/Date column leaf values
+ * inside `Feature.properties`.
+ */
+export function hasUnsafeDirectGeoDataInput(val: unknown): boolean {
+  if (typeof val === "string") {
     return false;
   }
-  return hasUnsafeStrictNestedValue(inner);
+  if (typeof val !== "object" || val === null) {
+    return true;
+  }
+  if (
+    !isPlainZeroArgObject(val) ||
+    Object.getOwnPropertySymbols(val).length > 0 ||
+    hasForbiddenContainerKey(val)
+  ) {
+    return true;
+  }
+  return hasUnsafeGeoRecord(val, true);
 }

@@ -10,6 +10,7 @@ export async function executeWktImport(
   initialTableInfo: ResolvedSpatialTable,
   initialGeomColInfo: { sqlIdent: string; colName: string },
   rawGeometryColumnProvided: boolean,
+  isCodeMode = false,
 ): Promise<Record<string, unknown>> {
   let tableInfo = initialTableInfo;
   let geomColInfo = initialGeomColInfo;
@@ -101,6 +102,7 @@ export async function executeWktImport(
       geomColInfo,
       input.tableName,
       rawGeometryColumnProvided,
+      isCodeMode,
     );
     if (fallback !== null) {
       tableInfo = fallback.tableInfo;

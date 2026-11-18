@@ -974,37 +974,82 @@ describe("SpatiaLite Tools", () => {
         ],
       });
 
-      // 1. Blank geometryColumn defaults to "geom" & JSON-string additionalData with 64-bit BigInt
-      const rBlankAndJson = (await tools.get("sqlite_spatialite_import")?.({
-        tableName: ["imp_coerce_tbl"],
-        geometryColumn: "",
-        format: ["wkt"],
-        data: "POINT(1 2)",
-        additionalData: '{"label": "from_json", "big_id": 9007199254740993}',
-      })) as { success: boolean; rowsAffected?: number };
+      const importDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_spatialite_import");
+      const codeModeCtx = { scopes: ["read", "write", "admin"], isCodeMode: true };
+
+      // 1. Code Mode: blank geometryColumn defaults to "geom" & JSON-string additionalData with 64-bit BigInt
+      const rBlankAndJson = (await importDef?.handler(
+        {
+          tableName: ["imp_coerce_tbl"],
+          geometryColumn: "",
+          format: ["wkt"],
+          data: "POINT(1 2)",
+          additionalData: '{"label": "from_json", "big_id": 9007199254740993}',
+        },
+        codeModeCtx as never,
+      )) as { success: boolean; rowsAffected?: number };
       expect(rBlankAndJson.success).toBe(true);
       expect(rBlankAndJson.rowsAffected).toBe(1);
 
-      // 2. 1-element Array/Set data with omitted format auto-infers WKT
-      const rArrData = (await tools.get("sqlite_spatialite_import")?.({
-        tableName: new Set(["imp_coerce_tbl"]),
-        data: ["POINT(3 4)"],
-        additionalData: "",
-      })) as { success: boolean; rowsAffected?: number };
+      // 2. Code Mode: 1-element Array/Set data with omitted format auto-infers WKT
+      const rArrData = (await importDef?.handler(
+        {
+          tableName: new Set(["imp_coerce_tbl"]),
+          data: ["POINT(3 4)"],
+          additionalData: "",
+        },
+        codeModeCtx as never,
+      )) as { success: boolean; rowsAffected?: number };
       expect(rArrData.success).toBe(true);
       expect(rArrData.rowsAffected).toBe(1);
 
-      // 3. Omitted tableName with quoted dotted table + dotted geometryColumn shorthand
+      // 3. Code Mode: omitted tableName with quoted dotted table + dotted geometryColumn shorthand
       await adapter.executeWriteQuery(
         'CREATE TABLE "dot.imp_tbl" (id INTEGER PRIMARY KEY AUTOINCREMENT, "my.geom" BLOB, label TEXT)',
       );
-      const rDotShorthand = (await tools.get("sqlite_spatialite_import")?.({
-        geometryColumn: '"dot.imp_tbl"."my.geom"',
-        data: "POINT(5 6)",
-        additionalData: { label: "dotted_shorthand" },
-      })) as { success: boolean; rowsAffected?: number };
+      const rDotShorthand = (await importDef?.handler(
+        {
+          geometryColumn: '"dot.imp_tbl"."my.geom"',
+          data: "POINT(5 6)",
+          additionalData: { label: "dotted_shorthand" },
+        },
+        codeModeCtx as never,
+      )) as { success: boolean; rowsAffected?: number };
       expect(rDotShorthand.success).toBe(true);
       expect(rDotShorthand.rowsAffected).toBe(1);
+
+      // Direct MCP rejects Code Mode containers, blank geometryColumn/additionalData, and omitted tableName
+      for (const directGated of [
+        {
+          tableName: ["imp_coerce_tbl"],
+          format: "wkt",
+          data: "POINT(1 2)",
+        },
+        {
+          tableName: "imp_coerce_tbl",
+          geometryColumn: "",
+          format: "wkt",
+          data: "POINT(1 2)",
+        },
+        {
+          tableName: "imp_coerce_tbl",
+          format: "wkt",
+          data: "POINT(1 2)",
+          additionalData: "",
+        },
+        {
+          geometryColumn: '"dot.imp_tbl"."my.geom"',
+          data: "POINT(5 6)",
+        },
+      ]) {
+        const errRes = (await tools.get("sqlite_spatialite_import")?.(
+          directGated,
+        )) as { success: boolean; code?: string };
+        expect(errRes.success).toBe(false);
+        expect(errRes.code).toBe("VALIDATION_ERROR");
+      }
 
       // 4. Code Mode positional normalization: leading options with tableName, 5-arg attached schema + custom_geom, and Set<Map>
       const mockImportHandler = vi.fn().mockResolvedValue({ success: true });
@@ -1157,8 +1202,19 @@ describe("SpatiaLite Tools", () => {
         format: "wkt",
         data: "POINT(-73.99 40.75)",
       });
-      const shorthandRes = (await tools.get("sqlite_spatialite_import")?.(
+      // Direct MCP does not split table.column shorthand in tableName; Code Mode does
+      const directShorthandErr = (await tools.get("sqlite_spatialite_import")?.(
         preParsedShorthand,
+      )) as { success: boolean; code?: string };
+      expect(directShorthandErr.success).toBe(false);
+      expect(directShorthandErr.code).toBe("TABLE_NOT_FOUND");
+
+      const importDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_spatialite_import");
+      const shorthandRes = (await importDef?.handler(
+        preParsedShorthand,
+        { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
       )) as { success: boolean; rowsAffected?: number };
       expect(shorthandRes.success).toBe(true);
       expect(shorthandRes.rowsAffected).toBe(1);

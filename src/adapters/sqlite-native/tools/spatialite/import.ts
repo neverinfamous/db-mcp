@@ -25,10 +25,13 @@ import { executeWktImport } from "./import-wkt.js";
 import { ensureSpatialite } from "./loader.js";
 import { coerceGeometryData } from "./schema-coercers.js";
 import {
+  SpatialImportCodeModeValidationSchema,
   SpatialImportSchema,
   SpatialImportValidationSchema,
   VALID_FORMATS,
 } from "./schemas.js";
+
+const SCHEMA_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
 /**
  * Import spatial data
@@ -47,14 +50,25 @@ export function createSpatialImportTool(
     annotations: writeFs("SpatiaLite Import"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const parsedInput = SpatialImportValidationSchema.parse(params);
+        const isCodeMode = _context.isCodeMode === true;
+        const parsedInput = isCodeMode
+          ? SpatialImportCodeModeValidationSchema.parse(params)
+          : SpatialImportValidationSchema.parse(params);
         let effectiveTableName = parsedInput.tableName;
         if (parsedInput.schema !== undefined) {
           const trimmedSchema = parsedInput.schema.trim();
-          const schemaClean = unquoteIdentifier(trimmedSchema).trim();
+          const schemaClean = isCodeMode
+            ? unquoteIdentifier(trimmedSchema).trim()
+            : trimmedSchema;
           if (trimmedSchema === "" || schemaClean === "") {
             throw new ValidationError(
               "Invalid identifier: schema cannot be empty.",
+              "VALIDATION_ERROR",
+            );
+          }
+          if (!SCHEMA_IDENT_RE.test(schemaClean)) {
+            throw new ValidationError(
+              `Invalid schema identifier "${trimmedSchema.slice(0, 50)}"`,
               "VALIDATION_ERROR",
             );
           }
@@ -97,15 +111,18 @@ export function createSpatialImportTool(
 
         ensureSpatialite(adapter);
 
-        const rawFormatClean = unquoteIdentifier(input.format.trim())
-          .trim()
-          .toLowerCase();
-        const formatLower =
-          rawFormatClean === "ewkt"
+        const rawFormatClean = (
+          isCodeMode
+            ? unquoteIdentifier(input.format.trim()).trim()
+            : input.format.trim()
+        ).toLowerCase();
+        const formatLower = isCodeMode
+          ? rawFormatClean === "ewkt"
             ? "wkt"
             : rawFormatClean === "geo_json" || rawFormatClean === "geo-json"
               ? "geojson"
-              : rawFormatClean;
+              : rawFormatClean
+          : rawFormatClean;
         // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
         if (!VALID_FORMATS.some((format) => format === formatLower)) {
           return {
@@ -121,22 +138,24 @@ export function createSpatialImportTool(
         let tableInfo: ResolvedSpatialTable;
         let geomColInfo: { sqlIdent: string; colName: string };
         try {
-          const splitShorthand = await trySplitTableAndColumnShorthand(
-            adapter,
-            input.tableName,
-          );
-          if (
-            splitShorthand !== null &&
-            (!rawGeometryColumnProvided ||
-              resolveSpatialColumn(
-                input.geometryColumn,
-                splitShorthand.table,
-                input.tableName,
-              ).colName.toLowerCase() === splitShorthand.column.toLowerCase())
-          ) {
-            input.tableName = splitShorthand.table;
-            input.geometryColumn = splitShorthand.column;
-            rawGeometryColumnProvided = true;
+          if (isCodeMode) {
+            const splitShorthand = await trySplitTableAndColumnShorthand(
+              adapter,
+              input.tableName,
+            );
+            if (
+              splitShorthand !== null &&
+              (!rawGeometryColumnProvided ||
+                resolveSpatialColumn(
+                  input.geometryColumn,
+                  splitShorthand.table,
+                  input.tableName,
+                ).colName.toLowerCase() === splitShorthand.column.toLowerCase())
+            ) {
+              input.tableName = splitShorthand.table;
+              input.geometryColumn = splitShorthand.column;
+              rawGeometryColumnProvided = true;
+            }
           }
           tableInfo = await resolveSpatialTable(adapter, input.tableName);
           geomColInfo = resolveSpatialColumn(
@@ -163,6 +182,7 @@ export function createSpatialImportTool(
             geomColInfo,
             rawDataRecord,
             rawGeometryColumnProvided,
+            isCodeMode,
           );
         }
         return await executeWktImport(
@@ -171,6 +191,7 @@ export function createSpatialImportTool(
           tableInfo,
           geomColInfo,
           rawGeometryColumnProvided,
+          isCodeMode,
         );
       } catch (error: unknown) {
         return formatHandlerError(error);

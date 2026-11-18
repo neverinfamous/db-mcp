@@ -166,6 +166,7 @@ export async function resolveImportWriteFallback(
   geomColInfo: { sqlIdent: string; colName: string },
   currentTableName: string,
   rawGeometryColumnProvided: boolean,
+  isCodeMode = false,
 ): Promise<ImportTargetResolution | null> {
   if (!rawGeometryColumnProvided && isMissingColumnError(writeErr)) {
     const detectedCol = await detectRegisteredGeometryColumn(
@@ -187,7 +188,11 @@ export async function resolveImportWriteFallback(
     }
     return null;
   }
-  if (rawGeometryColumnProvided && isMissingTableOrColumnError(writeErr)) {
+  if (
+    isCodeMode &&
+    rawGeometryColumnProvided &&
+    isMissingTableOrColumnError(writeErr)
+  ) {
     return await tryResolveShiftedSchemaTable(adapter, tableInfo, geomColInfo);
   }
   return null;

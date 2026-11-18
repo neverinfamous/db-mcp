@@ -200,9 +200,10 @@ export function parseGeoJsonFeatures(
   baseAdditionalData: Record<string, unknown> | undefined,
   pragmaTable: string,
   rawTableQualifier?: string,
+  coerceCoords = true,
 ): GeoJsonFeatureToImport[] {
   const stringifyCleanGeom = (geom: Record<string, unknown>): string =>
-    JSON.stringify(sanitizeGeoJsonGeometry(geom), (_k, v: unknown) =>
+    JSON.stringify(sanitizeGeoJsonGeometry(geom, coerceCoords), (_k, v: unknown) =>
       typeof v === "bigint" ? Number(v) : v,
     );
   const parsed: unknown =

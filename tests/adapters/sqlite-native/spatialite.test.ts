@@ -2819,7 +2819,7 @@ describe("createSpatialImportTool", () => {
         tableName: "places",
         col: "geom",
         epsg: 4326,
-        format: "geo_json",
+        format: "geojson",
         data: {
           type: "Feature",
           geometry: { type: "Point", coordinates: [10, 20] },
@@ -2833,6 +2833,50 @@ describe("createSpatialImportTool", () => {
       ctx,
     )) as any;
     expect(featRes.success).toBe(true);
+
+    // Code Mode supports geo_json/geo-json/ewkt/quoted formats; Direct MCP rejects them
+    const cmGeoJsonFmtRes = (await tool.handler(
+      {
+        tableName: "places",
+        format: "geo_json",
+        data: { type: "Point", coordinates: [1, 2] },
+      },
+      codeModeCtx,
+    )) as any;
+    expect(cmGeoJsonFmtRes.success).toBe(true);
+    for (const gatedFmt of ['"wkt"', "ewkt", "geo_json", "geo-json"]) {
+      const directFmtErr = (await tool.handler(
+        {
+          tableName: "places",
+          format: gatedFmt,
+          data: "POINT(1 2)",
+        },
+        ctx,
+      )) as any;
+      expect(directFmtErr.success).toBe(false);
+      expect(directFmtErr.code).toBe("VALIDATION_ERROR");
+    }
+
+    // Re-run featRes write to verify exact bind values from line 2816
+    await tool.handler(
+      {
+        schema: "main",
+        tableName: "places",
+        col: "geom",
+        epsg: 4326,
+        format: "geojson",
+        data: {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [10, 20] },
+          properties: {
+            big_id: BigInt("9007199254740993"),
+            raw_blob: new Uint8Array([1, 2, 3]),
+            created_at: new Date("2026-01-15T12:00:00.000Z"),
+          },
+        },
+      },
+      ctx,
+    );
     expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
       expect.stringContaining(
         'INSERT INTO "main"."places" ("geom", "big_id", "raw_blob", "created_at")',
@@ -2923,10 +2967,10 @@ describe("createSpatialImportTool", () => {
         tableName: "aux_imp.places",
         format: "wkt",
         data: "POINT(1 2)",
-        additionalData: new Map<string, unknown>([
-          ["name", "Redundant"],
-          ["score", -0],
-        ]),
+        additionalData: {
+          name: "Redundant",
+          score: -0,
+        },
       },
       ctx,
     )) as any;
@@ -2935,6 +2979,33 @@ describe("createSpatialImportTool", () => {
       expect.stringContaining('INSERT INTO "aux_imp"."places" ("geom", "name", "score")'),
       ["POINT(1 2)", 4326, "Redundant", 0],
     );
+
+    const cmMapAdditionalRes = (await tool.handler(
+      {
+        schema: "aux_imp",
+        tableName: "aux_imp.places",
+        format: "wkt",
+        data: "POINT(1 2)",
+        additionalData: new Map<string, unknown>([
+          ["name", "Redundant"],
+          ["score", -0],
+        ]),
+      },
+      codeModeCtx,
+    )) as any;
+    expect(cmMapAdditionalRes.success).toBe(true);
+    const directMapErr = (await tool.handler(
+      {
+        schema: "aux_imp",
+        tableName: "aux_imp.places",
+        format: "wkt",
+        data: "POINT(1 2)",
+        additionalData: new Map<string, unknown>([["name", "Redundant"]]),
+      },
+      ctx,
+    )) as any;
+    expect(directMapErr.success).toBe(false);
+    expect(directMapErr.code).toBe("VALIDATION_ERROR");
 
     // 2. Conflicting schema + tableName ({ schema: "temp", tableName: "main.places" }) wraps unquoted table under temp
     const conflictSchemaRes = (await tool.handler(
@@ -2993,7 +3064,7 @@ describe("createSpatialImportTool", () => {
     expect(emptyFcGenRes.code).toBe("GENERATED_COLUMN_MODIFICATION");
     expect(emptyFcGenRes.category).toBe("validation");
 
-    // 5. Shifted (schema, tableName) recovery when tableName="aux_imp" and geometryColumn="places"
+    // 5. Shifted (schema, tableName) recovery gated behind Code Mode
     adapter.executeReadQuery
       .mockResolvedValueOnce({ rows: [{ valid: 1 }] }) // ST_IsValid
       .mockResolvedValueOnce({
@@ -3013,7 +3084,7 @@ describe("createSpatialImportTool", () => {
         format: "wkt",
         data: "POINT(5 6)",
       },
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(shiftedRes.success).toBe(true);
     expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
@@ -3021,7 +3092,24 @@ describe("createSpatialImportTool", () => {
       ["POINT(5 6)", 4326],
     );
 
-    // 6. Derive omitted tableName from table-qualified geometryColumn and support swapped/leading-options Code Mode positional args
+    // Direct MCP does not shift (schema, tableName)
+    adapter.executeReadQuery.mockResolvedValueOnce({ rows: [{ valid: 1 }] });
+    adapter.executeWriteQuery.mockRejectedValueOnce(
+      new Error("SqliteError: no such table: aux_imp"),
+    );
+    const directShiftedErr = (await tool.handler(
+      {
+        tableName: "aux_imp",
+        geometryColumn: "places",
+        format: "wkt",
+        data: "POINT(5 6)",
+      },
+      ctx,
+    )) as any;
+    expect(directShiftedErr.success).toBe(false);
+    expect(directShiftedErr.code).toBe("TABLE_NOT_FOUND");
+
+    // 6. Derive omitted tableName from table-qualified geometryColumn (Code Mode only) and support swapped/leading-options Code Mode positional args
     adapter.executeReadQuery.mockResolvedValue({ rows: [{ valid: 1 }] });
     adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
 
@@ -3030,7 +3118,7 @@ describe("createSpatialImportTool", () => {
         geometryColumn: "places.custom_geom",
         wkt: "POINT(7 8)",
       },
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(omitTblRes.success).toBe(true);
     expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
@@ -3038,13 +3126,23 @@ describe("createSpatialImportTool", () => {
       ["POINT(7 8)", 4326],
     );
 
+    const directOmitTblErr = (await tool.handler(
+      {
+        geometryColumn: "places.custom_geom",
+        wkt: "POINT(7 8)",
+      },
+      ctx,
+    )) as any;
+    expect(directOmitTblErr.success).toBe(false);
+    expect(directOmitTblErr.code).toBe("VALIDATION_ERROR");
+
     const omitTempTblRes = (await tool.handler(
       {
         schema: "temp",
         column: "places.custom_geom",
         wkt: "POINT(9 10)",
       },
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(omitTempTblRes.success).toBe(true);
     expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(

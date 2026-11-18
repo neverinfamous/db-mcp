@@ -1,9 +1,19 @@
 import {
   hasExtraContainerProperties,
-  isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { INVALID_CORE_QUERY_INPUT } from "../../../sqlite/schemas/core/queries-preprocess.js";
+import {
+  IMPORT_ADDITIONAL_DATA_ALIASES,
+  IMPORT_DATA_ALIASES,
+  IMPORT_FORMAT_ALIASES,
+  IMPORT_GEOM_COL_ALIASES,
+  IMPORT_SCHEMA_ALIASES,
+  IMPORT_SRID_ALIASES,
+  IMPORT_TABLE_ALIASES,
+  inferSpatialImportFormat,
+  parseSafeJsonAdditionalData,
+} from "./import-direct-preprocess.js";
 import {
   hasUnsafeAdditionalDataInput,
   hasUnsafeColumnRecord,
@@ -13,7 +23,6 @@ import {
   isSetObject,
   unwrapCleanSingleCollection,
 } from "./import-guards.js";
-import { VALID_WKT_TYPES } from "./import-helpers.js";
 import {
   extractSafeSpatialRecord,
   hasForbiddenContainerKey,
@@ -21,66 +30,6 @@ import {
 } from "./query-analysis-preprocess.js";
 import { coerceSingleString } from "./schema-coercers.js";
 import { deriveTableNameFromGeometryColumn } from "./table-helpers.js";
-
-const IMPORT_TABLE_ALIASES = [
-  "table",
-  "tbl",
-  "name",
-  "sourceTable",
-  "targetTable",
-  "target",
-  "table_name",
-  "source_table",
-  "target_table",
-] as const;
-
-const IMPORT_SCHEMA_ALIASES = ["database", "db", "alias"] as const;
-
-const IMPORT_FORMAT_ALIASES = [
-  "type",
-  "sourceFormat",
-  "inputFormat",
-  "source_format",
-  "input_format",
-] as const;
-
-const IMPORT_DATA_ALIASES = [
-  "geometry",
-  "geom",
-  "wkt",
-  "geojson",
-  "value",
-  "input",
-] as const;
-
-const IMPORT_GEOM_COL_ALIASES = [
-  "geomColumn",
-  "geomCol",
-  "column",
-  "col",
-  "columnName",
-  "colName",
-  "geometry_column",
-  "geom_column",
-  "column_name",
-  "col_name",
-] as const;
-
-const IMPORT_SRID_ALIASES = ["epsg", "crs", "srs"] as const;
-
-const IMPORT_ADDITIONAL_DATA_ALIASES = [
-  "properties",
-  "attributes",
-  "values",
-  "extra",
-  "extraData",
-  "additionalColumns",
-  "otherColumns",
-  "additional_data",
-  "extra_data",
-  "additional_columns",
-  "other_columns",
-] as const;
 
 const DATA_KEY_SET = new Set<string>(["data", ...IMPORT_DATA_ALIASES]);
 const ADDITIONAL_DATA_KEY_SET = new Set<string>([
@@ -129,35 +78,12 @@ export function coerceAdditionalData(val: unknown): unknown {
     if (trimmed === "" || /^(['"`])\s*\1$/.test(trimmed)) {
       return undefined;
     }
-    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-      try {
-        const parsed: unknown = JSON.parse(
-          trimmed,
-          (
-            _key: string,
-            v: unknown,
-            context?: { source?: string },
-          ): unknown => {
-            if (
-              typeof v === "number" &&
-              !Number.isSafeInteger(v) &&
-              typeof context?.source === "string" &&
-              /^-?\d+$/.test(context.source)
-            ) {
-              return BigInt(context.source);
-            }
-            return v;
-          },
-        );
-        if (isPlainZeroArgObject(parsed)) {
-          if (hasUnsafeStrictNestedValue(parsed)) {
-            return INVALID_CORE_QUERY_INPUT;
-          }
-          return parsed;
-        }
-      } catch {
-        // Leave as original string so Zod rejects invalid JSON string
-      }
+    const parsed = parseSafeJsonAdditionalData(trimmed);
+    if (parsed.ok) {
+      return parsed.value;
+    }
+    if (parsed.unsafe) {
+      return INVALID_CORE_QUERY_INPUT;
     }
   }
   return inner;
@@ -193,7 +119,7 @@ function extractSafeSpatialImportRecord(rawVal: unknown): unknown {
 }
 
 /**
- * Normalize and harden input parameters for `sqlite_spatialite_import`.
+ * Normalize and harden Code Mode input parameters for `sqlite_spatialite_import`.
  */
 export function preprocessSpatialImportInput(rawVal: unknown): unknown {
   const safe = extractSafeSpatialImportRecord(rawVal);
@@ -220,8 +146,18 @@ export function preprocessSpatialImportInput(rawVal: unknown): unknown {
     val !== null &&
     !(typeof val === "string" && val.trim() === "");
 
-  const hadWktAlias = isNonBlankValue(safe["wkt"]);
-  const hadGeojsonAlias = isNonBlankValue(safe["geojson"]);
+  const hasCanonicalData = isNonBlankValue(safe["data"]);
+  let winningDataAlias: string | undefined;
+  if (!hasCanonicalData) {
+    for (const alias of IMPORT_DATA_ALIASES) {
+      if (isNonBlankValue(safe[alias])) {
+        winningDataAlias = alias;
+        break;
+      }
+    }
+  }
+  const hadWktAlias = winningDataAlias === "wkt";
+  const hadGeojsonAlias = winningDataAlias === "geojson";
 
   resolveAliasGroup(safe, "tableName", IMPORT_TABLE_ALIASES, {
     unwrapSingleString: true,
@@ -276,24 +212,13 @@ export function preprocessSpatialImportInput(rawVal: unknown): unknown {
     safe["format"] === undefined ||
     (typeof safe["format"] === "string" && safe["format"].trim() === "")
   ) {
-    const rawDataVal = safe["data"];
-    const isPlainDataRecord = isPlainZeroArgObject(rawDataVal);
-    if (hadWktAlias) {
-      safe["format"] = "wkt";
-    } else if (hadGeojsonAlias || isPlainDataRecord) {
-      safe["format"] = "geojson";
-    } else if (typeof rawDataVal === "string") {
-      const trimmedData = rawDataVal.trim();
-      const upperData = trimmedData.toUpperCase();
-      if (trimmedData.startsWith("{")) {
-        safe["format"] = "geojson";
-      } else if (
-        /^SRID\b/i.test(trimmedData) ||
-        upperData.startsWith("SRID=") ||
-        VALID_WKT_TYPES.some((t) => upperData.startsWith(t))
-      ) {
-        safe["format"] = "wkt";
-      }
+    const inferred = inferSpatialImportFormat(
+      safe["data"],
+      hadWktAlias,
+      hadGeojsonAlias,
+    );
+    if (inferred !== undefined) {
+      safe["format"] = inferred;
     }
   }
 

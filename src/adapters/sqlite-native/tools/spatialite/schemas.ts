@@ -57,4 +57,5 @@ export {
 export {
   SpatialImportSchema,
   SpatialImportValidationSchema,
+  SpatialImportCodeModeValidationSchema,
 } from "./import-schemas.js";
