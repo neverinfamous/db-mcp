@@ -230,3 +230,43 @@ export function preprocessAnalyzeDirectInput(rawVal: unknown): unknown {
   );
   return resolved;
 }
+
+/**
+ * Shared Direct MCP plain-object preprocessor for schema/alias-mapped tools:
+ * accepts `undefined` (as `{}`) or clean plain objects only, rejects `null`,
+ * containers, non-plain prototypes, Symbols, own `__proto__`, and undocumented keys,
+ * strips nullish fields, prunes blank aliases when canonical is populated, and
+ * resolves documented aliases literally.
+ */
+export function preprocessDirectPlainAliasRecord(
+  rawVal: unknown,
+  documentedKeys: readonly string[],
+  aliasMap: Record<string, string>,
+  canonicalAliasGroups: readonly {
+    canonicalKey: string;
+    aliasKeys: readonly string[];
+  }[],
+): unknown {
+  if (rawVal === undefined) {
+    return {};
+  }
+  if (rawVal === null || typeof rawVal !== "object") {
+    return rawVal;
+  }
+  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  const safeObj = copySafePlainRecord(rawVal);
+  if (typeof safeObj === "symbol") {
+    return safeObj;
+  }
+  const cleaned = omitNullishDocumentedKeys(safeObj, documentedKeys);
+  for (const { canonicalKey, aliasKeys } of canonicalAliasGroups) {
+    stripBlankAliasesWhenCanonicalPopulated(cleaned, canonicalKey, aliasKeys);
+  }
+  const resolved = resolveDocumentedAliasesMoved(cleaned, aliasMap);
+  for (const { canonicalKey, aliasKeys } of canonicalAliasGroups) {
+    stripBlankAliasesWhenCanonicalPopulated(resolved, canonicalKey, aliasKeys);
+  }
+  return resolved;
+}

@@ -32,6 +32,11 @@ import {
   listVtableValidatedSchemaField,
   preprocessListVirtualTablesInput,
 } from "./vtable-list-preprocess.js";
+import {
+  listVtableDirectPatternField,
+  listVtableDirectSchemaField,
+  preprocessListVirtualTablesDirectInput,
+} from "./vtable-list-direct-preprocess.js";
 
 export const DbStatSchema = z
   .object({
@@ -215,6 +220,63 @@ export const ListVirtualTablesSchema = z
   })
   .strict();
 
+export const ListVirtualTablesDirectPostPreprocessSchema = z
+  .object({
+    pattern: listVtableDirectPatternField
+      .optional()
+      .describe("Optional LIKE pattern to filter"),
+    filter: listVtableDirectPatternField
+      .optional()
+      .describe("Alias for pattern"),
+    like: listVtableDirectPatternField.optional().describe("Alias for pattern"),
+    query: listVtableDirectPatternField
+      .optional()
+      .describe("Alias for pattern"),
+    search: listVtableDirectPatternField
+      .optional()
+      .describe("Alias for pattern"),
+    name: listVtableDirectPatternField.optional().describe("Alias for pattern"),
+    tableName: listVtableDirectPatternField
+      .optional()
+      .describe("Alias for pattern"),
+    table: listVtableDirectPatternField
+      .optional()
+      .describe("Alias for pattern"),
+    tbl: listVtableDirectPatternField.optional().describe("Alias for pattern"),
+    vtable: listVtableDirectPatternField
+      .optional()
+      .describe("Alias for pattern"),
+    virtualTable: listVtableDirectPatternField
+      .optional()
+      .describe("Alias for pattern"),
+    target: listVtableDirectPatternField
+      .optional()
+      .describe("Alias for pattern"),
+    where: listVtableDirectPatternField
+      .optional()
+      .describe("Alias for pattern"),
+    whereClause: listVtableDirectPatternField
+      .optional()
+      .describe("Alias for pattern"),
+    schema: listVtableDirectSchemaField
+      .optional()
+      .describe(
+        "Optional database schema name to filter by (e.g., 'main', 'temp', or attached database alias)",
+      ),
+    database: listVtableDirectSchemaField
+      .optional()
+      .describe("Alias for schema"),
+    db: listVtableDirectSchemaField.optional().describe("Alias for schema"),
+    alias: listVtableDirectSchemaField.optional().describe("Alias for schema"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_list_virtual_tables`. */
+export const ListVirtualTablesValidationSchema = z.preprocess(
+  preprocessListVirtualTablesDirectInput,
+  ListVirtualTablesDirectPostPreprocessSchema,
+);
+
 export const ListVirtualTablesPostPreprocessSchema = z
   .object({
     pattern: listVtablePatternField.describe("Optional LIKE pattern to filter"),
@@ -240,7 +302,8 @@ export const ListVirtualTablesPostPreprocessSchema = z
   })
   .strict();
 
-export const ListVirtualTablesValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_list_virtual_tables`. */
+export const ListVirtualTablesCodeModeValidationSchema = z.preprocess(
   preprocessListVirtualTablesInput,
   ListVirtualTablesPostPreprocessSchema,
 );

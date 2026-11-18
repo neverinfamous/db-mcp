@@ -11,8 +11,8 @@ import {
   NtileCodeModeValidationSchema,
   NtileSchema,
 } from "../../src/adapters/sqlite-native/tools/window/schemas.js";
-import { VacuumValidationSchema } from "../../src/adapters/sqlite/schemas/admin/ops.js";
-import { ListVirtualTablesValidationSchema } from "../../src/adapters/sqlite/schemas/virtual.js";
+import { VacuumCodeModeValidationSchema } from "../../src/adapters/sqlite/schemas/admin/ops.js";
+import { ListVirtualTablesCodeModeValidationSchema } from "../../src/adapters/sqlite/schemas/virtual.js";
 import type { ToolDefinition } from "../../src/types/index.js";
 
 describe("codemode api", () => {
@@ -7208,19 +7208,21 @@ describe("codemode api", () => {
       );
 
       expect(
-        VacuumValidationSchema.parse({ analyze: "no", schema: "main" }),
+        VacuumCodeModeValidationSchema.parse({ analyze: "no", schema: "main" }),
       ).toEqual({
         analyze: false,
         schema: "main",
       });
       expect(
-        VacuumValidationSchema.parse(new Set(["main", "off"])),
+        VacuumCodeModeValidationSchema.parse(new Set(["main", "off"])),
       ).toEqual({
         analyze: false,
         schema: "main",
       });
       expect(
-        ListVirtualTablesValidationSchema.parse(new Set(["main", "test_%"])),
+        ListVirtualTablesCodeModeValidationSchema.parse(
+          new Set(["main", "test_%"]),
+        ),
       ).toEqual({
         schema: "main",
         pattern: "test_%",

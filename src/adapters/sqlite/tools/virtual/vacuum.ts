@@ -19,6 +19,7 @@ import {
   sendProgress,
 } from "../../../../utils/progress-utils.js";
 import {
+  VacuumCodeModeValidationSchema,
   VacuumOutputSchema,
   VacuumSchema,
   VacuumValidationSchema,
@@ -40,10 +41,15 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["admin"],
     annotations: admin("Vacuum Database"),
     handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input: VacuumInput;
       let normalizedSchema: string | undefined;
       try {
-        input = VacuumValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/coercion/blank-override heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? VacuumCodeModeValidationSchema.parse(params)
+          : VacuumValidationSchema.parse(params);
         if (input.schema !== undefined) {
           normalizedSchema = validateAdminSchemaIdentifier(input.schema);
         }

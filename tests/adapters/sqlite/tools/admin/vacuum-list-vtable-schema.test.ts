@@ -12,11 +12,15 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import {
+  VacuumCodeModeValidationSchema,
+  VacuumDirectPostPreprocessSchema,
   VacuumPostPreprocessSchema,
   VacuumSchema,
   VacuumValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
 import {
+  ListVirtualTablesCodeModeValidationSchema,
+  ListVirtualTablesDirectPostPreprocessSchema,
   ListVirtualTablesPostPreprocessSchema,
   ListVirtualTablesSchema,
   ListVirtualTablesValidationSchema,
@@ -111,7 +115,11 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
   it("exports pure top-level strict ZodObjects with full JSON Schema descriptions and types", () => {
     expect(VacuumSchema).toBeInstanceOf(z.ZodObject);
     expect(ListVirtualTablesSchema).toBeInstanceOf(z.ZodObject);
+    expect(VacuumDirectPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(VacuumPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
+    expect(ListVirtualTablesDirectPostPreprocessSchema).toBeInstanceOf(
+      z.ZodObject,
+    );
     expect(ListVirtualTablesPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
 
     const vacJson = z.toJSONSchema(VacuumSchema) as Record<string, unknown>;
@@ -174,45 +182,85 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       }
     }
 
-    // Registration schemas accept nullish fields without mutating defaults prematurely
+    // Registration schemas accept nullish fields without mutating defaults prematurely,
+    // and reject Code-Mode-only coercions / unknown params
     expect(VacuumSchema.parse({ schema: null, analyze: null })).toEqual({});
     expect(ListVirtualTablesSchema.parse({ pattern: null, schema: null })).toEqual(
       {},
     );
+    expect(VacuumSchema.safeParse({ analyze: "true" }).success).toBe(false);
+    expect(VacuumSchema.safeParse({ analyze: 0 }).success).toBe(false);
     expect(VacuumSchema.safeParse({ unknownParam: true }).success).toBe(false);
     expect(
       ListVirtualTablesSchema.safeParse({ unknownParam: true }).success,
     ).toBe(false);
   });
 
-  it("normalizes valid inputs and rejects blank analyze & hostile payloads in VacuumValidationSchema", () => {
+  it("validates Direct MCP literally and preserves Code Mode coercions/containers in Vacuum schemas", () => {
     expect(VacuumValidationSchema.parse(undefined)).toEqual({ analyze: true });
     expect(VacuumValidationSchema.parse({})).toEqual({ analyze: true });
-    expect(VacuumValidationSchema.parse([])).toEqual({ analyze: true });
-    expect(VacuumValidationSchema.parse(new Set())).toEqual({ analyze: true });
-    expect(VacuumValidationSchema.parse(new Map())).toEqual({ analyze: true });
     expect(
       VacuumValidationSchema.parse({ schema: null, analyze: null }),
     ).toEqual({ analyze: true });
-    expect(VacuumValidationSchema.parse({ analyze: "no", schema: "main" })).toEqual(
-      { analyze: false, schema: "main" },
-    );
-    expect(VacuumValidationSchema.parse({ analyze: 0 })).toEqual({
-      analyze: false,
+    expect(
+      VacuumValidationSchema.parse({
+        schema: "main",
+        db: "",
+        database: "   ",
+        analyze: false,
+      }),
+    ).toEqual({ schema: "main", analyze: false });
+    expect(
+      VacuumValidationSchema.parse({ database: "aux_db", analyze: null }),
+    ).toEqual({ schema: "aux_db", analyze: true });
+    const regVac = VacuumSchema.parse({
+      database: "main",
+      schema: null,
+      analyze: null,
     });
-    expect(VacuumValidationSchema.parse({ analyze: 1n })).toEqual({
+    expect(VacuumValidationSchema.parse(regVac)).toEqual({
+      schema: "main",
       analyze: true,
     });
-    expect(VacuumValidationSchema.parse(new Set(["main", "off"]))).toEqual({
+
+    // Code Mode retains container unwrapping, boolean coercions, and blank canonical overrides
+    expect(VacuumCodeModeValidationSchema.parse(undefined)).toEqual({
+      analyze: true,
+    });
+    expect(VacuumCodeModeValidationSchema.parse({})).toEqual({ analyze: true });
+    expect(VacuumCodeModeValidationSchema.parse([])).toEqual({ analyze: true });
+    expect(VacuumCodeModeValidationSchema.parse(new Set())).toEqual({
+      analyze: true,
+    });
+    expect(VacuumCodeModeValidationSchema.parse(new Map())).toEqual({
+      analyze: true,
+    });
+    expect(
+      VacuumCodeModeValidationSchema.parse({ schema: null, analyze: null }),
+    ).toEqual({ analyze: true });
+    expect(
+      VacuumCodeModeValidationSchema.parse({ analyze: "no", schema: "main" }),
+    ).toEqual({ analyze: false, schema: "main" });
+    expect(VacuumCodeModeValidationSchema.parse({ analyze: 0 })).toEqual({
+      analyze: false,
+    });
+    expect(VacuumCodeModeValidationSchema.parse({ analyze: 1n })).toEqual({
+      analyze: true,
+    });
+    expect(
+      VacuumCodeModeValidationSchema.parse(new Set(["main", "off"])),
+    ).toEqual({
       schema: "main",
       analyze: false,
     });
-    expect(VacuumValidationSchema.parse(["false", "aux_db"])).toEqual({
+    expect(
+      VacuumCodeModeValidationSchema.parse(["false", "aux_db"]),
+    ).toEqual({
       analyze: false,
       schema: "aux_db",
     });
     expect(
-      VacuumValidationSchema.parse(
+      VacuumCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["db", "aux_db"],
           ["analyze", "yes"],
@@ -220,11 +268,27 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       ),
     ).toEqual({ schema: "aux_db", analyze: true });
     expect(
-      VacuumValidationSchema.parse({ database: "   ", schema: "main" }),
+      VacuumCodeModeValidationSchema.parse({ database: "   ", schema: "main" }),
     ).toEqual({ schema: "main", analyze: true });
     expect(
-      VacuumValidationSchema.parse({ database: "main", schema: "" }),
+      VacuumCodeModeValidationSchema.parse({ database: "main", schema: "" }),
     ).toEqual({ schema: "main", analyze: true });
+
+    const codeModeOnlyInputs: unknown[] = [
+      [],
+      new Set(["main"]),
+      new Map([["schema", "main"]]),
+      { analyze: "true" },
+      { analyze: "no" },
+      { analyze: 0 },
+      { analyze: 1n },
+      { analyze: [false] },
+      { schema: ["main"] },
+      { database: "main", schema: "" },
+    ];
+    for (const cmOnly of codeModeOnlyInputs) {
+      expect(VacuumValidationSchema.safeParse(cmOnly).success).toBe(false);
+    }
 
     const badInputs: unknown[] = [
       null,
@@ -261,15 +325,13 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
     ];
     for (const bad of badInputs) {
       expect(VacuumValidationSchema.safeParse(bad).success).toBe(false);
+      expect(VacuumCodeModeValidationSchema.safeParse(bad).success).toBe(false);
     }
   });
 
-  it("normalizes aliases/containers and rejects hostile payloads in ListVirtualTablesValidationSchema", () => {
+  it("validates Direct MCP literally and preserves Code Mode aliases/containers in ListVirtualTables schemas", () => {
     expect(ListVirtualTablesValidationSchema.parse(undefined)).toEqual({});
     expect(ListVirtualTablesValidationSchema.parse({})).toEqual({});
-    expect(ListVirtualTablesValidationSchema.parse([])).toEqual({});
-    expect(ListVirtualTablesValidationSchema.parse(new Set())).toEqual({});
-    expect(ListVirtualTablesValidationSchema.parse(new Map())).toEqual({});
     expect(
       ListVirtualTablesValidationSchema.parse({ pattern: null, schema: null }),
     ).toEqual({});
@@ -278,41 +340,107 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
     ).toEqual({ pattern: "" });
     expect(
       ListVirtualTablesValidationSchema.parse({
-        table_name: "test_%",
+        pattern: "test_%",
+        filter: "   ",
         db: "main",
       }),
     ).toEqual({ pattern: "test_%", schema: "main" });
     expect(
       ListVirtualTablesValidationSchema.parse({
+        filter: "fts_%",
+        tableName: "   ",
+      }),
+    ).toEqual({ pattern: "fts_%" });
+    const regVt = ListVirtualTablesSchema.parse({
+      pattern: null,
+      whereClause: "%fts%",
+      database: "main",
+      schema: null,
+    });
+    expect(ListVirtualTablesValidationSchema.parse(regVt)).toEqual({
+      pattern: "%fts%",
+      schema: "main",
+    });
+
+    // Code Mode retains containers, snake_case aliases, and blank canonical overrides
+    expect(ListVirtualTablesCodeModeValidationSchema.parse(undefined)).toEqual(
+      {},
+    );
+    expect(ListVirtualTablesCodeModeValidationSchema.parse({})).toEqual({});
+    expect(ListVirtualTablesCodeModeValidationSchema.parse([])).toEqual({});
+    expect(ListVirtualTablesCodeModeValidationSchema.parse(new Set())).toEqual(
+      {},
+    );
+    expect(ListVirtualTablesCodeModeValidationSchema.parse(new Map())).toEqual(
+      {},
+    );
+    expect(
+      ListVirtualTablesCodeModeValidationSchema.parse({
+        pattern: null,
+        schema: null,
+      }),
+    ).toEqual({});
+    expect(
+      ListVirtualTablesCodeModeValidationSchema.parse({ pattern: "" }),
+    ).toEqual({ pattern: "" });
+    expect(
+      ListVirtualTablesCodeModeValidationSchema.parse({
+        table_name: "test_%",
+        db: "main",
+      }),
+    ).toEqual({ pattern: "test_%", schema: "main" });
+    expect(
+      ListVirtualTablesCodeModeValidationSchema.parse({
         virtual_table: "fts_%",
         tableName: "   ",
       }),
     ).toEqual({ pattern: "fts_%" });
     expect(
-      ListVirtualTablesValidationSchema.parse({
+      ListVirtualTablesCodeModeValidationSchema.parse({
         where_clause: "%fts%",
         database: "   ",
         schema: "main",
       }),
     ).toEqual({ pattern: "%fts%", schema: "main" });
     expect(
-      ListVirtualTablesValidationSchema.parse({
+      ListVirtualTablesCodeModeValidationSchema.parse({
         pattern: "test_%",
         database: "",
       }),
     ).toEqual({ pattern: "test_%" });
     expect(
-      ListVirtualTablesValidationSchema.parse(new Set(["main", "test_%"])),
+      ListVirtualTablesCodeModeValidationSchema.parse(
+        new Set(["main", "test_%"]),
+      ),
     ).toEqual({ schema: "main", pattern: "test_%" });
     expect(
-      ListVirtualTablesValidationSchema.parse(["fts_%", "aux_db"]),
+      ListVirtualTablesCodeModeValidationSchema.parse(["fts_%", "aux_db"]),
     ).toEqual({ pattern: "fts_%", schema: "aux_db" });
-    expect(ListVirtualTablesValidationSchema.parse(["main"])).toEqual({
+    expect(
+      ListVirtualTablesCodeModeValidationSchema.parse(["main"]),
+    ).toEqual({
       schema: "main",
     });
-    expect(ListVirtualTablesValidationSchema.parse(new Set(["test_%"]))).toEqual(
-      { pattern: "test_%" },
-    );
+    expect(
+      ListVirtualTablesCodeModeValidationSchema.parse(new Set(["test_%"])),
+    ).toEqual({ pattern: "test_%" });
+
+    const codeModeOnlyInputs: unknown[] = [
+      [],
+      new Set(["test_%"]),
+      new Map([["pattern", "test_%"]]),
+      { table_name: "test_%" },
+      { virtual_table: "fts_%" },
+      { where_clause: "%fts%" },
+      { pattern: ["test_%"] },
+      { schema: new Set(["main"]) },
+      { pattern: "test_%", database: "" },
+    ];
+    for (const cmOnly of codeModeOnlyInputs) {
+      expect(ListVirtualTablesValidationSchema.safeParse(cmOnly).success).toBe(
+        false,
+      );
+    }
 
     const badInputs: unknown[] = [
       null,
@@ -346,6 +474,9 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       expect(ListVirtualTablesValidationSchema.safeParse(bad).success).toBe(
         false,
       );
+      expect(
+        ListVirtualTablesCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
     }
   });
 });
@@ -477,14 +608,50 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
       expect(noAnalyze["success"]).toBe(true);
       expect(noAnalyze["message"]).toBe("Database vacuumed");
 
-      const coercedStr = parseMcpText(
+      const directStrAnalyze = parseMcpText(
         await pair.client.callTool({
           name: "sqlite_vacuum",
           arguments: { analyze: "true", schema: "main" },
         }),
       );
-      expect(coercedStr["success"]).toBe(true);
-      expect(coercedStr["message"]).toBe("Database vacuumed and analyzed");
+      expect(directStrAnalyze["success"]).toBe(false);
+      expect(directStrAnalyze["code"]).toBe("VALIDATION_ERROR");
+
+      const directNumAnalyze = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { analyze: 0 },
+        }),
+      );
+      expect(directNumAnalyze["success"]).toBe(false);
+      expect(directNumAnalyze["code"]).toBe("VALIDATION_ERROR");
+
+      const directArraySchema = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { schema: ["main"] },
+        }),
+      );
+      expect(directArraySchema["success"]).toBe(false);
+      expect(directArraySchema["code"]).toBe("VALIDATION_ERROR");
+
+      const directBlankCanonical = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { schema: "", database: "main" },
+        }),
+      );
+      expect(directBlankCanonical["success"]).toBe(false);
+      expect(directBlankCanonical["code"]).toBe("VALIDATION_ERROR");
+
+      const aliasMain = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { db: "main", analyze: true },
+        }),
+      );
+      expect(aliasMain["success"]).toBe(true);
+      expect(aliasMain["message"]).toBe("Database vacuumed and analyzed");
 
       const nullOpt = parseMcpText(
         await pair.client.callTool({
@@ -635,6 +802,59 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
       );
       expect(unknownArg["success"]).toBe(false);
       expect(unknownArg["code"]).toBe("VALIDATION_ERROR");
+
+      // Direct MCP gating: literal validation without pattern-as-schema, swapped args,
+      // outer-quoted splitting, snake_case, containers, or blank schema aliases
+      const directPatAsSchema = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { pattern: "main" },
+        }),
+      );
+      expect(directPatAsSchema["success"]).toBe(true);
+      expect(directPatAsSchema["count"]).toBe(0);
+
+      const directSwapped = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { schema: "test_%", pattern: "main" },
+        }),
+      );
+      expect(directSwapped["success"]).toBe(false);
+      expect(directSwapped["code"]).toBe("DATABASE_NOT_FOUND");
+
+      const directInvalidSchemaWithPat = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { schema: "main.", pattern: "main" },
+        }),
+      );
+      expect(directInvalidSchemaWithPat["success"]).toBe(false);
+      expect(directInvalidSchemaWithPat["code"]).toBe("INVALID_IDENTIFIER");
+
+      const directOuterQuoted = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { pattern: '"main.test_%"' },
+        }),
+      );
+      expect(directOuterQuoted["success"]).toBe(true);
+      expect(directOuterQuoted["count"]).toBe(0);
+
+      for (const badDirect of [
+        { table_name: "test_%" },
+        { pattern: ["test_%"] },
+        { pattern: "test_%", database: "" },
+      ]) {
+        const res = parseMcpText(
+          await pair.client.callTool({
+            name: "sqlite_list_virtual_tables",
+            arguments: badDirect,
+          }),
+        );
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
     }
 
     if (!nativeMcp) {
@@ -662,12 +882,59 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
     expect(vacRes["success"]).toBe(true);
     expect(vacRes["message"]).toBe("Database vacuumed");
 
+    const vacCoerced = (await api.admin.vacuum("main", "true")) as Record<
+      string,
+      unknown
+    >;
+    expect(vacCoerced["success"]).toBe(true);
+    expect(vacCoerced["message"]).toBe("Database vacuumed and analyzed");
+
+    const vacBlankOverride = (await api.admin.vacuum({
+      database: "main",
+      schema: "",
+      analyze: "no",
+    } as never)) as Record<string, unknown>;
+    expect(vacBlankOverride["success"]).toBe(true);
+    expect(vacBlankOverride["message"]).toBe("Database vacuumed");
+
     const vtFiltered = (await api.admin.listVirtualTables(
       "test_%",
       "main",
     )) as Record<string, unknown>;
     expect(vtFiltered["success"]).toBe(true);
     expect(vtFiltered["count"]).toBe(1);
+
+    const vtMainSchemaPositional = (await api.admin.listVirtualTables(
+      "main",
+    )) as Record<string, unknown>;
+    expect(vtMainSchemaPositional["success"]).toBe(true);
+    expect(Number(vtMainSchemaPositional["count"])).toBeGreaterThanOrEqual(2);
+
+    const vtAuxPositional = (await api.admin.listVirtualTables(
+      "aux_db",
+    )) as Record<string, unknown>;
+    expect(vtAuxPositional["success"]).toBe(true);
+    expect(vtAuxPositional["count"]).toBe(1);
+
+    const vtSwapped = (await api.admin.listVirtualTables({
+      schema: "test_%",
+      pattern: "main",
+    })) as Record<string, unknown>;
+    expect(vtSwapped["success"]).toBe(true);
+    expect(vtSwapped["count"]).toBe(1);
+
+    const vtOuterQuoted = (await api.admin.listVirtualTables({
+      pattern: '"main.test_%"',
+    })) as Record<string, unknown>;
+    expect(vtOuterQuoted["success"]).toBe(true);
+    expect(vtOuterQuoted["count"]).toBe(1);
+
+    const vtSnake = (await api.admin.listVirtualTables({
+      table_name: ["test_%"],
+      database: "",
+    } as never)) as Record<string, unknown>;
+    expect(vtSnake["success"]).toBe(true);
+    expect(vtSnake["count"]).toBe(1);
 
     const vtAux = (await api.admin.listVirtualTables({
       schema: "aux_db",

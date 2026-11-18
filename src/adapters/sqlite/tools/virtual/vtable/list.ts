@@ -15,6 +15,7 @@ import {
 } from "../../../../../utils/index.js";
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import {
+  ListVirtualTablesCodeModeValidationSchema,
   ListVirtualTablesSchema,
   ListVirtualTablesValidationSchema,
   ListVirtualTablesOutputSchema,
@@ -34,9 +35,14 @@ export function createListVirtualTablesTool(
     outputSchema: ListVirtualTablesOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("List Virtual Tables"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
-        const input = ListVirtualTablesValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/blank-override/swapping/outer-quoted/
+        // pattern-as-schema heuristics behind context.isCodeMode === true.
+        const input = isCodeMode
+          ? ListVirtualTablesCodeModeValidationSchema.parse(params)
+          : ListVirtualTablesValidationSchema.parse(params);
 
         if (input.pattern?.includes("\x00")) {
           throw new InvalidIdentifierError(
@@ -49,7 +55,7 @@ export function createListVirtualTablesTool(
         let normalizedSchema: string | undefined;
         if (input.schema !== undefined) {
           normalizedSchema =
-            input.pattern !== undefined
+            isCodeMode && input.pattern !== undefined
               ? unquoteIdentifier(input.schema.trim()).trim()
               : validateAdminSchemaIdentifier(input.schema);
         }
@@ -117,7 +123,7 @@ export function createListVirtualTablesTool(
           const parsedPattern =
             parsedPatternRaw?.schema !== undefined
               ? parsedPatternRaw
-              : patternFilter !== undefined
+              : isCodeMode && patternFilter !== undefined
                 ? parseTableReference(unquoteIdentifier(patternFilter.trim()))
                 : undefined;
           const parsedPatternSchemaClean =
@@ -213,6 +219,17 @@ export function createListVirtualTablesTool(
           ) {
             validateAdminSchemaIdentifier(input.schema);
             targetDatabases = [lowerSchema];
+          } else if (!isCodeMode) {
+            throw new ResourceNotFoundError(
+              `Database schema '${normalizedSchema}' not found`,
+              "DATABASE_NOT_FOUND",
+              {
+                resourceType: "database",
+                resourceName: normalizedSchema,
+                suggestion:
+                  "Verify the attached database name exists using PRAGMA database_list.",
+              },
+            );
           } else {
             const unquotedPattern =
               effectivePattern !== undefined
@@ -278,6 +295,7 @@ export function createListVirtualTablesTool(
         );
 
         if (
+          isCodeMode &&
           virtualTables.length === 0 &&
           normalizedSchema === undefined &&
           effectivePattern !== undefined

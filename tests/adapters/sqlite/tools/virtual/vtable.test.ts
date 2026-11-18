@@ -257,9 +257,22 @@ describe("createListVirtualTablesTool", () => {
     expect(globPatternRes.success).toBe(true);
     expect(globPatternRes.count).toBe(1);
 
-    const swappedDottedPatternRes = (await tool.handler(
+    const cmCtx = { ...ctx, isCodeMode: true };
+
+    // Direct MCP validates literal schema/pattern without swapping
+    const directSwappedErr = (await tool.handler(
       { pattern: "att_db", schema: "dot.rtree" },
       ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(directSwappedErr.success).toBe(false);
+    expect(directSwappedErr.code).toBe("INVALID_IDENTIFIER");
+
+    const swappedDottedPatternRes = (await tool.handler(
+      { pattern: "att_db", schema: "dot.rtree" },
+      cmCtx,
     )) as {
       success: boolean;
       count: number;
@@ -325,9 +338,32 @@ describe("createListVirtualTablesTool", () => {
     });
     const tool = createListVirtualTablesTool(adapter);
 
-    const singleArgRes = (await tool.handler(
+    const cmCtx = { ...ctx, isCodeMode: true };
+
+    // Direct MCP treats pattern literally without attached-DB promotion or swapping
+    const directAttachedPatRes = (await tool.handler(
       { pattern: "stress_mem_db" },
       ctx,
+    )) as {
+      success: boolean;
+      count: number;
+    };
+    expect(directAttachedPatRes.success).toBe(true);
+    expect(directAttachedPatRes.count).toBe(0);
+
+    const directSwappedErr = (await tool.handler(
+      { schema: "vt_using_keyword", pattern: "stress_mem_db" },
+      ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(directSwappedErr.success).toBe(false);
+    expect(directSwappedErr.code).toBe("DATABASE_NOT_FOUND");
+
+    const singleArgRes = (await tool.handler(
+      { pattern: "stress_mem_db" },
+      cmCtx,
     )) as {
       success: boolean;
       count: number;
@@ -339,7 +375,7 @@ describe("createListVirtualTablesTool", () => {
 
     const swappedRes = (await tool.handler(
       { schema: "vt_using_keyword", pattern: "stress_mem_db" },
-      ctx,
+      cmCtx,
     )) as {
       success: boolean;
       count: number;
@@ -393,9 +429,19 @@ describe("createListVirtualTablesTool", () => {
       },
     );
 
+    const directPatternMainRes = (await tool.handler(
+      { pattern: "main" },
+      ctx,
+    )) as {
+      success: boolean;
+      count: number;
+    };
+    expect(directPatternMainRes.success).toBe(true);
+    expect(directPatternMainRes.count).toBe(0);
+
     const singleMainRes = (await tool.handler(
       { pattern: "main", filter: "", db: "" },
-      ctx,
+      cmCtx,
     )) as {
       success: boolean;
       count: number;
@@ -419,7 +465,7 @@ describe("createListVirtualTablesTool", () => {
 
     const swappedMainRes = (await tool.handler(
       { pattern: "main", schema: "main_fts" },
-      ctx,
+      cmCtx,
     )) as {
       success: boolean;
       count: number;
@@ -431,7 +477,7 @@ describe("createListVirtualTablesTool", () => {
 
     const swappedMissingDbRes = (await tool.handler(
       { pattern: "nonexistent_db", schema: "main_fts" },
-      ctx,
+      cmCtx,
     )) as {
       success: boolean;
       code?: string;

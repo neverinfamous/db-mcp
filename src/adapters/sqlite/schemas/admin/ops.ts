@@ -39,6 +39,7 @@ import {
   VacuumAnalyzeField,
   vacuumSchemaField,
 } from "./vacuum-preprocess.js";
+import { preprocessVacuumDirectInput } from "./vacuum-direct-preprocess.js";
 
 export const AnalyzeSchema = z
   .object({
@@ -210,9 +211,29 @@ export const VacuumSchema = z
     database: OptionalAdminString.describe("Alias for schema"),
     alias: OptionalAdminString.describe("Alias for schema"),
     db: OptionalAdminString.describe("Alias for schema"),
-    analyze: OptionalOptimizeBoolean.describe("Run ANALYZE after VACUUM"),
+    analyze: OptionalAdminBoolean.describe("Run ANALYZE after VACUUM"),
   })
   .strict();
+
+export const VacuumDirectPostPreprocessSchema = z
+  .object({
+    schema: analyzeDirectSchemaField
+      .optional()
+      .describe(
+        "Specific schema to vacuum (e.g., 'main' or an attached database name). Defaults to main.",
+      ),
+    database: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    analyze: z.boolean().default(true).describe("Run ANALYZE after VACUUM"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_vacuum`. */
+export const VacuumValidationSchema = z.preprocess(
+  preprocessVacuumDirectInput,
+  VacuumDirectPostPreprocessSchema,
+);
 
 export const VacuumPostPreprocessSchema = z
   .object({
@@ -228,7 +249,8 @@ export const VacuumPostPreprocessSchema = z
   })
   .strict();
 
-export const VacuumValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_vacuum`. */
+export const VacuumCodeModeValidationSchema = z.preprocess(
   preprocessVacuumInput,
   VacuumPostPreprocessSchema,
 );
