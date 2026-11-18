@@ -52,10 +52,10 @@ export const SAVEPOINT_ALIAS_KEYS = [
 
 export const SAVEPOINT_NAME_KEYS = ["name", ...SAVEPOINT_ALIAS_KEYS] as const;
 
-const hasOwnProtoKey = (val: object): boolean =>
+export const hasOwnProtoKey = (val: object): boolean =>
   Object.prototype.hasOwnProperty.call(val, "__proto__");
 
-const defineOwnProp = (
+export const defineOwnProp = (
   target: Record<string, unknown>,
   key: string,
   value: unknown,
@@ -68,7 +68,7 @@ const defineOwnProp = (
   });
 };
 
-const clonePlainRecord = (
+export const clonePlainRecord = (
   val: Record<string, unknown>,
 ): Record<string, unknown> => {
   const out: Record<string, unknown> = {};

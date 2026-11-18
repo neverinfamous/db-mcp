@@ -176,11 +176,11 @@ describe("sqlite_transaction_execute", () => {
     expect(check.rows?.[0]?.cnt).toBe(2);
   });
 
-  it("should accept queries, sql, query, statement, and rollbackOnError aliases", async () => {
+  it("should accept queries, sql, query, statement, and rollbackOnError aliases and reject string booleans in Direct mode", async () => {
     const res1 = (await getExecuteTool().handler(
       {
         queries: ["INSERT INTO test_txn (value) VALUES ('q1')"],
-        rollback_on_error: "false",
+        rollback_on_error: false,
       },
       mockContext,
     )) as { success: boolean; statementsExecuted: number };
@@ -190,12 +190,22 @@ describe("sqlite_transaction_execute", () => {
     const res2 = (await getExecuteTool().handler(
       {
         sql: "INSERT INTO test_txn (value) VALUES ('q2')",
-        atomic: "true",
+        atomic: true,
       },
       mockContext,
     )) as { success: boolean; statementsExecuted: number };
     expect(res2.success).toBe(true);
     expect(res2.statementsExecuted).toBe(1);
+
+    const badBoolDirect = (await getExecuteTool().handler(
+      {
+        queries: ["SELECT 1"],
+        rollback_on_error: "false",
+      },
+      mockContext,
+    )) as { success: boolean; code?: string };
+    expect(badBoolDirect.success).toBe(false);
+    expect(badBoolDirect.code).toBe("VALIDATION_ERROR");
   });
 
   it("should pre-validate empty, comment-only, and stacked statements before executing any statement", async () => {
@@ -403,7 +413,7 @@ describe("sqlite_transaction_execute", () => {
     expect(retTrunc.results[0].error).toContain("Result truncated to 50 rows");
   });
 
-  it("should coerce Set statements, BigInt/quoted-boolean rollbackOnError, and undefined params", async () => {
+  it("should reject Set/BigInt/quoted-boolean coercions in Direct mode while supporting them in Code Mode", async () => {
     const undefRes = (await getExecuteTool().handler(undefined, mockContext)) as {
       success: boolean;
       message: string;
@@ -411,22 +421,41 @@ describe("sqlite_transaction_execute", () => {
     expect(undefRes.success).toBe(false);
     expect(undefRes.message).toContain("Must provide at least one SQL statement");
 
-    const setRes = (await getExecuteTool().handler(
+    const directSetRes = (await getExecuteTool().handler(
       {
         statements: new Set(["SELECT 1 AS a", "SELECT * FROM nonexistent_set_tbl"]),
         rollbackOnError: 0n,
       },
       mockContext,
+    )) as { success: boolean; code?: string };
+    expect(directSetRes.success).toBe(false);
+    expect(directSetRes.code).toBe("VALIDATION_ERROR");
+
+    const directQuotedBoolRes = (await getExecuteTool().handler(
+      {
+        queries: ["SELECT 1 AS a"],
+        rollback_on_error: '"false"',
+      },
+      mockContext,
+    )) as { success: boolean; code?: string };
+    expect(directQuotedBoolRes.success).toBe(false);
+    expect(directQuotedBoolRes.code).toBe("VALIDATION_ERROR");
+
+    const api = createSqliteApi(tools);
+    const setRes = (await api.transactions["execute"]?.(
+      {
+        statements: new Set(["SELECT 1 AS a", "SELECT * FROM nonexistent_set_tbl"]),
+        rollbackOnError: 0n,
+      },
     )) as { success: boolean; statementsExecuted: number };
     expect(setRes.success).toBe(false);
     expect(setRes.statementsExecuted).toBe(2);
 
-    const quotedBoolRes = (await getExecuteTool().handler(
+    const quotedBoolRes = (await api.transactions["execute"]?.(
       {
         queries: new Set(["SELECT 1 AS a", "SELECT * FROM nonexistent_qbool_tbl"]),
         rollback_on_error: '"false"',
       },
-      mockContext,
     )) as { success: boolean; statementsExecuted: number };
     expect(quotedBoolRes.success).toBe(false);
     expect(quotedBoolRes.statementsExecuted).toBe(2);
@@ -556,13 +585,21 @@ describe("sqlite_transaction_execute", () => {
       expect(lastCharCode < 0xd800 || lastCharCode > 0xdbff).toBe(true);
     }
 
-    const jsonStrRes = (await getExecuteTool().handler(
+    const directJsonStrRes = (await getExecuteTool().handler(
       {
         statements: "[]",
         queries: '["SELECT 1 AS a", "SELECT 2 AS b"]',
       },
       mockContext,
-    )) as {
+    )) as { success: boolean; code?: string };
+    expect(directJsonStrRes.success).toBe(false);
+    expect(directJsonStrRes.code).toBe("VALIDATION_ERROR");
+
+    const api = createSqliteApi(tools);
+    const jsonStrRes = (await api.transactions["execute"]?.({
+      statements: "[]",
+      queries: '["SELECT 1 AS a", "SELECT 2 AS b"]',
+    })) as {
       success: boolean;
       statementsExecuted: number;
       results: { rows?: Record<string, unknown>[] }[];
@@ -572,7 +609,6 @@ describe("sqlite_transaction_execute", () => {
     expect(jsonStrRes.results[0].rows).toEqual([{ a: 1 }]);
     expect(jsonStrRes.results[1].rows).toEqual([{ b: 2 }]);
 
-    const api = createSqliteApi(tools);
     const cmJsonRes = (await api.transactions["execute"]?.(
       '["SELECT 3 AS c"]',
       "SELECT 4 AS d",

@@ -15,15 +15,20 @@ import { createNativeSqliteAdapter } from "../../../../src/adapters/sqlite-nativ
 import type { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { registerToolImpl } from "../../../../src/adapters/registration/tools.js";
 import {
+  ExecuteInTransactionCodeModeValidationSchema,
+  ExecuteInTransactionDirectPostPreprocessSchema,
   ExecuteInTransactionSchema,
   ExecuteInTransactionValidationSchema,
+  SavepointCodeModeValidationSchema,
   SavepointSchema,
   SavepointValidationSchema,
   getTransactionTools,
 } from "../../../../src/adapters/sqlite-native/tools/transactions.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import type { SqliteApi } from "../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import type { RequestContext } from "../../../../src/types/index.js";
 
 function getStructuredJson(result: unknown): Record<string, unknown> {
   if (typeof result !== "object" || result === null) {
@@ -89,6 +94,7 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     if (adapter.isConnected()) {
@@ -353,6 +359,52 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
       expect(() =>
         SavepointValidationSchema.parse({ name: "sp1", [Symbol("x")]: 1 }),
       ).toThrow();
+      expect(() =>
+        SavepointValidationSchema.parse({ name: "sp1", extra: undefined }),
+      ).toThrow();
+
+      // Direct MCP rejects Code Mode containers, nested objects, and blank-primary fallback
+      const directCtx: RequestContext = {
+        requestId: "direct-rollback-to",
+        timestamp: new Date(),
+      };
+      const rbTool = getTransactionTools(adapter).find(
+        (t) => t.name === "sqlite_transaction_rollback_to",
+      )!;
+      for (const badDirect of [
+        ["sp_cm"],
+        new Set(["sp_cm"]),
+        new Map([["name", "sp_cm"]]),
+        { name: ["sp_cm"] },
+        { name: { savepointName: "sp_cm" } },
+        { name: "   ", savepoint: "sp_cm" },
+      ]) {
+        expect(SavepointValidationSchema.safeParse(badDirect).success).toBe(
+          false,
+        );
+        expect(await rbTool.handler(badDirect, directCtx)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+      }
+
+      // Code Mode (isCodeMode === true) preserves those heuristics
+      expect(
+        SavepointCodeModeValidationSchema.parse({
+          name: "   ",
+          savepoint: "sp_cm",
+        }),
+      ).toEqual({ name: "sp_cm" });
+      await client.callTool({ name: "sqlite_transaction_begin", arguments: {} });
+      await client.callTool({
+        name: "sqlite_transaction_savepoint",
+        arguments: { name: "sp_cm" },
+      });
+      await expect(
+        api.transactions["rollbackTo"]?.({ name: "   ", savepoint: "sp_cm" }),
+      ).resolves.toMatchObject({ success: true, name: "sp_cm" });
+      await client.callTool({ name: "sqlite_transaction_rollback", arguments: {} });
     });
   });
 
@@ -381,21 +433,20 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
       );
       expect(rowsAfterPartial.rows?.map((r) => r["id"])).toEqual([1, 2, 3, 4]);
 
-      // Single-string aliases + boolean aliases
+      // Documented Direct MCP aliases (single-string sql/query/statement, array queries, literal booleans, null primary fallback)
       for (const args of [
         { sql: "SELECT id, label FROM items WHERE score > 15 AND score < 35 ORDER BY id" },
         { query: "SELECT id FROM items WHERE id >= 2 AND id <= 3 ORDER BY id" },
         { statement: "SELECT id FROM items WHERE id <> 1 ORDER BY id" },
-        { queries: '["SELECT COUNT(*) AS cnt FROM items"]', allOrNothing: "yes" },
+        { queries: ["SELECT COUNT(*) AS cnt FROM items"], allOrNothing: true },
         {
           statements: null,
           query: "SELECT COUNT(*) AS cnt FROM items",
-          rollbackOnError: "   ",
-          all_or_nothing: 0,
+          all_or_nothing: false,
         },
         {
           statements: ["SELECT COUNT(*) AS cnt FROM items"],
-          rollback_on_error: "false",
+          rollback_on_error: false,
         },
       ]) {
         const res = getStructuredJson(
@@ -407,6 +458,24 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
         expect(res["success"]).toBe(true);
         expect(res["statementsExecuted"]).toBe(1);
       }
+
+      // Idempotency between registration schema pre-parse and handler validation
+      const preParsedNullAlias = ExecuteInTransactionSchema.parse({
+        statements: null,
+        query: "SELECT 1",
+        rollbackOnError: null,
+        atomic: false,
+      });
+      expect(ExecuteInTransactionValidationSchema.parse(preParsedNullAlias)).toEqual({
+        statements: ["SELECT 1"],
+        rollbackOnError: false,
+      });
+      expect(
+        ExecuteInTransactionDirectPostPreprocessSchema.safeParse({
+          statements: ["SELECT 1"],
+          queries: ["SELECT 2"],
+        }).success,
+      ).toBe(false);
     });
 
     it("rolls back atomically when rollbackOnError: true and preserves outer tx when nested", async () => {
@@ -507,11 +576,16 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
     });
 
     it("rejects empty, blank, tx-control, stacked, and malformed inputs cleanly", async () => {
-      // Schema-level rejections via MCP callTool
+      // Schema-level rejections via MCP callTool (including Code Mode coercions rejected in Direct MCP)
       for (const badSdkArgs of [
         { statements: [123] },
         { statements: 123 },
+        { statements: "[]" },
+        { queries: '["SELECT 1"]', allOrNothing: "yes" },
         { statements: ["SELECT 1"], rollbackOnError: "maybe" },
+        { statements: ["SELECT 1"], rollback_on_error: "false" },
+        { statements: ["SELECT 1"], all_or_nothing: 0 },
+        { statements: ["SELECT 1"], rollbackOnError: "   " },
         { statements: ["SELECT 1"], extra: 1 },
         { statements: ["SELECT 1"], extra: undefined },
       ]) {
@@ -523,13 +597,14 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
         expect(getStructuredJson(res)["code"]).toBe("VALIDATION_ERROR");
       }
 
-      // Handler-level rejections
+      // Handler-level rejections (including blank-primary fallbacks staying literal in Direct MCP)
       for (const [args, expectedCode] of [
         [{}, "VALIDATION_ERROR"],
         [{ statements: [] }, "VALIDATION_ERROR"],
-        [{ statements: "[]" }, "VALIDATION_ERROR"],
+        [{ statements: [], queries: ["SELECT 1"] }, "VALIDATION_ERROR"],
         [{ statements: null }, "VALIDATION_ERROR"],
         [{ statements: ["   "] }, "EMPTY_STATEMENT"],
+        [{ statements: ["   "], query: ["SELECT 1"] }, "EMPTY_STATEMENT"],
         [{ statements: ["-- comment only;"] }, "EMPTY_STATEMENT"],
         [{ statements: ["/* block */ ;;"] }, "EMPTY_STATEMENT"],
         [{ statements: ["BEGIN IMMEDIATE"] }, "VALIDATION_ERROR"],
@@ -576,13 +651,59 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
         dirtyMap,
         { statements: ["SELECT 1"], [Symbol("x")]: 1 },
         { statements: [new Date()] },
+        { statements: ["SELECT 1"], extra: undefined },
         new Map([[Symbol("x"), ["SELECT 1"]]]),
         new Map([[{}, ["SELECT 1"]]]),
         new Map([["__proto__", {}]]),
+        new Map<string, unknown>([
+          ["statements", ["SELECT 1"]],
+          ["extra", undefined],
+        ]),
         protoPayload,
       ]) {
         expect(() => ExecuteInTransactionValidationSchema.parse(badInput)).toThrow();
+        expect(() =>
+          ExecuteInTransactionCodeModeValidationSchema.parse(badInput),
+        ).toThrow();
         await expect(api.transactions.execute(badInput)).resolves.toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          statementsExecuted: 0,
+          results: [],
+        });
+      }
+
+      // Direct MCP rejects Code Mode containers, positional inputs, JSON strings, and boolean coercions
+      const directCtx: RequestContext = {
+        requestId: "direct-execute",
+        timestamp: new Date(),
+      };
+      const execTool = getTransactionTools(adapter).find(
+        (t) => t.name === "sqlite_transaction_execute",
+      )!;
+      for (const directRejected of [
+        null,
+        "SELECT 1",
+        ["SELECT 1"],
+        new Set(["SELECT 1"]),
+        new Map([["statements", ["SELECT 1"]]]),
+        { statements: new Set(["SELECT 1"]) },
+        { statements: [["SELECT 1"]] },
+        { statements: "[]" },
+        { queries: '["SELECT 1"]' },
+        { statements: ["SELECT 1"], rollbackOnError: "yes" },
+        { statements: ["SELECT 1"], rollback_on_error: '"false"' },
+        { statements: ["SELECT 1"], allOrNothing: 0 },
+        { statements: ["SELECT 1"], atomic: 0n },
+        { statements: ["SELECT 1"], rollbackOnError: [true] },
+        { statements: ["SELECT 1"], rollbackOnError: "   ", atomic: false },
+        { statements: ["SELECT 1"], extra: undefined },
+      ]) {
+        expect(
+          ExecuteInTransactionValidationSchema.safeParse(directRejected).success,
+        ).toBe(false);
+        expect(await execTool.handler(directRejected, directCtx)).toMatchObject({
           success: false,
           code: "VALIDATION_ERROR",
           category: "validation",
@@ -605,7 +726,7 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
         code: "VALIDATION_ERROR",
       });
 
-      // Code Mode valid Map & multi-arg calls
+      // Code Mode valid Map, Set, JSON-string, boolean-coercion, and blank-fallback calls
       const mapResult = (await api.transactions.execute(
         new Map<string, unknown>([
           ["queries", ["SELECT COUNT(*) AS cnt FROM items"]],
@@ -614,6 +735,18 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
       )) as Record<string, unknown>;
       expect(mapResult["success"]).toBe(true);
       expect(mapResult["statementsExecuted"]).toBe(1);
+
+      expect(
+        ExecuteInTransactionCodeModeValidationSchema.parse({
+          statements: "   ",
+          queries: '["SELECT 1"]',
+          rollbackOnError: "   ",
+          all_or_nothing: 0,
+        }),
+      ).toEqual({
+        statements: ["SELECT 1"],
+        rollbackOnError: false,
+      });
     });
 
     it("returns structured DB_NOT_CONNECTED error when adapter is disconnected", async () => {

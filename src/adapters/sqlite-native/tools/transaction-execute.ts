@@ -5,12 +5,16 @@ import { TransactionExecuteOutputSchema } from "../../sqlite/schemas/index.js";
 import { validateQuery } from "../../query-validation.js";
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 import {
+  ExecuteInTransactionCodeModeValidationSchema,
+  ExecuteInTransactionDirectPostPreprocessSchema,
   ExecuteInTransactionPostPreprocessSchema,
   ExecuteInTransactionSchema,
   ExecuteInTransactionValidationSchema,
 } from "./transaction-execute-schema.js";
 
 export {
+  ExecuteInTransactionCodeModeValidationSchema,
+  ExecuteInTransactionDirectPostPreprocessSchema,
   ExecuteInTransactionPostPreprocessSchema,
   ExecuteInTransactionSchema,
   ExecuteInTransactionValidationSchema,
@@ -83,11 +87,15 @@ export function createExecuteInTransactionTool(adapter: NativeSqliteAdapter): To
     inputSchema: ExecuteInTransactionSchema,
     annotations: write("Execute in Transaction"),
     requiredScopes: ["write"],
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const queryParams: unknown[] = [];
       let input;
       try {
-        input = ExecuteInTransactionValidationSchema.parse(
+        const validationSchema =
+          context.isCodeMode === true
+            ? ExecuteInTransactionCodeModeValidationSchema
+            : ExecuteInTransactionValidationSchema;
+        input = validationSchema.parse(
           params === undefined ? {} : params,
         );
         if (input.statements.length === 0) {

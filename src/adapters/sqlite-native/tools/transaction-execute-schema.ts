@@ -5,10 +5,14 @@
  *   `z.preprocess()` or field-level `.default(...)` so MCP `tools/list` emits full
  *   JSON Schema properties, descriptions, and `additionalProperties: false` without
  *   clobbering aliases during SDK pre-parse.
- * - `ExecuteInTransactionValidationSchema`: handler-side validation schema preserving
- *   Code Mode collection/alias normalization while rejecting non-plain JS objects
- *   (`Date`, `RegExp`, TypedArrays, `ArrayBuffer`, custom class instances), dirty
- *   containers, `Symbol` keys, and unknown keys.
+ * - `ExecuteInTransactionValidationSchema`: Direct MCP handler validation schema
+ *   validating plain objects literally and rejecting containers (`Map`/`Set`/`Array`),
+ *   non-plain JS objects (`Date`, `RegExp`, TypedArrays, `ArrayBuffer`, custom class
+ *   instances), `Symbol` keys, own `__proto__`, speculative coercions, blank-primary
+ *   fallbacks, and unknown keys.
+ * - `ExecuteInTransactionCodeModeValidationSchema`: Code Mode handler validation
+ *   schema preserving collection/alias/positional/coercion normalization when
+ *   `context.isCodeMode === true`.
  */
 
 import { z } from "zod";
@@ -23,7 +27,12 @@ import {
   normalizeSingleArgTransactionExecute,
 } from "../../../codemode/normalization/groups/transactions.js";
 import { unquoteIdentifier } from "../../../utils/identifiers.js";
-import { isRecord } from "../../../utils/type-guards.js";
+import { isPlainZeroArgObject, isRecord } from "../../../utils/type-guards.js";
+import {
+  clonePlainRecord,
+  defineOwnProp,
+  hasOwnProtoKey,
+} from "./transaction-preprocess.js";
 import { INVALID_TX_INPUT } from "./transaction-schemas.js";
 
 export const TX_STMT_ALIAS_KEYS = [
@@ -96,20 +105,28 @@ export const parseStatementArrayInput = (val: unknown): unknown => {
   return val;
 };
 
-const coerceTxStatementsRegistrationField = (val: unknown): unknown => {
+const nullToUndefined = (val: unknown): unknown =>
+  val === null ? undefined : val;
+
+const coerceSingleSqlOrArrayRegistrationField = (val: unknown): unknown => {
   if (val === undefined || val === null) {
     return undefined;
   }
-  return parseStatementArrayInput(val);
+  return typeof val === "string" ? [val] : val;
 };
 
-const TxStatementsRegistrationField = z.preprocess(
-  coerceTxStatementsRegistrationField,
+const TxStatementsArrayRegistrationField = z.preprocess(
+  nullToUndefined,
+  z.array(z.string()).optional(),
+);
+
+const TxSqlOrArrayRegistrationField = z.preprocess(
+  coerceSingleSqlOrArrayRegistrationField,
   z.array(z.string()).optional(),
 );
 
 const TxBooleanRegistrationField = z.preprocess(
-  coerceTxBoolean,
+  nullToUndefined,
   z.boolean().optional(),
 );
 
@@ -117,21 +134,22 @@ const TxBooleanRegistrationField = z.preprocess(
  * [BOUNDARY] MCP SDK registration schema for `sqlite_transaction_execute`.
  * Top-level `.strict()` ZodObject without top-level `z.preprocess()` or
  * field-level `.default(...)` so `tools/list` exposes full properties,
- * descriptions, and `additionalProperties: false` without clobbering aliases.
+ * descriptions, and `additionalProperties: false` without clobbering aliases
+ * or applying Code Mode coercions during SDK pre-parse.
  */
 export const ExecuteInTransactionSchema = z
   .object({
-    statements: TxStatementsRegistrationField.describe(
+    statements: TxStatementsArrayRegistrationField.describe(
       "Array of SQL statements to execute in order (required unless provided via an alias)",
     ),
-    queries: TxStatementsRegistrationField.describe("Alias for statements"),
-    sql: TxStatementsRegistrationField.describe(
+    queries: TxStatementsArrayRegistrationField.describe("Alias for statements"),
+    sql: TxSqlOrArrayRegistrationField.describe(
       "Alias for statements (SQL statement or array of SQL statements)",
     ),
-    query: TxStatementsRegistrationField.describe(
+    query: TxSqlOrArrayRegistrationField.describe(
       "Alias for statements (SQL statement or array of SQL statements)",
     ),
-    statement: TxStatementsRegistrationField.describe(
+    statement: TxSqlOrArrayRegistrationField.describe(
       "Alias for statements (SQL statement or array of SQL statements)",
     ),
     rollbackOnError: TxBooleanRegistrationField.describe(
@@ -150,6 +168,21 @@ export const ExecuteInTransactionSchema = z
   })
   .strict();
 
+export const ExecuteInTransactionDirectPostPreprocessSchema = z
+  .object({
+    statements: z
+      .array(z.string())
+      .optional()
+      .default([])
+      .describe("Array of SQL statements to execute in order"),
+    rollbackOnError: z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe("If true, rollback all changes when any statement fails"),
+  })
+  .strict();
+
 export const ExecuteInTransactionPostPreprocessSchema = z
   .object({
     statements: z
@@ -161,7 +194,68 @@ export const ExecuteInTransactionPostPreprocessSchema = z
   })
   .strict();
 
-const preprocessExecuteTransactionInput = (rawVal: unknown): unknown => {
+const SINGLE_OR_ARRAY_STMT_ALIASES = new Set<string>(["sql", "query", "statement"]);
+
+/** Direct MCP preprocessor: validates plain objects literally without container/coercion/blank-primary heuristics. */
+export const preprocessDirectExecuteTransactionInput = (
+  rawVal: unknown,
+): unknown => {
+  if (rawVal === undefined) {
+    return {};
+  }
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasOwnProtoKey(rawVal) ||
+    hasNonPlainTxValue(rawVal)
+  ) {
+    return INVALID_TX_INPUT;
+  }
+
+  const obj = clonePlainRecord(rawVal);
+  if (obj["statements"] === undefined || obj["statements"] === null) {
+    const definedAlias = TX_STMT_ALIAS_KEYS.find(
+      (k) => obj[k] !== undefined && obj[k] !== null,
+    );
+    if (definedAlias !== undefined) {
+      const aliasVal = obj[definedAlias];
+      defineOwnProp(
+        obj,
+        "statements",
+        SINGLE_OR_ARRAY_STMT_ALIASES.has(definedAlias) &&
+          typeof aliasVal === "string"
+          ? [aliasVal]
+          : aliasVal,
+      );
+    } else if (obj["statements"] === null) {
+      Reflect.deleteProperty(obj, "statements");
+    }
+  }
+  for (const k of TX_STMT_ALIAS_KEYS) {
+    Reflect.deleteProperty(obj, k);
+  }
+
+  if (obj["rollbackOnError"] === undefined || obj["rollbackOnError"] === null) {
+    const definedRb = TX_ROLLBACK_ALIAS_KEYS.find(
+      (k) => obj[k] !== undefined && obj[k] !== null,
+    );
+    if (definedRb !== undefined) {
+      defineOwnProp(obj, "rollbackOnError", obj[definedRb]);
+    } else if (obj["rollbackOnError"] === null) {
+      Reflect.deleteProperty(obj, "rollbackOnError");
+    }
+  }
+  for (const k of TX_ROLLBACK_ALIAS_KEYS) {
+    Reflect.deleteProperty(obj, k);
+  }
+
+  return obj;
+};
+
+/** Code Mode preprocessor: normalizes containers, tuples, aliases, blank fallbacks, and boolean literals. */
+export const preprocessCodeModeExecuteTransactionInput = (
+  rawVal: unknown,
+): unknown => {
   if (rawVal === undefined) {
     return {};
   }
@@ -178,13 +272,16 @@ const preprocessExecuteTransactionInput = (rawVal: unknown): unknown => {
     !isMapLike(unwrapped) &&
     !isSetLike(unwrapped)
   ) {
-    const obj: Record<string, unknown> = { ...unwrapped };
+    if (hasOwnProtoKey(unwrapped)) {
+      return INVALID_TX_INPUT;
+    }
+    const obj = clonePlainRecord(unwrapped);
     if (!hasNonEmptyTxStatements(obj["statements"])) {
       const nonEmptyAlias = TX_STMT_ALIAS_KEYS.find((k) =>
         hasNonEmptyTxStatements(obj[k]),
       );
       if (nonEmptyAlias !== undefined) {
-        obj["statements"] = obj[nonEmptyAlias];
+        defineOwnProp(obj, "statements", obj[nonEmptyAlias]);
       } else if (
         obj["statements"] === undefined ||
         obj["statements"] === null
@@ -193,7 +290,7 @@ const preprocessExecuteTransactionInput = (rawVal: unknown): unknown => {
           (k) => obj[k] !== undefined && obj[k] !== null,
         );
         if (definedAlias !== undefined) {
-          obj["statements"] = obj[definedAlias];
+          defineOwnProp(obj, "statements", obj[definedAlias]);
         }
       }
     }
@@ -213,7 +310,7 @@ const preprocessExecuteTransactionInput = (rawVal: unknown): unknown => {
           !isBlankTxStr(obj[k]),
       );
       if (definedRb !== undefined) {
-        obj["rollbackOnError"] = obj[definedRb];
+        defineOwnProp(obj, "rollbackOnError", obj[definedRb]);
       }
     }
     for (const k of TX_ROLLBACK_ALIAS_KEYS) {
@@ -225,7 +322,12 @@ const preprocessExecuteTransactionInput = (rawVal: unknown): unknown => {
 };
 
 export const ExecuteInTransactionValidationSchema = z.preprocess(
-  preprocessExecuteTransactionInput,
+  preprocessDirectExecuteTransactionInput,
+  ExecuteInTransactionDirectPostPreprocessSchema,
+);
+
+export const ExecuteInTransactionCodeModeValidationSchema = z.preprocess(
+  preprocessCodeModeExecuteTransactionInput,
   ExecuteInTransactionPostPreprocessSchema,
 );
 
@@ -234,4 +336,7 @@ export type ExecuteInTransactionInput = z.infer<
 >;
 export type ExecuteInTransactionValidationInput = z.infer<
   typeof ExecuteInTransactionValidationSchema
+>;
+export type ExecuteInTransactionCodeModeValidationInput = z.infer<
+  typeof ExecuteInTransactionCodeModeValidationSchema
 >;

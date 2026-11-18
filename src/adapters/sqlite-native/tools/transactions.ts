@@ -21,6 +21,8 @@ import {
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 import {
   createExecuteInTransactionTool,
+  ExecuteInTransactionCodeModeValidationSchema,
+  ExecuteInTransactionDirectPostPreprocessSchema,
   ExecuteInTransactionSchema,
   ExecuteInTransactionValidationSchema,
 } from "./transaction-execute.js";
@@ -41,6 +43,8 @@ export {
   BeginTransactionCodeModeValidationSchema,
   BeginTransactionSchema,
   BeginTransactionValidationSchema,
+  ExecuteInTransactionCodeModeValidationSchema,
+  ExecuteInTransactionDirectPostPreprocessSchema,
   ExecuteInTransactionSchema,
   ExecuteInTransactionValidationSchema,
   SavepointCodeModeValidationSchema,
