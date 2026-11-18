@@ -226,3 +226,82 @@ export function preprocessPragmaSettingsDirectInput(rawVal: unknown): unknown {
   }
   return resolved;
 }
+
+const PRAGMA_TABLE_INFO_DIRECT_TBL_ALIAS_MAP: Record<string, string> = {
+  tableName: "table",
+  tbl: "table",
+  target: "table",
+  name: "table",
+};
+
+const PRAGMA_TABLE_INFO_DIRECT_SCH_ALIAS_MAP: Record<string, string> = {
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+};
+
+const PRAGMA_TABLE_INFO_DIRECT_ALIAS_MAP: Record<string, string> = {
+  ...PRAGMA_TABLE_INFO_DIRECT_TBL_ALIAS_MAP,
+  ...PRAGMA_TABLE_INFO_DIRECT_SCH_ALIAS_MAP,
+};
+
+const PRAGMA_TABLE_INFO_DIRECT_TBL_ALIASES = Object.keys(
+  PRAGMA_TABLE_INFO_DIRECT_TBL_ALIAS_MAP,
+);
+const PRAGMA_TABLE_INFO_DIRECT_SCH_ALIASES = Object.keys(
+  PRAGMA_TABLE_INFO_DIRECT_SCH_ALIAS_MAP,
+);
+const PRAGMA_TABLE_INFO_DIRECT_KEYS = [
+  "table",
+  ...PRAGMA_TABLE_INFO_DIRECT_TBL_ALIASES,
+  "schema",
+  ...PRAGMA_TABLE_INFO_DIRECT_SCH_ALIASES,
+] as const;
+
+/**
+ * Direct MCP preprocessor for `sqlite_pragma_table_info`:
+ * Accepts clean plain objects only, rejects `undefined`/`null`/containers/non-plain
+ * objects/Symbols/`__proto__`, undocumented `snake_case` keys, and blank canonical
+ * overrides, and resolves documented aliases literally.
+ */
+export function preprocessPragmaTableInfoDirectInput(rawVal: unknown): unknown {
+  if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
+    return rawVal;
+  }
+  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  const safeObj = copySafePlainRecord(rawVal);
+  if (typeof safeObj === "symbol") {
+    return safeObj;
+  }
+  const cleaned = omitNullishDocumentedKeys(
+    safeObj,
+    PRAGMA_TABLE_INFO_DIRECT_KEYS,
+  );
+  stripBlankAliasesWhenCanonicalPopulated(
+    cleaned,
+    "table",
+    PRAGMA_TABLE_INFO_DIRECT_TBL_ALIASES,
+  );
+  stripBlankAliasesWhenCanonicalPopulated(
+    cleaned,
+    "schema",
+    PRAGMA_TABLE_INFO_DIRECT_SCH_ALIASES,
+  );
+  const resolved = resolveDocumentedAliasesMoved(
+    cleaned,
+    PRAGMA_TABLE_INFO_DIRECT_ALIAS_MAP,
+  );
+  stripBlankAliasesWhenCanonicalPopulated(
+    resolved,
+    "table",
+    PRAGMA_TABLE_INFO_DIRECT_TBL_ALIASES,
+  );
+  stripBlankAliasesWhenCanonicalPopulated(
+    resolved,
+    "schema",
+    PRAGMA_TABLE_INFO_DIRECT_SCH_ALIASES,
+  );
+  return resolved;
+}

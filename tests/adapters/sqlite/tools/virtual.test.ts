@@ -468,7 +468,17 @@ describe("Virtual Table Tools", () => {
         explicitTempRes.objects?.[0]?.totalCells,
       );
 
-      // Attached database: unquoted dotted table, single-arg schema name, and swapped (schema, table)
+      const dbstatTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_dbstat");
+      const cmDbstatCtx = {
+        timestamp: new Date(),
+        requestId: "test-cm-dbstat",
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
+
+      // Attached database: unquoted dotted table, and Code-Mode-gated single-arg schema name & swapped (schema, table)
       await tools.get("sqlite_attach_database")?.({
         path: ":memory:",
         alias: "aux_stat_db",
@@ -491,10 +501,28 @@ describe("Virtual Table Tools", () => {
         expect(extDotImplicit.success).toBe(true);
         expect(extDotImplicit.objects?.[0]?.name).toBe("ext_dot.stat");
 
-        const extSingleArgDb = (await tools.get("sqlite_dbstat")?.({
+        const extSingleArgDirectErr = (await tools.get("sqlite_dbstat")?.({
           table: "aux_stat_db",
           summarize: true,
-        })) as {
+        })) as { success: boolean; code?: string };
+        expect(extSingleArgDirectErr.success).toBe(false);
+        expect(extSingleArgDirectErr.code).toBe("TABLE_NOT_FOUND");
+
+        const extSwappedDirectErr = (await tools.get("sqlite_dbstat")?.({
+          table: "aux_stat_db",
+          schema: "ext_dot.stat",
+          summarize: true,
+        })) as { success: boolean; code?: string };
+        expect(extSwappedDirectErr.success).toBe(false);
+        expect(extSwappedDirectErr.code).toBe("INVALID_IDENTIFIER");
+
+        const extSingleArgDb = (await dbstatTool?.handler(
+          {
+            table: "aux_stat_db",
+            summarize: true,
+          },
+          cmDbstatCtx as never,
+        )) as {
           success: boolean;
           objects?: { name: string }[];
         };
@@ -503,11 +531,14 @@ describe("Virtual Table Tools", () => {
           extSingleArgDb.objects?.some((o) => o.name === "ext_dot.stat"),
         ).toBe(true);
 
-        const extSwappedPositional = (await tools.get("sqlite_dbstat")?.({
-          table: "aux_stat_db",
-          schema: "ext_dot.stat",
-          summarize: true,
-        })) as {
+        const extSwappedPositional = (await dbstatTool?.handler(
+          {
+            table: "aux_stat_db",
+            schema: "ext_dot.stat",
+            summarize: true,
+          },
+          cmDbstatCtx as never,
+        )) as {
           success: boolean;
           objects?: { name: string }[];
         };
@@ -517,7 +548,7 @@ describe("Virtual Table Tools", () => {
         await tools.get("sqlite_detach_database")?.({ alias: "aux_stat_db" });
       }
 
-      const nullAndBigIntRes = (await tools.get("sqlite_dbstat")?.({
+      const nullAndBigIntDirectErr = (await tools.get("sqlite_dbstat")?.({
         tbl: ".lead_temp_stat",
         tableName: "",
         db: "  ",
@@ -525,7 +556,22 @@ describe("Virtual Table Tools", () => {
         summarize: 1n,
         limit: 5n,
         excludeSystemTables: null,
-      })) as {
+      })) as { success: boolean; code?: string };
+      expect(nullAndBigIntDirectErr.success).toBe(false);
+      expect(nullAndBigIntDirectErr.code).toBe("VALIDATION_ERROR");
+
+      const nullAndBigIntRes = (await dbstatTool?.handler(
+        {
+          tbl: ".lead_temp_stat",
+          tableName: "",
+          db: "  ",
+          schema: null,
+          summarize: 1n,
+          limit: 5n,
+          excludeSystemTables: null,
+        },
+        cmDbstatCtx as never,
+      )) as {
         success: boolean;
         summarized?: boolean;
         objects?: { name: string }[];
@@ -546,10 +592,25 @@ describe("Virtual Table Tools", () => {
       expect(quotedWsSchemaPrefixRes.success).toBe(false);
       expect(quotedWsSchemaPrefixRes.code).toBe("INVALID_IDENTIFIER");
 
-      const swappedBadDbRes = (await tools.get("sqlite_dbstat")?.({
+      const swappedDirectBadDbRes = (await tools.get("sqlite_dbstat")?.({
         table: "no_such_db",
         schema: "items",
       })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(swappedDirectBadDbRes.success).toBe(false);
+      expect(swappedDirectBadDbRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(swappedDirectBadDbRes.details?.resourceName).toBe("items");
+
+      const swappedBadDbRes = (await dbstatTool?.handler(
+        {
+          table: "no_such_db",
+          schema: "items",
+        },
+        cmDbstatCtx as never,
+      )) as {
         success: boolean;
         code?: string;
         details?: { resourceType?: string; resourceName?: string };

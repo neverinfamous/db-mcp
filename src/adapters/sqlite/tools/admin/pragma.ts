@@ -25,6 +25,7 @@ import {
   PragmaDatabaseListOutputSchema,
   PragmaOptimizeCodeModeValidationSchema,
   PragmaOptimizeOutputSchema,
+  PragmaTableInfoCodeModeValidationSchema,
   PragmaTableInfoOutputSchema,
   PragmaDatabaseListSchema,
   PragmaDatabaseListValidationSchema,
@@ -238,9 +239,14 @@ export function createPragmaTableInfoTool(
     requiredScopes: ["read"],
     annotations: readOnly("Table Info"),
     handler: async (_params: unknown, _context: RequestContext) => {
+      const isCodeMode = _context.isCodeMode === true;
       let resolvedTargetInput: string | undefined;
       try {
-        const input = PragmaTableInfoValidationSchema.parse(_params);
+        // [INVARIANT] Gate Code Mode container/snake_case/blank-canonical/swapping/
+        // outer-quoted splitting heuristics behind context.isCodeMode === true.
+        const input = isCodeMode
+          ? PragmaTableInfoCodeModeValidationSchema.parse(_params)
+          : PragmaTableInfoValidationSchema.parse(_params);
 
         const {
           targetSchema,
@@ -248,7 +254,12 @@ export function createPragmaTableInfoTool(
           displayTarget,
           resolvedTargetInput: resolvedInput,
           dbNames,
-        } = await resolveAdminTarget(adapter, input.table, input.schema);
+        } = await resolveAdminTarget(
+          adapter,
+          input.table,
+          input.schema,
+          isCodeMode,
+        );
         resolvedTargetInput = resolvedInput;
 
         if (

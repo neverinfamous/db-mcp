@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
-import { analyzeDirectSchemaField } from "./backup-analyze-direct-preprocess.js";
+import {
+  analyzeDirectSchemaField,
+  analyzeDirectTableField,
+} from "./backup-analyze-direct-preprocess.js";
 import { OptionalAdminString } from "./backup-analyze-preprocess.js";
 import { preprocessPragmaDatabaseListInput } from "./integrity-optimize-preprocess.js";
 import {
@@ -11,6 +14,7 @@ import {
   pragmaSettingsDirectValueField,
   preprocessPragmaOptimizeDirectInput,
   preprocessPragmaSettingsDirectInput,
+  preprocessPragmaTableInfoDirectInput,
 } from "./pragma-direct-preprocess.js";
 import {
   OptionalPragmaOptimizeMask,
@@ -186,6 +190,32 @@ export const PragmaTableInfoSchema = z
   })
   .strict();
 
+export const PragmaTableInfoDirectPostPreprocessSchema = z
+  .object({
+    table: analyzeDirectTableField.describe(
+      "Table name to get column information for",
+    ),
+    tableName: analyzeDirectTableField.optional().describe("Alias for table"),
+    tbl: analyzeDirectTableField.optional().describe("Alias for table"),
+    target: analyzeDirectTableField.optional().describe("Alias for table"),
+    name: analyzeDirectTableField.optional().describe("Alias for table"),
+    schema: analyzeDirectSchemaField
+      .optional()
+      .describe(
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      ),
+    database: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_pragma_table_info`. */
+export const PragmaTableInfoValidationSchema = z.preprocess(
+  preprocessPragmaTableInfoDirectInput,
+  PragmaTableInfoDirectPostPreprocessSchema,
+);
+
 export const PragmaTableInfoPostPreprocessSchema = z
   .object({
     table: pragmaTableScalarField.describe(
@@ -206,7 +236,8 @@ export const PragmaTableInfoPostPreprocessSchema = z
   })
   .strict();
 
-export const PragmaTableInfoValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_pragma_table_info`. */
+export const PragmaTableInfoCodeModeValidationSchema = z.preprocess(
   preprocessPragmaTableInfoInput,
   PragmaTableInfoPostPreprocessSchema,
 );

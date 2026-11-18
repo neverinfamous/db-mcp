@@ -11,6 +11,7 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
+  DbStatCodeModeValidationSchema,
   DbStatSchema,
   DbStatValidationSchema,
   DbstatOutputSchema,
@@ -26,6 +27,75 @@ import {
   checkDbStatTargetExists,
 } from "./dbstat-helpers.js";
 
+function resolveDbStatCatalogNames(tableName: string): {
+  dbstatName: string;
+  outputName: string;
+} {
+  if (tableName === "sqlite_master" || tableName === "sqlite_schema") {
+    return { dbstatName: "sqlite_schema", outputName: "sqlite_schema" };
+  }
+  if (
+    tableName === "sqlite_temp_master" ||
+    tableName === "sqlite_temp_schema"
+  ) {
+    return { dbstatName: "sqlite_schema", outputName: "sqlite_temp_schema" };
+  }
+  return { dbstatName: tableName, outputName: tableName };
+}
+
+async function buildDbStatTableFilterSql(
+  adapter: SqliteAdapter,
+  dbName: string,
+  dbstatName: string,
+): Promise<string> {
+  const schemaPrefix =
+    dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
+  let vtSql: string | null;
+  try {
+    const vtCheck = await runDbStatCatalogQuery(
+      adapter,
+      `SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}' COLLATE NOCASE`,
+    );
+    vtSql = rowStringOrNull(vtCheck?.rows?.[0], "sql");
+  } catch {
+    vtSql = null;
+  }
+  const vtUpper = vtSql?.toUpperCase() ?? "";
+  const isVirtual = vtUpper.includes("VIRTUAL TABLE");
+  const isFts = isVirtual && vtUpper.includes("FTS");
+  const isRtree =
+    isVirtual &&
+    (vtUpper.includes("RTREE") || vtUpper.includes("GEOPOLY"));
+
+  if (isFts) {
+    const names = [
+      dbstatName,
+      `${dbstatName}_content`,
+      `${dbstatName}_segments`,
+      `${dbstatName}_segdir`,
+      `${dbstatName}_docsize`,
+      `${dbstatName}_stat`,
+      `${dbstatName}_data`,
+      `${dbstatName}_idx`,
+      `${dbstatName}_config`,
+      `${dbstatName}_vocab`,
+    ];
+    const inClause = names.map((n) => `'${n.replace(/'/g, "''")}'`).join(", ");
+    return ` WHERE name IN (${inClause})`;
+  }
+  if (isRtree) {
+    const names = [
+      dbstatName,
+      `${dbstatName}_node`,
+      `${dbstatName}_rowid`,
+      `${dbstatName}_parent`,
+    ];
+    const inClause = names.map((n) => `'${n.replace(/'/g, "''")}'`).join(", ");
+    return ` WHERE name IN (${inClause})`;
+  }
+  return ` WHERE name = '${dbstatName.replace(/'/g, "''")}'`;
+}
+
 export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_dbstat",
@@ -36,12 +106,17 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     annotations: readOnly("Database Stats"),
     handler: async (params: unknown, _context: RequestContext) => {
+      const isCodeMode = _context.isCodeMode === true;
       let input: DbStatInput;
       let normalizedSchema: string | undefined;
 
       try {
-        input = DbStatValidationSchema.parse(params);
-        normalizedSchema = validateDbStatInputs(input);
+        // [INVARIANT] Gate Code Mode container/string/BigInt/snake_case/swapping
+        // heuristics behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? DbStatCodeModeValidationSchema.parse(params)
+          : DbStatValidationSchema.parse(params);
+        normalizedSchema = validateDbStatInputs(input, isCodeMode);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -52,6 +127,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           input,
           normalizedSchema,
+          isCodeMode,
         );
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -120,19 +196,11 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
               MAX(mx_payload) as max_payload
             FROM dbstat('${dbNameEscaped}')`;
 
+          let outputNameForEmpty = tableName;
           if (tableName !== undefined) {
-            let dbstatName = tableName;
-            let outputName = tableName;
-            if (tableName === "sqlite_master" || tableName === "sqlite_schema") {
-              dbstatName = "sqlite_schema";
-              outputName = "sqlite_schema";
-            } else if (
-              tableName === "sqlite_temp_master" ||
-              tableName === "sqlite_temp_schema"
-            ) {
-              dbstatName = "sqlite_schema";
-              outputName = "sqlite_temp_schema";
-            }
+            const { dbstatName, outputName } =
+              resolveDbStatCatalogNames(tableName);
+            outputNameForEmpty = outputName;
 
             sql = `SELECT
               '${outputName.replace(/'/g, "''")}' as name,
@@ -143,31 +211,8 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
               MAX(mx_payload) as max_payload
             FROM dbstat('${dbNameEscaped}')`;
 
-            const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
-            let vtSql: string | null = null;
-            try {
-              const vtCheck = await runDbStatCatalogQuery(
-                adapter,
-                `SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}' COLLATE NOCASE`,
-              );
-              vtSql = rowStringOrNull(vtCheck?.rows?.[0], "sql");
-            } catch {
-              vtSql = null;
-            }
-            const isFts = vtSql?.toUpperCase().includes("FTS") ?? false;
-            const isRtree = (vtSql?.toUpperCase().includes("RTREE") ?? false) || (vtSql?.toUpperCase().includes("GEOPOLY") ?? false);
-
-            if (isFts) {
-              const names = [dbstatName, `${dbstatName}_content`, `${dbstatName}_segments`, `${dbstatName}_segdir`, `${dbstatName}_docsize`, `${dbstatName}_stat`, `${dbstatName}_data`, `${dbstatName}_idx`, `${dbstatName}_config`, `${dbstatName}_vocab`];
-              const inClause = names.map((n) => `'${n.replace(/'/g, "''")}'`).join(", ");
-              sql += ` WHERE name IN (${inClause}) GROUP BY 1`;
-            } else if (isRtree) {
-              const names = [dbstatName, `${dbstatName}_node`, `${dbstatName}_rowid`, `${dbstatName}_parent`];
-              const inClause = names.map((n) => `'${n.replace(/'/g, "''")}'`).join(", ");
-              sql += ` WHERE name IN (${inClause}) GROUP BY 1`;
-            } else {
-              sql += ` WHERE name = '${dbstatName.replace(/'/g, "''")}' GROUP BY 1`;
-            }
+            sql += await buildDbStatTableFilterSql(adapter, dbName, dbstatName);
+            sql += " GROUP BY 1";
           } else if (input.excludeSystemTables) {
             sql += allowedTablesSql;
             sql += ` GROUP BY name ORDER BY name LIMIT ${input.limit}`;
@@ -214,7 +259,7 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
               );
             } else {
               tables.push({
-                name: tableName,
+                name: outputNameForEmpty ?? tableName,
                 pageCount: 0,
                 totalPayload: 0,
                 totalUnused: 0,
@@ -237,41 +282,8 @@ export function createDbStatTool(adapter: SqliteAdapter): ToolDefinition {
                     FROM dbstat('${dbNameEscaped}')`;
 
         if (tableName !== undefined) {
-          let dbstatName = tableName;
-          if (
-            tableName === "sqlite_master" ||
-            tableName === "sqlite_schema" ||
-            tableName === "sqlite_temp_master" ||
-            tableName === "sqlite_temp_schema"
-          ) {
-            dbstatName = "sqlite_schema";
-          }
-
-          const schemaPrefix = dbName === "main" ? "" : `${quoteSingleIdentifier(dbName)}.`;
-          let vtSql: string | null = null;
-          try {
-            const vtCheck = await runDbStatCatalogQuery(
-              adapter,
-              `SELECT sql FROM ${schemaPrefix}sqlite_master WHERE type='table' AND name='${dbstatName.replace(/'/g, "''")}' COLLATE NOCASE`,
-            );
-            vtSql = rowStringOrNull(vtCheck?.rows?.[0], "sql");
-          } catch {
-            vtSql = null;
-          }
-          const isFts = vtSql?.toUpperCase().includes("FTS") ?? false;
-          const isRtree = (vtSql?.toUpperCase().includes("RTREE") ?? false) || (vtSql?.toUpperCase().includes("GEOPOLY") ?? false);
-
-          if (isFts) {
-            const names = [dbstatName, `${dbstatName}_content`, `${dbstatName}_segments`, `${dbstatName}_segdir`, `${dbstatName}_docsize`, `${dbstatName}_stat`, `${dbstatName}_data`, `${dbstatName}_idx`, `${dbstatName}_config`, `${dbstatName}_vocab`];
-            const inClause = names.map((n) => `'${n.replace(/'/g, "''")}'`).join(", ");
-            sql += ` WHERE name IN (${inClause})`;
-          } else if (isRtree) {
-            const names = [dbstatName, `${dbstatName}_node`, `${dbstatName}_rowid`, `${dbstatName}_parent`];
-            const inClause = names.map((n) => `'${n.replace(/'/g, "''")}'`).join(", ");
-            sql += ` WHERE name IN (${inClause})`;
-          } else {
-            sql += ` WHERE name = '${dbstatName.replace(/'/g, "''")}'`;
-          }
+          const { dbstatName } = resolveDbStatCatalogNames(tableName);
+          sql += await buildDbStatTableFilterSql(adapter, dbName, dbstatName);
         } else if (input.excludeSystemTables) {
           sql += allowedTablesSql;
         }

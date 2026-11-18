@@ -12,6 +12,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  DbStatCodeModeValidationSchema,
   DbStatPostPreprocessSchema,
   DbStatSchema,
   DbStatValidationSchema,
@@ -152,7 +153,7 @@ describe("sqlite_dbstat dual schema", () => {
     });
   });
 
-  it("validates DbStatValidationSchema defaults, aliases, coercions, and idempotency", () => {
+  it("validates DbStatValidationSchema and DbStatCodeModeValidationSchema defaults, aliases, coercions, and idempotency", () => {
     expect(DbStatValidationSchema.parse(undefined)).toEqual({
       summarize: true,
       limit: 100,
@@ -163,9 +164,28 @@ describe("sqlite_dbstat dual schema", () => {
       limit: 100,
       excludeSystemTables: true,
     });
-
     expect(
       DbStatValidationSchema.parse({
+        table: "orders",
+        tableName: "",
+        schema: "main",
+        db: "   ",
+        summarize: false,
+        limit: 5,
+        excludeSystemTables: null,
+        includeSystem: true,
+      }),
+    ).toEqual({
+      table: "orders",
+      schema: "main",
+      summarize: false,
+      limit: 5,
+      excludeSystemTables: false,
+    });
+
+    // Code Mode retains container unwrapping, BigInt/string coercions, snake_case, and blank overrides
+    expect(
+      DbStatCodeModeValidationSchema.parse({
         tbl: ".lead_temp_stat",
         tableName: "",
         db: "  ",
@@ -182,7 +202,7 @@ describe("sqlite_dbstat dual schema", () => {
     });
 
     expect(
-      DbStatValidationSchema.parse({
+      DbStatCodeModeValidationSchema.parse({
         table_name: "orders",
         summary: '"false"',
         max_rows: '"10"',
@@ -196,7 +216,7 @@ describe("sqlite_dbstat dual schema", () => {
     });
 
     expect(
-      DbStatValidationSchema.parse({
+      DbStatCodeModeValidationSchema.parse({
         table: ["orders"],
         schema: new Set(["main"]),
         summarize: ["off"],
@@ -229,7 +249,7 @@ describe("sqlite_dbstat dual schema", () => {
     expect(DbStatPostPreprocessSchema.safeParse({}).success).toBe(true);
   });
 
-  it("rejects out-of-range, blank scalar, non-plain, dirty, symbol, and __proto__ inputs", () => {
+  it("rejects out-of-range, blank scalar, non-plain, dirty, symbol, __proto__, and Code-Mode-only inputs", () => {
     const lowLimit = DbStatValidationSchema.safeParse({ limit: 0 });
     expect(lowLimit.success).toBe(false);
     if (!lowLimit.success) {
@@ -281,6 +301,45 @@ describe("sqlite_dbstat dual schema", () => {
     ];
     for (const bad of badInputs) {
       expect(DbStatValidationSchema.safeParse(bad).success).toBe(false);
+      expect(DbStatCodeModeValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+    }
+
+    // Code Mode coercions, containers, snake_case, and blank canonical overrides must fail Direct MCP
+    for (const cmOnly of [
+      { table: ["orders"] },
+      { schema: new Set(["main"]) },
+      { summarize: "true" },
+      { summarize: "yes" },
+      { summarize: 1 },
+      { summarize: 1n },
+      { summarize: [true] },
+      { limit: "5" },
+      { limit: '"5"' },
+      { limit: 5n },
+      { limit: ["5"] },
+      { excludeSystemTables: "false" },
+      { includeSystemTables: "true" },
+      { includeSystem: 1 },
+      { excludeSystem: 0 },
+      { table_name: "orders" },
+      { max_rows: 5 },
+      { exclude_system: false },
+      { include_system: true },
+    ]) {
+      expect(DbStatSchema.safeParse(cmOnly).success).toBe(false);
+      expect(DbStatValidationSchema.safeParse(cmOnly).success).toBe(false);
+    }
+
+    for (const blankDirect of [
+      { table: "", tableName: "orders" },
+      { schema: "", db: "main" },
+      { table: "orders", db: "   " },
+    ]) {
+      expect(DbStatValidationSchema.safeParse(blankDirect).success).toBe(
+        false,
+      );
     }
   });
 });
@@ -563,11 +622,44 @@ describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
     expect(invalidIdentErr["success"]).toBe(false);
     expect(invalidIdentErr["code"]).toBe("INVALID_IDENTIFIER");
 
+    // Direct MCP validates literal inputs without swapping, attached-DB promotion, or outer-quoted splitting
+    const swappedDirectErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "main", schema: "orders" },
+      }),
+    );
+    expect(swappedDirectErr["success"]).toBe(false);
+    expect(swappedDirectErr["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const attachedAsTableDirectErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "ext" },
+      }),
+    );
+    expect(attachedAsTableDirectErr["success"]).toBe(false);
+    expect(attachedAsTableDirectErr["code"]).toBe("TABLE_NOT_FOUND");
+
+    const outerQuotedDirectErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: '"main.orders"' },
+      }),
+    );
+    expect(outerQuotedDirectErr["success"]).toBe(false);
+    expect(outerQuotedDirectErr["code"]).toBe("TABLE_NOT_FOUND");
+
     for (const badArgs of [
       { limit: 0 },
       { limit: 10001 },
       { limit: "" },
+      { limit: "5" },
       { summarize: "" },
+      { summarize: "true" },
+      { excludeSystemTables: "false" },
+      { table_name: "orders" },
+      { table: "", tableName: "orders" },
       { unknownParam: true },
     ]) {
       const valErr = parseToolResponse(
@@ -602,10 +694,67 @@ describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
     });
     expect(aliasRes).toMatchObject({ success: true, summarized: true });
 
+    const swappedRes = await api.admin.dbstat({
+      table: "main",
+      schema: "orders",
+    });
+    expect(swappedRes).toMatchObject({
+      success: true,
+      summarized: true,
+      objects: [expect.objectContaining({ name: "orders" })],
+    });
+
+    const attachedDbRes = await api.admin.dbstat("ext");
+    expect(attachedDbRes).toMatchObject({
+      success: true,
+      summarized: true,
+      objects: [expect.objectContaining({ name: "ext_items" })],
+    });
+
+    const outerQuotedRes = await api.admin.dbstat({
+      table: '"main.orders"',
+    });
+    expect(outerQuotedRes).toMatchObject({
+      success: true,
+      summarized: true,
+      objects: [expect.objectContaining({ name: "orders" })],
+    });
+
+    const snakeAndCoercionRes = await api.admin.dbstat({
+      table_name: ["orders"],
+      summary: '"false"',
+      max_rows: '"5"',
+    } as never);
+    expect(snakeAndCoercionRes).toMatchObject({ success: true });
+
     const blankLimitRes = await api.admin.dbstat({ limit: "" });
     expect(blankLimitRes).toMatchObject({
       success: false,
       code: "VALIDATION_ERROR",
     });
+
+    // Regular tables mentioning FTS/RTREE in column definitions must not pull unrelated *_data tables
+    await nativeAdapter.executeWriteQuery(
+      "CREATE TABLE fts_regular (id INTEGER PRIMARY KEY, fts_note TEXT)",
+    );
+    await nativeAdapter.executeWriteQuery(
+      "CREATE TABLE fts_regular_data (id INTEGER PRIMARY KEY, payload TEXT)",
+    );
+    await nativeAdapter.executeWriteQuery(
+      "INSERT INTO fts_regular (fts_note) VALUES ('row1')",
+    );
+    await nativeAdapter.executeWriteQuery(
+      "INSERT INTO fts_regular_data (payload) VALUES ('unrelated_shadow')",
+    );
+    const regularFtsRes = parseToolResponse(
+      await requirePair(nativeMcp).client.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "fts_regular", summarize: true },
+      }),
+    );
+    expect(regularFtsRes["success"]).toBe(true);
+    expect(regularFtsRes["objects"]).toEqual([
+      expect.objectContaining({ name: "fts_regular", totalCells: 1 }),
+    ]);
   });
 });

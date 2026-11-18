@@ -12,6 +12,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  PragmaTableInfoCodeModeValidationSchema,
   PragmaTableInfoPostPreprocessSchema,
   PragmaTableInfoSchema,
   PragmaTableInfoValidationSchema,
@@ -123,7 +124,7 @@ describe("sqlite_pragma_table_info dual schema", () => {
     });
   });
 
-  it("validates PragmaTableInfoValidationSchema aliases, null preservation, and idempotency", () => {
+  it("validates PragmaTableInfoValidationSchema and PragmaTableInfoCodeModeValidationSchema aliases, null preservation, and idempotency", () => {
     expect(
       PragmaTableInfoValidationSchema.parse({ table: "orders" }),
     ).toEqual({ table: "orders" });
@@ -137,6 +138,23 @@ describe("sqlite_pragma_table_info dual schema", () => {
 
     expect(
       PragmaTableInfoValidationSchema.parse({
+        table: "orders",
+        tableName: "",
+        schema: "main",
+        db: "   ",
+      }),
+    ).toEqual({ table: "orders", schema: "main" });
+
+    expect(
+      PragmaTableInfoValidationSchema.parse({
+        table: null,
+        target: "orders",
+      }),
+    ).toEqual({ table: "orders" });
+
+    // Code Mode validation retains containers, snake_case, and blank-canonical heuristics
+    expect(
+      PragmaTableInfoCodeModeValidationSchema.parse({
         tbl: ".lead_ti",
         schema: null,
         table_name: null,
@@ -146,16 +164,22 @@ describe("sqlite_pragma_table_info dual schema", () => {
     ).toEqual({ table: ".lead_ti" });
 
     expect(
-      PragmaTableInfoValidationSchema.parse({
+      PragmaTableInfoCodeModeValidationSchema.parse({
         table: ["orders"],
         schema: new Set(["temp"]),
       }),
     ).toEqual({ table: "orders", schema: "temp" });
 
     expect(
-      PragmaTableInfoValidationSchema.parse({
-        table: null,
-        target: "orders",
+      PragmaTableInfoCodeModeValidationSchema.parse({
+        table: "",
+        tableName: "orders",
+      }),
+    ).toEqual({ table: "orders" });
+
+    expect(
+      PragmaTableInfoCodeModeValidationSchema.parse({
+        table_name: "orders",
       }),
     ).toEqual({ table: "orders" });
 
@@ -174,7 +198,7 @@ describe("sqlite_pragma_table_info dual schema", () => {
     ).toBe(true);
   });
 
-  it("rejects missing, blank, oversized, non-plain, dirty, symbol, and __proto__ inputs", () => {
+  it("rejects missing, blank, oversized, non-plain, dirty, symbol, __proto__, and Code-Mode-only inputs on Direct MCP", () => {
     const emptyErr = PragmaTableInfoValidationSchema.safeParse({});
     expect(emptyErr.success).toBe(false);
 
@@ -230,6 +254,30 @@ describe("sqlite_pragma_table_info dual schema", () => {
       expect(PragmaTableInfoValidationSchema.safeParse(bad).success).toBe(
         false,
       );
+      expect(
+        PragmaTableInfoCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
+    }
+
+    const codeModeOnlyInputs: unknown[] = [
+      { table: ["orders"] },
+      { table: "orders", schema: new Set(["temp"]) },
+      { table: "", tableName: "orders" },
+      { table: "orders", schema: "", db: "main" },
+      { table: "orders", db: "   " },
+      { table_name: "orders" },
+      {
+        tbl: ".lead_ti",
+        schema: null,
+        table_name: null,
+        tableName: "",
+        db: "   ",
+      },
+    ];
+    for (const cmOnly of codeModeOnlyInputs) {
+      expect(
+        PragmaTableInfoValidationSchema.safeParse(cmOnly).success,
+      ).toBe(false);
     }
   });
 });
@@ -320,7 +368,7 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
     }
   });
 
-  it("executes happy paths, aliases, swapped args, and structured errors over MCP", async () => {
+  it("executes happy paths, aliases, literal Direct MCP gating, and structured errors over MCP", async () => {
     const nativeClient = requirePair(nativeMcp).client;
     const wasmClient = requirePair(wasmMcp).client;
 
@@ -365,14 +413,32 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
     );
     expect(viewRes["success"]).toBe(true);
 
-    const swappedRes = parseToolResponse(
+    const blankAliasWithCanonical = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { table: "orders", tableName: "" },
+      }),
+    );
+    expect(blankAliasWithCanonical["success"]).toBe(true);
+
+    // Direct MCP validates literal inputs deterministically without swapping or splitting outer quotes
+    const swappedDirectErr = parseToolResponse(
       await nativeClient.callTool({
         name: "sqlite_pragma_table_info",
         arguments: { table: "main", schema: "orders" },
       }),
     );
-    expect(swappedRes["success"]).toBe(true);
-    expect(swappedRes["table"]).toBe("orders");
+    expect(swappedDirectErr["success"]).toBe(false);
+    expect(swappedDirectErr["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const outerQuotedDirectErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_table_info",
+        arguments: { table: '"main.orders"' },
+      }),
+    );
+    expect(outerQuotedDirectErr["success"]).toBe(false);
+    expect(outerQuotedDirectErr["code"]).toBe("TABLE_NOT_FOUND");
 
     const wasmRes = parseToolResponse(
       await wasmClient.callTool({
@@ -382,32 +448,24 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
     );
     expect(wasmRes["success"]).toBe(true);
 
-    const emptyErr = parseToolResponse(
-      await nativeClient.callTool({
-        name: "sqlite_pragma_table_info",
-        arguments: {},
-      }),
-    );
-    expect(emptyErr["success"]).toBe(false);
-    expect(emptyErr["code"]).toBe("VALIDATION_ERROR");
-
-    const blankErr = parseToolResponse(
-      await nativeClient.callTool({
-        name: "sqlite_pragma_table_info",
-        arguments: { table: "" },
-      }),
-    );
-    expect(blankErr["success"]).toBe(false);
-    expect(blankErr["code"]).toBe("VALIDATION_ERROR");
-
-    const unknownParamErr = parseToolResponse(
-      await nativeClient.callTool({
-        name: "sqlite_pragma_table_info",
-        arguments: { table: "orders", unknownParam: true },
-      }),
-    );
-    expect(unknownParamErr["success"]).toBe(false);
-    expect(unknownParamErr["code"]).toBe("VALIDATION_ERROR");
+    for (const valErrArgs of [
+      {},
+      { table: "" },
+      { table: "", tableName: "orders" },
+      { table: "orders", db: "   " },
+      { table_name: "orders" },
+      { table: ["orders"] },
+      { table: "orders", unknownParam: true },
+    ]) {
+      const valErr = parseToolResponse(
+        await nativeClient.callTool({
+          name: "sqlite_pragma_table_info",
+          arguments: valErrArgs,
+        }),
+      );
+      expect(valErr["success"]).toBe(false);
+      expect(valErr["code"]).toBe("VALIDATION_ERROR");
+    }
 
     const notFoundErr = parseToolResponse(
       await nativeClient.callTool({
@@ -448,6 +506,27 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
       db: "main",
     });
     expect(objAliasRes).toMatchObject({ success: true, table: "orders" });
+
+    const swappedRes = await api.admin.pragmaTableInfo({
+      table: "main",
+      schema: "orders",
+    });
+    expect(swappedRes).toMatchObject({ success: true, table: "orders" });
+
+    const outerQuotedRes = await api.admin.pragmaTableInfo({
+      table: '"main.orders"',
+    });
+    expect(outerQuotedRes).toMatchObject({ success: true });
+
+    const snakeAndContainerRes = await api.admin.pragmaTableInfo({
+      table_name: ["orders"],
+      schema: "",
+      db: "main",
+    } as never);
+    expect(snakeAndContainerRes).toMatchObject({
+      success: true,
+      table: "orders",
+    });
 
     const emptyRes = await api.admin.pragmaTableInfo({});
     expect(emptyRes).toMatchObject({

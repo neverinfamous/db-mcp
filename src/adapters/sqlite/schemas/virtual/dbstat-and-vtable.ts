@@ -3,8 +3,16 @@
  */
 
 import { z } from "zod";
+import { analyzeDirectTableField } from "../admin/backup-analyze-direct-preprocess.js";
 import { OptionalAdminString } from "../admin/backup-analyze-preprocess.js";
+import { OptionalAdminBoolean } from "../admin/integrity-optimize-direct-preprocess.js";
 import { OptionalOptimizeBoolean } from "../admin/integrity-optimize-preprocess.js";
+import {
+  dbstatDirectLimitField,
+  dbstatDirectSchemaField,
+  OptionalAdminDbStatLimit,
+  preprocessDbStatDirectInput,
+} from "./dbstat-direct-preprocess.js";
 import {
   dbstatSchemaScalarField,
   dbstatTableScalarField,
@@ -38,32 +46,95 @@ export const DbStatSchema = z
     database: OptionalAdminString.describe("Alias for schema"),
     db: OptionalAdminString.describe("Alias for schema"),
     alias: OptionalAdminString.describe("Alias for schema"),
-    summarize: OptionalOptimizeBoolean.describe(
+    summarize: OptionalAdminBoolean.describe(
       "If true, return aggregated per-table stats instead of raw page-level data",
     ),
-    summary: OptionalOptimizeBoolean.describe("Alias for summarize"),
-    aggregate: OptionalOptimizeBoolean.describe("Alias for summarize"),
-    group: OptionalOptimizeBoolean.describe("Alias for summarize"),
-    limit: OptionalDbStatLimit.describe(
+    summary: OptionalAdminBoolean.describe("Alias for summarize"),
+    aggregate: OptionalAdminBoolean.describe("Alias for summarize"),
+    group: OptionalAdminBoolean.describe("Alias for summarize"),
+    limit: OptionalAdminDbStatLimit.describe(
       "Maximum number of tables/pages to return (default: 100)",
     ),
-    maxRows: OptionalDbStatLimit.describe("Alias for limit"),
-    max: OptionalDbStatLimit.describe("Alias for limit"),
-    maxResults: OptionalDbStatLimit.describe("Alias for limit"),
-    excludeSystemTables: OptionalOptimizeBoolean.describe(
+    maxRows: OptionalAdminDbStatLimit.describe("Alias for limit"),
+    max: OptionalAdminDbStatLimit.describe("Alias for limit"),
+    maxResults: OptionalAdminDbStatLimit.describe("Alias for limit"),
+    excludeSystemTables: OptionalAdminBoolean.describe(
       "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
     ),
-    excludeSystem: OptionalOptimizeBoolean.describe(
+    excludeSystem: OptionalAdminBoolean.describe(
       "Alias for excludeSystemTables",
     ),
-    includeSystemTables: OptionalOptimizeBoolean.describe(
+    includeSystemTables: OptionalAdminBoolean.describe(
       "Include SpatiaLite system tables and indexes in results (inverted alias for excludeSystemTables).",
     ),
-    includeSystem: OptionalOptimizeBoolean.describe(
+    includeSystem: OptionalAdminBoolean.describe(
       "Inverted alias for excludeSystemTables",
     ),
   })
   .strict();
+
+export const DbStatDirectPostPreprocessSchema = z
+  .object({
+    table: analyzeDirectTableField
+      .optional()
+      .describe("Optional table name to filter"),
+    tableName: analyzeDirectTableField
+      .optional()
+      .describe("Alias for table"),
+    tbl: analyzeDirectTableField.optional().describe("Alias for table"),
+    target: analyzeDirectTableField.optional().describe("Alias for table"),
+    name: analyzeDirectTableField.optional().describe("Alias for table"),
+    schema: dbstatDirectSchemaField
+      .optional()
+      .describe(
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      ),
+    database: dbstatDirectSchemaField.optional().describe("Alias for schema"),
+    db: dbstatDirectSchemaField.optional().describe("Alias for schema"),
+    alias: dbstatDirectSchemaField.optional().describe("Alias for schema"),
+    summarize: z
+      .boolean()
+      .default(true)
+      .describe(
+        "If true, return aggregated per-table stats instead of raw page-level data",
+      ),
+    summary: z.boolean().optional().describe("Alias for summarize"),
+    aggregate: z.boolean().optional().describe("Alias for summarize"),
+    group: z.boolean().optional().describe("Alias for summarize"),
+    limit: dbstatDirectLimitField
+      .default(100)
+      .describe("Maximum number of tables/pages to return (default: 100)"),
+    maxRows: dbstatDirectLimitField.optional().describe("Alias for limit"),
+    max: dbstatDirectLimitField.optional().describe("Alias for limit"),
+    maxResults: dbstatDirectLimitField.optional().describe("Alias for limit"),
+    excludeSystemTables: z
+      .boolean()
+      .default(true)
+      .describe(
+        "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
+      ),
+    excludeSystem: z
+      .boolean()
+      .optional()
+      .describe("Alias for excludeSystemTables"),
+    includeSystemTables: z
+      .boolean()
+      .optional()
+      .describe(
+        "Include SpatiaLite system tables and indexes in results (inverted alias for excludeSystemTables).",
+      ),
+    includeSystem: z
+      .boolean()
+      .optional()
+      .describe("Inverted alias for excludeSystemTables"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_dbstat`. */
+export const DbStatValidationSchema = z.preprocess(
+  preprocessDbStatDirectInput,
+  DbStatDirectPostPreprocessSchema,
+);
 
 export const DbStatPostPreprocessSchema = z
   .object({
@@ -99,7 +170,8 @@ export const DbStatPostPreprocessSchema = z
   })
   .strict();
 
-export const DbStatValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_dbstat`. */
+export const DbStatCodeModeValidationSchema = z.preprocess(
   preprocessDbStatInput,
   DbStatPostPreprocessSchema,
 );

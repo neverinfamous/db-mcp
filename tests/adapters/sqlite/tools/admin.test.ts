@@ -1348,14 +1348,44 @@ describe("Admin Tools", () => {
         path: ":memory:",
         alias: "aux_ti",
       });
+      const tableInfoTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_pragma_table_info");
+      const cmTiCtx = {
+        timestamp: new Date(),
+        requestId: "test-cm-ti",
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
       try {
         await adapter.executeWriteQuery(
           'CREATE TABLE aux_ti."dot.ti" (id INTEGER PRIMARY KEY, ext_col TEXT)',
         );
-        const swappedRes = (await tools.get("sqlite_pragma_table_info")?.({
+        const swappedDirectDotErr = (await tools.get(
+          "sqlite_pragma_table_info",
+        )?.({
           table: "aux_ti",
           schema: "dot.ti",
-        })) as {
+        })) as { success: boolean; code?: string };
+        expect(swappedDirectDotErr.success).toBe(false);
+        expect(swappedDirectDotErr.code).toBe("INVALID_IDENTIFIER");
+
+        const swappedDirectMissingErr = (await tools.get(
+          "sqlite_pragma_table_info",
+        )?.({
+          table: "aux_ti",
+          schema: "missing_in_aux",
+        })) as { success: boolean; code?: string };
+        expect(swappedDirectMissingErr.success).toBe(false);
+        expect(swappedDirectMissingErr.code).toBe("DATABASE_NOT_FOUND");
+
+        const swappedRes = (await tableInfoTool?.handler(
+          {
+            table: "aux_ti",
+            schema: "dot.ti",
+          },
+          cmTiCtx as never,
+        )) as {
           success: boolean;
           table: string;
           columns: { name: string }[];
@@ -1364,10 +1394,13 @@ describe("Admin Tools", () => {
         expect(swappedRes.table).toBe("dot.ti");
         expect(swappedRes.columns.map((c) => c.name)).toEqual(["id", "ext_col"]);
 
-        const swappedMissingRes = (await tools.get("sqlite_pragma_table_info")?.({
-          table: "aux_ti",
-          schema: "missing_in_aux",
-        })) as {
+        const swappedMissingRes = (await tableInfoTool?.handler(
+          {
+            table: "aux_ti",
+            schema: "missing_in_aux",
+          },
+          cmTiCtx as never,
+        )) as {
           success: boolean;
           code?: string;
           details?: { resourceName?: string };
@@ -1379,7 +1412,7 @@ describe("Admin Tools", () => {
         await tools.get("sqlite_detach_database")?.({ alias: "aux_ti" });
       }
 
-      const tblAliasNullSchemaRes = (await tools.get(
+      const tblAliasDirectErr = (await tools.get(
         "sqlite_pragma_table_info",
       )?.({
         tbl: ".lead_ti",
@@ -1387,7 +1420,20 @@ describe("Admin Tools", () => {
         table_name: null,
         tableName: "",
         db: "   ",
-      })) as { success: boolean; columns: { name: string }[] };
+      })) as { success: boolean; code?: string };
+      expect(tblAliasDirectErr.success).toBe(false);
+      expect(tblAliasDirectErr.code).toBe("VALIDATION_ERROR");
+
+      const tblAliasNullSchemaRes = (await tableInfoTool?.handler(
+        {
+          tbl: ".lead_ti",
+          schema: null,
+          table_name: null,
+          tableName: "",
+          db: "   ",
+        },
+        cmTiCtx as never,
+      )) as { success: boolean; columns: { name: string }[] };
       expect(tblAliasNullSchemaRes.success).toBe(true);
       expect(tblAliasNullSchemaRes.columns.map((c) => c.name)).toEqual([
         "id",
@@ -1511,10 +1557,33 @@ describe("Admin Tools", () => {
       expect(prefixedTableRes.code).toBe("DATABASE_NOT_FOUND");
       expect(prefixedTableRes.details?.resourceName).toBe("no_such_db");
 
-      const swappedSchemaRes = (await tools.get("sqlite_pragma_table_info")?.({
+      const swappedDirectRes = (await tools.get("sqlite_pragma_table_info")?.({
         table: "no_such_db",
         schema: "info_edge_test",
       })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceType?: string; resourceName?: string };
+      };
+      expect(swappedDirectRes.success).toBe(false);
+      expect(swappedDirectRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(swappedDirectRes.details?.resourceName).toBe("info_edge_test");
+
+      const tableInfoTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_pragma_table_info");
+      const swappedSchemaRes = (await tableInfoTool?.handler(
+        {
+          table: "no_such_db",
+          schema: "info_edge_test",
+        },
+        {
+          timestamp: new Date(),
+          requestId: "test-cm-ti-edge",
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never,
+      )) as {
         success: boolean;
         code?: string;
         details?: { resourceType?: string; resourceName?: string };

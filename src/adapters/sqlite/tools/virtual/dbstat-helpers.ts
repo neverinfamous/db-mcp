@@ -37,7 +37,10 @@ export function normalizeDbName(name: string): string {
   return name;
 }
 
-export function validateDbStatInputs(input: DbStatInput): string | undefined {
+export function validateDbStatInputs(
+  input: DbStatInput,
+  isCodeMode = false,
+): string | undefined {
   if (input.table !== undefined) {
     const trimmedTarget = input.table.trim();
     const isTargetQuoted = isOuterQuoted(trimmedTarget);
@@ -66,7 +69,7 @@ export function validateDbStatInputs(input: DbStatInput): string | undefined {
     }
   }
   if (input.schema !== undefined) {
-    return "table" in input && typeof input.table === "string"
+    return isCodeMode && "table" in input && typeof input.table === "string"
       ? unquoteIdentifier(input.schema).trim()
       : validateAdminSchemaIdentifier(input.schema);
   }
@@ -136,6 +139,7 @@ export async function resolveDbStatTarget(
   adapter: SqliteAdapter,
   input: DbStatInput,
   initialNormalizedSchema: string | undefined,
+  isCodeMode = false,
 ): Promise<ResolvedDbStatTarget> {
   let normalizedSchema = initialNormalizedSchema;
   let hasExplicitSchema = normalizedSchema !== undefined;
@@ -156,7 +160,7 @@ export async function resolveDbStatTarget(
       const matchedSchemaDb = attachedDbs.find((d) => d.toLowerCase() === schemaLower);
       if (matchedSchemaDb !== undefined) {
         dbName = normalizeDbName(matchedSchemaDb);
-      } else {
+      } else if (isCodeMode) {
         const targetLower = unquotedRaw.trim().toLowerCase();
         let targetAsDb = attachedDbs.find(
           (d) =>
@@ -226,6 +230,8 @@ export async function resolveDbStatTarget(
             normalizedSchema = validateAdminSchemaIdentifier(input.schema ?? normalizedSchema);
           }
         }
+      } else {
+        normalizedSchema = validateAdminSchemaIdentifier(input.schema ?? normalizedSchema);
       }
 
       if (parsed.schema !== undefined && parsed.schema !== "" && parsed.schema.toLowerCase() === dbName.toLowerCase()) {
@@ -308,12 +314,14 @@ export async function resolveDbStatTarget(
                 dbName = normalizeDbName(parsed.schema);
                 tableName = parsed.table;
               } else {
-                const matchedAttachedDb = attachedDbs.find(
-                  (d) =>
-                    d.toLowerCase() === unquotedRaw.trim().toLowerCase() &&
-                    d.toLowerCase() !== "main" &&
-                    d.toLowerCase() !== "temp",
-                );
+                const matchedAttachedDb = isCodeMode
+                  ? attachedDbs.find(
+                      (d) =>
+                        d.toLowerCase() === unquotedRaw.trim().toLowerCase() &&
+                        d.toLowerCase() !== "main" &&
+                        d.toLowerCase() !== "temp",
+                    )
+                  : undefined;
                 if (matchedAttachedDb !== undefined) {
                   dbName = matchedAttachedDb;
                   tableName = undefined;
@@ -329,7 +337,7 @@ export async function resolveDbStatTarget(
     }
 
     if (tableName !== undefined) {
-      if (!resolvedFromExactCheck && isTargetQuoted && parsed.schema === undefined) {
+      if (isCodeMode && !resolvedFromExactCheck && isTargetQuoted && parsed.schema === undefined) {
         const parsedUnquoted = parseTableReference(unquotedRaw);
         if (
           parsedUnquoted.schema !== undefined &&
