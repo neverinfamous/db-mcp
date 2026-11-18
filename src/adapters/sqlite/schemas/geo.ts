@@ -7,29 +7,28 @@ import {
 import { ErrorFieldsMixin } from "./error-mixin.js";
 import { splitQuotedCommaColumns } from "./geo-coercion-helpers.js";
 import {
+  directGeoBoundsFields,
+  directGeoClusterSpecificFields,
   directGeoDistanceFields,
   directGeoLimitFields,
   directGeoNearbyCenterAndRadiusFields,
   directGeoNearbyTableAndCoordFields,
   directGeoReturnColumnsFields,
+  directGeoTableAndCoordFields,
 } from "./geo-direct-fields.js";
 import {
   preprocessGeoDistanceDirectInput,
   preprocessGeoNearbyDirectInput,
 } from "./geo-distance-nearby-direct-preprocess.js";
 import {
+  preprocessGeoBoundingBoxDirectInput,
+  preprocessGeoClusterDirectInput,
+} from "./geo-regions-direct-preprocess.js";
+import {
   GEO_DISTANCE_ALIAS_MAP,
   preprocessGeoDistanceInput,
 } from "./geo-distance-preprocess.js";
 import { preprocessGeoNearbyInput } from "./geo-nearby-preprocess.js";
-import {
-  geoBoundsFields,
-  geoClusterSpecificFields,
-  geoLimitFields,
-  geoReturnColumnsFields,
-  geoTableAndCoordFields,
-} from "./geo-table-fields.js";
-import { convenienceFilterFields } from "./core/convenience.js";
 import {
   preprocessGeoBoundingBoxInput,
   preprocessGeoClusterInput,
@@ -38,7 +37,9 @@ import { OptionalWhereConditionsSchema } from "./where.js";
 
 export {
   GEO_DISTANCE_ALIAS_MAP,
+  preprocessGeoBoundingBoxDirectInput,
   preprocessGeoBoundingBoxInput,
+  preprocessGeoClusterDirectInput,
   preprocessGeoClusterInput,
   preprocessGeoDistanceDirectInput,
   preprocessGeoDistanceInput,
@@ -126,19 +127,21 @@ export const GeoDistanceSchema = z
   })
   .strict();
 
+const geoDistancePostFields = {
+  lat1: z.number().min(-90).max(90).describe("Latitude of point 1"),
+  lon1: z.number().min(-180).max(180).describe("Longitude of point 1"),
+  lat2: z.number().min(-90).max(90).describe("Latitude of point 2"),
+  lon2: z.number().min(-180).max(180).describe("Longitude of point 2"),
+  unit: z
+    .enum(["km", "miles", "meters"])
+    .optional()
+    .default("km")
+    .describe("Unit of distance (km, miles, or meters)"),
+};
+
 /** Strict Direct MCP post-preprocessing schema for `sqlite_geo_distance`. */
 export const GeoDistanceDirectPostPreprocessSchema = z
-  .object({
-    lat1: z.number().min(-90).max(90).describe("Latitude of point 1"),
-    lon1: z.number().min(-180).max(180).describe("Longitude of point 1"),
-    lat2: z.number().min(-90).max(90).describe("Latitude of point 2"),
-    lon2: z.number().min(-180).max(180).describe("Longitude of point 2"),
-    unit: z
-      .enum(["km", "miles", "meters"])
-      .optional()
-      .default("km")
-      .describe("Unit of distance (km, miles, or meters)"),
-  })
+  .object(geoDistancePostFields)
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_geo_distance`. */
@@ -149,17 +152,7 @@ export const GeoDistanceValidationSchema = z.preprocess(
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_geo_distance`. */
 export const GeoDistancePostPreprocessSchema = z
-  .object({
-    lat1: z.number().min(-90).max(90).describe("Latitude of point 1"),
-    lon1: z.number().min(-180).max(180).describe("Longitude of point 1"),
-    lat2: z.number().min(-90).max(90).describe("Latitude of point 2"),
-    lon2: z.number().min(-180).max(180).describe("Longitude of point 2"),
-    unit: z
-      .enum(["km", "miles", "meters"])
-      .optional()
-      .default("km")
-      .describe("Unit of distance (km, miles, or meters)"),
-  })
+  .object(geoDistancePostFields)
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_geo_distance` with alias/container preprocessing. */
@@ -182,6 +175,34 @@ export const GeoNearbySchema = z
   })
   .strict();
 
+const geoNearbyPostFields = {
+  latColumn: z.string().describe("Latitude column"),
+  lonColumn: z.string().describe("Longitude column"),
+  centerLat: z.number().min(-90).max(90).describe("Center latitude"),
+  centerLon: z.number().min(-180).max(180).describe("Center longitude"),
+  radius: z.number().nonnegative().describe("Radius"),
+  unit: z
+    .enum(["km", "miles", "meters"])
+    .optional()
+    .default("km")
+    .describe("Unit of distance (km, miles, or meters)"),
+  limit: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .default(100)
+    .describe("Maximum number of results to return"),
+  returnColumns: z
+    .array(z.string())
+    .optional()
+    .describe("Optional list of columns to return"),
+  conditions: OptionalWhereConditionsSchema.describe(
+    "Optional WHERE conditions",
+  ),
+  whereClause: z.string().optional().describe("Optional SQL WHERE clause"),
+};
+
 /** Strict Direct MCP post-preprocessing schema for `sqlite_geo_nearby`. */
 export const GeoNearbyDirectPostPreprocessSchema = z
   .object({
@@ -189,31 +210,7 @@ export const GeoNearbyDirectPostPreprocessSchema = z
     schema: DirectOptionalSchemaField.describe(
       "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
     ),
-    latColumn: z.string().describe("Latitude column"),
-    lonColumn: z.string().describe("Longitude column"),
-    centerLat: z.number().min(-90).max(90).describe("Center latitude"),
-    centerLon: z.number().min(-180).max(180).describe("Center longitude"),
-    radius: z.number().nonnegative().describe("Radius"),
-    unit: z
-      .enum(["km", "miles", "meters"])
-      .optional()
-      .default("km")
-      .describe("Unit of distance (km, miles, or meters)"),
-    limit: z
-      .number()
-      .int()
-      .nonnegative()
-      .optional()
-      .default(100)
-      .describe("Maximum number of results to return"),
-    returnColumns: z
-      .array(z.string())
-      .optional()
-      .describe("Optional list of columns to return"),
-    conditions: OptionalWhereConditionsSchema.describe(
-      "Optional WHERE conditions",
-    ),
-    whereClause: z.string().optional().describe("Optional SQL WHERE clause"),
+    ...geoNearbyPostFields,
   })
   .strict();
 
@@ -227,31 +224,7 @@ export const GeoNearbyValidationSchema = z.preprocess(
 export const GeoNearbyPostPreprocessSchema = z
   .object({
     table: z.string().describe("Table name"),
-    latColumn: z.string().describe("Latitude column"),
-    lonColumn: z.string().describe("Longitude column"),
-    centerLat: z.number().min(-90).max(90).describe("Center latitude"),
-    centerLon: z.number().min(-180).max(180).describe("Center longitude"),
-    radius: z.number().nonnegative().describe("Radius"),
-    unit: z
-      .enum(["km", "miles", "meters"])
-      .optional()
-      .default("km")
-      .describe("Unit of distance (km, miles, or meters)"),
-    limit: z
-      .number()
-      .int()
-      .nonnegative()
-      .optional()
-      .default(100)
-      .describe("Maximum number of results to return"),
-    returnColumns: z
-      .array(z.string())
-      .optional()
-      .describe("Optional list of columns to return"),
-    conditions: OptionalWhereConditionsSchema.describe(
-      "Optional WHERE conditions",
-    ),
-    whereClause: z.string().optional().describe("Optional SQL WHERE clause"),
+    ...geoNearbyPostFields,
   })
   .strict();
 
@@ -267,51 +240,58 @@ export type GeoNearbyInput = z.infer<typeof GeoNearbyPostPreprocessSchema>;
 /** MCP registration schema for `sqlite_geo_bounding_box`. */
 export const GeoBoundingBoxSchema = z
   .object({
-    ...geoTableAndCoordFields,
-    ...geoBoundsFields,
-    ...geoLimitFields,
-    ...geoReturnColumnsFields,
-    ...convenienceFilterFields,
+    ...directGeoTableAndCoordFields,
+    ...directGeoBoundsFields,
+    ...directGeoLimitFields,
+    ...directGeoReturnColumnsFields,
+    ...directConvenienceFilterFields,
   })
   .strict();
 
-/** Canonical post-preprocessing schema for `sqlite_geo_bounding_box`. */
-export const GeoBoundingBoxPostPreprocessSchema = z
+const geoBoundingBoxPostFields = {
+  latColumn: z.string().describe("Latitude column"),
+  lonColumn: z.string().describe("Longitude column"),
+  minLat: z
+    .number()
+    .min(-90)
+    .max(90)
+    .describe("Minimum latitude (must be <= maxLat)"),
+  maxLat: z
+    .number()
+    .min(-90)
+    .max(90)
+    .describe("Maximum latitude (must be >= minLat)"),
+  minLon: z
+    .number()
+    .min(-180)
+    .max(180)
+    .describe("Minimum longitude (can be > maxLon to cross antimeridian)"),
+  maxLon: z.number().min(-180).max(180).describe("Maximum longitude"),
+  limit: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .default(100)
+    .describe("Maximum number of results to return"),
+  returnColumns: z
+    .array(z.string())
+    .optional()
+    .describe("Optional list of columns to return"),
+  conditions: OptionalWhereConditionsSchema.describe(
+    "Optional WHERE conditions",
+  ),
+  whereClause: z.string().optional().describe("Optional SQL WHERE clause"),
+};
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_geo_bounding_box`. */
+export const GeoBoundingBoxDirectPostPreprocessSchema = z
   .object({
     table: z.string().describe("Table name"),
-    latColumn: z.string().describe("Latitude column"),
-    lonColumn: z.string().describe("Longitude column"),
-    minLat: z
-      .number()
-      .min(-90)
-      .max(90)
-      .describe("Minimum latitude (must be <= maxLat)"),
-    maxLat: z
-      .number()
-      .min(-90)
-      .max(90)
-      .describe("Maximum latitude (must be >= minLat)"),
-    minLon: z
-      .number()
-      .min(-180)
-      .max(180)
-      .describe("Minimum longitude (can be > maxLon to cross antimeridian)"),
-    maxLon: z.number().min(-180).max(180).describe("Maximum longitude"),
-    limit: z
-      .number()
-      .int()
-      .nonnegative()
-      .optional()
-      .default(100)
-      .describe("Maximum number of results to return"),
-    returnColumns: z
-      .array(z.string())
-      .optional()
-      .describe("Optional list of columns to return"),
-    conditions: OptionalWhereConditionsSchema.describe(
-      "Optional WHERE conditions",
+    schema: DirectOptionalSchemaField.describe(
+      "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
     ),
-    whereClause: z.string().optional().describe("Optional SQL WHERE clause"),
+    ...geoBoundingBoxPostFields,
   })
   .strict()
   .refine((data) => data.minLat <= data.maxLat, {
@@ -319,9 +299,27 @@ export const GeoBoundingBoxPostPreprocessSchema = z
     path: ["minLat"],
   });
 
-/** Handler-side validation schema for `sqlite_geo_bounding_box` with alias/container preprocessing. */
+/** Direct MCP handler-side validation schema for `sqlite_geo_bounding_box`. */
 export const GeoBoundingBoxValidationSchema = z.preprocess(
-  (val) => preprocessGeoBoundingBoxInput(val, false),
+  preprocessGeoBoundingBoxDirectInput,
+  GeoBoundingBoxDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_geo_bounding_box`. */
+export const GeoBoundingBoxPostPreprocessSchema = z
+  .object({
+    table: z.string().describe("Table name"),
+    ...geoBoundingBoxPostFields,
+  })
+  .strict()
+  .refine((data) => data.minLat <= data.maxLat, {
+    message: "minLat must be less than or equal to maxLat",
+    path: ["minLat"],
+  });
+
+/** Code Mode handler-side validation schema for `sqlite_geo_bounding_box` with alias/container preprocessing. */
+export const GeoBoundingBoxCodeModeValidationSchema = z.preprocess(
+  (val) => preprocessGeoBoundingBoxInput(val, true),
   GeoBoundingBoxPostPreprocessSchema,
 );
 
@@ -333,45 +331,66 @@ export type GeoBoundingBoxInput = z.infer<
 /** MCP registration schema for `sqlite_geo_cluster`. */
 export const GeoClusterSchema = z
   .object({
-    ...geoTableAndCoordFields,
-    ...geoClusterSpecificFields,
-    ...convenienceFilterFields,
+    ...directGeoTableAndCoordFields,
+    ...directGeoClusterSpecificFields,
+    ...directConvenienceFilterFields,
   })
   .strict();
 
-/** Canonical post-preprocessing schema for `sqlite_geo_cluster`. */
+const geoClusterPostFields = {
+  latColumn: z.string().describe("Latitude column"),
+  lonColumn: z.string().describe("Longitude column"),
+  gridSize: z
+    .number()
+    .positive()
+    .max(360)
+    .optional()
+    .default(0.1)
+    .describe("Grid size in degrees"),
+  conditions: OptionalWhereConditionsSchema.describe(
+    "Optional WHERE conditions",
+  ),
+  whereClause: z
+    .string()
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+  limit: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .default(100)
+    .describe("Maximum number of results to return"),
+};
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_geo_cluster`. */
+export const GeoClusterDirectPostPreprocessSchema = z
+  .object({
+    table: z.string().describe("Table name"),
+    schema: DirectOptionalSchemaField.describe(
+      "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    ...geoClusterPostFields,
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_geo_cluster`. */
+export const GeoClusterValidationSchema = z.preprocess(
+  preprocessGeoClusterDirectInput,
+  GeoClusterDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_geo_cluster`. */
 export const GeoClusterPostPreprocessSchema = z
   .object({
     table: z.string().describe("Table name"),
-    latColumn: z.string().describe("Latitude column"),
-    lonColumn: z.string().describe("Longitude column"),
-    gridSize: z
-      .number()
-      .positive()
-      .max(360)
-      .optional()
-      .default(0.1)
-      .describe("Grid size in degrees"),
-    conditions: OptionalWhereConditionsSchema.describe(
-      "Optional WHERE conditions",
-    ),
-    whereClause: z
-      .string()
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
-    limit: z
-      .number()
-      .int()
-      .nonnegative()
-      .optional()
-      .default(100)
-      .describe("Maximum number of results to return"),
+    ...geoClusterPostFields,
   })
   .strict();
 
-/** Handler-side validation schema for `sqlite_geo_cluster` with alias/container preprocessing. */
-export const GeoClusterValidationSchema = z.preprocess(
-  (val) => preprocessGeoClusterInput(val, false),
+/** Code Mode handler-side validation schema for `sqlite_geo_cluster` with alias/container preprocessing. */
+export const GeoClusterCodeModeValidationSchema = z.preprocess(
+  (val) => preprocessGeoClusterInput(val, true),
   GeoClusterPostPreprocessSchema,
 );
 

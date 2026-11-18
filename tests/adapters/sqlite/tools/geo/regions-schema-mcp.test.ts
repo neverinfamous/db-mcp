@@ -13,13 +13,19 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  GeoBoundingBoxCodeModeValidationSchema,
+  GeoBoundingBoxDirectPostPreprocessSchema,
   GeoBoundingBoxPostPreprocessSchema,
   GeoBoundingBoxSchema,
   GeoBoundingBoxValidationSchema,
+  GeoClusterCodeModeValidationSchema,
+  GeoClusterDirectPostPreprocessSchema,
   GeoClusterPostPreprocessSchema,
   GeoClusterSchema,
   GeoClusterValidationSchema,
+  preprocessGeoBoundingBoxDirectInput,
   preprocessGeoBoundingBoxInput,
+  preprocessGeoClusterDirectInput,
   preprocessGeoClusterInput,
 } from "../../../../../src/adapters/sqlite/schemas/geo.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
@@ -163,8 +169,12 @@ afterEach(() => {
 describe("sqlite_geo_bounding_box and sqlite_geo_cluster dual schemas", () => {
   it("exposes pure top-level strict ZodObject JSON Schemas with descriptions and zero defaults", () => {
     expect(GeoBoundingBoxSchema).toBeInstanceOf(z.ZodObject);
+    expect(GeoBoundingBoxDirectPostPreprocessSchema).toBeInstanceOf(
+      z.ZodObject,
+    );
     expect(GeoBoundingBoxPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(GeoClusterSchema).toBeInstanceOf(z.ZodObject);
+    expect(GeoClusterDirectPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(GeoClusterPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
 
     const bboxJson = z.toJSONSchema(GeoBoundingBoxSchema, { io: "input" });
@@ -297,9 +307,506 @@ describe("sqlite_geo_bounding_box and sqlite_geo_cluster dual schemas", () => {
       "latColumn",
       "lonColumn",
     ]);
+
+    const bboxDirectPostJson = z.toJSONSchema(
+      GeoBoundingBoxDirectPostPreprocessSchema,
+      { io: "input" },
+    );
+    expect(bboxDirectPostJson.additionalProperties).toBe(false);
+    expect(Object.keys(bboxDirectPostJson.properties ?? {}).sort()).toEqual([
+      "conditions",
+      "latColumn",
+      "limit",
+      "lonColumn",
+      "maxLat",
+      "maxLon",
+      "minLat",
+      "minLon",
+      "returnColumns",
+      "schema",
+      "table",
+      "whereClause",
+    ]);
+
+    const clusterDirectPostJson = z.toJSONSchema(
+      GeoClusterDirectPostPreprocessSchema,
+      { io: "input" },
+    );
+    expect(clusterDirectPostJson.additionalProperties).toBe(false);
+    expect(
+      Object.keys(clusterDirectPostJson.properties ?? {}).sort(),
+    ).toEqual([
+      "conditions",
+      "gridSize",
+      "latColumn",
+      "limit",
+      "lonColumn",
+      "schema",
+      "table",
+      "whereClause",
+    ]);
   });
 
-  it("normalizes aliases, bounds, coordColumns, TypedArrays, Sets, Maps, and qualified columns idempotently", () => {
+  it("validates Direct MCP literally while keeping Code Mode coercions, tuples, Sets, Maps, and wrappers behind CodeModeValidationSchemas", () => {
+    const directBboxSamples: unknown[] = [
+      {
+        tableName: "locations",
+        latCol: "latitude",
+        lonCol: "longitude",
+        south: 40,
+        north: 41,
+        west: -75,
+        east: -73,
+        maxResults: 10,
+        selectColumns: ["id", "name"],
+        where: "WHERE type = 'landmark'",
+      },
+      {
+        table: "locations",
+        schema: "main",
+        coordColumns: ["latitude", "longitude"],
+        bounds: [40, 41, -75, -73],
+        returnColumns: ["name"],
+        filter: { type: "landmark" },
+      },
+      {
+        rel: "locations",
+        lat: "latitude",
+        lng: "longitude",
+        bbox: [
+          [40, -75],
+          [41, -73],
+        ],
+        topK: 5,
+      },
+      {
+        table: "locations",
+        tableName: "   ",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: [
+          { lat: 40, lon: -75 },
+          { latitude: 41, lng: -73 },
+        ],
+        limit: null,
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        boundingBox: { south: 40, north: 41, west: -75, east: -73 },
+      },
+    ];
+
+    for (const sample of directBboxSamples) {
+      const regParsed = GeoBoundingBoxSchema.parse(sample);
+      const first = GeoBoundingBoxValidationSchema.parse(regParsed);
+      const second = GeoBoundingBoxValidationSchema.parse(first);
+      expect(second).toEqual(first);
+      expect(GeoBoundingBoxSchema.parse(first)).toEqual(first);
+      expect(first.minLat).toBe(40);
+      expect(first.maxLat).toBe(41);
+      expect(first.minLon).toBe(-75);
+      expect(first.maxLon).toBe(-73);
+      expect(first.latColumn).toBe("latitude");
+      expect(first.lonColumn).toBe("longitude");
+    }
+
+    const negZeroBbox = GeoBoundingBoxValidationSchema.parse({
+      table: "locations",
+      latColumn: "latitude",
+      lonColumn: "longitude",
+      minLat: -0,
+      maxLat: 1,
+      minLon: -0,
+      maxLon: 1,
+      limit: -0,
+    });
+    expect(Object.is(negZeroBbox.minLat, -0)).toBe(false);
+    expect(Object.is(negZeroBbox.minLon, -0)).toBe(false);
+    expect(Object.is(negZeroBbox.limit, -0)).toBe(false);
+
+    const directClusterSamples: unknown[] = [
+      {
+        tableName: "locations",
+        latCol: "latitude",
+        lonCol: "longitude",
+        cellSize: 0.25,
+        maxClusters: 15,
+        where: "WHERE id > 0",
+      },
+      {
+        table: "locations",
+        schema: "main",
+        coordColumns: ["latitude", "longitude"],
+        degrees: 0.5,
+        condition: { type: "landmark" },
+      },
+      {
+        rel: "locations",
+        lat: "latitude",
+        lng: "longitude",
+        gridSize: null,
+        limit: null,
+      },
+    ];
+
+    for (const sample of directClusterSamples) {
+      const regParsed = GeoClusterSchema.parse(sample);
+      const first = GeoClusterValidationSchema.parse(regParsed);
+      const second = GeoClusterValidationSchema.parse(first);
+      expect(second).toEqual(first);
+      expect(GeoClusterSchema.parse(first)).toEqual(first);
+      expect(first.latColumn).toBe("latitude");
+      expect(first.lonColumn).toBe("longitude");
+    }
+
+    const defaultedDirectCluster = GeoClusterValidationSchema.parse({
+      table: "locations",
+      latColumn: "latitude",
+      lonColumn: "longitude",
+      gridSize: null,
+      limit: null,
+    });
+    expect(defaultedDirectCluster.gridSize).toBe(0.1);
+    expect(defaultedDirectCluster.limit).toBe(100);
+
+    const blankLatAlias = GeoBoundingBoxValidationSchema.parse({
+      table: "locations",
+      lat: "   ",
+      lon: "longitude",
+      minLat: 40,
+      maxLat: 41,
+      minLon: -75,
+      maxLon: -73,
+    });
+    expect(blankLatAlias.latColumn).toBe("   ");
+
+    // Direct MCP rejects Code Mode containers, string coercions, CSV/JSON lists, blank overrides, wrappers, and omitted table
+    for (const cmOnlyBbox of [
+      {
+        tableName: "locations",
+        latCol: "latitude",
+        lonCol: "longitude",
+        south: "40",
+        north: 41,
+        west: -75,
+        east: -73,
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+        limit: "",
+      },
+      {
+        table: "locations",
+        schema: "",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+      },
+      {
+        table: ["main", "locations"],
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+      },
+      {
+        table: "locations",
+        coordColumns: new Set(["latitude", "longitude"]),
+        bounds: [40, 41, -75, -73],
+      },
+      {
+        table: "locations",
+        coordColumns: "latitude, longitude",
+        bounds: [40, 41, -75, -73],
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: new Float64Array([40, 41, -75, -73]),
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: new Set([40, 41, -75, -73]),
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: "40, 41, -75, -73",
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: '{"south":40,"north":41,"west":-75,"east":-73}',
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: [40, 41, -75, -73],
+        minLat: 39,
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: {},
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: { minLat: 40, south: 41, maxLat: 41, minLon: -75, maxLon: -73 },
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: [{ lat: 40, lon: -75, bogus: 1 }, [41, -73]],
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+        returnColumns: "id, name",
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+        returnColumns: '["id", "name"]',
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+        returnColumns: new Set(["name"]),
+      },
+      {
+        latColumn: "main.locations.latitude",
+        lonColumn: "longitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+      },
+      {
+        table: {
+          tbl: "locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          minLat: 40,
+          maxLat: 41,
+          minLon: -75,
+          maxLon: -73,
+        },
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+        whereClause: { city: "New York" },
+      },
+      new Map<string, unknown>([
+        ["rel", "locations"],
+        ["lat", "latitude"],
+        ["lng", "longitude"],
+        ["minLat", 40],
+        ["maxLat", 41],
+        ["minLon", -75],
+        ["maxLon", -73],
+      ]),
+    ]) {
+      expect(GeoBoundingBoxValidationSchema.safeParse(cmOnlyBbox).success).toBe(
+        false,
+      );
+    }
+    expect(
+      GeoBoundingBoxSchema.safeParse({
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        south: "40",
+        north: 41,
+        west: -75,
+        east: -73,
+      }).success,
+    ).toBe(false);
+    expect(
+      GeoBoundingBoxSchema.safeParse({
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+        limit: "",
+      }).success,
+    ).toBe(false);
+    expect(
+      GeoBoundingBoxSchema.safeParse({
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+        returnColumns: "id, name",
+      }).success,
+    ).toBe(false);
+
+    for (const cmOnlyCluster of [
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        cellSize: "0.25",
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        gridSize: "",
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        limit: "",
+      },
+      {
+        table: "locations",
+        schema: "",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+      },
+      {
+        table: ["main", "locations"],
+        latColumn: "latitude",
+        lonColumn: "longitude",
+      },
+      {
+        table: "locations",
+        coordinates: "latitude, longitude",
+      },
+      {
+        table: "locations",
+        coordColumns: new Set(["latitude", "longitude"]),
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        degrees: new Float64Array([0.5]),
+      },
+      {
+        latColumn: "locations.latitude",
+        lonColumn: "longitude",
+      },
+      {
+        table: {
+          tbl: "locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+        },
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        whereClause: { city: "New York" },
+      },
+      new Map<string, unknown>([
+        ["rel", "locations"],
+        ["lat", "latitude"],
+        ["lng", "longitude"],
+      ]),
+    ]) {
+      expect(GeoClusterValidationSchema.safeParse(cmOnlyCluster).success).toBe(
+        false,
+      );
+    }
+    expect(
+      GeoClusterSchema.safeParse({
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        gridSize: "",
+      }).success,
+    ).toBe(false);
+    expect(
+      GeoClusterSchema.safeParse({
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        cellSize: "0.25",
+      }).success,
+    ).toBe(false);
+    expect(
+      GeoClusterSchema.safeParse({
+        table: "locations",
+        coordinates: "latitude, longitude",
+      }).success,
+    ).toBe(false);
+
+    // Direct preprocessors fold schema literally without swapping main/temp
+    expect(
+      preprocessGeoBoundingBoxDirectInput({
+        table: "main",
+        schema: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+      }),
+    ).toMatchObject({ table: "locations.main" });
+    expect(
+      preprocessGeoClusterDirectInput({
+        table: "main",
+        schema: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+      }),
+    ).toMatchObject({ table: "locations.main" });
+
+    // Code Mode schemas retain flexible coercions, tuples, Sets, Maps, null/blank fallbacks, and idempotency
     const bboxSamples: unknown[] = [
       {
         tableName: "locations",
@@ -345,8 +852,8 @@ describe("sqlite_geo_bounding_box and sqlite_geo_cluster dual schemas", () => {
     ];
 
     for (const sample of bboxSamples) {
-      const first = GeoBoundingBoxValidationSchema.parse(sample);
-      const second = GeoBoundingBoxValidationSchema.parse(first);
+      const first = GeoBoundingBoxCodeModeValidationSchema.parse(sample);
+      const second = GeoBoundingBoxCodeModeValidationSchema.parse(first);
       expect(second).toEqual(first);
       expect(first.minLat).toBe(40);
       expect(first.maxLat).toBe(41);
@@ -385,14 +892,14 @@ describe("sqlite_geo_bounding_box and sqlite_geo_cluster dual schemas", () => {
     ];
 
     for (const sample of clusterSamples) {
-      const first = GeoClusterValidationSchema.parse(sample);
-      const second = GeoClusterValidationSchema.parse(first);
+      const first = GeoClusterCodeModeValidationSchema.parse(sample);
+      const second = GeoClusterCodeModeValidationSchema.parse(first);
       expect(second).toEqual(first);
       expect(first.latColumn).toBe("latitude");
       expect(first.lonColumn).toBe("longitude");
     }
 
-    const defaultedCluster = GeoClusterValidationSchema.parse({
+    const defaultedCluster = GeoClusterCodeModeValidationSchema.parse({
       table: "locations",
       latColumn: "latitude",
       lonColumn: "longitude",
@@ -401,17 +908,6 @@ describe("sqlite_geo_bounding_box and sqlite_geo_cluster dual schemas", () => {
     });
     expect(defaultedCluster.gridSize).toBe(0.1);
     expect(defaultedCluster.limit).toBe(100);
-
-    const blankLatAlias = GeoBoundingBoxValidationSchema.parse({
-      table: "locations",
-      lat: "   ",
-      lon: "longitude",
-      minLat: 40,
-      maxLat: 41,
-      minLon: -75,
-      maxLon: -73,
-    });
-    expect(blankLatAlias.latColumn).toBe("   ");
   });
 
   it("rejects disallowed non-plain objects, dirty containers, Symbol keys, __proto__, and invalid bounds/gridSize", () => {
@@ -663,6 +1159,38 @@ for (const backend of ["native", "wasm"] as const) {
             },
           });
           expect(clusterBogus.isError).toBe(true);
+
+          // Out-of-range bounds/gridSize trigger applyErrorPatch (isError: true, VALIDATION_ERROR)
+          const bboxOutOfRange = await client.callTool({
+            name: "sqlite_geo_bounding_box",
+            arguments: {
+              table: "locations",
+              latColumn: "latitude",
+              lonColumn: "longitude",
+              minLat: -91,
+              maxLat: 41,
+              minLon: -75,
+              maxLon: -73,
+            },
+          });
+          expect(bboxOutOfRange.isError).toBe(true);
+          const bboxOutPayload = parseToolResponse(bboxOutOfRange);
+          expect(bboxOutPayload["success"]).toBe(false);
+          expect(bboxOutPayload["code"]).toBe("VALIDATION_ERROR");
+
+          const clusterOutOfRange = await client.callTool({
+            name: "sqlite_geo_cluster",
+            arguments: {
+              table: "locations",
+              latColumn: "latitude",
+              lonColumn: "longitude",
+              gridSize: 0,
+            },
+          });
+          expect(clusterOutOfRange.isError).toBe(true);
+          const clusterOutPayload = parseToolResponse(clusterOutOfRange);
+          expect(clusterOutPayload["success"]).toBe(false);
+          expect(clusterOutPayload["code"]).toBe("VALIDATION_ERROR");
 
           // Missing args & minLat > maxLat reach handler and return structured VALIDATION_ERROR
           const bboxEmpty = parseToolResponse(
@@ -940,6 +1468,164 @@ for (const backend of ["native", "wasm"] as const) {
           expect(directClusterMissingLon["success"]).toBe(false);
           expect(directClusterMissingLon["code"]).toBe("VALIDATION_ERROR");
 
+          // Direct MCP must reject string numbers, blank limit/gridSize/schema, CSV/JSON lists, swapped param schema, omitted table, nested wrappers, and object whereClause
+          const directBboxStringLat = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_bounding_box",
+              arguments: {
+                table: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+                minLat: "40",
+                maxLat: 41,
+                minLon: -75,
+                maxLon: -73,
+              },
+            }),
+          );
+          expect(directBboxStringLat["success"]).toBe(false);
+          expect(directBboxStringLat["code"]).toBe("VALIDATION_ERROR");
+
+          const directBboxBlankLimit = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_bounding_box",
+              arguments: {
+                table: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+                minLat: 40,
+                maxLat: 41,
+                minLon: -75,
+                maxLon: -73,
+                limit: "",
+              },
+            }),
+          );
+          expect(directBboxBlankLimit["success"]).toBe(false);
+          expect(directBboxBlankLimit["code"]).toBe("VALIDATION_ERROR");
+
+          const directBboxCsvCols = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_bounding_box",
+              arguments: {
+                table: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+                minLat: 40,
+                maxLat: 41,
+                minLon: -75,
+                maxLon: -73,
+                returnColumns: "id, name",
+              },
+            }),
+          );
+          expect(directBboxCsvCols["success"]).toBe(false);
+          expect(directBboxCsvCols["code"]).toBe("VALIDATION_ERROR");
+
+          const directBboxSwappedParamSchema = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_bounding_box",
+              arguments: {
+                table: "main",
+                schema: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+                minLat: 40,
+                maxLat: 41,
+                minLon: -75,
+                maxLon: -73,
+              },
+            }),
+          );
+          expect(directBboxSwappedParamSchema["success"]).toBe(false);
+          expect(directBboxSwappedParamSchema["code"]).toBe("TABLE_NOT_FOUND");
+
+          const directBboxOmittedTable = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_bounding_box",
+              arguments: {
+                latColumn: "locations.latitude",
+                lonColumn: "longitude",
+                minLat: 40,
+                maxLat: 41,
+                minLon: -75,
+                maxLon: -73,
+              },
+            }),
+          );
+          expect(directBboxOmittedTable["success"]).toBe(false);
+          expect(directBboxOmittedTable["code"]).toBe("VALIDATION_ERROR");
+
+          const directClusterBlankGrid = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_cluster",
+              arguments: {
+                table: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+                gridSize: "",
+              },
+            }),
+          );
+          expect(directClusterBlankGrid["success"]).toBe(false);
+          expect(directClusterBlankGrid["code"]).toBe("VALIDATION_ERROR");
+
+          const directClusterStringGrid = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_cluster",
+              arguments: {
+                table: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+                gridSize: "0.25",
+              },
+            }),
+          );
+          expect(directClusterStringGrid["success"]).toBe(false);
+          expect(directClusterStringGrid["code"]).toBe("VALIDATION_ERROR");
+
+          const directClusterSwappedParamSchema = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_cluster",
+              arguments: {
+                table: "main",
+                schema: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+              },
+            }),
+          );
+          expect(directClusterSwappedParamSchema["success"]).toBe(false);
+          expect(directClusterSwappedParamSchema["code"]).toBe(
+            "TABLE_NOT_FOUND",
+          );
+
+          const directClusterBlankSchema = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_cluster",
+              arguments: {
+                table: "locations",
+                schema: "",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+              },
+            }),
+          );
+          expect(directClusterBlankSchema["success"]).toBe(false);
+          expect(directClusterBlankSchema["code"]).toBe("VALIDATION_ERROR");
+
+          const directClusterOmittedTable = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_cluster",
+              arguments: {
+                latColumn: "locations.latitude",
+                lonColumn: "longitude",
+              },
+            }),
+          );
+          expect(directClusterOmittedTable["success"]).toBe(false);
+          expect(directClusterOmittedTable["code"]).toBe("VALIDATION_ERROR");
+
           // 4. Direct handler hardening checks (Symbol, __proto__, non-plain Date)
           const toolDefs = adapter.getToolDefinitions();
           const bboxHandler = toolDefs.find(
@@ -1057,6 +1743,30 @@ for (const backend of ["native", "wasm"] as const) {
           expect(cmClusterShifted["success"]).toBe(true);
           expect(
             (cmClusterShifted["clusters"] as Array<Record<string, unknown>>)
+              .length,
+          ).toBeGreaterThan(0);
+
+          const cmBboxSwappedObj = (await api.geo.boundingBox({
+            table: "main",
+            schema: "locations",
+            latColumn: "latitude",
+            lonColumn: "longitude",
+            bounds: new Float64Array([40.6, 40.9, -74.1, -73.9]),
+            returnColumns: "id, name",
+          })) as Record<string, unknown>;
+          expect(cmBboxSwappedObj["success"]).toBe(true);
+          expect(Number(cmBboxSwappedObj["rowCount"])).toBeGreaterThan(0);
+
+          const cmClusterSwappedObj = (await api.geo.cluster({
+            table: "main",
+            schema: "locations",
+            latColumn: "latitude",
+            lonColumn: "longitude",
+            gridSize: "0.25",
+          })) as Record<string, unknown>;
+          expect(cmClusterSwappedObj["success"]).toBe(true);
+          expect(
+            (cmClusterSwappedObj["clusters"] as Array<Record<string, unknown>>)
               .length,
           ).toBeGreaterThan(0);
         } finally {

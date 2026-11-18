@@ -18,24 +18,21 @@ import {
   GeoNearbyValidationSchema,
   GeoNearbyCodeModeValidationSchema,
   GeoBoundingBoxSchema,
-  GeoBoundingBoxPostPreprocessSchema,
   GeoBoundingBoxValidationSchema,
+  GeoBoundingBoxCodeModeValidationSchema,
   GeoClusterSchema,
-  GeoClusterPostPreprocessSchema,
   GeoClusterValidationSchema,
+  GeoClusterCodeModeValidationSchema,
   GeoDistanceOutputSchema,
   GeoWithinRadiusOutputSchema,
   GeoBoundingBoxOutputSchema,
   GeoClusterOutputSchema,
-  preprocessGeoBoundingBoxInput,
-  preprocessGeoClusterInput,
 } from "../schemas/geo.js";
 import { rowNumber } from "../../../utils/row-accessors.js";
 import {
   KM_PER_DEGREE_LAT,
   buildGeoExtraWhere,
   haversineDistance,
-  parseGeoInput,
   requireCoordinate,
   requireNumber,
   parseCoordinateValue,
@@ -293,14 +290,12 @@ function createGeoBoundingBoxTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Geo Bounding Box"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
+        // [INVARIANT] Gate Code Mode container/string/synonym/swapping heuristics
+        // behind context.isCodeMode === true so Direct MCP validates literally.
         const isCodeMode = _context.isCodeMode === true;
-        const input = parseGeoInput(
-          params,
-          isCodeMode,
-          GeoBoundingBoxPostPreprocessSchema,
-          preprocessGeoBoundingBoxInput,
-          GeoBoundingBoxValidationSchema,
-        );
+        const input = isCodeMode
+          ? GeoBoundingBoxCodeModeValidationSchema.parse(params)
+          : GeoBoundingBoxValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         const minLat = requireCoordinate(input.minLat, "minLat", -90, 90);
@@ -369,14 +364,12 @@ function createGeoClusterTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Geo Cluster"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
+        // [INVARIANT] Gate Code Mode container/string/synonym/swapping heuristics
+        // behind context.isCodeMode === true so Direct MCP validates literally.
         const isCodeMode = _context.isCodeMode === true;
-        const input = parseGeoInput(
-          params,
-          isCodeMode,
-          GeoClusterPostPreprocessSchema,
-          preprocessGeoClusterInput,
-          GeoClusterValidationSchema,
-        );
+        const input = isCodeMode
+          ? GeoClusterCodeModeValidationSchema.parse(params)
+          : GeoClusterValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         const condCols = input.conditions

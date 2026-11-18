@@ -18,6 +18,5 @@ export {
 export {
   type ResolvedGeoTarget,
   buildGeoExtraWhere,
-  parseGeoInput,
   resolveGeoTableAndColumns,
 } from "./geo-target-resolver.js";

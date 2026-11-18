@@ -408,21 +408,6 @@ export async function resolveGeoTableAndColumns(
 }
 
 /**
- * Parse geo tool input via Code Mode preprocessing or direct MCP strict validation.
- */
-export function parseGeoInput<T>(
-  params: unknown,
-  isCodeMode: boolean,
-  postSchema: { parse: (val: unknown) => T },
-  preprocess: (val: unknown, codeMode: boolean) => unknown,
-  validationSchema: { parse: (val: unknown) => T },
-): T {
-  return isCodeMode
-    ? postSchema.parse(preprocess(params, true))
-    : validationSchema.parse(params);
-}
-
-/**
  * Build an optional SQL AND filter clause from validated geo conditions/whereClause.
  */
 export function buildGeoExtraWhere(

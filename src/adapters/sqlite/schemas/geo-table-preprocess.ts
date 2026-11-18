@@ -53,7 +53,7 @@ export const GEO_LIMIT_ALIAS_GROUP: AliasGroup = {
   aliases: ["maxResults", "max_results", "maxRows", "max_rows", "topK", "top_k", "max"],
 };
 
-const GEO_BOUNDING_BOX_ALIAS_GROUPS: readonly AliasGroup[] = [
+export const GEO_BOUNDING_BOX_ALIAS_GROUPS: readonly AliasGroup[] = [
   ...SHARED_GEO_TABLE_ALIAS_GROUPS,
   ...BOUNDS_ALIAS_GROUPS,
   { canonical: "bounds", aliases: ["bbox", "boundingBox", "bounding_box"] },
@@ -61,7 +61,7 @@ const GEO_BOUNDING_BOX_ALIAS_GROUPS: readonly AliasGroup[] = [
   GEO_LIMIT_ALIAS_GROUP,
 ];
 
-const GEO_CLUSTER_ALIAS_GROUPS: readonly AliasGroup[] = [
+export const GEO_CLUSTER_ALIAS_GROUPS: readonly AliasGroup[] = [
   ...SHARED_GEO_TABLE_ALIAS_GROUPS,
   { canonical: "gridSize", aliases: ["grid_size", "cellSize", "cell_size", "grid", "size", "resolution", "step", "degree", "degrees"] },
   { canonical: "limit", aliases: ["maxResults", "max_results", "maxRows", "max_rows", "topK", "top_k", "max", "maxClusters", "max_clusters"] },

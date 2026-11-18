@@ -37,9 +37,9 @@ import {
 const GEO_DISTANCE_DIRECT_KEYS: readonly string[] =
   GEO_DISTANCE_ALIAS_GROUPS.flatMap((g) => [g.canonical, ...g.aliases]);
 
-const GEO_NEARBY_TABLE_ALIASES = [...TABLE_ALIAS_ONLY, "rel", "relation"] as const;
+export const GEO_NEARBY_TABLE_ALIASES = [...TABLE_ALIAS_ONLY, "rel", "relation"] as const;
 
-const GEO_NEARBY_LAT_COL_ALIASES = [
+export const GEO_NEARBY_LAT_COL_ALIASES = [
   "lat_column",
   "latCol",
   "lat_col",
@@ -47,7 +47,7 @@ const GEO_NEARBY_LAT_COL_ALIASES = [
   "latitude_column",
 ] as const;
 
-const GEO_NEARBY_LON_COL_ALIASES = [
+export const GEO_NEARBY_LON_COL_ALIASES = [
   "lon_column",
   "lonCol",
   "lon_col",
@@ -100,12 +100,12 @@ const CENTER_LON_KEYS = [
   "center_longitude",
 ] as const;
 
-const isFiniteNumber = (val: unknown): val is number =>
+export const isFiniteNumber = (val: unknown): val is number =>
   typeof val === "number" && Number.isFinite(val);
 
-const normalizeNegZero = (n: number): number => (Object.is(n, -0) ? 0 : n);
+export const normalizeNegZero = (n: number): number => (Object.is(n, -0) ? 0 : n);
 
-const normalizeNumericSlots = (
+export const normalizeNumericSlots = (
   target: Record<string, unknown>,
   keys: readonly string[],
 ): void => {
@@ -117,7 +117,7 @@ const normalizeNumericSlots = (
   }
 };
 
-const assignDirectSlot = (
+export const assignDirectSlot = (
   target: Record<string, unknown>,
   key: string,
   val: unknown,
@@ -130,7 +130,7 @@ const assignDirectSlot = (
   return Object.is(current, val);
 };
 
-const extractNumericAxis = (
+export const extractNumericAxis = (
   rec: Record<string, unknown>,
   keys: readonly string[],
 ): { ok: true; value?: number } | { ok: false } => {
@@ -151,7 +151,7 @@ const extractNumericAxis = (
   return found !== undefined ? { ok: true, value: found } : { ok: true };
 };
 
-const extractDirectPoint = (rawPt: unknown): [number, number] | null => {
+export const extractDirectPoint = (rawPt: unknown): [number, number] | null => {
   if (Array.isArray(rawPt)) {
     if (
       rawPt.length === 2 &&
@@ -216,26 +216,48 @@ const extractDirectCenter = (
   return out;
 };
 
-const stripNearbyBlankAliases = (target: Record<string, unknown>): void => {
+export const stripGeoTableBlankAliases = (
+  target: Record<string, unknown>,
+  latAliases: readonly string[],
+  lonAliases: readonly string[],
+): void => {
   stripBlankAliasesWhenCanonicalPopulated(
     target,
     "table",
     GEO_NEARBY_TABLE_ALIASES,
   );
   stripBlankAliasesWhenCanonicalPopulated(target, "schema", SCHEMA_ALIAS_ONLY);
-  stripBlankAliasesWhenCanonicalPopulated(
-    target,
-    "latColumn",
-    GEO_NEARBY_LAT_COL_ALIASES,
-  );
-  stripBlankAliasesWhenCanonicalPopulated(
-    target,
-    "lonColumn",
-    GEO_NEARBY_LON_COL_ALIASES,
-  );
+  stripBlankAliasesWhenCanonicalPopulated(target, "latColumn", latAliases);
+  stripBlankAliasesWhenCanonicalPopulated(target, "lonColumn", lonAliases);
   stripBlankAliasesWhenCanonicalPopulated(target, "whereClause", [
     "where_clause",
   ]);
+};
+
+export const resolveDirectCoordColumns = (
+  resolved: Record<string, unknown>,
+): boolean => {
+  if (!("coordColumns" in resolved)) {
+    return true;
+  }
+  const rawCoords = resolved["coordColumns"];
+  Reflect.deleteProperty(resolved, "coordColumns");
+  return (
+    Array.isArray(rawCoords) &&
+    rawCoords.length === 2 &&
+    typeof rawCoords[0] === "string" &&
+    typeof rawCoords[1] === "string" &&
+    assignDirectSlot(resolved, "latColumn", rawCoords[0]) &&
+    assignDirectSlot(resolved, "lonColumn", rawCoords[1])
+  );
+};
+
+const stripNearbyBlankAliases = (target: Record<string, unknown>): void => {
+  stripGeoTableBlankAliases(
+    target,
+    GEO_NEARBY_LAT_COL_ALIASES,
+    GEO_NEARBY_LON_COL_ALIASES,
+  );
 };
 
 const resolveDirectNearbyLatLonSlots = (
@@ -385,19 +407,8 @@ export const preprocessGeoNearbyDirectInput = (rawVal: unknown): unknown => {
     }
   }
 
-  if ("coordColumns" in resolved) {
-    const rawCoords = resolved["coordColumns"];
-    Reflect.deleteProperty(resolved, "coordColumns");
-    if (
-      !Array.isArray(rawCoords) ||
-      rawCoords.length !== 2 ||
-      typeof rawCoords[0] !== "string" ||
-      typeof rawCoords[1] !== "string" ||
-      !assignDirectSlot(resolved, "latColumn", rawCoords[0]) ||
-      !assignDirectSlot(resolved, "lonColumn", rawCoords[1])
-    ) {
-      return INVALID_GEO_TABLE_INPUT;
-    }
+  if (!resolveDirectCoordColumns(resolved)) {
+    return INVALID_GEO_TABLE_INPUT;
   }
 
   if (!resolveDirectNearbyLatLonSlots(resolved)) {

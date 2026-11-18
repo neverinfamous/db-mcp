@@ -32,17 +32,32 @@ function getJsonSchemaPropertyKeys(schema: z.ZodType): string[] {
 }
 
 describe("sqlite schema module evaluation order", () => {
-  it("preserves convenience table and filter fields on GeoBoundingBoxSchema when core convenience loads first", () => {
-    const keys = getJsonSchemaPropertyKeys(GeoBoundingBoxSchema);
-    for (const field of EXPECTED_SHARED_GEO_FIELDS) {
-      expect(keys).toContain(field);
+  it("preserves direct fields on GeoBoundingBoxSchema and GeoClusterSchema when core convenience loads first", () => {
+    const bboxKeys = getJsonSchemaPropertyKeys(GeoBoundingBoxSchema);
+    for (const field of [
+      ...EXPECTED_SHARED_GEO_FIELDS,
+      "latColumn",
+      "lonColumn",
+      "minLat",
+      "maxLat",
+      "minLon",
+      "maxLon",
+      "bounds",
+      "returnColumns",
+      "limit",
+    ]) {
+      expect(bboxKeys).toContain(field);
     }
-  });
 
-  it("preserves convenience table and filter fields on GeoClusterSchema when core convenience loads first", () => {
-    const keys = getJsonSchemaPropertyKeys(GeoClusterSchema);
-    for (const field of EXPECTED_SHARED_GEO_FIELDS) {
-      expect(keys).toContain(field);
+    const clusterKeys = getJsonSchemaPropertyKeys(GeoClusterSchema);
+    for (const field of [
+      ...EXPECTED_SHARED_GEO_FIELDS,
+      "latColumn",
+      "lonColumn",
+      "gridSize",
+      "limit",
+    ]) {
+      expect(clusterKeys).toContain(field);
     }
   });
 

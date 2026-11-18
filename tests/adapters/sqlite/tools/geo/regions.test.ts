@@ -301,7 +301,7 @@ describe("Geo Tools - Regions", () => {
           maxLat: 41.0,
           minLon: -75.0,
           maxLon: -73.0,
-          returnColumns: '["id", "name"]',
+          returnColumns: ["id", "name"],
         },
         mockContext,
       )) as {
@@ -313,6 +313,46 @@ describe("Geo Tools - Regions", () => {
       expect(threePartRes.success).toBe(true);
       expect(threePartRes.rowCount).toBe(2);
       expect(Object.keys(threePartRes.results[0] ?? {}).sort()).toEqual([
+        "id",
+        "name",
+      ]);
+
+      const directJsonColsErr = (await getTool().handler(
+        {
+          table: "sized_stores",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          minLat: 40.0,
+          maxLat: 41.0,
+          minLon: -75.0,
+          maxLon: -73.0,
+          returnColumns: '["id", "name"]',
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+      expect(directJsonColsErr.success).toBe(false);
+      expect(directJsonColsErr.code).toBe("VALIDATION_ERROR");
+
+      const cmJsonColsRes = (await getTool().handler(
+        {
+          table: "sized_stores",
+          latColumn: "main.sized_stores.latitude",
+          lonColumn: "main.sized_stores.longitude",
+          minLat: 40.0,
+          maxLat: 41.0,
+          minLon: -75.0,
+          maxLon: -73.0,
+          returnColumns: '["id", "name"]',
+        },
+        { ...mockContext, isCodeMode: true },
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: Record<string, unknown>[];
+      };
+      expect(cmJsonColsRes.success).toBe(true);
+      expect(cmJsonColsRes.rowCount).toBe(2);
+      expect(Object.keys(cmJsonColsRes.results[0] ?? {}).sort()).toEqual([
         "id",
         "name",
       ]);

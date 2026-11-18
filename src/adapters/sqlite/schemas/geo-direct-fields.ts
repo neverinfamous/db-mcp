@@ -1,11 +1,11 @@
 /**
- * Direct MCP Registration Field Dictionaries for `sqlite_geo_distance` and `sqlite_geo_nearby`.
+ * Direct MCP Registration Field Dictionaries for Basic Geospatial Tools
  *
  * Pure Zod field dictionaries (no Code Mode string-to-number, blank-string,
  * Set/TypedArray, CSV, or unit-synonym coercions) used to compose top-level
- * `.strict()` MCP registration schemas (`GeoDistanceSchema`, `GeoNearbySchema`)
- * so `tools/list` exposes full JSON Schema metadata and Direct MCP validates
- * literal inputs deterministically.
+ * `.strict()` MCP registration schemas (`GeoDistanceSchema`, `GeoNearbySchema`,
+ * `GeoBoundingBoxSchema`, `GeoClusterSchema`) so `tools/list` exposes full
+ * JSON Schema metadata and Direct MCP validates literal inputs deterministically.
  */
 
 import { z } from "zod";
@@ -53,6 +53,11 @@ const optionalDirectGeoNonNegNumber = z.preprocess(
 const optionalDirectGeoLimit = z.preprocess(
   coerceDirectOptionalGeoScalar,
   z.number().int().nonnegative().optional(),
+);
+
+const optionalDirectGeoGridSize = z.preprocess(
+  coerceDirectOptionalGeoScalar,
+  z.number().positive().max(360).optional(),
 );
 
 const optionalDirectGeoUnit = z.preprocess(
@@ -137,8 +142,8 @@ export const directGeoDistanceFields = {
   ...directGeoUnitFields,
 };
 
-/** Direct MCP table, schema, and coordinate column registration fields for `sqlite_geo_nearby`. */
-export const directGeoNearbyTableAndCoordFields = {
+/** Shared Direct MCP table, schema, and coordinate column registration fields. */
+const directGeoTableAndCoordBaseFields = {
   ...directConvenienceTableFields,
   rel: optionalDirectGeoString.describe("Alias for table"),
   relation: optionalDirectGeoString.describe("Alias for table"),
@@ -164,6 +169,11 @@ export const directGeoNearbyTableAndCoordFields = {
   coord_columns: optionalDirectGeoColList.describe("Alias for coordColumns"),
   coordinates: optionalDirectGeoColList.describe("Alias for coordColumns"),
   coords: optionalDirectGeoColList.describe("Alias for coordColumns"),
+};
+
+/** Direct MCP table, schema, and coordinate column registration fields for `sqlite_geo_nearby`. */
+export const directGeoNearbyTableAndCoordFields = {
+  ...directGeoTableAndCoordBaseFields,
   lat: optionalDirectGeoLatOrCol.describe(
     "Alias for latColumn (column name) or centerLat (latitude coordinate)",
   ),
@@ -179,6 +189,16 @@ export const directGeoNearbyTableAndCoordFields = {
   longitude: optionalDirectGeoLonOrCol.describe(
     "Alias for lonColumn (column name) or centerLon (longitude coordinate)",
   ),
+};
+
+/** Direct MCP table, schema, and coordinate column registration fields for `sqlite_geo_bounding_box` and `sqlite_geo_cluster`. */
+export const directGeoTableAndCoordFields = {
+  ...directGeoTableAndCoordBaseFields,
+  lat: optionalDirectGeoString.describe("Alias for latColumn"),
+  latitude: optionalDirectGeoString.describe("Alias for latColumn"),
+  lon: optionalDirectGeoString.describe("Alias for lonColumn"),
+  lng: optionalDirectGeoString.describe("Alias for lonColumn"),
+  longitude: optionalDirectGeoString.describe("Alias for lonColumn"),
 };
 
 /** Direct MCP center, radius, and unit registration fields for `sqlite_geo_nearby`. */
@@ -206,7 +226,7 @@ export const directGeoNearbyCenterAndRadiusFields = {
   ...directGeoUnitFields,
 };
 
-/** Direct MCP limit registration fields for `sqlite_geo_nearby`. */
+/** Direct MCP limit registration fields shared across geo table tools. */
 export const directGeoLimitFields = {
   limit: optionalDirectGeoLimit.describe(
     "Maximum number of results to return (default: 100)",
@@ -220,7 +240,7 @@ export const directGeoLimitFields = {
   max: optionalDirectGeoLimit.describe("Alias for limit"),
 };
 
-/** Direct MCP `returnColumns` registration fields for `sqlite_geo_nearby`. */
+/** Direct MCP `returnColumns` registration fields for `sqlite_geo_nearby` and `sqlite_geo_bounding_box`. */
 export const directGeoReturnColumnsFields = {
   returnColumns: optionalDirectGeoColList.describe(
     "Optional list of columns to return",
@@ -234,4 +254,62 @@ export const directGeoReturnColumnsFields = {
   fields: optionalDirectGeoColList.describe("Alias for returnColumns"),
   columnNames: optionalDirectGeoColList.describe("Alias for returnColumns"),
   column_names: optionalDirectGeoColList.describe("Alias for returnColumns"),
+};
+
+/** Direct MCP bounding box coordinate and shorthand registration fields for `sqlite_geo_bounding_box`. */
+export const directGeoBoundsFields = {
+  minLat: optionalDirectGeoLat.describe("Minimum latitude (must be <= maxLat)"),
+  min_lat: optionalDirectGeoLat.describe("Alias for minLat"),
+  minLatitude: optionalDirectGeoLat.describe("Alias for minLat"),
+  min_latitude: optionalDirectGeoLat.describe("Alias for minLat"),
+  south: optionalDirectGeoLat.describe("Alias for minLat"),
+  maxLat: optionalDirectGeoLat.describe("Maximum latitude (must be >= minLat)"),
+  max_lat: optionalDirectGeoLat.describe("Alias for maxLat"),
+  maxLatitude: optionalDirectGeoLat.describe("Alias for maxLat"),
+  max_latitude: optionalDirectGeoLat.describe("Alias for maxLat"),
+  north: optionalDirectGeoLat.describe("Alias for maxLat"),
+  minLon: optionalDirectGeoLon.describe(
+    "Minimum longitude (can be > maxLon to cross antimeridian)",
+  ),
+  min_lon: optionalDirectGeoLon.describe("Alias for minLon"),
+  minLng: optionalDirectGeoLon.describe("Alias for minLon"),
+  min_lng: optionalDirectGeoLon.describe("Alias for minLon"),
+  minLongitude: optionalDirectGeoLon.describe("Alias for minLon"),
+  min_longitude: optionalDirectGeoLon.describe("Alias for minLon"),
+  west: optionalDirectGeoLon.describe("Alias for minLon"),
+  maxLon: optionalDirectGeoLon.describe("Maximum longitude"),
+  max_lon: optionalDirectGeoLon.describe("Alias for maxLon"),
+  maxLng: optionalDirectGeoLon.describe("Alias for maxLon"),
+  max_lng: optionalDirectGeoLon.describe("Alias for maxLon"),
+  maxLongitude: optionalDirectGeoLon.describe("Alias for maxLon"),
+  max_longitude: optionalDirectGeoLon.describe("Alias for maxLon"),
+  east: optionalDirectGeoLon.describe("Alias for maxLon"),
+  bounds: z
+    .unknown()
+    .optional()
+    .describe(
+      "Bounding box shorthand ([minLat, maxLat, minLon, maxLon], 2 corner points, or bounds object)",
+    ),
+  bbox: z.unknown().optional().describe("Alias for bounds"),
+  boundingBox: z.unknown().optional().describe("Alias for bounds"),
+  bounding_box: z.unknown().optional().describe("Alias for bounds"),
+};
+
+/** Direct MCP grid size and cluster limit registration fields for `sqlite_geo_cluster`. */
+export const directGeoClusterSpecificFields = {
+  gridSize: optionalDirectGeoGridSize.describe(
+    "Grid size in degrees (default: 0.1)",
+  ),
+  grid_size: optionalDirectGeoGridSize.describe("Alias for gridSize"),
+  cellSize: optionalDirectGeoGridSize.describe("Alias for gridSize"),
+  cell_size: optionalDirectGeoGridSize.describe("Alias for gridSize"),
+  grid: optionalDirectGeoGridSize.describe("Alias for gridSize"),
+  size: optionalDirectGeoGridSize.describe("Alias for gridSize"),
+  resolution: optionalDirectGeoGridSize.describe("Alias for gridSize"),
+  step: optionalDirectGeoGridSize.describe("Alias for gridSize"),
+  degree: optionalDirectGeoGridSize.describe("Alias for gridSize"),
+  degrees: optionalDirectGeoGridSize.describe("Alias for gridSize"),
+  ...directGeoLimitFields,
+  maxClusters: optionalDirectGeoLimit.describe("Alias for limit"),
+  max_clusters: optionalDirectGeoLimit.describe("Alias for limit"),
 };
