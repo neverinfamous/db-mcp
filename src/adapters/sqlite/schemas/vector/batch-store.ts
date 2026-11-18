@@ -165,7 +165,12 @@ export const VectorBatchStorePostPreprocessSchema = z
   .strict();
 
 export const VectorBatchStoreValidationSchema = z.preprocess(
-  normalizeBatchStoreInput,
+  (val) => normalizeBatchStoreInput(val, true),
+  VectorBatchStorePostPreprocessSchema,
+);
+
+export const VectorBatchStoreDirectValidationSchema = z.preprocess(
+  (val) => normalizeBatchStoreInput(val, false),
   VectorBatchStorePostPreprocessSchema,
 );
 

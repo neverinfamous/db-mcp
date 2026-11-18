@@ -421,8 +421,8 @@ export const applyVectorTableScope = (
   return record;
 };
 
-export const normalizeVectorWhereFields = (val: unknown): unknown => {
-  const scoped = applyVectorTableScope(val);
+export const normalizeVectorWhereFields = (val: unknown, isCodeMode = true): unknown => {
+  const scoped = applyVectorTableScope(val, isCodeMode);
   if (typeof scoped !== "object" || scoped === null || Array.isArray(scoped)) {
     return scoped;
   }

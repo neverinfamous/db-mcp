@@ -42,6 +42,7 @@ import {
   VECTOR_SEARCH_ALIASES,
   VectorSearchSchema,
   VectorSearchValidationSchema,
+  VectorSearchDirectValidationSchema,
   VectorSearchOutputSchema,
 } from "../../schemas/vector.js";
 
@@ -76,23 +77,33 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: VectorSearchOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Vector Search"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const queryParams: unknown[] = [];
       let explicitSchema: string | undefined;
       try {
+        const isCodeMode = context.isCodeMode === true;
         explicitSchema = extractExplicitVectorSchema(
           params,
           (p) => unwrapVectorTupleOrMapParams(p, "search", "table"),
           VECTOR_SEARCH_ALIASES,
+          isCodeMode,
         );
-        const input = VectorSearchValidationSchema.parse(params);
+        const input = (
+          isCodeMode
+            ? VectorSearchValidationSchema
+            : VectorSearchDirectValidationSchema
+        ).parse(params);
         if (input.queryVector.length === 0) {
           throw new ValidationError(
             "queryVector is required and must be a non-empty array of numbers",
           );
         }
 
-        let resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        let resolvedTable = await resolveVectorTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         let table = resolvedTable.safeTable;
         let vectorColumn = await resolveVectorColumn(
           adapter,
@@ -106,7 +117,7 @@ export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
         let vecColExists = true;
         try {
           let dims = await validateDimensions(adapter, input.table, table, rawVectorCol);
-          if (!dims.tableExists || !dims.vecColExists) {
+          if (isCodeMode && (!dims.tableExists || !dims.vecColExists)) {
             const swapped = await tryResolveSwappedAttachedStoreTarget(
               adapter,
               resolvedTable,

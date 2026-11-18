@@ -352,15 +352,26 @@ export const VectorSearchPostPreprocessSchema = z
   })
   .strict();
 
-export const VectorSearchValidationSchema = z.preprocess(
-  (val) =>
-    preprocessStrictVectorWhereParams(val, {
-      aliasMap: VECTOR_SEARCH_ALIASES,
-      methodName: "search",
-      allowedBinaryKeys: SEARCH_ALLOWED_BINARY_KEYS,
-    }),
-  VectorSearchPostPreprocessSchema,
-);
+function createVectorSearchValidationSchema(
+  isCodeMode: boolean,
+): z.ZodType<z.infer<typeof VectorSearchPostPreprocessSchema>> {
+  return z.preprocess(
+    (val) =>
+      preprocessStrictVectorWhereParams(val, {
+        aliasMap: VECTOR_SEARCH_ALIASES,
+        methodName: "search",
+        allowedBinaryKeys: SEARCH_ALLOWED_BINARY_KEYS,
+        isCodeMode,
+      }),
+    VectorSearchPostPreprocessSchema,
+  );
+}
+
+export const VectorSearchValidationSchema =
+  createVectorSearchValidationSchema(true);
+
+export const VectorSearchDirectValidationSchema =
+  createVectorSearchValidationSchema(false);
 
 export type VectorSearchInput = z.infer<
   typeof VectorSearchPostPreprocessSchema

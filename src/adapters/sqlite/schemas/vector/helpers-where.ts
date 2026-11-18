@@ -110,12 +110,14 @@ export function preprocessStrictVectorWhereParams(
     aliasMap: Record<string, string>;
     methodName: "search" | "count" | "stats";
     allowedBinaryKeys?: ReadonlySet<string>;
+    isCodeMode?: boolean;
   },
 ): unknown {
   const cleanVal = stripInternalConditionMapMarker(val);
   if (cleanVal === INVALID_VECTOR_INPUT) {
     return INVALID_VECTOR_INPUT;
   }
+  const isCodeMode = options.isCodeMode ?? true;
   return preprocessStrictVectorParams(cleanVal, {
     aliasMap: options.aliasMap,
     unwrap: (input) =>
@@ -125,8 +127,11 @@ export function preprocessStrictVectorWhereParams(
     ...(options.allowedBinaryKeys !== undefined
       ? { allowedBinaryKeys: options.allowedBinaryKeys }
       : {}),
+    ...(options.isCodeMode !== undefined
+      ? { isCodeMode: options.isCodeMode }
+      : {}),
     postUnwrapNormalize: (record) => {
-      const normalized = normalizeVectorWhereFields(record);
+      const normalized = normalizeVectorWhereFields(record, isCodeMode);
       if (!isPlainZeroArgObject(normalized)) {
         return normalized;
       }

@@ -271,7 +271,10 @@ function synthesizeTopLevelBatchItems(obj: Record<string, unknown>): void {
  * safety, unwraps tuples/Maps/Sets/JSON, resolves and cleans aliases, synthesizes
  * top-level single/dictionary items without hiding extra unknown keys, and validates items.
  */
-export const normalizeBatchStoreInput = (val: unknown): unknown => {
+export const normalizeBatchStoreInput = (
+  val: unknown,
+  isCodeMode = true,
+): unknown => {
   const candidate = tryParseJsonStructured(val);
   if (
     isVectorTypedArrayOrBinary(candidate) ||
@@ -298,7 +301,7 @@ export const normalizeBatchStoreInput = (val: unknown): unknown => {
     return INVALID_VECTOR_INPUT;
   }
 
-  const scoped = applyVectorTableScope(movedAfter);
+  const scoped = applyVectorTableScope(movedAfter, isCodeMode);
   const movedFinal = resolveAliasesMoved(scoped, VECTOR_BATCH_STORE_ALIASES);
   if (
     isVectorTypedArrayOrBinary(movedFinal) ||
@@ -318,7 +321,9 @@ export const normalizeBatchStoreInput = (val: unknown): unknown => {
   }
 
   const obj = Object.fromEntries(Object.entries(cleaned));
-  synthesizeTopLevelBatchItems(obj);
+  if (isCodeMode) {
+    synthesizeTopLevelBatchItems(obj);
+  }
 
   for (const [k, v] of Object.entries(obj)) {
     if (k === "items") continue;

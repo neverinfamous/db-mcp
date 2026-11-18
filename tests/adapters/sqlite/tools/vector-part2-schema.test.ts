@@ -15,8 +15,10 @@ import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   VectorBatchStoreSchema,
   VectorBatchStoreValidationSchema,
+  VectorBatchStoreDirectValidationSchema,
   VectorSearchSchema,
   VectorSearchValidationSchema,
+  VectorSearchDirectValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
 import type {
   RequestContext,
@@ -960,5 +962,180 @@ describe("Vector Part 2 Dual Schema, Strict Validation & Domain Audit", () => {
     } finally {
       await wasmAdapter.disconnect();
     }
+  });
+
+  it("gates Code Mode swapping, JSON-in-table, flat-item synthesis, and omitted-table heuristics behind isCodeMode while validating Direct MCP literally", async () => {
+    await callMcp("sqlite_vector_create_table", {
+      tableName: "strict_part2_vecs",
+      dimensions: 3,
+      idType: "INTEGER",
+    });
+
+    // Direct schema rejects omitted table with dotted vectorColumn and flat-item synthesis
+    expect(
+      VectorBatchStoreDirectValidationSchema.safeParse({
+        vectorColumn: "strict_part2_vecs.vector",
+        items: [{ id: 1, vector: [1, 0, 0] }],
+      }).success,
+    ).toBe(false);
+    expect(
+      VectorBatchStoreDirectValidationSchema.safeParse({
+        table: "strict_part2_vecs",
+        id: 1,
+        vector: [1, 0, 0],
+      }).success,
+    ).toBe(false);
+    expect(
+      VectorSearchDirectValidationSchema.safeParse({
+        vectorColumn: "strict_part2_vecs.vector",
+        queryVector: [1, 0, 0],
+      }).success,
+    ).toBe(false);
+
+    // Direct MCP batch_store: swapped schema/table, swapped table/idColumn, swapped id/vec cols, JSON-in-table, omitted table
+    const directBatchSwappedSchema = await callMcp("sqlite_vector_batch_store", {
+      table: "main",
+      schema: "strict_part2_vecs",
+      items: [{ id: 1, vector: [1, 0, 0] }],
+    });
+    expect(directBatchSwappedSchema.parsed["success"]).toBe(false);
+    expect(directBatchSwappedSchema.parsed["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directBatchDottedSwapped = await callMcp("sqlite_vector_batch_store", {
+      table: "strict_part2_vecs.main",
+      items: [{ id: 1, vector: [1, 0, 0] }],
+    });
+    expect(directBatchDottedSwapped.parsed["success"]).toBe(false);
+    expect(directBatchDottedSwapped.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directBatchSwappedTarget = await callMcp("sqlite_vector_batch_store", {
+      table: "main",
+      idColumn: "strict_part2_vecs",
+      items: [{ id: 1, vector: [1, 0, 0] }],
+    });
+    expect(directBatchSwappedTarget.parsed["success"]).toBe(false);
+    expect(directBatchSwappedTarget.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directBatchSwappedEmpty = await callMcp("sqlite_vector_batch_store", {
+      table: "main",
+      idColumn: "strict_part2_vecs",
+      items: [],
+    });
+    expect(directBatchSwappedEmpty.parsed["success"]).toBe(false);
+    expect(directBatchSwappedEmpty.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directBatchSwappedCols = await callMcp("sqlite_vector_batch_store", {
+      table: "strict_part2_vecs",
+      idColumn: "vector",
+      vectorColumn: "id",
+      items: [{ id: 1, vector: [1, 0, 0] }],
+    });
+    expect(directBatchSwappedCols.parsed["success"]).toBe(false);
+    expect(directBatchSwappedCols.parsed["code"]).toBe("DATATYPE_MISMATCH");
+
+    const directBatchJsonInTable = await callMcp("sqlite_vector_batch_store", {
+      table: '{"table":"strict_part2_vecs"}',
+      items: [{ id: 1, vector: [1, 0, 0] }],
+    });
+    expect(directBatchJsonInTable.parsed["success"]).toBe(false);
+    expect(directBatchJsonInTable.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directBatchOmittedTable = await callMcp("sqlite_vector_batch_store", {
+      vectorColumn: "strict_part2_vecs.vector",
+      items: [{ id: 1, vector: [1, 0, 0] }],
+    });
+    expect(directBatchOmittedTable.parsed["success"]).toBe(false);
+    expect(directBatchOmittedTable.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    const directBatchFlat = await callDirect("sqlite_vector_batch_store", {
+      table: "strict_part2_vecs",
+      id: 1,
+      vector: [1, 0, 0],
+    });
+    expect(directBatchFlat["success"]).toBe(false);
+    expect(directBatchFlat["code"]).toBe("VALIDATION_ERROR");
+
+    // Direct MCP search: swapped schema/table, swapped table/vectorColumn, JSON-in-table, omitted table
+    const directSearchSwappedSchema = await callMcp("sqlite_vector_search", {
+      table: "main",
+      schema: "strict_part2_vecs",
+      queryVector: [1, 0, 0],
+    });
+    expect(directSearchSwappedSchema.parsed["success"]).toBe(false);
+    expect(directSearchSwappedSchema.parsed["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directSearchDottedSwapped = await callMcp("sqlite_vector_search", {
+      table: "strict_part2_vecs.main",
+      queryVector: [1, 0, 0],
+    });
+    expect(directSearchDottedSwapped.parsed["success"]).toBe(false);
+    expect(directSearchDottedSwapped.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directSearchSwappedTarget = await callMcp("sqlite_vector_search", {
+      table: "main",
+      vectorColumn: "strict_part2_vecs",
+      queryVector: [1, 0, 0],
+    });
+    expect(directSearchSwappedTarget.parsed["success"]).toBe(false);
+    expect(directSearchSwappedTarget.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directSearchJsonInTable = await callMcp("sqlite_vector_search", {
+      table: '{"table":"strict_part2_vecs"}',
+      queryVector: [1, 0, 0],
+    });
+    expect(directSearchJsonInTable.parsed["success"]).toBe(false);
+    expect(directSearchJsonInTable.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directSearchOmittedTable = await callMcp("sqlite_vector_search", {
+      vectorColumn: "strict_part2_vecs.vector",
+      queryVector: [1, 0, 0],
+    });
+    expect(directSearchOmittedTable.parsed["success"]).toBe(false);
+    expect(directSearchOmittedTable.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    // Code Mode: positional/swapped/omitted-table/flat-item heuristics remain active when isCodeMode === true
+    const api = createSqliteApi(adapter.getToolDefinitions() as ToolDefinition[]);
+
+    const cmSwappedCols = (await api.vector.batchStore({
+      table: "strict_part2_vecs",
+      idColumn: "vector",
+      vectorColumn: "id",
+      items: [{ id: 1, vector: [1, 0, 0] }],
+    })) as Record<string, unknown>;
+    expect(cmSwappedCols).toEqual({ success: true, stored: 1, dimensions: 3 });
+
+    const cmOmittedTable = (await api.vector.batchStore({
+      vectorColumn: "strict_part2_vecs.vector",
+      items: [{ id: 2, vector: [0, 1, 0] }],
+    })) as Record<string, unknown>;
+    expect(cmOmittedTable).toEqual({ success: true, stored: 1, dimensions: 3 });
+
+    const cmFlat = (await api.vector.batchStore({
+      table: "strict_part2_vecs",
+      id: 3,
+      vector: [0, 0, 1],
+    })) as Record<string, unknown>;
+    expect(cmFlat).toEqual({ success: true, stored: 1, dimensions: 3 });
+
+    const cmSearchSwapped = (await api.vector.search({
+      table: "main",
+      vectorColumn: "strict_part2_vecs",
+      queryVector: [0, 1, 0],
+      limit: 1,
+    })) as Record<string, unknown>;
+    expect(cmSearchSwapped["success"]).toBe(true);
+    expect(
+      (cmSearchSwapped["rows"] as Record<string, unknown>[])[0]?.["id"],
+    ).toBe(2);
+
+    const cmSearchOmitted = (await api.vector.search({
+      vectorColumn: "strict_part2_vecs.vector",
+      queryVector: [0, 0, 1],
+      limit: 1,
+    })) as Record<string, unknown>;
+    expect(cmSearchOmitted["success"]).toBe(true);
+    expect(
+      (cmSearchOmitted["rows"] as Record<string, unknown>[])[0]?.["id"],
+    ).toBe(3);
   });
 });

@@ -37,6 +37,7 @@ import {
   VECTOR_BATCH_STORE_ALIASES,
   VectorBatchStoreSchema,
   VectorBatchStoreValidationSchema,
+  VectorBatchStoreDirectValidationSchema,
   VectorBatchStoreOutputSchema,
 } from "../../schemas/vector.js";
 
@@ -65,17 +66,27 @@ export function createVectorBatchStoreTool(
     outputSchema: VectorBatchStoreOutputSchema,
     requiredScopes: ["write"],
     annotations: write("Batch Store Vectors"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       let explicitSchema: string | undefined;
       try {
+        const isCodeMode = context.isCodeMode === true;
         explicitSchema = extractExplicitVectorSchema(
           params,
           (p) => unwrapVectorTupleOrMapParams(p, "batchStore", "table"),
           VECTOR_BATCH_STORE_ALIASES,
+          isCodeMode,
         );
-        const input = VectorBatchStoreValidationSchema.parse(params);
+        const input = (
+          isCodeMode
+            ? VectorBatchStoreValidationSchema
+            : VectorBatchStoreDirectValidationSchema
+        ).parse(params);
 
-        let resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        let resolvedTable = await resolveVectorTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         let table = resolvedTable.safeTable;
         let idColumn = await resolveVectorColumn(
           adapter,
@@ -108,56 +119,66 @@ export function createVectorBatchStoreTool(
           try {
             await checkEmptyTarget();
           } catch (emptyErr: unknown) {
-            const emptyDims = await validateDimensions(
-              adapter,
-              input.table,
-              table,
-              rawVectorCol,
-              rawIdCol,
-            );
-            if (
-              emptyDims.tableExists &&
-              !emptyDims.idColExists &&
-              emptyDims.vecColExists &&
-              emptyDims.hasStandardVectorCol &&
-              rawIdCol.toLowerCase() === "id" &&
-              rawVectorCol.toLowerCase() !== "vector"
-            ) {
-              idColumn = vectorColumn;
-              rawIdCol = rawVectorCol;
-              vectorColumn = quoteSingleIdentifier("vector");
-              rawVectorCol = "vector";
-              await checkEmptyTarget();
-            } else {
-              const swapped = await tryResolveSwappedAttachedStoreTarget(
+            if (isCodeMode) {
+              const emptyDims = await validateDimensions(
                 adapter,
-                resolvedTable,
-                rawIdCol,
+                input.table,
+                table,
                 rawVectorCol,
+                rawIdCol,
               );
-              if (swapped) {
-                resolvedTable = swapped.resolvedTable;
-                table = resolvedTable.safeTable;
-                idColumn = swapped.idColumn;
-                vectorColumn = swapped.vectorColumn;
-                rawIdCol = swapped.rawIdCol;
-                rawVectorCol = swapped.rawVectorCol;
-                if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
-                  throw new ValidationError(
-                    "idColumn and vectorColumn cannot refer to the same column",
-                    "INVALID_IDENTIFIER",
+              if (
+                emptyDims.tableExists &&
+                !emptyDims.idColExists &&
+                emptyDims.vecColExists &&
+                emptyDims.hasStandardVectorCol &&
+                rawIdCol.toLowerCase() === "id" &&
+                rawVectorCol.toLowerCase() !== "vector"
+              ) {
+                idColumn = vectorColumn;
+                rawIdCol = rawVectorCol;
+                vectorColumn = quoteSingleIdentifier("vector");
+                rawVectorCol = "vector";
+                await checkEmptyTarget();
+              } else {
+                const swapped = await tryResolveSwappedAttachedStoreTarget(
+                  adapter,
+                  resolvedTable,
+                  rawIdCol,
+                  rawVectorCol,
+                );
+                if (swapped) {
+                  resolvedTable = swapped.resolvedTable;
+                  table = resolvedTable.safeTable;
+                  idColumn = swapped.idColumn;
+                  vectorColumn = swapped.vectorColumn;
+                  rawIdCol = swapped.rawIdCol;
+                  rawVectorCol = swapped.rawVectorCol;
+                  if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+                    throw new ValidationError(
+                      "idColumn and vectorColumn cannot refer to the same column",
+                      "INVALID_IDENTIFIER",
+                    );
+                  }
+                  await checkEmptyTarget();
+                } else if (emptyErr instanceof ResourceNotFoundError) {
+                  throw emptyErr;
+                } else {
+                  throw new ResourceNotFoundError(
+                    `Table '${input.table}' does not exist`,
+                    "TABLE_NOT_FOUND",
+                    { resourceType: "table", resourceName: input.table },
                   );
                 }
-                await checkEmptyTarget();
-              } else if (emptyErr instanceof ResourceNotFoundError) {
-                throw emptyErr;
-              } else {
-                throw new ResourceNotFoundError(
-                  `Table '${input.table}' does not exist`,
-                  "TABLE_NOT_FOUND",
-                  { resourceType: "table", resourceName: input.table },
-                );
               }
+            } else if (emptyErr instanceof ResourceNotFoundError) {
+              throw emptyErr;
+            } else {
+              throw new ResourceNotFoundError(
+                `Table '${input.table}' does not exist`,
+                "TABLE_NOT_FOUND",
+                { resourceType: "table", resourceName: input.table },
+              );
             }
           }
           return { success: true, stored: 0, message: "No items provided" };
@@ -174,6 +195,7 @@ export function createVectorBatchStoreTool(
             rawIdCol,
             rawVectorCol,
           },
+          isCodeMode,
         );
         resolvedTable = resolved.resolvedTable;
         table = resolved.table;

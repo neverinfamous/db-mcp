@@ -30,6 +30,7 @@ import {
 export async function resolveVectorTableTarget(
   adapter: SqliteAdapter,
   tableName: string,
+  isCodeMode = true,
 ): Promise<{ safeTable: string; schema?: string; table: string }> {
   const trimmedTable = tableName.trim();
   const rawUnquoted = unquoteIdentifier(trimmedTable);
@@ -46,7 +47,11 @@ export async function resolveVectorTableTarget(
       throw new InvalidIdentifierError(tableName, "Schema name cannot be empty");
     }
     try {
-      const resolved = await resolveConvenienceTableTarget(adapter, trimmedTable);
+      const resolved = await resolveConvenienceTableTarget(
+        adapter,
+        trimmedTable,
+        isCodeMode,
+      );
       return {
         safeTable: resolved.safeTable,
         ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
@@ -63,7 +68,11 @@ export async function resolveVectorTableTarget(
     quoteSingleIdentifier(parsed.schema);
     quoteSingleIdentifier(parsed.table);
     try {
-      const resolved = await resolveConvenienceTableTarget(adapter, trimmedTable);
+      const resolved = await resolveConvenienceTableTarget(
+        adapter,
+        trimmedTable,
+        isCodeMode,
+      );
       return {
         safeTable: resolved.safeTable,
         ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
@@ -106,7 +115,11 @@ export async function resolveVectorTableTarget(
           }
         }
       } else {
-        const resolved = await resolveConvenienceTableTarget(adapter, trimmedTable);
+        const resolved = await resolveConvenienceTableTarget(
+          adapter,
+          trimmedTable,
+          isCodeMode,
+        );
         return {
           safeTable: resolved.safeTable,
           ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
