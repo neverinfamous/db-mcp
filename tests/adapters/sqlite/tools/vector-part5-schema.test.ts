@@ -14,6 +14,7 @@ import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   VectorDimensionsSchema,
   VectorDimensionsValidationSchema,
+  VectorDimensionsDirectValidationSchema,
   VectorNormalizeSchema,
   VectorNormalizeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
@@ -749,5 +750,144 @@ describe("Vector Part 5 Dual Schema, Strict Validation & Domain Audit", () => {
     >;
     expect(cmNormEmpty["success"]).toBe(false);
     expect(cmNormEmpty["code"]).toBe("VALIDATION_ERROR");
+  });
+
+  it("gates Code Mode swapping, JSON-in-table, dotted table.column splitting, and omitted-table heuristics behind isCodeMode while validating Direct MCP literally", async () => {
+    await callDirect("sqlite_vector_create_table", {
+      tableName: "strict_dim_vecs",
+      dimensions: 4,
+      idType: "INTEGER",
+    });
+    await callDirect("sqlite_vector_store", {
+      table: "strict_dim_vecs",
+      id: 1,
+      vector: [1, 0, 0, 0],
+    });
+    await adapter.executeWriteQuery(
+      "CREATE TABLE custom_emb_dims (id INTEGER PRIMARY KEY, embedding TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO custom_emb_dims VALUES (1, '[0.1, 0.2, 0.3]')",
+    );
+
+    // Direct validation schema rejects omitted table with dotted vectorColumn
+    expect(
+      VectorDimensionsDirectValidationSchema.safeParse({
+        vectorColumn: "strict_dim_vecs.vector",
+      }).success,
+    ).toBe(false);
+
+    // Direct MCP sqlite_vector_dimensions rejects Code Mode heuristic inputs literally
+    const directSwappedSchema = await callMcp("sqlite_vector_dimensions", {
+      table: "main",
+      schema: "strict_dim_vecs",
+    });
+    expect(directSwappedSchema.parsed["success"]).toBe(false);
+    expect(directSwappedSchema.parsed["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directDottedSwapped = await callMcp("sqlite_vector_dimensions", {
+      table: "strict_dim_vecs.main",
+    });
+    expect(directDottedSwapped.parsed["success"]).toBe(false);
+    expect(directDottedSwapped.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directDottedSplit = await callMcp("sqlite_vector_dimensions", {
+      table: "custom_emb_dims.embedding",
+    });
+    expect(directDottedSplit.parsed["success"]).toBe(false);
+    expect(directDottedSplit.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directJsonInTable = await callMcp("sqlite_vector_dimensions", {
+      table: '{"table":"strict_dim_vecs"}',
+    });
+    expect(directJsonInTable.parsed["success"]).toBe(false);
+    expect(directJsonInTable.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directJsonInTableWithSchema = await callMcp(
+      "sqlite_vector_dimensions",
+      {
+        table: '{"table":"strict_dim_vecs","schema":"missing_db"}',
+      },
+    );
+    expect(directJsonInTableWithSchema.parsed["success"]).toBe(false);
+    expect(directJsonInTableWithSchema.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directOmittedTable = await callMcp("sqlite_vector_dimensions", {
+      vectorColumn: "custom_emb_dims.embedding",
+    });
+    expect(directOmittedTable.parsed["success"]).toBe(false);
+    expect(directOmittedTable.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    const directSwappedTarget = await callMcp("sqlite_vector_dimensions", {
+      table: "main",
+      vectorColumn: "strict_dim_vecs",
+    });
+    expect(directSwappedTarget.parsed["success"]).toBe(false);
+    expect(directSwappedTarget.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directSchemaAsVecCol = await callMcp("sqlite_vector_dimensions", {
+      table: "strict_dim_vecs",
+      vectorColumn: "main",
+    });
+    expect(directSchemaAsVecCol.parsed["success"]).toBe(false);
+    expect(directSchemaAsVecCol.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+    // Literal dotted tables and table-prefixed columns still work in Direct MCP
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "dot.dim_tbl" ("dot.dim_tbl.vec" TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      'INSERT INTO "dot.dim_tbl" VALUES (\'[1, 2, 3, 4, 5]\')',
+    );
+    const directLiteralDotted = await callMcp("sqlite_vector_dimensions", {
+      table: "dot.dim_tbl",
+      vectorColumn: "dot.dim_tbl.vec",
+    });
+    expect(directLiteralDotted.isError).toBe(false);
+    expect(directLiteralDotted.parsed).toEqual({
+      success: true,
+      dimensions: 5,
+    });
+
+    // Code Mode retains swapped, dotted-split, JSON-in-table, and omitted-table heuristics
+    const api = createSqliteApi(adapter.getToolDefinitions());
+
+    const cmSwappedSchema = await api.vector.dimensions({
+      table: "main",
+      schema: "strict_dim_vecs",
+    });
+    expect(cmSwappedSchema).toEqual({ success: true, dimensions: 4 });
+
+    const cmDottedSwapped = await api.vector.dimensions({
+      table: "strict_dim_vecs.main",
+    });
+    expect(cmDottedSwapped).toEqual({ success: true, dimensions: 4 });
+
+    const cmDottedSplit = await api.vector.dimensions({
+      table: "custom_emb_dims.embedding",
+    });
+    expect(cmDottedSplit).toEqual({ success: true, dimensions: 3 });
+
+    const cmJsonInTable = await api.vector.dimensions({
+      table: '{"table":"strict_dim_vecs"}',
+    });
+    expect(cmJsonInTable).toEqual({ success: true, dimensions: 4 });
+
+    const cmOmittedTable = await api.vector.dimensions({
+      vectorColumn: "custom_emb_dims.embedding",
+    });
+    expect(cmOmittedTable).toEqual({ success: true, dimensions: 3 });
+
+    const cmSwappedTarget = await api.vector.dimensions({
+      table: "main",
+      vectorColumn: "strict_dim_vecs",
+    });
+    expect(cmSwappedTarget).toEqual({ success: true, dimensions: 4 });
+
+    const cmSchemaAsVecCol = await api.vector.dimensions({
+      table: "strict_dim_vecs",
+      vectorColumn: "main",
+    });
+    expect(cmSchemaAsVecCol).toEqual({ success: true, dimensions: 4 });
   });
 });

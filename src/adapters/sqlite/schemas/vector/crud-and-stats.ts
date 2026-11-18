@@ -106,40 +106,51 @@ const DIMENSIONS_ALLOWED_BINARY_KEYS = new Set<string>();
 /**
  * Full preprocessing + strict validation schema for sqlite_vector_dimensions handlers and Code Mode.
  */
-export const VectorDimensionsValidationSchema = z.preprocess(
-  (val) =>
-    preprocessStrictVectorParams(val, {
-      aliasMap: VECTOR_DIMENSIONS_ALIASES,
-      unwrap: (input) =>
-        unwrapVectorTupleOrMapParams(input, "dimensions", "table"),
-      allowedBinaryKeys: DIMENSIONS_ALLOWED_BINARY_KEYS,
-      postUnwrapNormalize: (record) => {
-        const scoped = applyVectorTableScope(record);
-        if (
-          typeof scoped !== "object" ||
-          scoped === null ||
-          Array.isArray(scoped)
-        ) {
-          return scoped;
-        }
-        // [INVARIANT]: Strip consumed valid string/nullish schema keys before .strict() validation;
-        // preserve non-string/non-nullish schema values so strict schema rejects invalid types.
-        return Object.fromEntries(
-          Object.entries(scoped).filter(([key, value]) => {
-            if (key !== "schema") {
-              return true;
-            }
-            return (
-              value !== undefined &&
-              value !== null &&
-              typeof value !== "string"
-            );
-          }),
-        );
-      },
-    }),
-  VectorDimensionsPostPreprocessSchema,
-);
+function createVectorDimensionsValidationSchema(
+  isCodeMode: boolean,
+): z.ZodType<z.infer<typeof VectorDimensionsPostPreprocessSchema>> {
+  return z.preprocess(
+    (val) =>
+      preprocessStrictVectorParams(val, {
+        aliasMap: VECTOR_DIMENSIONS_ALIASES,
+        unwrap: (input) =>
+          unwrapVectorTupleOrMapParams(input, "dimensions", "table"),
+        allowedBinaryKeys: DIMENSIONS_ALLOWED_BINARY_KEYS,
+        isCodeMode,
+        postUnwrapNormalize: (record) => {
+          const scoped = applyVectorTableScope(record, isCodeMode);
+          if (
+            typeof scoped !== "object" ||
+            scoped === null ||
+            Array.isArray(scoped)
+          ) {
+            return scoped;
+          }
+          // [INVARIANT]: Strip consumed valid string/nullish schema keys before .strict() validation;
+          // preserve non-string/non-nullish schema values so strict schema rejects invalid types.
+          return Object.fromEntries(
+            Object.entries(scoped).filter(([key, value]) => {
+              if (key !== "schema") {
+                return true;
+              }
+              return (
+                value !== undefined &&
+                value !== null &&
+                typeof value !== "string"
+              );
+            }),
+          );
+        },
+      }),
+    VectorDimensionsPostPreprocessSchema,
+  );
+}
+
+export const VectorDimensionsValidationSchema =
+  createVectorDimensionsValidationSchema(true);
+
+export const VectorDimensionsDirectValidationSchema =
+  createVectorDimensionsValidationSchema(false);
 
 export type VectorDimensionsInput = z.infer<
   typeof VectorDimensionsPostPreprocessSchema

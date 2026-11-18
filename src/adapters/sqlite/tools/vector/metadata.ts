@@ -35,6 +35,7 @@ import {
   VectorDistanceValidationSchema,
   VectorDimensionsSchema,
   VectorDimensionsValidationSchema,
+  VectorDimensionsDirectValidationSchema,
   VECTOR_DIMENSIONS_ALIASES,
   extractExplicitVectorSchema,
 } from "../../schemas/vector.js";
@@ -60,16 +61,22 @@ export function createVectorDimensionsTool(
     outputSchema: VectorDimensionsOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Vector Dimensions"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const explicitSchema = extractExplicitVectorSchema(
         params,
         (input) => unwrapVectorTupleOrMapParams(input, "dimensions", "table"),
         VECTOR_DIMENSIONS_ALIASES,
+        isCodeMode,
       );
       try {
-        const input = VectorDimensionsValidationSchema.parse(params);
+        const input = (
+          isCodeMode
+            ? VectorDimensionsValidationSchema
+            : VectorDimensionsDirectValidationSchema
+        ).parse(params);
 
-        // Validate table and column exist before returning inferred dimensions (supports literal dotted tables, quoted/qualified columns, and positional schema+table)
+        // Validate table and column exist before returning inferred dimensions (supports literal dotted tables, quoted/qualified columns, and positional schema+table in Code Mode)
         const {
           resolvedTable,
           rawVectorCol: resolvedRawCol,
@@ -79,6 +86,7 @@ export function createVectorDimensionsTool(
           input.table,
           input.vectorColumn,
           "vector",
+          isCodeMode,
         );
         const rawVectorCol = resolvedRawCol ?? unquoteIdentifier(input.vectorColumn);
 
