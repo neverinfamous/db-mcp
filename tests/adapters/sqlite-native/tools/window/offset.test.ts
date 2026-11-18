@@ -200,7 +200,7 @@ describe("Window Function Tools - Offset", () => {
           where: { "cat.name": "A" },
           skip: 1,
         },
-        mockContext,
+        { ...mockContext, isCodeMode: true },
       )) as {
         success: boolean;
         direction: string;

@@ -1054,9 +1054,7 @@ describe("JSON Operations Tools - Utility", () => {
       expect(collAliasInfoRes.success).toBe(true);
       expect(collAliasInfoRes.sampleSize).toBe(1);
 
-      const colOnlyDottedInfoRes = (await tools.get(
-        "sqlite_json_storage_info",
-      )?.({
+      const colOnlyDottedInfoRes = (await api.json["storageInfo"]?.({
         schema: "main",
         column: "strict_info_j11.doc",
       })) as { success: boolean; sampleSize: number };
