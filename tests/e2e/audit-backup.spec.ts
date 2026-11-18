@@ -21,7 +21,7 @@ import {
   createClient,
   getBaseURL,
   callToolAndParse,
-  expectHandlerError,
+  expectSuccess,
 } from "./helpers.js";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
@@ -29,6 +29,10 @@ test.describe.configure({ mode: "serial" });
 
 const BACKUP_PORT_BASE = 3160;
 const sharedDir = join(tmpdir(), "sqlite-backup-e2e-shared");
+
+function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null;
+}
 
 async function waitForSnapshots(
   client: Client,
@@ -79,36 +83,44 @@ test.describe("Audit Log & Backup Integration", () => {
     const TEMP_TABLE = "e2e_backup_truncate";
     const client = await createClient(`http://127.0.0.1:${BACKUP_PORT_BASE}`);
     try {
-      await callToolAndParse(client, "sqlite_create_table", {
+      const createRes = await callToolAndParse(client, "sqlite_create_table", {
         table: TEMP_TABLE,
         columns: [
           { name: "id", type: "INTEGER", primaryKey: true },
           { name: "val", type: "TEXT" },
         ],
       });
+      expectSuccess(createRes);
 
-      await callToolAndParse(client, "sqlite_write_query", {
+      const writeRes = await callToolAndParse(client, "sqlite_write_query", {
         query: `INSERT INTO ${TEMP_TABLE} (val) VALUES ('test_data')`,
       });
+      expectSuccess(writeRes);
 
       // Drop triggers a pre-mutation snapshot
-      await callToolAndParse(client, "sqlite_drop_table", { table: TEMP_TABLE });
+      const dropRes = await callToolAndParse(client, "sqlite_drop_table", { table: TEMP_TABLE });
+      expectSuccess(dropRes);
 
       // Wait for the snapshot to appear
       const listResult = await waitForSnapshots(client, 1);
 
       expect(listResult.success).toBe(true);
       expect(typeof listResult.count).toBe("number");
-      expect(listResult.count as number).toBeGreaterThanOrEqual(1);
+      if (typeof listResult.count === "number") {
+        expect(listResult.count).toBeGreaterThanOrEqual(1);
+      }
 
-      const snapshots = listResult.snapshots as Array<Record<string, unknown>>;
+      const snapshots = Array.isArray(listResult.snapshots)
+        ? listResult.snapshots.filter(isRecord)
+        : [];
       expect(snapshots.length).toBeGreaterThanOrEqual(1);
 
-      const snap = snapshots[snapshots.length - 1]!;
-      expect(snap.tool).toBe("sqlite_drop_table");
-      expect(typeof snap.target).toBe("string");
-      expect(typeof snap.timestamp).toBe("string");
-      expect(typeof snap.filename).toBe("string");
+      const snap = snapshots[snapshots.length - 1];
+      expect(snap).toBeDefined();
+      expect(snap?.["tool"]).toBe("sqlite_drop_table");
+      expect(typeof snap?.["target"]).toBe("string");
+      expect(typeof snap?.["timestamp"]).toBe("string");
+      expect(typeof snap?.["filename"]).toBe("string");
     } finally {
       await client.close();
     }
@@ -118,43 +130,50 @@ test.describe("Audit Log & Backup Integration", () => {
     const TEMP_TABLE = "e2e_backup_diff";
     const client = await createClient(`http://127.0.0.1:${BACKUP_PORT_BASE}`);
     try {
-      await callToolAndParse(client, "sqlite_create_table", {
+      const createRes = await callToolAndParse(client, "sqlite_create_table", {
         table: TEMP_TABLE,
         columns: [
           { name: "id", type: "INTEGER", primaryKey: true },
-          { name: "name", type: "TEXT", notNull: true },
+          { name: "name", type: "TEXT", nullable: false },
         ],
       });
+      expectSuccess(createRes);
 
-      await callToolAndParse(client, "sqlite_drop_table", { table: TEMP_TABLE });
+      const dropRes = await callToolAndParse(client, "sqlite_drop_table", { table: TEMP_TABLE });
+      expectSuccess(dropRes);
 
       const listResult = await waitForSnapshots(client, 2);
       const snapshots = (
-        listResult.snapshots as Array<Record<string, unknown>>
-      ).filter((s) => s.tool === "sqlite_drop_table" && s.target === TEMP_TABLE);
+        Array.isArray(listResult.snapshots)
+          ? listResult.snapshots.filter(isRecord)
+          : []
+      ).filter((s) => s["tool"] === "sqlite_drop_table" && s["target"] === TEMP_TABLE);
       expect(snapshots.length).toBeGreaterThanOrEqual(1);
 
-      const filename = snapshots[0]!.filename as string;
+      const filename = snapshots[0]?.["filename"];
+      expect(typeof filename).toBe("string");
 
       const diffResult = await callToolAndParse(
         client,
         "sqlite_audit_diff_backup",
         {
-          filename,
-          compact: false,
+          filename: typeof filename === "string" ? filename : "",
         },
       );
 
       expect(diffResult.success).toBe(true);
       expect(Array.isArray(diffResult.diffs)).toBe(true);
-      expect((diffResult.diffs as any[]).length).toBeGreaterThanOrEqual(0);
       expect(typeof diffResult.snapshotTimestamp).toBe("string");
       expect(typeof diffResult.snapshotTarget).toBe("string");
 
       // Verify diffs array contains our table modifications
-      const diffs = diffResult.diffs as any[];
-      const tempTableDiffs = diffs.filter(d => d.object === TEMP_TABLE);
+      const diffs = Array.isArray(diffResult.diffs)
+        ? diffResult.diffs.filter(isRecord)
+        : [];
+      expect(diffs.length).toBeGreaterThanOrEqual(0);
+      const tempTableDiffs = diffs.filter((d) => d["object"] === TEMP_TABLE);
       expect(tempTableDiffs.length).toBeGreaterThan(0);
+      expect(tempTableDiffs[0]?.["status"]).toBe("removed");
     } finally {
       await client.close();
     }
@@ -164,32 +183,45 @@ test.describe("Audit Log & Backup Integration", () => {
     const TEMP_TABLE = "e2e_backup_restore";
     const client = await createClient(`http://127.0.0.1:${BACKUP_PORT_BASE}`);
     try {
-      await callToolAndParse(client, "sqlite_create_table", {
+      const createRes = await callToolAndParse(client, "sqlite_create_table", {
         table: TEMP_TABLE,
         columns: [
           { name: "id", type: "INTEGER", primaryKey: true },
           { name: "data", type: "TEXT" },
         ],
       });
+      expectSuccess(createRes);
 
-      await callToolAndParse(client, "sqlite_drop_table", { table: TEMP_TABLE });
+      const dropRes = await callToolAndParse(client, "sqlite_drop_table", { table: TEMP_TABLE });
+      expectSuccess(dropRes);
 
       const listResult = await waitForSnapshots(client, 3);
       const snapshots = (
-        listResult.snapshots as Array<Record<string, unknown>>
-      ).filter((s) => s.tool === "sqlite_drop_table" && s.target === TEMP_TABLE);
-      const filename = snapshots[0]!.filename as string;
+        Array.isArray(listResult.snapshots)
+          ? listResult.snapshots.filter(isRecord)
+          : []
+      ).filter((s) => s["tool"] === "sqlite_drop_table" && s["target"] === TEMP_TABLE);
+      expect(snapshots.length).toBeGreaterThanOrEqual(1);
+      const filename = snapshots[0]?.["filename"];
+      expect(typeof filename).toBe("string");
 
       const restoreResult = await callToolAndParse(
         client,
         "sqlite_audit_restore_backup",
-        { filename, dryRun: true },
+        {
+          filename: typeof filename === "string" ? filename : "",
+          dryRun: true,
+        },
       );
 
       expect(restoreResult.success).toBe(true);
       expect(restoreResult.dryRun).toBe(true);
       expect(typeof restoreResult.ddl).toBe("string");
-      expect((restoreResult.ddl as string).length).toBeGreaterThan(0);
+      if (typeof restoreResult.ddl === "string") {
+        expect(restoreResult.ddl.length).toBeGreaterThan(0);
+        expect(restoreResult.ddl).toContain("CREATE TABLE");
+        expect(restoreResult.ddl).toContain(TEMP_TABLE);
+      }
 
       const descResult = await callToolAndParse(client, "sqlite_describe_table", {
         table: TEMP_TABLE,
@@ -205,7 +237,12 @@ test.describe("Audit Log & Backup Integration", () => {
     try {
       const listRes = await client.callTool({ name: "sqlite_audit_list_backups", arguments: {} });
       expect(listRes.isError).toBe(true);
-      expect((listRes.content[0] as any).text).toContain("not found");
+      const firstContent = Array.isArray(listRes.content) ? listRes.content[0] : undefined;
+      expect(isRecord(firstContent)).toBe(true);
+      if (isRecord(firstContent)) {
+        expect(typeof firstContent["text"]).toBe("string");
+        expect(firstContent["text"]).toContain("not found");
+      }
 
       const diffRes = await client.callTool({ name: "sqlite_audit_diff_backup", arguments: { filename: "fake.snapshot.json.gz" } });
       expect(diffRes.isError).toBe(true);
