@@ -3,7 +3,10 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { UpsertValidationSchema } from "../../schemas/core.js";
+import {
+  UpsertCodeModeValidationSchema,
+  UpsertValidationSchema,
+} from "../../schemas/core.js";
 import {
   UPSERT_ALIAS_MAP,
   resolveSwappedTableSchemaPair,
@@ -54,6 +57,7 @@ export interface UpsertResolvedContext {
 export async function parseAndResolveUpsertContext(
   adapter: SqliteAdapter,
   params: unknown,
+  isCodeMode = false,
 ): Promise<
   | { ok: true; ctx: UpsertResolvedContext }
   | { ok: false; errorResponse: Record<string, unknown> }
@@ -61,12 +65,16 @@ export async function parseAndResolveUpsertContext(
   let input: UpsertNormalizedInput;
   let rawDataKeys: string[];
   try {
-    const aliasedParams = await resolveSwappedTableSchemaPair(
-      params,
-      UPSERT_ALIAS_MAP,
-      () => getDatabaseSchemas(adapter),
-    );
-    const parsed = UpsertValidationSchema.parse(aliasedParams);
+    const aliasedParams = isCodeMode
+      ? await resolveSwappedTableSchemaPair(
+          params,
+          UPSERT_ALIAS_MAP,
+          () => getDatabaseSchemas(adapter),
+        )
+      : params;
+    const parsed = isCodeMode
+      ? UpsertCodeModeValidationSchema.parse(aliasedParams)
+      : UpsertValidationSchema.parse(aliasedParams);
     const rawData = parsed.data ?? parsed.values ?? {};
     rawDataKeys = Object.keys(rawData);
     const definedData: Record<string, unknown> = {};
@@ -103,6 +111,7 @@ export async function parseAndResolveUpsertContext(
   const validationError = await validateConvenienceTableExists(
     adapter,
     input.table,
+    isCodeMode,
   );
   if (validationError && validationError.code !== "TABLE_NOT_FOUND") {
     return { ok: false, errorResponse: { ...validationError, rowsAffected: 0 } };
@@ -146,7 +155,7 @@ export async function parseAndResolveUpsertContext(
 
   let target: { safeTable: string; schema: string; table: string };
   try {
-    target = await resolveConvenienceTableTarget(adapter, input.table);
+    target = await resolveConvenienceTableTarget(adapter, input.table, isCodeMode);
   } catch (error: unknown) {
     return {
       ok: false,
@@ -174,6 +183,7 @@ export async function parseAndResolveUpsertContext(
   const existingCols = await getTableColumnMap(adapter, table, schema);
 
   if (
+    isCodeMode &&
     rawDataKeys.length === 1 &&
     existingCols.size > 0 &&
     /^(?:data|values|row|record|item)$/i.test(rawDataKeys[0] ?? "") &&

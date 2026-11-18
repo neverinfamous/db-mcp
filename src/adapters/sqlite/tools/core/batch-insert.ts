@@ -13,6 +13,7 @@ import { BATCH_INSERT_ALIAS_MAP, resolveSwappedTableSchemaPair } from "../../sch
 
 import {
   BatchInsertSchema,
+  BatchInsertCodeModeValidationSchema,
   BatchInsertValidationSchema,
   WriteQueryOutputSchema,
 } from "../../schemas/core.js";
@@ -42,15 +43,20 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: WriteQueryOutputSchema,
     requiredScopes: ["write"],
     annotations: write("Batch Insert Data"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        const aliasedParams = await resolveSwappedTableSchemaPair(
-          params,
-          BATCH_INSERT_ALIAS_MAP,
-          () => getDatabaseSchemas(adapter),
-        );
-        const parsed = BatchInsertValidationSchema.parse(aliasedParams);
+        const aliasedParams = isCodeMode
+          ? await resolveSwappedTableSchemaPair(
+              params,
+              BATCH_INSERT_ALIAS_MAP,
+              () => getDatabaseSchemas(adapter),
+            )
+          : params;
+        const parsed = isCodeMode
+          ? BatchInsertCodeModeValidationSchema.parse(aliasedParams)
+          : BatchInsertValidationSchema.parse(aliasedParams);
         input = {
           ...parsed,
           rows: parsed.rows ?? [],
@@ -59,7 +65,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
 
-      const validationError = await validateConvenienceTableExists(adapter, input.table);
+      const validationError = await validateConvenienceTableExists(adapter, input.table, isCodeMode);
       if (validationError && validationError.code !== "TABLE_NOT_FOUND") {
         return { ...validationError, rowsAffected: 0 };
       }
@@ -97,7 +103,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
 
       let target: { safeTable: string; schema: string; table: string };
       try {
-        target = await resolveConvenienceTableTarget(adapter, input.table);
+        target = await resolveConvenienceTableTarget(adapter, input.table, isCodeMode);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }

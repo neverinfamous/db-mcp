@@ -8,6 +8,7 @@ import { createSqliteApi } from "../../../../src/codemode/api.js";
 describe("Core Tools - Convenience", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let cmTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -17,11 +18,16 @@ describe("Core Tools - Convenience", () => {
     });
 
     tools = new Map();
+    cmTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const cmContext = { scopes: ["read", "write", "admin"], isCodeMode: true };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      cmTools.set(tool.name, (params) =>
+        tool.handler(params, cmContext as never),
+      );
     }
   });
 
@@ -80,18 +86,35 @@ describe("Core Tools - Convenience", () => {
         "CREATE TABLE batch_conflict (id INTEGER PRIMARY KEY, name TEXT UNIQUE, val REAL)",
       );
 
-      // Initial insert using aliases (name, data, returning string)
+      // Initial insert using aliases (name, data, returning array)
       const resInit = (await tools.get("sqlite_batch_insert")?.({
         name: "batch_conflict",
         data: [
           { "batch_conflict.id": 1, "batch_conflict.name": "Alice", val: 10 },
           { id: 2, name: "Bob", val: 20 },
         ],
-        returning: "batch_conflict.id",
+        returning: ["batch_conflict.id"],
       })) as { success: boolean; rowsAffected: number; rows?: Record<string, unknown>[] };
       expect(resInit.success).toBe(true);
       expect(resInit.rowsAffected).toBe(2);
       expect(resInit.rows).toEqual([{ id: 1 }, { id: 2 }]);
+
+      // Direct MCP rejects string returning and lowercase onConflict; Code Mode accepts them
+      const resDirectStrRet = (await tools.get("sqlite_batch_insert")?.({
+        table: "batch_conflict",
+        rows: [{ id: 99, name: "DirectStrRet", val: 1 }],
+        returning: "id",
+      })) as { success: boolean; code?: string };
+      expect(resDirectStrRet.success).toBe(false);
+      expect(resDirectStrRet.code).toBe("VALIDATION_ERROR");
+
+      const resDirectLowerConflict = (await tools.get("sqlite_batch_insert")?.({
+        table: "batch_conflict",
+        rows: [{ id: 99, name: "DirectLower", val: 1 }],
+        onConflict: "replace",
+      })) as { success: boolean; code?: string };
+      expect(resDirectLowerConflict.success).toBe(false);
+      expect(resDirectLowerConflict.code).toBe("VALIDATION_ERROR");
 
       // onConflict: IGNORE skips duplicate id=1 and inserts id=3
       const resIgnore = (await tools.get("sqlite_batch_insert")?.({
@@ -107,8 +130,8 @@ describe("Core Tools - Convenience", () => {
       expect(resIgnore.rowsAffected).toBe(1);
       expect(resIgnore.rows).toEqual([{ id: 3, name: "Charlie" }]);
 
-      // onConflict: REPLACE overwrites id=2 and inserts id=4
-      const resReplace = (await tools.get("sqlite_batch_insert")?.({
+      // onConflict: REPLACE overwrites id=2 and inserts id=4 (Code Mode accepts lowercase "replace")
+      const resReplace = (await cmTools.get("sqlite_batch_insert")?.({
         table: "batch_conflict",
         rows: [
           { id: 2, name: "Bob Replaced", val: 22 },
@@ -381,17 +404,28 @@ describe("Core Tools - Convenience", () => {
       );
       await tools.get("sqlite_enable_versioning")?.({ table: "upsert_adv" });
 
-      // Table-qualified columns & aliases (name, row, version, string returning)
+      // Table-qualified columns & aliases (name, row, version, array returning)
       const resQual = (await tools.get("sqlite_upsert")?.({
         name: "upsert_adv",
         row: { "upsert_adv.id": 1, "upsert_adv.name": "A", score: 5 },
         conflictColumns: ["upsert_adv.id"],
         updateColumns: ["upsert_adv.name"],
         version: 0,
-        returning: "upsert_adv.name",
+        returning: ["upsert_adv.name"],
       })) as { success: boolean; rows?: Record<string, unknown>[] };
       expect(resQual.success).toBe(true);
       expect(resQual.rows).toEqual([{ name: "A" }]);
+
+      // Direct MCP rejects string returning on sqlite_upsert
+      const resDirectStrRetUpsert = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_adv",
+        data: { id: 1, name: "B" },
+        conflictColumns: ["id"],
+        expectedVersion: 1,
+        returning: "upsert_adv.name",
+      })) as { success: boolean; code?: string };
+      expect(resDirectStrRetUpsert.success).toBe(false);
+      expect(resDirectStrRetUpsert.code).toBe("VALIDATION_ERROR");
 
       // Quoted / table-qualified _version in data or updateColumns must be rejected
       for (const badKey of ["_version", '"_version"', "[_version]", "upsert_adv._version"]) {
@@ -461,10 +495,20 @@ describe("Core Tools - Convenience", () => {
         data: { id: 1, val: "init" },
         conflictColumns: ["id"],
         expectedVersion: 0,
-        returning: "1",
+        returning: true,
       })) as { success: boolean; rows?: Record<string, unknown>[] };
       expect(resUpperIns.success).toBe(true);
       expect(resUpperIns.rows?.[0]).toEqual({ id: 1, val: "init", _VERSION: 1 });
+
+      const resCmStrBoolRet = (await cmTools.get("sqlite_upsert")?.({
+        table: "upsert_upper_ver",
+        data: { id: 2, val: "init2" },
+        conflictColumns: ["id"],
+        expectedVersion: 0,
+        returning: "1",
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resCmStrBoolRet.success).toBe(true);
+      expect(resCmStrBoolRet.rows?.[0]).toEqual({ id: 2, val: "init2", _VERSION: 1 });
 
       const resUpperUpd = (await tools.get("sqlite_upsert")?.({
         table: "upsert_upper_ver",
@@ -519,7 +563,7 @@ describe("Core Tools - Convenience", () => {
         data: { id: 1, val: "v1" },
         conflictColumns: ["id"],
         expectedVersion: 0,
-        returning: " * ",
+        returning: ["*"],
       })) as { success: boolean; rows?: Record<string, unknown>[] };
       expect(resNoDfltIns.success).toBe(true);
       expect(resNoDfltIns.rows?.[0]?.["_version"]).toBe(1);
@@ -538,11 +582,36 @@ describe("Core Tools - Convenience", () => {
         expect(resCorruptRow.code).toBe("CONFIG_ERROR");
       }
 
-      // 5. Comma-separated and JSON array strings in conflictColumns, updateColumns, and returning
+      // 5. Direct MCP uses literal array column lists (rejects CSV/JSON string splitting); Code Mode supports comma/JSON strings
       await adapter.executeWriteQuery(
         "CREATE TABLE upsert_comp_csv (k1 TEXT, k2 TEXT, val1 TEXT, val2 INTEGER, PRIMARY KEY (k1, k2))",
       );
-      const resCsvIns = (await tools.get("sqlite_upsert")?.({
+      const resDirectCsvLit = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_comp_csv",
+        data: { k1: "A", k2: "1", val1: "init", val2: 10 },
+        conflictColumns: "k1, k2",
+        updateColumns: ["val1", "val2"],
+      })) as { success: boolean; code?: string };
+      expect(resDirectCsvLit.success).toBe(false);
+      expect(resDirectCsvLit.code).toBe("COLUMN_NOT_FOUND");
+
+      const resDirectStrRetComp = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_comp_csv",
+        data: { k1: "A", k2: "1", val1: "init", val2: 10 },
+        conflictColumns: ["k1", "k2"],
+        returning: "k1, val1",
+      })) as { success: boolean; code?: string };
+      expect(resDirectStrRetComp.success).toBe(false);
+      expect(resDirectStrRetComp.code).toBe("VALIDATION_ERROR");
+
+      const resDirectNestedData = (await tools.get("sqlite_upsert")?.({
+        table: "upsert_comp_csv",
+        data: { data: { k1: "A", k2: "1", val1: "nested" } },
+      })) as { success: boolean; code?: string };
+      expect(resDirectNestedData.success).toBe(false);
+      expect(resDirectNestedData.code).toBe("COLUMN_NOT_FOUND");
+
+      const resCsvIns = (await cmTools.get("sqlite_upsert")?.({
         table: "upsert_comp_csv",
         data: { k1: "A", k2: "1", val1: "init", val2: 10 },
         conflictColumns: "k1, k2",
@@ -552,7 +621,7 @@ describe("Core Tools - Convenience", () => {
       expect(resCsvIns.success).toBe(true);
       expect(resCsvIns.rows).toEqual([{ k1: "A", val1: "init" }]);
 
-      const resJsonArrUpd = (await tools.get("sqlite_upsert")?.({
+      const resJsonArrUpd = (await cmTools.get("sqlite_upsert")?.({
         table: "upsert_comp_csv",
         data: { k1: "A", k2: "1", val1: "mod", val2: 99 },
         conflictColumns: '["k1", "k2"]',
@@ -574,7 +643,7 @@ describe("Core Tools - Convenience", () => {
             val2: 9007199254740993n,
           },
         ],
-        returning: "k1, val1, val2",
+        returning: ["k1", "val1", "val2"],
       })) as { success: boolean; rows?: Record<string, unknown>[] };
       expect(resBatchUndefDup.success).toBe(true);
       expect(resBatchUndefDup.rows?.[0]?.["val1"]).toBe("kept");

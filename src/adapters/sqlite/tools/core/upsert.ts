@@ -42,9 +42,10 @@ export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: WriteQueryOutputSchema,
     requiredScopes: ["write"],
     annotations: write("Upsert Data"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
-      const resolved = await parseAndResolveUpsertContext(adapter, params);
+      const resolved = await parseAndResolveUpsertContext(adapter, params, isCodeMode);
       if (!resolved.ok) {
         return resolved.errorResponse;
       }

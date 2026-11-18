@@ -9,12 +9,12 @@
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,

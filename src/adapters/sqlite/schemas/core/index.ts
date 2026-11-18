@@ -19,11 +19,15 @@ export {
 } from "./queries.js";
 export {
   UpsertSchema,
+  UpsertDirectPostPreprocessSchema,
   UpsertPostPreprocessSchema,
   UpsertValidationSchema,
+  UpsertCodeModeValidationSchema,
   BatchInsertSchema,
+  BatchInsertDirectPostPreprocessSchema,
   BatchInsertPostPreprocessSchema,
   BatchInsertValidationSchema,
+  BatchInsertCodeModeValidationSchema,
   type UpsertInput,
   type BatchInsertInput,
 } from "./upsert-and-batch.js";

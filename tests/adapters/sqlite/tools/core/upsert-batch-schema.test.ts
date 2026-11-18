@@ -13,9 +13,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  BatchInsertCodeModeValidationSchema,
+  BatchInsertDirectPostPreprocessSchema,
   BatchInsertPostPreprocessSchema,
   BatchInsertSchema,
   BatchInsertValidationSchema,
+  UpsertCodeModeValidationSchema,
+  UpsertDirectPostPreprocessSchema,
   UpsertPostPreprocessSchema,
   UpsertSchema,
   UpsertValidationSchema,
@@ -135,8 +139,10 @@ afterEach(() => {
 describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
   it("keeps registration schemas as pure strict ZodObjects with complete JSON Schema properties and zero defaults", () => {
     expect(UpsertSchema).toBeInstanceOf(z.ZodObject);
+    expect(UpsertDirectPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(UpsertPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(BatchInsertSchema).toBeInstanceOf(z.ZodObject);
+    expect(BatchInsertDirectPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(BatchInsertPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
 
     const upsertJson = z.toJSONSchema(UpsertSchema, { io: "input" });
@@ -264,7 +270,66 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
     });
   });
 
-  it("normalizes UpsertValidationSchema aliases, coercions, and idempotency", () => {
+  it("validates UpsertValidationSchema literally in Direct MCP and gates Code Mode coercions behind UpsertCodeModeValidationSchema", () => {
+    const directAliasInput = {
+      name: "users",
+      database: "main",
+      row: { id: 1, email: "a@example.com" },
+      conflict_columns: ["id"],
+      update_column: "email",
+      version: 0,
+      returning: ["id", "email"],
+    };
+
+    const directOnce = UpsertValidationSchema.parse(directAliasInput);
+    const directTwice = UpsertValidationSchema.parse(directOnce);
+    expect(directOnce).toEqual({
+      table: "main.users",
+      data: { id: 1, email: "a@example.com" },
+      conflictColumns: ["id"],
+      updateColumns: "email",
+      expectedVersion: 0,
+      returning: ["id", "email"],
+    });
+    expect(directTwice).toEqual(directOnce);
+
+    expect(
+      UpsertValidationSchema.parse({
+        table: "items",
+        tableName: "   ",
+        schema: "main",
+        db: "",
+        data: { id: 2 },
+        conflictColumns: null,
+        updateColumns: null,
+        expectedVersion: -0,
+        returning: null,
+      }),
+    ).toEqual({
+      table: "main.items",
+      data: { id: 2 },
+      expectedVersion: 0,
+    });
+
+    // Direct MCP rejects Code Mode containers, JSON strings, string returning/version, blank canonical overrides, and undocumented snake_case
+    for (const cmOnlyUpsert of [
+      { table: ["items"], data: { id: 1 } },
+      { table: new Set(["items"]), data: { id: 1 } },
+      { table: " ", tbl: "items", data: { id: 1 } },
+      { table: "items", schema: "", db: "temp", data: { id: 1 } },
+      { table: "items", data: new Map([["id", 1]]) },
+      { table: "items", data: '{"id":1}' },
+      { table: "items", data: { id: 1 }, conflictColumns: new Set(["id"]) },
+      { table: "items", data: { id: 1 }, returning: "id, email" },
+      { table: "items", data: { id: 1 }, returning: "true" },
+      { table: "items", data: { id: 1 }, returning: 1 },
+      { table: "items", data: { id: 1 }, expectedVersion: "0" },
+      { table: "items", data: { id: 1 }, expectedVersion: 0n },
+      { table: "items", data: { id: 1 }, custom_extra: true },
+    ]) {
+      expect(UpsertValidationSchema.safeParse(cmOnlyUpsert).success).toBe(false);
+    }
+
     const raw = {
       name: "users",
       database: "main",
@@ -278,8 +343,8 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       returning: "id, email",
     };
 
-    const once = UpsertValidationSchema.parse(raw);
-    const twice = UpsertValidationSchema.parse(once);
+    const once = UpsertCodeModeValidationSchema.parse(raw);
+    const twice = UpsertCodeModeValidationSchema.parse(once);
     expect(once).toEqual({
       table: "main.users",
       data: { id: 1, email: "a@example.com" },
@@ -291,7 +356,7 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
     expect(twice).toEqual(once);
 
     expect(
-      UpsertValidationSchema.parse({
+      UpsertCodeModeValidationSchema.parse({
         table: " ",
         tbl: ["items"],
         schema: "",
@@ -310,29 +375,22 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
     });
   });
 
-  it("normalizes BatchInsertValidationSchema aliases, coercions, and idempotency", () => {
-    const raw = {
+  it("validates BatchInsertValidationSchema literally in Direct MCP and gates Code Mode coercions behind BatchInsertCodeModeValidationSchema", () => {
+    const directBatchOnce = BatchInsertValidationSchema.parse({
       tbl: "users",
       alias: "main",
-      records: new Set([
-        new Map<string, unknown>([
-          ["id", 1],
-          ["name", "Alice"],
-        ]),
-      ]),
-      conflict_action: "'ignore'",
-      returning: "true",
-    };
-
-    const once = BatchInsertValidationSchema.parse(raw);
-    const twice = BatchInsertValidationSchema.parse(once);
-    expect(once).toEqual({
+      records: [{ id: 1, name: "Alice" }],
+      conflict_action: "IGNORE",
+      returning: true,
+    });
+    const directBatchTwice = BatchInsertValidationSchema.parse(directBatchOnce);
+    expect(directBatchOnce).toEqual({
       table: "main.users",
       rows: [{ id: 1, name: "Alice" }],
       onConflict: "IGNORE",
       returning: true,
     });
-    expect(twice).toEqual(once);
+    expect(directBatchTwice).toEqual(directBatchOnce);
 
     expect(
       BatchInsertValidationSchema.parse({
@@ -347,8 +405,67 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       rows: [],
     });
 
+    // Direct MCP rejects Code Mode containers, single-row objects, JSON strings, lowercase/quoted onConflict, string returning, and blank canonical overrides
+    for (const cmOnlyBatch of [
+      { table: ["items"], rows: [{ id: 1 }] },
+      { table: " ", tbl: "items", rows: [{ id: 1 }] },
+      { table: "items", schema: "", db: "main", rows: [{ id: 1 }] },
+      { table: "items", rows: new Set([{ id: 1 }]) },
+      { table: "items", rows: new Map([["id", 1]]) },
+      { table: "items", rows: { id: 1 } },
+      { table: "items", rows: '[{"id":1}]' },
+      { table: "items", rows: [new Map([["id", 1]])] },
+      { table: "items", rows: ['{"id":1}'] },
+      { table: "items", rows: [{ id: 1 }], onConflict: "ignore" },
+      { table: "items", rows: [{ id: 1 }], onConflict: "'IGNORE'" },
+      { table: "items", rows: [{ id: 1 }], onConflict: "REPLACE", conflictAction: "" },
+      { table: "items", rows: [{ id: 1 }], returning: "true" },
+      { table: "items", rows: [{ id: 1 }], returning: new Set(["id"]) },
+      { table: "items", rows: [{ id: 1 }], custom_extra: 1 },
+    ]) {
+      expect(BatchInsertValidationSchema.safeParse(cmOnlyBatch).success).toBe(
+        false,
+      );
+    }
+
+    const raw = {
+      tbl: "users",
+      alias: "main",
+      records: new Set([
+        new Map<string, unknown>([
+          ["id", 1],
+          ["name", "Alice"],
+        ]),
+      ]),
+      conflict_action: "'ignore'",
+      returning: "true",
+    };
+
+    const once = BatchInsertCodeModeValidationSchema.parse(raw);
+    const twice = BatchInsertCodeModeValidationSchema.parse(once);
+    expect(once).toEqual({
+      table: "main.users",
+      rows: [{ id: 1, name: "Alice" }],
+      onConflict: "IGNORE",
+      returning: true,
+    });
+    expect(twice).toEqual(once);
+
     expect(
-      BatchInsertValidationSchema.parse({
+      BatchInsertCodeModeValidationSchema.parse({
+        table: "items",
+        rows: [],
+        onConflict: null,
+        returning: null,
+        schema: null,
+      }),
+    ).toEqual({
+      table: "items",
+      rows: [],
+    });
+
+    expect(
+      BatchInsertCodeModeValidationSchema.parse({
         table: "items",
         rows: null,
         data: { id: 5, name: "SingleObj" },
@@ -424,6 +541,9 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       expect(UpsertValidationSchema.safeParse(invalidUpsert).success).toBe(
         false,
       );
+      expect(
+        UpsertCodeModeValidationSchema.safeParse(invalidUpsert).success,
+      ).toBe(false);
     }
 
     for (const invalidBatch of [
@@ -454,6 +574,9 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       expect(BatchInsertValidationSchema.safeParse(invalidBatch).success).toBe(
         false,
       );
+      expect(
+        BatchInsertCodeModeValidationSchema.safeParse(invalidBatch).success,
+      ).toBe(false);
     }
   });
 });
@@ -533,7 +656,20 @@ describe.each(["native", "wasm"] as const)(
           { id: 2, name: "Beta", note: "custom" },
         ]);
 
-        // 2. Batch insert onConflict IGNORE
+        // 2. Batch insert onConflict IGNORE (Direct MCP rejects lowercase conflictAction)
+        const directLowerConflict = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_batch_insert",
+            arguments: {
+              tableName: "items",
+              data: [{ id: 3, name: "GammaLower" }],
+              conflictAction: "ignore",
+            },
+          }),
+        );
+        expect(directLowerConflict["success"]).toBe(false);
+        expect(directLowerConflict["code"]).toBe("VALIDATION_ERROR");
+
         const ignoreRes = parseToolResponse(
           await pair.client.callTool({
             name: "sqlite_batch_insert",
@@ -543,7 +679,7 @@ describe.each(["native", "wasm"] as const)(
                 { id: 1, name: "Dup" },
                 { id: 3, name: "Gamma" },
               ],
-              conflictAction: "ignore",
+              conflictAction: "IGNORE",
               returning: true,
             },
           }),
@@ -554,7 +690,7 @@ describe.each(["native", "wasm"] as const)(
           { id: 3, name: "Gamma", note: "default_note" },
         ]);
 
-        // 3. Upsert with ON CONFLICT DO UPDATE + aliases + swapped attached schema
+        // 3. Upsert with ON CONFLICT DO UPDATE + aliases + canonical attached schema (Direct MCP rejects swapped schema/table)
         const upsertUpdateRes = parseToolResponse(
           await pair.client.callTool({
             name: "sqlite_upsert",
@@ -572,7 +708,7 @@ describe.each(["native", "wasm"] as const)(
           { id: 2, name: "Beta Updated", note: "custom" },
         ]);
 
-        const swappedAttachedUpsert = parseToolResponse(
+        const directSwappedErr = parseToolResponse(
           await pair.client.callTool({
             name: "sqlite_upsert",
             arguments: {
@@ -584,9 +720,24 @@ describe.each(["native", "wasm"] as const)(
             },
           }),
         );
-        expect(swappedAttachedUpsert["success"]).toBe(true);
-        expect(swappedAttachedUpsert["rows"]).toEqual([
-          { id: 10, label: "SwappedAttached" },
+        expect(directSwappedErr["success"]).toBe(false);
+        expect(directSwappedErr["code"]).toBe("TABLE_NOT_FOUND");
+
+        const canonicalAttachedUpsert = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_upsert",
+            arguments: {
+              db: "auxdb",
+              tbl: "aux_items",
+              values: { id: 10, label: "CanonicalAttached" },
+              conflictColumns: ["id"],
+              returning: true,
+            },
+          }),
+        );
+        expect(canonicalAttachedUpsert["success"]).toBe(true);
+        expect(canonicalAttachedUpsert["rows"]).toEqual([
+          { id: 10, label: "CanonicalAttached" },
         ]);
 
         // 4. OCC versioning via MCP
@@ -664,12 +815,91 @@ describe.each(["native", "wasm"] as const)(
             name: "sqlite_batch_insert",
             arguments: { table: "items", onConflict: "NOPE", rows: [] },
           },
+          {
+            name: "sqlite_upsert",
+            arguments: {
+              table: "items",
+              data: { id: 5, name: "StrRet" },
+              returning: "true",
+            },
+          },
+          {
+            name: "sqlite_upsert",
+            arguments: {
+              table: "items",
+              data: { id: 5, name: "StrVer" },
+              conflictColumns: ["id"],
+              expectedVersion: "0",
+            },
+          },
+          {
+            name: "sqlite_upsert",
+            arguments: {
+              table: "items",
+              data: '{"id":5,"name":"JsonStr"}',
+            },
+          },
+          {
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "items",
+              rows: { id: 5, name: "SingleObj" },
+            },
+          },
+          {
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "items",
+              rows: [{ id: 5, name: "StrRet" }],
+              returning: "id, name",
+            },
+          },
         ]) {
           const rawRes = await pair.client.callTool(call);
           const err = parseToolResponse(rawRes);
           expect(err["success"]).toBe(false);
           expect(err["code"]).toBe("VALIDATION_ERROR");
         }
+
+        const directSwappedMainErr = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_upsert",
+            arguments: {
+              table: "main",
+              schema: "items",
+              data: { id: 5, name: "SwappedMain" },
+            },
+          }),
+        );
+        expect(directSwappedMainErr["success"]).toBe(false);
+        expect(directSwappedMainErr["code"]).toBe("TABLE_NOT_FOUND");
+
+        const directSwappedBatchErr = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_batch_insert",
+            arguments: {
+              tbl: "auxdb",
+              db: "aux_items",
+              rows: [{ id: 12, label: "SwappedBatch" }],
+            },
+          }),
+        );
+        expect(directSwappedBatchErr["success"]).toBe(false);
+        expect(directSwappedBatchErr["code"]).toBe("TABLE_NOT_FOUND");
+
+        const directNestedDataErr = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_upsert",
+            arguments: {
+              table: "items",
+              data: { data: { id: 5, name: "Nested" } },
+              conflictColumns: ["id"],
+              expectedVersion: 0,
+            },
+          }),
+        );
+        expect(directNestedDataErr["success"]).toBe(false);
+        expect(directNestedDataErr["code"]).toBe("COLUMN_NOT_FOUND");
 
         const replaceVersionedErr = parseToolResponse(
           await pair.client.callTool({
@@ -730,6 +960,42 @@ describe.each(["native", "wasm"] as const)(
         expect(cmUpsert).toMatchObject({
           success: true,
           rows: [{ id: 11, label: "UpdatedFromCodeMode" }],
+        });
+
+        const cmSwappedAttached = await api.core.upsert({
+          tbl: "auxdb",
+          db: "aux_items",
+          values: { id: 10, label: "SwappedFromCodeMode" },
+          conflictColumns: ["id"],
+          returning: "true",
+        });
+        expect(cmSwappedAttached).toMatchObject({
+          success: true,
+          rows: [{ id: 10, label: "SwappedFromCodeMode" }],
+        });
+
+        const cmSwappedBatch = await api.core.batchInsert({
+          tbl: "auxdb",
+          db: "aux_items",
+          rows: { id: 12, label: "SingleRowCodeMode" },
+          conflictAction: "ignore",
+          returning: "id, label",
+        });
+        expect(cmSwappedBatch).toMatchObject({
+          success: true,
+          rows: [{ id: 12, label: "SingleRowCodeMode" }],
+        });
+
+        const cmNestedData = await api.core.upsert({
+          table: "items",
+          data: { data: { id: 5, name: "NestedFromCodeMode" } },
+          conflictColumns: ["id"],
+          expectedVersion: 0,
+          returning: "id, name",
+        });
+        expect(cmNestedData).toMatchObject({
+          success: true,
+          rows: [{ id: 5, name: "NestedFromCodeMode" }],
         });
 
         const cmBogus = await api.core.upsert({
