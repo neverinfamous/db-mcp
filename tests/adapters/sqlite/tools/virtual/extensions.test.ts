@@ -744,6 +744,38 @@ describe("createSeriesTableTool", () => {
     expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
       'CREATE TABLE "ser_pref" ("seq_val" INTEGER PRIMARY KEY) STRICT',
     );
+
+    const dotPrefColRes = (await rtreeTool.handler(
+      {
+        tableName: "dot.rt",
+        idColumn: "dot.rt.pk",
+      },
+      ctx,
+    )) as { success: boolean; columns?: string[] };
+    expect(dotPrefColRes.success).toBe(true);
+    expect(dotPrefColRes.columns?.[0]).toBe("pk");
+
+    const sameSchMismatch = (await rtreeTool.handler(
+      {
+        tableName: "rt_pref_chk",
+        schema: "temp",
+        idColumn: '"temp"."other_tbl"."pk"',
+      },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(sameSchMismatch.success).toBe(false);
+    expect(sameSchMismatch.code).toBe("VALIDATION_ERROR");
+
+    const sameSchWsCol = (await rtreeTool.handler(
+      {
+        tableName: "rt_pref_chk",
+        schema: "temp",
+        idColumn: '"temp"."rt_pref_chk"."   "',
+      },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(sameSchWsCol.success).toBe(false);
+    expect(sameSchWsCol.code).toBe("INVALID_IDENTIFIER");
   });
 
   it("should normalize positional arguments in Code Mode for createRtreeTable and createSeriesTable", async () => {

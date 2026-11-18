@@ -12,96 +12,10 @@ import {
 } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 
-export function splitFirstUnquotedDot(ref: string): string | undefined {
-  let inQuote: string | null = null;
-  for (let i = 0; i < ref.length; i++) {
-    const ch = ref[i];
-    if (inQuote !== null) {
-      if (ch === inQuote) {
-        if (i + 1 < ref.length && ref[i + 1] === inQuote) {
-          i++;
-        } else {
-          inQuote = null;
-        }
-      } else if (inQuote === "[" && ch === "]") {
-        inQuote = null;
-      }
-    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-      inQuote = ch;
-    } else if (ch === ".") {
-      return ref.slice(i + 1).trim();
-    }
-  }
-  return undefined;
-}
-
-export function validateSingleColumnIdentifier(
-  rawInput: string,
-  tableCtx?: { actualTableName: string; effectiveSchema: string },
-): {
-  rawColumnName: string;
-  safeColumnName: string;
-} {
-  const trimmed = rawInput.trim();
-  if (
-    trimmed === "" ||
-    trimmed === "." ||
-    trimmed.endsWith(".") ||
-    /^(""|''|``|\[\])\s*\./.test(trimmed) ||
-    /\.\s*(""|''|``|\[\])$/.test(trimmed)
-  ) {
-    throw new InvalidIdentifierError(rawInput, "Column name must be a non-empty string");
-  }
-  let rawColumnName = unquoteIdentifier(trimmed);
-  if (tableCtx !== undefined) {
-    const tableLower = tableCtx.actualTableName.toLowerCase();
-    const schemaLower = tableCtx.effectiveSchema.toLowerCase();
-    const tablePrefix = `${tableLower}.`;
-    const schemaTablePrefix = `${schemaLower}.${tableLower}.`;
-    const colParsed = parseTableReference(trimmed);
-    if (colParsed.schema !== undefined && colParsed.schema !== "") {
-      const rawPrefix = colParsed.schema.trim();
-      const unquotedPrefix = unquoteIdentifier(rawPrefix);
-      const rawRest = splitFirstUnquotedDot(trimmed) ?? colParsed.table;
-      if (unquotedPrefix.toLowerCase() === tableLower && parseTableReference(rawRest).schema === undefined) {
-        rawColumnName = unquoteIdentifier(rawRest.trim());
-      } else if (unquotedPrefix.toLowerCase() === schemaLower) {
-        const innerParsed = parseTableReference(rawRest);
-        if (
-          innerParsed.schema !== undefined &&
-          unquoteIdentifier(innerParsed.schema.trim()).toLowerCase() === tableLower &&
-          innerParsed.table.trim() !== ""
-        ) {
-          rawColumnName = unquoteIdentifier(innerParsed.table.trim());
-        } else {
-          const innerUnquoted = unquoteIdentifier(rawRest.trim());
-          if (innerUnquoted.toLowerCase().startsWith(tablePrefix) && innerUnquoted.length > tablePrefix.length) {
-            rawColumnName = unquoteIdentifier(innerUnquoted.slice(tablePrefix.length).trim());
-          }
-        }
-      } else if (
-        trimmed.startsWith('"') ||
-        trimmed.startsWith("'") ||
-        trimmed.startsWith("`") ||
-        trimmed.startsWith("[")
-      ) {
-        throw new ValidationError(
-          `Column qualifier in '${rawInput}' does not match table '${tableCtx.actualTableName}'`,
-          "VALIDATION_ERROR",
-        );
-      }
-    } else if (rawColumnName.toLowerCase().startsWith(schemaTablePrefix) && rawColumnName.length > schemaTablePrefix.length) {
-      rawColumnName = unquoteIdentifier(rawColumnName.slice(schemaTablePrefix.length).trim());
-    } else if (rawColumnName.toLowerCase().startsWith(tablePrefix) && rawColumnName.length > tablePrefix.length) {
-      rawColumnName = unquoteIdentifier(rawColumnName.slice(tablePrefix.length).trim());
-    }
-  }
-  if (rawColumnName.trim() === "") {
-    throw new InvalidIdentifierError(rawInput, "Column name must be a non-empty string");
-  }
-  const safeColumnName = quoteSingleIdentifier(rawColumnName);
-  return { rawColumnName, safeColumnName };
-}
+export {
+  splitFirstUnquotedDot,
+  validateSingleColumnIdentifier,
+} from "./extensions-column-helpers.js";
 
 export const RTREE_ID_COL_KEYS = [
   "idColumn", "id_column", "idCol", "id_col", "id", "pk", "primaryKey", "primary_key",

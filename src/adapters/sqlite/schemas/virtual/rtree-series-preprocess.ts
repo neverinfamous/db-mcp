@@ -1,11 +1,11 @@
 import { z } from "zod";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import { parseTableReference } from "../../../../utils/identifiers-quoting.js";
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { parseTableReference } from "../../../../utils/identifiers-quoting.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   ADMIN_SCH_KEYS,
@@ -330,13 +330,36 @@ const deriveTableFromDottedCol = (
       innerParsed.schema.trim() !== "" &&
       innerParsed.table.trim() !== ""
     ) {
+      const derivedSchema = parsed.schema.trim();
+      const derivedTable = innerParsed.schema.trim();
+      const derivedCol = innerParsed.table.trim();
+      if (val["schema"] === undefined) {
+        return {
+          ...val,
+          schema: derivedSchema,
+          tableName: derivedTable,
+          [colKey]: derivedCol,
+        };
+      }
+      const existingSchema =
+        typeof val["schema"] === "string"
+          ? unquoteIdentifier(val["schema"].trim()).trim().toLowerCase()
+          : undefined;
+      if (existingSchema === derivedSchema.toLowerCase()) {
+        return {
+          ...val,
+          tableName: derivedTable,
+          [colKey]: derivedCol,
+        };
+      }
+      const combinedTable =
+        !derivedSchema.includes(".") && !derivedTable.includes(".")
+          ? `${derivedSchema}.${derivedTable}`
+          : `"${derivedSchema.replace(/"/g, '""')}"."${derivedTable.replace(/"/g, '""')}"`;
       return {
         ...val,
-        ...(val["schema"] === undefined
-          ? { schema: parsed.schema.trim() }
-          : {}),
-        tableName: innerParsed.schema.trim(),
-        [colKey]: innerParsed.table.trim(),
+        tableName: combinedTable,
+        [colKey]: derivedCol,
       };
     }
     return {

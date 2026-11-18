@@ -349,6 +349,30 @@ describe("Admin Part 10 Dual-Schema Registration Contract", () => {
       stop: 3,
       step: 1,
     });
+    expect(
+      CreateSeriesTableValidationSchema.parse({
+        schema: "temp",
+        col: '"temp"."derived_ser"."seq_num"',
+        start: 1,
+        stop: 3,
+      }),
+    ).toMatchObject({
+      schema: "temp",
+      tableName: "derived_ser",
+      columnName: "seq_num",
+    });
+    expect(
+      CreateSeriesTableValidationSchema.parse({
+        schema: "main",
+        col: '"temp"."derived_ser"."seq_num"',
+        start: 1,
+        stop: 3,
+      }),
+    ).toMatchObject({
+      schema: "main",
+      tableName: "temp.derived_ser",
+      columnName: "seq_num",
+    });
 
     // Hardened rejections across both ValidationSchemas
     const symKey: Record<string | symbol, unknown> = {
@@ -694,6 +718,145 @@ describe("Admin Part 10 McpServer + InMemoryTransport (Native & WASM)", () => {
     );
     expect(serBadIdent.data["success"]).toBe(false);
     expect(serBadIdent.data["code"]).toBe("INVALID_IDENTIFIER");
+
+    // Quoted 3-part / 4-part column qualifier rejections & whitespace in 3-part column ref
+    const rtMismatched3Part = await callToolJson(
+      nativeClient,
+      "sqlite_create_rtree_table",
+      {
+        tableName: "rt_mismatched_3part",
+        schema: "temp",
+        idColumn: '"temp"."other_tbl"."pk"',
+      },
+    );
+    expect(rtMismatched3Part.data["success"]).toBe(false);
+    expect(rtMismatched3Part.data["code"]).toBe("VALIDATION_ERROR");
+
+    const serMismatched3Part = await callToolJson(
+      nativeClient,
+      "sqlite_create_series_table",
+      {
+        tableName: "ser_mismatched_3part",
+        schema: "temp",
+        start: 1,
+        stop: 3,
+        columnName: '"temp"."other_tbl"."val"',
+      },
+    );
+    expect(serMismatched3Part.data["success"]).toBe(false);
+    expect(serMismatched3Part.data["code"]).toBe("VALIDATION_ERROR");
+
+    const rtWhitespace3Part = await callToolJson(
+      nativeClient,
+      "sqlite_create_rtree_table",
+      {
+        tableName: "rt_ws_3part",
+        schema: "temp",
+        idColumn: '"temp"."rt_ws_3part"."   "',
+      },
+    );
+    expect(rtWhitespace3Part.data["success"]).toBe(false);
+    expect(rtWhitespace3Part.data["code"]).toBe("INVALID_IDENTIFIER");
+
+    const rtFourPart = await callToolJson(
+      nativeClient,
+      "sqlite_create_rtree_table",
+      {
+        tableName: "rt_four_part",
+        schema: "temp",
+        idColumn: '"temp"."rt_four_part"."a"."b"',
+      },
+    );
+    expect(rtFourPart.data["success"]).toBe(false);
+    expect(rtFourPart.data["code"]).toBe("VALIDATION_ERROR");
+
+    const rtDerivedConflict = await callToolJson(
+      nativeClient,
+      "sqlite_create_rtree_table",
+      {
+        schema: "main",
+        idColumn: '"temp"."derived_conflict"."pk"',
+      },
+    );
+    expect(rtDerivedConflict.data["success"]).toBe(false);
+    expect(rtDerivedConflict.data["code"]).toBe("VALIDATION_ERROR");
+
+    // Safe-integer & 100k-row boundaries + temp-shadowed main series creation
+    const serMaxSafe = await callToolJson(
+      nativeClient,
+      "sqlite_create_series_table",
+      {
+        tableName: "ser_max_safe",
+        schema: "temp",
+        start: Number.MAX_SAFE_INTEGER - 2,
+        stop: Number.MAX_SAFE_INTEGER,
+      },
+    );
+    expect(serMaxSafe.data["success"]).toBe(true);
+    expect(serMaxSafe.data["rowCount"]).toBe(3);
+
+    const serMinSafe = await callToolJson(
+      nativeClient,
+      "sqlite_create_series_table",
+      {
+        tableName: "ser_min_safe",
+        schema: "temp",
+        start: Number.MIN_SAFE_INTEGER,
+        stop: Number.MIN_SAFE_INTEGER + 2,
+      },
+    );
+    expect(serMinSafe.data["success"]).toBe(true);
+    expect(serMinSafe.data["rowCount"]).toBe(3);
+
+    const serExtremeStep = await callToolJson(
+      nativeClient,
+      "sqlite_create_series_table",
+      {
+        tableName: "ser_extreme_step",
+        schema: "temp",
+        start: Number.MAX_SAFE_INTEGER,
+        stop: Number.MIN_SAFE_INTEGER,
+        step: -Number.MAX_SAFE_INTEGER,
+      },
+    );
+    expect(serExtremeStep.data["success"]).toBe(true);
+    expect(serExtremeStep.data["rowCount"]).toBe(3);
+
+    const serExact100k = await callToolJson(
+      nativeClient,
+      "sqlite_create_series_table",
+      {
+        tableName: "ser_exact_100k",
+        schema: "temp",
+        start: 1,
+        stop: 100000,
+      },
+    );
+    expect(serExact100k.data["success"]).toBe(true);
+    expect(serExact100k.data["rowCount"]).toBe(100000);
+
+    const serTempShadowSetup = await callToolJson(
+      nativeClient,
+      "sqlite_create_series_table",
+      {
+        tableName: "shadow_target",
+        schema: "temp",
+        start: 1,
+        stop: 2,
+      },
+    );
+    expect(serTempShadowSetup.data["success"]).toBe(true);
+    const serMainShadowed = await callToolJson(
+      nativeClient,
+      "sqlite_create_series_table",
+      {
+        tableName: "shadow_target",
+        start: 1,
+        stop: 5,
+      },
+    );
+    expect(serMainShadowed.data["success"]).toBe(true);
+    expect(serMainShadowed.data["rowCount"]).toBe(5);
   });
 
   it("handles WASM graceful R-Tree fallback, WASM Series execution, and Code Mode positional parity", async () => {
