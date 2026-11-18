@@ -19,6 +19,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { createReadonlyViolationResponse } from "../../../../codemode/readonly-context.js";
 import {
+  PragmaSettingsCodeModeValidationSchema,
   PragmaSettingsOutputSchema,
   PragmaSettingsSchema,
   PragmaSettingsValidationSchema,
@@ -77,11 +78,17 @@ export async function resolvePragmaSettingsIntent(
   adapter: SqliteAdapter | undefined,
   isCodeMode: boolean,
 ): Promise<ResolvedPragmaSettingsIntent> {
-  const input = PragmaSettingsValidationSchema.parse(params);
+  // [INVARIANT] Gate Code Mode container/BigInt/blank-canonical/outer-qualified quote
+  // heuristics behind isCodeMode === true so direct MCP calls validate literally.
+  const input = isCodeMode
+    ? PragmaSettingsCodeModeValidationSchema.parse(params)
+    : PragmaSettingsValidationSchema.parse(params);
   let targetValue =
     input.value ?? input.newValue ?? input.new_value ?? input.val;
 
-  const rawParts = stripBalancedPragmaQuotes(input.pragma).split(".");
+  const rawParts = (
+    isCodeMode ? stripBalancedPragmaQuotes(input.pragma) : input.pragma.trim()
+  ).split(".");
   if (rawParts.length > 2) {
     throw new ValidationError("Invalid PRAGMA name", "VALIDATION_ERROR", {
       suggestion:
@@ -240,6 +247,7 @@ export function createPragmaSettingsTool(
     requiredScopes: ["admin"],
     annotations: admin("PRAGMA Settings"),
     handler: async (_params: unknown, _context: RequestContext) => {
+      let resolvedCanonicalPragma: string | undefined;
       try {
         const {
           targetSchema,
@@ -253,6 +261,7 @@ export function createPragmaSettingsTool(
           adapter,
           _context.isCodeMode === true,
         );
+        resolvedCanonicalPragma = canonicalPragma;
 
         if (_context.readonly === true && isMutating) {
           return createReadonlyViolationResponse("pragmaSettings");
@@ -395,15 +404,22 @@ export function createPragmaSettingsTool(
         // Unknown PRAGMAs: better-sqlite3 treats them as statements (no cursor),
         // so executeQuery throws "does not return data"
         const pragmaName =
-          typeof _params === "object" && _params !== null
-            ? "pragma" in _params && typeof _params.pragma === "string"
+          resolvedCanonicalPragma ??
+          (typeof _params === "object" && _params !== null
+            ? "pragma" in _params &&
+              typeof _params.pragma === "string" &&
+              _params.pragma.trim() !== ""
               ? _params.pragma.trim()
-              : "name" in _params && typeof _params.name === "string"
+              : "name" in _params &&
+                  typeof _params.name === "string" &&
+                  _params.name.trim() !== ""
                 ? _params.name.trim()
-                : "setting" in _params && typeof _params.setting === "string"
+                : "setting" in _params &&
+                    typeof _params.setting === "string" &&
+                    _params.setting.trim() !== ""
                   ? _params.setting.trim()
                   : "unknown"
-            : "unknown";
+            : "unknown");
         if (
           !msg.toLowerCase().includes("unknown database") &&
           (msg.includes("does not return data") ||

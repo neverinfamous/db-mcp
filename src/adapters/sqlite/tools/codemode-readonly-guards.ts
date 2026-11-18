@@ -16,7 +16,7 @@ import { METHOD_ALIASES } from "../../../codemode/api-constants.js";
 import { normalizeParams } from "../../../codemode/normalization/index.js";
 import { createReadonlyViolationResponse } from "../../../codemode/readonly-context.js";
 import { logger } from "../../../utils/logger/index.js";
-import { PragmaOptimizeValidationSchema } from "../schemas/admin.js";
+import { PragmaOptimizeCodeModeValidationSchema } from "../schemas/admin.js";
 import { resolvePragmaSettingsIntent } from "./admin/pragma-settings.js";
 import {
   createWalReadonlyGuard,
@@ -112,7 +112,8 @@ function createPragmaOptimizeReadonlyGuard(
       );
     }
 
-    const parsed = PragmaOptimizeValidationSchema.safeParse(normalizedParams);
+    const parsed =
+      PragmaOptimizeCodeModeValidationSchema.safeParse(normalizedParams);
     const isDryRunAnalysis =
       parsed.success &&
       parsed.data.mask !== undefined &&

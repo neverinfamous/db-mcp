@@ -13,9 +13,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  PragmaOptimizeCodeModeValidationSchema,
   PragmaOptimizePostPreprocessSchema,
   PragmaOptimizeSchema,
   PragmaOptimizeValidationSchema,
+  PragmaSettingsCodeModeValidationSchema,
   PragmaSettingsPostPreprocessSchema,
   PragmaSettingsSchema,
   PragmaSettingsValidationSchema,
@@ -146,7 +148,7 @@ describe("sqlite_pragma_optimize and sqlite_pragma_settings dual schemas", () =>
     });
   });
 
-  it("validates PragmaOptimizeValidationSchema edge cases and idempotency", () => {
+  it("validates PragmaOptimizeValidationSchema and PragmaOptimizeCodeModeValidationSchema edge cases and idempotency", () => {
     expect(PragmaOptimizeValidationSchema.parse(undefined)).toEqual({});
     expect(PragmaOptimizeValidationSchema.parse({})).toEqual({});
     expect(
@@ -154,6 +156,31 @@ describe("sqlite_pragma_optimize and sqlite_pragma_settings dual schemas", () =>
     ).toEqual({});
     expect(
       PragmaOptimizeValidationSchema.parse({
+        mask: 65534,
+        database: "main",
+        schema: "main",
+        db: "",
+      }),
+    ).toEqual({
+      mask: 65534,
+      schema: "main",
+    });
+    expect(
+      PragmaOptimizeValidationSchema.parse({
+        mask: 65534,
+        database: "main",
+      }),
+    ).toEqual({
+      mask: 65534,
+      schema: "main",
+    });
+    expect(PragmaOptimizeValidationSchema.parse({ mask: -0 })).toEqual({
+      mask: 0,
+    });
+
+    // Code Mode validation retains string, container, BigInt, and blank-canonical heuristics
+    expect(
+      PragmaOptimizeCodeModeValidationSchema.parse({
         mask: "65534",
         database: "main",
         schema: "",
@@ -163,7 +190,7 @@ describe("sqlite_pragma_optimize and sqlite_pragma_settings dual schemas", () =>
       schema: "main",
     });
     expect(
-      PragmaOptimizeValidationSchema.parse({
+      PragmaOptimizeCodeModeValidationSchema.parse({
         mask: ["1"],
         schema: new Set(["temp"]),
       }),
@@ -171,10 +198,10 @@ describe("sqlite_pragma_optimize and sqlite_pragma_settings dual schemas", () =>
       mask: 1,
       schema: "temp",
     });
-    expect(PragmaOptimizeValidationSchema.parse({ mask: 1n })).toEqual({
+    expect(PragmaOptimizeCodeModeValidationSchema.parse({ mask: 1n })).toEqual({
       mask: 1,
     });
-    expect(PragmaOptimizeValidationSchema.parse({ mask: -0 })).toEqual({
+    expect(PragmaOptimizeCodeModeValidationSchema.parse({ mask: -0 })).toEqual({
       mask: 0,
     });
 
@@ -219,10 +246,13 @@ describe("sqlite_pragma_optimize and sqlite_pragma_settings dual schemas", () =>
       expect(PragmaOptimizeValidationSchema.safeParse(invalid).success).toBe(
         false,
       );
+      expect(
+        PragmaOptimizeCodeModeValidationSchema.safeParse(invalid).success,
+      ).toBe(false);
     }
   });
 
-  it("validates PragmaSettingsValidationSchema aliases, null fallback, and rejections", () => {
+  it("validates PragmaSettingsValidationSchema and PragmaSettingsCodeModeValidationSchema aliases, null fallback, and rejections", () => {
     expect(
       PragmaSettingsValidationSchema.parse({ name: "journal_mode" }),
     ).toEqual({
@@ -235,6 +265,44 @@ describe("sqlite_pragma_optimize and sqlite_pragma_settings dual schemas", () =>
     });
     expect(
       PragmaSettingsValidationSchema.parse({
+        pragma: "cache_size",
+        name: "",
+        value: null,
+        new_value: -2000,
+        schema: "main",
+        db: "",
+      }),
+    ).toEqual({
+      pragma: "cache_size",
+      value: -2000,
+      schema: "main",
+    });
+    expect(
+      PragmaSettingsValidationSchema.parse({
+        pragma: null,
+        name: "cache_size",
+        value: null,
+        new_value: "-2000",
+        db: "main",
+      }),
+    ).toEqual({
+      pragma: "cache_size",
+      value: "-2000",
+      schema: "main",
+    });
+    expect(
+      PragmaSettingsValidationSchema.parse({
+        pragma: "foreign_keys",
+        value: true,
+      }),
+    ).toEqual({
+      pragma: "foreign_keys",
+      value: true,
+    });
+
+    // Code Mode retains blank-canonical overrides, containers, and BigInt value coercion
+    expect(
+      PragmaSettingsCodeModeValidationSchema.parse({
         pragma: "",
         name: "cache_size",
       }),
@@ -242,7 +310,7 @@ describe("sqlite_pragma_optimize and sqlite_pragma_settings dual schemas", () =>
       pragma: "cache_size",
     });
     expect(
-      PragmaSettingsValidationSchema.parse({
+      PragmaSettingsCodeModeValidationSchema.parse({
         pragma: null,
         name: "cache_size",
         value: null,
@@ -256,7 +324,7 @@ describe("sqlite_pragma_optimize and sqlite_pragma_settings dual schemas", () =>
       schema: "main",
     });
     expect(
-      PragmaSettingsValidationSchema.parse({
+      PragmaSettingsCodeModeValidationSchema.parse({
         pragma: ["cache_size"],
         val: 1000n,
         schema: new Set(["main"]),
@@ -265,15 +333,6 @@ describe("sqlite_pragma_optimize and sqlite_pragma_settings dual schemas", () =>
       pragma: "cache_size",
       value: 1000,
       schema: "main",
-    });
-    expect(
-      PragmaSettingsValidationSchema.parse({
-        pragma: "foreign_keys",
-        value: true,
-      }),
-    ).toEqual({
-      pragma: "foreign_keys",
-      value: true,
     });
 
     // Preserve exact message expected by pragma-security.test.ts
@@ -324,6 +383,9 @@ describe("sqlite_pragma_optimize and sqlite_pragma_settings dual schemas", () =>
       expect(PragmaSettingsValidationSchema.safeParse(invalid).success).toBe(
         false,
       );
+      expect(
+        PragmaSettingsCodeModeValidationSchema.safeParse(invalid).success,
+      ).toBe(false);
     }
   });
 });
@@ -422,11 +484,11 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
       for (const args of [
         {},
         { mask: 65534 },
-        { mask: "1", schema: "main" },
+        { mask: 1, schema: "main" },
         { database: "main" },
         { mask: null, schema: null },
         { schema: '"main"' },
-        { schema: "", db: "main" },
+        { schema: "main", db: "" },
         { mask: 1, schema: "aux_opt" },
       ]) {
         const res = parseToolResponse(
@@ -447,14 +509,20 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
       );
       expect(wasmOpt["success"]).toBe(true);
 
-      // Validation & domain errors (including blank mask rejection)
+      // Validation & domain errors (including literal direct-MCP gating)
       for (const badArgs of [
         { mask: "" },
         { mask: "   " },
         { mask: '""' },
+        { mask: "1" },
+        { mask: ["1"] },
+        { mask: "0xfffe" },
         { mask: -1 },
         { mask: 2147483648 },
         { mask: 1.5 },
+        { schema: "" },
+        { schema: "", db: "main" },
+        { schema: ["main"] },
         { unknownKey: 1 },
       ]) {
         const errRes = parseToolResponse(
@@ -511,13 +579,46 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
     );
     expect(readSettingAlias["success"]).toBe(true);
 
-    const fallbackBlankPragma = parseToolResponse(
+    const populatedCanonicalBlankAlias = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "cache_size", name: "" },
+      }),
+    );
+    expect(populatedCanonicalBlankAlias["success"]).toBe(true);
+
+    const blankCanonicalErr = parseToolResponse(
       await nativeClient.callTool({
         name: "sqlite_pragma_settings",
         arguments: { pragma: "", name: "cache_size" },
       }),
     );
-    expect(fallbackBlankPragma["success"]).toBe(true);
+    expect(blankCanonicalErr["success"]).toBe(false);
+    expect(blankCanonicalErr["code"]).toBe("VALIDATION_ERROR");
+
+    const outerQuotedQualifiedErr = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: '"main.cache_size"' },
+      }),
+    );
+    expect(outerQuotedQualifiedErr["success"]).toBe(false);
+    expect(outerQuotedQualifiedErr["code"]).toBe("VALIDATION_ERROR");
+
+    for (const containerBad of [
+      { pragma: ["cache_size"] },
+      { pragma: "cache_size", value: ["2000"] },
+      { pragma: "cache_size", schema: ["main"] },
+    ]) {
+      const containerErr = parseToolResponse(
+        await nativeClient.callTool({
+          name: "sqlite_pragma_settings",
+          arguments: containerBad,
+        }),
+      );
+      expect(containerErr["success"]).toBe(false);
+      expect(containerErr["code"]).toBe("VALIDATION_ERROR");
+    }
 
     const fallbackNullPragma = parseToolResponse(
       await nativeClient.callTool({
@@ -670,6 +771,16 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
     const optRes = await api.admin.pragmaOptimize({ mask: 1 });
     expect(optRes).toMatchObject({ success: true });
 
+    const optStrMaskRes = await api.admin.pragmaOptimize({
+      mask: "1",
+      schema: "",
+      db: "main",
+    } as never);
+    expect(optStrMaskRes).toMatchObject({ success: true });
+
+    const optBigIntRes = await api.admin.pragmaOptimize(1n, "main");
+    expect(optBigIntRes).toMatchObject({ success: true });
+
     const blankMaskRes = await api.admin.pragmaOptimize({ mask: "" });
     expect(blankMaskRes).toMatchObject({
       success: false,
@@ -685,10 +796,105 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
       newValue: -4000,
     });
 
+    const settingsBlankCanonRes = await api.admin.pragmaSettings({
+      pragma: "",
+      name: "cache_size",
+      schema: "",
+      db: "main",
+    });
+    expect(settingsBlankCanonRes).toMatchObject({
+      success: true,
+      pragma: "main.cache_size",
+    });
+
+    const settingsOuterQuotedRes = await api.admin.pragmaSettings({
+      pragma: '"main.cache_size"',
+    });
+    expect(settingsOuterQuotedRes).toMatchObject({
+      success: true,
+      pragma: "main.cache_size",
+    });
+
+    const settingsContainerBigIntRes = await api.admin.pragmaSettings({
+      pragma: ["cache_size"],
+      val: 1000n,
+      schema: new Set(["main"]),
+    } as never);
+    expect(settingsContainerBigIntRes).toMatchObject({
+      success: true,
+      pragma: "main.cache_size",
+      newValue: 1000,
+    });
+
     const swappedReadRes = await api.admin.pragmaSettings("cache_size", "temp");
     expect(swappedReadRes).toMatchObject({
       success: true,
       pragma: "temp.cache_size",
     });
+  });
+
+  it("gates Code Mode heuristics behind context.isCodeMode === true on Direct MCP", () => {
+    const formatCase = (obj: unknown): string =>
+      JSON.stringify(obj, (_k, v: unknown) =>
+        typeof v === "bigint" ? `${v.toString()}n` : v,
+      );
+
+    for (const badOptimize of [
+      { mask: "1" },
+      { mask: ["1"] },
+      { mask: new Set(["1"]) },
+      { mask: 1n },
+      { schema: ["main"] },
+      { schema: new Set(["main"]) },
+    ]) {
+      expect(
+        PragmaOptimizeSchema.safeParse(badOptimize).success,
+        formatCase(badOptimize),
+      ).toBe(false);
+      expect(
+        PragmaOptimizeValidationSchema.safeParse(badOptimize).success,
+        formatCase(badOptimize),
+      ).toBe(false);
+    }
+
+    expect(
+      PragmaOptimizeValidationSchema.safeParse({ schema: "", db: "main" })
+        .success,
+    ).toBe(false);
+
+    for (const badSettings of [
+      { pragma: ["cache_size"] },
+      { pragma: new Set(["cache_size"]) },
+      { name: ["cache_size"] },
+      { setting: new Set(["cache_size"]) },
+      { pragma: "cache_size", value: ["2000"] },
+      { pragma: "cache_size", value: new Set([2000]) },
+      { pragma: "cache_size", value: 1000n },
+      { pragma: "cache_size", newValue: [1000] },
+      { pragma: "cache_size", new_value: 1000n },
+      { pragma: "cache_size", val: new Set([1000]) },
+      { pragma: "cache_size", schema: ["main"] },
+      { pragma: "cache_size", schema: new Set(["main"]) },
+    ]) {
+      expect(
+        PragmaSettingsSchema.safeParse(badSettings).success,
+        formatCase(badSettings),
+      ).toBe(false);
+      expect(
+        PragmaSettingsValidationSchema.safeParse(badSettings).success,
+        formatCase(badSettings),
+      ).toBe(false);
+    }
+
+    for (const blankCanonicalSettings of [
+      { pragma: "", name: "cache_size" },
+      { pragma: "cache_size", schema: "", db: "main" },
+    ]) {
+      expect(
+        PragmaSettingsValidationSchema.safeParse(blankCanonicalSettings)
+          .success,
+        formatCase(blankCanonicalSettings),
+      ).toBe(false);
+    }
   });
 });

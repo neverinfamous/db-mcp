@@ -1040,10 +1040,29 @@ describe("Admin Tools", () => {
       expect(undefRes.success).toBe(true);
       expect(undefRes.message).toBe("Database optimized");
 
-      const bigIntRes = (await tools.get("sqlite_pragma_optimize")?.({
+      const directBigIntRes = (await tools.get("sqlite_pragma_optimize")?.({
         mask: 1n,
         db: "main",
-      })) as { success: boolean; queries?: string[] };
+      })) as { success: boolean; code?: string };
+      expect(directBigIntRes.success).toBe(false);
+      expect(directBigIntRes.code).toBe("VALIDATION_ERROR");
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-pragma-opt-cm",
+        scopes: ["read", "write", "admin"],
+      }).createSandboxBindings() as {
+        admin: {
+          pragmaOptimize: (params: unknown) => Promise<{
+            success: boolean;
+            queries?: string[];
+          }>;
+        };
+      };
+      const bigIntRes = await api.admin.pragmaOptimize({
+        mask: 1n,
+        db: "main",
+      });
       expect(bigIntRes.success).toBe(true);
       expect(Array.isArray(bigIntRes.queries)).toBe(true);
     });

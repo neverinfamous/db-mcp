@@ -1,7 +1,17 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { analyzeDirectSchemaField } from "./backup-analyze-direct-preprocess.js";
 import { OptionalAdminString } from "./backup-analyze-preprocess.js";
 import { preprocessPragmaDatabaseListInput } from "./integrity-optimize-preprocess.js";
+import {
+  OptionalAdminPragmaOptimizeMask,
+  OptionalAdminPragmaValue,
+  pragmaDirectNameField,
+  pragmaOptimizeDirectMaskField,
+  pragmaSettingsDirectValueField,
+  preprocessPragmaOptimizeDirectInput,
+  preprocessPragmaSettingsDirectInput,
+} from "./pragma-direct-preprocess.js";
 import {
   OptionalPragmaOptimizeMask,
   OptionalPragmaValue,
@@ -30,7 +40,7 @@ const PragmaTableInfoColumnSchema = z.object({
 
 export const PragmaOptimizeSchema = z
   .object({
-    mask: OptionalPragmaOptimizeMask.describe(
+    mask: OptionalAdminPragmaOptimizeMask.describe(
       "Optional optimization mask (default: 0xfffe)",
     ),
     schema: OptionalAdminString.describe(
@@ -42,6 +52,28 @@ export const PragmaOptimizeSchema = z
   })
   .strict();
 
+export const PragmaOptimizeDirectPostPreprocessSchema = z
+  .object({
+    mask: pragmaOptimizeDirectMaskField
+      .optional()
+      .describe("Optional optimization mask (default: 0xfffe)"),
+    schema: analyzeDirectSchemaField
+      .optional()
+      .describe(
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      ),
+    database: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_pragma_optimize`. */
+export const PragmaOptimizeValidationSchema = z.preprocess(
+  preprocessPragmaOptimizeDirectInput,
+  PragmaOptimizeDirectPostPreprocessSchema,
+);
+
 export const PragmaOptimizePostPreprocessSchema = z
   .object({
     mask: OptionalPragmaOptimizeMask,
@@ -52,7 +84,8 @@ export const PragmaOptimizePostPreprocessSchema = z
   })
   .strict();
 
-export const PragmaOptimizeValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_pragma_optimize`. */
+export const PragmaOptimizeCodeModeValidationSchema = z.preprocess(
   preprocessPragmaOptimizeInput,
   PragmaOptimizePostPreprocessSchema,
 );
@@ -64,10 +97,10 @@ export const PragmaSettingsSchema = z
     ),
     name: OptionalAdminString.describe("Alias for pragma"),
     setting: OptionalAdminString.describe("Alias for pragma"),
-    value: OptionalPragmaValue.describe("Value to set (omit to only read)"),
-    newValue: OptionalPragmaValue.describe("Alias for value"),
-    new_value: OptionalPragmaValue.describe("Alias for value"),
-    val: OptionalPragmaValue.describe("Alias for value"),
+    value: OptionalAdminPragmaValue.describe("Value to set (omit to only read)"),
+    newValue: OptionalAdminPragmaValue.describe("Alias for value"),
+    new_value: OptionalAdminPragmaValue.describe("Alias for value"),
+    val: OptionalAdminPragmaValue.describe("Alias for value"),
     schema: OptionalAdminString.describe(
       "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
     ),
@@ -76,6 +109,42 @@ export const PragmaSettingsSchema = z
     alias: OptionalAdminString.describe("Alias for schema"),
   })
   .strict();
+
+export const PragmaSettingsDirectPostPreprocessSchema = z
+  .object({
+    pragma: pragmaDirectNameField.describe(
+      "PRAGMA name (e.g., 'cache_size', 'journal_mode')",
+    ),
+    name: pragmaDirectNameField.optional().describe("Alias for pragma"),
+    setting: pragmaDirectNameField.optional().describe("Alias for pragma"),
+    value: pragmaSettingsDirectValueField
+      .optional()
+      .describe("Value to set (omit to only read)"),
+    newValue: pragmaSettingsDirectValueField
+      .optional()
+      .describe("Alias for value"),
+    new_value: pragmaSettingsDirectValueField
+      .optional()
+      .describe("Alias for value"),
+    val: pragmaSettingsDirectValueField
+      .optional()
+      .describe("Alias for value"),
+    schema: analyzeDirectSchemaField
+      .optional()
+      .describe(
+        "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
+      ),
+    database: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_pragma_settings`. */
+export const PragmaSettingsValidationSchema = z.preprocess(
+  preprocessPragmaSettingsDirectInput,
+  PragmaSettingsDirectPostPreprocessSchema,
+);
 
 export const PragmaSettingsPostPreprocessSchema = z
   .object({
@@ -93,7 +162,8 @@ export const PragmaSettingsPostPreprocessSchema = z
   })
   .strict();
 
-export const PragmaSettingsValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_pragma_settings`. */
+export const PragmaSettingsCodeModeValidationSchema = z.preprocess(
   preprocessPragmaSettingsInput,
   PragmaSettingsPostPreprocessSchema,
 );

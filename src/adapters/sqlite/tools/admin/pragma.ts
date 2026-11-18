@@ -23,6 +23,7 @@ import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 
 import {
   PragmaDatabaseListOutputSchema,
+  PragmaOptimizeCodeModeValidationSchema,
   PragmaOptimizeOutputSchema,
   PragmaTableInfoOutputSchema,
   PragmaDatabaseListSchema,
@@ -141,7 +142,12 @@ export function createPragmaOptimizeTool(
     annotations: admin("PRAGMA Optimize"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const input = PragmaOptimizeValidationSchema.parse(_params);
+        // [INVARIANT] Gate Code Mode container/string/BigInt/blank-canonical coercions
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        const isCodeMode = _context.isCodeMode === true;
+        const input = isCodeMode
+          ? PragmaOptimizeCodeModeValidationSchema.parse(_params)
+          : PragmaOptimizeValidationSchema.parse(_params);
         const start = Date.now();
 
         const cleanSchema =
