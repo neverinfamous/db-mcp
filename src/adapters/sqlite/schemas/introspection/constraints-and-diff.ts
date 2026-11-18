@@ -1,10 +1,29 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { preprocessGraphCodeModeContainer } from "./dependencies-preprocess.js";
 import {
   coerceBoolean,
   normalizeSections,
   SchemaSnapshotShape,
 } from "./snapshot.js";
+import { normalizeDiffEndpoint } from "./diff-endpoint.js";
+import {
+  directIntrospectionAnalysisNullToUndefined,
+  preprocessConstraintAnalysisDirectInput,
+  preprocessSchemaDiffDirectInput,
+  unwrapSingleTableInput,
+} from "./constraints-diff-preprocess.js";
+
+export { normalizeDiffEndpoint };
+
+const CONSTRAINT_CHECKS = [
+  "missing_pk",
+  "missing_not_null",
+  "unindexed_fk",
+  "missing_fk",
+] as const;
+
+const DIFF_SECTIONS = ["tables", "views", "indexes", "triggers"] as const;
 
 export const ColumnChangeSchema = z.object({
   type: z.enum([
@@ -57,26 +76,65 @@ export const ConstraintAnalysisOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const unwrapSingleTableInput = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
-    return val[0];
-  }
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    const arr = Array.from(val as Iterable<unknown>);
-    if (arr.length === 1 && typeof arr[0] === "string") {
-      return arr[0];
-    }
-  }
-  return val;
-};
-
-// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({})
-// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
+// [INVARIANT] Dual-schema MCP registration: keep top-level .strict() ZodObjects
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list
+// and Direct MCP validates literal inputs deterministically.
 export const ConstraintAnalysisSchema = z
+  .object({
+    table: z
+      .preprocess(
+        directIntrospectionAnalysisNullToUndefined,
+        z.string().optional(),
+      )
+      .describe("Analyze constraints for a specific table only"),
+    checks: z
+      .preprocess(
+        directIntrospectionAnalysisNullToUndefined,
+        z.array(z.enum(CONSTRAINT_CHECKS)).optional(),
+      )
+      .describe("Specific checks to run (default: all)"),
+    excludeSystemTables: z
+      .preprocess(
+        directIntrospectionAnalysisNullToUndefined,
+        z.boolean().optional(),
+      )
+      .describe(
+        "Exclude SpatiaLite system tables from constraint analysis (default: true)",
+      ),
+  })
+  .strict();
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_constraint_analysis`. */
+export const ConstraintAnalysisDirectPostPreprocessSchema = z
+  .object({
+    table: z
+      .string()
+      .trim()
+      .min(1, "Table name cannot be empty")
+      .optional()
+      .describe("Analyze constraints for a specific table only"),
+    checks: z
+      .array(z.enum(CONSTRAINT_CHECKS))
+      .optional()
+      .describe("Specific checks to run (default: all)"),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe(
+        "Exclude SpatiaLite system tables from constraint analysis (default: true)",
+      ),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_constraint_analysis`. */
+export const ConstraintAnalysisValidationSchema = z.preprocess(
+  preprocessConstraintAnalysisDirectInput,
+  ConstraintAnalysisDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_constraint_analysis`. */
+export const ConstraintAnalysisPostPreprocessSchema = z
   .object({
     table: z
       .preprocess(
@@ -87,16 +145,7 @@ export const ConstraintAnalysisSchema = z
     checks: z
       .preprocess(
         normalizeSections,
-        z
-          .array(
-            z.enum([
-              "missing_pk",
-              "missing_not_null",
-              "unindexed_fk",
-              "missing_fk",
-            ]),
-          )
-          .optional(),
+        z.array(z.enum(CONSTRAINT_CHECKS)).optional(),
       )
       .optional()
       .describe("Specific checks to run (default: all)"),
@@ -111,6 +160,12 @@ export const ConstraintAnalysisSchema = z
     ),
   })
   .strict();
+
+/** Code Mode handler-side validation schema for `sqlite_constraint_analysis`. */
+export const ConstraintAnalysisCodeModeValidationSchema = z.preprocess(
+  preprocessGraphCodeModeContainer,
+  ConstraintAnalysisPostPreprocessSchema,
+);
 
 export type ConstraintAnalysisInput = z.infer<typeof ConstraintAnalysisSchema>;
 
@@ -167,154 +222,206 @@ export const SchemaDiffOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const normalizeDiffEndpoint = (val: unknown): unknown => {
-  let resolved = val;
-  if (
-    resolved instanceof Set ||
-    Object.prototype.toString.call(resolved) === "[object Set]"
-  ) {
-    resolved = Array.from(resolved as Iterable<unknown>);
-  }
-  if (Array.isArray(resolved) && resolved.length === 1) {
-    const first: unknown = resolved[0];
-    if (typeof first === "string") {
-      const u = first.trim().replace(/^["'`]|["'`]$/g, "").trim();
-      if (u.toLowerCase() === "current") return "current";
-    }
-  }
-  if (typeof resolved === "string") {
-    const trimmed = resolved.trim();
-    const unquoted = trimmed.replace(/^["'`]|["'`]$/g, "").trim();
-    if (unquoted.toLowerCase() === "current") return "current";
-    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-      try {
-        resolved = JSON.parse(trimmed) as unknown;
-      } catch {
-        return val;
-      }
-    }
-  }
-  if (
-    resolved instanceof Map ||
-    Object.prototype.toString.call(resolved) === "[object Map]"
-  ) {
-    resolved = Object.fromEntries(
-      Array.from((resolved as Map<unknown, unknown>).entries(), ([k, v]) => [
-        String(k),
-        v,
-      ]),
-    );
-  }
-  if (
-    resolved !== null &&
-    resolved !== undefined &&
-    typeof resolved === "object"
-  ) {
-    if ("snapshot" in resolved) {
-      const inner = resolved["snapshot" as keyof typeof resolved];
-      return inner !== undefined && inner !== null
-        ? normalizeDiffEndpoint(inner)
-        : inner;
-    }
-    if (Array.isArray(resolved)) {
-      if (resolved.length === 0) return {};
-      return normalizeDiffEndpoint({ tables: resolved });
-    }
-    if (Object.prototype.toString.call(resolved) !== "[object Object]") {
-      return { __invalidDiffEndpoint: true };
-    }
-    const obj: Record<string, unknown> = {};
-    for (const key of Object.keys(resolved)) {
-      obj[key] = resolved[key as keyof typeof resolved];
-    }
-    for (const secKey of ["tables", "views", "indexes", "triggers"] as const) {
-      if (obj[secKey] === null) {
-        Reflect.deleteProperty(obj, secKey);
-      } else if (
-        obj[secKey] instanceof Set ||
-        Object.prototype.toString.call(obj[secKey]) === "[object Set]"
-      ) {
-        obj[secKey] = Array.from(obj[secKey] as Iterable<unknown>);
-      }
-    }
-    if (
-      obj["tables"] === undefined &&
-      obj["views"] === undefined &&
-      obj["indexes"] === undefined &&
-      obj["triggers"] === undefined &&
-      Array.isArray(obj["columns"]) &&
-      (typeof obj["name"] === "string" ||
-        typeof obj["table"] === "string" ||
-        typeof obj["tableName"] === "string")
-    ) {
-      return { tables: [obj] };
-    }
-    if (Array.isArray(obj["tables"])) {
-      const rawTables = obj["tables"] as unknown[];
-      const hasListTableItems = rawTables.some(
-        (t) =>
-          typeof t === "object" &&
-          t !== null &&
-          typeof Reflect.get(t, "type") === "string",
-      );
-      if (hasListTableItems) {
-        obj["tables"] = rawTables.filter((t) => {
-          if (typeof t === "object" && t !== null) {
-            const tType: unknown = Reflect.get(t, "type");
-            if (typeof tType === "string" && tType.toLowerCase() === "view") {
-              return false;
-            }
-          }
-          return true;
-        });
-      }
-    }
-    if (Array.isArray(obj["indexes"])) {
-      const rawIndexes = obj["indexes"] as unknown[];
-      const isGetIndexesResult =
-        typeof obj["success"] === "boolean" ||
-        rawIndexes.some(
-          (idx) =>
-            typeof idx === "object" &&
-            idx !== null &&
-            (typeof Reflect.get(idx, "partial") === "boolean" ||
-              Array.isArray(Reflect.get(idx, "columns")) ||
-              typeof Reflect.get(idx, "tableName") === "string"),
-        );
-      if (isGetIndexesResult) {
-        obj["indexes"] = rawIndexes.filter((idx) => {
-          if (typeof idx === "object" && idx !== null) {
-            const idxName: unknown = Reflect.get(idx, "name");
-            if (typeof idxName === "string") {
-              const lower = idxName.toLowerCase();
-              if (lower.startsWith("sqlite_") || lower.startsWith("_mcp_")) {
-                return false;
-              }
-            }
-          }
-          return true;
-        });
-      }
-    }
-    const hasSnapshotSection =
-      Array.isArray(obj["tables"]) ||
-      Array.isArray(obj["views"]) ||
-      Array.isArray(obj["indexes"]) ||
-      Array.isArray(obj["triggers"]);
-    if (hasSnapshotSection) {
-      if (typeof obj["success"] === "boolean") delete obj["success"];
-      if (typeof obj["count"] === "number") delete obj["count"];
-      if (typeof obj["viewCount"] === "number") delete obj["viewCount"];
-      if (typeof obj["totalCount"] === "number") delete obj["totalCount"];
-      if (typeof obj["stats"] === "object") delete obj["stats"];
-      if (typeof obj["generatedAt"] === "string") delete obj["generatedAt"];
-      return obj;
-    }
-  }
-  return resolved;
-};
+const SchemaDiffDirectColumnSchema = z.object({
+  name: z.string(),
+  type: z.preprocess(
+    directIntrospectionAnalysisNullToUndefined,
+    z.string().optional(),
+  ),
+  nullable: z.preprocess(
+    directIntrospectionAnalysisNullToUndefined,
+    z.boolean().optional(),
+  ),
+  primaryKey: z.preprocess(
+    directIntrospectionAnalysisNullToUndefined,
+    z.boolean().optional(),
+  ),
+  defaultValue: z.unknown().optional(),
+});
+
+export const SchemaDiffDirectSnapshotShape = z
+  .object({
+    tables: z.preprocess(
+      directIntrospectionAnalysisNullToUndefined,
+      z
+        .array(
+          z
+            .object({
+              name: z.string(),
+              columnCount: z.preprocess(
+                directIntrospectionAnalysisNullToUndefined,
+                z.number().optional(),
+              ),
+              rowCount: z.preprocess(
+                directIntrospectionAnalysisNullToUndefined,
+                z.number().optional(),
+              ),
+              columns: z.preprocess(
+                directIntrospectionAnalysisNullToUndefined,
+                z.array(SchemaDiffDirectColumnSchema).optional(),
+              ),
+            })
+            .strict(),
+        )
+        .optional(),
+    ),
+    views: z.preprocess(
+      directIntrospectionAnalysisNullToUndefined,
+      z
+        .array(z.object({ name: z.string(), sql: z.string() }).strict())
+        .optional(),
+    ),
+    indexes: z.preprocess(
+      directIntrospectionAnalysisNullToUndefined,
+      z
+        .array(
+          z
+            .object({
+              name: z.string(),
+              table: z.string(),
+              unique: z.preprocess(
+                directIntrospectionAnalysisNullToUndefined,
+                z.boolean().optional(),
+              ),
+              sql: z.string(),
+            })
+            .strict(),
+        )
+        .optional(),
+    ),
+    triggers: z.preprocess(
+      directIntrospectionAnalysisNullToUndefined,
+      z
+        .array(
+          z
+            .object({
+              name: z.string(),
+              table: z.string(),
+              sql: z.string(),
+            })
+            .strict(),
+        )
+        .optional(),
+    ),
+  })
+  .strict();
 
 export const SchemaDiffSchema = z
+  .object({
+    baseline: z
+      .union([z.literal("current"), SchemaDiffDirectSnapshotShape])
+      .describe(
+        "Baseline schema — 'current' to snapshot live DB, or an inline snapshot object from a previous sqlite_schema_snapshot call",
+      ),
+    target: z
+      .union([z.literal("current"), SchemaDiffDirectSnapshotShape])
+      .describe(
+        "Target schema to compare against baseline — 'current' to snapshot live DB, or an inline snapshot object",
+      ),
+    sections: z
+      .preprocess(
+        directIntrospectionAnalysisNullToUndefined,
+        z.array(z.enum(DIFF_SECTIONS)).optional(),
+      )
+      .describe("Sections to compare (default: all)"),
+    excludeSystemTables: z
+      .preprocess(
+        directIntrospectionAnalysisNullToUndefined,
+        z.boolean().optional(),
+      )
+      .describe(
+        "Exclude SpatiaLite system tables when capturing live schema (default: true)",
+      ),
+  })
+  .strict();
+
+const SchemaDiffDirectSnapshotValidationShape = z
+  .object({
+    tables: z
+      .array(
+        z
+          .object({
+            name: z.string(),
+            columnCount: z.number().optional(),
+            rowCount: z.number().optional(),
+            columns: z
+              .array(
+                z.object({
+                  name: z.string(),
+                  type: z.string().optional().default("UNKNOWN"),
+                  nullable: z.boolean().optional().default(true),
+                  primaryKey: z.boolean().optional().default(false),
+                  defaultValue: z.unknown().optional(),
+                }),
+              )
+              .optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    views: z
+      .array(z.object({ name: z.string(), sql: z.string() }).strict())
+      .optional(),
+    indexes: z
+      .array(
+        z
+          .object({
+            name: z.string(),
+            table: z.string(),
+            unique: z.boolean().optional().default(false),
+            sql: z.string(),
+          })
+          .strict(),
+      )
+      .optional(),
+    triggers: z
+      .array(
+        z
+          .object({
+            name: z.string(),
+            table: z.string(),
+            sql: z.string(),
+          })
+          .strict(),
+      )
+      .optional(),
+  })
+  .strict();
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_schema_diff`. */
+export const SchemaDiffDirectPostPreprocessSchema = z
+  .object({
+    baseline: z
+      .union([z.literal("current"), SchemaDiffDirectSnapshotValidationShape])
+      .describe(
+        "Baseline schema — 'current' to snapshot live DB, or an inline snapshot object from a previous sqlite_schema_snapshot call",
+      ),
+    target: z
+      .union([z.literal("current"), SchemaDiffDirectSnapshotValidationShape])
+      .describe(
+        "Target schema to compare against baseline — 'current' to snapshot live DB, or an inline snapshot object",
+      ),
+    sections: z
+      .array(z.enum(DIFF_SECTIONS))
+      .optional()
+      .describe("Sections to compare (default: all)"),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe(
+        "Exclude SpatiaLite system tables when capturing live schema (default: true)",
+      ),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_schema_diff`. */
+export const SchemaDiffValidationSchema = z.preprocess(
+  preprocessSchemaDiffDirectInput,
+  SchemaDiffDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_schema_diff`. */
+export const SchemaDiffPostPreprocessSchema = z
   .object({
     baseline: z
       .preprocess(
@@ -335,7 +442,7 @@ export const SchemaDiffSchema = z
     sections: z
       .preprocess(
         normalizeSections,
-        z.array(z.enum(["tables", "views", "indexes", "triggers"])).optional(),
+        z.array(z.enum(DIFF_SECTIONS)).optional(),
       )
       .optional()
       .describe("Sections to compare (default: all)"),
@@ -350,5 +457,11 @@ export const SchemaDiffSchema = z
     ),
   })
   .strict();
+
+/** Code Mode handler-side validation schema for `sqlite_schema_diff`. */
+export const SchemaDiffCodeModeValidationSchema = z.preprocess(
+  preprocessGraphCodeModeContainer,
+  SchemaDiffPostPreprocessSchema,
+);
 
 export type SchemaDiffInput = z.infer<typeof SchemaDiffSchema>;

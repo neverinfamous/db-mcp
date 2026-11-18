@@ -13,9 +13,12 @@ import type {
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import {
+  ConstraintAnalysisCodeModeValidationSchema,
   ConstraintAnalysisOutputSchema,
   ConstraintAnalysisSchema,
+  ConstraintAnalysisValidationSchema,
 } from "../../../schemas/introspection.js";
+import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
 import {
   mapStrictAliases,
@@ -48,21 +51,29 @@ export function createConstraintAnalysisTool(
     annotations: readOnly("Constraint Analysis"),
     handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = ConstraintAnalysisSchema.parse(
-          mapStrictAliases(params === undefined ? {} : params, {
-            tableName: "table",
-            table_name: "table",
-            tbl: "table",
-            name: "table",
-            target: "table",
-            check: "checks",
-            checksToRun: "checks",
-            checks_to_run: "checks",
-            excludeSystem: "excludeSystemTables",
-            exclude_system: "excludeSystemTables",
-            exclude_system_tables: "excludeSystemTables",
-          }),
-        );
+        // [INVARIANT] Gate Code Mode alias/container/boolean/check coercions behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const rawParams = params === undefined ? {} : params;
+        const input = isCodeMode
+          ? ConstraintAnalysisCodeModeValidationSchema.parse(
+              isMappableIntrospectionContainer(rawParams)
+                ? mapStrictAliases(rawParams, {
+                    tableName: "table",
+                    table_name: "table",
+                    tbl: "table",
+                    name: "table",
+                    target: "table",
+                    check: "checks",
+                    checksToRun: "checks",
+                    checks_to_run: "checks",
+                    excludeSystem: "excludeSystemTables",
+                    exclude_system: "excludeSystemTables",
+                    exclude_system_tables: "excludeSystemTables",
+                  })
+                : rawParams,
+            )
+          : ConstraintAnalysisValidationSchema.parse(params);
 
         if (input.table !== undefined) {
           const resolved = await resolveGraphTargetTable(

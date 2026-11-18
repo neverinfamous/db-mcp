@@ -16,9 +16,12 @@ import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../../utils/errors/index.js";
 import type { SchemaSnapshotShape } from "../../../schemas/introspection.js";
 import {
-  SchemaDiffSchema,
+  SchemaDiffCodeModeValidationSchema,
   SchemaDiffOutputSchema,
+  SchemaDiffSchema,
+  SchemaDiffValidationSchema,
 } from "../../../schemas/introspection.js";
+import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
 import { captureSchemaSnapshot } from "./snapshot.js";
 import { loadConstraintVirtualAndShadowTables } from "./constraints-helpers.js";
 import { mapStrictAliases } from "../graph/helpers.js";
@@ -50,39 +53,49 @@ export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: SchemaDiffOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Schema Diff"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const mappedParams = mapStrictAliases(params, {
-          section: "sections",
-          from: "baseline",
-          to: "target",
-          source: "baseline",
-          destination: "target",
-          dest: "target",
-          before: "baseline",
-          after: "target",
-          base: "baseline",
-          old: "baseline",
-          previous: "baseline",
-          prev: "baseline",
-          left: "baseline",
-          new: "target",
-          next: "target",
-          right: "target",
-          compare: "target",
-          excludeSystem: "excludeSystemTables",
-          exclude_system: "excludeSystemTables",
-          exclude_system_tables: "excludeSystemTables",
-        });
+        // [INVARIANT] Gate Code Mode alias/container/boolean/endpoint coercions behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const rawParams = params === undefined ? {} : params;
+        const mappedParams = isCodeMode
+          ? isMappableIntrospectionContainer(rawParams)
+            ? mapStrictAliases(rawParams, {
+                section: "sections",
+                from: "baseline",
+                to: "target",
+                source: "baseline",
+                destination: "target",
+                dest: "target",
+                before: "baseline",
+                after: "target",
+                base: "baseline",
+                old: "baseline",
+                previous: "baseline",
+                prev: "baseline",
+                left: "baseline",
+                new: "target",
+                next: "target",
+                right: "target",
+                compare: "target",
+                excludeSystem: "excludeSystemTables",
+                exclude_system: "excludeSystemTables",
+                exclude_system_tables: "excludeSystemTables",
+              })
+            : rawParams
+          : params;
         const rawBaseMeta =
-          typeof mappedParams === "object" && mappedParams !== null
+          isCodeMode && typeof mappedParams === "object" && mappedParams !== null
             ? inspectRawDiffEndpoint(Reflect.get(mappedParams, "baseline"))
             : { fromListTables: false, singleTableScope: false };
         const rawTargetMeta =
-          typeof mappedParams === "object" && mappedParams !== null
+          isCodeMode && typeof mappedParams === "object" && mappedParams !== null
             ? inspectRawDiffEndpoint(Reflect.get(mappedParams, "target"))
             : { fromListTables: false, singleTableScope: false };
-        const input = SchemaDiffSchema.parse(mappedParams);
+        const input = isCodeMode
+          ? SchemaDiffCodeModeValidationSchema.parse(mappedParams)
+          : SchemaDiffValidationSchema.parse(params);
         if (input.baseline === undefined || input.target === undefined) {
           throw new ValidationError("'baseline' and 'target' are required");
         }

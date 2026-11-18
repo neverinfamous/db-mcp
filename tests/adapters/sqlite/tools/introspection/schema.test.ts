@@ -16,6 +16,7 @@ import {
   ConstraintAnalysisSchema,
   DependencyGraphSchema,
   MigrationRisksSchema,
+  SchemaDiffSchema,
   SchemaSnapshotSchema,
   TopologicalSortSchema,
 } from "../../../../../src/adapters/sqlite/schemas/introspection.js";
@@ -1335,7 +1336,19 @@ describe("Introspection Schema Tools", () => {
         `CREATE TABLE spatial_ref_sys (srid INTEGER PRIMARY KEY, auth_id INTEGER)`,
       );
 
-      const caseRes = (await tools.get("sqlite_constraint_analysis")?.({
+      const directCaseRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "EMPLOYEES",
+        checks: ["unindexed_fk", "missing_not_null"],
+      })) as {
+        success: boolean;
+        findings: { type: string; table: string }[];
+      };
+      expect(directCaseRes.success).toBe(true);
+      expect(directCaseRes.findings.every((f) => f.table === "employees")).toBe(
+        true,
+      );
+
+      const caseRes = (await codeModeTools.get("sqlite_constraint_analysis")?.({
         tableName: "EMPLOYEES",
         check: "UNINDEXED_FK, missing_not_null,",
       })) as {
@@ -1425,7 +1438,19 @@ describe("Introspection Schema Tools", () => {
       await adapter.executeWriteQuery(
         `CREATE TABLE app_mcp_clients (id INTEGER PRIMARY KEY, __id INTEGER)`,
       );
-      const mcpMidRes = (await tools.get("sqlite_constraint_analysis")?.({
+      const directMcpMidRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "app_mcp_clients",
+        excludeSystemTables: true,
+      })) as {
+        success: boolean;
+        findings: { type: string; suggestion?: string }[];
+      };
+      expect(directMcpMidRes.success).toBe(true);
+      expect(
+        directMcpMidRes.findings.find((f) => f.type === "missing_fk")?.suggestion,
+      ).toContain(`REFERENCES "parent_table"(id)`);
+
+      const mcpMidRes = (await codeModeTools.get("sqlite_constraint_analysis")?.({
         target: "app_mcp_clients",
         excludeSystem: true,
       })) as {
@@ -1447,7 +1472,22 @@ describe("Introspection Schema Tools", () => {
         `CREATE TEMP TABLE employees (id INTEGER PRIMARY KEY)`,
       );
 
-      const empRes = (await tools.get("sqlite_constraint_analysis")?.({
+      const directEmpRes = (await tools.get("sqlite_constraint_analysis")?.({
+        table: "employees",
+        excludeSystemTables: true,
+      })) as {
+        success: boolean;
+        findings: { type: string; table: string }[];
+      };
+      expect(directEmpRes.success).toBe(true);
+      expect(
+        directEmpRes.findings.some((f) => f.type === "unindexed_fk"),
+      ).toBe(true);
+      expect(
+        directEmpRes.findings.some((f) => f.type === "missing_fk"),
+      ).toBe(false);
+
+      const empRes = (await codeModeTools.get("sqlite_constraint_analysis")?.({
         table_name: "employees",
         exclude_system_tables: true,
       })) as {
@@ -2295,7 +2335,7 @@ describe("Introspection Schema Tools", () => {
   // ===========================================================================
 
   describe("MCP InMemoryTransport registration and isCodeMode gating", () => {
-    it("should validate literal inputs over MCP transport while keeping Code Mode parity", async () => {
+    it("should validate literal inputs over MCP transport while keeping Code Mode parity for sqlite_constraint_analysis and sqlite_schema_diff", async () => {
       const mcpServer = new McpServer({
         name: "introspection-part3-test",
         version: "1.0.0",
@@ -2316,6 +2356,32 @@ describe("Introspection Schema Tools", () => {
       ]);
 
       try {
+        // Verify tools/list exposes full JSON Schema properties with additionalProperties: false
+        const listRes = await client.listTools();
+        const caMeta = listRes.tools.find(
+          (t) => t.name === "sqlite_constraint_analysis",
+        );
+        const sdMeta = listRes.tools.find(
+          (t) => t.name === "sqlite_schema_diff",
+        );
+        expect(caMeta?.inputSchema.type).toBe("object");
+        expect(caMeta?.inputSchema.additionalProperties).toBe(false);
+        expect(caMeta?.inputSchema.required).toBeUndefined();
+        expect(Object.keys(caMeta?.inputSchema.properties ?? {})).toEqual(
+          expect.arrayContaining(["table", "checks", "excludeSystemTables"]),
+        );
+        expect(sdMeta?.inputSchema.type).toBe("object");
+        expect(sdMeta?.inputSchema.additionalProperties).toBe(false);
+        expect(sdMeta?.inputSchema.required).toEqual(["baseline", "target"]);
+        expect(Object.keys(sdMeta?.inputSchema.properties ?? {})).toEqual(
+          expect.arrayContaining([
+            "baseline",
+            "target",
+            "sections",
+            "excludeSystemTables",
+          ]),
+        );
+
         // Direct MCP rejects check name passed as literal table name
         const directSwappedCheck = parseMcpToolResponse(
           await client.callTool({
@@ -2326,29 +2392,139 @@ describe("Introspection Schema Tools", () => {
         expect(directSwappedCheck["success"]).toBe(false);
         expect(directSwappedCheck["code"]).toBe("TABLE_NOT_FOUND");
 
-        // Direct MCP accepts valid table and check filters
+        // Direct MCP rejects empty/whitespace table via handler domain error (with recoverable: false)
+        for (const blankTable of ["", "   "]) {
+          const blankRes = parseMcpToolResponse(
+            await client.callTool({
+              name: "sqlite_constraint_analysis",
+              arguments: { table: blankTable },
+            }),
+          );
+          expect(blankRes["success"]).toBe(false);
+          expect(blankRes["code"]).toBe("VALIDATION_ERROR");
+          expect(blankRes["recoverable"]).toBe(false);
+        }
+
+        // Direct MCP rejects undocumented aliases, string/numeric booleans, string/CSV/synonym checks, and arrays
+        for (const badCaArgs of [
+          { tableName: "employees" },
+          { table_name: "employees" },
+          { tbl: "employees" },
+          { target: "employees" },
+          { schema: "main", table: "employees" },
+          { check: "missing_pk" },
+          { checks: "missing_pk" },
+          { checks: ["missing-pk"] },
+          { checks: ["missing_pk, unindexed_fk"] },
+          { checks: ["all"] },
+          { checks: ["*"] },
+          { excludeSystem: false },
+          { exclude_system_tables: true },
+          { includeSystemTables: false },
+          { excludeSystemTables: "false" },
+          { excludeSystemTables: 0 },
+          { table: ["employees"] },
+          { unknownKey: true },
+        ]) {
+          const res = parseMcpToolResponse(
+            await client.callTool({
+              name: "sqlite_constraint_analysis",
+              arguments: badCaArgs,
+            }),
+          );
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        // Direct MCP rejects undocumented aliases, coercions, and invalid endpoints for sqlite_schema_diff
+        for (const badSdArgs of [
+          { baseline: "invalid", target: "current" },
+          { baseline: "  CURRENT  ", target: "current" },
+          { baseline: "'current'", target: "current" },
+          { baseline: ["current"], target: "current" },
+          { baseline: JSON.stringify({ tables: [] }), target: "current" },
+          { from: "current", to: "current" },
+          { before: "current", after: "current" },
+          { source: "current", destination: "current" },
+          { baseline: "current", target: "current", section: "tables" },
+          { baseline: "current", target: "current", sections: "tables" },
+          { baseline: "current", target: "current", sections: ["table"] },
+          {
+            baseline: "current",
+            target: "current",
+            sections: ["tables, views"],
+          },
+          { baseline: "current", target: "current", sections: ["all"] },
+          { baseline: "current", target: "current", sections: ["*"] },
+          { baseline: "current", target: "current", excludeSystem: false },
+          {
+            baseline: "current",
+            target: "current",
+            exclude_system_tables: true,
+          },
+          {
+            baseline: "current",
+            target: "current",
+            includeSystemTables: false,
+          },
+          {
+            baseline: "current",
+            target: "current",
+            excludeSystemTables: "false",
+          },
+          { baseline: "current", target: "current", excludeSystemTables: 0 },
+          {
+            baseline: {
+              tables: [{ name: "employees", type: "table" }],
+            },
+            target: "current",
+          },
+          { baseline: "current", target: "current", unknownKey: null },
+        ]) {
+          const res = parseMcpToolResponse(
+            await client.callTool({
+              name: "sqlite_schema_diff",
+              arguments: badSdArgs,
+            }),
+          );
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        // Direct MCP accepts valid canonical inputs and JSON null optional slots
         const directValid = parseMcpToolResponse(
           await client.callTool({
             name: "sqlite_constraint_analysis",
-            arguments: { table: "employees", checks: ["unindexed_fk"] },
+            arguments: {
+              table: "employees",
+              checks: ["unindexed_fk"],
+              excludeSystemTables: null,
+            },
           }),
         );
         expect(directValid["success"]).toBe(true);
 
-        // Direct MCP rejects unknown keys and invalid schema_diff endpoints with VALIDATION_ERROR
-        const directUnknownKey = parseMcpToolResponse(
+        const directNullCa = parseMcpToolResponse(
           await client.callTool({
             name: "sqlite_constraint_analysis",
-            arguments: { unknownKey: true },
+            arguments: {
+              table: null,
+              checks: null,
+              excludeSystemTables: null,
+            },
           }),
         );
-        expect(directUnknownKey["success"]).toBe(false);
-        expect(directUnknownKey["code"]).toBe("VALIDATION_ERROR");
+        expect(directNullCa["success"]).toBe(true);
 
         const diffLive = parseMcpToolResponse(
           await client.callTool({
             name: "sqlite_schema_diff",
-            arguments: { baseline: "current", target: "current" },
+            arguments: {
+              baseline: "current",
+              target: "current",
+              sections: null,
+              excludeSystemTables: null,
+            },
           }),
         );
         expect(diffLive["success"]).toBe(true);
@@ -2358,16 +2534,149 @@ describe("Introspection Schema Tools", () => {
           ],
         ).toBe("none");
 
-        const diffInvalid = parseMcpToolResponse(
+        const diffNullSnap = parseMcpToolResponse(
           await client.callTool({
             name: "sqlite_schema_diff",
-            arguments: { baseline: "invalid", target: "current" },
+            arguments: {
+              baseline: {
+                tables: [
+                  {
+                    name: "departments",
+                    columnCount: null,
+                    rowCount: null,
+                    columns: [
+                      {
+                        name: "id",
+                        type: null,
+                        nullable: null,
+                        primaryKey: null,
+                        defaultValue: null,
+                      },
+                    ],
+                  },
+                ],
+                views: null,
+                indexes: null,
+                triggers: null,
+              },
+              target: "current",
+              sections: ["tables"],
+            },
           }),
         );
-        expect(diffInvalid["success"]).toBe(false);
-        expect(diffInvalid["code"]).toBe("VALIDATION_ERROR");
+        expect(diffNullSnap["success"]).toBe(true);
 
-        // Code Mode parity: positional check name & wildcard still resolve when isCodeMode === true
+        // Direct handler rejects dirty objects, containers, Symbols, __proto__, and circular snapshots
+        const symObj: Record<PropertyKey, unknown> = {
+          table: "employees",
+          [Symbol("dirty")]: true,
+        };
+        const protoObj: Record<string, unknown> = {};
+        Object.defineProperty(protoObj, "__proto__", {
+          value: { polluted: true },
+          enumerable: true,
+        });
+        for (const dirtyInput of [
+          null,
+          "employees",
+          ["employees"],
+          new Set(["employees"]),
+          new Map([["table", "employees"]]),
+          new Date(),
+          { excludeSystemTables: 1n },
+          { table: new Set(["employees"]) },
+          { checks: new Set(["missing_pk"]) },
+          symObj,
+          protoObj,
+        ]) {
+          const caDirty = (await tools.get("sqlite_constraint_analysis")?.(
+            dirtyInput,
+          )) as Record<string, unknown>;
+          expect(caDirty["success"]).toBe(false);
+          expect(caDirty["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        const circularSnap: Record<string, unknown> = {};
+        circularSnap["self"] = circularSnap;
+        const diffSymObj: Record<PropertyKey, unknown> = {
+          baseline: "current",
+          target: "current",
+          [Symbol("dirty")]: true,
+        };
+        const diffProtoObj: Record<string, unknown> = {
+          baseline: "current",
+          target: "current",
+        };
+        Object.defineProperty(diffProtoObj, "__proto__", {
+          value: { polluted: true },
+          enumerable: true,
+        });
+        for (const dirtyDiffInput of [
+          undefined,
+          null,
+          "current",
+          ["current"],
+          new Set(["current"]),
+          new Map([["baseline", "current"]]),
+          new Date(),
+          { baseline: "current", target: "current", excludeSystemTables: 1n },
+          {
+            baseline: "current",
+            target: "current",
+            sections: new Set(["tables"]),
+          },
+          { baseline: circularSnap, target: "current" },
+          {
+            baseline: {
+              tables: [
+                {
+                  name: "employees",
+                  columns: [{ name: "id", defaultValue: 1n }],
+                },
+              ],
+            },
+            target: "current",
+          },
+          diffSymObj,
+          diffProtoObj,
+        ]) {
+          const sdDirty = (await tools.get("sqlite_schema_diff")?.(
+            dirtyDiffInput,
+          )) as Record<string, unknown>;
+          expect(sdDirty["success"]).toBe(false);
+          expect(sdDirty["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        // Code Mode rejects non-plain objects (Date) and dirty Maps too
+        const dirtyCaMap = new Map<string, unknown>([["table", "employees"]]);
+        Object.defineProperty(dirtyCaMap, "extra", {
+          value: 1,
+          enumerable: true,
+        });
+        const dirtySdMap = new Map<string, unknown>([
+          ["baseline", "current"],
+          ["target", "current"],
+        ]);
+        Object.defineProperty(dirtySdMap, "extra", {
+          value: 1,
+          enumerable: true,
+        });
+        for (const badCmCa of [new Date(), dirtyCaMap]) {
+          const res = (await codeModeTools.get("sqlite_constraint_analysis")?.(
+            badCmCa,
+          )) as Record<string, unknown>;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+        }
+        for (const badCmSd of [new Date(), dirtySdMap]) {
+          const res = (await codeModeTools.get("sqlite_schema_diff")?.(
+            badCmSd,
+          )) as Record<string, unknown>;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        // Code Mode parity: positional check name, wildcard, aliases, Set/Map, and endpoint coercions work
         const api = createSqliteApi(adapter.getToolDefinitions(), {
           timestamp: new Date(),
           requestId: "introspection-part3-cm",
@@ -2384,6 +2693,30 @@ describe("Introspection Schema Tools", () => {
         expect(cmFindings.every((f) => f["type"] === "unindexed_fk")).toBe(
           true,
         );
+
+        const cmCaAlias = (await codeModeTools.get(
+          "sqlite_constraint_analysis",
+        )?.(
+          new Map<string, unknown>([
+            ["tableName", new Set(["employees"])],
+            ["check", "missing-not-null, unindexed_fk"],
+            ["exclude_system_tables", 1n],
+          ]),
+        )) as Record<string, unknown>;
+        expect(cmCaAlias["success"]).toBe(true);
+
+        const cmSdPositional = (await api.introspection.schemaDiff(
+          "current",
+          "current",
+          false,
+          ["tables"],
+        )) as Record<string, unknown>;
+        expect(cmSdPositional["success"]).toBe(true);
+        expect(
+          (cmSdPositional["summary"] as Record<string, unknown> | undefined)?.[
+            "severity"
+          ],
+        ).toBe("none");
       } finally {
         await Promise.all([client.close(), mcpServer.close()]);
       }
