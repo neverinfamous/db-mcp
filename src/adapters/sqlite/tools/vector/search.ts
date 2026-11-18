@@ -42,6 +42,7 @@ import {
   VECTOR_GET_ALIASES,
   VectorGetSchema,
   VectorGetValidationSchema,
+  VectorGetDirectValidationSchema,
   VectorGetOutputSchema,
 } from "../../schemas/vector.js";
 
@@ -67,8 +68,13 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
           params,
           (p) => unwrapVectorTupleOrMapParams(p, "get", "table"),
           VECTOR_GET_ALIASES,
+          isCodeMode,
         );
-        const input = VectorGetValidationSchema.parse(params);
+        const input = (
+          isCodeMode
+            ? VectorGetValidationSchema
+            : VectorGetDirectValidationSchema
+        ).parse(params);
 
         if (typeof input.id === "number" && !Number.isFinite(input.id)) {
           throw new ValidationError(
@@ -81,6 +87,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
         const resolvedTable = await resolveVectorTableTarget(
           adapter,
           input.table,
+          isCodeMode,
         );
         const table = resolvedTable.safeTable;
         const idColumn = await resolveVectorColumn(

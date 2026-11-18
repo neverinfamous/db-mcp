@@ -14,8 +14,10 @@ import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   VectorDeleteSchema,
   VectorDeleteValidationSchema,
+  VectorDeleteDirectValidationSchema,
   VectorGetSchema,
   VectorGetValidationSchema,
+  VectorGetDirectValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
 import type { RequestContext, ToolDefinition } from "../../../../src/types/index.js";
 
@@ -683,5 +685,197 @@ describe("Vector Part 3 Dual Schema, Strict Validation & Domain Audit", () => {
       await api.vector.delete("collision_part3", ["main", "survivor"]),
     );
     expect(cmDelMain).toEqual({ success: true, deleted: 2 });
+  });
+
+  it("gates Code Mode swapping, JSON-in-table, and omitted-table heuristics behind isCodeMode while validating Direct MCP literally", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE strict_part3_vecs (doc_id INTEGER PRIMARY KEY, emb TEXT NOT NULL, note TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO strict_part3_vecs (doc_id, emb, note) VALUES (1, '[1, 0, 0]', 'one'), (2, '[0, 1, 0]', 'two'), (3, '[0, 0, 1]', 'three')",
+    );
+
+    // Direct schemas reject omitted table with dotted idColumn/vectorColumn
+    expect(
+      VectorGetDirectValidationSchema.safeParse({
+        vectorColumn: "strict_part3_vecs.emb",
+        id: 1,
+      }).success,
+    ).toBe(false);
+    expect(
+      VectorDeleteDirectValidationSchema.safeParse({
+        idColumn: "strict_part3_vecs.doc_id",
+        ids: [1],
+      }).success,
+    ).toBe(false);
+
+    // Direct MCP sqlite_vector_get: swapped schema/table, dotted swapped table, JSON-in-table, omitted table, swapped target/columns
+    const directGetSwappedSchema = await callMcp("sqlite_vector_get", {
+      table: "main",
+      schema: "strict_part3_vecs",
+      idColumn: "doc_id",
+      vectorColumn: "emb",
+      id: 1,
+    });
+    expect(directGetSwappedSchema.parsed["success"]).toBe(false);
+    expect(directGetSwappedSchema.parsed["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directGetDottedSwapped = await callMcp("sqlite_vector_get", {
+      table: "strict_part3_vecs.main",
+      idColumn: "doc_id",
+      vectorColumn: "emb",
+      id: 1,
+    });
+    expect(directGetDottedSwapped.parsed["success"]).toBe(false);
+    expect(directGetDottedSwapped.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directGetJsonInTable = await callMcp("sqlite_vector_get", {
+      table: '{"table":"strict_part3_vecs","idColumn":"doc_id","vectorColumn":"emb"}',
+      id: 1,
+    });
+    expect(directGetJsonInTable.parsed["success"]).toBe(false);
+    expect(directGetJsonInTable.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directGetJsonInTableWithSchema = await callMcp("sqlite_vector_get", {
+      table: '{"table":"strict_part3_vecs","schema":"missing_db"}',
+      id: 1,
+    });
+    expect(directGetJsonInTableWithSchema.parsed["success"]).toBe(false);
+    expect(directGetJsonInTableWithSchema.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directGetOmittedTable = await callMcp("sqlite_vector_get", {
+      vectorColumn: "strict_part3_vecs.emb",
+      idColumn: "doc_id",
+      id: 1,
+    });
+    expect(directGetOmittedTable.parsed["success"]).toBe(false);
+    expect(directGetOmittedTable.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    const directGetSwappedTarget = await callMcp("sqlite_vector_get", {
+      table: "main",
+      idColumn: "strict_part3_vecs",
+      vectorColumn: "emb",
+      id: 1,
+    });
+    expect(directGetSwappedTarget.parsed["success"]).toBe(false);
+    expect(directGetSwappedTarget.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directGetSwappedCols = await callMcp("sqlite_vector_get", {
+      table: "strict_part3_vecs",
+      idColumn: "emb",
+      vectorColumn: "doc_id",
+      id: 1,
+    });
+    expect(directGetSwappedCols.parsed["success"]).toBe(false);
+    expect(directGetSwappedCols.parsed["code"]).toBe("VECTOR_NOT_FOUND");
+
+    // Direct MCP sqlite_vector_delete: swapped schema/table, dotted swapped table, JSON-in-table, omitted table, swapped target
+    const directDelSwappedSchema = await callMcp("sqlite_vector_delete", {
+      table: "main",
+      schema: "strict_part3_vecs",
+      idColumn: "doc_id",
+      ids: [1],
+    });
+    expect(directDelSwappedSchema.parsed["success"]).toBe(false);
+    expect(directDelSwappedSchema.parsed["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directDelDottedSwapped = await callMcp("sqlite_vector_delete", {
+      table: "strict_part3_vecs.main",
+      idColumn: "doc_id",
+      ids: [1],
+    });
+    expect(directDelDottedSwapped.parsed["success"]).toBe(false);
+    expect(directDelDottedSwapped.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directDelJsonInTable = await callMcp("sqlite_vector_delete", {
+      table: '{"table":"strict_part3_vecs","idColumn":"doc_id"}',
+      ids: [1],
+    });
+    expect(directDelJsonInTable.parsed["success"]).toBe(false);
+    expect(directDelJsonInTable.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directDelJsonInTableWithSchema = await callMcp("sqlite_vector_delete", {
+      table: '{"table":"strict_part3_vecs","schema":"missing_db"}',
+      ids: [1],
+    });
+    expect(directDelJsonInTableWithSchema.parsed["success"]).toBe(false);
+    expect(directDelJsonInTableWithSchema.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directDelOmittedTable = await callMcp("sqlite_vector_delete", {
+      idColumn: "strict_part3_vecs.doc_id",
+      ids: [1],
+    });
+    expect(directDelOmittedTable.parsed["success"]).toBe(false);
+    expect(directDelOmittedTable.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    const directDelSwappedTarget = await callMcp("sqlite_vector_delete", {
+      table: "main",
+      idColumn: "strict_part3_vecs",
+      ids: [1],
+    });
+    expect(directDelSwappedTarget.parsed["success"]).toBe(false);
+    expect(directDelSwappedTarget.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directDelSwappedEmpty = await callMcp("sqlite_vector_delete", {
+      table: "main",
+      idColumn: "strict_part3_vecs",
+      ids: [],
+    });
+    expect(directDelSwappedEmpty.parsed["success"]).toBe(false);
+    expect(directDelSwappedEmpty.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    // Code Mode: swapped/omitted-table/swapped-column heuristics remain active when isCodeMode === true
+    const api = createSqliteApi(
+      adapter.getToolDefinitions() as ToolDefinition[],
+    );
+
+    const cmGetSwappedCols = asRecord(
+      await api.vector.get({
+        table: "strict_part3_vecs",
+        idColumn: "emb",
+        vectorColumn: "doc_id",
+        id: 1,
+      }),
+    );
+    expect(cmGetSwappedCols["success"]).toBe(true);
+    expect(cmGetSwappedCols["vector"]).toEqual([1, 0, 0]);
+
+    const cmGetOmittedTable = asRecord(
+      await api.vector.get({
+        vectorColumn: "strict_part3_vecs.emb",
+        idColumn: "doc_id",
+        id: 2,
+      }),
+    );
+    expect(cmGetOmittedTable["success"]).toBe(true);
+    expect(cmGetOmittedTable["vector"]).toEqual([0, 1, 0]);
+
+    const cmGetSwappedTarget = asRecord(
+      await api.vector.get({
+        table: "strict_part3_vecs.main",
+        idColumn: "doc_id",
+        vectorColumn: "emb",
+        id: 3,
+      }),
+    );
+    expect(cmGetSwappedTarget["success"]).toBe(true);
+    expect(cmGetSwappedTarget["vector"]).toEqual([0, 0, 1]);
+
+    const cmDelOmittedTable = asRecord(
+      await api.vector.delete({
+        idColumn: "strict_part3_vecs.doc_id",
+        ids: [2],
+      }),
+    );
+    expect(cmDelOmittedTable).toEqual({ success: true, deleted: 1 });
+
+    const cmDelSwappedTarget = asRecord(
+      await api.vector.delete({
+        table: "strict_part3_vecs.main",
+        idColumn: "doc_id",
+        ids: [3],
+      }),
+    );
+    expect(cmDelSwappedTarget).toEqual({ success: true, deleted: 1 });
   });
 });

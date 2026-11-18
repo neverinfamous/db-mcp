@@ -28,6 +28,7 @@ import {
   VECTOR_DELETE_ALIASES,
   VectorDeleteSchema,
   VectorDeleteValidationSchema,
+  VectorDeleteDirectValidationSchema,
   VectorDeleteOutputSchema,
 } from "../../schemas/vector.js";
 
@@ -51,11 +52,20 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
           params,
           (p) => unwrapVectorTupleOrMapParams(p, "delete", "table"),
           VECTOR_DELETE_ALIASES,
+          isCodeMode,
         );
-        const input = VectorDeleteValidationSchema.parse(params);
+        const input = (
+          isCodeMode
+            ? VectorDeleteValidationSchema
+            : VectorDeleteDirectValidationSchema
+        ).parse(params);
 
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
-        let resolvedTable = await resolveVectorTableTarget(adapter, input.table);
+        let resolvedTable = await resolveVectorTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         let table = resolvedTable.safeTable;
         let idColumn = await resolveVectorColumn(
           adapter,

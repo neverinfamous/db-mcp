@@ -162,15 +162,26 @@ export const VectorDeletePostPreprocessSchema = z
   })
   .strict();
 
-export const VectorDeleteValidationSchema = z.preprocess(
-  (val) =>
-    preprocessStrictVectorParams(val, {
-      aliasMap: VECTOR_DELETE_ALIASES,
-      unwrap: (input) => unwrapVectorTupleOrMapParams(input, "delete", "table"),
-      allowedBinaryKeys: DELETE_ALLOWED_BINARY_KEYS,
-    }),
-  VectorDeletePostPreprocessSchema,
-);
+function createVectorDeleteValidationSchema(
+  isCodeMode: boolean,
+): z.ZodType<z.infer<typeof VectorDeletePostPreprocessSchema>> {
+  return z.preprocess(
+    (val) =>
+      preprocessStrictVectorParams(val, {
+        aliasMap: VECTOR_DELETE_ALIASES,
+        unwrap: (input) => unwrapVectorTupleOrMapParams(input, "delete", "table"),
+        allowedBinaryKeys: DELETE_ALLOWED_BINARY_KEYS,
+        isCodeMode,
+      }),
+    VectorDeletePostPreprocessSchema,
+  );
+}
+
+export const VectorDeleteValidationSchema =
+  createVectorDeleteValidationSchema(true);
+
+export const VectorDeleteDirectValidationSchema =
+  createVectorDeleteValidationSchema(false);
 
 /**
  * Pure registration schema for `sqlite_vector_get` (`tools/list`).
@@ -270,14 +281,24 @@ export const VectorGetPostPreprocessSchema = z
   })
   .strict();
 
-export const VectorGetValidationSchema = z.preprocess(
-  (val) =>
-    preprocessStrictVectorParams(val, {
-      aliasMap: VECTOR_GET_ALIASES,
-      unwrap: (input) => unwrapVectorTupleOrMapParams(input, "get", "table"),
-    }),
-  VectorGetPostPreprocessSchema,
-);
+function createVectorGetValidationSchema(
+  isCodeMode: boolean,
+): z.ZodType<z.infer<typeof VectorGetPostPreprocessSchema>> {
+  return z.preprocess(
+    (val) =>
+      preprocessStrictVectorParams(val, {
+        aliasMap: VECTOR_GET_ALIASES,
+        unwrap: (input) => unwrapVectorTupleOrMapParams(input, "get", "table"),
+        isCodeMode,
+      }),
+    VectorGetPostPreprocessSchema,
+  );
+}
+
+export const VectorGetValidationSchema = createVectorGetValidationSchema(true);
+
+export const VectorGetDirectValidationSchema =
+  createVectorGetValidationSchema(false);
 
 export type VectorDeleteInput = z.infer<typeof VectorDeletePostPreprocessSchema>;
 export type VectorGetInput = z.infer<typeof VectorGetPostPreprocessSchema>;
