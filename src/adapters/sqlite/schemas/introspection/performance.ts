@@ -3,11 +3,19 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 import { coerceBoolean } from "./risks-and-storage.js";
 
 export {
+  MigrationRisksCodeModeValidationSchema,
+  MigrationRisksDirectPostPreprocessSchema,
   MigrationRisksOutputSchema,
+  MigrationRisksPostPreprocessSchema,
   MigrationRisksSchema,
+  MigrationRisksValidationSchema,
   type MigrationRisksInput,
+  StorageAnalysisCodeModeValidationSchema,
+  StorageAnalysisDirectPostPreprocessSchema,
   StorageAnalysisOutputSchema,
+  StorageAnalysisPostPreprocessSchema,
   StorageAnalysisSchema,
+  StorageAnalysisValidationSchema,
   type StorageAnalysisInput,
 } from "./risks-and-storage.js";
 

@@ -1,5 +1,11 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { preprocessGraphCodeModeContainer } from "./dependencies-preprocess.js";
+import {
+  directRisksStorageNullToUndefined,
+  preprocessMigrationRisksDirectInput,
+  preprocessStorageAnalysisDirectInput,
+} from "./risks-storage-preprocess.js";
 
 const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
@@ -100,9 +106,60 @@ export const StorageAnalysisOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({})
-// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
+// [INVARIANT] Dual-schema MCP registration: keep top-level .strict() ZodObjects
+// without top-level z.preprocess, field-level .default(...), .superRefine(), or Code Mode
+// coercers so McpServer.normalizeObjectSchema() emits full JSON Schema properties in
+// tools/list and Direct MCP validates literal inputs deterministically.
 export const StorageAnalysisSchema = z
+  .object({
+    includeTableDetails: z
+      .preprocess(directRisksStorageNullToUndefined, z.boolean().optional())
+      .describe("Include per-table size breakdown (default: true)"),
+    excludeSystemTables: z
+      .preprocess(directRisksStorageNullToUndefined, z.boolean().optional())
+      .describe(
+        "Exclude SpatiaLite system tables from per-table breakdown (default: true)",
+      ),
+    limit: z
+      .preprocess(
+        directRisksStorageNullToUndefined,
+        z.number().int().min(1).max(500).optional(),
+      )
+      .describe("Maximum number of tables to include (default: 50)"),
+  })
+  .strict();
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_storage_analysis`. */
+export const StorageAnalysisDirectPostPreprocessSchema = z
+  .object({
+    includeTableDetails: z
+      .boolean()
+      .optional()
+      .describe("Include per-table size breakdown (default: true)"),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe(
+        "Exclude SpatiaLite system tables from per-table breakdown (default: true)",
+      ),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe("Maximum number of tables to include (default: 50)"),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_storage_analysis`. */
+export const StorageAnalysisValidationSchema = z.preprocess(
+  preprocessStorageAnalysisDirectInput,
+  StorageAnalysisDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_storage_analysis`. */
+export const StorageAnalysisPostPreprocessSchema = z
   .object({
     includeTableDetails: z
       .preprocess(coerceBoolean, z.boolean().optional())
@@ -117,6 +174,12 @@ export const StorageAnalysisSchema = z
       .describe("Maximum number of tables to include (default: 50)"),
   })
   .strict();
+
+/** Code Mode handler-side validation schema for `sqlite_storage_analysis`. */
+export const StorageAnalysisCodeModeValidationSchema = z.preprocess(
+  preprocessGraphCodeModeContainer,
+  StorageAnalysisPostPreprocessSchema,
+);
 
 export type StorageAnalysisInput = z.infer<typeof StorageAnalysisSchema>;
 
@@ -208,9 +271,121 @@ const singleOrArrayStatementValidator = z
   ])
   .optional();
 
-// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({}) or .transform(...)
-// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
+const ensureNonEmptyMigrationStatements = (
+  data: {
+    statements?: string[] | undefined;
+    statement?: string | string[] | undefined;
+    sql?: string | string[] | undefined;
+  },
+  ctx: z.RefinementCtx,
+): void => {
+  const hasStatements = (data.statements?.length ?? 0) > 0;
+  const hasStatement =
+    typeof data.statement === "string"
+      ? data.statement.length > 0
+      : (data.statement?.length ?? 0) > 0;
+  const hasSql =
+    typeof data.sql === "string"
+      ? data.sql.length > 0
+      : (data.sql?.length ?? 0) > 0;
+  if (!hasStatements && !hasStatement && !hasSql) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["statements"],
+      message: "statements array cannot be empty",
+    });
+  }
+};
+
+// [INVARIANT] Dual-schema MCP registration: keep top-level .strict() ZodObjects
+// without top-level z.preprocess, field-level .default(...), .superRefine(), or Code Mode
+// coercers so McpServer.normalizeObjectSchema() emits full JSON Schema properties in
+// tools/list and Direct MCP validates literal inputs deterministically.
 export const MigrationRisksSchema = z
+  .object({
+    statements: z
+      .preprocess(
+        directRisksStorageNullToUndefined,
+        z
+          .array(z.string())
+          .max(100, "Maximum 100 statements can be analyzed at once")
+          .optional(),
+      )
+      .describe("Array of DDL statements to analyze for risks"),
+    statement: z
+      .preprocess(
+        directRisksStorageNullToUndefined,
+        z
+          .union([
+            z.string(),
+            z
+              .array(z.string())
+              .max(100, "Maximum 100 statements can be analyzed at once"),
+          ])
+          .optional(),
+      )
+      .describe("Single DDL statement to analyze (alias for statements)"),
+    sql: z
+      .preprocess(
+        directRisksStorageNullToUndefined,
+        z
+          .union([
+            z.string(),
+            z
+              .array(z.string())
+              .max(100, "Maximum 100 statements can be analyzed at once"),
+          ])
+          .optional(),
+      )
+      .describe(
+        "Single DDL statement or script to analyze (alias for statements)",
+      ),
+  })
+  .strict();
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_migration_risks`. */
+export const MigrationRisksDirectPostPreprocessSchema = z
+  .object({
+    statements: z
+      .array(z.string().trim().min(1, "statement cannot be empty string"))
+      .min(1, "statements array cannot be empty")
+      .max(100, "Maximum 100 statements can be analyzed at once")
+      .optional()
+      .describe("Array of DDL statements to analyze for risks"),
+    statement: z
+      .union([
+        z.string().trim().min(1, "statement cannot be empty string"),
+        z
+          .array(z.string().trim().min(1, "statement cannot be empty string"))
+          .min(1, "statements array cannot be empty")
+          .max(100, "Maximum 100 statements can be analyzed at once"),
+      ])
+      .optional()
+      .describe("Single DDL statement to analyze (alias for statements)"),
+    sql: z
+      .union([
+        z.string().trim().min(1, "statement cannot be empty string"),
+        z
+          .array(z.string().trim().min(1, "statement cannot be empty string"))
+          .min(1, "statements array cannot be empty")
+          .max(100, "Maximum 100 statements can be analyzed at once"),
+      ])
+      .optional()
+      .describe(
+        "Single DDL statement or script to analyze (alias for statements)",
+      ),
+  })
+  .strict()
+  .superRefine(ensureNonEmptyMigrationStatements);
+
+/** Direct MCP handler-side validation schema for `sqlite_migration_risks`. */
+export const MigrationRisksValidationSchema = z.preprocess(
+  preprocessMigrationRisksDirectInput,
+  MigrationRisksDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_migration_risks`. */
+export const MigrationRisksPostPreprocessSchema = z
   .object({
     statements: z
       .preprocess(coerceStatements, statementArrayValidator)
@@ -225,23 +400,12 @@ export const MigrationRisksSchema = z
       ),
   })
   .strict()
-  .superRefine((data, ctx) => {
-    const hasStatements = (data.statements?.length ?? 0) > 0;
-    const hasStatement =
-      typeof data.statement === "string"
-        ? data.statement.length > 0
-        : (data.statement?.length ?? 0) > 0;
-    const hasSql =
-      typeof data.sql === "string"
-        ? data.sql.length > 0
-        : (data.sql?.length ?? 0) > 0;
-    if (!hasStatements && !hasStatement && !hasSql) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["statements"],
-        message: "statements array cannot be empty",
-      });
-    }
-  });
+  .superRefine(ensureNonEmptyMigrationStatements);
+
+/** Code Mode handler-side validation schema for `sqlite_migration_risks`. */
+export const MigrationRisksCodeModeValidationSchema = z.preprocess(
+  preprocessGraphCodeModeContainer,
+  MigrationRisksPostPreprocessSchema,
+);
 
 export type MigrationRisksInput = z.infer<typeof MigrationRisksSchema>;

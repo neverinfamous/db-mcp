@@ -15,9 +15,12 @@ import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 import {
+  StorageAnalysisCodeModeValidationSchema,
   StorageAnalysisOutputSchema,
   StorageAnalysisSchema,
+  StorageAnalysisValidationSchema,
 } from "../../../schemas/introspection.js";
+import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
 import { mapStrictAliases } from "../graph/helpers.js";
 
@@ -69,27 +72,35 @@ export function createStorageAnalysisTool(
     outputSchema: StorageAnalysisOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Storage Analysis"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = StorageAnalysisSchema.parse(
-          mapStrictAliases(params === undefined ? {} : params, {
-            includeDetails: "includeTableDetails",
-            tableDetails: "includeTableDetails",
-            details: "includeTableDetails",
-            include_table_details: "includeTableDetails",
-            include_details: "includeTableDetails",
-            table_details: "includeTableDetails",
-            excludeSystem: "excludeSystemTables",
-            exclude_system_tables: "excludeSystemTables",
-            exclude_system: "excludeSystemTables",
-            maxTables: "limit",
-            maxResults: "limit",
-            maxRows: "limit",
-            max_tables: "limit",
-            max_results: "limit",
-            max_rows: "limit",
-          }),
-        );
+        // [INVARIANT] Gate Code Mode alias/container/boolean/number coercions behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const rawParams = params === undefined ? {} : params;
+        const input = isCodeMode
+          ? StorageAnalysisCodeModeValidationSchema.parse(
+              isMappableIntrospectionContainer(rawParams)
+                ? mapStrictAliases(rawParams, {
+                    includeDetails: "includeTableDetails",
+                    tableDetails: "includeTableDetails",
+                    details: "includeTableDetails",
+                    include_table_details: "includeTableDetails",
+                    include_details: "includeTableDetails",
+                    table_details: "includeTableDetails",
+                    excludeSystem: "excludeSystemTables",
+                    exclude_system_tables: "excludeSystemTables",
+                    exclude_system: "excludeSystemTables",
+                    maxTables: "limit",
+                    maxResults: "limit",
+                    maxRows: "limit",
+                    max_tables: "limit",
+                    max_results: "limit",
+                    max_rows: "limit",
+                  })
+                : rawParams,
+            )
+          : StorageAnalysisValidationSchema.parse(params);
 
         const includeDetails = input.includeTableDetails !== false;
         const excludeSystem = input.excludeSystemTables !== false;
@@ -293,7 +304,7 @@ export function createStorageAnalysisTool(
           });
         }
 
-        if (journalMode !== "wal") {
+        if (journalMode.toLowerCase() !== "wal") {
           recommendations.push({
             type: "journal_mode",
             severity: "info",

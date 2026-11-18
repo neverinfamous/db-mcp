@@ -1832,15 +1832,16 @@ describe("Introspection Schema Tools", () => {
     });
 
     it("should detect risks with block comments between tokens, quoted identifiers, CTEs, and subquery WHERE clauses", async () => {
+      const statements = [
+        'DROP/*c*/TABLE "departments"',
+        'ALTER/*c*/TABLE "employees" ALTER "name" TYPE TEXT',
+        "WITH cte AS (SELECT 1) DELETE FROM employees",
+        "UPDATE employees SET name = (SELECT name FROM departments WHERE id = 1)",
+        "PRAGMA /*c*/ writable_schema = 1",
+        "DELETE FROM /*c*/ main.sqlite_master WHERE type = 'table'",
+      ];
       const result = (await tools.get("sqlite_migration_risks")?.({
-        ddl: [
-          'DROP/*c*/TABLE "departments"',
-          'ALTER/*c*/TABLE "employees" ALTER "name" TYPE TEXT',
-          "WITH cte AS (SELECT 1) DELETE FROM employees",
-          "UPDATE employees SET name = (SELECT name FROM departments WHERE id = 1)",
-          "PRAGMA /*c*/ writable_schema = 1",
-          "DELETE FROM /*c*/ main.sqlite_master WHERE type = 'table'",
-        ],
+        statements,
       })) as {
         success: boolean;
         risks: { statementIndex: number; riskLevel: string; category: string }[];
@@ -1852,6 +1853,17 @@ describe("Introspection Schema Tools", () => {
       expect(result.summary.totalRisks).toBe(6);
       expect(result.summary.highestRisk).toBe("critical");
       expect(result.risks.every((r) => r.riskLevel === "critical")).toBe(true);
+
+      const cmResult = (await codeModeTools.get("sqlite_migration_risks")?.({
+        ddl: statements,
+      })) as {
+        success: boolean;
+        summary: { totalStatements: number; totalRisks: number; highestRisk: string };
+      };
+      expect(cmResult.success).toBe(true);
+      expect(cmResult.summary.totalStatements).toBe(6);
+      expect(cmResult.summary.totalRisks).toBe(6);
+      expect(cmResult.summary.highestRisk).toBe("critical");
     });
 
     it("should not split CREATE TRIGGER containing an 'end' column identifier and should preserve -- inside quoted table names", async () => {
@@ -2009,24 +2021,36 @@ describe("Introspection Schema Tools", () => {
     });
 
     it("should detect DROP CONSTRAINT/PRIMARY KEY/FOREIGN KEY, ADD FOREIGN KEY/CHECK, STORED generated columns, non-constant DEFAULT, multi-space FTS5, transaction variants, adjacent quotes on sqlite_master/writable_schema, and null/JSON-array inputs", async () => {
-      const result = (await tools.get("sqlite_migration_risks")?.({
-        statements: JSON.stringify([
-          "ALTER TABLE employees DROP CONSTRAINT chk_age",
-          "ALTER TABLE employees DROP PRIMARY KEY",
-          "ALTER TABLE employees DROP FOREIGN KEY fk_dept",
-          "ALTER TABLE employees ADD FOREIGN KEY (department_id) REFERENCES departments(id)",
-          "ALTER TABLE employees ADD CHECK (salary > 0)",
-          "ALTER TABLE employees ADD COLUMN gen_col TEXT GENERATED ALWAYS AS (name) STORED",
-          "ALTER TABLE employees ADD COLUMN created_at TEXT DEFAULT CURRENT_TIMESTAMP",
-          "CREATE  VIRTUAL  TABLE docs_fts USING fts5(content)",
-          "COMMIT TRANSACTION",
-          "ROLLBACK TRANSACTION",
-          "END TRANSACTION",
-          'DELETE FROM"sqlite_master"',
-          'UPDATE"sqlite_master"SET sql = NULL WHERE 1=1',
-          "PRAGMA writable_schema = YES",
-          'PRAGMA"writable_schema"=1',
-        ]),
+      const migrationBatch = [
+        "ALTER TABLE employees DROP CONSTRAINT chk_age",
+        "ALTER TABLE employees DROP PRIMARY KEY",
+        "ALTER TABLE employees DROP FOREIGN KEY fk_dept",
+        "ALTER TABLE employees ADD FOREIGN KEY (department_id) REFERENCES departments(id)",
+        "ALTER TABLE employees ADD CHECK (salary > 0)",
+        "ALTER TABLE employees ADD COLUMN gen_col TEXT GENERATED ALWAYS AS (name) STORED",
+        "ALTER TABLE employees ADD COLUMN created_at TEXT DEFAULT CURRENT_TIMESTAMP",
+        "CREATE  VIRTUAL  TABLE docs_fts USING fts5(content)",
+        "COMMIT TRANSACTION",
+        "ROLLBACK TRANSACTION",
+        "END TRANSACTION",
+        'DELETE FROM"sqlite_master"',
+        'UPDATE"sqlite_master"SET sql = NULL WHERE 1=1',
+        "PRAGMA writable_schema = YES",
+        'PRAGMA"writable_schema"=1',
+      ];
+      const directResult = (await tools.get("sqlite_migration_risks")?.({
+        statements: migrationBatch,
+        statement: null,
+        sql: null,
+      })) as {
+        success: boolean;
+        summary: { totalStatements: number };
+      };
+      expect(directResult.success).toBe(true);
+      expect(directResult.summary.totalStatements).toBe(15);
+
+      const result = (await codeModeTools.get("sqlite_migration_risks")?.({
+        statements: JSON.stringify(migrationBatch),
         statement: null,
         sql: null,
       })) as {
@@ -2070,8 +2094,30 @@ describe("Introspection Schema Tools", () => {
         expect(risk?.riskLevel).toBe("critical");
       }
 
-      // Also verify fallback to sql when statement is whitespace/empty and statements is null
-      const fallbackRes = (await tools.get("sqlite_migration_risks")?.({
+      // Direct MCP rejects whitespace statement even when sql is provided
+      const directWhitespaceErr = (await tools.get("sqlite_migration_risks")?.({
+        statements: null,
+        statement: "   ",
+        sql: "DROP TABLE departments",
+      })) as { success: boolean; code?: string };
+      expect(directWhitespaceErr.success).toBe(false);
+      expect(directWhitespaceErr.code).toBe("VALIDATION_ERROR");
+
+      // Direct MCP accepts null optional aliases and falls back to sql
+      const directFallbackRes = (await tools.get("sqlite_migration_risks")?.({
+        statements: null,
+        statement: null,
+        sql: "DROP TABLE departments",
+      })) as {
+        success: boolean;
+        summary: { totalStatements: number; totalRisks: number; highestRisk: string };
+      };
+      expect(directFallbackRes.success).toBe(true);
+      expect(directFallbackRes.summary.totalStatements).toBe(1);
+      expect(directFallbackRes.summary.highestRisk).toBe("critical");
+
+      // In Code Mode, verify fallback to sql when statement is whitespace/empty and statements is null
+      const fallbackRes = (await codeModeTools.get("sqlite_migration_risks")?.({
         statements: null,
         statement: "   ",
         sql: "DROP TABLE departments",
@@ -2084,8 +2130,8 @@ describe("Introspection Schema Tools", () => {
       expect(fallbackRes.summary.totalRisks).toBe(1);
       expect(fallbackRes.summary.highestRisk).toBe("critical");
 
-      // Also verify JSON-array strings and arrays on sql/query/statement aliases
-      const sqlJsonArrRes = (await tools.get("sqlite_migration_risks")?.({
+      // In Code Mode, verify JSON-array strings and arrays on sql/query/statement aliases
+      const sqlJsonArrRes = (await codeModeTools.get("sqlite_migration_risks")?.({
         sql: JSON.stringify(["VACUUM", "BEGIN"]),
       })) as {
         success: boolean;
@@ -2096,7 +2142,7 @@ describe("Introspection Schema Tools", () => {
       expect(sqlJsonArrRes.summary.totalRisks).toBe(2);
       expect(sqlJsonArrRes.summary.highestRisk).toBe("medium");
 
-      const queryArrRes = (await tools.get("sqlite_migration_risks")?.({
+      const queryArrRes = (await codeModeTools.get("sqlite_migration_risks")?.({
         query: ["VACUUM", "BEGIN"],
       })) as {
         success: boolean;
@@ -2122,28 +2168,28 @@ describe("Introspection Schema Tools", () => {
       );
 
       const emojiStmt = `CREATE TABLE ${"a".repeat(86)}😀 (id INT)`;
+      const edgeBatch = [
+        // 0: Table named 'modify' with ADD COLUMN should NOT trigger MODIFY/CHANGE column risk
+        "ALTER TABLE modify ADD COLUMN msg TEXT",
+        // 1: Column named 'change' with ADD COLUMN should NOT trigger MODIFY/CHANGE column risk
+        "ALTER TABLE employees ADD COLUMN change TEXT",
+        // 2: ADD COLUMN with CHECK (discount IS NOT NULL) should NOT trigger NOT NULL without DEFAULT risk
+        "ALTER TABLE employees ADD COLUMN discount REAL CHECK (discount IS NOT NULL)",
+        // 3: ADD COLUMN with parenthesized expression DEFAULT (datetime('now')) MUST trigger high alter_limitation risk
+        "ALTER TABLE employees ADD COLUMN d1 TEXT DEFAULT (datetime('now'))",
+        // 4: Incomplete CTE without main command MUST trigger high syntax risk
+        "WITH cte AS (SELECT 1)",
+        // 5: CTE followed by invalid command MUST trigger high syntax risk
+        "WITH cte AS (SELECT 1) INVALID_CMD FROM employees",
+        // 6: Unquoted DROP TABLE on existing literal dotted table "dot.table" MUST be critical (not low/nonexistent)
+        "DROP TABLE dot.table",
+        // 7: DROP TABLE on AmcpBparent MUST detect AmcpBchild FK dependency (not excluded by unescaped _mcp_ LIKE pattern)
+        "DROP TABLE AmcpBparent",
+        // 8: Statement with emoji straddling 100-char boundary must not produce lone high surrogate when truncated
+        `${emojiStmt}; ${emojiStmt}`,
+      ];
       const result = (await tools.get("sqlite_migration_risks")?.({
-        statements: [],
-        ddl: [
-          // 0: Table named 'modify' with ADD COLUMN should NOT trigger MODIFY/CHANGE column risk
-          "ALTER TABLE modify ADD COLUMN msg TEXT",
-          // 1: Column named 'change' with ADD COLUMN should NOT trigger MODIFY/CHANGE column risk
-          "ALTER TABLE employees ADD COLUMN change TEXT",
-          // 2: ADD COLUMN with CHECK (discount IS NOT NULL) should NOT trigger NOT NULL without DEFAULT risk
-          "ALTER TABLE employees ADD COLUMN discount REAL CHECK (discount IS NOT NULL)",
-          // 3: ADD COLUMN with parenthesized expression DEFAULT (datetime('now')) MUST trigger high alter_limitation risk
-          "ALTER TABLE employees ADD COLUMN d1 TEXT DEFAULT (datetime('now'))",
-          // 4: Incomplete CTE without main command MUST trigger high syntax risk
-          "WITH cte AS (SELECT 1)",
-          // 5: CTE followed by invalid command MUST trigger high syntax risk
-          "WITH cte AS (SELECT 1) INVALID_CMD FROM employees",
-          // 6: Unquoted DROP TABLE on existing literal dotted table "dot.table" MUST be critical (not low/nonexistent)
-          "DROP TABLE dot.table",
-          // 7: DROP TABLE on AmcpBparent MUST detect AmcpBchild FK dependency (not excluded by unescaped _mcp_ LIKE pattern)
-          "DROP TABLE AmcpBparent",
-          // 8: Statement with emoji straddling 100-char boundary must not produce lone high surrogate when truncated
-          `${emojiStmt}; ${emojiStmt}`,
-        ],
+        statements: edgeBatch,
       })) as {
         success: boolean;
         risks: {
@@ -2154,6 +2200,16 @@ describe("Introspection Schema Tools", () => {
           description: string;
         }[];
       };
+
+      const cmEdgeResult = (await codeModeTools.get("sqlite_migration_risks")?.({
+        statements: [],
+        ddl: edgeBatch,
+      })) as {
+        success: boolean;
+        risks: { statementIndex: number }[];
+      };
+      expect(cmEdgeResult.success).toBe(true);
+      expect(cmEdgeResult.risks.length).toBe(result.risks.length);
 
       expect(result.success).toBe(true);
       // 0, 1, 2: Safe ADD COLUMN statements -> 0 risks
@@ -2203,6 +2259,13 @@ describe("Introspection Schema Tools", () => {
           "statement" in jsonSchema.properties &&
           "sql" in jsonSchema.properties,
       ).toBe(true);
+      if (jsonSchema.properties !== undefined) {
+        for (const prop of Object.values(jsonSchema.properties)) {
+          if (isRecord(prop)) {
+            expect("default" in prop).toBe(false);
+          }
+        }
+      }
 
       const undefRes = (await tools.get("sqlite_migration_risks")?.(
         undefined,

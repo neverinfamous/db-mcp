@@ -12,9 +12,12 @@ import type {
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import {
+  MigrationRisksCodeModeValidationSchema,
   MigrationRisksOutputSchema,
   MigrationRisksSchema,
+  MigrationRisksValidationSchema,
 } from "../../../schemas/introspection.js";
+import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 import { quoteSingleIdentifier } from "../../../../../utils/identifiers.js";
 import { mapStrictAliases } from "../graph/helpers.js";
@@ -61,15 +64,23 @@ export function createMigrationRisksTool(
     outputSchema: MigrationRisksOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Migration Risks"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = MigrationRisksSchema.parse(
-          mapStrictAliases(params === undefined ? {} : params, {
-            query: "sql",
-            queries: "statements",
-            ddl: "statements",
-          }),
-        );
+        // [INVARIANT] Gate Code Mode alias/container/JSON-array coercions behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const rawParams = params === undefined ? {} : params;
+        const input = isCodeMode
+          ? MigrationRisksCodeModeValidationSchema.parse(
+              isMappableIntrospectionContainer(rawParams)
+                ? mapStrictAliases(rawParams, {
+                    query: "sql",
+                    queries: "statements",
+                    ddl: "statements",
+                  })
+                : rawParams,
+            )
+          : MigrationRisksValidationSchema.parse(params);
 
         const statementsFromPrimary = normalizeToStatementArray(
           input.statements,

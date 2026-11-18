@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { z } from "zod";
-import { StorageAnalysisSchema } from "../../../../../src/adapters/sqlite/schemas/introspection.js";
+import {
+  StorageAnalysisSchema,
+  StorageAnalysisValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/introspection.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -9,6 +12,7 @@ import {
 describe("Storage Analysis Tool", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -19,12 +23,17 @@ describe("Storage Analysis Tool", () => {
 
     // Get tools as a map for easy access
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read"] };
+    const codeModeContext = { ...context, isCodeMode: true };
 
     for (const tool of toolDefs) {
       if (tool.group === "introspection") {
         tools.set(tool.name, (params) => tool.handler(params, context as never));
+        codeModeTools.set(tool.name, (params) =>
+          tool.handler(params, codeModeContext as never),
+        );
       }
     }
   });
@@ -101,7 +110,7 @@ describe("Storage Analysis Tool", () => {
       await adapter.executeWriteQuery("CREATE TABLE _mcp_metadata (id INTEGER PRIMARY KEY)");
 
       const result = (await tools.get("sqlite_storage_analysis")?.({
-        maxTables: 10,
+        limit: 10,
       })) as {
         success: boolean;
         tables: { name: string; rowCount: number; avgRowBytes: number }[];
@@ -113,14 +122,34 @@ describe("Storage Analysis Tool", () => {
       expect(dotted?.rowCount).toBe(3);
       expect(dotted?.avgRowBytes).toBeGreaterThan(0);
       expect(result.tables.some((t) => t.name === "_mcp_metadata")).toBe(false);
+
+      const cmResult = (await codeModeTools.get("sqlite_storage_analysis")?.({
+        maxTables: 10,
+      })) as {
+        success: boolean;
+        tables: { name: string; rowCount: number }[];
+      };
+      expect(cmResult.success).toBe(true);
+      expect(
+        cmResult.tables.some((t) => t.name === "dot.storage" && t.rowCount === 3),
+      ).toBe(true);
     });
 
-    it("should reject non-decimal or fractional limit strings", async () => {
-      for (const badLimit of ["0x10", "Infinity", 2.5, "2.5"]) {
+    it("should reject non-decimal or fractional limit values and enforce strict Direct MCP literal types", async () => {
+      for (const badLimit of ["0x10", "Infinity", 2.5, "2.5", "5", "'5'", -0, 0]) {
         const res = (await tools.get("sqlite_storage_analysis")?.({
           limit: badLimit,
-        })) as { success: boolean };
+        })) as { success: boolean; code?: string };
         expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+
+      for (const badCodeModeLimit of ["0x10", "Infinity", 2.5, "2.5"]) {
+        const res = (await codeModeTools.get("sqlite_storage_analysis")?.({
+          limit: badCodeModeLimit,
+        })) as { success: boolean; code?: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
       }
     });
 
@@ -164,7 +193,22 @@ describe("Storage Analysis Tool", () => {
       expect(nullRes.success).toBe(true);
       expect(nullRes.tables.some((t) => t.name === "user_storage_tbl")).toBe(true);
 
-      const includeSysRes = (await tools.get("sqlite_storage_analysis")?.({
+      const directIncludeSysRes = (await tools.get("sqlite_storage_analysis")?.({
+        excludeSystemTables: false,
+        includeTableDetails: true,
+        limit: 20,
+      })) as {
+        success: boolean;
+        tables: { name: string }[];
+      };
+      expect(directIncludeSysRes.success).toBe(true);
+      expect(
+        directIncludeSysRes.tables.some(
+          (t) => t.name.startsWith("sqlite_") || t.name.startsWith("_mcp_"),
+        ),
+      ).toBe(false);
+
+      const includeSysRes = (await codeModeTools.get("sqlite_storage_analysis")?.({
         includeSystemTables: true,
         tableDetails: true,
         maxResults: 20,
@@ -180,7 +224,7 @@ describe("Storage Analysis Tool", () => {
       ).toBe(false);
     });
 
-    it("should not exclude user tables matching unescaped LIKE wildcards (sqliteX*, AmcpB*) and should support maxRows/snake_case/quoted limit aliases", async () => {
+    it("should not exclude user tables matching unescaped LIKE wildcards (sqliteX*, AmcpB*) and should support Code Mode aliases/coercions", async () => {
       await adapter.executeWriteQuery(
         "CREATE TABLE sqliteXtest (id INTEGER PRIMARY KEY, val TEXT)",
       );
@@ -194,7 +238,23 @@ describe("Storage Analysis Tool", () => {
         "INSERT INTO AmcpBtest (val) VALUES ('c')",
       );
 
-      const res = (await tools.get("sqlite_storage_analysis")?.({
+      const directRes = (await tools.get("sqlite_storage_analysis")?.({
+        includeTableDetails: true,
+        excludeSystemTables: true,
+        limit: 5,
+      })) as {
+        success: boolean;
+        tables: { name: string; rowCount: number }[];
+      };
+      expect(directRes.success).toBe(true);
+      expect(
+        directRes.tables.some((t) => t.name === "sqliteXtest" && t.rowCount === 2),
+      ).toBe(true);
+      expect(
+        directRes.tables.some((t) => t.name === "AmcpBtest" && t.rowCount === 1),
+      ).toBe(true);
+
+      const res = (await codeModeTools.get("sqlite_storage_analysis")?.({
         include_table_details: "'true'",
         exclude_system_tables: true,
         max_rows: "'5'",
@@ -206,7 +266,7 @@ describe("Storage Analysis Tool", () => {
       expect(res.tables.some((t) => t.name === "sqliteXtest" && t.rowCount === 2)).toBe(true);
       expect(res.tables.some((t) => t.name === "AmcpBtest" && t.rowCount === 1)).toBe(true);
 
-      const maxRowsRes = (await tools.get("sqlite_storage_analysis")?.({
+      const maxRowsRes = (await codeModeTools.get("sqlite_storage_analysis")?.({
         limit: "",
         maxRows: 1,
       })) as {
@@ -229,6 +289,11 @@ describe("Storage Analysis Tool", () => {
           "excludeSystemTables" in jsonSchema.properties &&
           "limit" in jsonSchema.properties,
       ).toBe(true);
+
+      expect(StorageAnalysisValidationSchema.parse(undefined)).toEqual({});
+      expect(() =>
+        StorageAnalysisValidationSchema.parse({ maxTables: 5 }),
+      ).toThrow();
 
       const undefRes = (await tools.get("sqlite_storage_analysis")?.(
         undefined,
