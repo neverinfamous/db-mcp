@@ -29,6 +29,7 @@ RUN rm -rf node_modules/protobufjs/cli || true
 
 # Copy source code
 COPY tsconfig*.json tsup.config.ts binding.gyp ./
+COPY scripts/build-native.ts ./scripts/build-native.ts
 COPY src/ ./src/
 
 # Build TypeScript
