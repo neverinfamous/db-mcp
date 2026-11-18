@@ -12,6 +12,10 @@ import {
   preprocessAnalyzeInput,
 } from "./backup-analyze-preprocess.js";
 import {
+  OptionalAdminBoolean,
+  preprocessOptimizeDirectInput,
+} from "./integrity-optimize-direct-preprocess.js";
+import {
   OptionalOptimizeBoolean,
   preprocessOptimizeInput,
 } from "./integrity-optimize-preprocess.js";
@@ -121,14 +125,50 @@ export const OptimizeSchema = z
     database: OptionalAdminString.describe("Alias for schema"),
     db: OptionalAdminString.describe("Alias for schema"),
     alias: OptionalAdminString.describe("Alias for schema"),
-    reindex: OptionalOptimizeBoolean.describe(
+    reindex: OptionalAdminBoolean.describe(
       "Whether to reindex the database or table (default: false)",
     ),
-    analyze: OptionalOptimizeBoolean.describe(
+    analyze: OptionalAdminBoolean.describe(
       "Whether to run ANALYZE (default: true)",
     ),
   })
   .strict();
+
+export const OptimizeDirectPostPreprocessSchema = z
+  .object({
+    table: analyzeDirectTableField
+      .optional()
+      .describe("Specific table or index to optimize"),
+    tableName: analyzeDirectTableField.optional().describe("Alias for table"),
+    tbl: analyzeDirectTableField.optional().describe("Alias for table"),
+    target: analyzeDirectTableField.optional().describe("Alias for table"),
+    index: analyzeDirectTableField.optional().describe("Alias for table"),
+    indexName: analyzeDirectTableField.optional().describe("Alias for table"),
+    name: analyzeDirectTableField.optional().describe("Alias for table"),
+    schema: analyzeDirectSchemaField
+      .optional()
+      .describe(
+        "Specific schema to optimize within (e.g., 'main', 'temp', or an attached database name).",
+      ),
+    database: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    reindex: z
+      .boolean()
+      .default(false)
+      .describe("Whether to reindex the database or table (default: false)"),
+    analyze: z
+      .boolean()
+      .default(true)
+      .describe("Whether to run ANALYZE (default: true)"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_optimize`. */
+export const OptimizeValidationSchema = z.preprocess(
+  preprocessOptimizeDirectInput,
+  OptimizeDirectPostPreprocessSchema,
+);
 
 export const OptimizePostPreprocessSchema = z
   .object({
@@ -156,7 +196,8 @@ export const OptimizePostPreprocessSchema = z
   })
   .strict();
 
-export const OptimizeValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_optimize`. */
+export const OptimizeCodeModeValidationSchema = z.preprocess(
   preprocessOptimizeInput,
   OptimizePostPreprocessSchema,
 );

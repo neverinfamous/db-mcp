@@ -14,7 +14,11 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { OptimizeOutputSchema } from "../../schemas/admin.js";
-import { OptimizeSchema, OptimizeValidationSchema } from "../../schemas/admin.js";
+import {
+  OptimizeCodeModeValidationSchema,
+  OptimizeSchema,
+  OptimizeValidationSchema,
+} from "../../schemas/admin.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 import {
   buildAdminSchemaSearchOrder,
@@ -38,12 +42,17 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["admin"],
     annotations: admin("Optimize Database"),
     handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const operations: string[] = [];
       const start = Date.now();
       let resolvedTargetInput: string | undefined;
 
       try {
-        const input = OptimizeValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/swapping/snake_case/coercion heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        const input = isCodeMode
+          ? OptimizeCodeModeValidationSchema.parse(params)
+          : OptimizeValidationSchema.parse(params);
         let targetTable = input.table ?? input.tableName;
         const progress = buildProgressContext(context);
 
@@ -69,7 +78,12 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
             displayTarget: resolvedDisplay,
             resolvedTargetInput: resolvedInput,
             dbNames,
-          } = await resolveAdminTarget(adapter, targetTable, input.schema);
+          } = await resolveAdminTarget(
+            adapter,
+            targetTable,
+            input.schema,
+            isCodeMode,
+          );
           displayTarget = resolvedDisplay;
           resolvedTargetInput = resolvedInput;
           if (targetSchema) {
@@ -128,7 +142,7 @@ export function createOptimizeTool(adapter: SqliteAdapter): ToolDefinition {
             }
             if (!exists) {
               const matchedAttachedDb =
-                input.schema === undefined
+                isCodeMode && input.schema === undefined
                   ? dbNames.find(
                       (n) =>
                         n.toLowerCase() === actualTarget.toLowerCase() &&

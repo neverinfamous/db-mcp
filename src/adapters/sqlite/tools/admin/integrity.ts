@@ -7,6 +7,7 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { IntegrityCheckOutputSchema } from "../../schemas/admin.js";
 import {
+  IntegrityCheckCodeModeValidationSchema,
   IntegrityCheckSchema,
   IntegrityCheckValidationSchema,
 } from "../../schemas/admin.js";
@@ -36,23 +37,28 @@ export function createIntegrityCheckTool(
     outputSchema: IntegrityCheckOutputSchema,
     requiredScopes: ["admin"],
     annotations: readOnly("Integrity Check"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let resolvedTargetInput: string | undefined;
       try {
-        const input = IntegrityCheckValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/swapping/snake_case/coercion heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        const input = isCodeMode
+          ? IntegrityCheckCodeModeValidationSchema.parse(params)
+          : IntegrityCheckValidationSchema.parse(params);
         let targetTable = input.tableName ?? input.table;
 
         let sql = `PRAGMA integrity_check(${input.maxErrors})`;
         if (targetTable) {
           const { targetSchema, actualTarget, resolvedTargetInput: resolvedInput, dbNames } =
-            await resolveAdminTarget(adapter, targetTable, input.schema);
+            await resolveAdminTarget(adapter, targetTable, input.schema, isCodeMode);
           resolvedTargetInput = resolvedInput;
           if (targetSchema) {
             const quotedSchema = quoteSingleIdentifier(targetSchema);
             sql = `PRAGMA ${quotedSchema}.integrity_check('${actualTarget.replace(/'/g, "''")}')`;
           } else {
             const matchedAttachedDb =
-              input.schema === undefined
+              isCodeMode && input.schema === undefined
                 ? dbNames.find(
                     (n) =>
                       n.toLowerCase() === actualTarget.toLowerCase() &&

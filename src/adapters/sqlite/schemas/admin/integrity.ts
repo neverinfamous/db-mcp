@@ -1,10 +1,19 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import {
+  analyzeDirectSchemaField,
+  analyzeDirectTableField,
+} from "./backup-analyze-direct-preprocess.js";
+import {
   analyzeSchemaField,
   analyzeTableField,
   OptionalAdminString,
 } from "./backup-analyze-preprocess.js";
+import {
+  integrityDirectMaxErrorsField,
+  OptionalAdminIntegrityMaxErrors,
+  preprocessIntegrityCheckDirectInput,
+} from "./integrity-optimize-direct-preprocess.js";
 import {
   OptionalIntegrityMaxErrors,
   OptionalOptimizeBoolean,
@@ -41,15 +50,56 @@ export const IntegrityCheckSchema = z
     database: OptionalAdminString.describe("Alias for schema"),
     db: OptionalAdminString.describe("Alias for schema"),
     alias: OptionalAdminString.describe("Alias for schema"),
-    maxErrors: OptionalIntegrityMaxErrors.describe(
+    maxErrors: OptionalAdminIntegrityMaxErrors.describe(
       "Maximum errors to report (default: 100)",
     ),
-    limit: OptionalIntegrityMaxErrors.describe("Alias for maxErrors"),
-    max: OptionalIntegrityMaxErrors.describe("Alias for maxErrors"),
-    maxResults: OptionalIntegrityMaxErrors.describe("Alias for maxErrors"),
-    maxRows: OptionalIntegrityMaxErrors.describe("Alias for maxErrors"),
+    limit: OptionalAdminIntegrityMaxErrors.describe("Alias for maxErrors"),
+    max: OptionalAdminIntegrityMaxErrors.describe("Alias for maxErrors"),
+    maxResults: OptionalAdminIntegrityMaxErrors.describe("Alias for maxErrors"),
+    maxRows: OptionalAdminIntegrityMaxErrors.describe("Alias for maxErrors"),
   })
   .strict();
+
+export const IntegrityCheckDirectPostPreprocessSchema = z
+  .object({
+    tableName: analyzeDirectTableField
+      .optional()
+      .describe("Specific table to check (default: all tables)"),
+    table: analyzeDirectTableField.optional().describe("Alias for tableName"),
+    tbl: analyzeDirectTableField.optional().describe("Alias for tableName"),
+    target: analyzeDirectTableField.optional().describe("Alias for tableName"),
+    name: analyzeDirectTableField.optional().describe("Alias for tableName"),
+    schema: analyzeDirectSchemaField
+      .optional()
+      .describe(
+        "Specific schema to check within (e.g., 'main', 'temp', or an attached database name).",
+      ),
+    database: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    maxErrors: integrityDirectMaxErrorsField
+      .default(100)
+      .describe("Maximum errors to report (default: 100)"),
+    limit: integrityDirectMaxErrorsField
+      .optional()
+      .describe("Alias for maxErrors"),
+    max: integrityDirectMaxErrorsField
+      .optional()
+      .describe("Alias for maxErrors"),
+    maxResults: integrityDirectMaxErrorsField
+      .optional()
+      .describe("Alias for maxErrors"),
+    maxRows: integrityDirectMaxErrorsField
+      .optional()
+      .describe("Alias for maxErrors"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_integrity_check`. */
+export const IntegrityCheckValidationSchema = z.preprocess(
+  preprocessIntegrityCheckDirectInput,
+  IntegrityCheckDirectPostPreprocessSchema,
+);
 
 export const IntegrityCheckPostPreprocessSchema = z
   .object({
@@ -78,7 +128,8 @@ export const IntegrityCheckPostPreprocessSchema = z
   })
   .strict();
 
-export const IntegrityCheckValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_integrity_check`. */
+export const IntegrityCheckCodeModeValidationSchema = z.preprocess(
   preprocessIntegrityCheckInput,
   IntegrityCheckPostPreprocessSchema,
 );

@@ -81,7 +81,7 @@ export const analyzeDirectSchemaField = z
   .min(1, "Schema cannot be empty")
   .max(100, "Schema name exceeds maximum allowed length of 100 characters");
 
-function omitNullishDocumentedKeys(
+export function omitNullishDocumentedKeys(
   obj: Record<string, unknown>,
   documentedKeys: readonly string[],
 ): Record<string, unknown> {
@@ -100,7 +100,7 @@ function omitNullishDocumentedKeys(
   return copy;
 }
 
-function stripBlankAliasesWhenCanonicalPopulated(
+export function stripBlankAliasesWhenCanonicalPopulated(
   obj: Record<string, unknown>,
   canonicalKey: string,
   aliasKeys: readonly string[],
@@ -117,7 +117,7 @@ function stripBlankAliasesWhenCanonicalPopulated(
   }
 }
 
-function resolveDocumentedAliasesMoved(
+export function resolveDocumentedAliasesMoved(
   obj: Record<string, unknown>,
   aliasMap: Record<string, string>,
 ): Record<string, unknown> {

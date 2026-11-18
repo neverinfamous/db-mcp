@@ -8,8 +8,10 @@
  */
 
 import { z } from "zod";
-import { isPlainZeroArgObject } from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   ADMIN_SCH_KEYS,

@@ -21,8 +21,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import {
+  IntegrityCheckCodeModeValidationSchema,
   IntegrityCheckSchema,
   IntegrityCheckValidationSchema,
+  OptimizeCodeModeValidationSchema,
   OptimizeSchema,
   OptimizeValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
@@ -268,11 +270,24 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
     ).toEqual({ maxErrors: 12 });
     expect(
       IntegrityCheckValidationSchema.parse(
-        IntegrityCheckSchema.parse({ tableName: "users", maxErrors: "10" }),
+        IntegrityCheckSchema.parse({ tableName: "users", maxErrors: 10 }),
       ),
     ).toEqual({ tableName: "users", maxErrors: 10 });
     expect(
       IntegrityCheckValidationSchema.parse({
+        tableName: null,
+        tbl: "users",
+        maxErrors: 10,
+      }),
+    ).toEqual({ tableName: "users", maxErrors: 10 });
+    expect(
+      IntegrityCheckCodeModeValidationSchema.parse({
+        tableName: "users",
+        maxErrors: "10",
+      }),
+    ).toEqual({ tableName: "users", maxErrors: 10 });
+    expect(
+      IntegrityCheckCodeModeValidationSchema.parse({
         tableName: "",
         tbl: "users",
         maxErrors: 10n,
@@ -291,13 +306,28 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       OptimizeValidationSchema.parse(
         OptimizeSchema.parse({
           table: "orders",
-          reindex: "true",
-          analyze: "false",
+          reindex: true,
+          analyze: false,
         }),
       ),
     ).toEqual({ table: "orders", reindex: true, analyze: false });
     expect(
       OptimizeValidationSchema.parse({
+        table: null,
+        indexName: "idx_orders_status",
+        reindex: true,
+        analyze: false,
+      }),
+    ).toEqual({ table: "idx_orders_status", reindex: true, analyze: false });
+    expect(
+      OptimizeCodeModeValidationSchema.parse({
+        table: "orders",
+        reindex: "true",
+        analyze: "false",
+      }),
+    ).toEqual({ table: "orders", reindex: true, analyze: false });
+    expect(
+      OptimizeCodeModeValidationSchema.parse({
         table: "",
         indexName: "idx_orders_status",
         reindex: 1n,
@@ -388,7 +418,8 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       { maxErrors: 10 },
       { maxErrors: null, limit: 5 },
       { tableName: "users" },
-      { tableName: "", tbl: "users" },
+      { tableName: null, tbl: "users" },
+      { tableName: "users", tbl: "" },
       { tableName: "dot.test" },
       { tableName: "test_without_rowid" },
       { tableName: "v_users" },
@@ -413,14 +444,25 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
     const errorCases: Array<{ args: Record<string, unknown>; code: string }> = [
       { args: { tableName: "nonexistent_xyz" }, code: "TABLE_NOT_FOUND" },
       { args: { tableName: "idx_orders_status" }, code: "TABLE_NOT_FOUND" },
+      { args: { tableName: "aux_db" }, code: "TABLE_NOT_FOUND" },
+      { args: { tableName: '"main.users"' }, code: "TABLE_NOT_FOUND" },
       { args: { schema: "temp", tableName: "users" }, code: "TABLE_NOT_FOUND" },
+      { args: { tableName: "main", schema: "users" }, code: "DATABASE_NOT_FOUND" },
       { args: { schema: "no_such_schema" }, code: "DATABASE_NOT_FOUND" },
       { args: { tableName: "no_such_db.users" }, code: "DATABASE_NOT_FOUND" },
       { args: { schema: "main." }, code: "INVALID_IDENTIFIER" },
       { args: { maxErrors: 0 }, code: "VALIDATION_ERROR" },
       { args: { maxErrors: "" }, code: "VALIDATION_ERROR" },
+      { args: { maxErrors: "10" }, code: "VALIDATION_ERROR" },
+      { args: { maxErrors: [10] }, code: "VALIDATION_ERROR" },
       { args: { maxErrors: 2147483648 }, code: "VALIDATION_ERROR" },
       { args: { tableName: "" }, code: "VALIDATION_ERROR" },
+      { args: { tableName: "", tbl: "users" }, code: "VALIDATION_ERROR" },
+      { args: { tableName: ["users"] }, code: "VALIDATION_ERROR" },
+      { args: { table_name: "users" }, code: "VALIDATION_ERROR" },
+      { args: { max_errors: 5 }, code: "VALIDATION_ERROR" },
+      { args: { max_results: 5 }, code: "VALIDATION_ERROR" },
+      { args: { max_rows: 5 }, code: "VALIDATION_ERROR" },
       { args: { unknownParam: true }, code: "VALIDATION_ERROR" },
     ];
 
@@ -504,7 +546,11 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       [{ table: "orders" }, ["analyzed orders"]],
       [{ table: "idx_orders_status" }, ["analyzed idx_orders_status"]],
       [
-        { table: "", tbl: "dot.test" },
+        { table: null, tbl: "dot.test" },
+        ["analyzed dot.test"],
+      ],
+      [
+        { table: "dot.test", tbl: "" },
         ["analyzed dot.test"],
       ],
       [
@@ -538,7 +584,10 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
 
     const errorCases: Array<{ args: Record<string, unknown>; code: string }> = [
       { args: { table: "nonexistent_xyz" }, code: "TABLE_NOT_FOUND" },
+      { args: { table: "aux_db" }, code: "TABLE_NOT_FOUND" },
+      { args: { table: '"main.orders"' }, code: "TABLE_NOT_FOUND" },
       { args: { schema: "temp", table: "users" }, code: "TABLE_NOT_FOUND" },
+      { args: { table: "main", schema: "orders" }, code: "DATABASE_NOT_FOUND" },
       {
         args: { schema: "no_such_schema", reindex: false, analyze: false },
         code: "DATABASE_NOT_FOUND",
@@ -546,8 +595,15 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       { args: { table: "no_such_db.orders" }, code: "DATABASE_NOT_FOUND" },
       { args: { schema: "main." }, code: "INVALID_IDENTIFIER" },
       { args: { reindex: "" }, code: "VALIDATION_ERROR" },
+      { args: { reindex: "true" }, code: "VALIDATION_ERROR" },
+      { args: { reindex: [true] }, code: "VALIDATION_ERROR" },
       { args: { analyze: "" }, code: "VALIDATION_ERROR" },
+      { args: { analyze: 0 }, code: "VALIDATION_ERROR" },
       { args: { table: "" }, code: "VALIDATION_ERROR" },
+      { args: { table: "", tbl: "dot.test" }, code: "VALIDATION_ERROR" },
+      { args: { table: ["orders"] }, code: "VALIDATION_ERROR" },
+      { args: { table_name: "orders" }, code: "VALIDATION_ERROR" },
+      { args: { index_name: "idx_orders_status" }, code: "VALIDATION_ERROR" },
       { args: { unknownParam: true }, code: "VALIDATION_ERROR" },
     ];
 
@@ -600,5 +656,137 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
     } as never)) as Record<string, unknown>;
     expect(optBlankReindex["success"]).toBe(false);
     expect(optBlankReindex["code"]).toBe("VALIDATION_ERROR");
+
+    // Code Mode retains container, quote-splitting, schema-as-table, swapped, snake_case, and coercion support
+    expect(await api.admin.integrityCheck("aux_db")).toMatchObject({
+      success: true,
+      integrity: "ok",
+    });
+    expect(
+      await api.admin.integrityCheck({
+        tableName: "main",
+        schema: "users",
+      }),
+    ).toMatchObject({ success: true, integrity: "ok" });
+    expect(
+      await api.admin.integrityCheck({ tableName: '"main.users"' }),
+    ).toMatchObject({ success: true, integrity: "ok" });
+    expect(
+      await api.admin.integrityCheck({
+        table_name: ["users"],
+        max_errors: "5",
+      } as never),
+    ).toMatchObject({ success: true, integrity: "ok" });
+
+    expect(await api.admin.optimize("aux_db", true, true)).toMatchObject({
+      success: true,
+      operations: ["reindexed aux_db", "analyzed aux_db"],
+    });
+    expect(
+      await api.admin.optimize({ table: "main", schema: "orders" }),
+    ).toMatchObject({
+      success: true,
+      operations: ["analyzed main.orders"],
+    });
+    expect(
+      await api.admin.optimize({ table: '"main.orders"' }),
+    ).toMatchObject({
+      success: true,
+      operations: ["analyzed main.orders"],
+    });
+    expect(
+      await api.admin.optimize({
+        table_name: new Set(["orders"]),
+        reindex: "true",
+        analyze: 0,
+      } as never),
+    ).toMatchObject({
+      success: true,
+      operations: ["reindexed orders"],
+    });
+  });
+
+  it("gates Code Mode heuristics behind context.isCodeMode === true on Direct MCP", () => {
+    const formatCase = (obj: unknown): string =>
+      JSON.stringify(obj, (_k, v: unknown) =>
+        typeof v === "bigint" ? `${v.toString()}n` : v,
+      );
+
+    for (const badIntegrity of [
+      { tableName: ["users"] },
+      { schema: new Set(["main"]) },
+      { maxErrors: [10] },
+      { maxErrors: "10" },
+      { maxErrors: 10n },
+      { table_name: "users" },
+      { max_errors: 5 },
+      { max_results: 5 },
+      { max_rows: 5 },
+    ]) {
+      expect(
+        IntegrityCheckSchema.safeParse(badIntegrity).success,
+        formatCase(badIntegrity),
+      ).toBe(false);
+      expect(
+        IntegrityCheckValidationSchema.safeParse(badIntegrity).success,
+        formatCase(badIntegrity),
+      ).toBe(false);
+    }
+
+    for (const blankIntegrity of [
+      { tableName: "", tbl: "users" },
+      { schema: "", db: "main" },
+    ]) {
+      expect(
+        IntegrityCheckValidationSchema.safeParse(blankIntegrity).success,
+        formatCase(blankIntegrity),
+      ).toBe(false);
+    }
+
+    for (const badOptimize of [
+      { table: ["orders"] },
+      { schema: new Set(["main"]) },
+      { reindex: [true] },
+      { reindex: "true" },
+      { reindex: 1 },
+      { reindex: 1n },
+      { analyze: "false" },
+      { analyze: 0 },
+      { table_name: "orders" },
+      { index_name: "idx_orders_status" },
+    ]) {
+      expect(
+        OptimizeSchema.safeParse(badOptimize).success,
+        formatCase(badOptimize),
+      ).toBe(false);
+      expect(
+        OptimizeValidationSchema.safeParse(badOptimize).success,
+        formatCase(badOptimize),
+      ).toBe(false);
+    }
+
+    for (const blankOptimize of [
+      { table: "", tbl: "orders" },
+      { schema: "", db: "main" },
+    ]) {
+      expect(
+        OptimizeValidationSchema.safeParse(blankOptimize).success,
+        formatCase(blankOptimize),
+      ).toBe(false);
+    }
+
+    expect(
+      IntegrityCheckCodeModeValidationSchema.parse({
+        table_name: ["users"],
+        max_rows: "5",
+      }),
+    ).toEqual({ tableName: "users", maxErrors: 5 });
+    expect(
+      OptimizeCodeModeValidationSchema.parse({
+        table_name: new Set(["orders"]),
+        reindex: "yes",
+        analyze: 0n,
+      }),
+    ).toEqual({ table: "orders", reindex: true, analyze: false });
   });
 });

@@ -197,18 +197,23 @@ describe("Admin Tools", () => {
       const auxSchemaAsTargetRes = (await tools.get("sqlite_integrity_check")?.({
         tableName: "aux_ic",
         maxErrors: 5,
-      })) as { success: boolean; integrity?: string };
-      expect(auxSchemaAsTargetRes.success).toBe(true);
-      expect(auxSchemaAsTargetRes.integrity).toBe("ok");
+      })) as { success: boolean; code?: string };
+      expect(auxSchemaAsTargetRes.success).toBe(false);
+      expect(auxSchemaAsTargetRes.code).toBe("TABLE_NOT_FOUND");
 
       const auxSwappedPositionalRes = (await tools.get(
         "sqlite_integrity_check",
       )?.({
         tableName: "aux_ic",
         schema: "aux_tbl",
-      })) as { success: boolean; integrity?: string };
-      expect(auxSwappedPositionalRes.success).toBe(true);
-      expect(auxSwappedPositionalRes.integrity).toBe("ok");
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(auxSwappedPositionalRes.success).toBe(false);
+      expect(auxSwappedPositionalRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(auxSwappedPositionalRes.details?.resourceName).toBe("aux_tbl");
 
       const nullFieldsRes = (await tools.get("sqlite_integrity_check")?.({
         tableName: null,
@@ -224,21 +229,63 @@ describe("Admin Tools", () => {
       expect(undefRes.success).toBe(true);
       expect(undefRes.integrity).toBe("ok");
 
-      const tblBigIntRes = (await tools.get("sqlite_integrity_check")?.({
+      const directTblRes = (await tools.get("sqlite_integrity_check")?.({
+        tbl: "aux_tbl",
+        schema: "aux_ic",
+        maxResults: 5,
+      })) as { success: boolean; integrity?: string };
+      expect(directTblRes.success).toBe(true);
+      expect(directTblRes.integrity).toBe("ok");
+
+      const directBigIntRes = (await tools.get("sqlite_integrity_check")?.({
         tbl: "aux_tbl",
         schema: "aux_ic",
         maxResults: 5n,
-      })) as { success: boolean; integrity?: string };
-      expect(tblBigIntRes.success).toBe(true);
-      expect(tblBigIntRes.integrity).toBe("ok");
+      })) as { success: boolean; code?: string };
+      expect(directBigIntRes.success).toBe(false);
+      expect(directBigIntRes.code).toBe("VALIDATION_ERROR");
 
-      const maxRowsSnakeRes = (await tools.get("sqlite_integrity_check")?.({
+      const directSnakeRes = (await tools.get("sqlite_integrity_check")?.({
         table_name: "aux_tbl",
         schema: "aux_ic",
         max_rows: 5,
-      })) as { success: boolean; integrity?: string };
-      expect(maxRowsSnakeRes.success).toBe(true);
-      expect(maxRowsSnakeRes.integrity).toBe("ok");
+      })) as { success: boolean; code?: string };
+      expect(directSnakeRes.success).toBe(false);
+      expect(directSnakeRes.code).toBe("VALIDATION_ERROR");
+
+      const integrityTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_integrity_check");
+      const cmCtx = {
+        timestamp: new Date(),
+        requestId: "test-cm-ic",
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
+      expect(
+        await integrityTool?.handler(
+          { tableName: "aux_ic", maxErrors: 5 },
+          cmCtx as never,
+        ),
+      ).toMatchObject({ success: true, integrity: "ok" });
+      expect(
+        await integrityTool?.handler(
+          { tableName: "aux_ic", schema: "aux_tbl" },
+          cmCtx as never,
+        ),
+      ).toMatchObject({ success: true, integrity: "ok" });
+      expect(
+        await integrityTool?.handler(
+          { tbl: "aux_tbl", schema: "aux_ic", maxResults: 5n },
+          cmCtx as never,
+        ),
+      ).toMatchObject({ success: true, integrity: "ok" });
+      expect(
+        await integrityTool?.handler(
+          { table_name: "aux_tbl", schema: "aux_ic", max_rows: 5 },
+          cmCtx as never,
+        ),
+      ).toMatchObject({ success: true, integrity: "ok" });
 
       const api = createSqliteApi(adapter.getToolDefinitions(), {
         timestamp: new Date(),
@@ -419,24 +466,23 @@ describe("Admin Tools", () => {
         table: "aux_opt",
         reindex: true,
         analyze: true,
-      })) as { success: boolean; operations: string[] };
-      expect(auxSchemaAsTargetRes.success).toBe(true);
-      expect(auxSchemaAsTargetRes.operations).toEqual([
-        "reindexed aux_opt",
-        "analyzed aux_opt",
-      ]);
+      })) as { success: boolean; code?: string };
+      expect(auxSchemaAsTargetRes.success).toBe(false);
+      expect(auxSchemaAsTargetRes.code).toBe("TABLE_NOT_FOUND");
 
       const auxSwappedPositionalRes = (await tools.get("sqlite_optimize")?.({
         table: "aux_opt",
         schema: "aux_tbl",
         reindex: true,
         analyze: true,
-      })) as { success: boolean; operations: string[] };
-      expect(auxSwappedPositionalRes.success).toBe(true);
-      expect(auxSwappedPositionalRes.operations).toEqual([
-        "reindexed aux_opt.aux_tbl",
-        "analyzed aux_opt.aux_tbl",
-      ]);
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(auxSwappedPositionalRes.success).toBe(false);
+      expect(auxSwappedPositionalRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(auxSwappedPositionalRes.details?.resourceName).toBe("aux_tbl");
 
       const dotBoundedSchemaRes = (await tools.get("sqlite_optimize")?.({
         schema: "main.",
@@ -463,25 +509,90 @@ describe("Admin Tools", () => {
       await adapter.executeWriteQuery(
         "CREATE INDEX aux_opt.idx_aux_tbl ON aux_tbl(val)",
       );
-      const indexAliasBigIntRes = (await tools.get("sqlite_optimize")?.({
+      const indexAliasDirectRes = (await tools.get("sqlite_optimize")?.({
+        index: "idx_aux_tbl",
+        schema: "aux_opt",
+        reindex: true,
+        analyze: false,
+      })) as { success: boolean; operations: string[] };
+      expect(indexAliasDirectRes.success).toBe(true);
+      expect(indexAliasDirectRes.operations).toEqual([
+        "reindexed aux_opt.idx_aux_tbl",
+      ]);
+
+      const directBigIntBoolRes = (await tools.get("sqlite_optimize")?.({
         index: "idx_aux_tbl",
         schema: "aux_opt",
         reindex: 1n,
         analyze: 0n,
-      })) as { success: boolean; operations: string[] };
-      expect(indexAliasBigIntRes.success).toBe(true);
-      expect(indexAliasBigIntRes.operations).toEqual([
-        "reindexed aux_opt.idx_aux_tbl",
-      ]);
+      })) as { success: boolean; code?: string };
+      expect(directBigIntBoolRes.success).toBe(false);
+      expect(directBigIntBoolRes.code).toBe("VALIDATION_ERROR");
 
-      const tblSnakeRes = (await tools.get("sqlite_optimize")?.({
+      const tblAliasRes = (await tools.get("sqlite_optimize")?.({
         tbl: "aux_tbl",
         schema: "aux_opt",
         reindex: true,
         analyze: false,
       })) as { success: boolean; operations: string[] };
-      expect(tblSnakeRes.success).toBe(true);
-      expect(tblSnakeRes.operations).toEqual(["reindexed aux_opt.aux_tbl"]);
+      expect(tblAliasRes.success).toBe(true);
+      expect(tblAliasRes.operations).toEqual(["reindexed aux_opt.aux_tbl"]);
+
+      const optimizeTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_optimize");
+      const cmOptCtx = {
+        timestamp: new Date(),
+        requestId: "test-cm-opt",
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
+      expect(
+        await optimizeTool?.handler(
+          { table: "aux_opt", reindex: true, analyze: true },
+          cmOptCtx as never,
+        ),
+      ).toMatchObject({
+        success: true,
+        operations: ["reindexed aux_opt", "analyzed aux_opt"],
+      });
+      expect(
+        await optimizeTool?.handler(
+          { table: "aux_opt", schema: "aux_tbl", reindex: true, analyze: true },
+          cmOptCtx as never,
+        ),
+      ).toMatchObject({
+        success: true,
+        operations: ["reindexed aux_opt.aux_tbl", "analyzed aux_opt.aux_tbl"],
+      });
+      expect(
+        await optimizeTool?.handler(
+          {
+            index: "idx_aux_tbl",
+            schema: "aux_opt",
+            reindex: 1n,
+            analyze: 0n,
+          },
+          cmOptCtx as never,
+        ),
+      ).toMatchObject({
+        success: true,
+        operations: ["reindexed aux_opt.idx_aux_tbl"],
+      });
+      expect(
+        await optimizeTool?.handler(
+          {
+            table_name: "aux_tbl",
+            schema: "aux_opt",
+            reindex: "true",
+            analyze: "false",
+          },
+          cmOptCtx as never,
+        ),
+      ).toMatchObject({
+        success: true,
+        operations: ["reindexed aux_opt.aux_tbl"],
+      });
 
       const api = createSqliteApi(adapter.getToolDefinitions(), {
         timestamp: new Date(),
