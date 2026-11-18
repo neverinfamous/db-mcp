@@ -11,10 +11,13 @@ import {
 } from "../../../../utils/errors/index.js";
 import { resolveConvenienceTableTarget } from "./convenience-schemas.js";
 import { isSpatialiteSystemTable } from "../schema/system-filters.js";
+import type { z } from "zod";
 import {
+  CheckVersionCodeModeValidationSchema,
   CheckVersionSchema,
   CheckVersionValidationSchema,
   CheckVersionOutputSchema,
+  type CheckVersionDirectPostPreprocessSchema,
   type CheckVersionInput,
 } from "../../schemas/core.js";
 import {
@@ -39,11 +42,18 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Check Version"),
     handler: async (params: unknown, context: RequestContext) => {
       const isCodeMode = context.isCodeMode === true;
-      let input: CheckVersionInput;
+      let input:
+        | CheckVersionInput
+        | z.infer<typeof CheckVersionDirectPostPreprocessSchema>;
       try {
-        input = CheckVersionValidationSchema.parse(
-          await preprocessVersioningParams(adapter, params, true, isCodeMode),
-        );
+        // [INVARIANT] Gate Code Mode container/swapped-schema/omitted-table/JSON-whereClause
+        // heuristics behind context.isCodeMode === true so Direct MCP validates literally.
+        const candidateParams = isCodeMode
+          ? await preprocessVersioningParams(adapter, params, true, true)
+          : params;
+        input = isCodeMode
+          ? CheckVersionCodeModeValidationSchema.parse(candidateParams)
+          : CheckVersionValidationSchema.parse(candidateParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -54,7 +64,7 @@ export function createCheckVersionTool(adapter: SqliteAdapter): ToolDefinition {
           params,
           input,
           (combinedTable, rowIdStr) =>
-            CheckVersionValidationSchema.parse({
+            CheckVersionCodeModeValidationSchema.parse({
               table: combinedTable,
               conditions: rowIdStr,
             }),

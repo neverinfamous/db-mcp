@@ -9,6 +9,7 @@ import { createSqliteApi } from "../../../../src/codemode/api.js";
 describe("Core Tools - Versioning", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let cmTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -18,12 +19,17 @@ describe("Core Tools - Versioning", () => {
     });
 
     tools = new Map();
+    cmTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     // Use scopes that cover both DML (write) and DDL (admin)
     const context = { scopes: ["read", "write", "admin"] };
+    const cmContext = { scopes: ["read", "write", "admin"], isCodeMode: true };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      cmTools.set(tool.name, (params) =>
+        tool.handler(params, cmContext as never),
+      );
     }
   });
 
@@ -1036,7 +1042,7 @@ describe("Core Tools - Versioning", () => {
         expect(pkRes.error?.toLowerCase()).toContain("primary key");
       }
 
-      // 5. Case-exact drop of uppercase _VERSION column + ignoreMissing / "1" coercion
+      // 5. Case-exact drop of uppercase _VERSION column + ignoreMissing / "1" coercion (Code Mode only)
       await adapter.executeWriteQuery(
         'CREATE TABLE upper_ver_tbl (id INTEGER PRIMARY KEY, val TEXT, "_VERSION" INTEGER DEFAULT 1)',
       );
@@ -1045,7 +1051,14 @@ describe("Core Tools - Versioning", () => {
       })) as { success: boolean };
       expect(disUpper.success).toBe(true);
 
-      const disIgnoreMissing = (await tools.get("sqlite_disable_versioning")?.({
+      const disDirectCoercionErr = (await tools.get("sqlite_disable_versioning")?.({
+        table: "upper_ver_tbl",
+        ignoreMissing: "1",
+      })) as { success: boolean; code?: string };
+      expect(disDirectCoercionErr.success).toBe(false);
+      expect(disDirectCoercionErr.code).toBe("VALIDATION_ERROR");
+
+      const disIgnoreMissing = (await cmTools.get("sqlite_disable_versioning")?.({
         table: "upper_ver_tbl",
         ignoreMissing: "1",
       })) as { success: boolean };
@@ -1372,8 +1385,22 @@ describe("Core Tools - Versioning", () => {
         "INSERT INTO bigint_ver_tbl (id, val, _version) VALUES (9007199254740993, 'big_id', 1), (2, 'unsafe_ver', 9007199254740993)",
       );
 
-      // BigInt rowId in checkVersion and conditionalUpdate
-      const chkBigInt = (await tools.get("sqlite_check_version")?.({
+      // BigInt rowId rejected in Direct MCP checkVersion (use string) and supported in Code Mode
+      const chkDirectBigIntErr = (await tools.get("sqlite_check_version")?.({
+        table: "bigint_ver_tbl",
+        rowId: 9007199254740993n,
+      })) as { success: boolean; code?: string };
+      expect(chkDirectBigIntErr.success).toBe(false);
+      expect(chkDirectBigIntErr.code).toBe("VALIDATION_ERROR");
+
+      const chkDirectStrId = (await tools.get("sqlite_check_version")?.({
+        table: "bigint_ver_tbl",
+        rowId: "9007199254740993",
+      })) as { success: boolean; version?: number };
+      expect(chkDirectStrId.success).toBe(true);
+      expect(chkDirectStrId.version).toBe(1);
+
+      const chkBigInt = (await cmTools.get("sqlite_check_version")?.({
         table: "bigint_ver_tbl",
         rowId: 9007199254740993n,
       })) as { success: boolean; version?: number };
@@ -1435,7 +1462,22 @@ describe("Core Tools - Versioning", () => {
         "INSERT INTO temp.schema_param_tbl VALUES (1, 'temp_row', 99)",
       );
 
-      const chkExplicitMain = (await tools.get("sqlite_check_version")?.({
+      const chkDirectExplicitMain = (await tools.get("sqlite_check_version")?.({
+        schema: "main",
+        table: "schema_param_tbl",
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as { success: boolean; version?: number };
+      expect(chkDirectExplicitMain.success).toBe(true);
+      expect(chkDirectExplicitMain.version).toBe(7);
+
+      const chkDirectJsonWhereErr = (await tools.get("sqlite_check_version")?.({
+        schema: "main",
+        table: "schema_param_tbl",
+        whereClause: '{"id": 1}',
+      })) as { success: boolean };
+      expect(chkDirectJsonWhereErr.success).toBe(false);
+
+      const chkExplicitMain = (await cmTools.get("sqlite_check_version")?.({
         schema: "main",
         table: "schema_param_tbl",
         whereClause: '{"id": 1}',

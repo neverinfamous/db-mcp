@@ -3,7 +3,6 @@
  */
 
 import { z } from "zod";
-import { OptionalWhereConditionsSchema } from "../where.js";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
@@ -21,8 +20,29 @@ import {
 } from "./count-exists.js";
 import { preprocessEnableVersioningDirectInput } from "./date-diff-enable-versioning-direct-preprocess.js";
 import {
+  preprocessCheckVersionDirectInput,
+  preprocessDisableVersioningDirectInput,
+} from "./versioning-direct-preprocess.js";
+import {
+  CheckVersionCodeModeValidationSchema,
+  CheckVersionDirectPostPreprocessSchema,
+  CheckVersionOutputSchema,
+  CheckVersionPostPreprocessSchema,
+  CheckVersionSchema,
+  CheckVersionValidationSchema,
+  DisableVersioningCodeModeValidationSchema,
+  DisableVersioningDirectPostPreprocessSchema,
+  DisableVersioningOutputSchema,
+  DisableVersioningPostPreprocessSchema,
+  DisableVersioningSchema,
+  DisableVersioningValidationSchema,
+  hasValidRowTargetXor,
+  sharedVersionRowTargetPostFields,
+  type CheckVersionInput,
+  type DisableVersioningInput,
+} from "./versioning-disable-check.js";
+import {
   INVALID_CORE_CONVENIENCE_INPUT,
-  coerceOptionalCountBoolean,
   coerceOptionalRegistrationString,
   isDisallowedValueObject,
 } from "./convenience-preprocess.js";
@@ -40,13 +60,29 @@ import {
 export {
   CHECK_VERSION_ALIAS_MAP,
   CONDITIONAL_UPDATE_ALIAS_MAP,
+  CheckVersionCodeModeValidationSchema,
+  CheckVersionDirectPostPreprocessSchema,
+  CheckVersionOutputSchema,
+  CheckVersionPostPreprocessSchema,
+  CheckVersionSchema,
+  CheckVersionValidationSchema,
   DISABLE_VERSIONING_ALIAS_MAP,
+  DisableVersioningCodeModeValidationSchema,
+  DisableVersioningDirectPostPreprocessSchema,
+  DisableVersioningOutputSchema,
+  DisableVersioningPostPreprocessSchema,
+  DisableVersioningSchema,
+  DisableVersioningValidationSchema,
   ENABLE_VERSIONING_ALIAS_MAP,
+  preprocessCheckVersionDirectInput,
   preprocessCheckVersionInput,
   preprocessConditionalUpdateInput,
+  preprocessDisableVersioningDirectInput,
   preprocessDisableVersioningInput,
   preprocessEnableVersioningDirectInput,
   preprocessEnableVersioningInput,
+  type CheckVersionInput,
+  type DisableVersioningInput,
 };
 
 // [INVARIANT] Dual-schema MCP registration: keep top-level .strict() ZodObjects
@@ -115,63 +151,6 @@ export const EnableVersioningOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const optionalDisableVersioningIfExists = z.preprocess(
-  coerceOptionalCountBoolean,
-  z.boolean().optional(),
-);
-
-/** MCP registration schema for `sqlite_disable_versioning`. */
-export const DisableVersioningSchema = z
-  .object({
-    ...convenienceTableFields,
-    table: z
-      .preprocess(coerceOptionalRegistrationString, z.string().optional())
-      .describe("Name of the table to disable versioning for"),
-    ifExists: optionalDisableVersioningIfExists.describe(
-      "Ignore error if table or versioning does not exist (default: false)",
-    ),
-    if_exists: optionalDisableVersioningIfExists.describe("Alias for ifExists"),
-    ignoreMissing:
-      optionalDisableVersioningIfExists.describe("Alias for ifExists"),
-    ignore_missing:
-      optionalDisableVersioningIfExists.describe("Alias for ifExists"),
-  })
-  .strict();
-
-/** Canonical post-preprocessing schema for `sqlite_disable_versioning`. */
-export const DisableVersioningPostPreprocessSchema = z
-  .object({
-    table: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Name of the table to disable versioning for"),
-    ifExists: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe(
-        "Ignore error if table or versioning does not exist (default: false)",
-      ),
-  })
-  .strict();
-
-/** Handler-side validation schema for `sqlite_disable_versioning` with alias/container preprocessing. */
-export const DisableVersioningValidationSchema = z.preprocess(
-  preprocessDisableVersioningInput,
-  DisableVersioningPostPreprocessSchema,
-);
-
-export const DisableVersioningOutputSchema = z
-  .object({
-    success: z.boolean(),
-    message: z.string().optional(),
-    sql: z.string().optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
-
 const coerceOptionalRegistrationRowId = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
@@ -217,92 +196,6 @@ const sharedVersionRowTargetFields = {
   pk: optionalCheckVersionIdColumn.describe("Alias for idColumn"),
   primaryKey: optionalCheckVersionIdColumn.describe("Alias for idColumn"),
 };
-
-const sharedVersionRowTargetPostFields = {
-  table: z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .describe("Table name"),
-  conditions: OptionalWhereConditionsSchema.describe(
-    "WHERE conditions to locate the row (e.g. for composite keys)",
-  ),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe(
-      "Optional WHERE clause string (use conditions for structured filters)",
-    ),
-  rowId: z
-    .union([
-      z.number().refine((n) => Number.isFinite(n), {
-        message: "rowId must be a finite number",
-      }),
-      z.string(),
-      z.bigint(),
-    ])
-    .optional()
-    .describe("Primary key or rowid value of the row"),
-  idColumn: z
-    .string()
-    .min(1, "idColumn cannot be empty")
-    .refine((c) => c.trim().length > 0, {
-      message: "idColumn cannot be empty",
-    })
-    .optional()
-    .describe("Name of the primary key column (default: 'rowid')"),
-};
-
-const hasValidRowTargetXor = (data: {
-  conditions?: unknown[] | undefined;
-  whereClause?: string | undefined;
-  rowId?: unknown;
-}): boolean => {
-  const hasConditions =
-    (data.conditions?.length ?? 0) > 0 ||
-    (data.whereClause !== undefined && data.whereClause.trim().length > 0);
-  const hasRowId = data.rowId !== undefined;
-  return (hasConditions && !hasRowId) || (!hasConditions && hasRowId);
-};
-
-/** MCP registration schema for `sqlite_check_version`. */
-export const CheckVersionSchema = z
-  .object({
-    ...convenienceTableFields,
-    ...convenienceFilterFields,
-    ...sharedVersionRowTargetFields,
-  })
-  .strict();
-
-/** Canonical post-preprocessing schema for `sqlite_check_version`. */
-export const CheckVersionPostPreprocessSchema = z
-  .object({
-    ...sharedVersionRowTargetPostFields,
-  })
-  .strict()
-  .refine(hasValidRowTargetXor, {
-    message:
-      "Provide exactly one of non-empty 'conditions' or 'rowId' to identify the row, but not both",
-  });
-
-/** Handler-side validation schema for `sqlite_check_version` with alias/container preprocessing. */
-export const CheckVersionValidationSchema = z.preprocess(
-  preprocessCheckVersionInput,
-  CheckVersionPostPreprocessSchema,
-);
-
-export const CheckVersionOutputSchema = z
-  .object({
-    success: z.boolean(),
-    version: z.number().optional(),
-    row: RowRecordSchema.optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
 
 const ConditionalExpectedVersionNumber = z
   .number()
@@ -390,14 +283,6 @@ export const ConditionalUpdateOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/** Validated `sqlite_disable_versioning` input shape. */
-export type DisableVersioningInput = z.infer<
-  typeof DisableVersioningPostPreprocessSchema
->;
-/** Validated `sqlite_check_version` input shape. */
-export type CheckVersionInput = z.infer<
-  typeof CheckVersionPostPreprocessSchema
->;
 /** Validated `sqlite_conditional_update` input shape. */
 export type ConditionalUpdateInput = z.infer<
   typeof ConditionalUpdatePostPreprocessSchema

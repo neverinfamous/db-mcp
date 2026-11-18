@@ -25,16 +25,22 @@ import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import {
   CHECK_VERSION_ALIAS_MAP,
+  CheckVersionCodeModeValidationSchema,
+  CheckVersionDirectPostPreprocessSchema,
   CheckVersionOutputSchema,
   CheckVersionPostPreprocessSchema,
   CheckVersionSchema,
   CheckVersionValidationSchema,
   DISABLE_VERSIONING_ALIAS_MAP,
+  DisableVersioningCodeModeValidationSchema,
+  DisableVersioningDirectPostPreprocessSchema,
   DisableVersioningOutputSchema,
   DisableVersioningPostPreprocessSchema,
   DisableVersioningSchema,
   DisableVersioningValidationSchema,
+  preprocessCheckVersionDirectInput,
   preprocessCheckVersionInput,
+  preprocessDisableVersioningDirectInput,
   preprocessDisableVersioningInput,
 } from "../../../../../src/adapters/sqlite/schemas/core.js";
 import type { ToolDefinition } from "../../../../../src/types/index.js";
@@ -118,8 +124,12 @@ const EXPECTED_CHECK_VERSION_PROPS = [
 describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
   it("exposes pure top-level strict ZodObject JSON Schemas with descriptions and zero defaults", () => {
     expect(DisableVersioningSchema._zod.def.type).toBe("object");
+    expect(DisableVersioningDirectPostPreprocessSchema._zod.def.type).toBe(
+      "object",
+    );
     expect(DisableVersioningPostPreprocessSchema._zod.def.type).toBe("object");
     expect(CheckVersionSchema._zod.def.type).toBe("object");
+    expect(CheckVersionDirectPostPreprocessSchema._zod.def.type).toBe("object");
     expect(CheckVersionPostPreprocessSchema._zod.def.type).toBe("object");
 
     const disableJson = z.toJSONSchema(DisableVersioningSchema, {
@@ -173,7 +183,7 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
     });
   });
 
-  it("normalizes DisableVersioning aliases, tuples, Sets, Maps, null siblings, and idempotency", () => {
+  it("validates DisableVersioning literally in Direct MCP while gating Code Mode containers/coercions", () => {
     expect(Object.keys(DISABLE_VERSIONING_ALIAS_MAP)).toEqual([
       "tableName",
       "table_name",
@@ -187,8 +197,78 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
       "ignore_missing",
     ]);
 
+    const directSamples: unknown[] = [
+      { tableName: "events", database: "main", if_exists: true },
+      { tbl: "events", ignoreMissing: null, schema: null },
+      { table: "events", tableName: "   ", ignore_missing: false },
+      { table_name: "dot.test", alias: "main" },
+    ];
+    for (const raw of directSamples) {
+      const once = DisableVersioningValidationSchema.parse(raw);
+      const twice = DisableVersioningValidationSchema.parse(once);
+      expect(twice).toEqual(once);
+      expect(DisableVersioningSchema.parse(once)).toEqual(once);
+    }
+
     expect(
       DisableVersioningValidationSchema.parse({
+        tableName: "events",
+        database: "main",
+        if_exists: true,
+      }),
+    ).toEqual({
+      table: "main.events",
+      ifExists: true,
+    });
+
+    expect(
+      DisableVersioningValidationSchema.parse({
+        table_name: "dot.test",
+        alias: "main",
+      }),
+    ).toEqual({
+      table: '"main"."dot.test"',
+      ifExists: false,
+    });
+
+    const firstDirect = preprocessDisableVersioningDirectInput({
+      name: "events",
+      db: "main",
+      ignoreMissing: true,
+    });
+    expect(preprocessDisableVersioningDirectInput(firstDirect)).toEqual(
+      firstDirect,
+    );
+
+    // Direct MCP rejects Code Mode tuples, Sets, Maps, scalar boolean coercions, and blank canonical overrides
+    for (const cmOnlyInput of [
+      { table: ["events"] },
+      { tbl: ["temp", "events"] },
+      { table: new Set(["events"]) },
+      new Map<string, unknown>([["table", "events"]]),
+      { table: "events", ifExists: "yes" },
+      { table: "events", if_exists: "true" },
+      { table: "events", ignoreMissing: 1 },
+      { table: "events", ignoreMissing: 1n },
+      { table: "events", ignore_missing: "off" },
+      { table: "   ", name: "events" },
+      { table: "events", schema: "", db: "main" },
+    ]) {
+      expect(
+        DisableVersioningValidationSchema.safeParse(cmOnlyInput).success,
+      ).toBe(false);
+    }
+    expect(DisableVersioningSchema.safeParse({ table: ["events"] }).success).toBe(
+      false,
+    );
+    expect(
+      DisableVersioningSchema.safeParse({ table: "events", ifExists: "yes" })
+        .success,
+    ).toBe(false);
+
+    // Code Mode retains tuples, Sets, Maps, string/number/BigInt booleans, blank overrides, and idempotency
+    expect(
+      DisableVersioningCodeModeValidationSchema.parse({
         tableName: "events",
         database: "main",
         if_exists: "yes",
@@ -199,7 +279,7 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
     });
 
     expect(
-      DisableVersioningValidationSchema.parse({
+      DisableVersioningCodeModeValidationSchema.parse({
         tbl: ["temp", "events"],
         ignoreMissing: 1n,
         ifExists: null,
@@ -211,7 +291,7 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
     });
 
     expect(
-      DisableVersioningValidationSchema.parse(
+      DisableVersioningCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["table_name", new Set(["events"])],
           ["alias", "main"],
@@ -223,19 +303,19 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
       ifExists: false,
     });
 
-    const first = preprocessDisableVersioningInput({
+    const firstCm = preprocessDisableVersioningInput({
       name: "events",
       db: "main",
       ignoreMissing: "true",
     });
-    const second = preprocessDisableVersioningInput(first);
-    expect(second).toEqual(first);
-    expect(DisableVersioningValidationSchema.parse(second)).toEqual({
+    const secondCm = preprocessDisableVersioningInput(firstCm);
+    expect(secondCm).toEqual(firstCm);
+    expect(DisableVersioningCodeModeValidationSchema.parse(secondCm)).toEqual({
       table: "main.events",
       ifExists: true,
     });
 
-    // Reject unknown/collection aliases, blank tables, and dirty/non-plain inputs
+    // Reject unknown/collection aliases, blank tables, and dirty/non-plain inputs in both modes
     const dirtyArr = Object.assign(["events"], { extra: 1 });
     const dirtySet = Object.assign(new Set(["events"]), { extra: 1 });
     const dirtyMap = Object.assign(new Map([["table", "events"]]), { extra: 1 });
@@ -263,13 +343,17 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
       protoPayload,
       Object.create(null),
     ]) {
-      expect(DisableVersioningValidationSchema.safeParse(invalidInput).success).toBe(
-        false,
-      );
+      expect(
+        DisableVersioningValidationSchema.safeParse(invalidInput).success,
+      ).toBe(false);
+      expect(
+        DisableVersioningCodeModeValidationSchema.safeParse(invalidInput)
+          .success,
+      ).toBe(false);
     }
   });
 
-  it("normalizes CheckVersion aliases, filter variants, qualified idColumn inference, XOR rules, and hardening", () => {
+  it("validates CheckVersion literally in Direct MCP while gating Code Mode coercions, BigInt, and omitted-table inference", () => {
     expect(Object.keys(CHECK_VERSION_ALIAS_MAP)).toEqual([
       "tableName",
       "table_name",
@@ -291,8 +375,116 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
       "primaryKey",
     ]);
 
+    const directCheckSamples: unknown[] = [
+      {
+        tableName: "events",
+        database: "main",
+        row_id: "9007199254740993",
+        id_column: "event_id",
+        conditions: null,
+        where_clause: null,
+      },
+      { table: "events", where: "WHERE id = 1" },
+      { table: "events", where_clause: "id = 2" },
+      { table: "events", filter: { id: 3 } },
+      {
+        tbl: "events",
+        condition: '[{"column":"id","operator":"=","value":4}]',
+      },
+      { table: "events", conditions: "id = 5" },
+      { table: "events", tableName: "   ", rowId: -0, idColumn: "id", column: "   " },
+    ];
+    for (const raw of directCheckSamples) {
+      const once = CheckVersionValidationSchema.parse(raw);
+      const twice = CheckVersionValidationSchema.parse(once);
+      expect(twice).toEqual(once);
+      expect(CheckVersionSchema.parse(once)).toEqual(once);
+    }
+
     expect(
       CheckVersionValidationSchema.parse({
+        tableName: "events",
+        database: "main",
+        row_id: "9007199254740993",
+        id_column: "event_id",
+        conditions: null,
+        where_clause: null,
+      }),
+    ).toEqual({
+      table: "main.events",
+      rowId: "9007199254740993",
+      idColumn: "event_id",
+    });
+
+    expect(
+      CheckVersionValidationSchema.parse({
+        table: "events",
+        rowId: -0,
+      }),
+    ).toEqual({
+      table: "events",
+      rowId: 0,
+    });
+
+    const firstDirect = preprocessCheckVersionDirectInput({
+      name: "events",
+      db: "main",
+      where: "WHERE id = 1",
+      pk: "id",
+    });
+    expect(preprocessCheckVersionDirectInput(firstDirect)).toEqual(firstDirect);
+
+    expect(
+      CheckVersionValidationSchema.parse({
+        table: "events",
+        whereClause: '[{"column":"id","operator":"=","value":4}]',
+      }),
+    ).toEqual({
+      table: "events",
+      whereClause: '[{"column":"id","operator":"=","value":4}]',
+    });
+
+    // Direct MCP rejects BigInt rowId, omitted-table idColumn inference, tuples, Sets, Maps, object in whereClause, and blank overrides
+    for (const cmOnlyCheck of [
+      { table: "events", row_id: 9007199254740993n },
+      { schema: "main", primaryKey: "events.id", id: "uuid-1" },
+      { table: ["temp", "events"], rowId: 1 },
+      { table: new Set(["events"]), rowId: 1 },
+      new Map<string, unknown>([
+        ["table", "events"],
+        ["rowId", 1],
+      ]),
+      { table: "events", filter: new Map<string, unknown>([["id", 3]]) },
+      { table: "events", whereClause: { id: 4 } },
+      { table: "events", idColumn: ["id"], rowId: 1 },
+      { table: "   ", name: "events", rowId: 1 },
+      { table: "events", schema: "", db: "main", rowId: 1 },
+      { table: "events", idColumn: "   ", pk: "id", rowId: 1 },
+    ]) {
+      expect(CheckVersionValidationSchema.safeParse(cmOnlyCheck).success).toBe(
+        false,
+      );
+    }
+    expect(
+      CheckVersionSchema.safeParse({ table: ["events"], rowId: 1 }).success,
+    ).toBe(false);
+    expect(
+      CheckVersionSchema.safeParse({
+        table: "events",
+        rowId: 9007199254740993n,
+      }).success,
+    ).toBe(false);
+    expect(
+      CheckVersionSchema.safeParse({
+        table: "events",
+        idColumn: ["id"],
+        rowId: 1,
+      }).success,
+    ).toBe(false);
+
+    // Code Mode retains BigInt rowId, omitted-table inference, tuples, Sets, Maps, JSON whereClause, and idempotency
+    expect(
+      CheckVersionCodeModeValidationSchema.parse({
         tableName: "events",
         database: "main",
         row_id: 9007199254740993n,
@@ -307,7 +499,7 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
     });
 
     expect(
-      CheckVersionValidationSchema.parse({
+      CheckVersionCodeModeValidationSchema.parse({
         schema: "main",
         primaryKey: "events.id",
         id: "uuid-1",
@@ -319,27 +511,7 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
     });
 
     expect(
-      CheckVersionValidationSchema.parse({
-        table: "events",
-        where: "WHERE id = 1",
-      }),
-    ).toEqual({
-      table: "events",
-      whereClause: "id = 1",
-    });
-
-    expect(
-      CheckVersionValidationSchema.parse({
-        table: "events",
-        where_clause: "id = 2",
-      }),
-    ).toEqual({
-      table: "events",
-      whereClause: "id = 2",
-    });
-
-    expect(
-      CheckVersionValidationSchema.parse({
+      CheckVersionCodeModeValidationSchema.parse({
         table: ["temp", "events"],
         filter: new Map<string, unknown>([["id", 3]]),
       }),
@@ -349,7 +521,7 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
     });
 
     expect(
-      CheckVersionValidationSchema.parse({
+      CheckVersionCodeModeValidationSchema.parse({
         tbl: "events",
         whereClause: '[{"column":"id","operator":"=","value":4}]',
       }),
@@ -358,21 +530,21 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
       conditions: [{ column: "id", operator: "=", value: 4 }],
     });
 
-    const first = preprocessCheckVersionInput({
+    const firstCm = preprocessCheckVersionInput({
       name: "events",
       db: "main",
       where: "WHERE id = 1",
       pk: "id",
     });
-    const second = preprocessCheckVersionInput(first);
-    expect(second).toEqual(first);
-    expect(CheckVersionValidationSchema.parse(second)).toEqual({
+    const secondCm = preprocessCheckVersionInput(firstCm);
+    expect(secondCm).toEqual(firstCm);
+    expect(CheckVersionCodeModeValidationSchema.parse(secondCm)).toEqual({
       table: "main.events",
       whereClause: "id = 1",
       idColumn: "id",
     });
 
-    // XOR violations, invalid types, unknown keys, dirty containers
+    // XOR violations, invalid types, unknown keys, dirty containers in both modes
     const dirtySet = Object.assign(new Set(["events"]), { extra: 1 });
     const dirtyFilter = Object.assign(new Map([["id", 1]]), { extra: 1 });
     const protoFilter = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
@@ -405,6 +577,9 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
       expect(CheckVersionValidationSchema.safeParse(invalidInput).success).toBe(
         false,
       );
+      expect(
+        CheckVersionCodeModeValidationSchema.safeParse(invalidInput).success,
+      ).toBe(false);
     }
   });
 });
@@ -559,6 +734,20 @@ for (const backend of ["native", "wasm"] as const) {
         success: false,
         code: "VALIDATION_ERROR",
       });
+
+      // Code Mode containers and scalar boolean coercions rejected at MCP boundary
+      for (const [toolName, cmArgs] of [
+        ["sqlite_disable_versioning", { table: ["items"] }],
+        ["sqlite_disable_versioning", { table: "items", ifExists: "yes" }],
+        ["sqlite_check_version", { table: ["items"], rowId: 1 }],
+        ["sqlite_check_version", { table: "items", idColumn: ["id"], rowId: 1 }],
+      ] as const) {
+        const cmRejected = await client.callTool({
+          name: toolName,
+          arguments: cmArgs,
+        });
+        expect(cmRejected.isError).toBe(true);
+      }
     });
 
     it("executes sqlite_disable_versioning happy paths, aliases, system guards, and domain errors over MCP", async () => {
@@ -599,9 +788,43 @@ for (const backend of ["native", "wasm"] as const) {
         expect(en["success"]).toBe(true);
       }
 
-      const disItems = await callMcp("sqlite_disable_versioning", {
+      // Direct MCP rejects swapped (table, schema), swapped table.schema, and empty schema
+      const swappedDisErr = await callMcp("sqlite_disable_versioning", {
         table: "main",
         schema: "items",
+      });
+      expect(DisableVersioningOutputSchema.parse(swappedDisErr)).toMatchObject({
+        success: false,
+        code: "TABLE_NOT_FOUND",
+        sql: "",
+      });
+
+      const swappedDotDisErr = await callMcp("sqlite_disable_versioning", {
+        table: "items.main",
+      });
+      expect(
+        DisableVersioningOutputSchema.parse(swappedDotDisErr),
+      ).toMatchObject({
+        success: false,
+        code: "TABLE_NOT_FOUND",
+        sql: "",
+      });
+
+      const emptySchemaDisErr = await callMcp("sqlite_disable_versioning", {
+        table: "items",
+        schema: "",
+      });
+      expect(
+        DisableVersioningOutputSchema.parse(emptySchemaDisErr),
+      ).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        sql: "",
+      });
+
+      const disItems = await callMcp("sqlite_disable_versioning", {
+        table: "items",
+        schema: "main",
       });
       expect(DisableVersioningOutputSchema.parse(disItems)).toMatchObject({
         success: true,
@@ -834,6 +1057,7 @@ for (const backend of ["native", "wasm"] as const) {
       ).toMatchObject({ success: false, code: "COLUMN_NOT_FOUND" });
 
       for (const literalMissingTable of [
+        { table: "main", schema: "items", rowId: 1 },
         { table: "main", idColumn: "items", rowId: 1 },
         { table: "items.id", rowId: 1 },
         { table: "items.main", rowId: 1 },
@@ -843,6 +1067,21 @@ for (const backend of ["native", "wasm"] as const) {
             await callMcp("sqlite_check_version", literalMissingTable),
           ),
         ).toMatchObject({ success: false, code: "TABLE_NOT_FOUND" });
+      }
+
+      for (const directInvalidCheck of [
+        { table: "items", schema: "", rowId: 1 },
+        { idColumn: "items.id", rowId: 1 },
+        { table: "  ", tableName: "items", rowId: 1 },
+        {
+          table: "items",
+          whereClause: '[{"column":"id","operator":"=","value":1}]',
+        },
+      ]) {
+        const res = CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", directInvalidCheck),
+        );
+        expect(res.success).toBe(false);
       }
 
       // Direct handler hardening checks
@@ -890,7 +1129,7 @@ for (const backend of ["native", "wasm"] as const) {
         sql: "",
       });
 
-      // Code Mode parity
+      // Code Mode parity (including swapped schema/table, omitted-table inference, and string-boolean coercion)
       const api = createSqliteApi(adapter.getToolDefinitions(), ctx);
       const cmChk = (await api.core["checkVersion"]?.("items", 1)) as Record<
         string,
@@ -898,10 +1137,30 @@ for (const backend of ["native", "wasm"] as const) {
       >;
       expect(cmChk).toMatchObject({ success: true, version: 2 });
 
-      const cmDis = (await api.core["disableVersioning"]?.(
-        "items",
-      )) as Record<string, unknown>;
-      expect(cmDis["success"]).toBe(true);
+      const cmChkSwapped = (await api.core["checkVersion"]?.({
+        table: "main",
+        schema: "items",
+        rowId: 1,
+      })) as Record<string, unknown>;
+      expect(cmChkSwapped).toMatchObject({ success: true, version: 2 });
+
+      const cmChkInferred = (await api.core["checkVersion"]?.({
+        idColumn: "items.id",
+        rowId: 1,
+      })) as Record<string, unknown>;
+      expect(cmChkInferred).toMatchObject({ success: true, version: 2 });
+
+      const cmDisSwapped = (await api.core["disableVersioning"]?.({
+        table: "main",
+        schema: "items",
+      })) as Record<string, unknown>;
+      expect(cmDisSwapped["success"]).toBe(true);
+
+      const cmDisCoerced = (await api.core["disableVersioning"]?.({
+        table: "items",
+        ifExists: "yes",
+      })) as Record<string, unknown>;
+      expect(cmDisCoerced["success"]).toBe(true);
     });
   });
 }

@@ -16,10 +16,13 @@ import {
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
 import { isSpatialiteSystemTable } from "../schema/system-filters.js";
+import type { z } from "zod";
 import {
+  DisableVersioningCodeModeValidationSchema,
   DisableVersioningSchema,
   DisableVersioningValidationSchema,
   DisableVersioningOutputSchema,
+  type DisableVersioningDirectPostPreprocessSchema,
 } from "../../schemas/core.js";
 import { preprocessVersioningParams } from "./versioning-helpers.js";
 
@@ -38,12 +41,18 @@ export function createDisableVersioningTool(
     outputSchema: DisableVersioningOutputSchema,
     requiredScopes: ["admin"],
     annotations: write("Disable Versioning"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      let input;
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
+      let input: z.infer<typeof DisableVersioningDirectPostPreprocessSchema>;
       try {
-        input = DisableVersioningValidationSchema.parse(
-          await preprocessVersioningParams(adapter, params, true),
-        );
+        // [INVARIANT] Gate Code Mode container/swapped-schema/scalar-boolean heuristics
+        // behind context.isCodeMode === true so Direct MCP validates literal inputs deterministically.
+        const candidateParams = isCodeMode
+          ? await preprocessVersioningParams(adapter, params, true, true)
+          : params;
+        input = isCodeMode
+          ? DisableVersioningCodeModeValidationSchema.parse(candidateParams)
+          : DisableVersioningValidationSchema.parse(candidateParams);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -52,6 +61,7 @@ export function createDisableVersioningTool(
         const validationError = await validateConvenienceTableExists(
           adapter,
           input.table,
+          isCodeMode,
         );
         if (validationError) {
           if (input.ifExists && validationError.code === "TABLE_NOT_FOUND") {
@@ -65,7 +75,7 @@ export function createDisableVersioningTool(
         }
 
         const { safeTable, schema, table } =
-          await resolveConvenienceTableTarget(adapter, input.table);
+          await resolveConvenienceTableTarget(adapter, input.table, isCodeMode);
 
         if (/^sqlite_/i.test(table) || isSpatialiteSystemTable(table)) {
           return {
