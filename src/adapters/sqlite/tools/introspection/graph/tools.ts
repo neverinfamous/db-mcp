@@ -16,7 +16,11 @@ import {
   DependencyGraphOutputSchema,
   TopologicalSortOutputSchema,
   DependencyGraphSchema,
+  DependencyGraphValidationSchema,
+  DependencyGraphCodeModeValidationSchema,
   TopologicalSortSchema,
+  TopologicalSortValidationSchema,
+  TopologicalSortCodeModeValidationSchema,
 } from "../../../schemas/introspection.js";
 import {
   detectCycles,
@@ -44,34 +48,39 @@ export function createDependencyGraphTool(
     outputSchema: DependencyGraphOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Dependency Graph"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = DependencyGraphSchema.parse(
-          mapStrictAliases(params === undefined ? {} : params, {
-            tableName: "table",
-            table_name: "table",
-            tbl: "table",
-            targetTable: "table",
-            target_table: "table",
-            sourceTable: "table",
-            source_table: "table",
-            name: "table",
-            target: "table",
-            excludeSystem: "excludeSystemTables",
-            exclude_system: "excludeSystemTables",
-            exclude_system_tables: "excludeSystemTables",
-            includeRows: "includeRowCounts",
-            include_rows: "includeRowCounts",
-            include_row_counts: "includeRowCounts",
-            rowCounts: "includeRowCounts",
-            row_counts: "includeRowCounts",
-            nodes_only: "nodesOnly",
-            onlyNodes: "nodesOnly",
-            only_nodes: "nodesOnly",
-          }),
-        );
+        // [INVARIANT] Gate Code Mode alias/container/boolean/tuple coercions behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? DependencyGraphCodeModeValidationSchema.parse(
+              mapStrictAliases(params === undefined ? {} : params, {
+                tableName: "table",
+                table_name: "table",
+                tbl: "table",
+                targetTable: "table",
+                target_table: "table",
+                sourceTable: "table",
+                source_table: "table",
+                name: "table",
+                target: "table",
+                excludeSystem: "excludeSystemTables",
+                exclude_system: "excludeSystemTables",
+                exclude_system_tables: "excludeSystemTables",
+                includeRows: "includeRowCounts",
+                include_rows: "includeRowCounts",
+                include_row_counts: "includeRowCounts",
+                rowCounts: "includeRowCounts",
+                row_counts: "includeRowCounts",
+                nodes_only: "nodesOnly",
+                onlyNodes: "nodesOnly",
+                only_nodes: "nodesOnly",
+              }),
+            )
+          : DependencyGraphValidationSchema.parse(params);
 
-        if (input.table) {
+        if (input.table !== undefined) {
           const resolved = await resolveGraphTargetTable(
             adapter,
             input.table,
@@ -100,7 +109,7 @@ export function createDependencyGraphTool(
           (e) => validTables.has(e.from) && validTables.has(e.to),
         );
 
-        if (input.table) {
+        if (input.table !== undefined) {
           const connected = new Set<string>([input.table]);
           let added = true;
           while (added) {
@@ -184,7 +193,7 @@ export function createDependencyGraphTool(
               : {}),
           })),
           ...(!nodesOnly ? { edges: finalEdges } : {}),
-          circularDependencies: cycles.length > 0 ? cycles : undefined,
+          ...(cycles.length > 0 ? { circularDependencies: cycles } : {}),
           stats: {
             totalTables: finalNodes.length,
             totalRelationships: finalEdges.length,
@@ -211,20 +220,25 @@ export function createTopologicalSortTool(
     outputSchema: TopologicalSortOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Topological Sort"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = TopologicalSortSchema.parse(
-          mapStrictAliases(params === undefined ? {} : params, {
-            excludeSystem: "excludeSystemTables",
-            exclude_system: "excludeSystemTables",
-            exclude_system_tables: "excludeSystemTables",
-            dir: "direction",
-            order: "direction",
-            sortOrder: "direction",
-            sort_order: "direction",
-            mode: "direction",
-          }),
-        );
+        // [INVARIANT] Gate Code Mode alias/container/boolean/synonym coercions behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? TopologicalSortCodeModeValidationSchema.parse(
+              mapStrictAliases(params === undefined ? {} : params, {
+                excludeSystem: "excludeSystemTables",
+                exclude_system: "excludeSystemTables",
+                exclude_system_tables: "excludeSystemTables",
+                dir: "direction",
+                order: "direction",
+                sortOrder: "direction",
+                sort_order: "direction",
+                mode: "direction",
+              }),
+            )
+          : TopologicalSortValidationSchema.parse(params);
         const direction = input.direction ?? "create";
         const { nodes, edges } = await buildForeignKeyGraph(adapter, {
           excludeSystemTables: input.excludeSystemTables,

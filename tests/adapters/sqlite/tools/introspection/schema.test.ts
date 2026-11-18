@@ -197,7 +197,19 @@ describe("Introspection Schema Tools", () => {
       expect(bogusSchemaRes.success).toBe(false);
       expect(bogusSchemaRes.code).toBe("TABLE_NOT_FOUND");
 
-      const bogusSchemaDottedRes = (await tools.get("sqlite_dependency_graph")?.({
+      const directBogusSchemaRes = (await tools.get("sqlite_dependency_graph")?.({
+        table: "org.child",
+        schema: "nonexistent_schema",
+      })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(directBogusSchemaRes.success).toBe(false);
+      expect(directBogusSchemaRes.code).toBe("VALIDATION_ERROR");
+
+      const bogusSchemaDottedRes = (await codeModeTools.get(
+        "sqlite_dependency_graph",
+      )?.({
         table: "org.child",
         schema: "nonexistent_schema",
       })) as {
@@ -207,7 +219,9 @@ describe("Introspection Schema Tools", () => {
       expect(bogusSchemaDottedRes.success).toBe(false);
       expect(bogusSchemaDottedRes.code).toBe("TABLE_NOT_FOUND");
 
-      const aliasMainRes = (await tools.get("sqlite_dependency_graph")?.({
+      const aliasMainRes = (await codeModeTools.get(
+        "sqlite_dependency_graph",
+      )?.({
         table: "org.child",
         alias: "main",
       })) as {
@@ -240,7 +254,23 @@ describe("Introspection Schema Tools", () => {
         `CREATE TEMP TABLE employees (id INTEGER PRIMARY KEY)`,
       );
 
-      const dgResult = (await tools.get("sqlite_dependency_graph")?.({
+      const directDgResult = (await tools.get("sqlite_dependency_graph")?.({
+        table: "employees",
+        includeRowCounts: true,
+      })) as {
+        success: boolean;
+        nodes: { table: string; rowCount?: number }[];
+        edges: { from: string; to: string }[];
+      };
+
+      expect(directDgResult.success).toBe(true);
+      const directEmpNode = directDgResult.nodes.find(
+        (n) => n.table === "employees",
+      );
+      expect(directEmpNode?.rowCount).toBe(2);
+      expect(directDgResult.edges).toHaveLength(2);
+
+      const dgResult = (await codeModeTools.get("sqlite_dependency_graph")?.({
         table_name: "employees",
         include_row_counts: "true",
       })) as {
@@ -254,7 +284,21 @@ describe("Introspection Schema Tools", () => {
       expect(empNode?.rowCount).toBe(2);
       expect(dgResult.edges).toHaveLength(2);
 
-      const tsResult = (await tools.get("sqlite_topological_sort")?.({
+      const directTsResult = (await tools.get("sqlite_topological_sort")?.({
+        direction: "create",
+        excludeSystemTables: true,
+      })) as {
+        success: boolean;
+        order: { table: string; dependencies: string[] }[];
+      };
+
+      expect(directTsResult.success).toBe(true);
+      const directEmpOrder = directTsResult.order.find(
+        (o) => o.table === "employees",
+      );
+      expect(directEmpOrder?.dependencies).toEqual(["departments"]);
+
+      const tsResult = (await codeModeTools.get("sqlite_topological_sort")?.({
         dir: "create",
         exclude_system_tables: true,
       })) as {
@@ -266,7 +310,21 @@ describe("Introspection Schema Tools", () => {
       const empOrder = tsResult.order.find((o) => o.table === "employees");
       expect(empOrder?.dependencies).toEqual(["departments"]);
 
-      const dgNullIncludeRes = (await tools.get("sqlite_dependency_graph")?.({
+      const directDgNullRes = (await tools.get("sqlite_dependency_graph")?.({
+        table: null,
+        includeRowCounts: null,
+        nodesOnly: null,
+        excludeSystemTables: null,
+      })) as {
+        success: boolean;
+        nodes: { table: string; rowCount?: number }[];
+      };
+      expect(directDgNullRes.success).toBe(true);
+      expect(directDgNullRes.nodes.length).toBeGreaterThanOrEqual(3);
+
+      const dgNullIncludeRes = (await codeModeTools.get(
+        "sqlite_dependency_graph",
+      )?.({
         table: null,
         includeRowCounts: null,
         includeSystemTables: false,
@@ -277,7 +335,19 @@ describe("Introspection Schema Tools", () => {
       expect(dgNullIncludeRes.success).toBe(true);
       expect(dgNullIncludeRes.nodes.length).toBeGreaterThanOrEqual(3);
 
-      const tsNullIncludeRes = (await tools.get("sqlite_topological_sort")?.({
+      const directTsNullRes = (await tools.get("sqlite_topological_sort")?.({
+        direction: null,
+        excludeSystemTables: null,
+      })) as {
+        success: boolean;
+        direction: string;
+      };
+      expect(directTsNullRes.success).toBe(true);
+      expect(directTsNullRes.direction).toBe("create");
+
+      const tsNullIncludeRes = (await codeModeTools.get(
+        "sqlite_topological_sort",
+      )?.({
         direction: null,
         includeSystemTables: false,
       })) as {
@@ -2167,6 +2237,191 @@ describe("Introspection Schema Tools", () => {
         expect(cmFindings.every((f) => f["type"] === "unindexed_fk")).toBe(
           true,
         );
+      } finally {
+        await Promise.all([client.close(), mcpServer.close()]);
+      }
+    });
+
+    it("should enforce strict Direct MCP validation and Code Mode parity for sqlite_dependency_graph and sqlite_topological_sort", async () => {
+      const mcpServer = new McpServer({
+        name: "introspection-part1-test",
+        version: "1.0.0",
+      });
+      applyErrorPatch(mcpServer);
+      adapter.registerTools(mcpServer, parseToolFilter("introspection"));
+
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      const client = new Client({
+        name: "introspection-part1-client",
+        version: "1.0.0",
+      });
+
+      await Promise.all([
+        mcpServer.connect(serverTransport),
+        client.connect(clientTransport),
+      ]);
+
+      try {
+        // Verify tools/list exposes full JSON Schema properties with additionalProperties: false
+        const listRes = await client.listTools();
+        const dgMeta = listRes.tools.find(
+          (t) => t.name === "sqlite_dependency_graph",
+        );
+        const tsMeta = listRes.tools.find(
+          (t) => t.name === "sqlite_topological_sort",
+        );
+        expect(dgMeta?.inputSchema.type).toBe("object");
+        expect(dgMeta?.inputSchema.additionalProperties).toBe(false);
+        expect(Object.keys(dgMeta?.inputSchema.properties ?? {})).toEqual(
+          expect.arrayContaining([
+            "table",
+            "includeRowCounts",
+            "nodesOnly",
+            "excludeSystemTables",
+          ]),
+        );
+        expect(tsMeta?.inputSchema.type).toBe("object");
+        expect(tsMeta?.inputSchema.additionalProperties).toBe(false);
+        expect(Object.keys(tsMeta?.inputSchema.properties ?? {})).toEqual(
+          expect.arrayContaining(["direction", "excludeSystemTables"]),
+        );
+
+        // Direct MCP rejects whitespace/empty table via handler domain error (with recoverable: false)
+        const blankTableRes = parseMcpToolResponse(
+          await client.callTool({
+            name: "sqlite_dependency_graph",
+            arguments: { table: "   " },
+          }),
+        );
+        expect(blankTableRes["success"]).toBe(false);
+        expect(blankTableRes["code"]).toBe("VALIDATION_ERROR");
+        expect(blankTableRes["recoverable"]).toBe(false);
+
+        // Direct MCP rejects undocumented aliases, string/numeric booleans, arrays, and direction synonyms
+        for (const badDgArgs of [
+          { tableName: "employees" },
+          { schema: "main", table: "employees" },
+          { includeSystemTables: false },
+          { includeRowCounts: "true" },
+          { nodesOnly: 1 },
+          { table: ["main", "employees"] },
+          { unknownKey: null },
+        ]) {
+          const res = parseMcpToolResponse(
+            await client.callTool({
+              name: "sqlite_dependency_graph",
+              arguments: badDgArgs,
+            }),
+          );
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        for (const badTsArgs of [
+          { dir: "drop" },
+          { excludeSystemTables: "false" },
+          { includeSystemTables: false },
+          { direction: "DROP" },
+          { direction: "create table" },
+          { direction: ["drop"] },
+          { unknownKey: null },
+        ]) {
+          const res = parseMcpToolResponse(
+            await client.callTool({
+              name: "sqlite_topological_sort",
+              arguments: badTsArgs,
+            }),
+          );
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        // Direct handler rejects dirty objects, containers, Symbols, and __proto__
+        const symObj: Record<PropertyKey, unknown> = {
+          table: "employees",
+          [Symbol("dirty")]: true,
+        };
+        const protoObj: Record<string, unknown> = {};
+        Object.defineProperty(protoObj, "__proto__", {
+          value: { polluted: true },
+          enumerable: true,
+        });
+        for (const dirtyInput of [
+          null,
+          "employees",
+          ["employees"],
+          new Set(["employees"]),
+          new Map([["table", "employees"]]),
+          new Date(),
+          { includeRowCounts: 1n },
+          { table: new Set(["employees"]) },
+          symObj,
+          protoObj,
+        ]) {
+          const dgDirty = (await tools.get("sqlite_dependency_graph")?.(
+            dirtyInput,
+          )) as Record<string, unknown>;
+          expect(dgDirty["success"]).toBe(false);
+          expect(dgDirty["code"]).toBe("VALIDATION_ERROR");
+
+          const tsDirty = (await tools.get("sqlite_topological_sort")?.(
+            dirtyInput,
+          )) as Record<string, unknown>;
+          expect(tsDirty["success"]).toBe(false);
+          expect(tsDirty["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        // Code Mode parity: positional, tuple, Map, BigInt, string-bool, and alias inputs still work
+        const api = createSqliteApi(adapter.getToolDefinitions(), {
+          timestamp: new Date(),
+          requestId: "introspection-part1-cm",
+          scopes: ["read", "write", "admin"],
+        });
+
+        const cmDgPositional = (await api.introspection.dependencyGraph(
+          "main",
+          "employees",
+        )) as Record<string, unknown>;
+        expect(cmDgPositional["success"]).toBe(true);
+        expect(
+          (cmDgPositional["nodes"] as Array<Record<string, unknown>>).some(
+            (n) => n["table"] === "employees",
+          ),
+        ).toBe(true);
+
+        const cmDgAlias = (await codeModeTools.get(
+          "sqlite_dependency_graph",
+        )?.(
+          new Map<string, unknown>([
+            ["table", ["main", "employees"]],
+            ["includeRowCounts", 0n],
+            ["nodesOnly", '"true"'],
+          ]),
+        )) as Record<string, unknown>;
+        expect(cmDgAlias["success"]).toBe(true);
+        expect(cmDgAlias["edges"]).toBeUndefined();
+        expect(
+          (cmDgAlias["nodes"] as Array<Record<string, unknown>>)[0]?.[
+            "rowCount"
+          ],
+        ).toBeUndefined();
+
+        const cmTsPositional = (await api.introspection.topologicalSort(
+          "false",
+          "drop",
+        )) as Record<string, unknown>;
+        expect(cmTsPositional["success"]).toBe(true);
+        expect(cmTsPositional["direction"]).toBe("drop");
+
+        const cmTsSynonym = (await codeModeTools.get(
+          "sqlite_topological_sort",
+        )?.({
+          dir: new Set(["DROP TABLE"]),
+          exclude_system_tables: 1n,
+        })) as Record<string, unknown>;
+        expect(cmTsSynonym["success"]).toBe(true);
+        expect(cmTsSynonym["direction"]).toBe("drop");
       } finally {
         await Promise.all([client.close(), mcpServer.close()]);
       }

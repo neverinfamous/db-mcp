@@ -1,27 +1,14 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-
-const coerceBoolean = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^["'`]|["'`]$/g, "")
-      .trim()
-      .toLowerCase();
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
-  }
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
-  return val;
-};
+import {
+  coerceGraphBoolean as coerceBoolean,
+  directGraphNullToUndefined,
+  normalizeTopologicalDirection,
+  preprocessDependencyGraphDirectInput,
+  preprocessGraphCodeModeContainer,
+  preprocessTopologicalSortDirectInput,
+  unwrapSingleStringOrSchemaTuple,
+} from "./dependencies-preprocess.js";
 export const DependencyGraphOutputSchema = z
   .object({
     success: z.boolean(),
@@ -100,45 +87,67 @@ export const CascadeSimulatorOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const unwrapSingleStringOrSchemaTuple = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  const items =
-    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
-      ? Array.from(val as Iterable<unknown>)
-      : Array.isArray(val)
-        ? val
-        : undefined;
-  if (items !== undefined) {
-    if (items.length === 1 && typeof items[0] === "string") {
-      return items[0];
-    }
-    if (
-      items.length === 2 &&
-      typeof items[0] === "string" &&
-      typeof items[1] === "string"
-    ) {
-      const s0 = items[0]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      const s1 = items[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      if (["main", "temp"].includes(s0.toLowerCase())) {
-        return s0.toLowerCase() === "main" ? items[1] : `${s0}.${items[1]}`;
-      }
-      if (["main", "temp"].includes(s1.toLowerCase())) {
-        return s1.toLowerCase() === "main" ? items[0] : `${s1}.${items[0]}`;
-      }
-    }
-  }
-  return val;
-};
-
-// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({})
-// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
+// [INVARIANT] Dual-schema MCP registration: keep top-level .strict() ZodObjects
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list
+// and Direct MCP validates literal inputs deterministically.
 export const DependencyGraphSchema = z
+  .object({
+    table: z
+      .preprocess(directGraphNullToUndefined, z.string().optional())
+      .describe("Optional table name to filter the graph"),
+    includeRowCounts: z
+      .preprocess(directGraphNullToUndefined, z.boolean().optional())
+      .describe("Include row counts per table (default: true)"),
+    nodesOnly: z
+      .preprocess(directGraphNullToUndefined, z.boolean().optional())
+      .describe(
+        "Return only nodes without edges for a lightweight response (default: false)",
+      ),
+    excludeSystemTables: z
+      .preprocess(directGraphNullToUndefined, z.boolean().optional())
+      .describe(
+        "Exclude SpatiaLite system tables from results (default: true)",
+      ),
+  })
+  .strict();
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_dependency_graph`. */
+export const DependencyGraphDirectPostPreprocessSchema = z
+  .object({
+    table: z
+      .string()
+      .trim()
+      .min(1, "Table name cannot be empty")
+      .optional()
+      .describe("Optional table name to filter the graph"),
+    includeRowCounts: z
+      .boolean()
+      .optional()
+      .describe("Include row counts per table (default: true)"),
+    nodesOnly: z
+      .boolean()
+      .optional()
+      .describe(
+        "Return only nodes without edges for a lightweight response (default: false)",
+      ),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe(
+        "Exclude SpatiaLite system tables from results (default: true)",
+      ),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_dependency_graph`. */
+export const DependencyGraphValidationSchema = z.preprocess(
+  preprocessDependencyGraphDirectInput,
+  DependencyGraphDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_dependency_graph`. */
+export const DependencyGraphPostPreprocessSchema = z
   .object({
     table: z
       .preprocess(
@@ -151,7 +160,7 @@ export const DependencyGraphSchema = z
       z
         .boolean()
         .optional()
-        .describe("Include row counts per table (default: true)")
+        .describe("Include row counts per table (default: true)"),
     ),
     nodesOnly: z.preprocess(
       coerceBoolean,
@@ -160,7 +169,7 @@ export const DependencyGraphSchema = z
         .optional()
         .describe(
           "Return only nodes without edges for a lightweight response (default: false)",
-        )
+        ),
     ),
     excludeSystemTables: z.preprocess(
       coerceBoolean,
@@ -169,10 +178,16 @@ export const DependencyGraphSchema = z
         .optional()
         .describe(
           "Exclude SpatiaLite system tables from results (default: true)",
-        )
+        ),
     ),
   })
   .strict();
+
+/** Code Mode handler-side validation schema for `sqlite_dependency_graph`. */
+export const DependencyGraphCodeModeValidationSchema = z.preprocess(
+  preprocessGraphCodeModeContainer,
+  DependencyGraphPostPreprocessSchema,
+);
 
 export type DependencyGraphInput = z.infer<typeof DependencyGraphSchema>;
 
@@ -180,26 +195,50 @@ export const TopologicalSortSchema = z
   .object({
     direction: z
       .preprocess(
-        (val) => {
-          const unwrapped = unwrapSingleStringOrSchemaTuple(val);
-          if (unwrapped === null) return undefined;
-          if (typeof unwrapped === "string") {
-            const lower = unwrapped
-              .trim()
-              .replace(/^["'`]|["'`]$/g, "")
-              .trim()
-              .toLowerCase()
-              .replace(/[\s_]+/g, " ");
-            if (lower === "create table" || lower === "create tables") {
-              return "create";
-            }
-            if (lower === "drop table" || lower === "drop tables") {
-              return "drop";
-            }
-            return lower;
-          }
-          return unwrapped;
-        },
+        directGraphNullToUndefined,
+        z.enum(["create", "drop"]).optional(),
+      )
+      .describe(
+        "Sort direction: 'create' = dependencies first, 'drop' = dependents first (default: create)",
+      ),
+    excludeSystemTables: z
+      .preprocess(directGraphNullToUndefined, z.boolean().optional())
+      .describe(
+        "Exclude SpatiaLite system tables from results (default: true)",
+      ),
+  })
+  .strict();
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_topological_sort`. */
+export const TopologicalSortDirectPostPreprocessSchema = z
+  .object({
+    direction: z
+      .enum(["create", "drop"])
+      .optional()
+      .describe(
+        "Sort direction: 'create' = dependencies first, 'drop' = dependents first (default: create)",
+      ),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe(
+        "Exclude SpatiaLite system tables from results (default: true)",
+      ),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_topological_sort`. */
+export const TopologicalSortValidationSchema = z.preprocess(
+  preprocessTopologicalSortDirectInput,
+  TopologicalSortDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_topological_sort`. */
+export const TopologicalSortPostPreprocessSchema = z
+  .object({
+    direction: z
+      .preprocess(
+        normalizeTopologicalDirection,
         z.enum(["create", "drop"]).optional(),
       )
       .optional()
@@ -213,10 +252,16 @@ export const TopologicalSortSchema = z
         .optional()
         .describe(
           "Exclude SpatiaLite system tables from results (default: true)",
-        )
+        ),
     ),
   })
   .strict();
+
+/** Code Mode handler-side validation schema for `sqlite_topological_sort`. */
+export const TopologicalSortCodeModeValidationSchema = z.preprocess(
+  preprocessGraphCodeModeContainer,
+  TopologicalSortPostPreprocessSchema,
+);
 
 export type TopologicalSortInput = z.infer<typeof TopologicalSortSchema>;
 
