@@ -12,9 +12,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import {
+  DropVirtualTableCodeModeValidationSchema,
+  DropVirtualTableDirectPostPreprocessSchema,
   DropVirtualTablePostPreprocessSchema,
   DropVirtualTableSchema,
   DropVirtualTableValidationSchema,
+  VirtualTableInfoCodeModeValidationSchema,
+  VirtualTableInfoDirectPostPreprocessSchema,
   VirtualTableInfoPostPreprocessSchema,
   VirtualTableInfoSchema,
   VirtualTableInfoValidationSchema,
@@ -109,6 +113,12 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
   it("exports pure top-level ZodObject registration schemas with complete JSON Schema properties", () => {
     expect(VirtualTableInfoSchema).toBeInstanceOf(z.ZodObject);
     expect(DropVirtualTableSchema).toBeInstanceOf(z.ZodObject);
+    expect(VirtualTableInfoDirectPostPreprocessSchema).toBeInstanceOf(
+      z.ZodObject,
+    );
+    expect(DropVirtualTableDirectPostPreprocessSchema).toBeInstanceOf(
+      z.ZodObject,
+    );
     expect(VirtualTableInfoPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(DropVirtualTablePostPreprocessSchema).toBeInstanceOf(z.ZodObject);
 
@@ -169,6 +179,26 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
     expect(typeof dropProps["ifExists"]?.["description"]).toBe("string");
     expect(typeof dropProps["ignoreMissing"]?.["description"]).toBe("string");
 
+    // Registration schemas enforce pure types without Code Mode boolean coercions
+    expect(
+      DropVirtualTableSchema.safeParse({
+        tableName: "test_articles_fts",
+        ifExists: "yes",
+      }).success,
+    ).toBe(false);
+    expect(
+      DropVirtualTableSchema.safeParse({
+        tableName: "test_articles_fts",
+        ifExists: 1,
+      }).success,
+    ).toBe(false);
+    expect(
+      DropVirtualTableSchema.safeParse({
+        tableName: "test_articles_fts",
+        ignoreMissing: "on",
+      }).success,
+    ).toBe(false);
+
     // Registration -> Validation idempotency
     const regInfo = VirtualTableInfoSchema.parse({
       table: "test_articles_fts",
@@ -183,7 +213,7 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
     const regDrop = DropVirtualTableSchema.parse({
       table: "test_articles_fts",
       db: "main",
-      ifExists: "yes",
+      ifExists: true,
       ignoreMissing: null,
     });
     expect(DropVirtualTableValidationSchema.parse(regDrop)).toEqual({
@@ -201,77 +231,152 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
     });
   });
 
-  it("normalizes aliases/containers cleanly and rejects blank booleans, extra keys, and hostile objects", () => {
+  it("validates Direct MCP literally and preserves Code Mode containers/coercions while rejecting hostile objects", () => {
+    // Direct MCP literal plain objects and documented aliases
     expect(
       VirtualTableInfoValidationSchema.parse({
-        table_name: "test_articles_fts",
-        database: "   ",
-        table: "",
+        table: "test_articles_fts",
+        db: "main",
+        schema: null,
+        tbl: "   ",
       }),
-    ).toEqual({ tableName: "test_articles_fts" });
+    ).toEqual({ tableName: "test_articles_fts", schema: "main" });
     expect(
       VirtualTableInfoValidationSchema.parse({
-        virtual_table: "fts_v",
+        virtualTable: "fts_v",
         alias: "aux_db",
       }),
     ).toEqual({ tableName: "fts_v", schema: "aux_db" });
-    expect(
-      VirtualTableInfoValidationSchema.parse(new Set(["main", "fts_v"])),
-    ).toEqual({ schema: "main", tableName: "fts_v" });
-    expect(
-      VirtualTableInfoValidationSchema.parse([
-        undefined,
-        "aux_db",
-        { tableName: "fts_v" },
-      ]),
-    ).toEqual({ tableName: "fts_v", schema: "aux_db" });
-    expect(
-      VirtualTableInfoValidationSchema.parse([
-        { schema: "aux_db" },
-        "fts_v",
-      ]),
-    ).toEqual({ schema: "aux_db", tableName: "fts_v" });
-    expect(
-      VirtualTableInfoValidationSchema.parse({
-        tableName: ['"main.fts_v"'],
-        schema: new Set(["main"]),
-      }),
-    ).toEqual({ tableName: '"main.fts_v"', schema: "main" });
 
     expect(
       DropVirtualTableValidationSchema.parse({
         target: "fts_v",
-        if_exists: "on",
-        db: "",
-      }),
-    ).toEqual({ tableName: "fts_v", ifExists: true });
-    expect(
-      DropVirtualTableValidationSchema.parse({
-        tableName: "fts_v",
-        ignore_missing: 1n,
+        ignoreMissing: true,
         ifExists: null,
       }),
     ).toEqual({ tableName: "fts_v", ifExists: true });
     expect(
       DropVirtualTableValidationSchema.parse({
         tableName: "fts_v",
+        ifExists: false,
+        ignoreMissing: true,
+      }),
+    ).toEqual({
+      tableName: "fts_v",
+      ifExists: false,
+      ignoreMissing: true,
+    });
+
+    // Code Mode retains container unwrapping, snake_case aliases, boolean coercions, and blank overrides
+    expect(
+      VirtualTableInfoCodeModeValidationSchema.parse({
+        table_name: "test_articles_fts",
+        database: "   ",
+        table: "",
+      }),
+    ).toEqual({ tableName: "test_articles_fts" });
+    expect(
+      VirtualTableInfoCodeModeValidationSchema.parse({
+        virtual_table: "fts_v",
+        alias: "aux_db",
+      }),
+    ).toEqual({ tableName: "fts_v", schema: "aux_db" });
+    expect(
+      VirtualTableInfoCodeModeValidationSchema.parse(
+        new Set(["main", "fts_v"]),
+      ),
+    ).toEqual({ schema: "main", tableName: "fts_v" });
+    expect(
+      VirtualTableInfoCodeModeValidationSchema.parse([
+        undefined,
+        "aux_db",
+        { tableName: "fts_v" },
+      ]),
+    ).toEqual({ tableName: "fts_v", schema: "aux_db" });
+    expect(
+      VirtualTableInfoCodeModeValidationSchema.parse([
+        { schema: "aux_db" },
+        "fts_v",
+      ]),
+    ).toEqual({ schema: "aux_db", tableName: "fts_v" });
+    expect(
+      VirtualTableInfoCodeModeValidationSchema.parse({
+        tableName: ['"main.fts_v"'],
+        schema: new Set(["main"]),
+      }),
+    ).toEqual({ tableName: '"main.fts_v"', schema: "main" });
+
+    expect(
+      DropVirtualTableCodeModeValidationSchema.parse({
+        target: "fts_v",
+        if_exists: "on",
+        db: "",
+      }),
+    ).toEqual({ tableName: "fts_v", ifExists: true });
+    expect(
+      DropVirtualTableCodeModeValidationSchema.parse({
+        tableName: "fts_v",
+        ignore_missing: 1n,
+        ifExists: null,
+      }),
+    ).toEqual({ tableName: "fts_v", ifExists: true });
+    expect(
+      DropVirtualTableCodeModeValidationSchema.parse({
+        tableName: "fts_v",
         ifExists: 0n,
       }),
     ).toEqual({ tableName: "fts_v", ifExists: false });
     expect(
-      DropVirtualTableValidationSchema.parse([true, "main", "fts_v"]),
+      DropVirtualTableCodeModeValidationSchema.parse([true, "main", "fts_v"]),
     ).toEqual({ ifExists: true, schema: "main", tableName: "fts_v" });
     expect(
-      DropVirtualTableValidationSchema.parse(["main", "fts_v", "no"]),
+      DropVirtualTableCodeModeValidationSchema.parse(["main", "fts_v", "no"]),
     ).toEqual({ schema: "main", tableName: "fts_v", ifExists: false });
     expect(
-      DropVirtualTableValidationSchema.parse(
+      DropVirtualTableCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["tbl", "fts_v"],
           ["ifExists", "1"],
         ]),
       ),
     ).toEqual({ tableName: "fts_v", ifExists: true });
+
+    const sharedCodeModeOnly: unknown[] = [
+      ["fts_v"],
+      new Set(["main", "fts_v"]),
+      new Map([["tableName", "fts_v"]]),
+      { table_name: "fts_v" },
+      { virtual_table: "fts_v" },
+      { tableName: "", table: "fts_v" },
+      { tableName: "fts_v", database: "" },
+      { tableName: ["fts_v"] },
+      { tableName: "fts_v", schema: new Set(["main"]) },
+    ];
+    for (const cmOnly of sharedCodeModeOnly) {
+      expect(VirtualTableInfoValidationSchema.safeParse(cmOnly).success).toBe(
+        false,
+      );
+      expect(DropVirtualTableValidationSchema.safeParse(cmOnly).success).toBe(
+        false,
+      );
+    }
+
+    const dropCodeModeOnly: unknown[] = [
+      { tableName: "fts_v", if_exists: true },
+      { tableName: "fts_v", ignore_missing: true },
+      { tableName: "fts_v", ifExists: "yes" },
+      { tableName: "fts_v", ifExists: "on" },
+      { tableName: "fts_v", ifExists: 1 },
+      { tableName: "fts_v", ifExists: 1n },
+      { tableName: "fts_v", ifExists: 0n },
+      { tableName: "fts_v", ignoreMissing: "true" },
+      { tableName: "fts_v", ifExists: [true] },
+    ];
+    for (const cmOnly of dropCodeModeOnly) {
+      expect(DropVirtualTableValidationSchema.safeParse(cmOnly).success).toBe(
+        false,
+      );
+    }
 
     const sharedBadInputs: unknown[] = [
       undefined,
@@ -304,9 +409,15 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
       expect(VirtualTableInfoValidationSchema.safeParse(bad).success).toBe(
         false,
       );
+      expect(
+        VirtualTableInfoCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
       expect(DropVirtualTableValidationSchema.safeParse(bad).success).toBe(
         false,
       );
+      expect(
+        DropVirtualTableCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
     }
 
     const dropSpecificBadInputs: unknown[] = [
@@ -327,6 +438,9 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
       expect(DropVirtualTableValidationSchema.safeParse(bad).success).toBe(
         false,
       );
+      expect(
+        DropVirtualTableCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
     }
   });
 });
@@ -570,6 +684,34 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
       );
       expect(infoUnknown["success"]).toBe(false);
       expect(infoUnknown["code"]).toBe("VALIDATION_ERROR");
+
+      // Direct MCP does not swap (schema, tableName) or split outer-quoted identifiers
+      const infoDirectSwapped = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_virtual_table_info",
+          arguments: { tableName: "main", schema: "test_articles_fts" },
+        }),
+      );
+      expect(infoDirectSwapped["success"]).toBe(false);
+      expect(infoDirectSwapped["code"]).toBe("TABLE_NOT_FOUND");
+
+      const infoDirectSwappedDotted = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_virtual_table_info",
+          arguments: { tableName: "main", schema: "dot.vt" },
+        }),
+      );
+      expect(infoDirectSwappedDotted["success"]).toBe(false);
+      expect(infoDirectSwappedDotted["code"]).toBe("INVALID_IDENTIFIER");
+
+      const infoDirectOuterQuoted = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_virtual_table_info",
+          arguments: { tableName: '"main.test_articles_fts"' },
+        }),
+      );
+      expect(infoDirectOuterQuoted["success"]).toBe(false);
+      expect(infoDirectOuterQuoted["code"]).toBe("TABLE_NOT_FOUND");
     }
 
     if (!nativeMcp) {
@@ -584,6 +726,15 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
     expect(auxInfo["success"]).toBe(true);
     expect(auxInfo["name"]).toBe("aux_db.aux_vt");
     expect(auxInfo["module"]).toBe("fts5");
+
+    const auxDirectSwapped = parseMcpText(
+      await nativeMcp.client.callTool({
+        name: "sqlite_virtual_table_info",
+        arguments: { tableName: "aux_db", schema: "aux_vt" },
+      }),
+    );
+    expect(auxDirectSwapped["success"]).toBe(false);
+    expect(auxDirectSwapped["code"]).toBe("TABLE_NOT_FOUND");
   });
 
   it("executes sqlite_drop_virtual_table happy paths, FTS5 trigger cleanup, ifExists/ignoreMissing, and errors across Native & WASM", async () => {
@@ -663,6 +814,42 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
       expect(badIdent["success"]).toBe(false);
       expect(badIdent["code"]).toBe("INVALID_IDENTIFIER");
 
+      const directBoolCoerceErr = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_drop_virtual_table",
+          arguments: { tableName: "missing_vt_drop", ifExists: "yes" },
+        }),
+      );
+      expect(directBoolCoerceErr["success"]).toBe(false);
+      expect(directBoolCoerceErr["code"]).toBe("VALIDATION_ERROR");
+
+      const directSnakeErr = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_drop_virtual_table",
+          arguments: { tableName: "missing_vt_drop", if_exists: true },
+        }),
+      );
+      expect(directSnakeErr["success"]).toBe(false);
+      expect(directSnakeErr["code"]).toBe("VALIDATION_ERROR");
+
+      const directOuterQuotedErr = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_drop_virtual_table",
+          arguments: { tableName: '"main.test_articles_fts"' },
+        }),
+      );
+      expect(directOuterQuotedErr["success"]).toBe(false);
+      expect(directOuterQuotedErr["code"]).toBe("TABLE_NOT_FOUND");
+
+      const directSwappedErr = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_drop_virtual_table",
+          arguments: { tableName: "main", schema: "test_articles_fts" },
+        }),
+      );
+      expect(directSwappedErr["success"]).toBe(false);
+      expect(directSwappedErr["code"]).toBe("TABLE_NOT_FOUND");
+
       const dropDotted = parseMcpText(
         await pair.client.callTool({
           name: "sqlite_drop_virtual_table",
@@ -711,12 +898,31 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
     expect(cmInfo["success"]).toBe(true);
     expect(cmInfo["name"]).toBe("aux_db.aux_vt");
 
+    const cmInfoSwapped = (await api.admin.virtualTableInfo(
+      "aux_db",
+      "aux_vt",
+    )) as Record<string, unknown>;
+    expect(cmInfoSwapped["success"]).toBe(true);
+    expect(cmInfoSwapped["name"]).toBe("aux_db.aux_vt");
+
+    const cmInfoQuoted = (await api.admin.virtualTableInfo(
+      '"aux_db.aux_vt"',
+    )) as Record<string, unknown>;
+    expect(cmInfoQuoted["success"]).toBe(true);
+    expect(cmInfoQuoted["name"]).toBe("aux_db.aux_vt");
+
     const cmDropMissing = (await api.admin.dropVirtualTable(
       "cm_nonexistent_vt",
-      true,
+      "yes",
     )) as Record<string, unknown>;
     expect(cmDropMissing["success"]).toBe(true);
     expect(String(cmDropMissing["message"])).toContain("did not exist");
+
+    const cmDropSet = (await api.admin.dropVirtualTable(
+      new Set(["cm_nonexistent_vt", true]),
+    )) as Record<string, unknown>;
+    expect(cmDropSet["success"]).toBe(true);
+    expect(String(cmDropSet["message"])).toContain("did not exist");
 
     const cmDrop = (await api.admin.dropVirtualTable("cm_drop_vt")) as Record<
       string,

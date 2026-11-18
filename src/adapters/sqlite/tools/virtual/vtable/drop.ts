@@ -8,6 +8,7 @@ import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import {
+  DropVirtualTableCodeModeValidationSchema,
   DropVirtualTableOutputSchema,
   DropVirtualTableSchema,
   DropVirtualTableValidationSchema,
@@ -26,8 +27,13 @@ export function createDropVirtualTableTool(
     requiredScopes: ["admin"],
     annotations: destructive("Drop Virtual Table"),
     handler: async (params: unknown, _context: RequestContext) => {
+      const isCodeMode = _context.isCodeMode === true;
       try {
-        const input = DropVirtualTableValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/boolean-coercion/snake_case/blank-override/
+        // swapping/outer-quoted splitting heuristics behind context.isCodeMode === true.
+        const input = isCodeMode
+          ? DropVirtualTableCodeModeValidationSchema.parse(params)
+          : DropVirtualTableValidationSchema.parse(params);
 
         const {
           displayTable,
@@ -36,7 +42,7 @@ export function createDropVirtualTableTool(
           actualTableName,
           schemaNotFound,
           matchedRow,
-        } = await lookupVirtualTable(adapter, input);
+        } = await lookupVirtualTable(adapter, input, isCodeMode);
 
         if (schemaNotFound) {
           if (input.ifExists) {

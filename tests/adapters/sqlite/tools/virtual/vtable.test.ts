@@ -660,6 +660,7 @@ describe("createVirtualTableInfoTool", () => {
     });
 
     const tool = createVirtualTableInfoTool(adapter);
+    const cmCtx = { ...ctx, isCodeMode: true };
     const leadRes = (await tool.handler(
       { vtable: ".lead_vt", database: '"main"' },
       ctx,
@@ -668,43 +669,86 @@ describe("createVirtualTableInfoTool", () => {
     expect(leadRes.name).toBe("main..lead_vt");
     expect(leadRes.module).toBe("rtree");
 
-    // Swapped positional (schema, tableName) where tableName is an attached DB name
-    const swappedRes = (await tool.handler(
+    // Direct MCP validates literal schema/table without swapping or outer-quoted splitting
+    const directSwappedErr = (await tool.handler(
       { tableName: "ext_db", schema: "ext_vt" },
       ctx,
+    )) as { success: boolean; code?: string };
+    expect(directSwappedErr.success).toBe(false);
+    expect(directSwappedErr.code).toBe("TABLE_NOT_FOUND");
+
+    const directSwappedDottedErr = (await tool.handler(
+      { tableName: "ext_db", schema: "ext_db.lit_vt" },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directSwappedDottedErr.success).toBe(false);
+    expect(directSwappedDottedErr.code).toBe("INVALID_IDENTIFIER");
+
+    const directOuterQuotedErr = (await tool.handler(
+      { tableName: '"ext_db.ext_vt"' },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directOuterQuotedErr.success).toBe(false);
+    expect(directOuterQuotedErr.code).toBe("TABLE_NOT_FOUND");
+
+    const directCollectionErr = (await tool.handler(
+      ["ext_db", "ext_vt"],
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directCollectionErr.success).toBe(false);
+    expect(directCollectionErr.code).toBe("VALIDATION_ERROR");
+
+    // Swapped positional (schema, tableName) where tableName is an attached DB name (Code Mode)
+    const swappedRes = (await tool.handler(
+      { tableName: "ext_db", schema: "ext_vt" },
+      cmCtx,
     )) as { success: boolean; name?: string; module?: string };
     expect(swappedRes.success).toBe(true);
     expect(swappedRes.name).toBe("ext_db.ext_vt");
     expect(swappedRes.module).toBe("rtree");
 
-    // Swapped positional (schema, tableName) with leading-dot table name
+    // Swapped positional (schema, tableName) with leading-dot table name (Code Mode)
     const swappedLeadRes = (await tool.handler(
       { tableName: "ext_db", schema: ".lead_vt" },
-      ctx,
+      cmCtx,
     )) as { success: boolean; name?: string; module?: string };
     expect(swappedLeadRes.success).toBe(true);
     expect(swappedLeadRes.name).toBe("ext_db..lead_vt");
 
-    // Swapped positional (schema, tableName) with literal schema-prefixed dotted table name
+    // Swapped positional (schema, tableName) with literal schema-prefixed dotted table name (Code Mode)
     const swappedLitRes = (await tool.handler(
       { tableName: "ext_db", schema: "ext_db.lit_vt" },
-      ctx,
+      cmCtx,
     )) as { success: boolean; name?: string; module?: string };
     expect(swappedLitRes.success).toBe(true);
     expect(swappedLitRes.name).toBe("ext_db.ext_db.lit_vt");
 
-    // Swapped positional (schema, tableName) with schema-qualified fallback
+    // Swapped positional (schema, tableName) with schema-qualified fallback (Code Mode)
     const swappedQualRes = (await tool.handler(
       { tableName: "ext_db", schema: "ext_db.ext_vt" },
-      ctx,
+      cmCtx,
     )) as { success: boolean; name?: string; module?: string };
     expect(swappedQualRes.success).toBe(true);
     expect(swappedQualRes.name).toBe("ext_db.ext_vt");
 
     // Swapped positional (schema, tableName) with nonexistent schema and existing table
-    const swappedNonexistentSchemaRes = (await tool.handler(
+    const directNonexistentSchemaRes = (await tool.handler(
       { tableName: "nonexistent_db", schema: "ext_vt" },
       ctx,
+    )) as {
+      success: boolean;
+      code?: string;
+      details?: { resourceName?: string };
+    };
+    expect(directNonexistentSchemaRes.success).toBe(false);
+    expect(directNonexistentSchemaRes.code).toBe("TABLE_NOT_FOUND");
+    expect(directNonexistentSchemaRes.details?.resourceName).toBe(
+      "ext_vt.nonexistent_db",
+    );
+
+    const swappedNonexistentSchemaRes = (await tool.handler(
+      { tableName: "nonexistent_db", schema: "ext_vt" },
+      cmCtx,
     )) as {
       success: boolean;
       code?: string;
@@ -716,22 +760,22 @@ describe("createVirtualTableInfoTool", () => {
       "nonexistent_db.ext_vt",
     );
 
-    // Outer-quoted schema-qualified fallback (without and with explicit schema)
+    // Outer-quoted schema-qualified fallback (without and with explicit schema, Code Mode)
     const quotedQualRes = (await tool.handler(
       { tableName: '"ext_db.ext_vt"', schema: null, table: null },
-      ctx,
+      cmCtx,
     )) as { success: boolean; name?: string; module?: string };
     expect(quotedQualRes.success).toBe(true);
     expect(quotedQualRes.name).toBe("ext_db.ext_vt");
 
     const quotedQualWithSchemaRes = (await tool.handler(
       { tableName: '"ext_db.ext_vt"', schema: "ext_db" },
-      ctx,
+      cmCtx,
     )) as { success: boolean; name?: string; module?: string };
     expect(quotedQualWithSchemaRes.success).toBe(true);
     expect(quotedQualWithSchemaRes.name).toBe("ext_db.ext_vt");
 
-    // Map, Set, Array, and single-element collection field inputs
+    // Map, Set, Array, and single-element collection field inputs (Code Mode)
     for (const collectionInput of [
       new Map<string, unknown>([
         ["tableName", "ext_vt"],
@@ -741,7 +785,7 @@ describe("createVirtualTableInfoTool", () => {
       ["ext_db", "ext_vt"],
       { tableName: ["ext_vt"], schema: new Set(["ext_db"]) },
     ]) {
-      const colRes = (await tool.handler(collectionInput, ctx)) as {
+      const colRes = (await tool.handler(collectionInput, cmCtx)) as {
         success: boolean;
         name?: string;
       };
@@ -891,6 +935,7 @@ describe("createDropVirtualTableTool", () => {
     adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
 
     const tool = createDropVirtualTableTool(adapter);
+    const cmCtx = { ...ctx, isCodeMode: true };
     const leadDrop = (await tool.handler({ name: ".lead_vt" }, ctx)) as {
       success: boolean;
       message?: string;
@@ -912,7 +957,36 @@ describe("createDropVirtualTableTool", () => {
     expect(ignoreMissingDrop.success).toBe(true);
     expect(ignoreMissingDrop.message).toContain("did not exist");
 
-    // Outer-quoted schema-qualified fallback + null optional/alias stripping
+    // Direct MCP rejects string/BigInt boolean coercions, containers, and outer-quoted splitting
+    const directQuotedErr = (await tool.handler(
+      { tableName: '"main.vtbl"' },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directQuotedErr.success).toBe(false);
+    expect(directQuotedErr.code).toBe("TABLE_NOT_FOUND");
+
+    const directBoolErr = (await tool.handler(
+      { tableName: "missing_vtbl", ifExists: "yes" },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directBoolErr.success).toBe(false);
+    expect(directBoolErr.code).toBe("VALIDATION_ERROR");
+
+    const directBigIntErr = (await tool.handler(
+      { tableName: "missing_vtbl", ifExists: 1n },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directBigIntErr.success).toBe(false);
+    expect(directBigIntErr.code).toBe("VALIDATION_ERROR");
+
+    const directContainerErr = (await tool.handler(
+      new Set(["missing_vtbl", true]),
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directContainerErr.success).toBe(false);
+    expect(directContainerErr.code).toBe("VALIDATION_ERROR");
+
+    // Outer-quoted schema-qualified fallback + null optional/alias stripping (Code Mode)
     const quotedQualDrop = (await tool.handler(
       {
         tableName: '"main.vtbl"',
@@ -921,14 +995,14 @@ describe("createDropVirtualTableTool", () => {
         ifExists: null,
         ignoreMissing: null,
       },
-      ctx,
+      cmCtx,
     )) as { success: boolean; message?: string };
     expect(quotedQualDrop.success).toBe(true);
     expect(quotedQualDrop.message).toBe("Dropped virtual table 'main.vtbl'");
 
     const quotedQualExplicitSchemaDrop = (await tool.handler(
       { tableName: '"main.vtbl"', schema: "main" },
-      ctx,
+      cmCtx,
     )) as { success: boolean; message?: string };
     expect(quotedQualExplicitSchemaDrop.success).toBe(true);
     expect(quotedQualExplicitSchemaDrop.message).toBe(
@@ -937,14 +1011,14 @@ describe("createDropVirtualTableTool", () => {
 
     const quotedQualMissingIfExists = (await tool.handler(
       { tableName: '"main.missing_vtbl"', ifExists: 1n },
-      ctx,
+      cmCtx,
     )) as { success: boolean; message?: string };
     expect(quotedQualMissingIfExists.success).toBe(true);
     expect(quotedQualMissingIfExists.message).toBe(
       "Virtual table 'main.missing_vtbl' did not exist (no action taken)",
     );
 
-    // Map, Set, Array, and single-element collection field inputs
+    // Map, Set, Array, and single-element collection field inputs (Code Mode)
     for (const collectionInput of [
       new Map<string, unknown>([
         ["tableName", "missing_vtbl"],
@@ -955,7 +1029,7 @@ describe("createDropVirtualTableTool", () => {
       ["main", "missing_vtbl", "on"],
       { tableName: ["missing_vtbl"], ifExists: new Set([true]) },
     ]) {
-      const colRes = (await tool.handler(collectionInput, ctx)) as {
+      const colRes = (await tool.handler(collectionInput, cmCtx)) as {
         success: boolean;
         message?: string;
       };

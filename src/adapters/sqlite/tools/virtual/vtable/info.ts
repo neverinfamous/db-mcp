@@ -8,6 +8,7 @@ import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { formatHandlerError, ResourceNotFoundError, ValidationError } from "../../../../../utils/errors/index.js";
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import {
+  VirtualTableInfoCodeModeValidationSchema,
   VirtualTableInfoOutputSchema,
   VirtualTableInfoSchema,
   VirtualTableInfoValidationSchema,
@@ -26,8 +27,13 @@ export function createVirtualTableInfoTool(
     requiredScopes: ["read"],
     annotations: readOnly("Virtual Table Info"),
     handler: async (params: unknown, _context: RequestContext) => {
+      const isCodeMode = _context.isCodeMode === true;
       try {
-        const input = VirtualTableInfoValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/snake_case/blank-override/swapping/
+        // outer-quoted splitting heuristics behind context.isCodeMode === true.
+        const input = isCodeMode
+          ? VirtualTableInfoCodeModeValidationSchema.parse(params)
+          : VirtualTableInfoValidationSchema.parse(params);
 
         const {
           displayTable,
@@ -36,7 +42,7 @@ export function createVirtualTableInfoTool(
           actualTableName,
           schemaNotFound,
           matchedRow,
-        } = await lookupVirtualTable(adapter, input);
+        } = await lookupVirtualTable(adapter, input, isCodeMode);
 
         if (schemaNotFound || !matchedRow) {
           throw new ResourceNotFoundError(

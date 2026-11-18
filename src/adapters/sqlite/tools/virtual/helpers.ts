@@ -53,6 +53,7 @@ const queryMasterByName = (
 export async function lookupVirtualTable(
   adapter: SqliteAdapter,
   input: { tableName: string; schema?: string | undefined },
+  isCodeMode = false,
 ): Promise<VirtualTableLookupResult> {
   const rawName = input.tableName.trim();
   if (rawName === "" || rawName === "." || rawName.endsWith(".")) {
@@ -104,7 +105,7 @@ export async function lookupVirtualTable(
 
   const isTargetQuoted = isOuterQuoted(rawName);
   const parsedUnquotedRaw =
-    isTargetQuoted && rawUnquotedTable.includes(".")
+    isCodeMode && isTargetQuoted && rawUnquotedTable.includes(".")
       ? parseTableReference(rawUnquotedTable)
       : undefined;
   const parsedUnquoted =
@@ -115,6 +116,7 @@ export async function lookupVirtualTable(
         }
       : undefined;
   const hasQuotedQualifiedFallback =
+    isCodeMode &&
     parsedUnquoted?.schema !== undefined &&
     parsedUnquoted.schema !== "" &&
     parsedUnquoted.table !== "";
@@ -135,7 +137,19 @@ export async function lookupVirtualTable(
       );
     }
     if (!isQuotedExplicitSchema && trimmedSchema.startsWith(".")) {
+      if (!isCodeMode) {
+        throw new InvalidIdentifierError(
+          input.schema,
+          "Schema name cannot start or end with an unquoted dot",
+        );
+      }
       hasLeadingUnquotedDotSchema = true;
+    }
+    if (!isCodeMode && !isQuotedExplicitSchema && trimmedSchema.includes(".")) {
+      throw new InvalidIdentifierError(
+        input.schema,
+        "Schema name cannot contain unquoted dots",
+      );
     }
     explicitSchema = unquoteIdentifier(trimmedSchema).trim();
     if (explicitSchema === "") {
@@ -195,8 +209,8 @@ export async function lookupVirtualTable(
       ? undefined
       : findDbName(dbNames, lowerSchema);
     let swappedParsedFallbackTable: string | undefined;
-    // Support swapped positional (schema, tableName) when tableName is an attached database name
-    if (!matchedDbName && parsed.schema === undefined) {
+    // [INVARIANT] Gate swapped (schema, tableName) positional recovery behind Code Mode.
+    if (isCodeMode && !matchedDbName && parsed.schema === undefined) {
       const swappedDb = findDbName(dbNames, rawUnquotedTable.toLowerCase());
       if (swappedDb) {
         matchedDbName = swappedDb;
@@ -239,7 +253,7 @@ export async function lookupVirtualTable(
           "Schema name cannot contain unquoted dots",
         );
       }
-      if (!rawName.includes(".")) {
+      if (isCodeMode && !rawName.includes(".")) {
         for (const s of defaultSchemas) {
           const p = quoteSingleIdentifier(s) + ".";
           const checkSwapped = await queryMasterByName(adapter, p, explicitSchema);
@@ -385,103 +399,4 @@ export async function lookupVirtualTable(
   };
 }
 
-/**
- * Extract the module name from a comment-stripped CREATE VIRTUAL TABLE statement.
- * Handles quoted/bracketed table names, embedded USING keywords inside identifiers,
- * and special identifier characters (e.g., $, Unicode).
- */
-export function extractVirtualTableModule(cleanedSql: string): string {
-  let inString = false;
-  let stringChar = "";
-  let inBrackets = false;
-
-  const tokens: { text: string; start: number }[] = [];
-  let currentToken = "";
-
-  for (let i = 0; i < cleanedSql.length; i++) {
-    const c = cleanedSql[i] ?? "";
-    if (!inString && !inBrackets) {
-      if (c === "'" || c === '"' || c === "`") {
-        if (currentToken.length > 0) {
-          tokens.push({ text: currentToken, start: i - currentToken.length });
-          currentToken = "";
-        }
-        inString = true;
-        stringChar = c;
-        currentToken += c;
-      } else if (c === "[") {
-        if (currentToken.length > 0) {
-          tokens.push({ text: currentToken, start: i - currentToken.length });
-          currentToken = "";
-        }
-        inBrackets = true;
-        currentToken += c;
-      } else if (/\s/.test(c)) {
-        if (currentToken.length > 0) {
-          tokens.push({ text: currentToken, start: i - currentToken.length });
-          currentToken = "";
-        }
-      } else if (c === "(" || c === ")" || c === "," || c === "." || c === ";") {
-        if (currentToken.length > 0) {
-          tokens.push({ text: currentToken, start: i - currentToken.length });
-          currentToken = "";
-        }
-        tokens.push({ text: c, start: i });
-      } else {
-        currentToken += c;
-      }
-    } else if (inString) {
-      currentToken += c;
-      if (c === stringChar) {
-        if (i + 1 < cleanedSql.length && cleanedSql[i + 1] === stringChar) {
-          currentToken += stringChar;
-          i++; // Skip escaped quote
-        } else {
-          inString = false;
-          tokens.push({
-            text: currentToken,
-            start: i - currentToken.length + 1,
-          });
-          currentToken = "";
-        }
-      }
-    } else if (inBrackets) {
-      currentToken += c;
-      if (c === "]") {
-        inBrackets = false;
-        tokens.push({
-          text: currentToken,
-          start: i - currentToken.length + 1,
-        });
-        currentToken = "";
-      }
-    }
-  }
-  if (currentToken.length > 0) {
-    tokens.push({
-      text: currentToken,
-      start: cleanedSql.length - currentToken.length,
-    });
-  }
-
-  // Find the USING token. We look for the LAST 'USING' before the first '('
-  // In CREATE VIRTUAL TABLE, arguments come after '('
-  let usingIdx = -1;
-  const parenIdx = tokens.findIndex((t) => t.text === "(");
-  const limit = parenIdx !== -1 ? parenIdx : tokens.length;
-
-  for (let i = 0; i < limit; i++) {
-    if (tokens[i]?.text.toUpperCase() === "USING") {
-      usingIdx = i;
-    }
-  }
-
-  if (usingIdx !== -1 && usingIdx + 1 < tokens.length) {
-    const rawModule = tokens[usingIdx + 1]?.text ?? "";
-    if (rawModule !== "" && rawModule !== "(" && rawModule !== ";") {
-      return unquoteIdentifier(rawModule);
-    }
-  }
-
-  return "unknown";
-}
+export { extractVirtualTableModule } from "./module-parser.js";
