@@ -11,9 +11,9 @@ import { z } from "zod";
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 
 /** Sentinel returned when preprocessing detects disallowed non-plain objects or dirty containers. */
@@ -271,24 +271,32 @@ export const extractSafeMapRecord = (
 
 export const BACKUP_ALIAS_KEYS = [
   "backupPath",
+  "backup_path",
   "outputPath",
+  "output_path",
   "filePath",
+  "file_path",
   "filepath",
   "path",
   "file",
   "destination",
   "dest",
+  "target_path",
 ] as const;
 
 export const BACKUP_ALIAS_MAP = {
   backupPath: "targetPath",
+  backup_path: "targetPath",
   outputPath: "targetPath",
+  output_path: "targetPath",
   filePath: "targetPath",
+  file_path: "targetPath",
   filepath: "targetPath",
   path: "targetPath",
   file: "targetPath",
   destination: "targetPath",
   dest: "targetPath",
+  target_path: "targetPath",
 } as const;
 
 export const backupPathField = z.preprocess(

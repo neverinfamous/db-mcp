@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import {
+  analyzeDirectSchemaField,
+  analyzeDirectTableField,
+  preprocessAnalyzeDirectInput,
+} from "./backup-analyze-direct-preprocess.js";
+import {
   analyzeSchemaField,
   analyzeTableField,
   OptionalAdminString,
@@ -49,6 +54,34 @@ export const AnalyzeSchema = z
   })
   .strict();
 
+export const AnalyzeDirectPostPreprocessSchema = z
+  .object({
+    table: analyzeDirectTableField
+      .optional()
+      .describe("Specific table or index to analyze (default: all)"),
+    tableName: analyzeDirectTableField.optional().describe("Alias for table"),
+    tbl: analyzeDirectTableField.optional().describe("Alias for table"),
+    target: analyzeDirectTableField.optional().describe("Alias for table"),
+    index: analyzeDirectTableField.optional().describe("Alias for table"),
+    indexName: analyzeDirectTableField.optional().describe("Alias for table"),
+    name: analyzeDirectTableField.optional().describe("Alias for table"),
+    schema: analyzeDirectSchemaField
+      .optional()
+      .describe(
+        "Specific schema to analyze within (e.g., 'main', 'temp', or an attached database name).",
+      ),
+    database: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_analyze`. */
+export const AnalyzeValidationSchema = z.preprocess(
+  preprocessAnalyzeDirectInput,
+  AnalyzeDirectPostPreprocessSchema,
+);
+
 export const AnalyzePostPreprocessSchema = z
   .object({
     table: analyzeTableField.optional().describe("Specific table or index to analyze (default: all)"),
@@ -67,7 +100,8 @@ export const AnalyzePostPreprocessSchema = z
   })
   .strict();
 
-export const AnalyzeValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_analyze`. */
+export const AnalyzeCodeModeValidationSchema = z.preprocess(
   preprocessAnalyzeInput,
   AnalyzePostPreprocessSchema,
 );

@@ -10,6 +10,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
+  AnalyzeCodeModeValidationSchema,
   AnalyzeOutputSchema,
   AnalyzeSchema,
   AnalyzeValidationSchema,
@@ -33,10 +34,15 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: AnalyzeOutputSchema,
     requiredScopes: ["admin"],
     annotations: admin("Analyze Tables"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let resolvedTargetInput: string | undefined;
       try {
-        const input = AnalyzeValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/swapping/snake_case heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        const input = isCodeMode
+          ? AnalyzeCodeModeValidationSchema.parse(params)
+          : AnalyzeValidationSchema.parse(params);
 
         let sql: string;
         let displayTarget = input.table;
@@ -45,6 +51,7 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
             adapter,
             input.table,
             input.schema,
+            isCodeMode,
           );
           const { targetSchema, actualTarget } = resolved;
           displayTarget = resolved.displayTarget;

@@ -301,10 +301,33 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
         alias: "att_an",
       });
       try {
-        const swappedMissingRes = (await tools.get("sqlite_analyze")?.({
+        const directNoSwapRes = (await tools.get("sqlite_analyze")?.({
           table: "att_an",
           schema: "missing_tbl",
         })) as {
+          success: boolean;
+          code?: string;
+          details?: { resourceName?: string };
+        };
+        expect(directNoSwapRes.success).toBe(false);
+        expect(directNoSwapRes.code).toBe("DATABASE_NOT_FOUND");
+        expect(directNoSwapRes.details?.resourceName).toBe("missing_tbl");
+
+        const analyzeTool = adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_analyze");
+        const swappedMissingRes = (await analyzeTool?.handler(
+          {
+            table: "att_an",
+            schema: "missing_tbl",
+          },
+          {
+            timestamp: new Date(),
+            requestId: "cm-swapped-analyze",
+            scopes: ["read", "write", "admin"],
+            isCodeMode: true,
+          },
+        )) as {
           success: boolean;
           code?: string;
           details?: { resourceName?: string };

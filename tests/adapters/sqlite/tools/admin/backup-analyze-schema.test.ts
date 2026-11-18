@@ -20,8 +20,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  AnalyzeCodeModeValidationSchema,
   AnalyzeSchema,
   AnalyzeValidationSchema,
+  BackupCodeModeValidationSchema,
   BackupSchema,
   BackupValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
@@ -523,5 +525,177 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
       path: cmBak,
     });
     expect(fs.existsSync(cmBak)).toBe(true);
+
+    // Code Mode accepts swapped schema/table, outer-quoted schema.table, snake_case, and containers
+    expect(await api.admin.analyze("orders", "main")).toMatchObject({
+      success: true,
+      message: "Table 'main.orders' analyzed",
+    });
+    expect(
+      await api.admin.analyze({ table: "main", schema: "orders" }),
+    ).toMatchObject({
+      success: true,
+      message: "Table 'main.orders' analyzed",
+    });
+    expect(await api.admin.analyze({ table: '"main.orders"' })).toMatchObject({
+      success: true,
+      message: "Table 'main.orders' analyzed",
+    });
+    expect(await api.admin.analyze({ table_name: "orders" })).toMatchObject({
+      success: true,
+      message: "Table 'orders' analyzed",
+    });
+    expect(
+      await api.admin.analyze({
+        table: ["orders"],
+        schema: new Set(["main"]),
+      }),
+    ).toMatchObject({
+      success: true,
+      message: "Table 'main.orders' analyzed",
+    });
+
+    const cmBakSnake = path.join(tmpDir, "codemode_snake.db");
+    expect(await api.admin.backup({ target_path: cmBakSnake })).toMatchObject({
+      success: true,
+      path: cmBakSnake,
+    });
+    expect(fs.existsSync(cmBakSnake)).toBe(true);
+
+    const cmBakSet = path.join(tmpDir, "codemode_set.db");
+    expect(await api.admin.backup(new Set([cmBakSet]))).toMatchObject({
+      success: true,
+      path: cmBakSet,
+    });
+    expect(fs.existsSync(cmBakSet)).toBe(true);
+
+    const cmBakQuoted = path.join(tmpDir, "codemode_quoted.db");
+    expect(await api.admin.backup(`"${cmBakQuoted}"`)).toMatchObject({
+      success: true,
+    });
+    expect(fs.existsSync(cmBakQuoted)).toBe(true);
+  });
+
+  it("gates Code Mode heuristics behind context.isCodeMode === true on Direct MCP", async () => {
+    const validBak = path.join(tmpDir, "direct_gate.db");
+
+    // Direct MCP ValidationSchemas reject containers, snake_case, and blank canonical overrides
+    expect(BackupValidationSchema.safeParse([validBak]).success).toBe(false);
+    expect(BackupValidationSchema.safeParse(new Set([validBak])).success).toBe(
+      false,
+    );
+    expect(
+      BackupValidationSchema.safeParse(new Map([["targetPath", validBak]]))
+        .success,
+    ).toBe(false);
+    expect(
+      BackupValidationSchema.safeParse({ targetPath: [validBak] }).success,
+    ).toBe(false);
+    expect(
+      BackupValidationSchema.safeParse({ targetPath: new Set([validBak]) })
+        .success,
+    ).toBe(false);
+    expect(
+      BackupValidationSchema.safeParse({ target_path: validBak }).success,
+    ).toBe(false);
+    expect(
+      BackupValidationSchema.safeParse({ targetPath: "", backupPath: validBak })
+        .success,
+    ).toBe(false);
+
+    expect(AnalyzeValidationSchema.safeParse(["orders"]).success).toBe(false);
+    expect(
+      AnalyzeValidationSchema.safeParse(new Set(["orders"])).success,
+    ).toBe(false);
+    expect(
+      AnalyzeValidationSchema.safeParse(new Map([["table", "orders"]])).success,
+    ).toBe(false);
+    expect(
+      AnalyzeValidationSchema.safeParse({ table: ["orders"] }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeValidationSchema.safeParse({ schema: new Set(["main"]) }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeValidationSchema.safeParse({ table_name: "orders" }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeValidationSchema.safeParse({ index_name: "idx_orders_status" })
+        .success,
+    ).toBe(false);
+    expect(
+      AnalyzeValidationSchema.safeParse({ table: "", tableName: "orders" })
+        .success,
+    ).toBe(false);
+
+    // CodeModeValidationSchemas accept containers, quotes, and snake_case
+    expect(BackupCodeModeValidationSchema.parse([validBak])).toEqual({
+      targetPath: validBak,
+    });
+    expect(BackupCodeModeValidationSchema.parse(new Set([validBak]))).toEqual({
+      targetPath: validBak,
+    });
+    expect(
+      BackupCodeModeValidationSchema.parse(new Map([["targetPath", validBak]])),
+    ).toEqual({ targetPath: validBak });
+    expect(
+      BackupCodeModeValidationSchema.parse({ targetPath: [validBak] }),
+    ).toEqual({ targetPath: validBak });
+    expect(
+      BackupCodeModeValidationSchema.parse({ target_path: validBak }),
+    ).toEqual({ targetPath: validBak });
+    expect(
+      BackupCodeModeValidationSchema.parse({ targetPath: `"${validBak}"` }),
+    ).toEqual({ targetPath: validBak });
+
+    expect(
+      AnalyzeCodeModeValidationSchema.parse({
+        table: ["orders"],
+        schema: new Set(["main"]),
+      }),
+    ).toEqual({ table: "orders", schema: "main" });
+    expect(
+      AnalyzeCodeModeValidationSchema.parse({ table_name: "orders" }),
+    ).toEqual({ table: "orders" });
+
+    // Direct MCP handler does not swap schema/table, split outer-quoted schema.table, or strip quotes
+    expect(
+      await callToolJson(client, "sqlite_analyze", {
+        table: "main",
+        schema: "orders",
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+      details: { resourceName: "orders" },
+    });
+    expect(
+      await callToolJson(client, "sqlite_analyze", {
+        table: '"main.orders"',
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "TABLE_NOT_FOUND",
+    });
+
+    const quotedUncreated = path.join(tmpDir, "should_not_exist.db");
+    const directQuotedBak = (await tools.get("sqlite_backup")?.({
+      targetPath: `"${quotedUncreated}"`,
+    })) as Record<string, unknown>;
+    expect(directQuotedBak["success"]).toBe(false);
+    expect(directQuotedBak["code"]).toBe("SECURITY_ERROR");
+    expect(fs.existsSync(quotedUncreated)).toBe(false);
+
+    const directSnakeBak = await callToolJson(client, "sqlite_backup", {
+      target_path: quotedUncreated,
+    });
+    expect(directSnakeBak["success"]).toBe(false);
+    expect(directSnakeBak["code"]).toBe("VALIDATION_ERROR");
+
+    const directSnakeAnalyze = await callToolJson(client, "sqlite_analyze", {
+      table_name: "orders",
+    });
+    expect(directSnakeAnalyze["success"]).toBe(false);
+    expect(directSnakeAnalyze["code"]).toBe("VALIDATION_ERROR");
   });
 });

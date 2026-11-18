@@ -7,6 +7,10 @@ import {
   preprocessDetachDatabaseInput,
 } from "./attach-detach-preprocess.js";
 import {
+  backupDirectPathField,
+  preprocessBackupDirectInput,
+} from "./backup-analyze-direct-preprocess.js";
+import {
   backupPathField,
   OptionalAdminString,
   preprocessBackupInput,
@@ -39,6 +43,26 @@ export const BackupSchema = z
   })
   .strict();
 
+export const BackupDirectPostPreprocessSchema = z
+  .object({
+    targetPath: backupDirectPathField.describe("Path for backup file"),
+    backupPath: backupDirectPathField.optional().describe("Alias for targetPath"),
+    outputPath: backupDirectPathField.optional().describe("Alias for targetPath"),
+    filePath: backupDirectPathField.optional().describe("Alias for targetPath"),
+    filepath: backupDirectPathField.optional().describe("Alias for targetPath"),
+    path: backupDirectPathField.optional().describe("Alias for targetPath"),
+    file: backupDirectPathField.optional().describe("Alias for targetPath"),
+    destination: backupDirectPathField.optional().describe("Alias for targetPath"),
+    dest: backupDirectPathField.optional().describe("Alias for targetPath"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_backup`. */
+export const BackupValidationSchema = z.preprocess(
+  preprocessBackupDirectInput,
+  BackupDirectPostPreprocessSchema,
+);
+
 export const BackupPostPreprocessSchema = z
   .object({
     targetPath: backupPathField.describe("Path for backup file"),
@@ -53,7 +77,8 @@ export const BackupPostPreprocessSchema = z
   })
   .strict();
 
-export const BackupValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_backup`. */
+export const BackupCodeModeValidationSchema = z.preprocess(
   preprocessBackupInput,
   BackupPostPreprocessSchema,
 );

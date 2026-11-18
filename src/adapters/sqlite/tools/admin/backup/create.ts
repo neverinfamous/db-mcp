@@ -10,6 +10,7 @@ import {
   ValidationError,
 } from "../../../../../utils/errors/index.js";
 import {
+  BackupCodeModeValidationSchema,
   BackupOutputSchema,
   BackupSchema,
   BackupValidationSchema,
@@ -35,10 +36,15 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: BackupOutputSchema,
     requiredScopes: ["admin"],
     annotations: adminFs("Database Backup"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = BackupValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/quote/snake_case heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? BackupCodeModeValidationSchema.parse(params)
+          : BackupValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), path: "" };
       }
@@ -160,10 +166,8 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
       } catch (e: unknown) {
-        if (
-          e instanceof Error &&
-          (e as NodeJS.ErrnoException).code !== "ENOENT"
-        ) {
+        const errCode = e instanceof Error && "code" in e ? e.code : undefined;
+        if (e instanceof Error && errCode !== "ENOENT") {
           return {
             ...formatHandlerError(e),
             path: input.targetPath,
@@ -175,7 +179,7 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
 
       const start = Date.now();
       try {
-        const progress = buildProgressContext(_context);
+        const progress = buildProgressContext(context);
         await sendProgress(
           progress,
           1,

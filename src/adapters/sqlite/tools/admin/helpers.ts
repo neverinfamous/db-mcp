@@ -170,6 +170,7 @@ export async function resolveAdminTarget(
   adapter: SqliteAdapter,
   targetInput: string,
   schemaInput?: string,
+  isCodeMode = true,
 ): Promise<{
   targetSchema: string | undefined;
   actualTarget: string;
@@ -188,6 +189,7 @@ export async function resolveAdminTarget(
       ? parseTableReference(rawUnquotedTarget)
       : undefined;
   const hasQuotedQualifiedFallback =
+    isCodeMode &&
     parsedUnquoted?.schema !== undefined &&
     parsedUnquoted.schema !== "" &&
     parsedUnquoted.table.trim() !== "" &&
@@ -216,7 +218,7 @@ export async function resolveAdminTarget(
     const matchedDb = dbNames.find(
       (n) => n.toLowerCase() === candidateSchemaClean.toLowerCase(),
     );
-    if (matchedDb === undefined) {
+    if (isCodeMode && matchedDb === undefined) {
       const targetLower = rawUnquotedTarget.trim().toLowerCase();
       let targetAsDb = dbNames.find(
         (n) =>
@@ -237,7 +239,7 @@ export async function resolveAdminTarget(
         targetAsDb = targetLower;
       }
       if (targetAsDb !== undefined) {
-        return resolveAdminTarget(adapter, schemaInput, targetAsDb);
+        return resolveAdminTarget(adapter, schemaInput, targetAsDb, isCodeMode);
       }
       if (candidateSchemaClean !== "" && rawUnquotedTarget.trim() !== "") {
         const schemaExists =
