@@ -11,11 +11,15 @@ import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
+import { isRecord } from "../../../../../utils/type-guards.js";
 import {
+  IndexAuditCodeModeValidationSchema,
   IndexAuditOutputSchema,
   IndexAuditSchema,
   IndexAuditValidationSchema,
 } from "../../../schemas/introspection.js";
+import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
+import { preprocessPerformanceCodeModeContainer } from "../../../schemas/introspection/performance-preprocess.js";
 import { mapStrictAliases } from "../graph/helpers.js";
 import {
   stripLeadingExplainAndComments,
@@ -37,8 +41,8 @@ import {
 } from "./indexes-checks.js";
 
 function normalizeIndexAuditRawParams(params: unknown): unknown {
-  if (typeof params !== "object" || params === null || Array.isArray(params)) return params;
-  const copy = { ...(params as Record<string, unknown>) };
+  if (!isRecord(params)) return params;
+  const copy: Record<string, unknown> = { ...params };
   const isNonEmptySqlStr = (v: unknown): v is string =>
     typeof v === "string" &&
     v.trim().replace(/^([`"'])(.*)\1$/, "$2").trim() !== "";
@@ -92,19 +96,43 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: IndexAuditOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Index Audit"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const normalizedRaw = normalizeIndexAuditRawParams(
-          params === undefined ? {} : params,
-        );
-        const mappedParams = mapStrictAliases(normalizedRaw, {
-          tableName: "table", table_name: "table", target: "table", name: "table", tbl: "table",
-          database: "schema", db: "schema", alias: "schema",
-          excludeSystem: "excludeSystemTables", exclude_system: "excludeSystemTables",
-          exclude_system_tables: "excludeSystemTables", severity: "minSeverity", min_severity: "minSeverity",
-          recommend_composite: "recommendComposite", queries: "queriesToAnalyze", queries_to_analyze: "queriesToAnalyze",
-        });
-        const input = IndexAuditValidationSchema.parse(mappedParams);
+        // [INVARIANT] Gate Code Mode alias/container/boolean/severity/swap/fallback
+        // heuristics behind context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const rawParams = params === undefined ? {} : params;
+        const input = isCodeMode
+          ? IndexAuditCodeModeValidationSchema.parse(
+              (() => {
+                const preparedRaw = isMappableIntrospectionContainer(rawParams)
+                  ? normalizeIndexAuditRawParams(
+                      preprocessPerformanceCodeModeContainer(rawParams),
+                    )
+                  : rawParams;
+                return isMappableIntrospectionContainer(preparedRaw)
+                  ? mapStrictAliases(preparedRaw, {
+                      tableName: "table",
+                      table_name: "table",
+                      target: "table",
+                      name: "table",
+                      tbl: "table",
+                      database: "schema",
+                      db: "schema",
+                      alias: "schema",
+                      excludeSystem: "excludeSystemTables",
+                      exclude_system: "excludeSystemTables",
+                      exclude_system_tables: "excludeSystemTables",
+                      severity: "minSeverity",
+                      min_severity: "minSeverity",
+                      recommend_composite: "recommendComposite",
+                      queries: "queriesToAnalyze",
+                      queries_to_analyze: "queriesToAnalyze",
+                    })
+                  : preparedRaw;
+              })(),
+            )
+          : IndexAuditValidationSchema.parse(params);
         const excludeSystem = input.excludeSystemTables !== false;
 
         let schemaPrefix = "main.";
@@ -114,7 +142,7 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.schema !== undefined) {
           let resolvedSchema: string | undefined;
-          if (input.table !== undefined) {
+          if (isCodeMode && input.table !== undefined) {
             try {
               const swapped = await resolveSwappedSchemaAndTable(
                 adapter,
@@ -160,19 +188,23 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             try {
               resolvedSchema = await resolveExplicitSchema(adapter, input.schema);
             } catch (error: unknown) {
-              const rawSchemaLower = input.schema
-                .trim()
-                .replace(/^["'`]|["'`]$/g, "")
-                .trim()
-                .toLowerCase();
-              if (
-                input.minSeverity === undefined &&
-                (rawSchemaLower === "info" ||
-                  rawSchemaLower === "warning" ||
-                  rawSchemaLower === "error")
-              ) {
-                input.minSeverity = rawSchemaLower;
-                input.schema = undefined;
+              if (isCodeMode) {
+                const rawSchemaLower = input.schema
+                  .trim()
+                  .replace(/^["'`]|["'`]$/g, "")
+                  .trim()
+                  .toLowerCase();
+                if (
+                  input.minSeverity === undefined &&
+                  (rawSchemaLower === "info" ||
+                    rawSchemaLower === "warning" ||
+                    rawSchemaLower === "error")
+                ) {
+                  input.minSeverity = rawSchemaLower;
+                  input.schema = undefined;
+                } else {
+                  return formatHandlerError(error);
+                }
               } else {
                 return formatHandlerError(error);
               }
@@ -195,12 +227,15 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
             input.schema !== undefined ? schemaParam : undefined,
           );
           if (!resolved.ok) {
+            if (!isCodeMode) {
+              return resolved.response;
+            }
             const rawTrimmed = input.table.trim();
             const rawLower = rawTrimmed.replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
             const parsedQueriesFromTable =
               (input.queriesToAnalyze === undefined || input.queriesToAnalyze.length === 0) &&
               (rawTrimmed.startsWith("[") || rawTrimmed.startsWith("{"))
-                ? IndexAuditValidationSchema.safeParse({ queriesToAnalyze: rawTrimmed })
+                ? IndexAuditCodeModeValidationSchema.safeParse({ queriesToAnalyze: rawTrimmed })
                 : undefined;
             if (
               resolved.response["code"] === "TABLE_NOT_FOUND" &&
@@ -285,8 +320,9 @@ export function createIndexAuditTool(adapter: SqliteAdapter): ToolDefinition {
               currentIndex = buildIndexEntry(indexName, tableName, rowStringOrNull(row, "sqlDef"), [], []);
               grouped.set(indexName, currentIndex);
             }
-            const isColStr = typeof row["colName"] === "string";
-            currentIndex.columns.push(isColStr ? (row["colName"] as string) : "<expression>");
+            const rawColName = row["colName"];
+            const isColStr = typeof rawColName === "string";
+            currentIndex.columns.push(isColStr ? rawColName : "<expression>");
             currentIndex.isExpression.push(!isColStr);
           }
           indexes.push(...grouped.values());

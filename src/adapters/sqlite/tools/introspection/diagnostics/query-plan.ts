@@ -13,10 +13,13 @@ import type {
 import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import {
+  QueryPlanCodeModeValidationSchema,
   QueryPlanOutputSchema,
   QueryPlanSchema,
   QueryPlanValidationSchema,
 } from "../../../schemas/introspection.js";
+import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
+import { preprocessPerformanceCodeModeContainer } from "../../../schemas/introspection/performance-preprocess.js";
 import { mapStrictAliases } from "../graph/helpers.js";
 import {
   stripLeadingExplainAndComments,
@@ -53,31 +56,46 @@ export function createQueryPlanTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: QueryPlanOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Query Plan"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const mappedParams = mapStrictAliases(
-          params === undefined ? {} : params,
-          {
-          statement: "sql",
-          q: "sql",
-          sqlQuery: "sql",
-          sql_query: "sql",
-          params: "parameters",
-          queryParams: "parameters",
-          query_params: "parameters",
-          values: "parameters",
-          args: "parameters",
-        });
-        const input = QueryPlanValidationSchema.parse(mappedParams);
+        // [INVARIANT] Gate Code Mode alias/container/blank-quote coercions behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const rawParams = params === undefined ? {} : params;
+        const input = isCodeMode
+          ? QueryPlanCodeModeValidationSchema.parse(
+              isMappableIntrospectionContainer(rawParams)
+                ? mapStrictAliases(
+                    preprocessPerformanceCodeModeContainer(rawParams),
+                    {
+                      statement: "sql",
+                      q: "sql",
+                      sqlQuery: "sql",
+                      sql_query: "sql",
+                      params: "parameters",
+                      queryParams: "parameters",
+                      query_params: "parameters",
+                      values: "parameters",
+                      args: "parameters",
+                    },
+                  )
+                : rawParams,
+            )
+          : QueryPlanValidationSchema.parse(params);
         const isBlankOrQuotedEmpty = (s: string | undefined): boolean =>
           s === undefined ||
           s.trim().replace(/^([`"'])(.*)\1$/, "$2").trim() === "";
         const sqlVal = input.sql?.trim() ?? "";
         const queryVal = input.query?.trim() ?? "";
-        const sql =
-          !isBlankOrQuotedEmpty(sqlVal)
+        const sql = isCodeMode
+          ? !isBlankOrQuotedEmpty(sqlVal)
             ? sqlVal
             : !isBlankOrQuotedEmpty(queryVal)
+              ? queryVal
+              : sqlVal || queryVal
+          : input.sql !== undefined && input.sql !== ""
+            ? sqlVal
+            : queryVal !== ""
               ? queryVal
               : sqlVal || queryVal;
         const safeQuery = stripLeadingExplainAndComments(sql);

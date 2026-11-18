@@ -20,6 +20,7 @@ import {
 } from "../../../../../src/adapters/sqlite/schemas/introspection.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 import {
@@ -109,6 +110,8 @@ describe("Introspection Diagnostics MCP Contract (Native)", () => {
   let adapter: TestAdapter | undefined;
   let mcpServer: McpServer | undefined;
   let client: Client | undefined;
+  let directTools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -117,6 +120,15 @@ describe("Introspection Diagnostics MCP Contract (Native)", () => {
     await adapter.executeWriteQuery(
       "CREATE VIRTUAL TABLE docs_fts USING fts5(title, body)",
     );
+
+    directTools = new Map();
+    codeModeTools = new Map();
+    const directCtx = { scopes: ["read", "write", "admin"] };
+    const codeModeCtx = { ...directCtx, isCodeMode: true };
+    for (const tool of adapter.getToolDefinitions()) {
+      directTools.set(tool.name, (p) => tool.handler(p, directCtx as never));
+      codeModeTools.set(tool.name, (p) => tool.handler(p, codeModeCtx as never));
+    }
 
     mcpServer = new McpServer({
       name: "test-introspection-diagnostics",
@@ -467,6 +479,216 @@ describe("Introspection Diagnostics MCP Contract (Native)", () => {
     });
     expect(badKey.isError).toBe(true);
     expect(extractToolPayload(badKey)["code"]).toBe("VALIDATION_ERROR");
+  });
+
+  it("rejects Code Mode aliases, coercions, and dirty objects in Direct MCP while keeping Code Mode parity", async () => {
+    if (client === undefined || adapter === undefined) {
+      throw new Error("Harness not initialized");
+    }
+
+    // Direct MCP rejects undocumented aliases and Code Mode coercions on sqlite_index_audit
+    for (const badAuditArgs of [
+      { table_name: "orders" },
+      { tableName: "orders" },
+      { database: "main" },
+      { db: "main" },
+      { excludeSystem: false },
+      { exclude_system_tables: false },
+      { includeSystemTables: true },
+      { min_severity: "warning" },
+      { severity: "warning" },
+      { recommend_composite: true },
+      { queries: ["SELECT 1"] },
+      { queries_to_analyze: ["SELECT 1"] },
+      { sql: "SELECT * FROM orders" },
+      { query: "SELECT * FROM orders" },
+      { excludeSystemTables: "false" },
+      { excludeSystemTables: 0 },
+      { recommendComposite: "true" },
+      { recommendComposite: 1 },
+      { minSeverity: "WARNING" },
+      { minSeverity: "'warning'" },
+      { table: ["orders"] },
+      { schema: ["main"] },
+      { table: "   " },
+      { schema: "   " },
+      { queriesToAnalyze: "SELECT * FROM orders" },
+      { queriesToAnalyze: [{ query: "SELECT * FROM orders" }] },
+      { queriesToAnalyze: [{ sql: "SELECT * FROM orders WHERE id = ?", parameters: "[1]" }] },
+    ]) {
+      const payload = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_index_audit",
+          arguments: badAuditArgs,
+        }),
+      );
+      expect(payload["success"]).toBe(false);
+      expect(payload["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Direct MCP rejects severity/schema/SQL-in-table fallbacks and swapped (schema, table)
+    for (const [args, expectedCode] of [
+      [{ table: "warning" }, "TABLE_NOT_FOUND"],
+      [{ table: "main" }, "TABLE_NOT_FOUND"],
+      [{ table: "SELECT * FROM orders" }, "TABLE_NOT_FOUND"],
+      [{ schema: "orders", table: "main" }, "DATABASE_NOT_FOUND"],
+      [{ schema: "warning" }, "DATABASE_NOT_FOUND"],
+    ] as const) {
+      const payload = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_index_audit",
+          arguments: args,
+        }),
+      );
+      expect(payload["success"]).toBe(false);
+      expect(payload["code"]).toBe(expectedCode);
+    }
+
+    // Direct MCP rejects undocumented aliases, coercions, and blank-quote overrides on sqlite_query_plan
+    for (const badPlanArgs of [
+      { statement: "SELECT 1" },
+      { q: "SELECT 1" },
+      { sqlQuery: "SELECT 1" },
+      { sql_query: "SELECT 1" },
+      { sql: "SELECT * FROM orders WHERE id = ?", params: [1] },
+      { sql: "SELECT * FROM orders WHERE id = ?", values: [1] },
+      { sql: ["SELECT 1"] },
+      { query: ["SELECT 1"] },
+      { sql: "SELECT * FROM orders WHERE id = ?", parameters: "[1]" },
+      { sql: "   ", query: "SELECT 1" },
+      { sql: '""', query: "SELECT 1" },
+    ]) {
+      const payload = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_query_plan",
+          arguments: badPlanArgs,
+        }),
+      );
+      expect(payload["success"]).toBe(false);
+      expect(payload["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Direct MCP rejects dirty objects, containers, Symbols, __proto__, BigInt, and non-finite numbers
+    const symObj: Record<PropertyKey, unknown> = {
+      sql: "SELECT 1",
+      [Symbol("dirty")]: true,
+    };
+    const protoObj: Record<string, unknown> = { sql: "SELECT 1" };
+    Object.defineProperty(protoObj, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+    });
+    const dirtyArr: unknown[] = [1];
+    Object.defineProperty(dirtyArr, "extra", { value: true, enumerable: true });
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+
+    for (const dirtyPlanInput of [
+      null,
+      "SELECT 1",
+      ["SELECT 1"],
+      new Set(["SELECT 1"]),
+      new Map([["sql", "SELECT 1"]]),
+      new Date(),
+      { sql: "SELECT 1", parameters: new Set([1]) },
+      { sql: "SELECT 1", parameters: new Map([["id", 1]]) },
+      { sql: "SELECT 1", parameters: [1n] },
+      { sql: "SELECT 1", parameters: [Number.NaN] },
+      { sql: "SELECT 1", parameters: dirtyArr },
+      { sql: "SELECT 1", parameters: cyclicArr },
+      symObj,
+      protoObj,
+    ]) {
+      const err = (await directTools.get("sqlite_query_plan")?.(
+        dirtyPlanInput,
+      )) as Record<string, unknown>;
+      expect(err["success"]).toBe(false);
+      expect(err["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    for (const dirtyAuditInput of [
+      null,
+      "orders",
+      ["orders"],
+      new Set(["orders"]),
+      new Map([["table", "orders"]]),
+      new Date(),
+      { queriesToAnalyze: new Set(["SELECT 1"]) },
+      { queriesToAnalyze: [{ sql: "SELECT 1", parameters: new Set([1]) }] },
+      { queriesToAnalyze: [{ sql: "SELECT 1", parameters: [1n] }] },
+      { table: "orders", extra: 1n },
+      symObj,
+      protoObj,
+    ]) {
+      const err = (await directTools.get("sqlite_index_audit")?.(
+        dirtyAuditInput,
+      )) as Record<string, unknown>;
+      expect(err["success"]).toBe(false);
+      expect(err["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Dirty Map rejected in Code Mode too
+    const dirtyMap = new Map<string, unknown>([["sql", "SELECT 1"]]);
+    Object.defineProperty(dirtyMap, "extra", { value: 1, enumerable: true });
+    for (const badCmInput of [new Date(), dirtyMap]) {
+      const cmAuditErr = (await codeModeTools.get("sqlite_index_audit")?.(
+        badCmInput,
+      )) as Record<string, unknown>;
+      expect(cmAuditErr["success"]).toBe(false);
+      expect(cmAuditErr["code"]).toBe("VALIDATION_ERROR");
+
+      const cmPlanErr = (await codeModeTools.get("sqlite_query_plan")?.(
+        badCmInput,
+      )) as Record<string, unknown>;
+      expect(cmPlanErr["success"]).toBe(false);
+      expect(cmPlanErr["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Code Mode handler + createSqliteApi parity
+    const cmAuditMap = (await codeModeTools.get("sqlite_index_audit")?.(
+      new Map<string, unknown>([
+        ["table_name", "orders"],
+        ["severity", "'WARNING'"],
+        ["recommend_composite", "true"],
+        ["queries", new Set(["SELECT * FROM orders WHERE notes = 'ok'"])],
+      ]),
+    )) as Record<string, unknown>;
+    expect(cmAuditMap["success"]).toBe(true);
+    expect(
+      (cmAuditMap["summary"] as Record<string, unknown>)["missingComposite"],
+    ).toBe(1);
+
+    const cmPlanMap = (await codeModeTools.get("sqlite_query_plan")?.(
+      new Map<string, unknown>([
+        ["sql", '""'],
+        ["statement", "SELECT status, order_date FROM orders WHERE status = :s"],
+        ["params", new Map([["s", "completed"]])],
+      ]),
+    )) as Record<string, unknown>;
+    expect(cmPlanMap["success"]).toBe(true);
+    expect(
+      (cmPlanMap["analysis"] as Record<string, unknown>)["coveringIndexes"],
+    ).toEqual(["idx_orders_status_date"]);
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "introspection-part5-cm",
+      scopes: ["read", "write", "admin"],
+    });
+    const apiAudit = (await api.introspection.indexAudit(
+      "orders",
+      "warning",
+    )) as Record<string, unknown>;
+    expect(apiAudit["success"]).toBe(true);
+
+    const apiPlan = (await api.introspection.queryPlan(
+      "SELECT * FROM orders WHERE id = ?",
+      1,
+    )) as Record<string, unknown>;
+    expect(apiPlan["success"]).toBe(true);
+    expect(
+      (apiPlan["analysis"] as Record<string, unknown>)["indexScans"],
+    ).toEqual(["orders"]);
   });
 });
 

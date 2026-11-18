@@ -17,16 +17,20 @@ import { createSqliteApi } from "../../../../../src/codemode/api.js";
 describe("Introspection Query Tools", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
     await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
 
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = { ...context, isCodeMode: true };
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) => tool.handler(params, codeModeContext as never));
     }
 
     await adapter.executeWriteQuery("PRAGMA foreign_keys = ON");
@@ -172,7 +176,7 @@ describe("Introspection Query Tools", () => {
       await adapter.executeWriteQuery(`CREATE INDEX idx_edge_2 ON edge_idx(unique_code, "where")`);
       await adapter.executeWriteQuery(`CREATE INDEX idx_edge_3 ON edge_idx(unique_code, extra)`);
 
-      const result = (await tools.get("sqlite_index_audit")?.({ table: "EDGE_IDX", minSeverity: "WARNING" })) as {
+      const result = (await tools.get("sqlite_index_audit")?.({ table: "EDGE_IDX", minSeverity: "warning" })) as {
         success: boolean;
         findings: { type: string; index?: string; redundantOf?: string }[];
       };
@@ -181,6 +185,20 @@ describe("Introspection Query Tools", () => {
       const redundant = result.findings.filter((f) => f.type === "redundant" && f.index === "idx_edge_1");
       expect(redundant).toHaveLength(1);
       expect(redundant[0]?.redundantOf).toBe("idx_edge_2");
+
+      const directUpperErr = (await tools.get("sqlite_index_audit")?.({ table: "EDGE_IDX", minSeverity: "WARNING" })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(directUpperErr.success).toBe(false);
+      expect(directUpperErr.code).toBe("VALIDATION_ERROR");
+
+      const cmUpperRes = (await codeModeTools.get("sqlite_index_audit")?.({ table: "EDGE_IDX", minSeverity: "WARNING" })) as {
+        success: boolean;
+        findings: { type: string; index?: string; redundantOf?: string }[];
+      };
+      expect(cmUpperRes.success).toBe(true);
+      expect(cmUpperRes.findings.filter((f) => f.type === "redundant" && f.index === "idx_edge_1")).toHaveLength(1);
     });
 
     it("should handle case-insensitive FK columns and reject partial indexes as FK coverage", async () => {
@@ -227,7 +245,7 @@ describe("Introspection Query Tools", () => {
       await adapter.executeWriteQuery(`CREATE INDEX idx_name_nocase ON ".lead_audit"(name COLLATE NOCASE)`);
       await adapter.executeWriteQuery(`CREATE INDEX idx_name_nocase_code ON ".lead_audit"(name COLLATE NOCASE, code)`);
 
-      const leadRes = (await tools.get("sqlite_index_audit")?.({ table_name: ".lead_audit", min_severity: null, queries_to_analyze: null })) as {
+      const leadRes = (await tools.get("sqlite_index_audit")?.({ table: ".lead_audit", minSeverity: null, queriesToAnalyze: null })) as {
         success: boolean;
         findings: { type: string; index?: string; redundantOf?: string }[];
       };
@@ -238,11 +256,30 @@ describe("Introspection Query Tools", () => {
       expect(redundantMap.has("idx_name_bin")).toBe(false);
       expect(redundantMap.get("idx_name_nocase")).toBe("idx_name_nocase_code");
 
+      const directAliasErr = (await tools.get("sqlite_index_audit")?.({ table_name: ".lead_audit" })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(directAliasErr.success).toBe(false);
+      expect(directAliasErr.code).toBe("VALIDATION_ERROR");
+
+      const cmLeadRes = (await codeModeTools.get("sqlite_index_audit")?.({ table_name: ".lead_audit", min_severity: null, queries_to_analyze: null })) as {
+        success: boolean;
+        findings: { type: string; index?: string; redundantOf?: string }[];
+      };
+      expect(cmLeadRes.success).toBe(true);
+
       const suppressedComp = (await tools.get("sqlite_index_audit")?.({
-        table: null, recommend_composite: false, queries_to_analyze: [{ query: "SELECT * FROM employees WHERE name = ?", values: ["Alice"] }],
+        table: null, recommendComposite: false, queriesToAnalyze: [{ sql: "SELECT * FROM employees WHERE name = ?", parameters: ["Alice"] }],
       })) as { success: boolean; summary: { missingComposite: number } };
       expect(suppressedComp.success).toBe(true);
       expect(suppressedComp.summary.missingComposite).toBe(0);
+
+      const cmSuppressedComp = (await codeModeTools.get("sqlite_index_audit")?.({
+        table: null, recommend_composite: false, queries_to_analyze: [{ query: "SELECT * FROM employees WHERE name = ?", values: ["Alice"] }],
+      })) as { success: boolean; summary: { missingComposite: number } };
+      expect(cmSuppressedComp.success).toBe(true);
+      expect(cmSuppressedComp.summary.missingComposite).toBe(0);
 
       const dotOnlyRes = (await tools.get("sqlite_index_audit")?.({ table: '"."' })) as { success: boolean; code?: string };
       expect(dotOnlyRes.code).toBe("VALIDATION_ERROR");
@@ -253,32 +290,58 @@ describe("Introspection Query Tools", () => {
       const outerCatalogRes = (await tools.get("sqlite_index_audit")?.({ table: '"main.sqlite_master"' })) as { success: boolean; code?: string };
       expect(outerCatalogRes.code).toBe("VALIDATION_ERROR");
 
-      const sevFallback = (await tools.get("sqlite_index_audit")?.({ table: "warning" })) as { success: boolean };
-      expect(sevFallback.success).toBe(true);
+      // Direct MCP rejects severity/schema/SQL fallbacks on `table` and swapped `(schema, table)`
+      const directSevErr = (await tools.get("sqlite_index_audit")?.({ table: "warning" })) as { success: boolean; code?: string };
+      expect(directSevErr.success).toBe(false);
+      expect(directSevErr.code).toBe("TABLE_NOT_FOUND");
+
+      const cmSevFallback = (await codeModeTools.get("sqlite_index_audit")?.({ table: "warning" })) as { success: boolean };
+      expect(cmSevFallback.success).toBe(true);
 
       await adapter.executeWriteQuery(`CREATE TABLE "table using index" (id INTEGER PRIMARY KEY, val TEXT)`);
-      const quotedKeywordsAudit = (await tools.get("sqlite_index_audit")?.({
+      const directQuotedKeywordsAudit = (await tools.get("sqlite_index_audit")?.({
+        table: '"table using index"', minSeverity: "warning", recommendComposite: true,
+        queriesToAnalyze: [`SELECT * FROM main."table using index" WHERE val = 'x'`],
+      })) as { success: boolean; summary: { missingComposite: number } };
+      expect(directQuotedKeywordsAudit.success).toBe(true);
+      expect(directQuotedKeywordsAudit.summary.missingComposite).toBe(1);
+
+      const cmQuotedKeywordsAudit = (await codeModeTools.get("sqlite_index_audit")?.({
         table: '"table using index"', minSeverity: "'warning'", recommendComposite: true,
         queriesToAnalyze: new Set([`SELECT * FROM main."table using index" WHERE val = 'x'`]),
       })) as { success: boolean; summary: { missingComposite: number } };
-      expect(quotedKeywordsAudit.success).toBe(true);
-      expect(quotedKeywordsAudit.summary.missingComposite).toBe(1);
+      expect(cmQuotedKeywordsAudit.success).toBe(true);
+      expect(cmQuotedKeywordsAudit.summary.missingComposite).toBe(1);
 
       const badSchemaRes = (await tools.get("sqlite_index_audit")?.({ schema: "nonexistent_schema_xyz" })) as { success: boolean; code?: string };
       expect(badSchemaRes.success).toBe(false);
       expect(badSchemaRes.code).toBe("DATABASE_NOT_FOUND");
 
-      const swappedSchemaRes = (await tools.get("sqlite_index_audit")?.({ schema: "employees", table: "main" })) as { success: boolean };
-      expect(swappedSchemaRes.success).toBe(true);
+      const directSwappedErr = (await tools.get("sqlite_index_audit")?.({ schema: "employees", table: "main" })) as { success: boolean; code?: string };
+      expect(directSwappedErr.success).toBe(false);
+      expect(directSwappedErr.code).toBe("DATABASE_NOT_FOUND");
 
-      const singleSchemaFallbackRes = (await tools.get("sqlite_index_audit")?.({ table: "main" })) as { success: boolean };
-      expect(singleSchemaFallbackRes.success).toBe(true);
+      const cmSwappedSchemaRes = (await codeModeTools.get("sqlite_index_audit")?.({ schema: "employees", table: "main" })) as { success: boolean };
+      expect(cmSwappedSchemaRes.success).toBe(true);
 
-      const topLevelParamsAudit = (await tools.get("sqlite_index_audit")?.({
+      const directSchemaFallbackErr = (await tools.get("sqlite_index_audit")?.({ table: "main" })) as { success: boolean; code?: string };
+      expect(directSchemaFallbackErr.success).toBe(false);
+      expect(directSchemaFallbackErr.code).toBe("TABLE_NOT_FOUND");
+
+      const cmSingleSchemaFallbackRes = (await codeModeTools.get("sqlite_index_audit")?.({ table: "main" })) as { success: boolean };
+      expect(cmSingleSchemaFallbackRes.success).toBe(true);
+
+      const directTopLevelParamsErr = (await tools.get("sqlite_index_audit")?.({
+        queriesToAnalyze: null, query: "", sql: "SELECT * FROM employees WHERE dept_id = ?", parameters: "[1]",
+      })) as { success: boolean; code?: string };
+      expect(directTopLevelParamsErr.success).toBe(false);
+      expect(directTopLevelParamsErr.code).toBe("VALIDATION_ERROR");
+
+      const cmTopLevelParamsAudit = (await codeModeTools.get("sqlite_index_audit")?.({
         queriesToAnalyze: null, query: "", sql: "SELECT * FROM employees WHERE dept_id = ?", parameters: "[1]",
       })) as { success: boolean; summary: { missingComposite: number } };
-      expect(topLevelParamsAudit.success).toBe(true);
-      expect(topLevelParamsAudit.summary.missingComposite).toBeGreaterThanOrEqual(1);
+      expect(cmTopLevelParamsAudit.success).toBe(true);
+      expect(cmTopLevelParamsAudit.summary.missingComposite).toBeGreaterThanOrEqual(1);
 
       await adapter.executeWriteQuery(`CREATE TABLE sqlite3_child (id INTEGER PRIMARY KEY, dept_id INTEGER REFERENCES departments(id))`);
       await adapter.executeWriteQuery(`CREATE TABLE amcp_orders (id INTEGER PRIMARY KEY, dept_id INTEGER REFERENCES departments(id))`);
@@ -459,7 +522,21 @@ describe("Introspection Query Tools", () => {
       expect(tables).not.toContain("e");
 
       await adapter.executeWriteQuery(`CREATE TABLE scan_logs (id INTEGER PRIMARY KEY, msg TEXT)`);
-      const pkPlan = (await tools.get("sqlite_query_plan")?.({
+      const directPkPlan = (await tools.get("sqlite_query_plan")?.({
+        sql: "SELECT * FROM scan_logs WHERE id = ?",
+        parameters: [1],
+      })) as {
+        success: boolean;
+        plan: { scanType?: string }[];
+        analysis: { fullScans: string[]; indexScans: string[]; estimatedEfficiency: string };
+      };
+      expect(directPkPlan.success).toBe(true);
+      expect(directPkPlan.plan[0]?.scanType).toBe("search");
+      expect(directPkPlan.analysis.fullScans).toEqual([]);
+      expect(directPkPlan.analysis.indexScans).toContain("scan_logs");
+      expect(directPkPlan.analysis.estimatedEfficiency).toBe("good");
+
+      const cmPkPlan = (await codeModeTools.get("sqlite_query_plan")?.({
         statement: "SELECT * FROM scan_logs WHERE id = ?",
         values: [1],
       })) as {
@@ -467,29 +544,44 @@ describe("Introspection Query Tools", () => {
         plan: { scanType?: string }[];
         analysis: { fullScans: string[]; indexScans: string[]; estimatedEfficiency: string };
       };
-      expect(pkPlan.success).toBe(true);
-      expect(pkPlan.plan[0]?.scanType).toBe("search");
-      expect(pkPlan.analysis.fullScans).toEqual([]);
-      expect(pkPlan.analysis.indexScans).toContain("scan_logs");
-      expect(pkPlan.analysis.estimatedEfficiency).toBe("good");
+      expect(cmPkPlan.success).toBe(true);
+      expect(cmPkPlan.plan[0]?.scanType).toBe("search");
 
       await adapter.executeWriteQuery(`CREATE TABLE "table using index" (id INTEGER PRIMARY KEY, val TEXT)`);
       const weirdPlan = (await tools.get("sqlite_query_plan")?.({
         sql: `SELECT * FROM main."table using index" WHERE val = ?`,
-        parameters: new Set(["x"]),
+        parameters: ["x"],
       })) as { success: boolean; analysis: { fullScans: string[] } };
       expect(weirdPlan.success).toBe(true);
       expect(weirdPlan.analysis.fullScans).toContain("table using index");
 
-      const mapParamsPlan = (await tools.get("sqlite_query_plan")?.({
+      const cmWeirdPlan = (await codeModeTools.get("sqlite_query_plan")?.({
+        sql: `SELECT * FROM main."table using index" WHERE val = ?`,
+        parameters: new Set(["x"]),
+      })) as { success: boolean; analysis: { fullScans: string[] } };
+      expect(cmWeirdPlan.success).toBe(true);
+      expect(cmWeirdPlan.analysis.fullScans).toContain("table using index");
+
+      const directMapParamsPlan = (await tools.get("sqlite_query_plan")?.({
+        query: "SELECT * FROM employees WHERE name = :name", parameters: { name: "Alice" },
+      })) as { success: boolean };
+      expect(directMapParamsPlan.success).toBe(true);
+
+      const cmMapParamsPlan = (await codeModeTools.get("sqlite_query_plan")?.({
         sql: "   ", query: "SELECT * FROM employees WHERE name = :name", parameters: new Map([["name", "Alice"]]),
       })) as { success: boolean };
-      expect(mapParamsPlan.success).toBe(true);
+      expect(cmMapParamsPlan.success).toBe(true);
 
-      const jsonStrParamsPlan = (await tools.get("sqlite_query_plan")?.({
+      const directJsonStrErr = (await tools.get("sqlite_query_plan")?.({
+        sql: "SELECT * FROM employees WHERE id = ?", parameters: "[1]",
+      })) as { success: boolean; code?: string };
+      expect(directJsonStrErr.success).toBe(false);
+      expect(directJsonStrErr.code).toBe("VALIDATION_ERROR");
+
+      const cmJsonStrParamsPlan = (await codeModeTools.get("sqlite_query_plan")?.({
         q: "SELECT * FROM employees WHERE id = ?", parameters: "[1]",
       })) as { success: boolean };
-      expect(jsonStrParamsPlan.success).toBe(true);
+      expect(cmJsonStrParamsPlan.success).toBe(true);
 
       const surrogateErrPlan = (await tools.get("sqlite_query_plan")?.({
         sql: "DROP TABLE test_use🚀rs",
