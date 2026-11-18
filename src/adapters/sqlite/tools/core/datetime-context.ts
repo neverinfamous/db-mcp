@@ -117,12 +117,17 @@ export async function prepareDateMathContext(
   conditions:
     | { column: string; isExpression?: boolean | undefined }[]
     | undefined,
+  allowSwappedSchema = true,
 ): Promise<{
   target: { safeTable: string; schema: string; table: string };
   selectCols: string;
   resolvedColMap: Map<string, string>;
 }> {
-  const target = await resolveConvenienceTableTarget(adapter, table);
+  const target = await resolveConvenienceTableTarget(
+    adapter,
+    table,
+    allowSwappedSchema,
+  );
   const colsToValidate: string[] = [];
   const dottedRowidCandidates: string[] = [];
   const rowidRefCandidates: { raw: string; bare: string }[] = [];
@@ -202,6 +207,7 @@ export async function prepareDateMathContext(
       adapter,
       table,
       colsToValidate,
+      allowSwappedSchema,
     );
     for (let i = 0; i < colsToValidate.length; i++) {
       const orig = colsToValidate[i];

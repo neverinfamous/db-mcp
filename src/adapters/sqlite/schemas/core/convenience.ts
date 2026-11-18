@@ -18,12 +18,12 @@ import {
   COUNT_ALIAS_MAP,
   EXISTS_ALIAS_MAP,
   INVALID_CORE_CONVENIENCE_INPUT,
-  coerceOptionalCountBoolean,
   coerceOptionalRegistrationString,
   preprocessCountInput,
   preprocessExistsInput,
 } from "./convenience-preprocess.js";
 import {
+  directNullToUndefined,
   preprocessCountDirectInput,
   preprocessExistsDirectInput,
 } from "./convenience-direct-preprocess.js";
@@ -33,11 +33,13 @@ import {
   CountPostPreprocessSchema,
   CountSchema,
   CountValidationSchema,
+  DirectOptionalSchemaField,
   ExistsCodeModeValidationSchema,
   ExistsDirectPostPreprocessSchema,
   ExistsPostPreprocessSchema,
   ExistsSchema,
   ExistsValidationSchema,
+  directConvenienceTableFields,
   type CountInput,
   type ExistsInput,
 } from "./count-exists.js";
@@ -45,6 +47,7 @@ import {
   TRUNCATE_ALIAS_MAP,
   preprocessTruncateInput,
 } from "./truncate-preprocess.js";
+import { preprocessTruncateDirectInput } from "./truncate-date-add-direct-preprocess.js";
 import {
   splitDottedTableColumn,
   unquoteIdentifier,
@@ -69,6 +72,7 @@ export {
   preprocessCountInput,
   preprocessExistsDirectInput,
   preprocessExistsInput,
+  preprocessTruncateDirectInput,
   preprocessTruncateInput,
   unwrapSingleStringIdentifiers,
   type CountInput,
@@ -264,30 +268,56 @@ export const convenienceFilterFields = {
 // without top-level z.preprocess or field-level .default(...) so tools/list
 // preserves full JSON Schema metadata and additionalProperties: false.
 
-const convenienceTruncateFields = {
+const directConvenienceTruncateFields = {
   restartIdentity: z
-    .preprocess(coerceOptionalCountBoolean, z.boolean().optional())
+    .preprocess(directNullToUndefined, z.boolean().optional())
     .describe("Restart identity sequences (DELETE FROM sqlite_sequence)"),
   restart_identity: z
-    .preprocess(coerceOptionalCountBoolean, z.boolean().optional())
+    .preprocess(directNullToUndefined, z.boolean().optional())
     .describe("Alias for restartIdentity"),
   resetIdentity: z
-    .preprocess(coerceOptionalCountBoolean, z.boolean().optional())
+    .preprocess(directNullToUndefined, z.boolean().optional())
     .describe("Alias for restartIdentity"),
   reset_identity: z
-    .preprocess(coerceOptionalCountBoolean, z.boolean().optional())
+    .preprocess(directNullToUndefined, z.boolean().optional())
     .describe("Alias for restartIdentity"),
 };
 
 /** MCP registration schema for `sqlite_truncate`. */
 export const TruncateSchema = z
   .object({
-    ...convenienceTableFields,
-    ...convenienceTruncateFields,
+    ...directConvenienceTableFields,
+    ...directConvenienceTruncateFields,
   })
   .strict();
 
-/** Canonical post-preprocessing schema for `sqlite_truncate`. */
+/** Strict Direct MCP post-preprocessing schema for `sqlite_truncate`. */
+export const TruncateDirectPostPreprocessSchema = z
+  .object({
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Table name"),
+    schema: DirectOptionalSchemaField.describe(
+      "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    restartIdentity: z
+      .boolean()
+      .optional()
+      .describe("Restart identity sequences (DELETE FROM sqlite_sequence)"),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_truncate`. */
+export const TruncateValidationSchema = z.preprocess(
+  preprocessTruncateDirectInput,
+  TruncateDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_truncate`. */
 export const TruncatePostPreprocessSchema = z
   .object({
     table: z
@@ -304,8 +334,8 @@ export const TruncatePostPreprocessSchema = z
   })
   .strict();
 
-/** Handler-side validation schema for `sqlite_truncate` with alias/container preprocessing. */
-export const TruncateValidationSchema = z.preprocess(
+/** Code Mode handler-side validation schema for `sqlite_truncate` with alias/container preprocessing. */
+export const TruncateCodeModeValidationSchema = z.preprocess(
   preprocessTruncateInput,
   TruncatePostPreprocessSchema,
 );

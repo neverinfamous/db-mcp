@@ -23,14 +23,14 @@ import {
   preprocessExistsInput,
 } from "./convenience-preprocess.js";
 
-const DirectOptionalSchemaField = z
+export const DirectOptionalSchemaField = z
   .string()
   .refine((s) => s.trim().length > 0, {
     message: "Schema cannot be empty",
   })
   .optional();
 
-const directConvenienceTableFields = {
+export const directConvenienceTableFields = {
   table: z
     .preprocess(directNullToUndefined, z.string().optional())
     .describe("Table name"),
@@ -62,7 +62,7 @@ const directConvenienceTableFields = {
     .describe("Alias for schema"),
 };
 
-const directConvenienceFilterFields = {
+export const directConvenienceFilterFields = {
   conditions: z
     .preprocess(
       coerceDirectOptionalRegistrationConditions,

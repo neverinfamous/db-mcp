@@ -1393,6 +1393,54 @@ describe("Core Tools - Convenience", () => {
       expect(sysErr2.success).toBe(false);
       expect(sysErr2.code).toBe("SYSTEM_TABLE_PROTECTED");
 
+      // Direct MCP rejects Code Mode swapped (table, schema), containers, boolean string coercion, and blank canonical overrides
+      const directSwappedErr = (await tools.get("sqlite_truncate")?.({
+        table: "main",
+        schema: "dot.trunc_seq",
+      })) as { success: boolean; code?: string; rowsAffected: number };
+      expect(directSwappedErr.success).toBe(false);
+      expect(directSwappedErr.code).toBe("INVALID_IDENTIFIER");
+      expect(directSwappedErr.rowsAffected).toBe(0);
+
+      const directSwappedTableErr = (await tools.get("sqlite_truncate")?.({
+        table: "main",
+        schema: "trunc_test",
+      })) as { success: boolean; code?: string; rowsAffected: number };
+      expect(directSwappedTableErr.success).toBe(false);
+      expect(directSwappedTableErr.code).toBe("TABLE_NOT_FOUND");
+      expect(directSwappedTableErr.rowsAffected).toBe(0);
+
+      const directBoolStrErr = (await tools.get("sqlite_truncate")?.({
+        table: "dot.trunc_seq",
+        restartIdentity: "yes",
+      })) as { success: boolean; code?: string; rowsAffected: number };
+      expect(directBoolStrErr.success).toBe(false);
+      expect(directBoolStrErr.code).toBe("VALIDATION_ERROR");
+      expect(directBoolStrErr.rowsAffected).toBe(0);
+
+      const directTupleErr = (await tools.get("sqlite_truncate")?.({
+        table: ["main", "dot.trunc_seq"],
+      })) as { success: boolean; code?: string; rowsAffected: number };
+      expect(directTupleErr.success).toBe(false);
+      expect(directTupleErr.code).toBe("VALIDATION_ERROR");
+      expect(directTupleErr.rowsAffected).toBe(0);
+
+      const directBlankOverrideErr = (await tools.get("sqlite_truncate")?.({
+        table: "   ",
+        name: "dot.trunc_seq",
+      })) as { success: boolean; code?: string; rowsAffected: number };
+      expect(directBlankOverrideErr.success).toBe(false);
+      expect(directBlankOverrideErr.code).toBe("VALIDATION_ERROR");
+      expect(directBlankOverrideErr.rowsAffected).toBe(0);
+
+      const cmSwappedRes = (await cmTools.get("sqlite_truncate")?.({
+        table: "main",
+        schema: "dot.trunc_seq",
+        restartIdentity: "yes",
+      })) as { success: boolean; rowsAffected: number };
+      expect(cmSwappedRes.success).toBe(true);
+      expect(cmSwappedRes.rowsAffected).toBe(1);
+
       // Code Mode positional permutations and schema/table disambiguation
       const api = createSqliteApi(adapter.getToolDefinitions(), {
         timestamp: new Date(),
@@ -1408,7 +1456,7 @@ describe("Core Tools - Convenience", () => {
         true,
       )) as { success: boolean; rowsAffected: number };
       expect(posTruncRes.success).toBe(true);
-      expect(posTruncRes.rowsAffected).toBe(2);
+      expect(posTruncRes.rowsAffected).toBe(1);
 
       // Boolean string positional ("yes", "no", "on", "off") and 2-element Set/Array table tuple
       await adapter.executeWriteQuery(

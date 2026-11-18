@@ -1,4 +1,4 @@
-import { hasExtraContainerProperties } from "../../../../codemode/normalization/primitives.js";
+import { hasExtraContainerProperties } from "../../../../utils/type-guards.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { resolveAliases } from "../../types.js";
 import {

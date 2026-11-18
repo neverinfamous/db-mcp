@@ -6,12 +6,15 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
+import type { z } from "zod";
 import {
+  DateAddCodeModeValidationSchema,
   DateAddSchema,
   DateAddValidationSchema,
   DateDiffSchema,
   DateDiffValidationSchema,
   DateMathOutputSchema,
+  type DateAddDirectPostPreprocessSchema,
 } from "../../schemas/core.js";
 import { validateConvenienceTableExists } from "./convenience-schemas.js";
 import { normalizeConvenienceConditions } from "./convenience.js";
@@ -36,19 +39,29 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: DateMathOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Date/Time Add"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      let input;
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
+      let input: z.infer<typeof DateAddDirectPostPreprocessSchema>;
       try {
-        input = DateAddValidationSchema.parse(
-          await preprocessDateMathParams(adapter, params),
-        );
+        // [INVARIANT] Gate Code Mode container/swapped-schema/omitted-table/scalar
+        // coercions behind context.isCodeMode === true so Direct MCP validates literally.
+        const candidateParams = isCodeMode
+          ? await preprocessDateMathParams(adapter, params)
+          : params;
+        input = isCodeMode
+          ? DateAddCodeModeValidationSchema.parse(candidateParams)
+          : DateAddValidationSchema.parse(candidateParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       const { table, column, amount, unit, limit, selectColumns } = input;
 
-      const tableError = await validateConvenienceTableExists(adapter, table);
+      const tableError = await validateConvenienceTableExists(
+        adapter,
+        table,
+        isCodeMode,
+      );
       if (tableError) return tableError;
 
       let target: { safeTable: string; schema: string; table: string };
@@ -62,6 +75,7 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
           [column],
           selectColumns,
           input.conditions,
+          isCodeMode,
         );
         target = ctx.target;
         selectCols = ctx.selectCols;

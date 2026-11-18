@@ -8,13 +8,7 @@
  * scalar coercions, while resolving documented registration aliases literally.
  */
 
-import {
-  isArrayBuffer,
-  isPlainZeroArgObject,
-  isRecord,
-  hasExtraContainerProperties,
-} from "../../../../utils/type-guards.js";
-import { normalizeConditions } from "../where.js";
+import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
 import {
   applySchemaToTable,
   copySafePlainRecord,
@@ -24,8 +18,19 @@ import {
   EXISTS_ALIAS_MAP,
   INVALID_CORE_CONVENIENCE_INPUT,
 } from "./convenience-preprocess.js";
+import {
+  coerceDirectOptionalRegistrationConditions,
+  directNullToUndefined,
+  hasDeepDirtyDirectValue,
+} from "./direct-dirty-guards.js";
 
-const TABLE_DIRECT_KEYS = [
+export {
+  coerceDirectOptionalRegistrationConditions,
+  directNullToUndefined,
+  hasDeepDirtyDirectValue,
+};
+
+export const TABLE_DIRECT_KEYS = [
   "table",
   "tableName",
   "table_name",
@@ -33,7 +38,7 @@ const TABLE_DIRECT_KEYS = [
   "tbl",
 ] as const;
 
-const SCHEMA_DIRECT_KEYS = ["schema", "database", "db", "alias"] as const;
+export const SCHEMA_DIRECT_KEYS = ["schema", "database", "db", "alias"] as const;
 
 const COLUMN_DIRECT_KEYS = [
   "column",
@@ -47,7 +52,7 @@ const COLUMN_DIRECT_KEYS = [
   "target_column",
 ] as const;
 
-const FILTER_DIRECT_KEYS = [
+export const FILTER_DIRECT_KEYS = [
   "conditions",
   "condition",
   "filter",
@@ -68,210 +73,13 @@ const COUNT_DIRECT_KEYS: readonly string[] = [
   "distinct",
 ];
 
-const TABLE_ALIAS_ONLY = TABLE_DIRECT_KEYS.filter((k) => k !== "table");
-const SCHEMA_ALIAS_ONLY = SCHEMA_DIRECT_KEYS.filter((k) => k !== "schema");
+export const TABLE_ALIAS_ONLY = TABLE_DIRECT_KEYS.filter((k) => k !== "table");
+export const SCHEMA_ALIAS_ONLY = SCHEMA_DIRECT_KEYS.filter(
+  (k) => k !== "schema",
+);
 const COLUMN_ALIAS_ONLY = COLUMN_DIRECT_KEYS.filter((k) => k !== "column");
-const CONDITION_SLOT_KEYS = new Set<string>([
-  "conditions",
-  "condition",
-  "filter",
-  "where",
-]);
 
-const isSetLike = (val: unknown): boolean =>
-  typeof val === "object" &&
-  val !== null &&
-  (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]");
-
-const isMapLike = (val: unknown): boolean =>
-  typeof val === "object" &&
-  val !== null &&
-  (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]");
-
-const hasOwnProto = (val: object): boolean =>
-  Object.hasOwn(val, "__proto__") ||
-  Object.getOwnPropertyNames(val).includes("__proto__");
-
-const isBindableSpecialObject = (val: object): boolean =>
-  val instanceof Date ||
-  Object.prototype.toString.call(val) === "[object Date]" ||
-  ArrayBuffer.isView(val) ||
-  isArrayBuffer(val);
-
-const hasDirtyConditionBindValue = (
-  val: unknown,
-  seen: WeakSet<object>,
-): boolean => {
-  if (val === null || val === undefined) {
-    return false;
-  }
-  if (typeof val === "symbol" || typeof val === "function") {
-    return true;
-  }
-  if (typeof val !== "object") {
-    return false;
-  }
-  if (seen.has(val)) {
-    return true;
-  }
-  if (isSetLike(val) || isMapLike(val)) {
-    return true;
-  }
-  if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
-    return true;
-  }
-  if (isBindableSpecialObject(val)) {
-    return false;
-  }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    const dirty = val.some((item) => hasDirtyConditionBindValue(item, seen));
-    seen.delete(val);
-    return dirty;
-  }
-  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
-    return true;
-  }
-  seen.add(val);
-  const dirty = Object.entries(val).some(
-    ([k, child]) => k === "__proto__" || hasDirtyConditionBindValue(child, seen),
-  );
-  seen.delete(val);
-  return dirty;
-};
-
-const hasDirtyConditionPayload = (
-  val: unknown,
-  seen: WeakSet<object>,
-): boolean => {
-  if (val === null || val === undefined || typeof val === "string") {
-    return false;
-  }
-  if (typeof val === "symbol" || typeof val === "function") {
-    return true;
-  }
-  if (typeof val !== "object") {
-    return false;
-  }
-  if (seen.has(val)) {
-    return true;
-  }
-  if (
-    isSetLike(val) ||
-    isMapLike(val) ||
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    hasOwnProto(val)
-  ) {
-    return true;
-  }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    const dirty = val.some((item) => {
-      if (
-        typeof item !== "object" ||
-        item === null ||
-        Array.isArray(item) ||
-        isSetLike(item) ||
-        isMapLike(item) ||
-        !isPlainZeroArgObject(item) ||
-        !isRecord(item) ||
-        Object.getOwnPropertySymbols(item).length > 0 ||
-        hasOwnProto(item)
-      ) {
-        return true;
-      }
-      return Object.entries(item).some(
-        ([k, child]) => k === "__proto__" || hasDirtyConditionBindValue(child, seen),
-      );
-    });
-    seen.delete(val);
-    return dirty;
-  }
-  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
-    return true;
-  }
-  seen.add(val);
-  const dirty = Object.entries(val).some(
-    ([k, child]) => k === "__proto__" || hasDirtyConditionBindValue(child, seen),
-  );
-  seen.delete(val);
-  return dirty;
-};
-
-const hasDeepDirtyDirectValue = (
-  val: unknown,
-  seen = new WeakSet(),
-): boolean => {
-  if (val === null || val === undefined) {
-    return false;
-  }
-  if (typeof val === "symbol" || typeof val === "function") {
-    return true;
-  }
-  if (typeof val !== "object") {
-    return false;
-  }
-  if (seen.has(val)) {
-    return true;
-  }
-  if (
-    isSetLike(val) ||
-    isMapLike(val) ||
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    hasOwnProto(val)
-  ) {
-    return true;
-  }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    const dirty = val.some((item) => hasDeepDirtyDirectValue(item, seen));
-    seen.delete(val);
-    return dirty;
-  }
-  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
-    return true;
-  }
-  seen.add(val);
-  const dirty = Object.entries(val).some(([k, child]) => {
-    if (k === "__proto__") {
-      return true;
-    }
-    if (CONDITION_SLOT_KEYS.has(k)) {
-      return hasDirtyConditionPayload(child, seen);
-    }
-    return hasDeepDirtyDirectValue(child, seen);
-  });
-  seen.delete(val);
-  return dirty;
-};
-
-/** Direct registration preprocessor converting JSON `null` to `undefined` for optional string/boolean slots. */
-export const directNullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
-
-/** Direct registration preprocessor for `conditions` rejecting Sets, Maps, dirty objects, and non-plain payloads. */
-export const coerceDirectOptionalRegistrationConditions = (
-  val: unknown,
-): unknown => {
-  if (val === null || val === undefined) {
-    return undefined;
-  }
-  if (hasDirtyConditionPayload(val, new WeakSet())) {
-    return INVALID_CORE_CONVENIENCE_INPUT;
-  }
-  return normalizeConditions(val);
-};
-
-const omitNullishDocumentedKeys = (
+export const omitNullishDocumentedKeys = (
   obj: Record<string, unknown>,
   documentedKeys: readonly string[],
 ): Record<string, unknown> => {
@@ -290,7 +98,7 @@ const omitNullishDocumentedKeys = (
   return copy;
 };
 
-const stripBlankAliasesWhenCanonicalPopulated = (
+export const stripBlankAliasesWhenCanonicalPopulated = (
   obj: Record<string, unknown>,
   canonicalKey: string,
   aliasKeys: readonly string[],
@@ -307,7 +115,7 @@ const stripBlankAliasesWhenCanonicalPopulated = (
   }
 };
 
-const resolveDocumentedAliasesMoved = (
+export const resolveDocumentedAliasesMoved = (
   obj: Record<string, unknown>,
   aliasMap: Record<string, string>,
 ): Record<string, unknown> => {
@@ -339,7 +147,9 @@ const resolveDocumentedAliasesMoved = (
   return copy;
 };
 
-const normalizeDirectFilterSlots = (target: Record<string, unknown>): void => {
+export const normalizeDirectFilterSlots = (
+  target: Record<string, unknown>,
+): void => {
   for (const condAlias of ["condition", "filter"] as const) {
     if (!(condAlias in target)) {
       continue;

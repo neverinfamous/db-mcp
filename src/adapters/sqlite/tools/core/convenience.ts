@@ -24,6 +24,7 @@ import {
   ExistsSchema,
   ExistsValidationSchema,
   TRUNCATE_ALIAS_MAP,
+  TruncateCodeModeValidationSchema,
   TruncateSchema,
   TruncateValidationSchema,
   WriteQueryOutputSchema,
@@ -31,6 +32,7 @@ import {
   ExistsOutputSchema,
   type CountDirectPostPreprocessSchema,
   type ExistsDirectPostPreprocessSchema,
+  type TruncateDirectPostPreprocessSchema,
 } from "../../schemas/core.js";
 import type { z } from "zod";
 import { resolveSwappedTableSchemaPair } from "../../schemas/core/upsert-and-batch-preprocess.js";
@@ -375,21 +377,32 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: WriteQueryOutputSchema,
     requiredScopes: ["write"],
     annotations: destructive("Truncate Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
-      let input;
+      let input: z.infer<typeof TruncateDirectPostPreprocessSchema>;
       try {
-        const swappedParams = await resolveSwappedTableSchemaPair(
-          params,
-          TRUNCATE_ALIAS_MAP,
-          () => getDatabaseSchemas(adapter),
-        );
-        input = TruncateValidationSchema.parse(swappedParams);
+        // [INVARIANT] Gate Code Mode container/swapped-schema/scalar-boolean coercions
+        // behind context.isCodeMode === true so Direct MCP validates literally.
+        const candidateParams = isCodeMode
+          ? await resolveSwappedTableSchemaPair(
+              params,
+              TRUNCATE_ALIAS_MAP,
+              () => getDatabaseSchemas(adapter),
+            )
+          : params;
+        input = isCodeMode
+          ? TruncateCodeModeValidationSchema.parse(candidateParams)
+          : TruncateValidationSchema.parse(candidateParams);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), rowsAffected: 0 };
       }
 
-      const validationError = await validateConvenienceTableExists(adapter, input.table);
+      const validationError = await validateConvenienceTableExists(
+        adapter,
+        input.table,
+        isCodeMode,
+      );
       if (validationError && validationError.code !== "TABLE_NOT_FOUND") {
         return { ...validationError, rowsAffected: 0 };
       }
@@ -411,7 +424,11 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
       if (validationError) return { ...validationError, rowsAffected: 0 };
 
       try {
-        const target = await resolveConvenienceTableTarget(adapter, input.table);
+        const target = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         if (isSpatialiteSystemTable(target.table) || target.table.toLowerCase().startsWith("sqlite_")) {
           return {
             ...formatHandlerError(new ValidationError(`Cannot truncate system table '${input.table}'`, "SYSTEM_TABLE_PROTECTED")),

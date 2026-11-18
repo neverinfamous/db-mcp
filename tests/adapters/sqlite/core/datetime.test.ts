@@ -8,6 +8,7 @@ import { createSqliteApi } from "../../../../src/codemode/api.js";
 describe("Core Tools - Datetime", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let cmTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -17,11 +18,16 @@ describe("Core Tools - Datetime", () => {
     });
 
     tools = new Map();
+    cmTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const cmContext = { scopes: ["read", "write", "admin"], isCodeMode: true };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      cmTools.set(tool.name, (params) =>
+        tool.handler(params, cmContext as never),
+      );
     }
   });
 
@@ -117,7 +123,7 @@ describe("Core Tools - Datetime", () => {
         name: "dot.date_tbl",
         column: "my.date",
         amount: 1,
-        unit: "day",
+        unit: "days",
         selectColumns: ["other.col"],
         conditions: [{ column: "other.col", operator: "=", value: "v1" }],
       })) as { success: boolean; rows?: Record<string, unknown>[] };
@@ -128,14 +134,48 @@ describe("Core Tools - Datetime", () => {
         "2025-01-02 00:00:00",
       );
 
+      // Direct MCP rejects unit aliases/uppercase; Code Mode normalizes them
+      const resDirectUnitAliasErr = (await tools.get("sqlite_date_add")?.({
+        name: "dot.date_tbl",
+        column: "my.date",
+        amount: 1,
+        unit: "day",
+      })) as { success: boolean; code?: string };
+      expect(resDirectUnitAliasErr.success).toBe(false);
+      expect(resDirectUnitAliasErr.code).toBe("VALIDATION_ERROR");
+
+      const resCmUnitAlias = (await cmTools.get("sqlite_date_add")?.({
+        name: "dot.date_tbl",
+        column: "my.date",
+        amount: 1,
+        unit: "day",
+        selectColumns: ["other.col"],
+        conditions: [{ column: "other.col", operator: "=", value: "v1" }],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resCmUnitAlias.success).toBe(true);
+      expect(resCmUnitAlias.rows?.[0]?.["date_add_result"]).toBe(
+        "2025-01-02 00:00:00",
+      );
+
       const resLead = (await tools.get("sqlite_date_add")?.({
+        table: ".lead_date",
+        column: "dt",
+        amount: 2,
+        unit: "days",
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(resLead.success).toBe(true);
+      expect(resLead.rows?.[0]?.["date_add_result"]).toBe(
+        "2025-06-17 10:00:00",
+      );
+
+      const resCmLeadUpper = (await cmTools.get("sqlite_date_add")?.({
         table: ".lead_date",
         column: "dt",
         amount: 2,
         unit: "DAYS",
       })) as { success: boolean; rows?: Record<string, unknown>[] };
-      expect(resLead.success).toBe(true);
-      expect(resLead.rows?.[0]?.["date_add_result"]).toBe(
+      expect(resCmLeadUpper.success).toBe(true);
+      expect(resCmLeadUpper.rows?.[0]?.["date_add_result"]).toBe(
         "2025-06-17 10:00:00",
       );
 
@@ -323,13 +363,39 @@ describe("Core Tools - Datetime", () => {
         columns: ["start.ts"],
         amount: 1,
         unit: "days",
-        selectColumns: "id",
+        selectColumns: ["id"],
       })) as {
         success: boolean;
         rows?: Record<string, unknown>[];
       };
       expect(resEpochAdd.success).toBe(true);
       expect(resEpochAdd.rows?.[0]?.["date_add_result"]).toBe(
+        "2025-01-02 00:00:00",
+      );
+
+      // Direct MCP rejects string selectColumns; Code Mode accepts string/CSV selectColumns
+      const resDirectStrSelErr = (await tools.get("sqlite_date_add")?.({
+        name: "dot.diff_tbl",
+        columns: ["start.ts"],
+        amount: 1,
+        unit: "days",
+        selectColumns: "id",
+      })) as { success: boolean; code?: string };
+      expect(resDirectStrSelErr.success).toBe(false);
+      expect(resDirectStrSelErr.code).toBe("VALIDATION_ERROR");
+
+      const resCmStrSel = (await cmTools.get("sqlite_date_add")?.({
+        name: "dot.diff_tbl",
+        columns: ["start.ts"],
+        amount: 1,
+        unit: "days",
+        selectColumns: "id",
+      })) as {
+        success: boolean;
+        rows?: Record<string, unknown>[];
+      };
+      expect(resCmStrSel.success).toBe(true);
+      expect(resCmStrSel.rows?.[0]?.["date_add_result"]).toBe(
         "2025-01-02 00:00:00",
       );
 
@@ -464,11 +530,25 @@ describe("Core Tools - Datetime", () => {
         amount: 1,
         unit: "days",
         conditions: { id: 1 },
-        selectColumns: "id, type",
+        selectColumns: ["id", "type"],
       })) as DateMathRes;
       expect(resUnquotedIso.success).toBe(true);
       expect(resUnquotedIso.rows?.[0]?.["type"]).toBe("login");
       expect(resUnquotedIso.rows?.[0]?.["date_add_result"]).toBe(
+        "2024-02-29 00:00:00",
+      );
+
+      const resCmCsvIso = (await cmTools.get("sqlite_date_add")?.({
+        table: "test_events_dt",
+        column: "2024-02-28",
+        amount: 1,
+        unit: "days",
+        conditions: { id: 1 },
+        selectColumns: "id, type",
+      })) as DateMathRes;
+      expect(resCmCsvIso.success).toBe(true);
+      expect(resCmCsvIso.rows?.[0]?.["type"]).toBe("login");
+      expect(resCmCsvIso.rows?.[0]?.["date_add_result"]).toBe(
         "2024-02-29 00:00:00",
       );
 

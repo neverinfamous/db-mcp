@@ -223,9 +223,14 @@ export async function validateColumnsExist(
   adapter: SqliteAdapter,
   tableName: string,
   columnNames: string[],
+  allowSwappedSchema = true,
 ): Promise<string[]> {
   // Validate table existence once
-  const resolved = await validateTableExists(adapter, tableName);
+  const resolved = await validateTableExists(
+    adapter,
+    tableName,
+    allowSwappedSchema,
+  );
   const schema: string | null = resolved.schema;
   const table = resolved.table;
 

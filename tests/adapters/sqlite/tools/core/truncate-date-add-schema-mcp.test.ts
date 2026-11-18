@@ -21,10 +21,14 @@ import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/n
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import {
+  DateAddCodeModeValidationSchema,
+  DateAddDirectPostPreprocessSchema,
   DateAddPostPreprocessSchema,
   DateAddSchema,
   DateAddValidationSchema,
   DateMathOutputSchema,
+  TruncateCodeModeValidationSchema,
+  TruncateDirectPostPreprocessSchema,
   TruncatePostPreprocessSchema,
   TruncateSchema,
   TruncateValidationSchema,
@@ -124,8 +128,10 @@ const EXPECTED_DATE_ADD_PROPS = [
 describe("Truncate & DateAdd Dual-Schema Contract", () => {
   it("exposes pure top-level strict ZodObject JSON Schemas with descriptions and zero defaults", () => {
     expect(TruncateSchema._zod.def.type).toBe("object");
+    expect(TruncateDirectPostPreprocessSchema._zod.def.type).toBe("object");
     expect(TruncatePostPreprocessSchema._zod.def.type).toBe("object");
     expect(DateAddSchema._zod.def.type).toBe("object");
+    expect(DateAddDirectPostPreprocessSchema._zod.def.type).toBe("object");
     expect(DateAddPostPreprocessSchema._zod.def.type).toBe("object");
 
     const truncJson = z.toJSONSchema(TruncateSchema, {
@@ -185,18 +191,14 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
     });
   });
 
-  it("normalizes aliases, tuples, Sets, Maps, null/blank siblings, and qualified columns idempotently", () => {
-    const truncateInputs: readonly unknown[] = [
-      { table_name: "orders", db: "aux", reset_identity: "yes" },
-      { table: ["main", "orders"], restartIdentity: 0 },
-      new Map<string, unknown>([
-        ["tbl", new Set(["orders"])],
-        ["resetIdentity", "true"],
-      ]),
-      { table: "  ", name: "orders", restartIdentity: null },
+  it("validates Direct MCP literally while gating Code Mode coercions, containers, and dotted inference behind *CodeModeValidationSchema", () => {
+    const directTruncateInputs: readonly unknown[] = [
+      { table_name: "orders", db: "aux", reset_identity: true },
+      { table: "orders", schema: "main", restartIdentity: false },
+      { table: "orders", tableName: "   ", resetIdentity: null },
     ];
 
-    for (const raw of truncateInputs) {
+    for (const raw of directTruncateInputs) {
       const once = TruncateValidationSchema.parse(raw);
       const twice = TruncateValidationSchema.parse(once);
       const regRoundTrip = TruncateSchema.parse(once);
@@ -208,6 +210,224 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
       TruncateValidationSchema.parse({
         table_name: "dot.test",
         alias: "main",
+        reset_identity: true,
+      }),
+    ).toEqual({
+      table: '"main"."dot.test"',
+      restartIdentity: true,
+    });
+
+    const directDateAddInputs: readonly unknown[] = [
+      {
+        table_name: "events",
+        db: "main",
+        column_name: "created_at",
+        amount: 7,
+        unit: "days",
+        max_results: 10,
+        select: ["id", "status"],
+        where_clause: "WHERE id > 0",
+      },
+      {
+        table: "events",
+        schema: "main",
+        col: "created_at",
+        amount: 1.5,
+        unit: "hours",
+        limit: null,
+        filter: { status: "active" },
+        cols: ["id"],
+      },
+      {
+        tbl: "events",
+        columns: ["created_at"],
+        amount: -2,
+        unit: "minutes",
+        condition: '[{"column":"id","operator":">","value":0}]',
+      },
+      {
+        table: "events",
+        tableName: "   ",
+        field: "created_at",
+        amount: -0,
+        unit: "seconds",
+        maxRows: 5,
+        return_columns: ["id"],
+        where: { id: 1 },
+      },
+      {
+        table: "events",
+        column: "created_at",
+        amount: 0,
+        unit: "years",
+        selectColumns: [],
+      },
+    ];
+
+    for (const raw of directDateAddInputs) {
+      const once = DateAddValidationSchema.parse(raw);
+      const twice = DateAddValidationSchema.parse(once);
+      const regRoundTrip = DateAddSchema.parse(once);
+      expect(twice).toEqual(once);
+      expect(regRoundTrip).toEqual(once);
+    }
+
+    expect(
+      DateAddValidationSchema.parse({
+        table: "events",
+        columns: ["created_at"],
+        amount: -0,
+        unit: "seconds",
+        max_rows: 15,
+        column_names: ["id"],
+      }),
+    ).toEqual({
+      table: "events",
+      column: "created_at",
+      amount: 0,
+      unit: "seconds",
+      limit: 15,
+      selectColumns: ["id"],
+    });
+
+    // Direct MCP rejects Code Mode containers, scalar coercions, unit aliases, CSV/JSON strings, blank overrides, and omitted table
+    for (const cmOnlyTruncate of [
+      { table: ["main", "orders"] },
+      { table: new Set(["orders"]) },
+      new Map<string, unknown>([["table", "orders"]]),
+      { table: "orders", restartIdentity: "yes" },
+      { table: "orders", resetIdentity: 1 },
+      { table: "orders", restartIdentity: 0 },
+      { table: "  ", name: "orders" },
+      { table: "orders", schema: "", db: "main" },
+    ]) {
+      expect(TruncateValidationSchema.safeParse(cmOnlyTruncate).success).toBe(
+        false,
+      );
+    }
+    expect(TruncateSchema.safeParse({ table: ["orders"] }).success).toBe(false);
+    expect(
+      TruncateSchema.safeParse({ table: "orders", restartIdentity: "yes" })
+        .success,
+    ).toBe(false);
+
+    for (const cmOnlyDateAdd of [
+      { table: ["main", "events"], column: "dt", amount: 1, unit: "days" },
+      { table: new Set(["events"]), column: "dt", amount: 1, unit: "days" },
+      new Map<string, unknown>([
+        ["table", "events"],
+        ["column", "dt"],
+        ["amount", 1],
+        ["unit", "days"],
+      ]),
+      { table: "events", column: ["dt"], amount: 1, unit: "days" },
+      { table: "events", column: "dt", amount: "7", unit: "days" },
+      { table: "events", column: "dt", amount: 1n, unit: "days" },
+      { table: "events", column: "dt", amount: 1, unit: "day" },
+      { table: "events", column: "dt", amount: 1, unit: "DAYS" },
+      { table: "events", column: "dt", amount: 1, unit: '"DAYS"' },
+      { table: "events", column: "dt", amount: 1, unit: "days", limit: "10" },
+      { table: "events", column: "dt", amount: 1, unit: "days", limit: 5n },
+      {
+        table: "events",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        selectColumns: "id, status",
+      },
+      {
+        table: "events",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        cols: new Set(["id"]),
+      },
+      { table: "events", columns: "dt", amount: 1, unit: "days" },
+      { col: "events.dt", amount: 1, unit: "days" },
+      { table: "  ", name: "events", column: "dt", amount: 1, unit: "days" },
+      {
+        table: "events",
+        schema: "",
+        db: "main",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+      },
+      {
+        table: "events",
+        column: "  ",
+        col: "dt",
+        amount: 1,
+        unit: "days",
+      },
+      {
+        table: "events",
+        column: "  ",
+        columns: ["dt"],
+        amount: 1,
+        unit: "days",
+      },
+      {
+        table: "events",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        whereClause: { id: 1 },
+      },
+    ]) {
+      expect(DateAddValidationSchema.safeParse(cmOnlyDateAdd).success).toBe(
+        false,
+      );
+    }
+    expect(
+      DateAddSchema.safeParse({
+        table: "events",
+        column: "dt",
+        amount: "7",
+        unit: "days",
+      }).success,
+    ).toBe(false);
+    expect(
+      DateAddSchema.safeParse({
+        table: "events",
+        column: "dt",
+        amount: 1,
+        unit: "day",
+      }).success,
+    ).toBe(false);
+    expect(
+      DateAddSchema.safeParse({
+        table: "events",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        selectColumns: "id",
+      }).success,
+    ).toBe(false);
+
+    // Code Mode schemas retain tuples, Sets, Maps, coercions, unit aliases, blank overrides, and qualified-column inference
+    const cmTruncateInputs: readonly unknown[] = [
+      { table_name: "orders", db: "aux", reset_identity: "yes" },
+      { table: ["main", "orders"], restartIdentity: 0 },
+      new Map<string, unknown>([
+        ["tbl", new Set(["orders"])],
+        ["resetIdentity", "true"],
+      ]),
+      { table: "  ", name: "orders", restartIdentity: null },
+    ];
+
+    for (const raw of cmTruncateInputs) {
+      const once = TruncateCodeModeValidationSchema.parse(raw);
+      const twice = TruncateCodeModeValidationSchema.parse(once);
+      const regRoundTrip = TruncateSchema.parse(once);
+      expect(twice).toEqual(once);
+      expect(regRoundTrip).toEqual(once);
+    }
+
+    expect(
+      TruncateCodeModeValidationSchema.parse({
+        table_name: "dot.test",
+        alias: "main",
         reset_identity: "on",
       }),
     ).toEqual({
@@ -215,7 +435,7 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
       restartIdentity: true,
     });
 
-    const dateAddInputs: readonly unknown[] = [
+    const cmDateAddInputs: readonly unknown[] = [
       {
         table_name: "events",
         db: "main",
@@ -260,16 +480,16 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
       },
     ];
 
-    for (const raw of dateAddInputs) {
-      const once = DateAddValidationSchema.parse(raw);
-      const twice = DateAddValidationSchema.parse(once);
+    for (const raw of cmDateAddInputs) {
+      const once = DateAddCodeModeValidationSchema.parse(raw);
+      const twice = DateAddCodeModeValidationSchema.parse(once);
       const regRoundTrip = DateAddSchema.parse(once);
       expect(twice).toEqual(once);
       expect(regRoundTrip).toEqual(once);
     }
 
     expect(
-      DateAddValidationSchema.parse({
+      DateAddCodeModeValidationSchema.parse({
         col: "events.created_at",
         amount: 2,
         unit: "sec",
@@ -335,6 +555,7 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
     ];
     for (const bad of badTruncateInputs) {
       expect(TruncateValidationSchema.safeParse(bad).success).toBe(false);
+      expect(TruncateCodeModeValidationSchema.safeParse(bad).success).toBe(false);
     }
     expect(
       TruncateSchema.safeParse({ table: "orders", bogusParam: 123 }).success,
@@ -393,6 +614,7 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
     ];
     for (const bad of badDateAddInputs) {
       expect(DateAddValidationSchema.safeParse(bad).success).toBe(false);
+      expect(DateAddCodeModeValidationSchema.safeParse(bad).success).toBe(false);
     }
     expect(
       DateAddSchema.safeParse({
@@ -534,7 +756,7 @@ describe.each(["native", "wasm"] as const)(
       });
     });
 
-    it("executes sqlite_truncate edge cases, restartIdentity, swapped (table, schema), and domain errors over MCP", async () => {
+    it("executes sqlite_truncate edge cases, restartIdentity, Direct vs Code Mode swapped (table, schema), and domain errors over MCP", async () => {
       if (adapter === undefined || client === undefined) {
         throw new Error("Test setup not initialized");
       }
@@ -555,11 +777,41 @@ describe.each(["native", "wasm"] as const)(
         `INSERT INTO "dot.test" ("my.col") VALUES ('r1'), ('r2')`,
       );
 
+      // Direct MCP rejects swapped (table, schema) rather than guessing
       expect(
         WriteQueryOutputSchema.parse(
           await callMcp("sqlite_truncate", {
             table: "main",
             schema: "dot.test",
+            reset_identity: true,
+          }),
+        ),
+      ).toMatchObject({
+        success: false,
+        code: "INVALID_IDENTIFIER",
+        rowsAffected: 0,
+      });
+
+      expect(
+        WriteQueryOutputSchema.parse(
+          await callMcp("sqlite_truncate", {
+            table: "main",
+            schema: "test_events",
+            reset_identity: true,
+          }),
+        ),
+      ).toMatchObject({
+        success: false,
+        code: "TABLE_NOT_FOUND",
+        rowsAffected: 0,
+      });
+
+      // Direct MCP succeeds with canonical (table, schema) and resets identity
+      expect(
+        WriteQueryOutputSchema.parse(
+          await callMcp("sqlite_truncate", {
+            table: "dot.test",
+            schema: "main",
             reset_identity: true,
           }),
         ),
@@ -596,6 +848,12 @@ describe.each(["native", "wasm"] as const)(
         arguments: { table: "dot.test", bogusParam: 123 },
       });
       expect(strictRejected.isError).toBe(true);
+
+      const boolStrRejected = await client.callTool({
+        name: "sqlite_truncate",
+        arguments: { table: "dot.test", restartIdentity: "yes" },
+      });
+      expect(boolStrRejected.isError).toBe(true);
 
       const directStrict = await toolDefs.get("sqlite_truncate")?.handler(
         { table: "dot.test", bogusParam: 123 },
@@ -644,14 +902,24 @@ describe.each(["native", "wasm"] as const)(
       await adapter.executeWriteQuery(
         `INSERT INTO "dot.test" ("my.col") VALUES ('r4')`,
       );
+      const swappedCmTrunc = await api.core["truncate"]?.({
+        table: "main",
+        schema: "dot.test",
+        reset_identity: "yes",
+      });
+      expect(swappedCmTrunc).toMatchObject({ success: true, rowsAffected: 2 });
+
+      await adapter.executeWriteQuery(
+        `INSERT INTO "dot.test" ("my.col") VALUES ('r5')`,
+      );
       const tupleTrunc = await api.core["truncate"]?.({
         table: new Set(["dot.test", "main"]),
         restartIdentity: "yes",
       });
-      expect(tupleTrunc).toMatchObject({ success: true, rowsAffected: 2 });
+      expect(tupleTrunc).toMatchObject({ success: true, rowsAffected: 1 });
     });
 
-    it("executes sqlite_date_add happy paths, edge cases, and structured errors over MCP", async () => {
+    it("executes sqlite_date_add happy paths, edge cases, Direct vs Code Mode isolation, and structured errors over MCP", async () => {
       if (adapter === undefined || client === undefined) {
         throw new Error("Test setup not initialized");
       }
@@ -674,8 +942,8 @@ describe.each(["native", "wasm"] as const)(
       expect(parsedAddDays.rows?.[1]?.["date_add_result"]).toBeNull();
 
       const emptySel = await callMcp("sqlite_date_add", {
-        table: "main",
-        schema: "test_events",
+        table: "test_events",
+        schema: "main",
         column: "1735689600",
         amount: 1,
         unit: "days",
@@ -691,7 +959,20 @@ describe.each(["native", "wasm"] as const)(
         date_add_result: "2025-01-02 00:00:00",
       });
 
-      const qualifiedOmittedTable = await callMcp("sqlite_date_add", {
+      const directSwappedErr = await callMcp("sqlite_date_add", {
+        table: "main",
+        schema: "test_events",
+        column: "1735689600",
+        amount: 1,
+        unit: "days",
+        whereClause: "id = 1",
+      });
+      expect(directSwappedErr).toMatchObject({
+        success: false,
+        code: "TABLE_NOT_FOUND",
+      });
+
+      const directOmittedTableErr = await callMcp("sqlite_date_add", {
         schema: "main",
         col: "test_events.event_date",
         amount: 1.5,
@@ -699,7 +980,49 @@ describe.each(["native", "wasm"] as const)(
         conditions: { id: 1 },
         selectColumns: ["rowid"],
       });
-      expect(qualifiedOmittedTable).toMatchObject({
+      expect(directOmittedTableErr).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+
+      const directSingleColumns = await callMcp("sqlite_date_add", {
+        table: "test_events",
+        columns: ["event_date"],
+        amount: 1,
+        unit: "days",
+        conditions: { id: 1 },
+        selectColumns: ["rowid"],
+      });
+      expect(DateMathOutputSchema.parse(directSingleColumns)).toMatchObject({
+        success: true,
+        count: 1,
+      });
+
+      // Code Mode retains swapped (table, schema), omitted-table inference, and string coercions
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const cmSwapped = await api.core["dateAdd"]?.({
+        table: "main",
+        schema: "test_events",
+        column: "1735689600",
+        amount: "1",
+        unit: "day",
+        whereClause: "id = 1",
+        selectColumns: "id",
+      });
+      expect(cmSwapped).toMatchObject({
+        success: true,
+        count: 1,
+      });
+
+      const cmOmittedTable = await api.core["dateAdd"]?.({
+        schema: "main",
+        col: "test_events.event_date",
+        amount: 1.5,
+        unit: "months",
+        conditions: { id: 1 },
+        selectColumns: ["rowid"],
+      });
+      expect(cmOmittedTable).toMatchObject({
         success: true,
         count: 1,
       });
@@ -747,6 +1070,46 @@ describe.each(["native", "wasm"] as const)(
         },
       });
       expect(strictRejected.isError).toBe(true);
+
+      for (const cmCoercionArgs of [
+        {
+          table: "test_events",
+          column: "event_date",
+          amount: "1",
+          unit: "days",
+        },
+        {
+          table: "test_events",
+          column: "event_date",
+          amount: 1,
+          unit: "day",
+        },
+        {
+          table: "test_events",
+          column: "event_date",
+          amount: 1,
+          unit: "days",
+          selectColumns: "id",
+        },
+      ]) {
+        const cmRejected = await client.callTool({
+          name: "sqlite_date_add",
+          arguments: cmCoercionArgs,
+        });
+        expect(cmRejected.isError).toBe(true);
+      }
+
+      const emptySchemaErr = await callMcp("sqlite_date_add", {
+        table: "test_events",
+        schema: "",
+        column: "event_date",
+        amount: 1,
+        unit: "days",
+      });
+      expect(emptySchemaErr).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
 
       const directBadCases: readonly unknown[] = [
         {
