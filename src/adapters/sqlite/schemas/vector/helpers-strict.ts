@@ -359,6 +359,7 @@ export function preprocessStrictVectorParams(
     unwrap: (input: unknown) => unknown;
     allowedBinaryKeys?: ReadonlySet<string>;
     postUnwrapNormalize?: (record: Record<string, unknown>) => unknown;
+    isCodeMode?: boolean;
   },
 ): unknown {
   const allowedBinaryKeys =
@@ -397,7 +398,8 @@ export function preprocessStrictVectorParams(
     return INVALID_VECTOR_INPUT;
   }
 
-  const scoped = applyVectorTableScope(movedAfter);
+  const isCodeMode = options.isCodeMode ?? true;
+  const scoped = applyVectorTableScope(movedAfter, isCodeMode);
   const movedFinal = resolveAliasesMoved(scoped, options.aliasMap);
   if (
     isVectorTypedArrayOrBinary(movedFinal) ||
@@ -449,6 +451,7 @@ export function extractExplicitVectorSchema(
   params: unknown,
   unwrap: (input: unknown) => unknown,
   aliasMap: Record<string, string>,
+  isCodeMode = true,
 ): string | undefined {
   if (isVectorTypedArrayOrBinary(params)) {
     return undefined;
@@ -458,7 +461,7 @@ export function extractExplicitVectorSchema(
     const movedInitial = resolveAliasesMoved(parsedTop, aliasMap);
     const unwrapped = unwrap(movedInitial);
     let resolved = resolveAliasesMoved(unwrapped, aliasMap);
-    if (isPlainZeroArgObject(resolved)) {
+    if (isCodeMode && isPlainZeroArgObject(resolved)) {
       const tableKey = aliasMap["table"] === "tableName" ? "tableName" : "table";
       if (typeof resolved[tableKey] === "string") {
         const parsedInner = tryParseJsonString(resolved[tableKey]);

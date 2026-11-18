@@ -8,6 +8,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
@@ -103,6 +104,7 @@ describe("Vector Part 1 Dual Schema, Strict Validation & Domain Audit", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -581,5 +583,85 @@ describe("Vector Part 1 Dual Schema, Strict Validation & Domain Audit", () => {
       note: "via codemode",
     })) as Record<string, unknown>;
     expect(cmStore).toEqual({ success: true, id: "doc_1", dimensions: 2 });
+  });
+
+  it("gates Code Mode swapping, JSON-in-tableName, and omitted-table heuristics behind isCodeMode while validating Direct MCP literally", async () => {
+    await callMcp("sqlite_vector_create_table", {
+      tableName: "strict_vecs",
+      dimensions: 3,
+      idType: "INTEGER",
+    });
+
+    // Direct MCP: explicit schema='nonexistent' with tableName='main' must NOT swap to main.nonexistent
+    const directSwappedCreate = await callMcp("sqlite_vector_create_table", {
+      tableName: "main",
+      schema: "nonexistent",
+      dimensions: 3,
+    });
+    expect(directSwappedCreate.parsed["success"]).toBe(false);
+    expect(directSwappedCreate.parsed["code"]).toBe("DATABASE_NOT_FOUND");
+
+    // Direct MCP: JSON object string passed inside tableName must NOT expand into tableName+dimensions
+    const directJsonInTableName = await callMcp("sqlite_vector_create_table", {
+      tableName: '{"tableName":"json_in_name_tbl","dimensions":3}',
+    });
+    expect(directJsonInTableName.parsed["success"]).toBe(false);
+    expect(directJsonInTableName.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    // Direct MCP: swapped idColumn/vectorColumn must NOT silently swap columns
+    const directSwappedCols = await callMcp("sqlite_vector_store", {
+      table: "strict_vecs",
+      idColumn: "vector",
+      vectorColumn: "id",
+      id: 1,
+      vector: [1, 2, 3],
+    });
+    expect(directSwappedCols.parsed["success"]).toBe(false);
+    expect(directSwappedCols.parsed["code"]).toBe("DATATYPE_MISMATCH");
+
+    // Direct MCP: table='main', idColumn='strict_vecs' must NOT resolve as schema.table
+    const directSwappedTarget = await callMcp("sqlite_vector_store", {
+      table: "main",
+      idColumn: "strict_vecs",
+      id: 1,
+      vector: [1, 2, 3],
+    });
+    expect(directSwappedTarget.parsed["success"]).toBe(false);
+    expect(directSwappedTarget.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    // Direct MCP: omitted table with dotted vectorColumn must NOT infer table
+    const directOmittedTable = await callMcp("sqlite_vector_store", {
+      vectorColumn: "strict_vecs.vector",
+      id: 1,
+      vector: [1, 2, 3],
+    });
+    expect(directOmittedTable.parsed["success"]).toBe(false);
+    expect(directOmittedTable.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    // Code Mode: positional/swapped/omitted-table heuristics remain active when isCodeMode === true
+    const api = createSqliteApi(adapter.getToolDefinitions() as ToolDefinition[]);
+    const cmSwappedCreate = (await api.vector.createTable({
+      tableName: "temp",
+      schema: "cm_swapped_temp_vecs",
+      dimensions: 3,
+    })) as Record<string, unknown>;
+    expect(cmSwappedCreate["success"]).toBe(true);
+    expect(cmSwappedCreate["sql"]).toContain('"temp"."cm_swapped_temp_vecs"');
+
+    const cmSwappedCols = (await api.vector.store({
+      table: "strict_vecs",
+      idColumn: "vector",
+      vectorColumn: "id",
+      id: 2,
+      vector: [0.1, 0.2, 0.3],
+    })) as Record<string, unknown>;
+    expect(cmSwappedCols).toEqual({ success: true, id: 2, dimensions: 3 });
+
+    const cmOmittedTable = (await api.vector.store({
+      vectorColumn: "strict_vecs.vector",
+      id: 3,
+      vector: [0.4, 0.5, 0.6],
+    })) as Record<string, unknown>;
+    expect(cmOmittedTable).toEqual({ success: true, id: 3, dimensions: 3 });
   });
 });

@@ -161,27 +161,38 @@ export const VectorStorePostPreprocessSchema = z
   })
   .strict();
 
-export const VectorStoreValidationSchema = z.preprocess(
-  (val) =>
-    preprocessStrictVectorParams(val, {
-      aliasMap: VECTOR_STORE_ALIASES,
-      unwrap: (input) => unwrapVectorTupleOrMapParams(input, "store", "table"),
-      postUnwrapNormalize: (record) => {
-        if ("metadata" in record && typeof record["metadata"] === "string") {
-          const parsedMeta = coerceVectorMetadata(record["metadata"]);
-          if (
-            typeof parsedMeta === "object" &&
-            parsedMeta !== null &&
-            hasInvalidVectorInputValue(parsedMeta, { insideMetadata: true })
-          ) {
-            return INVALID_VECTOR_INPUT;
+function createVectorStoreValidationSchema(
+  isCodeMode: boolean,
+): z.ZodType<z.infer<typeof VectorStorePostPreprocessSchema>> {
+  return z.preprocess(
+    (val) =>
+      preprocessStrictVectorParams(val, {
+        aliasMap: VECTOR_STORE_ALIASES,
+        unwrap: (input) => unwrapVectorTupleOrMapParams(input, "store", "table"),
+        isCodeMode,
+        postUnwrapNormalize: (record) => {
+          if ("metadata" in record && typeof record["metadata"] === "string") {
+            const parsedMeta = coerceVectorMetadata(record["metadata"]);
+            if (
+              typeof parsedMeta === "object" &&
+              parsedMeta !== null &&
+              hasInvalidVectorInputValue(parsedMeta, { insideMetadata: true })
+            ) {
+              return INVALID_VECTOR_INPUT;
+            }
+            record["metadata"] = parsedMeta;
           }
-          record["metadata"] = parsedMeta;
-        }
-        return record;
-      },
-    }),
-  VectorStorePostPreprocessSchema,
-);
+          return record;
+        },
+      }),
+    VectorStorePostPreprocessSchema,
+  );
+}
+
+export const VectorStoreValidationSchema =
+  createVectorStoreValidationSchema(true);
+
+export const VectorStoreDirectValidationSchema =
+  createVectorStoreValidationSchema(false);
 
 export type VectorStoreInput = z.infer<typeof VectorStorePostPreprocessSchema>;

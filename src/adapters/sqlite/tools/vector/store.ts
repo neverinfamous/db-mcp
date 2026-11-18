@@ -29,6 +29,7 @@ import {
   VECTOR_STORE_ALIASES,
   VectorStoreSchema,
   VectorStoreValidationSchema,
+  VectorStoreDirectValidationSchema,
   VectorStoreOutputSchema,
 } from "../../schemas/vector.js";
 
@@ -44,15 +45,21 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: VectorStoreOutputSchema,
     requiredScopes: ["write"],
     annotations: write("Store Vector"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       let explicitSchema: string | undefined;
       try {
+        const isCodeMode = context.isCodeMode === true;
         explicitSchema = extractExplicitVectorSchema(
           params,
           (p) => unwrapVectorTupleOrMapParams(p, "store", "table"),
           VECTOR_STORE_ALIASES,
+          isCodeMode,
         );
-        const input = VectorStoreValidationSchema.parse(params);
+        const input = (
+          isCodeMode
+            ? VectorStoreValidationSchema
+            : VectorStoreDirectValidationSchema
+        ).parse(params);
 
         if (input.vector.length === 0) {
           throw new ValidationError(
@@ -100,6 +107,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
             rawIdCol: initialRawId,
             rawVectorCol: initialRawVec,
           },
+          isCodeMode,
         );
         const {
           resolvedTable,

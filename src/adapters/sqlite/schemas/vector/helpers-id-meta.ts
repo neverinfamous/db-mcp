@@ -317,7 +317,10 @@ const VECTOR_SCOPE_FIELD_ALIASES: Record<string, string> = {
   vecColumn: "vectorColumn", vec_column: "vectorColumn", column: "vectorColumn", col: "vectorColumn",
 };
 
-export const applyVectorTableScope = (val: unknown): unknown => {
+export const applyVectorTableScope = (
+  val: unknown,
+  isCodeMode = true,
+): unknown => {
   const unpackSetOrArray = (v: unknown): unknown =>
     v instanceof Set || Object.prototype.toString.call(v) === "[object Set]"
       ? Array.from(v as Iterable<unknown>)
@@ -357,7 +360,7 @@ export const applyVectorTableScope = (val: unknown): unknown => {
     };
     if (isMapInstance(record[wrapKey])) {
       mergeInnerMapObj(Object.fromEntries(record[wrapKey] as Iterable<readonly [string, unknown]>));
-    } else if (typeof record[wrapKey] === "string" && record[wrapKey].trim().startsWith("{") && record[wrapKey].trim().endsWith("}")) {
+    } else if (isCodeMode && typeof record[wrapKey] === "string" && record[wrapKey].trim().startsWith("{") && record[wrapKey].trim().endsWith("}")) {
       try {
         const parsedInner: unknown = JSON.parse(record[wrapKey].trim());
         if (typeof parsedInner === "object" && parsedInner !== null && !Array.isArray(parsedInner)) {
@@ -385,6 +388,7 @@ export const applyVectorTableScope = (val: unknown): unknown => {
     record["dimensions"] = unpackedDims[0];
   }
   if (
+    isCodeMode &&
     (record["table"] === undefined || record["table"] === null) &&
     (record["tableName"] === undefined || record["tableName"] === null)
   ) {

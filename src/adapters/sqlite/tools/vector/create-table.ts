@@ -29,6 +29,7 @@ import {
   VECTOR_CREATE_TABLE_ALIASES,
   VectorCreateTableSchema,
   VectorCreateTableValidationSchema,
+  VectorCreateTableDirectValidationSchema,
 } from "../../schemas/vector.js";
 
 /**
@@ -46,9 +47,14 @@ export function createVectorCreateTableTool(
     outputSchema: CreateTableOutputSchema,
     requiredScopes: ["write"],
     annotations: idempotent("Create Vector Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = VectorCreateTableValidationSchema.parse(params);
+        const isCodeMode = context.isCodeMode === true;
+        const input = (
+          isCodeMode
+            ? VectorCreateTableValidationSchema
+            : VectorCreateTableDirectValidationSchema
+        ).parse(params);
 
         if (input.dimensions < 1) {
           throw new ValidationError("Dimensions must be at least 1");
@@ -85,6 +91,7 @@ export function createVectorCreateTableTool(
             params,
             (p) => unwrapVectorTupleOrMapParams(p, "createTable", "tableName"),
             VECTOR_CREATE_TABLE_ALIASES,
+            isCodeMode,
           ) !== undefined;
 
         if (
@@ -115,7 +122,7 @@ export function createVectorCreateTableTool(
             const swappedDb = dbNames.find(
               (n) => n.toLowerCase() === parsed.table.toLowerCase(),
             );
-            if (swappedDb && hasExplicitSchemaParam) {
+            if (isCodeMode && swappedDb && hasExplicitSchemaParam) {
               parsed = { schema: swappedDb, table: parsed.schema };
             } else if (hasExplicitSchemaParam) {
               throw databaseNotFoundError(parsed.schema);

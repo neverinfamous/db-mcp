@@ -309,6 +309,7 @@ export async function resolveStoreDimensionsAndColumns(
     rawIdCol: string;
     rawVectorCol: string;
   },
+  isCodeMode = true,
 ): Promise<{
   resolvedTable: { safeTable: string; schema?: string; table: string };
   table: string;
@@ -330,7 +331,7 @@ export async function resolveStoreDimensionsAndColumns(
 
   try {
     let dims = await validateDimensions(adapter, inputTable, table, rawVectorCol, rawIdCol);
-    if (!dims.tableExists || !dims.vecColExists || !dims.idColExists) {
+    if (isCodeMode && (!dims.tableExists || !dims.vecColExists || !dims.idColExists)) {
       if (
         dims.tableExists &&
         !dims.idColExists &&
@@ -368,7 +369,7 @@ export async function resolveStoreDimensionsAndColumns(
         }
       }
     }
-    if (dims.swappedIdAndVecCols === true) {
+    if (isCodeMode && dims.swappedIdAndVecCols === true) {
       const prevIdCol = idColumn;
       const prevRawId = rawIdCol;
       idColumn = vectorColumn;

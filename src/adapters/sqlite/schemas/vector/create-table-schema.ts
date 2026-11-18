@@ -343,15 +343,26 @@ export const VectorCreateTablePostPreprocessSchema = z
   })
   .strict();
 
-export const VectorCreateTableValidationSchema = z.preprocess(
-  (val) =>
-    preprocessStrictVectorParams(val, {
-      aliasMap: VECTOR_CREATE_TABLE_ALIASES,
-      unwrap: (input) =>
-        unwrapVectorTupleOrMapParams(input, "createTable", "tableName"),
-    }),
-  VectorCreateTablePostPreprocessSchema,
-);
+function createVectorCreateTableValidationSchema(
+  isCodeMode: boolean,
+): z.ZodType<z.infer<typeof VectorCreateTablePostPreprocessSchema>> {
+  return z.preprocess(
+    (val) =>
+      preprocessStrictVectorParams(val, {
+        aliasMap: VECTOR_CREATE_TABLE_ALIASES,
+        unwrap: (input) =>
+          unwrapVectorTupleOrMapParams(input, "createTable", "tableName"),
+        isCodeMode,
+      }),
+    VectorCreateTablePostPreprocessSchema,
+  );
+}
+
+export const VectorCreateTableValidationSchema =
+  createVectorCreateTableValidationSchema(true);
+
+export const VectorCreateTableDirectValidationSchema =
+  createVectorCreateTableValidationSchema(false);
 
 export type VectorCreateTableInput = z.infer<
   typeof VectorCreateTablePostPreprocessSchema
