@@ -4,81 +4,19 @@ import {
   INVALID_CORE_QUERY_INPUT,
 } from "../../../sqlite/schemas/core/queries-preprocess.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  ANALYSIS_TYPE_ALIASES,
+  FORBIDDEN_SPATIAL_OWN_KEYS,
+  GEOMETRY_COLUMN_ALIASES,
+  LIMIT_ALIASES,
+  PARAMS_ALIASES,
+  QUERY_ALIASES,
+  SCHEMA_ALIASES,
+  SOURCE_TABLE_ALIASES,
+  TARGET_GEOMETRY_COLUMN_ALIASES,
+  TARGET_TABLE_ALIASES,
+} from "./query-analysis-direct-preprocess.js";
 import { coerceSingleString } from "./schema-coercers.js";
-
-const FORBIDDEN_OWN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
-const QUERY_ALIASES = [
-  "sql",
-  "statement",
-  "q",
-  "sqlQuery",
-  "sql_query",
-] as const;
-
-const PARAMS_ALIASES = [
-  "parameters",
-  "values",
-  "args",
-  "queryParams",
-  "query_params",
-] as const;
-
-const LIMIT_ALIASES = [
-  "maxRows",
-  "max_rows",
-  "maxResults",
-  "max_results",
-] as const;
-
-const ANALYSIS_TYPE_ALIASES = [
-  "type",
-  "analysis",
-  "op",
-  "operation",
-  "action",
-  "mode",
-  "analysis_type",
-] as const;
-
-const SOURCE_TABLE_ALIASES = [
-  "table",
-  "tableName",
-  "tbl",
-  "source",
-  "table_name",
-  "source_table",
-] as const;
-
-const TARGET_TABLE_ALIASES = ["target", "target_table"] as const;
-
-const GEOMETRY_COLUMN_ALIASES = [
-  "geomColumn",
-  "column",
-  "col",
-  "geom",
-  "geometry",
-  "sourceGeometryColumn",
-  "sourceColumn",
-  "geometry_column",
-  "geom_column",
-  "source_geometry_column",
-  "source_column",
-] as const;
-
-const TARGET_GEOMETRY_COLUMN_ALIASES = [
-  "targetGeomColumn",
-  "targetColumn",
-  "targetCol",
-  "targetGeom",
-  "target_geometry_column",
-  "target_geom_column",
-  "target_column",
-  "target_col",
-  "target_geom",
-] as const;
-
-const SCHEMA_ALIASES = ["database", "db", "alias"] as const;
 
 export function hasForbiddenContainerKey(rawVal: unknown): boolean {
   if (typeof rawVal !== "object" || rawVal === null) {
@@ -91,14 +29,14 @@ export function hasForbiddenContainerKey(rawVal: unknown): boolean {
     for (const [k] of (rawVal as Map<unknown, unknown>).entries()) {
       if (
         typeof k === "symbol" ||
-        (typeof k === "string" && FORBIDDEN_OWN_KEYS.has(k))
+        (typeof k === "string" && FORBIDDEN_SPATIAL_OWN_KEYS.has(k))
       ) {
         return true;
       }
     }
     return false;
   }
-  for (const key of FORBIDDEN_OWN_KEYS) {
+  for (const key of FORBIDDEN_SPATIAL_OWN_KEYS) {
     if (Object.prototype.hasOwnProperty.call(rawVal, key)) {
       return true;
     }

@@ -154,23 +154,29 @@ export async function resolveSpatialAnalysisTargets(
   analysisType: string,
   rawGeometryColumnProvided: boolean,
   rawTargetGeometryColumnProvided: boolean,
+  isCodeMode = false,
 ): Promise<{
   srcTableInfo: ResolvedSpatialTable;
   tgtTableInfo: ResolvedSpatialTable | undefined;
   geomColInfo: { sqlIdent: string; colName: string };
   tgtGeomColInfo: { sqlIdent: string; colName: string } | undefined;
 }> {
-  const shifted = await normalizeShiftedSchemaArgs(
-    adapter,
-    input,
-    analysisType,
-    rawGeometryColumnProvided,
-    rawTargetGeometryColumnProvided,
-  );
+  const shifted = isCodeMode
+    ? await normalizeShiftedSchemaArgs(
+        adapter,
+        input,
+        analysisType,
+        rawGeometryColumnProvided,
+        rawTargetGeometryColumnProvided,
+      )
+    : {
+        effectiveGeomProvided: rawGeometryColumnProvided,
+        effectiveTgtGeomProvided: rawTargetGeometryColumnProvided,
+      };
   let effectiveGeomProvided = shifted.effectiveGeomProvided;
   let effectiveTgtGeomProvided = shifted.effectiveTgtGeomProvided;
 
-  if (!effectiveGeomProvided) {
+  if (isCodeMode && !effectiveGeomProvided) {
     const srcSplit = await trySplitTableAndColumnShorthand(
       adapter,
       input.sourceTable,
@@ -183,6 +189,7 @@ export async function resolveSpatialAnalysisTargets(
   }
 
   if (
+    isCodeMode &&
     input.targetTable !== undefined &&
     input.targetTable !== "" &&
     !effectiveTgtGeomProvided
@@ -219,6 +226,7 @@ export async function resolveSpatialAnalysisTargets(
       : undefined;
 
   if (
+    isCodeMode &&
     (analysisType === "nearest_neighbor" ||
       analysisType === "distance_matrix") &&
     tgtTableInfo !== undefined &&

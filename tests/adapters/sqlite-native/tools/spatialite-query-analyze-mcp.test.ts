@@ -5,9 +5,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import {
+  SpatialAnalysisCodeModeValidationSchema,
+  SpatialAnalysisPreDeriveCodeModeSchema,
   SpatialAnalysisPreDeriveSchema,
   SpatialAnalysisSchema,
   SpatialAnalysisValidationSchema,
+  SpatialQueryCodeModeValidationSchema,
   SpatialQuerySchema,
   SpatialQueryValidationSchema,
 } from "../../../../src/adapters/sqlite-native/tools/spatialite/schemas.js";
@@ -259,7 +262,46 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
       expect(
         SpatialAnalysisValidationSchema.safeParse({
           analysisType: "spatial_extent",
+          column: "pts.geom",
+        }).success,
+      ).toBe(false);
+      expect(
+        SpatialAnalysisPreDeriveSchema.safeParse({
+          analysisType: "spatial_extent",
+          sourceTable: "pts",
+          targetSchema: "",
+        }).success,
+      ).toBe(false);
+      expect(
+        SpatialAnalysisValidationSchema.safeParse({
+          analysisType: "spatial_extent",
           table: "pts",
+        }).success,
+      ).toBe(true);
+      expect(
+        SpatialQueryCodeModeValidationSchema.safeParse(
+          new Map<string, unknown>([
+            ["sql", new Set(["SELECT ?"])],
+            ["params", "[1]"],
+            ["limit", 5n],
+          ]),
+        ).success,
+      ).toBe(true);
+      expect(
+        SpatialAnalysisCodeModeValidationSchema.safeParse(
+          new Map<string, unknown>([
+            ["analysisType", "nearest_neighbor"],
+            ["sourceTable", "pts"],
+            ["excludeSelf", "yes"],
+            ["limit", "10"],
+          ]),
+        ).success,
+      ).toBe(true);
+      expect(
+        SpatialAnalysisPreDeriveCodeModeSchema.safeParse({
+          analysisType: "spatial_extent",
+          sourceTable: "pts",
+          geometryColumn: "",
         }).success,
       ).toBe(true);
 
@@ -372,6 +414,90 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
           params: dirtyParamsArr,
         }).success,
       ).toBe(false);
+
+      // Direct MCP accepts SQLite bindable Buffer/Date inside clean params array,
+      // while rejecting nested Set/Map/class/string/BigInt/boolean-string coercions.
+      expect(
+        SpatialQueryValidationSchema.safeParse({
+          query: "SELECT ?, ?",
+          params: [Buffer.from("ab"), new Date("2025-01-01T00:00:00Z")],
+        }).success,
+      ).toBe(true);
+      for (const badDirect of [
+        new Map([["query", "SELECT 1"]]),
+        { query: "SELECT 1", limit: 5n },
+        { query: "SELECT 1", limit: "5" },
+        { query: "SELECT ?", params: "[1]" },
+        { query: "SELECT ?", params: "" },
+        { query: "SELECT ?", params: [new Set([1])] },
+        { query: "SELECT ?", params: [new CustomQueryParam()] },
+        { query: "", sql: "SELECT 1" },
+      ]) {
+        const res = (await queryFn(badDirect, createMockContext())) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["recoverable"]).toBe(false);
+      }
+
+      for (const badDirectAnalyze of [
+        new Map([
+          ["analysisType", "spatial_extent"],
+          ["sourceTable", "pts"],
+        ]),
+        { analysisType: "spatial_extent", sourceTable: "pts", limit: 5n },
+        { analysisType: "spatial_extent", sourceTable: "pts", limit: "5" },
+        {
+          analysisType: "nearest_neighbor",
+          sourceTable: "pts",
+          excludeSelf: "yes",
+        },
+        {
+          analysisType: "nearest_neighbor",
+          sourceTable: "pts",
+          includeGeometry: 1,
+        },
+        {
+          analysisType: "spatial_extent",
+          sourceTable: "pts",
+          targetSchema: "",
+        },
+        {
+          analysisType: "spatial_extent",
+          sourceTable: "pts",
+          sourceSchema: "   ",
+        },
+        {
+          analysisType: "spatial_extent",
+          sourceTable: "pts",
+          targetSchema: "bad-schema!",
+        },
+        {
+          analysisType: "spatial_extent",
+          sourceTable: "pts",
+          geometryColumn: "",
+        },
+        {
+          analysisType: "spatial_extent",
+          sourceTable: "pts",
+          targetTable: "   ",
+        },
+        {
+          analysisType: "spatial_extent",
+          sourceTable: "",
+          table: "pts",
+        },
+      ]) {
+        const res = (await analyzeFn(
+          badDirectAnalyze,
+          createMockContext(),
+        )) as Record<string, unknown>;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["recoverable"]).toBe(false);
+      }
     });
   });
 
@@ -635,20 +761,80 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
         expect(firstMatch?.["distance"]).toBe(0);
         expect(typeof firstMatch?.["source_geom"]).toBe("string");
 
-        // Column-qualified shorthand without sourceTable over McpServer
-        const shorthandRes = parseMcpTextJson(
-          await client.callTool({
-            name: "sqlite_spatialite_analyze",
-            arguments: {
-              analysis_type: "point_in_polygon",
-              column: "mcp_pts.geom",
-              target: "mcp_polys",
-              target_geom: "geom",
-            },
-          }),
-        );
-        expect(shorthandRes["success"]).toBe(true);
-        expect(shorthandRes["rowCount"]).toBe(2);
+        // Direct MCP rejects Code Mode omitted-sourceTable shorthands, blank schema/column overrides, and string coercions
+        for (const gatedArgs of [
+          {
+            analysis_type: "point_in_polygon",
+            column: "mcp_pts.geom",
+            target: "mcp_polys",
+            target_geom: "geom",
+          },
+          {
+            analysisType: "nearest-neighbor",
+            sourceTable: "mcp_pts",
+          },
+          {
+            analysisType: "spatial_extent",
+            sourceTable: "mcp_pts",
+            targetSchema: "",
+          },
+          {
+            analysisType: "spatial_extent",
+            sourceTable: "mcp_pts",
+            geometryColumn: "",
+          },
+        ]) {
+          const gatedRes = parseMcpTextJson(
+            await client.callTool({
+              name: "sqlite_spatialite_analyze",
+              arguments: gatedArgs,
+            }),
+          );
+          expect(gatedRes["success"]).toBe(false);
+          expect(gatedRes["code"]).toBe("VALIDATION_ERROR");
+          expect(gatedRes["category"]).toBe("validation");
+          expect(gatedRes["recoverable"]).toBe(false);
+        }
+
+        for (const gatedTypeArgs of [
+          {
+            analysisType: "nearest_neighbor",
+            sourceTable: "mcp_pts",
+            excludeSelf: "yes",
+          },
+          {
+            analysisType: "nearest_neighbor",
+            sourceTable: "mcp_pts",
+            limit: "2",
+          },
+        ]) {
+          const gatedRes = parseMcpTextJson(
+            await client.callTool({
+              name: "sqlite_spatialite_analyze",
+              arguments: gatedTypeArgs,
+            }),
+          );
+          expect(gatedRes["success"]).toBe(false);
+          expect(gatedRes["code"]).toBe("VALIDATION_ERROR");
+          expect(gatedRes["category"]).toBe("validation");
+        }
+
+        for (const gatedQueryArgs of [
+          { query: "SELECT 1", limit: "5" },
+          { query: "SELECT ?", params: "[1]" },
+          { query: "SELECT 1", params: "" },
+          { query: "", sql: "SELECT 1" },
+          { query: "SELECT 1", badKey: null },
+        ]) {
+          const gatedRes = parseMcpTextJson(
+            await client.callTool({
+              name: "sqlite_spatialite_query",
+              arguments: gatedQueryArgs,
+            }),
+          );
+          expect(gatedRes["success"]).toBe(false);
+          expect(gatedRes["code"]).toBe("VALIDATION_ERROR");
+        }
 
         // Domain errors over McpServer
         const badTypeRes = parseMcpTextJson(
@@ -750,6 +936,23 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
         )) as Record<string, unknown>;
         expect(cmAnalyze["success"]).toBe(true);
         expect(cmAnalyze["rowCount"]).toBe(2);
+
+        const cmShorthand = (await geoApi.spatialiteAnalyze({
+          analysis_type: "point_in_polygon",
+          column: "mcp_pts.geom",
+          target: "mcp_polys",
+          target_geom: "geom",
+        })) as Record<string, unknown>;
+        expect(cmShorthand["success"]).toBe(true);
+        expect(cmShorthand["rowCount"]).toBe(2);
+
+        const cmCoercedQuery = (await geoApi.spatialiteQuery({
+          query: "SELECT ? AS val",
+          params: "[42]",
+          limit: "5",
+        })) as Record<string, unknown>;
+        expect(cmCoercedQuery["success"]).toBe(true);
+        expect(cmCoercedQuery["rowCount"]).toBe(1);
       } finally {
         await close();
       }

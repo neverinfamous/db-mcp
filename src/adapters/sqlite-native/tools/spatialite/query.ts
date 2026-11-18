@@ -21,6 +21,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
+  SpatialQueryCodeModeValidationSchema,
   SpatialQuerySchema,
   SpatialQueryValidationSchema,
 } from "./schemas.js";
@@ -54,7 +55,10 @@ export function createSpatialQueryTool(
     annotations: readOnly("SpatiaLite Query"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
-        const input = SpatialQueryValidationSchema.parse(params);
+        const isCodeMode = _context.isCodeMode === true;
+        const input = isCodeMode
+          ? SpatialQueryCodeModeValidationSchema.parse(params)
+          : SpatialQueryValidationSchema.parse(params);
 
         ensureSpatialite(adapter);
 

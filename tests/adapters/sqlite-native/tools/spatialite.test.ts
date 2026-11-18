@@ -329,11 +329,27 @@ describe("SpatiaLite Tools", () => {
 
       const pragmaRes = (await tools.get("sqlite_spatialite_query")?.({
         query: "PRAGMA table_info(spatial_ref_sys)",
-        limit: 2n,
+        limit: 2,
       })) as { success: boolean; rowCount?: number; rows?: unknown[] };
       expect(pragmaRes.success).toBe(true);
       expect(pragmaRes.rowCount).toBe(2);
       expect(pragmaRes.rows).toHaveLength(2);
+
+      // Direct MCP rejects BigInt limit and JSON-string params, while Code Mode preserves them
+      const directBigIntLimit = (await tools.get("sqlite_spatialite_query")?.({
+        query: "PRAGMA table_info(spatial_ref_sys)",
+        limit: 2n,
+      })) as { success: boolean; code?: string };
+      expect(directBigIntLimit.success).toBe(false);
+      expect(directBigIntLimit.code).toBe("VALIDATION_ERROR");
+
+      const directJsonStrParams = (await tools.get("sqlite_spatialite_query")?.({
+        query:
+          "SELECT AsText(MakePoint(?, ?, ?)) AS wkt, SRID(MakePoint(?, ?, ?)) AS srid",
+        queryParams: "[-0.1276, 51.5072, 4326, -0.1276, 51.5072, 4326]",
+      })) as { success: boolean; code?: string };
+      expect(directJsonStrParams.success).toBe(false);
+      expect(directJsonStrParams.code).toBe("VALIDATION_ERROR");
 
       const bigIntRes = (await tools.get("sqlite_spatialite_query")?.({
         query:
@@ -347,11 +363,11 @@ describe("SpatiaLite Tools", () => {
       expect(bigIntRes.rows?.[0]?.["neg_big"]).toBe("-9007199254740993");
       expect(bigIntRes.rows?.[0]?.["safe_int"]).toBe(42);
 
-      // Safe-integer JS number binding for SpatiaLite C functions (MakePoint SRID) and JSON string params
+      // Safe-integer JS number binding for SpatiaLite C functions (MakePoint SRID) with documented aliases
       const sridBindRes = (await tools.get("sqlite_spatialite_query")?.({
         query:
           "SELECT AsText(MakePoint(?, ?, ?)) AS wkt, SRID(MakePoint(?, ?, ?)) AS srid",
-        queryParams: "[-0.1276, 51.5072, 4326, -0.1276, 51.5072, 4326]",
+        queryParams: [-0.1276, 51.5072, 4326, -0.1276, 51.5072, 4326],
         maxResults: 5,
       })) as {
         success: boolean;
@@ -360,6 +376,32 @@ describe("SpatiaLite Tools", () => {
       expect(sridBindRes.success).toBe(true);
       expect(sridBindRes.rows?.[0]?.["wkt"]).toBe("POINT(-0.1276 51.5072)");
       expect(sridBindRes.rows?.[0]?.["srid"]).toBe(4326);
+
+      const queryDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_spatialite_query");
+      const codeModeCtx = {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
+      const cmPragmaRes = (await queryDef?.handler(
+        { query: "PRAGMA table_info(spatial_ref_sys)", limit: 2n },
+        codeModeCtx as never,
+      )) as { success: boolean; rowCount?: number };
+      expect(cmPragmaRes.success).toBe(true);
+      expect(cmPragmaRes.rowCount).toBe(2);
+
+      const cmJsonStrParams = (await queryDef?.handler(
+        {
+          query:
+            "SELECT AsText(MakePoint(?, ?, ?)) AS wkt, SRID(MakePoint(?, ?, ?)) AS srid",
+          queryParams: "[-0.1276, 51.5072, 4326, -0.1276, 51.5072, 4326]",
+          maxResults: 5,
+        },
+        codeModeCtx as never,
+      )) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(cmJsonStrParams.success).toBe(true);
+      expect(cmJsonStrParams.rows?.[0]?.["srid"]).toBe(4326);
     });
   });
 
@@ -418,10 +460,10 @@ describe("SpatiaLite Tools", () => {
         "INSERT INTO sp_wor_virtual (pk) VALUES (9007199254740993), (9007199254740995)",
       );
       const resWorVirt = (await tools.get("sqlite_spatialite_analyze")?.({
-        analysisType: '"nearest-neighbor"',
+        analysisType: "nearest_neighbor",
         sourceTable: "sp_wor_virtual",
         schema: "main",
-        limit: 5n,
+        limit: 5,
       })) as {
         success: boolean;
         analysisType?: string;
@@ -441,7 +483,7 @@ describe("SpatiaLite Tools", () => {
         "INSERT INTO sp_geom_pk (geom) VALUES (MakePoint(0, 0, 4326)), (MakePoint(3, 4, 4326))",
       );
       const resGeomPk = (await tools.get("sqlite_spatialite_analyze")?.({
-        analysisType: "nearest neighbor",
+        analysisType: "nearest_neighbor",
         sourceTable: "sp_geom_pk",
         geometryColumn: "geom",
       })) as {
@@ -474,22 +516,101 @@ describe("SpatiaLite Tools", () => {
       expect(resShadow.rowCount).toBe(2);
       expect(resShadow.results?.[0]?.["source_id"]).toBe(10);
 
-      // 2-part/3-part table.column shorthands and 3-arg positional (analysisType, sourceTable, geometryColumn)
-      const resShorthand = (await tools.get("sqlite_spatialite_analyze")?.({
+      // Direct MCP rejects Code Mode quote/hyphen/space normalization, BigInt limit, and table.column/3-arg shorthands
+      const directQuotedHyphen = (await tools.get("sqlite_spatialite_analyze")?.({
+        analysisType: '"nearest-neighbor"',
+        sourceTable: "sp_wor_virtual",
+        schema: "main",
+      })) as { success: boolean; code?: string };
+      expect(directQuotedHyphen.success).toBe(false);
+      expect(directQuotedHyphen.code).toBe("VALIDATION_ERROR");
+
+      const directSpacedType = (await tools.get("sqlite_spatialite_analyze")?.({
+        analysisType: "nearest neighbor",
+        sourceTable: "sp_geom_pk",
+        geometryColumn: "geom",
+      })) as { success: boolean; code?: string };
+      expect(directSpacedType.success).toBe(false);
+      expect(directSpacedType.code).toBe("VALIDATION_ERROR");
+
+      const directBigIntLimit = (await tools.get("sqlite_spatialite_analyze")?.({
+        analysisType: "nearest_neighbor",
+        sourceTable: "sp_wor_virtual",
+        limit: 5n,
+      })) as { success: boolean; code?: string };
+      expect(directBigIntLimit.success).toBe(false);
+      expect(directBigIntLimit.code).toBe("VALIDATION_ERROR");
+
+      const directShorthand = (await tools.get("sqlite_spatialite_analyze")?.({
         analysisType: "spatial_extent",
         sourceTable: "main.sp_shadow_rowid.geom",
-      })) as {
+      })) as { success: boolean; code?: string };
+      expect(directShorthand.success).toBe(false);
+      expect(directShorthand.code).toBe("VALIDATION_ERROR");
+
+      const directPositionalCol = (await tools.get("sqlite_spatialite_analyze")?.({
+        analysisType: "nearest_neighbor",
+        sourceTable: "sp_shadow_rowid",
+        targetTable: "geom",
+      })) as { success: boolean; code?: string };
+      expect(directPositionalCol.success).toBe(false);
+      expect(directPositionalCol.code).toBe("TABLE_NOT_FOUND");
+
+      // Code Mode retains quote/hyphen/space coercions, BigInt limit, 3-part table.column shorthands, and 3-arg positional column fallback
+      const analyzeDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_spatialite_analyze");
+      const codeModeCtx = {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
+      const cmWorVirt = (await analyzeDef?.handler(
+        {
+          analysisType: '"nearest-neighbor"',
+          sourceTable: "sp_wor_virtual",
+          schema: "main",
+          limit: 5n,
+        },
+        codeModeCtx as never,
+      )) as {
+        success: boolean;
+        analysisType?: string;
+        results?: Record<string, unknown>[];
+      };
+      expect(cmWorVirt.success).toBe(true);
+      expect(cmWorVirt.analysisType).toBe("nearest_neighbor");
+
+      const cmGeomPk = (await analyzeDef?.handler(
+        {
+          analysisType: "nearest neighbor",
+          sourceTable: "sp_geom_pk",
+          geometryColumn: "geom",
+        },
+        codeModeCtx as never,
+      )) as { success: boolean };
+      expect(cmGeomPk.success).toBe(true);
+
+      const resShorthand = (await analyzeDef?.handler(
+        {
+          analysisType: "spatial_extent",
+          sourceTable: "main.sp_shadow_rowid.geom",
+        },
+        codeModeCtx as never,
+      )) as {
         success: boolean;
         results?: Record<string, unknown>[];
       };
       expect(resShorthand.success).toBe(true);
       expect(resShorthand.results?.[0]?.["feature_count"]).toBe(2);
 
-      const resPositionalCol = (await tools.get("sqlite_spatialite_analyze")?.({
-        analysisType: "nearest_neighbor",
-        sourceTable: "sp_shadow_rowid",
-        targetTable: "geom",
-      })) as {
+      const resPositionalCol = (await analyzeDef?.handler(
+        {
+          analysisType: "nearest_neighbor",
+          sourceTable: "sp_shadow_rowid",
+          targetTable: "geom",
+        },
+        codeModeCtx as never,
+      )) as {
         success: boolean;
         rowCount?: number;
       };

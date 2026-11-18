@@ -21,6 +21,7 @@ import { createSpatialImportTool } from "../../../src/adapters/sqlite-native/too
 import { normalizeParams } from "../../../src/codemode/normalization/index.js";
 
 const ctx = { timestamp: new Date(), requestId: "test" };
+const codeModeCtx = { ...ctx, isCodeMode: true };
 
 /**
  * Create a mock adapter with a mock DB object that satisfies spatialite checks.
@@ -1632,7 +1633,7 @@ describe("createSpatialAnalysisTool", () => {
       return Promise.resolve({ rows: [] });
     });
     const toolNullView = createSpatialAnalysisTool(adapterNullView);
-    const nullViewRes = (await toolNullView.handler(
+    const directNullViewRejected = (await toolNullView.handler(
       {
         analysisType: new Set(["nearest_neighbor"]),
         sourceTable: ["view_null_cols"],
@@ -1641,6 +1642,19 @@ describe("createSpatialAnalysisTool", () => {
         targetGeometryColumn: "",
       },
       ctx,
+    )) as any;
+    expect(directNullViewRejected.success).toBe(false);
+    expect(directNullViewRejected.code).toBe("VALIDATION_ERROR");
+
+    const nullViewRes = (await toolNullView.handler(
+      {
+        analysisType: new Set(["nearest_neighbor"]),
+        sourceTable: ["view_null_cols"],
+        geometryColumn: "",
+        targetTable: "   ",
+        targetGeometryColumn: "",
+      },
+      codeModeCtx,
     )) as any;
     expect(nullViewRes.success).toBe(true);
     expect(nullViewRes.rowCount).toBe(1);
@@ -1726,18 +1740,18 @@ describe("createSpatialAnalysisTool", () => {
         ["nearest_neighbor", "pts_shadowed", "temp_geom"],
         "geo",
       ),
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(tempShadowRes.success).toBe(true);
     expect(tempShadowRes.results[0].source_id).toBe("TC1");
 
-    // 4. Derive omitted sourceTable and targetTable from qualified geometryColumn and targetGeometryColumn
+    // 4. Derive omitted sourceTable and targetTable from qualified geometryColumn and targetGeometryColumn (Code Mode only)
     const adapterOmit = createMockAdapter();
     adapterOmit.executeReadQuery.mockResolvedValue({
       rows: [{ source_id: 1, target_id: 10 }],
     });
     const toolOmit = createSpatialAnalysisTool(adapterOmit);
-    const omitBothRes = (await toolOmit.handler(
+    const directOmitRejected = (await toolOmit.handler(
       {
         analysisType: "point_in_polygon",
         geometryColumn: "pts.pt_geom",
@@ -1745,22 +1759,43 @@ describe("createSpatialAnalysisTool", () => {
       },
       ctx,
     )) as any;
+    expect(directOmitRejected.success).toBe(false);
+    expect(directOmitRejected.code).toBe("VALIDATION_ERROR");
+
+    const omitBothRes = (await toolOmit.handler(
+      {
+        analysisType: "point_in_polygon",
+        geometryColumn: "pts.pt_geom",
+        targetGeometryColumn: "polys.poly_geom",
+      },
+      codeModeCtx,
+    )) as any;
     expect(omitBothRes.success).toBe(true);
     expect(adapterOmit.executeReadQuery).toHaveBeenLastCalledWith(
       expect.stringContaining('FROM "pts" s, "polys" t'),
       [],
     );
 
-    // 5. spatialiteQuery 1-element Set query, empty string params coercion, variadic scalar bind params, and leading options
+    // 5. spatialiteQuery 1-element Set query, empty string params coercion, variadic scalar bind params, and leading options (Code Mode only)
     const adapterQuery = createMockAdapter();
     adapterQuery.executeReadQuery.mockResolvedValue({ rows: [{ pt: "POINT(1 2)" }] });
     const toolQuery = createSpatialQueryTool(adapterQuery);
-    const qSetRes = (await toolQuery.handler(
+    const directSetRejected = (await toolQuery.handler(
       {
         query: new Set(["SELECT 1 AS pt"]),
         params: "   ",
       },
       ctx,
+    )) as any;
+    expect(directSetRejected.success).toBe(false);
+    expect(directSetRejected.code).toBe("VALIDATION_ERROR");
+
+    const qSetRes = (await toolQuery.handler(
+      {
+        query: new Set(["SELECT 1 AS pt"]),
+        params: "   ",
+      },
+      codeModeCtx,
     )) as any;
     expect(qSetRes.success).toBe(true);
 

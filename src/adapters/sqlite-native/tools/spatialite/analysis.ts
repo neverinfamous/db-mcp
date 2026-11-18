@@ -25,6 +25,7 @@ import {
 } from "../../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
+  parseSpatialIdentifier,
   resolveFallbackRowIdExpr,
   resolveSpatialAnalysisTargets,
   type ResolvedSpatialTable,
@@ -35,6 +36,8 @@ import {
 } from "./fallback-rowid.js";
 import { ensureSpatialite } from "./loader.js";
 import {
+  SpatialAnalysisCodeModeValidationSchema,
+  SpatialAnalysisPreDeriveCodeModeSchema,
   SpatialAnalysisPreDeriveSchema,
   SpatialAnalysisSchema,
   SpatialAnalysisValidationSchema,
@@ -59,14 +62,16 @@ export function createSpatialAnalysisTool(
     handler: async (params: unknown, _context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
-        const prepared = SpatialAnalysisPreDeriveSchema.parse(params);
+        const isCodeMode = _context.isCodeMode === true;
+        const prepared = isCodeMode
+          ? SpatialAnalysisPreDeriveCodeModeSchema.parse(params)
+          : SpatialAnalysisPreDeriveSchema.parse(params);
         const aliased: Record<string, unknown> = { ...prepared };
-        await deriveAnalysisTablesFromColumns(aliased, adapter);
-        const qualifyTableWithSchema = (
-          rawTbl: string,
-          rawSchemaVal: unknown,
-        ): string => {
-          if (typeof rawSchemaVal !== "string") return rawTbl;
+        if (isCodeMode) {
+          await deriveAnalysisTablesFromColumns(aliased, adapter);
+        }
+        const validateExplicitSchema = (rawSchemaVal: unknown): void => {
+          if (typeof rawSchemaVal !== "string") return;
           const trimmedSchema = rawSchemaVal.trim();
           if (trimmedSchema === "") {
             throw new ValidationError(
@@ -81,6 +86,20 @@ export function createSpatialAnalysisTool(
               "VALIDATION_ERROR",
             );
           }
+          const parsed = parseSpatialIdentifier(trimmedSchema);
+          if (parsed.schema !== undefined || parsed.unquoted.includes(".")) {
+            throw new ValidationError(
+              `Invalid schema identifier "${trimmedSchema.slice(0, 50)}"`,
+              "VALIDATION_ERROR",
+            );
+          }
+        };
+        const qualifyTableWithSchema = (
+          rawTbl: string,
+          rawSchemaVal: unknown,
+        ): string => {
+          if (typeof rawSchemaVal !== "string") return rawTbl;
+          const schemaClean = unquoteIdentifier(rawSchemaVal.trim()).trim();
           const tblTrimmed = rawTbl.trim();
           const parsedRef = parseTableReference(tblTrimmed);
           if (parsedRef.schema === undefined || parsedRef.schema === "") {
@@ -99,6 +118,9 @@ export function createSpatialAnalysisTool(
           return rawTbl;
         };
         const rawSchema = aliased["schema"];
+        validateExplicitSchema(rawSchema);
+        validateExplicitSchema(aliased["sourceSchema"]);
+        validateExplicitSchema(aliased["targetSchema"]);
         const srcSchema = aliased["sourceSchema"] ?? rawSchema;
         const tgtSchema = aliased["targetSchema"] ?? rawSchema;
         if (typeof aliased["sourceTable"] === "string") {
@@ -125,14 +147,18 @@ export function createSpatialAnalysisTool(
         const rawTargetGeometryColumnProvided =
           typeof aliased["targetGeometryColumn"] === "string" &&
           aliased["targetGeometryColumn"].trim() !== "";
-        const input = SpatialAnalysisValidationSchema.parse(aliased);
+        const input = isCodeMode
+          ? SpatialAnalysisCodeModeValidationSchema.parse(aliased)
+          : SpatialAnalysisValidationSchema.parse(aliased);
 
         ensureSpatialite(adapter);
 
-        const analysisType = unquoteIdentifier(input.analysisType.trim())
-          .trim()
-          .toLowerCase()
-          .replace(/[\s-]+/g, "_");
+        const analysisType = isCodeMode
+          ? unquoteIdentifier(input.analysisType.trim())
+              .trim()
+              .toLowerCase()
+              .replace(/[\s-]+/g, "_")
+          : input.analysisType.trim().toLowerCase();
 
         // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
         if (
@@ -164,6 +190,7 @@ export function createSpatialAnalysisTool(
             analysisType,
             rawGeometryColumnProvided,
             rawTargetGeometryColumnProvided,
+            isCodeMode,
           ));
         } catch (e) {
           return {

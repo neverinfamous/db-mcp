@@ -37,9 +37,12 @@ export {
 export {
   SpatialQuerySchema,
   SpatialQueryValidationSchema,
+  SpatialQueryCodeModeValidationSchema,
   SpatialAnalysisSchema,
   SpatialAnalysisPreDeriveSchema,
+  SpatialAnalysisPreDeriveCodeModeSchema,
   SpatialAnalysisValidationSchema,
+  SpatialAnalysisCodeModeValidationSchema,
 } from "./query-analysis-schemas.js";
 
 export {
