@@ -18,9 +18,12 @@ import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import type { SchemaSnapshotShape } from "../../../schemas/introspection.js";
 import {
+  SchemaSnapshotCodeModeValidationSchema,
   SchemaSnapshotOutputSchema,
   SchemaSnapshotSchema,
+  SchemaSnapshotValidationSchema,
 } from "../../../schemas/introspection.js";
+import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
 import { mapStrictAliases } from "../graph/helpers.js";
 import { isUniqueIndexSql } from "../diagnostics/helpers.js";
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
@@ -227,13 +230,18 @@ export async function captureSchemaSnapshot(
       if (!compact) {
         try {
           const cols = columnsByTable.get(tableName) ?? [];
-          const columns = cols.map((c) => ({
-            name: rowString(c, "name"),
-            type: typeof c["type"] === "string" ? c["type"] : "UNKNOWN",
-            nullable: rowNumber(c, "notnull") === 0,
-            primaryKey: rowNumber(c, "pk") > 0,
-            defaultValue: c["dflt_value"] ?? undefined,
-          }));
+          const columns = cols.map((c) => {
+            const dflt = c["dflt_value"];
+            return {
+              name: rowString(c, "name"),
+              type: typeof c["type"] === "string" ? c["type"] : "UNKNOWN",
+              nullable: rowNumber(c, "notnull") === 0,
+              primaryKey: rowNumber(c, "pk") > 0,
+              ...(dflt !== null && dflt !== undefined
+                ? { defaultValue: dflt }
+                : {}),
+            };
+          });
           tableEntry["columnCount"] = columns.length;
           tableEntry["columns"] = columns;
         } catch {
@@ -336,16 +344,24 @@ export function createSchemaSnapshotTool(
     outputSchema: SchemaSnapshotOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Schema Snapshot"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = SchemaSnapshotSchema.parse(
-          mapStrictAliases(params === undefined ? {} : params, {
-            section: "sections",
-            excludeSystem: "excludeSystemTables",
-            exclude_system: "excludeSystemTables",
-            exclude_system_tables: "excludeSystemTables",
-          }),
-        );
+        // [INVARIANT] Gate Code Mode alias/container/boolean/section coercions behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const rawParams = params === undefined ? {} : params;
+        const input = isCodeMode
+          ? SchemaSnapshotCodeModeValidationSchema.parse(
+              isMappableIntrospectionContainer(rawParams)
+                ? mapStrictAliases(rawParams, {
+                    section: "sections",
+                    excludeSystem: "excludeSystemTables",
+                    exclude_system: "excludeSystemTables",
+                    exclude_system_tables: "excludeSystemTables",
+                  })
+                : rawParams,
+            )
+          : SchemaSnapshotValidationSchema.parse(params);
         const { snapshot, stats } = await captureSchemaSnapshot(adapter, {
           sections: input.sections,
           compact: input.compact,

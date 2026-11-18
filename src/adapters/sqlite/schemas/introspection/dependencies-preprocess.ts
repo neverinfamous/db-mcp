@@ -35,6 +35,13 @@ const TOPOLOGICAL_SORT_DIRECT_KEYS: readonly string[] = [
   "excludeSystemTables",
 ];
 
+const CASCADE_SIMULATOR_DIRECT_OPTIONAL_KEYS: readonly string[] = [
+  "operation",
+  "compact",
+  "excludeSystemTables",
+  "includeEstimatedRows",
+];
+
 const hasForbiddenOwnKeys = (val: object): boolean =>
   Object.getOwnPropertySymbols(val).length > 0 ||
   Object.getOwnPropertyNames(val).some((key) =>
@@ -176,6 +183,48 @@ export const preprocessDependencyGraphDirectInput = (rawVal: unknown): unknown =
 /** Direct MCP preprocessor for `sqlite_topological_sort`. */
 export const preprocessTopologicalSortDirectInput = (rawVal: unknown): unknown =>
   preprocessDirectGraphObject(rawVal, TOPOLOGICAL_SORT_DIRECT_KEYS);
+
+/** Direct MCP preprocessor for `sqlite_cascade_simulator`. */
+export const preprocessCascadeSimulatorDirectInput = (rawVal: unknown): unknown =>
+  preprocessDirectGraphObject(rawVal, CASCADE_SIMULATOR_DIRECT_OPTIONAL_KEYS);
+
+/** Code Mode normalizer for `sqlite_cascade_simulator.operation`. */
+export const normalizeCascadeOperation = (val: unknown): unknown => {
+  const unwrapped = unwrapSingleStringOrSchemaTuple(val);
+  if (unwrapped === null) return undefined;
+  if (typeof unwrapped === "string") {
+    const upper = unwrapped
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, " ");
+    if (upper === "DROP TABLE") return "DROP";
+    if (upper === "DELETE FROM" || upper === "DEL" || upper === "REMOVE") {
+      return "DELETE";
+    }
+    if (upper === "TRUNC") return "TRUNCATE";
+    if (upper === "UPD") return "UPDATE";
+    return upper;
+  }
+  return unwrapped;
+};
+
+/** True when a Code Mode input container can be safely mapped by `mapStrictAliases`. */
+export const isMappableIntrospectionContainer = (val: unknown): boolean => {
+  if (isPlainZeroArgObject(val)) {
+    return !hasForbiddenOwnKeys(val);
+  }
+  if (
+    typeof val === "object" &&
+    val !== null &&
+    (val instanceof Map ||
+      Object.prototype.toString.call(val) === "[object Map]")
+  ) {
+    return !hasExtraContainerProperties(val, false);
+  }
+  return false;
+};
 
 /** Code Mode top-level container preprocessor (`undefined` -> `{}`, `Map` -> plain object, dirty-key guard). */
 export const preprocessGraphCodeModeContainer = (rawVal: unknown): unknown => {

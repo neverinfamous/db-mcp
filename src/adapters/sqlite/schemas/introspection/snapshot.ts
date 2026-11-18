@@ -4,6 +4,22 @@ import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/identifiers-quoting.js";
+import { preprocessGraphCodeModeContainer } from "./dependencies-preprocess.js";
+import {
+  SECTION_ALIAS_MAP,
+  directSnapshotNullToUndefined,
+  normalizeSections,
+  preprocessSchemaSnapshotDirectInput,
+  unquoteSectionItem,
+  unwrapWildcardSections,
+} from "./snapshot-preprocess.js";
+
+export {
+  SECTION_ALIAS_MAP,
+  normalizeSections,
+  unquoteSectionItem,
+  unwrapWildcardSections,
+};
 
 export const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
@@ -339,102 +355,69 @@ export const SchemaSnapshotOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const SECTION_ALIAS_MAP: Record<string, string> = {
-  table: "tables",
-  view: "views",
-  index: "indexes",
-  indices: "indexes",
-  trigger: "triggers",
-  "missing-pk": "missing_pk",
-  "missing-not-null": "missing_not_null",
-  "unindexed-fk": "unindexed_fk",
-  "missing-fk": "missing_fk",
-};
+const SNAPSHOT_SECTIONS = ["tables", "views", "indexes", "triggers"] as const;
 
-export const unquoteSectionItem = (s: string): string => {
-  const raw = s.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
-  return SECTION_ALIAS_MAP[raw] ?? raw;
-};
-
-export const unwrapWildcardSections = (arr: unknown[]): unknown =>
-  arr.length > 0 && arr.every((x) => x === "all" || x === "*") ? undefined : arr;
-
-export const normalizeSections = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    return normalizeSections(Array.from(val as Iterable<unknown>));
-  }
-  if (typeof val === "string") {
-    const rawTrimmed = val.trim();
-    if (rawTrimmed.startsWith("[") && rawTrimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(rawTrimmed);
-        if (Array.isArray(parsed)) {
-          return normalizeSections(parsed);
-        }
-      } catch {
-        // Fall through to comma/string handling
-      }
-    }
-    const trimmed = unquoteSectionItem(rawTrimmed);
-    if (trimmed.includes(",")) {
-      const parts = rawTrimmed
-        .split(",")
-        .map(unquoteSectionItem)
-        .filter((s) => s.length > 0);
-      return unwrapWildcardSections(parts.length > 0 ? parts : [trimmed]);
-    }
-    return unwrapWildcardSections([trimmed]);
-  }
-  if (Array.isArray(val)) {
-    const mapped = val.flatMap((item: unknown) => {
-      if (typeof item === "string") {
-        const rawTrimmed = item.trim();
-        if (rawTrimmed.startsWith("[") && rawTrimmed.endsWith("]")) {
-          try {
-            const parsed: unknown = JSON.parse(rawTrimmed);
-            if (Array.isArray(parsed)) {
-              const nested = normalizeSections(parsed);
-              return Array.isArray(nested)
-                ? (nested as unknown[])
-                : nested === undefined
-                  ? ["all"]
-                  : [nested];
-            }
-          } catch {
-            // Fall through
-          }
-        }
-        const trimmed = unquoteSectionItem(rawTrimmed);
-        if (trimmed.includes(",")) {
-          const parts = rawTrimmed
-            .split(",")
-            .map(unquoteSectionItem)
-            .filter((s) => s.length > 0);
-          return parts.length > 0 ? parts : [trimmed];
-        }
-        return [trimmed];
-      }
-      return [item];
-    });
-    return unwrapWildcardSections(mapped);
-  }
-  return val;
-};
-
-// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default(...)
-// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
+// [INVARIANT]: Dual-schema MCP registration: keep top-level .strict() ZodObjects
+// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
+// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list
+// and Direct MCP validates literal inputs deterministically.
 export const SchemaSnapshotSchema = z
   .object({
     sections: z
       .preprocess(
-        normalizeSections,
-        z.array(z.enum(["tables", "views", "indexes", "triggers"])).optional(),
+        directSnapshotNullToUndefined,
+        z.array(z.enum(SNAPSHOT_SECTIONS)).optional(),
       )
+      .describe("Specific sections to include (default: all)"),
+    compact: z
+      .preprocess(directSnapshotNullToUndefined, z.boolean().optional())
+      .describe(
+        "Omit column details from tables section for reduced payload (default: false)",
+      ),
+    excludeSystemTables: z
+      .preprocess(directSnapshotNullToUndefined, z.boolean().optional())
+      .describe(
+        "Exclude SpatiaLite system tables, views, indexes, and triggers (default: true)",
+      ),
+  })
+  .strict();
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_schema_snapshot`. */
+export const SchemaSnapshotDirectPostPreprocessSchema = z
+  .object({
+    sections: z
+      .array(z.enum(SNAPSHOT_SECTIONS))
       .optional()
+      .describe("Specific sections to include (default: all)"),
+    compact: z
+      .boolean()
+      .optional()
+      .describe(
+        "Omit column details from tables section for reduced payload (default: false)",
+      ),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe(
+        "Exclude SpatiaLite system tables, views, indexes, and triggers (default: true)",
+      ),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_schema_snapshot`. */
+export const SchemaSnapshotValidationSchema = z.preprocess(
+  preprocessSchemaSnapshotDirectInput,
+  SchemaSnapshotDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_schema_snapshot`. */
+export const SchemaSnapshotPostPreprocessSchema = z
+  .object({
+    sections: z
+      .preprocess(
+        normalizeSections,
+        z.array(z.enum(SNAPSHOT_SECTIONS)).optional(),
+      )
       .describe("Specific sections to include (default: all)"),
     compact: z.preprocess(
       coerceBoolean,
@@ -456,5 +439,11 @@ export const SchemaSnapshotSchema = z
     ),
   })
   .strict();
+
+/** Code Mode handler-side validation schema for `sqlite_schema_snapshot`. */
+export const SchemaSnapshotCodeModeValidationSchema = z.preprocess(
+  preprocessGraphCodeModeContainer,
+  SchemaSnapshotPostPreprocessSchema,
+);
 
 export type SchemaSnapshotInput = z.infer<typeof SchemaSnapshotSchema>;

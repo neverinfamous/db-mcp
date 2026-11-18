@@ -3,7 +3,9 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
   coerceGraphBoolean as coerceBoolean,
   directGraphNullToUndefined,
+  normalizeCascadeOperation,
   normalizeTopologicalDirection,
+  preprocessCascadeSimulatorDirectInput,
   preprocessDependencyGraphDirectInput,
   preprocessGraphCodeModeContainer,
   preprocessTopologicalSortDirectInput,
@@ -267,6 +269,73 @@ export type TopologicalSortInput = z.infer<typeof TopologicalSortSchema>;
 
 export const CascadeSimulatorSchema = z
   .object({
+    table: z.string().describe("Table name to simulate deletion from"),
+    operation: z
+      .preprocess(
+        directGraphNullToUndefined,
+        z.enum(["DELETE", "DROP", "TRUNCATE", "UPDATE"]).optional(),
+      )
+      .describe("Operation to simulate (default: DELETE)"),
+    compact: z
+      .preprocess(directGraphNullToUndefined, z.boolean().optional())
+      .describe(
+        "Omit path arrays from affected entries to reduce payload (default: false)",
+      ),
+    excludeSystemTables: z
+      .preprocess(directGraphNullToUndefined, z.boolean().optional())
+      .describe(
+        "Exclude SpatiaLite system tables from results (default: true)",
+      ),
+    includeEstimatedRows: z
+      .preprocess(directGraphNullToUndefined, z.boolean().optional())
+      .describe(
+        "Include estimated row counts for affected tables (default: true)",
+      ),
+  })
+  .strict();
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_cascade_simulator`. */
+export const CascadeSimulatorDirectPostPreprocessSchema = z
+  .object({
+    table: z
+      .string()
+      .trim()
+      .min(1, "Table name is required")
+      .describe("Table name to simulate deletion from"),
+    operation: z
+      .enum(["DELETE", "DROP", "TRUNCATE", "UPDATE"])
+      .optional()
+      .describe("Operation to simulate (default: DELETE)"),
+    compact: z
+      .boolean()
+      .optional()
+      .describe(
+        "Omit path arrays from affected entries to reduce payload (default: false)",
+      ),
+    excludeSystemTables: z
+      .boolean()
+      .optional()
+      .describe(
+        "Exclude SpatiaLite system tables from results (default: true)",
+      ),
+    includeEstimatedRows: z
+      .boolean()
+      .optional()
+      .describe(
+        "Include estimated row counts for affected tables (default: true)",
+      ),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_cascade_simulator`. */
+export const CascadeSimulatorValidationSchema = z.preprocess(
+  preprocessCascadeSimulatorDirectInput,
+  CascadeSimulatorDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_cascade_simulator`. */
+export const CascadeSimulatorPostPreprocessSchema = z
+  .object({
     table: z
       .preprocess(
         (val) => (val === null ? val : unwrapSingleStringOrSchemaTuple(val)),
@@ -275,27 +344,9 @@ export const CascadeSimulatorSchema = z
       .describe("Table name to simulate deletion from"),
     operation: z
       .preprocess(
-        (val) => {
-          const unwrapped = unwrapSingleStringOrSchemaTuple(val);
-          if (unwrapped === null) return undefined;
-          if (typeof unwrapped === "string") {
-            const upper = unwrapped
-              .trim()
-              .replace(/^["'`]|["'`]$/g, "")
-              .trim()
-              .toUpperCase()
-              .replace(/\s+/g, " ");
-            if (upper === "DROP TABLE") return "DROP";
-            if (upper === "DELETE FROM" || upper === "DEL" || upper === "REMOVE") return "DELETE";
-            if (upper === "TRUNC") return "TRUNCATE";
-            if (upper === "UPD") return "UPDATE";
-            return upper;
-          }
-          return unwrapped;
-        },
+        normalizeCascadeOperation,
         z.enum(["DELETE", "DROP", "TRUNCATE", "UPDATE"]).optional(),
       )
-      .optional()
       .describe("Operation to simulate (default: DELETE)"),
     compact: z.preprocess(
       coerceBoolean,
@@ -304,7 +355,7 @@ export const CascadeSimulatorSchema = z
         .optional()
         .describe(
           "Omit path arrays from affected entries to reduce payload (default: false)",
-        )
+        ),
     ),
     excludeSystemTables: z.preprocess(
       coerceBoolean,
@@ -313,7 +364,7 @@ export const CascadeSimulatorSchema = z
         .optional()
         .describe(
           "Exclude SpatiaLite system tables from results (default: true)",
-        )
+        ),
     ),
     includeEstimatedRows: z.preprocess(
       coerceBoolean,
@@ -322,10 +373,16 @@ export const CascadeSimulatorSchema = z
         .optional()
         .describe(
           "Include estimated row counts for affected tables (default: true)",
-        )
+        ),
     ),
   })
   .strict();
+
+/** Code Mode handler-side validation schema for `sqlite_cascade_simulator`. */
+export const CascadeSimulatorCodeModeValidationSchema = z.preprocess(
+  preprocessGraphCodeModeContainer,
+  CascadeSimulatorPostPreprocessSchema,
+);
 
 export type CascadeSimulatorInput = z.infer<typeof CascadeSimulatorSchema>;
 

@@ -14,9 +14,12 @@ import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { rowNumber, rowString } from "../../../../../utils/row-accessors.js";
 import {
+  CascadeSimulatorCodeModeValidationSchema,
   CascadeSimulatorOutputSchema,
   CascadeSimulatorSchema,
+  CascadeSimulatorValidationSchema,
 } from "../../../schemas/introspection.js";
+import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
 import {
   buildForeignKeyGraph,
   fetchRowCounts,
@@ -37,35 +40,43 @@ export function createCascadeSimulatorTool(
     outputSchema: CascadeSimulatorOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Cascade Simulator"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = CascadeSimulatorSchema.parse(
-          mapStrictAliases(params === undefined ? {} : params, {
-            tableName: "table",
-            table_name: "table",
-            tbl: "table",
-            targetTable: "table",
-            target_table: "table",
-            sourceTable: "table",
-            source_table: "table",
-            name: "table",
-            target: "table",
-            op: "operation",
-            action: "operation",
-            type: "operation",
-            mode: "operation",
-            excludeSystem: "excludeSystemTables",
-            exclude_system: "excludeSystemTables",
-            exclude_system_tables: "excludeSystemTables",
-            includeRows: "includeEstimatedRows",
-            include_rows: "includeEstimatedRows",
-            includeRowCounts: "includeEstimatedRows",
-            include_row_counts: "includeEstimatedRows",
-            include_estimated_rows: "includeEstimatedRows",
-            estimatedRows: "includeEstimatedRows",
-            estimated_rows: "includeEstimatedRows",
-          }),
-        );
+        // [INVARIANT] Gate Code Mode alias/container/boolean/tuple coercions behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const rawParams = params === undefined ? {} : params;
+        const input = isCodeMode
+          ? CascadeSimulatorCodeModeValidationSchema.parse(
+              isMappableIntrospectionContainer(rawParams)
+                ? mapStrictAliases(rawParams, {
+                    tableName: "table",
+                    table_name: "table",
+                    tbl: "table",
+                    targetTable: "table",
+                    target_table: "table",
+                    sourceTable: "table",
+                    source_table: "table",
+                    name: "table",
+                    target: "table",
+                    op: "operation",
+                    action: "operation",
+                    type: "operation",
+                    mode: "operation",
+                    excludeSystem: "excludeSystemTables",
+                    exclude_system: "excludeSystemTables",
+                    exclude_system_tables: "excludeSystemTables",
+                    includeRows: "includeEstimatedRows",
+                    include_rows: "includeEstimatedRows",
+                    includeRowCounts: "includeEstimatedRows",
+                    include_row_counts: "includeEstimatedRows",
+                    include_estimated_rows: "includeEstimatedRows",
+                    estimatedRows: "includeEstimatedRows",
+                    estimated_rows: "includeEstimatedRows",
+                  })
+                : rawParams,
+            )
+          : CascadeSimulatorValidationSchema.parse(params);
         const operation = input.operation ?? "DELETE";
         const resolved = await resolveGraphTargetTable(
           adapter,

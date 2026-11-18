@@ -582,8 +582,26 @@ describe("Introspection Schema Tools", () => {
       expect(withoutRows.affectedTables[0]?.estimatedRows).toBeUndefined();
     });
 
-    it("should support parameter aliases and reject invalid or excluded table identifiers", async () => {
-      const aliased = (await tools.get("sqlite_cascade_simulator")?.({
+    it("should support parameter aliases in Code Mode and reject invalid or excluded table identifiers", async () => {
+      const directDrop = (await tools.get("sqlite_cascade_simulator")?.({
+        table: "departments",
+        operation: "DROP",
+        compact: true,
+      })) as {
+        success: boolean;
+        sourceTable: string;
+        operation: string;
+        affectedTables: { table: string; action: string; path?: string[] }[];
+      };
+      expect(directDrop.success).toBe(true);
+      expect(directDrop.sourceTable).toBe("departments");
+      expect(directDrop.operation).toBe("DROP");
+      expect(directDrop.affectedTables[0]?.action).toBe(
+        "BLOCKED (Schema dependency)",
+      );
+      expect(directDrop.affectedTables[0]?.path).toBeUndefined();
+
+      const aliased = (await codeModeTools.get("sqlite_cascade_simulator")?.({
         tableName: "departments",
         action: "drop",
         compact: true,
@@ -602,6 +620,7 @@ describe("Introspection Schema Tools", () => {
       expect(aliased.affectedTables[0]?.path).toBeUndefined();
 
       for (const badTable of [
+        "",
         "   ",
         '""',
         "''",
@@ -633,7 +652,15 @@ describe("Introspection Schema Tools", () => {
       await adapter.executeWriteQuery(
         `CREATE TABLE ".lead_tbl" (id INTEGER PRIMARY KEY)`,
       );
-      const leadRes = (await tools.get("sqlite_cascade_simulator")?.({
+      const directLeadRes = (await tools.get("sqlite_cascade_simulator")?.({
+        table: ".lead_tbl",
+        operation: "DELETE",
+        includeEstimatedRows: false,
+      })) as { success: boolean; sourceTable?: string };
+      expect(directLeadRes.success).toBe(true);
+      expect(directLeadRes.sourceTable).toBe(".lead_tbl");
+
+      const leadRes = (await codeModeTools.get("sqlite_cascade_simulator")?.({
         name: ".lead_tbl",
         type: "delete",
         includeRows: false,
@@ -650,7 +677,14 @@ describe("Introspection Schema Tools", () => {
       expect(excludedSys.success).toBe(false);
       expect(excludedSys.code).toBe("VALIDATION_ERROR");
 
-      const includedSys = (await tools.get("sqlite_cascade_simulator")?.({
+      const directIncludedSys = (await tools.get("sqlite_cascade_simulator")?.({
+        table: "spatial_ref_sys",
+        excludeSystemTables: false,
+      })) as { success: boolean; sourceTable?: string };
+      expect(directIncludedSys.success).toBe(true);
+      expect(directIncludedSys.sourceTable).toBe("spatial_ref_sys");
+
+      const includedSys = (await codeModeTools.get("sqlite_cascade_simulator")?.({
         target: "spatial_ref_sys",
         excludeSystem: false,
       })) as { success: boolean; sourceTable?: string };
@@ -894,7 +928,7 @@ describe("Introspection Schema Tools", () => {
       );
 
       const result = (await tools.get("sqlite_schema_snapshot")?.({
-        section: "INDEXES, VIEWS, TRIGGERS",
+        sections: ["indexes", "views", "triggers"],
       })) as {
         success: boolean;
         snapshot: {
@@ -925,9 +959,30 @@ describe("Introspection Schema Tools", () => {
         result.snapshot.triggers.some((t) => t.name === "trg_user_departments"),
       ).toBe(true);
 
+      const cmAliasSnap = (await codeModeTools.get("sqlite_schema_snapshot")?.({
+        section: "INDEXES, VIEWS, TRIGGERS",
+      })) as {
+        success: boolean;
+        snapshot: {
+          indexes: { name: string; unique: boolean }[];
+          views: { name: string }[];
+          triggers: { name: string }[];
+        };
+      };
+      expect(cmAliasSnap.success).toBe(true);
+      expect(
+        cmAliasSnap.snapshot.indexes.find(
+          (i) => i.name === "idx_partial_nonunique",
+        )?.unique,
+      ).toBe(false);
+      expect(
+        cmAliasSnap.snapshot.indexes.find((i) => i.name === "idx_real_unique")
+          ?.unique,
+      ).toBe(true);
+
       const withSystem = (await tools.get("sqlite_schema_snapshot")?.({
-        section: "triggers",
-        excludeSystem: false,
+        sections: ["triggers"],
+        excludeSystemTables: false,
       })) as {
         success: boolean;
         snapshot: {
@@ -940,9 +995,27 @@ describe("Introspection Schema Tools", () => {
           (t) => t.name === "ggi_departments_geom",
         ),
       ).toBe(true);
+
+      const cmWithSystem = (await codeModeTools.get("sqlite_schema_snapshot")?.(
+        {
+          section: "triggers",
+          excludeSystem: false,
+        },
+      )) as {
+        success: boolean;
+        snapshot: {
+          triggers: { name: string }[];
+        };
+      };
+      expect(cmWithSystem.success).toBe(true);
+      expect(
+        cmWithSystem.snapshot.triggers.some(
+          (t) => t.name === "ggi_departments_geom",
+        ),
+      ).toBe(true);
     });
 
-    it("should include VIRTUAL and STORED generated columns and support comma-separated section arrays", async () => {
+    it("should include VIRTUAL and STORED generated columns and support comma-separated section arrays in Code Mode", async () => {
       await adapter.executeWriteQuery(
         `CREATE TABLE gen_table (
           id INTEGER PRIMARY KEY,
@@ -957,7 +1030,40 @@ describe("Introspection Schema Tools", () => {
         `CREATE TEMP TABLE gen_table (shadow_col INTEGER)`,
       );
 
-      const snap = (await tools.get("sqlite_schema_snapshot")?.({
+      const directSnap = (await tools.get("sqlite_schema_snapshot")?.({
+        sections: ["tables", "views"],
+        excludeSystemTables: true,
+      })) as {
+        success: boolean;
+        snapshot: {
+          tables: {
+            name: string;
+            columnCount: number;
+            columns?: { name: string; type: string }[];
+          }[];
+          views: unknown[];
+          indexes?: unknown[];
+        };
+      };
+
+      expect(directSnap.success).toBe(true);
+      expect(directSnap.snapshot.views).toBeDefined();
+      expect(directSnap.snapshot.indexes).toBeUndefined();
+
+      const genTbl = directSnap.snapshot.tables.find(
+        (t) => t.name === "gen_table",
+      );
+      expect(genTbl).toBeDefined();
+      expect(genTbl?.columnCount).toBe(5);
+      expect(genTbl?.columns?.map((c) => c.name)).toEqual([
+        "id",
+        "first_name",
+        "last_name",
+        "full_name",
+        "upper_first",
+      ]);
+
+      const snap = (await codeModeTools.get("sqlite_schema_snapshot")?.({
         sections: ["tables, views"],
         exclude_system_tables: true,
       })) as {
@@ -972,23 +1078,13 @@ describe("Introspection Schema Tools", () => {
           indexes?: unknown[];
         };
       };
-
       expect(snap.success).toBe(true);
       expect(snap.snapshot.views).toBeDefined();
       expect(snap.snapshot.indexes).toBeUndefined();
 
-      const genTbl = snap.snapshot.tables.find((t) => t.name === "gen_table");
-      expect(genTbl).toBeDefined();
-      expect(genTbl?.columnCount).toBe(5);
-      expect(genTbl?.columns?.map((c) => c.name)).toEqual([
-        "id",
-        "first_name",
-        "last_name",
-        "full_name",
-        "upper_first",
-      ]);
-
-      const aliasedCascade = (await tools.get("sqlite_cascade_simulator")?.({
+      const aliasedCascade = (await codeModeTools.get(
+        "sqlite_cascade_simulator",
+      )?.({
         source_table: "departments",
         op: '"DROP"',
         compact: 1n,
@@ -1007,7 +1103,9 @@ describe("Introspection Schema Tools", () => {
       expect(aliasedCascade.affectedTables[0]?.estimatedRows).toBeUndefined();
       expect(aliasedCascade.affectedTables[0]?.path).toBeUndefined();
 
-      const tupleCascade = (await tools.get("sqlite_cascade_simulator")?.({
+      const tupleCascade = (await codeModeTools.get(
+        "sqlite_cascade_simulator",
+      )?.({
         table: ["main", "departments"],
         operation: new Set(["DROP"]),
       })) as {
@@ -1019,7 +1117,9 @@ describe("Introspection Schema Tools", () => {
       expect(tupleCascade.sourceTable).toBe("departments");
       expect(tupleCascade.operation).toBe("DROP");
 
-      const setAndNullSnap = (await tools.get("sqlite_schema_snapshot")?.({
+      const setAndNullSnap = (await codeModeTools.get(
+        "sqlite_schema_snapshot",
+      )?.({
         sections: new Set(["tables", "views"]),
         compact: 1n,
         schema: "main",
@@ -1063,10 +1163,35 @@ describe("Introspection Schema Tools", () => {
         `CREATE TABLE sqlite3_logs (id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES amcp_orders(id) ON DELETE CASCADE)`,
       );
 
-      const wildcardSnap = (await tools.get("sqlite_schema_snapshot")?.({
-        section: "table",
+      const directWildcardSnap = (await tools.get("sqlite_schema_snapshot")?.({
+        sections: ["tables"],
         excludeSystemTables: true,
       })) as {
+        success: boolean;
+        snapshot: {
+          tables: { name: string }[];
+          views?: unknown[];
+        };
+      };
+      expect(directWildcardSnap.success).toBe(true);
+      expect(directWildcardSnap.snapshot.views).toBeUndefined();
+      expect(
+        directWildcardSnap.snapshot.tables.some(
+          (t) => t.name === "amcp_orders",
+        ),
+      ).toBe(true);
+      expect(
+        directWildcardSnap.snapshot.tables.some(
+          (t) => t.name === "sqlite3_logs",
+        ),
+      ).toBe(true);
+
+      const wildcardSnap = (await codeModeTools.get("sqlite_schema_snapshot")?.(
+        {
+          section: "table",
+          excludeSystemTables: true,
+        },
+      )) as {
         success: boolean;
         snapshot: {
           tables: { name: string }[];
@@ -1082,7 +1207,29 @@ describe("Introspection Schema Tools", () => {
         wildcardSnap.snapshot.tables.some((t) => t.name === "sqlite3_logs"),
       ).toBe(true);
 
-      const wildcardCascade = (await tools.get("sqlite_cascade_simulator")?.({
+      const directWildcardCascade = (await tools.get(
+        "sqlite_cascade_simulator",
+      )?.({
+        table: "amcp_orders",
+        operation: "DELETE",
+      })) as {
+        success: boolean;
+        sourceTable: string;
+        operation: string;
+        affectedTables: { table: string; action: string }[];
+      };
+      expect(directWildcardCascade.success).toBe(true);
+      expect(directWildcardCascade.sourceTable).toBe("amcp_orders");
+      expect(directWildcardCascade.operation).toBe("DELETE");
+      expect(
+        directWildcardCascade.affectedTables.some(
+          (t) => t.table === "sqlite3_logs",
+        ),
+      ).toBe(true);
+
+      const wildcardCascade = (await codeModeTools.get(
+        "sqlite_cascade_simulator",
+      )?.({
         table: "main",
         schema: "amcp_orders",
         operation: "DELETE FROM",
@@ -2422,6 +2569,254 @@ describe("Introspection Schema Tools", () => {
         })) as Record<string, unknown>;
         expect(cmTsSynonym["success"]).toBe(true);
         expect(cmTsSynonym["direction"]).toBe("drop");
+      } finally {
+        await Promise.all([client.close(), mcpServer.close()]);
+      }
+    });
+
+    it("should enforce strict Direct MCP validation and Code Mode parity for sqlite_cascade_simulator and sqlite_schema_snapshot", async () => {
+      const mcpServer = new McpServer({
+        name: "introspection-part2-test",
+        version: "1.0.0",
+      });
+      applyErrorPatch(mcpServer);
+      adapter.registerTools(mcpServer, parseToolFilter("introspection"));
+
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      const client = new Client({
+        name: "introspection-part2-client",
+        version: "1.0.0",
+      });
+
+      await Promise.all([
+        mcpServer.connect(serverTransport),
+        client.connect(clientTransport),
+      ]);
+
+      try {
+        // Verify tools/list exposes full JSON Schema properties with additionalProperties: false
+        const listRes = await client.listTools();
+        const csMeta = listRes.tools.find(
+          (t) => t.name === "sqlite_cascade_simulator",
+        );
+        const ssMeta = listRes.tools.find(
+          (t) => t.name === "sqlite_schema_snapshot",
+        );
+        expect(csMeta?.inputSchema.type).toBe("object");
+        expect(csMeta?.inputSchema.additionalProperties).toBe(false);
+        expect(csMeta?.inputSchema.required).toEqual(["table"]);
+        expect(Object.keys(csMeta?.inputSchema.properties ?? {})).toEqual(
+          expect.arrayContaining([
+            "table",
+            "operation",
+            "compact",
+            "excludeSystemTables",
+            "includeEstimatedRows",
+          ]),
+        );
+        expect(ssMeta?.inputSchema.type).toBe("object");
+        expect(ssMeta?.inputSchema.additionalProperties).toBe(false);
+        expect(ssMeta?.inputSchema.required).toBeUndefined();
+        expect(Object.keys(ssMeta?.inputSchema.properties ?? {})).toEqual(
+          expect.arrayContaining([
+            "sections",
+            "compact",
+            "excludeSystemTables",
+          ]),
+        );
+
+        // Direct MCP rejects empty/whitespace table via handler domain error (with recoverable: false)
+        for (const blankTable of ["", "   "]) {
+          const blankRes = parseMcpToolResponse(
+            await client.callTool({
+              name: "sqlite_cascade_simulator",
+              arguments: { table: blankTable },
+            }),
+          );
+          expect(blankRes["success"]).toBe(false);
+          expect(blankRes["code"]).toBe("VALIDATION_ERROR");
+          expect(blankRes["recoverable"]).toBe(false);
+        }
+
+        // Direct MCP rejects undocumented aliases, string/numeric booleans, tuples, and operation/section synonyms
+        for (const badCsArgs of [
+          { tableName: "departments" },
+          { schema: "main", table: "departments" },
+          { table: "departments", includeSystemTables: false },
+          { table: "departments", compact: "true" },
+          { table: "departments", includeEstimatedRows: 0 },
+          { table: "departments", operation: "drop" },
+          { table: "departments", operation: "DROP TABLE" },
+          { table: "departments", operation: ["DROP"] },
+          { table: ["main", "departments"] },
+          { table: "departments", unknownKey: null },
+        ]) {
+          const res = parseMcpToolResponse(
+            await client.callTool({
+              name: "sqlite_cascade_simulator",
+              arguments: badCsArgs,
+            }),
+          );
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        for (const badSsArgs of [
+          { section: "tables" },
+          { schema: "main" },
+          { excludeSystem: false },
+          { exclude_system_tables: true },
+          { includeSystemTables: false },
+          { compact: "true" },
+          { excludeSystemTables: 0 },
+          { sections: "tables" },
+          { sections: ["table"] },
+          { sections: ["tables, views"] },
+          { sections: ["all"] },
+          { sections: ["*"] },
+          { unknownKey: null },
+        ]) {
+          const res = parseMcpToolResponse(
+            await client.callTool({
+              name: "sqlite_schema_snapshot",
+              arguments: badSsArgs,
+            }),
+          );
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        // Direct MCP accepts canonical arguments and JSON null optional slots
+        const csOk = parseMcpToolResponse(
+          await client.callTool({
+            name: "sqlite_cascade_simulator",
+            arguments: {
+              table: "departments",
+              operation: null,
+              compact: null,
+              excludeSystemTables: null,
+              includeEstimatedRows: null,
+            },
+          }),
+        );
+        expect(csOk["success"]).toBe(true);
+        expect(csOk["operation"]).toBe("DELETE");
+
+        const ssOk = parseMcpToolResponse(
+          await client.callTool({
+            name: "sqlite_schema_snapshot",
+            arguments: {
+              sections: ["tables", "indexes"],
+              compact: true,
+              excludeSystemTables: null,
+            },
+          }),
+        );
+        expect(ssOk["success"]).toBe(true);
+
+        // Direct handler rejects dirty objects, containers, Symbols, and __proto__
+        const symObj: Record<PropertyKey, unknown> = {
+          table: "departments",
+          [Symbol("dirty")]: true,
+        };
+        const protoObj: Record<string, unknown> = {};
+        Object.defineProperty(protoObj, "__proto__", {
+          value: { polluted: true },
+          enumerable: true,
+        });
+        for (const dirtyInput of [
+          null,
+          "departments",
+          ["departments"],
+          new Set(["departments"]),
+          new Map([["table", "departments"]]),
+          new Date(),
+          { table: "departments", compact: 1n },
+          { table: new Set(["departments"]) },
+          { sections: new Set(["tables"]) },
+          symObj,
+          protoObj,
+        ]) {
+          const csDirty = (await tools.get("sqlite_cascade_simulator")?.(
+            dirtyInput,
+          )) as Record<string, unknown>;
+          expect(csDirty["success"]).toBe(false);
+          expect(csDirty["code"]).toBe("VALIDATION_ERROR");
+
+          const ssDirty = (await tools.get("sqlite_schema_snapshot")?.(
+            dirtyInput,
+          )) as Record<string, unknown>;
+          expect(ssDirty["success"]).toBe(false);
+          expect(ssDirty["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        // Code Mode rejects non-plain objects (Date) and dirty Maps too
+        const dirtyMap = new Map<string, unknown>([["sections", ["tables"]]]);
+        Object.defineProperty(dirtyMap, "extra", {
+          value: 1,
+          enumerable: true,
+        });
+        for (const badCmInput of [new Date(), dirtyMap]) {
+          const csBadCm = (await codeModeTools.get("sqlite_cascade_simulator")?.(
+            badCmInput,
+          )) as Record<string, unknown>;
+          expect(csBadCm["success"]).toBe(false);
+          expect(csBadCm["code"]).toBe("VALIDATION_ERROR");
+
+          const ssBadCm = (await codeModeTools.get("sqlite_schema_snapshot")?.(
+            badCmInput,
+          )) as Record<string, unknown>;
+          expect(ssBadCm["success"]).toBe(false);
+          expect(ssBadCm["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        // Code Mode parity: positional, tuple, Set, Map, BigInt, string-bool, and alias inputs still work
+        const api = createSqliteApi(adapter.getToolDefinitions(), {
+          timestamp: new Date(),
+          requestId: "introspection-part2-cm",
+          scopes: ["read", "write", "admin"],
+        });
+
+        const cmCsPositional = (await api.introspection.cascadeSimulator(
+          "main",
+          "departments",
+          "DROP",
+          1n,
+        )) as Record<string, unknown>;
+        expect(cmCsPositional["success"]).toBe(true);
+        expect(cmCsPositional["sourceTable"]).toBe("departments");
+        expect(cmCsPositional["operation"]).toBe("DROP");
+
+        const cmCsAlias = (await codeModeTools.get(
+          "sqlite_cascade_simulator",
+        )?.(
+          new Map<string, unknown>([
+            ["table", ["main", "departments"]],
+            ["op", new Set(["DROP TABLE"])],
+            ["compact", '"true"'],
+            ["includeEstimatedRows", 0n],
+          ]),
+        )) as Record<string, unknown>;
+        expect(cmCsAlias["success"]).toBe(true);
+        expect(cmCsAlias["operation"]).toBe("DROP");
+
+        const cmSsPositional = (await api.introspection.schemaSnapshot(
+          new Set(["tables"]),
+          1n,
+        )) as Record<string, unknown>;
+        expect(cmSsPositional["success"]).toBe(true);
+
+        const cmSsAlias = (await codeModeTools.get(
+          "sqlite_schema_snapshot",
+        )?.(
+          new Map<string, unknown>([
+            ["section", "table, index"],
+            ["compact", "1"],
+            ["exclude_system_tables", 1n],
+          ]),
+        )) as Record<string, unknown>;
+        expect(cmSsAlias["success"]).toBe(true);
       } finally {
         await Promise.all([client.close(), mcpServer.close()]);
       }

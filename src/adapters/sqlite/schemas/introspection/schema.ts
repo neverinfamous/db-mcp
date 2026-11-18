@@ -2,6 +2,10 @@ export {
   SchemaSnapshotShape,
   SchemaSnapshotOutputSchema,
   SchemaSnapshotSchema,
+  SchemaSnapshotDirectPostPreprocessSchema,
+  SchemaSnapshotValidationSchema,
+  SchemaSnapshotPostPreprocessSchema,
+  SchemaSnapshotCodeModeValidationSchema,
   type SchemaSnapshotInput,
 } from "./snapshot.js";
 export {
