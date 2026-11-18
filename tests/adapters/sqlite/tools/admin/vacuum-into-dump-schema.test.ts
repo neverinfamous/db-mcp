@@ -20,8 +20,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  SqlDumpCodeModeValidationSchema,
+  SqlDumpOutputSchema,
   SqlDumpSchema,
   SqlDumpValidationSchema,
+  VacuumIntoCopyCodeModeValidationSchema,
+  VacuumIntoCopyOutputSchema,
   VacuumIntoCopySchema,
   VacuumIntoCopyValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
@@ -503,7 +507,13 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
       expect(VacuumIntoCopyValidationSchema.safeParse(bad).success).toBe(
         false,
       );
+      expect(
+        VacuumIntoCopyCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
       expect(SqlDumpValidationSchema.safeParse(bad).success).toBe(false);
+      expect(SqlDumpCodeModeValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
 
       const vacRes = (await tools.get("sqlite_vacuum_into")?.(bad)) as Record<
         string,
@@ -549,6 +559,15 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
         schema: new Date(),
       }).success,
     ).toBe(false);
+    expect(
+      VacuumIntoCopyCodeModeValidationSchema.safeParse(dirtyArray).success,
+    ).toBe(false);
+    expect(
+      VacuumIntoCopyCodeModeValidationSchema.safeParse(dirtySet).success,
+    ).toBe(false);
+    expect(
+      VacuumIntoCopyCodeModeValidationSchema.safeParse(dirtyMap).success,
+    ).toBe(false);
 
     expect(SqlDumpValidationSchema.safeParse(dirtyArray).success).toBe(false);
     expect(SqlDumpValidationSchema.safeParse(dirtySet).success).toBe(false);
@@ -565,9 +584,116 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
         schema: new Date(),
       }).success,
     ).toBe(false);
+    expect(
+      SqlDumpCodeModeValidationSchema.safeParse(dirtyArray).success,
+    ).toBe(false);
+    expect(SqlDumpCodeModeValidationSchema.safeParse(dirtySet).success).toBe(
+      false,
+    );
+    expect(SqlDumpCodeModeValidationSchema.safeParse(dirtyMap).success).toBe(
+      false,
+    );
   });
 
-  it("supports Code Mode api.admin.vacuumInto and api.admin.dump parity", async () => {
+  it("gates Code Mode heuristics behind context.isCodeMode === true on Direct MCP and supports full Code Mode parity", async () => {
+    const directVacPath = path.join(tmpDir, "direct_gate.db");
+    const directDumpPath = path.join(tmpDir, "direct_gate.sql");
+
+    // Direct MCP ValidationSchemas reject containers, snake_case, and blank canonical overrides
+    for (const cmOnlyVac of [
+      [directVacPath],
+      ["main", directVacPath],
+      new Set([directVacPath]),
+      new Map([["outputPath", directVacPath]]),
+      { outputPath: [directVacPath] },
+      { outputPath: new Set([directVacPath]) },
+      { outputPath: directVacPath, schema: ["main"] },
+      { output_path: directVacPath },
+      { target_path: directVacPath },
+      { outputPath: "", targetPath: directVacPath },
+      { outputPath: directVacPath, schema: "", database: "main" },
+    ]) {
+      expect(VacuumIntoCopyValidationSchema.safeParse(cmOnlyVac).success).toBe(
+        false,
+      );
+    }
+
+    for (const cmOnlyDump of [
+      [directDumpPath],
+      ["main", directDumpPath],
+      new Set([directDumpPath]),
+      new Map([["outputPath", directDumpPath]]),
+      { outputPath: [directDumpPath] },
+      { outputPath: new Set([directDumpPath]) },
+      { outputPath: directDumpPath, schema: ["main"] },
+      { dump_path: directDumpPath },
+      { sql_path: directDumpPath },
+      { output_path: directDumpPath },
+      { outputPath: "", dumpPath: directDumpPath },
+      { outputPath: directDumpPath, schema: "", database: "main" },
+    ]) {
+      expect(SqlDumpValidationSchema.safeParse(cmOnlyDump).success).toBe(false);
+    }
+
+    // CodeModeValidationSchemas retain containers, quotes, snake_case, and blank canonical overrides
+    expect(
+      VacuumIntoCopyCodeModeValidationSchema.parse(["main", directVacPath]),
+    ).toEqual({ schema: "main", outputPath: directVacPath });
+    expect(
+      VacuumIntoCopyCodeModeValidationSchema.parse({
+        target_path: `"${directVacPath}"`,
+        schema: "[]",
+        database: new Set(["main"]),
+      }),
+    ).toEqual({ outputPath: directVacPath, schema: "main" });
+    expect(
+      SqlDumpCodeModeValidationSchema.parse(
+        new Map<string, unknown>([
+          ["dump_path", new Set([`"${directDumpPath}"`])],
+          ["schema", "[]"],
+          ["db", ["main"]],
+        ]),
+      ),
+    ).toEqual({ outputPath: directDumpPath, schema: "main" });
+
+    // Direct MCP callTool rejects quoted paths with SECURITY_ERROR and snake_case/blank canonical with VALIDATION_ERROR
+    const directQuotedVac = await callToolJson(client, "sqlite_vacuum_into", {
+      outputPath: `"${directVacPath}"`,
+    });
+    expect(VacuumIntoCopyOutputSchema.safeParse(directQuotedVac).success).toBe(
+      true,
+    );
+    expect(directQuotedVac["success"]).toBe(false);
+    expect(directQuotedVac["code"]).toBe("SECURITY_ERROR");
+    expect(fs.existsSync(directVacPath)).toBe(false);
+
+    const directQuotedDump = await callToolJson(client, "sqlite_dump", {
+      outputPath: `"${directDumpPath}"`,
+    });
+    expect(SqlDumpOutputSchema.safeParse(directQuotedDump).success).toBe(true);
+    expect(directQuotedDump["success"]).toBe(false);
+    expect(directQuotedDump["code"]).toBe("SECURITY_ERROR");
+    expect(fs.existsSync(directDumpPath)).toBe(false);
+
+    for (const [tool, args] of [
+      ["sqlite_vacuum_into", { output_path: directVacPath }],
+      ["sqlite_vacuum_into", { outputPath: "", targetPath: directVacPath }],
+      [
+        "sqlite_vacuum_into",
+        { outputPath: directVacPath, schema: "", database: "main" },
+      ],
+      ["sqlite_dump", { dump_path: directDumpPath }],
+      ["sqlite_dump", { outputPath: "", dumpPath: directDumpPath }],
+      [
+        "sqlite_dump",
+        { outputPath: directDumpPath, schema: "", database: "main" },
+      ],
+    ] as const) {
+      const res = await callToolJson(client, tool, args);
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+    }
+
     const api = createSqliteApi(adapter.getToolDefinitions(), {
       timestamp: new Date(),
       requestId: "test-cm-vac-dump",
@@ -581,6 +707,7 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
 
     const cmVac1 = path.join(tmpDir, "cm_vac1.db");
     const cmVac2 = path.join(tmpDir, "cm_vac2.db");
+    const cmVac3 = path.join(tmpDir, "cm_vac3.db");
     expect(await api.admin.vacuumInto(cmVac1)).toMatchObject({
       success: true,
       outputPath: cmVac1,
@@ -593,8 +720,21 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
     });
     expect(fs.existsSync(cmVac2)).toBe(true);
 
+    expect(
+      await api.admin.vacuumInto({
+        output_path: `"${cmVac3}"`,
+        schema: "[]",
+        database: new Set(["main"]),
+      }),
+    ).toMatchObject({
+      success: true,
+      outputPath: cmVac3,
+    });
+    expect(fs.existsSync(cmVac3)).toBe(true);
+
     const cmDump1 = path.join(tmpDir, "cm_dump1.sql");
     const cmDump2 = path.join(tmpDir, "cm_dump2.sql");
+    const cmDump3 = path.join(tmpDir, "cm_dump3.sql");
     expect(await api.admin.dump(cmDump1)).toMatchObject({
       success: true,
       path: cmDump1,
@@ -606,5 +746,17 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
       path: cmDump2,
     });
     expect(fs.existsSync(cmDump2)).toBe(true);
+
+    expect(
+      await api.admin.dump({
+        dump_path: new Set([`"${cmDump3}"`]),
+        schema: "[]",
+        db: ["main"],
+      }),
+    ).toMatchObject({
+      success: true,
+      path: cmDump3,
+    });
+    expect(fs.existsSync(cmDump3)).toBe(true);
   });
 });

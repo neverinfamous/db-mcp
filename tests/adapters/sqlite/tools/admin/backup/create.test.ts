@@ -474,9 +474,9 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       expect(fs.existsSync(vacuumTarget)).toBe(false);
     });
 
-    it("should unwrap balanced outer quotes on outputPath and ignore blank optional alias fields when canonical fields are provided", async () => {
+    it("should ignore blank optional alias fields when canonical fields are provided in Direct MCP and gate Code Mode heuristics behind isCodeMode", async () => {
       const res = (await tools.get("sqlite_vacuum_into")?.({
-        outputPath: `"${vacuumTarget}"`,
+        outputPath: vacuumTarget,
         targetPath: "",
         schema: "main",
         database: "",
@@ -489,24 +489,77 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
         outputPath: '""',
       })) as { success: boolean; code?: string };
       expect(emptyQuotedPath.success).toBe(false);
-      expect(emptyQuotedPath.code).toBe("VALIDATION_ERROR");
+      expect(emptyQuotedPath.code).toBe("SECURITY_ERROR");
 
       fs.unlinkSync(vacuumTarget);
 
-      const mapSetRes = (await tools.get("sqlite_vacuum_into")?.([
-        "main",
-        vacuumTarget,
-      ])) as { success: boolean; outputPath?: string };
+      // Direct MCP rejects Code-Mode-only quotes, snake_case, containers, tuples, and blank canonical overrides
+      const directQuoted = (await tools.get("sqlite_vacuum_into")?.({
+        outputPath: `"${vacuumTarget}"`,
+      })) as { success: boolean; code?: string };
+      expect(directQuoted.success).toBe(false);
+      expect(directQuoted.code).toBe("SECURITY_ERROR");
+      expect(fs.existsSync(vacuumTarget)).toBe(false);
+
+      for (const directInvalid of [
+        { output_path: vacuumTarget },
+        { outputPath: "", targetPath: vacuumTarget },
+        { outputPath: vacuumTarget, schema: "", database: "main" },
+        ["main", vacuumTarget],
+        {
+          outputPath: new Set([vacuumTarget]),
+          schema: "[]",
+          database: ["main"],
+        },
+      ]) {
+        const directRes = (await tools.get("sqlite_vacuum_into")?.(
+          directInvalid,
+        )) as { success: boolean; code?: string };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+      }
+
+      const vacuumIntoTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_vacuum_into");
+      const cmCtx = {
+        timestamp: new Date(),
+        requestId: "cm-vac-into",
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
+
+      const cmQuotedRes = (await vacuumIntoTool?.handler(
+        {
+          outputPath: `"${vacuumTarget}"`,
+          targetPath: "",
+          schema: "main",
+          database: "",
+        },
+        cmCtx,
+      )) as { success: boolean; outputPath?: string };
+      expect(cmQuotedRes.success).toBe(true);
+      expect(cmQuotedRes.outputPath).toBe(vacuumTarget);
+      expect(fs.existsSync(vacuumTarget)).toBe(true);
+      fs.unlinkSync(vacuumTarget);
+
+      const mapSetRes = (await vacuumIntoTool?.handler(
+        ["main", vacuumTarget],
+        cmCtx,
+      )) as { success: boolean; outputPath?: string };
       expect(mapSetRes.success).toBe(true);
       expect(mapSetRes.outputPath).toBe(vacuumTarget);
 
       fs.unlinkSync(vacuumTarget);
 
-      const singleSetFieldsRes = (await tools.get("sqlite_vacuum_into")?.({
-        outputPath: new Set([vacuumTarget]),
-        schema: "[]",
-        database: ["main"],
-      })) as { success: boolean; outputPath?: string };
+      const singleSetFieldsRes = (await vacuumIntoTool?.handler(
+        {
+          outputPath: new Set([vacuumTarget]),
+          schema: "[]",
+          database: ["main"],
+        },
+        cmCtx,
+      )) as { success: boolean; outputPath?: string };
       expect(singleSetFieldsRes.success).toBe(true);
       expect(singleSetFieldsRes.outputPath).toBe(vacuumTarget);
     });

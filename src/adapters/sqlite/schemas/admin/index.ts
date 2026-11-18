@@ -1,5 +1,6 @@
 export * from "./backup.js";
 export * from "./ops.js";
+export * from "./vacuum-into-dump.js";
 export * from "./audit.js";
 export * from "./pragma.js";
 export * from "./integrity.js";

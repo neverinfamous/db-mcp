@@ -4,9 +4,15 @@ import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { getNativeDatabase } from "../../../native-db.js";
 import type { ToolDefinition, RequestContext } from "../../../../../types/index.js";
 import { adminFs } from "../../../../../utils/annotations.js";
-import { formatHandlerError, ValidationError, PermissionError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
-import { validateSameDirPath, assertSafeIoPath, quoteSingleIdentifier, unquoteIdentifier } from "../../../../../utils/index.js";
-import { SqlDumpSchema, SqlDumpValidationSchema, SqlDumpOutputSchema } from "../../../schemas/admin.js";
+import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
+import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../../utils/index.js";
+import {
+  SqlDumpCodeModeValidationSchema,
+  SqlDumpSchema,
+  SqlDumpValidationSchema,
+  SqlDumpOutputSchema,
+} from "../../../schemas/admin.js";
+import { resolveSafeOutputPath } from "./vacuum-into.js";
 import { sendProgress, buildProgressContext } from "../../../../../utils/progress-utils.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
@@ -32,9 +38,15 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["admin"],
     annotations: adminFs("Dump Database to SQL Text"),
     handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = SqlDumpValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/quote/snake_case/blank-canonical
+        // heuristics behind context.isCodeMode === true so direct MCP calls
+        // validate literally.
+        input = isCodeMode
+          ? SqlDumpCodeModeValidationSchema.parse(params)
+          : SqlDumpValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -50,31 +62,14 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      let resolvedPath: string;
-      const allowedIoRoots = adapter.getAllowedIoRoots();
-
-      if (allowedIoRoots !== undefined) {
-        try {
-          assertSafeIoPath(input.outputPath, allowedIoRoots);
-          resolvedPath = nodePath.resolve(input.outputPath);
-        } catch (error: unknown) {
-          return {
-            ...formatHandlerError(
-              new PermissionError(error instanceof Error ? error.message : "Security error", "SECURITY_ERROR"),
-            ),
-            path: input.outputPath,
-          };
-        }
-      } else {
-        const pathCheck = validateSameDirPath(input.outputPath, adapter.getConfiguredPath());
-        if (!pathCheck.valid) {
-          return {
-            ...formatHandlerError(new PermissionError(pathCheck.error, "SECURITY_ERROR")),
-            path: input.outputPath,
-          };
-        }
-        resolvedPath = pathCheck.resolvedPath;
+      const pathOutcome = resolveSafeOutputPath(adapter, input.outputPath);
+      if ("error" in pathOutcome) {
+        return {
+          ...pathOutcome.error,
+          path: input.outputPath,
+        };
       }
+      const { resolvedPath } = pathOutcome;
 
       const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
       const isSamePath =

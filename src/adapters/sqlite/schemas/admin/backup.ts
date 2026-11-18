@@ -35,11 +35,6 @@ import {
   restorePathField,
   verifyPathField,
 } from "./restore-verify-preprocess.js";
-import {
-  adminOutputPathField,
-  preprocessSqlDumpInput,
-} from "./vacuum-into-dump-preprocess.js";
-import { vacuumSchemaField } from "./vacuum-preprocess.js";
 
 export const BackupSchema = z
   .object({
@@ -372,58 +367,6 @@ export const DetachDatabaseCodeModeValidationSchema = z.preprocess(
   DetachDatabasePostPreprocessSchema,
 );
 
-const DUMP_SCHEMA_DESC =
-  "Specific schema to dump (e.g., 'main', 'temp', or an attached database name). Defaults to main.";
-const DUMP_PATH_DESC =
-  "Absolute path where the SQL text dump file will be written (e.g. '/path/to/dump.sql')";
-
-export const SqlDumpSchema = z
-  .object({
-    schema: OptionalAdminString.describe(DUMP_SCHEMA_DESC),
-    database: OptionalAdminString.describe("Alias for schema"),
-    alias: OptionalAdminString.describe("Alias for schema"),
-    db: OptionalAdminString.describe("Alias for schema"),
-    outputPath: OptionalAdminString.describe(DUMP_PATH_DESC),
-    targetPath: OptionalAdminString.describe("Alias for outputPath"),
-    backupPath: OptionalAdminString.describe("Alias for outputPath"),
-    dumpPath: OptionalAdminString.describe("Alias for outputPath"),
-    sqlPath: OptionalAdminString.describe("Alias for outputPath"),
-    exportPath: OptionalAdminString.describe("Alias for outputPath"),
-    filePath: OptionalAdminString.describe("Alias for outputPath"),
-    filepath: OptionalAdminString.describe("Alias for outputPath"),
-    path: OptionalAdminString.describe("Alias for outputPath"),
-    file: OptionalAdminString.describe("Alias for outputPath"),
-    destination: OptionalAdminString.describe("Alias for outputPath"),
-    dest: OptionalAdminString.describe("Alias for outputPath"),
-  })
-  .strict();
-
-export const SqlDumpPostPreprocessSchema = z
-  .object({
-    schema: vacuumSchemaField.optional().describe(DUMP_SCHEMA_DESC),
-    database: vacuumSchemaField.optional().describe("Alias for schema"),
-    alias: vacuumSchemaField.optional().describe("Alias for schema"),
-    db: vacuumSchemaField.optional().describe("Alias for schema"),
-    outputPath: adminOutputPathField.describe(DUMP_PATH_DESC),
-    targetPath: adminOutputPathField.optional().describe("Alias for outputPath"),
-    backupPath: adminOutputPathField.optional().describe("Alias for outputPath"),
-    dumpPath: adminOutputPathField.optional().describe("Alias for outputPath"),
-    sqlPath: adminOutputPathField.optional().describe("Alias for outputPath"),
-    exportPath: adminOutputPathField.optional().describe("Alias for outputPath"),
-    filePath: adminOutputPathField.optional().describe("Alias for outputPath"),
-    filepath: adminOutputPathField.optional().describe("Alias for outputPath"),
-    path: adminOutputPathField.optional().describe("Alias for outputPath"),
-    file: adminOutputPathField.optional().describe("Alias for outputPath"),
-    destination: adminOutputPathField.optional().describe("Alias for outputPath"),
-    dest: adminOutputPathField.optional().describe("Alias for outputPath"),
-  })
-  .strict();
-
-export const SqlDumpValidationSchema = z.preprocess(
-  preprocessSqlDumpInput,
-  SqlDumpPostPreprocessSchema,
-);
-
 export const BackupOutputSchema = z.object({
   success: z.boolean(),
   message: z.string().optional(),
@@ -432,14 +375,6 @@ export const BackupOutputSchema = z.object({
   durationMs: z.number().optional(),
   wasmLimitation: z.boolean().optional(),
   note: z.string().optional(),
-}).extend(ErrorResponseFields.shape);
-
-export const SqlDumpOutputSchema = z.object({
-  success: z.boolean(),
-  message: z.string().optional(),
-  path: z.string().optional(),
-  durationMs: z.number().optional(),
-  wasmLimitation: z.boolean().optional(),
 }).extend(ErrorResponseFields.shape);
 
 export const RestoreOutputSchema = z.object({
@@ -479,7 +414,6 @@ export const DetachDatabaseOutputSchema = z.object({
 }).extend(ErrorResponseFields.shape);
 
 export type BackupInput = z.infer<typeof BackupValidationSchema>;
-export type SqlDumpInput = z.infer<typeof SqlDumpValidationSchema>;
 export type RestoreInput = z.infer<typeof RestoreValidationSchema>;
 export type VerifyBackupInput = z.infer<typeof VerifyBackupValidationSchema>;
 export type AttachDatabaseInput = z.infer<typeof AttachDatabaseValidationSchema>;

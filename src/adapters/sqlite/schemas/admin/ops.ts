@@ -31,10 +31,6 @@ import {
   walSchemaField,
 } from "./reindex-wal-preprocess.js";
 import {
-  adminOutputPathField,
-  preprocessVacuumIntoInput,
-} from "./vacuum-into-dump-preprocess.js";
-import {
   preprocessVacuumInput,
   VacuumAnalyzeField,
   vacuumSchemaField,
@@ -255,52 +251,6 @@ export const VacuumCodeModeValidationSchema = z.preprocess(
   VacuumPostPreprocessSchema,
 );
 
-const VACUUM_INTO_SCHEMA_DESC =
-  "Specific schema to vacuum into (e.g., 'main' or an attached database name). Defaults to main.";
-const VACUUM_INTO_PATH_DESC =
-  "Path for the output database file. Creates a compacted copy of the database.";
-
-export const VacuumIntoCopySchema = z
-  .object({
-    schema: OptionalAdminString.describe(VACUUM_INTO_SCHEMA_DESC),
-    database: OptionalAdminString.describe("Alias for schema"),
-    alias: OptionalAdminString.describe("Alias for schema"),
-    db: OptionalAdminString.describe("Alias for schema"),
-    outputPath: OptionalAdminString.describe(VACUUM_INTO_PATH_DESC),
-    targetPath: OptionalAdminString.describe("Alias for outputPath"),
-    backupPath: OptionalAdminString.describe("Alias for outputPath"),
-    filePath: OptionalAdminString.describe("Alias for outputPath"),
-    filepath: OptionalAdminString.describe("Alias for outputPath"),
-    path: OptionalAdminString.describe("Alias for outputPath"),
-    file: OptionalAdminString.describe("Alias for outputPath"),
-    destination: OptionalAdminString.describe("Alias for outputPath"),
-    dest: OptionalAdminString.describe("Alias for outputPath"),
-  })
-  .strict();
-
-export const VacuumIntoCopyPostPreprocessSchema = z
-  .object({
-    schema: vacuumSchemaField.optional().describe(VACUUM_INTO_SCHEMA_DESC),
-    database: vacuumSchemaField.optional().describe("Alias for schema"),
-    alias: vacuumSchemaField.optional().describe("Alias for schema"),
-    db: vacuumSchemaField.optional().describe("Alias for schema"),
-    outputPath: adminOutputPathField.describe(VACUUM_INTO_PATH_DESC),
-    targetPath: adminOutputPathField.optional().describe("Alias for outputPath"),
-    backupPath: adminOutputPathField.optional().describe("Alias for outputPath"),
-    filePath: adminOutputPathField.optional().describe("Alias for outputPath"),
-    filepath: adminOutputPathField.optional().describe("Alias for outputPath"),
-    path: adminOutputPathField.optional().describe("Alias for outputPath"),
-    file: adminOutputPathField.optional().describe("Alias for outputPath"),
-    destination: adminOutputPathField.optional().describe("Alias for outputPath"),
-    dest: adminOutputPathField.optional().describe("Alias for outputPath"),
-  })
-  .strict();
-
-export const VacuumIntoCopyValidationSchema = z.preprocess(
-  preprocessVacuumIntoInput,
-  VacuumIntoCopyPostPreprocessSchema,
-);
-
 export const VacuumOutputSchema = z.object({
   success: z.boolean(),
   message: z.string().optional(),
@@ -321,15 +271,6 @@ export const OptimizeOutputSchema = z.object({
   message: z.string().optional(),
   operations: z.array(z.string()).optional(),
   durationMs: z.number().optional(),
-}).extend(ErrorResponseFields.shape);
-
-export const VacuumIntoCopyOutputSchema = z.object({
-  success: z.boolean(),
-  message: z.string().optional(),
-  outputPath: z.string().optional(),
-  sizeBytes: z.number().optional(),
-  durationMs: z.number().optional(),
-  wasmLimitation: z.boolean().optional(),
 }).extend(ErrorResponseFields.shape);
 
 export const ReindexSchema = z
@@ -469,7 +410,6 @@ export const WalOutputSchema = z
 export type AnalyzeInput = z.infer<typeof AnalyzeValidationSchema>;
 export type OptimizeInput = z.infer<typeof OptimizeValidationSchema>;
 export type VacuumInput = z.infer<typeof VacuumValidationSchema>;
-export type VacuumIntoCopyInput = z.infer<typeof VacuumIntoCopyValidationSchema>;
 export type ReindexInput = z.infer<typeof ReindexValidationSchema>;
 export type WalInput = z.infer<typeof WalValidationSchema>;
 

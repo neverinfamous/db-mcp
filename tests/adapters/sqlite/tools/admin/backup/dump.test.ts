@@ -291,7 +291,7 @@ describe("Admin Tools - Dump", () => {
       expect(triggerIdx).toBeGreaterThan(insertIdx);
     });
 
-    it("should unwrap balanced outer quotes on outputPath, ignore blank alias fields, preserve FTS5 rowids, and support schema dumping", async () => {
+    it("should ignore blank alias fields, preserve FTS5 rowids, and support schema dumping in Direct MCP", async () => {
       await adapter.executeWriteQuery(
         "CREATE TABLE ext_src (id INTEGER PRIMARY KEY, body TEXT)",
       );
@@ -306,7 +306,7 @@ describe("Admin Tools - Dump", () => {
       );
 
       const res = (await tools.get("sqlite_dump")?.({
-        outputPath: `"${dumpTarget}"`,
+        outputPath: dumpTarget,
         targetPath: "",
         filePath: "",
         schema: "main",
@@ -362,21 +362,71 @@ describe("Admin Tools - Dump", () => {
       expect(tempDumpContent).not.toContain('INSERT INTO "test_data"');
     });
 
-    it("should accept Map/Set/Array inputs, single-item collection fields, and fallback from bracketed-empty schema to database alias", async () => {
-      const tupleRes = (await tools.get("sqlite_dump")?.([
-        "main",
-        dumpTarget,
-      ])) as { success: boolean; path?: string };
-      expect(tupleRes.success).toBe(true);
-      expect(tupleRes.path).toBe(dumpTarget);
-      fs.unlinkSync(dumpTarget);
+    it("should gate Map/Set/Array inputs, quote unwrapping, snake_case, and blank canonical overrides behind isCodeMode", async () => {
+      const directQuoted = (await tools.get("sqlite_dump")?.({
+        outputPath: `"${dumpTarget}"`,
+      })) as { success: boolean; code?: string };
+      expect(directQuoted.success).toBe(false);
+      expect(directQuoted.code).toBe("SECURITY_ERROR");
+      expect(fs.existsSync(dumpTarget)).toBe(false);
 
-      const mapRes = (await tools.get("sqlite_dump")?.(
+      for (const directInvalid of [
+        { dump_path: dumpTarget },
+        { outputPath: "", dumpPath: dumpTarget },
+        { outputPath: dumpTarget, schema: "", database: "main" },
+        ["main", dumpTarget],
         new Map<string, unknown>([
           ["outputPath", new Set([dumpTarget])],
           ["schema", "[]"],
           ["database", ["main"]],
         ]),
+      ]) {
+        const directRes = (await tools.get("sqlite_dump")?.(directInvalid)) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+      }
+
+      const dumpTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_dump");
+      const cmCtx = {
+        timestamp: new Date(),
+        requestId: "cm-dump",
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
+
+      const quotedRes = (await dumpTool?.handler(
+        {
+          outputPath: `"${dumpTarget}"`,
+          targetPath: "",
+          schema: "main",
+          database: "",
+        },
+        cmCtx,
+      )) as { success: boolean; path?: string };
+      expect(quotedRes.success).toBe(true);
+      expect(quotedRes.path).toBe(dumpTarget);
+      fs.unlinkSync(dumpTarget);
+
+      const tupleRes = (await dumpTool?.handler(
+        ["main", dumpTarget],
+        cmCtx,
+      )) as { success: boolean; path?: string };
+      expect(tupleRes.success).toBe(true);
+      expect(tupleRes.path).toBe(dumpTarget);
+      fs.unlinkSync(dumpTarget);
+
+      const mapRes = (await dumpTool?.handler(
+        new Map<string, unknown>([
+          ["outputPath", new Set([dumpTarget])],
+          ["schema", "[]"],
+          ["database", ["main"]],
+        ]),
+        cmCtx,
       )) as { success: boolean; path?: string };
       expect(mapRes.success).toBe(true);
       expect(mapRes.path).toBe(dumpTarget);

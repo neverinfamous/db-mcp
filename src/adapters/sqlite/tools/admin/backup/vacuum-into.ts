@@ -17,6 +17,7 @@ import {
   unquoteIdentifier,
 } from "../../../../../utils/index.js";
 import {
+  VacuumIntoCopyCodeModeValidationSchema,
   VacuumIntoCopySchema,
   VacuumIntoCopyValidationSchema,
   VacuumIntoCopyOutputSchema,
@@ -70,10 +71,16 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: VacuumIntoCopyOutputSchema,
     requiredScopes: ["admin"],
     annotations: adminFs("VACUUM INTO"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = VacuumIntoCopyValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/quote/snake_case/blank-canonical
+        // heuristics behind context.isCodeMode === true so direct MCP calls
+        // validate literally.
+        input = isCodeMode
+          ? VacuumIntoCopyCodeModeValidationSchema.parse(params)
+          : VacuumIntoCopyValidationSchema.parse(params);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
