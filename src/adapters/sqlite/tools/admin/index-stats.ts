@@ -10,32 +10,20 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import {
-  parseTableReference,
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
-import { isEntirelyQuotedIdentifier } from "../schema/system-filters.js";
-import {
-  formatHandlerError,
-  ResourceNotFoundError,
-} from "../../../../utils/errors/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 import {
   isSpatialiteSystemIndex,
   isSpatialiteSystemTable,
 } from "../core/index.js";
-import { validateTableExists } from "../column-validation.js";
 import {
+  IndexStatsCodeModeValidationSchema,
   IndexStatsOutputSchema,
   IndexStatsSchema,
   IndexStatsValidationSchema,
 } from "../../schemas/admin.js";
-import {
-  getAttachedDatabaseNames,
-  resolveAdminTarget,
-  validateAdminSchemaIdentifier,
-} from "./helpers.js";
+import { resolveIndexStatsTarget } from "./index-stats-target.js";
 
 /**
  * Get index statistics
@@ -49,10 +37,15 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: IndexStatsOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Index Statistics"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
         const queryParams: unknown[] = [];
-        const input = IndexStatsValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/swapping/snake_case/coercion heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        const input = isCodeMode
+          ? IndexStatsCodeModeValidationSchema.parse(params)
+          : IndexStatsValidationSchema.parse(params);
         const targetTable =
           input.table ??
           input.tableName ??
@@ -62,125 +55,12 @@ export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
         const targetSchema =
           input.schema ?? input.database ?? input.db ?? input.alias;
 
-        let schemas = ["main"];
-        let tableNameStr: string | undefined = targetTable;
-
-        if (targetTable !== undefined) {
-          if (targetSchema !== undefined) {
-            const {
-              targetSchema: resolvedSchema,
-              actualTarget,
-              displayTarget,
-              dbNames,
-            } = await resolveAdminTarget(adapter, targetTable, targetSchema);
-            const rawSchema =
-              resolvedSchema ?? validateAdminSchemaIdentifier(targetSchema);
-            const matchedDb = dbNames.find(
-              (n) => n.toLowerCase() === rawSchema.toLowerCase(),
-            );
-            if (!matchedDb) {
-              throw new ResourceNotFoundError(
-                `Database schema '${rawSchema}' does not exist`,
-                "DATABASE_NOT_FOUND",
-                {
-                  suggestion:
-                    "Run sqlite_pragma_database_list to see attached databases.",
-                  resourceType: "database",
-                  resourceName: rawSchema,
-                },
-              );
-            }
-            const qualifiedLookup = `${quoteSingleIdentifier(matchedDb)}.${quoteSingleIdentifier(actualTarget)}`;
-            try {
-              const resolved = await validateTableExists(
-                adapter,
-                qualifiedLookup,
-              );
-              schemas = [resolved.schema];
-              tableNameStr = resolved.table;
-            } catch {
-              throw new ResourceNotFoundError(
-                `Table '${displayTarget}' does not exist`,
-                "TABLE_NOT_FOUND",
-                {
-                  suggestion:
-                    "Table not found. Run sqlite_list_tables to see available tables.",
-                  resourceType: "table",
-                  resourceName: displayTarget,
-                },
-              );
-            }
-          } else {
-            try {
-              const resolved = await validateTableExists(adapter, targetTable);
-              schemas = [resolved.schema];
-              tableNameStr = resolved.table;
-            } catch (err: unknown) {
-              const trimmedTarget = targetTable.trim();
-              const cleanTarget = unquoteIdentifier(trimmedTarget).trim();
-              const dbNames = await getAttachedDatabaseNames(adapter);
-              const matchedAttachedDb = dbNames.find(
-                (n) =>
-                  n.toLowerCase() === cleanTarget.toLowerCase() &&
-                  n.toLowerCase() !== "main" &&
-                  n.toLowerCase() !== "temp",
-              );
-              if (matchedAttachedDb !== undefined) {
-                schemas = [matchedAttachedDb];
-                tableNameStr = undefined;
-              } else {
-                if (
-                  err instanceof ResourceNotFoundError &&
-                  !isEntirelyQuotedIdentifier(trimmedTarget)
-                ) {
-                  const parsed = parseTableReference(trimmedTarget);
-                  const schemaPrefix = parsed.schema;
-                  if (
-                    schemaPrefix !== undefined &&
-                    schemaPrefix !== "" &&
-                    !dbNames.some(
-                      (n) => n.toLowerCase() === schemaPrefix.toLowerCase(),
-                    )
-                  ) {
-                    throw new ResourceNotFoundError(
-                      `Database schema '${schemaPrefix}' does not exist`,
-                      "DATABASE_NOT_FOUND",
-                      {
-                        suggestion:
-                          "Run sqlite_pragma_database_list to see attached databases.",
-                        resourceType: "database",
-                        resourceName: schemaPrefix,
-                      },
-                    );
-                  }
-                }
-                throw err;
-              }
-            }
-          }
-        } else if (targetSchema !== undefined) {
-          const rawSchema = validateAdminSchemaIdentifier(targetSchema);
-          const dbNames = await getAttachedDatabaseNames(adapter);
-          const matchedDb = dbNames.find(
-            (n) => n.toLowerCase() === rawSchema.toLowerCase(),
-          );
-          if (!matchedDb) {
-            throw new ResourceNotFoundError(
-              `Database schema '${rawSchema}' does not exist`,
-              "DATABASE_NOT_FOUND",
-              {
-                suggestion:
-                  "Run sqlite_pragma_database_list to see attached databases.",
-                resourceType: "database",
-                resourceName: rawSchema,
-              },
-            );
-          }
-          schemas = [matchedDb];
-        } else {
-          const dbsResult = await adapter.executeQuery("pragma database_list");
-          schemas = (dbsResult.rows ?? []).map((row) => rowString(row, "name"));
-        }
+        const { schemas, tableNameStr } = await resolveIndexStatsTarget(
+          adapter,
+          targetTable,
+          targetSchema,
+          isCodeMode,
+        );
 
         let sql = "";
         if (tableNameStr !== undefined) {

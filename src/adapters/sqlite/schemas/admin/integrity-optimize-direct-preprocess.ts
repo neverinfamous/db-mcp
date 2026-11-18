@@ -92,6 +92,42 @@ const OPTIMIZE_DIRECT_KEYS = [
   "analyze",
 ] as const;
 
+const INDEX_STATS_DIRECT_TBL_ALIAS_MAP: Record<string, string> = {
+  tableName: "table",
+  tbl: "table",
+  target: "table",
+  name: "table",
+};
+
+const INDEX_STATS_DIRECT_SCH_ALIAS_MAP: Record<string, string> = {
+  database: "schema",
+  db: "schema",
+  alias: "schema",
+};
+
+const INDEX_STATS_DIRECT_ALIAS_MAP: Record<string, string> = {
+  ...INDEX_STATS_DIRECT_TBL_ALIAS_MAP,
+  ...INDEX_STATS_DIRECT_SCH_ALIAS_MAP,
+  excludeSystem: "excludeSystemIndexes",
+};
+
+const INDEX_STATS_DIRECT_TBL_ALIASES = Object.keys(
+  INDEX_STATS_DIRECT_TBL_ALIAS_MAP,
+);
+const INDEX_STATS_DIRECT_SCH_ALIASES = Object.keys(
+  INDEX_STATS_DIRECT_SCH_ALIAS_MAP,
+);
+const INDEX_STATS_DIRECT_KEYS = [
+  "table",
+  ...INDEX_STATS_DIRECT_TBL_ALIASES,
+  "schema",
+  ...INDEX_STATS_DIRECT_SCH_ALIASES,
+  "excludeSystemIndexes",
+  "excludeSystem",
+  "includeSystemIndexes",
+  "includeSystem",
+] as const;
+
 /** Registration field helper preserving `integer` JSON Schema bounds & description while accepting JSON `null`. */
 export const OptionalAdminIntegrityMaxErrors = z.preprocess(
   nullToUndefined,
@@ -173,4 +209,43 @@ export function preprocessOptimizeDirectInput(rawVal: unknown): unknown {
     OPTIMIZE_DIRECT_TBL_ALIASES,
     OPTIMIZE_DIRECT_SCH_ALIASES,
   );
+}
+
+/**
+ * Direct MCP preprocessor for `sqlite_index_stats`:
+ * Accepts `undefined` (as `{}`) or clean plain objects only, rejects `null`/containers/
+ * non-plain objects/Symbols/`__proto__` and undocumented `snake_case` keys, resolves
+ * documented aliases literally, and inverts literal boolean `includeSystem*` aliases.
+ */
+export function preprocessIndexStatsDirectInput(rawVal: unknown): unknown {
+  const resolved = preprocessDirectTargetSchemaRecord(
+    rawVal,
+    INDEX_STATS_DIRECT_KEYS,
+    INDEX_STATS_DIRECT_ALIAS_MAP,
+    "table",
+    INDEX_STATS_DIRECT_TBL_ALIASES,
+    INDEX_STATS_DIRECT_SCH_ALIASES,
+  );
+  if (!isRecord(resolved)) {
+    return resolved;
+  }
+  const hasRawInclude = "includeSystemIndexes" in resolved;
+  const hasRawIncludeAlias = "includeSystem" in resolved;
+  if (resolved["excludeSystemIndexes"] === undefined) {
+    const inc = hasRawInclude
+      ? resolved["includeSystemIndexes"]
+      : resolved["includeSystem"];
+    if (typeof inc === "boolean") {
+      resolved["excludeSystemIndexes"] = !inc;
+    }
+  }
+  if (
+    (!hasRawInclude ||
+      typeof resolved["includeSystemIndexes"] === "boolean") &&
+    (!hasRawIncludeAlias || typeof resolved["includeSystem"] === "boolean")
+  ) {
+    Reflect.deleteProperty(resolved, "includeSystemIndexes");
+    Reflect.deleteProperty(resolved, "includeSystem");
+  }
+  return resolved;
 }

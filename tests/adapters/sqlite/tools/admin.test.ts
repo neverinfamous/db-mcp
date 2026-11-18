@@ -824,10 +824,42 @@ describe("Admin Tools", () => {
           "CREATE UNIQUE INDEX aux_idx_db.idx_aux_code ON aux_items(code)",
         );
 
-        const swappedRes = (await tools.get("sqlite_index_stats")?.({
+        const swappedDirectRes = (await tools.get("sqlite_index_stats")?.({
           table: "aux_idx_db",
           schema: "aux_items",
         })) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(swappedDirectRes.success).toBe(false);
+        expect(swappedDirectRes.code).toBe("DATABASE_NOT_FOUND");
+
+        const singleAttachedDirectRes = (await tools.get("sqlite_index_stats")?.({
+          table: "aux_idx_db",
+        })) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(singleAttachedDirectRes.success).toBe(false);
+        expect(singleAttachedDirectRes.code).toBe("TABLE_NOT_FOUND");
+
+        const indexStatsTool = adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_index_stats");
+        const cmIdxCtx = {
+          timestamp: new Date(),
+          requestId: "test-cm-idx",
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        };
+
+        const swappedRes = (await indexStatsTool?.handler(
+          {
+            table: "aux_idx_db",
+            schema: "aux_items",
+          },
+          cmIdxCtx as never,
+        )) as {
           success: boolean;
           indexes: { schema: string; name: string; table: string; unique: boolean }[];
         };
@@ -840,9 +872,12 @@ describe("Admin Tools", () => {
           unique: true,
         });
 
-        const singleAttachedRes = (await tools.get("sqlite_index_stats")?.({
-          table: "aux_idx_db",
-        })) as {
+        const singleAttachedRes = (await indexStatsTool?.handler(
+          {
+            table: "aux_idx_db",
+          },
+          cmIdxCtx as never,
+        )) as {
           success: boolean;
           indexes: { schema: string; name: string; table: string }[];
         };
@@ -850,6 +885,20 @@ describe("Admin Tools", () => {
         expect(singleAttachedRes.indexes).toHaveLength(1);
         expect(singleAttachedRes.indexes[0]?.schema).toBe("aux_idx_db");
         expect(singleAttachedRes.indexes[0]?.name).toBe("idx_aux_code");
+
+        const snakeCmRes = (await indexStatsTool?.handler(
+          {
+            table_name: "aux_items",
+            schema: "aux_idx_db",
+            exclude_system_indexes: "false",
+          },
+          cmIdxCtx as never,
+        )) as {
+          success: boolean;
+          indexes: { schema: string; name: string; table: string }[];
+        };
+        expect(snakeCmRes.success).toBe(true);
+        expect(snakeCmRes.indexes).toHaveLength(1);
       } finally {
         await tools.get("sqlite_detach_database")?.({ alias: "aux_idx_db" });
       }

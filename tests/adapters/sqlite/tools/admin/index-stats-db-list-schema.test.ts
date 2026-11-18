@@ -22,6 +22,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import {
+  IndexStatsCodeModeValidationSchema,
   IndexStatsSchema,
   IndexStatsValidationSchema,
   PragmaDatabaseListSchema,
@@ -261,19 +262,31 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
     ).toEqual({ excludeSystemIndexes: false });
     expect(
       IndexStatsValidationSchema.parse({
+        table: "orders",
+        tbl: "",
+      }),
+    ).toEqual({ table: "orders", excludeSystemIndexes: true });
+    expect(
+      IndexStatsValidationSchema.parse({
+        tableName: "orders",
+        tbl: "",
+      }),
+    ).toEqual({ table: "orders", excludeSystemIndexes: true });
+    expect(
+      IndexStatsCodeModeValidationSchema.parse({
         table: "",
         tableName: "orders",
         includeSystem: "yes",
       }),
     ).toEqual({ table: "orders", excludeSystemIndexes: false });
     expect(
-      IndexStatsValidationSchema.parse({
+      IndexStatsCodeModeValidationSchema.parse({
         table_name: "users",
         exclude_system_indexes: 0n,
       }),
     ).toEqual({ table: "users", excludeSystemIndexes: false });
     expect(
-      IndexStatsValidationSchema.parse({
+      IndexStatsCodeModeValidationSchema.parse({
         table: ["orders"],
         excludeSystemIndexes: new Set(["false"]),
       }),
@@ -431,8 +444,7 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
       [{ table: "empty_tbl" }, 0],
       [{ schema: "temp" }, 0],
       [{ schema: "aux_db" }, 1],
-      [{ table: "aux_db", schema: "aux_items" }, 1],
-      [{ table: "aux_db" }, 1],
+      [{ schema: "aux_db", table: "aux_items" }, 1],
     ] as const) {
       const payload = parseMcpText(
         await getClient().callTool({
@@ -464,9 +476,16 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
     // Negative / error paths
     const errorCases: Array<{ args: Record<string, unknown>; code: string }> = [
       { args: { table: "nonexistent_table_xyz" }, code: "TABLE_NOT_FOUND" },
+      { args: { table: "aux_db" }, code: "TABLE_NOT_FOUND" },
+      { args: { table: '"main.orders"' }, code: "TABLE_NOT_FOUND" },
       { args: { table: '"no_such_db.orders"' }, code: "TABLE_NOT_FOUND" },
       { args: { table: "no_such_db.orders" }, code: "DATABASE_NOT_FOUND" },
       { args: { table: '"no_such_db"."orders"' }, code: "DATABASE_NOT_FOUND" },
+      {
+        args: { table: "aux_db", schema: "aux_items" },
+        code: "DATABASE_NOT_FOUND",
+      },
+      { args: { table: "main", schema: "orders" }, code: "DATABASE_NOT_FOUND" },
       {
         args: { table: "orders'; DROP TABLE orders;--" },
         code: "TABLE_NOT_FOUND",
@@ -476,9 +495,17 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
       { args: { schema: "main." }, code: "INVALID_IDENTIFIER" },
       { args: { table: "main." }, code: "INVALID_IDENTIFIER" },
       { args: { table: "" }, code: "VALIDATION_ERROR" },
+      { args: { table: "", tableName: "orders" }, code: "VALIDATION_ERROR" },
       { args: { tableName: "" }, code: "VALIDATION_ERROR" },
+      { args: { table_name: "orders" }, code: "VALIDATION_ERROR" },
+      { args: { exclude_system_indexes: false }, code: "VALIDATION_ERROR" },
+      { args: { excludeSystemIndexes: "false" }, code: "VALIDATION_ERROR" },
       { args: { excludeSystemIndexes: "invalid" }, code: "VALIDATION_ERROR" },
       { args: { excludeSystemIndexes: "" }, code: "VALIDATION_ERROR" },
+      {
+        args: { excludeSystemIndexes: true, includeSystemIndexes: "invalid" },
+        code: "VALIDATION_ERROR",
+      },
       { args: { unknownKey: "abc" }, code: "VALIDATION_ERROR" },
     ];
 
@@ -614,5 +641,89 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
     } as never)) as Record<string, unknown>;
     expect(statsBlankBool["success"]).toBe(false);
     expect(statsBlankBool["code"]).toBe("VALIDATION_ERROR");
+
+    // Code Mode retains attached-DB, swapped, outer-quoted, snake_case, container, and coercion heuristics
+    expect(await api.admin.indexStats("aux_db")).toMatchObject({
+      success: true,
+      indexes: [expect.objectContaining({ schema: "aux_db", name: "idx_aux_code" })],
+    });
+    expect(
+      await api.admin.indexStats({ table: "aux_db", schema: "aux_items" }),
+    ).toMatchObject({
+      success: true,
+      indexes: [expect.objectContaining({ schema: "aux_db", table: "aux_items" })],
+    });
+    expect(
+      await api.admin.indexStats({ table: '"main.orders"' }),
+    ).toMatchObject({
+      success: true,
+      indexes: expect.arrayContaining([
+        expect.objectContaining({ table: "orders" }),
+      ]),
+    });
+    expect(
+      await api.admin.indexStats({
+        table_name: new Set(["test_without_rowid"]),
+        include_system_indexes: "yes",
+      } as never),
+    ).toMatchObject({
+      success: true,
+      indexes: expect.arrayContaining([
+        expect.objectContaining({ name: "sqlite_autoindex_test_without_rowid_1" }),
+      ]),
+    });
+  });
+
+  it("gates Code Mode heuristics behind context.isCodeMode === true on Direct MCP", () => {
+    const formatCase = (obj: unknown): string =>
+      JSON.stringify(obj, (_k, v: unknown) =>
+        typeof v === "bigint" ? `${v.toString()}n` : v,
+      );
+
+    for (const badDirect of [
+      { table: ["orders"] },
+      { schema: new Set(["main"]) },
+      { excludeSystemIndexes: [false] },
+      { excludeSystemIndexes: "false" },
+      { excludeSystemIndexes: "yes" },
+      { excludeSystemIndexes: 0 },
+      { excludeSystemIndexes: 0n },
+      { includeSystemIndexes: "true" },
+      { includeSystemIndexes: 1 },
+      { includeSystem: "yes" },
+      { excludeSystem: 0 },
+      { excludeSystemIndexes: true, includeSystemIndexes: "invalid" },
+      { table_name: "orders" },
+      { exclude_system: false },
+      { exclude_system_indexes: false },
+      { include_system_indexes: true },
+      { include_system: true },
+    ]) {
+      expect(
+        IndexStatsSchema.safeParse(badDirect).success,
+        formatCase(badDirect),
+      ).toBe(false);
+      expect(
+        IndexStatsValidationSchema.safeParse(badDirect).success,
+        formatCase(badDirect),
+      ).toBe(false);
+    }
+
+    for (const blankDirect of [
+      { table: "", tbl: "orders" },
+      { schema: "", db: "main" },
+    ]) {
+      expect(
+        IndexStatsValidationSchema.safeParse(blankDirect).success,
+        formatCase(blankDirect),
+      ).toBe(false);
+    }
+
+    expect(
+      IndexStatsCodeModeValidationSchema.parse({
+        table_name: new Set(["orders"]),
+        include_system: "yes",
+      }),
+    ).toEqual({ table: "orders", excludeSystemIndexes: false });
   });
 });

@@ -548,9 +548,16 @@ describe("createIndexStatsTool", () => {
     });
     const tool = createIndexStatsTool(adapter);
 
-    const snakeResult = (await tool.handler(
+    const directSnakeResult = (await tool.handler(
       { table_name: "users", exclude_system_indexes: false },
       ctx,
+    )) as any;
+    expect(directSnakeResult.success).toBe(false);
+    expect(directSnakeResult.code).toBe("VALIDATION_ERROR");
+
+    const snakeResult = (await tool.handler(
+      { table_name: "users", exclude_system_indexes: false },
+      { ...ctx, isCodeMode: true } as never,
     )) as any;
     expect(snakeResult.success).toBe(true);
 

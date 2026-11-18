@@ -11,7 +11,9 @@ import {
 } from "./backup-analyze-preprocess.js";
 import {
   integrityDirectMaxErrorsField,
+  OptionalAdminBoolean,
   OptionalAdminIntegrityMaxErrors,
+  preprocessIndexStatsDirectInput,
   preprocessIntegrityCheckDirectInput,
 } from "./integrity-optimize-direct-preprocess.js";
 import {
@@ -149,20 +151,66 @@ export const IndexStatsSchema = z
     database: OptionalAdminString.describe("Alias for schema"),
     db: OptionalAdminString.describe("Alias for schema"),
     alias: OptionalAdminString.describe("Alias for schema"),
-    excludeSystemIndexes: OptionalOptimizeBoolean.describe(
+    excludeSystemIndexes: OptionalAdminBoolean.describe(
       "Exclude system indexes including SpatiaLite and SQLite autoindexes (default: true). Set to false to include all indexes.",
     ),
-    excludeSystem: OptionalOptimizeBoolean.describe(
+    excludeSystem: OptionalAdminBoolean.describe(
       "Alias for excludeSystemIndexes",
     ),
-    includeSystemIndexes: OptionalOptimizeBoolean.describe(
+    includeSystemIndexes: OptionalAdminBoolean.describe(
       "Include system indexes including SpatiaLite and SQLite autoindexes (inverted alias for excludeSystemIndexes).",
     ),
-    includeSystem: OptionalOptimizeBoolean.describe(
+    includeSystem: OptionalAdminBoolean.describe(
       "Inverted alias for excludeSystemIndexes",
     ),
   })
   .strict();
+
+export const IndexStatsDirectPostPreprocessSchema = z
+  .object({
+    table: analyzeDirectTableField
+      .optional()
+      .describe("Filter indexes by table name (default: all tables)"),
+    tableName: analyzeDirectTableField.optional().describe("Alias for table"),
+    tbl: analyzeDirectTableField.optional().describe("Alias for table"),
+    target: analyzeDirectTableField.optional().describe("Alias for table"),
+    name: analyzeDirectTableField.optional().describe("Alias for table"),
+    schema: analyzeDirectSchemaField
+      .optional()
+      .describe(
+        "Specific schema to query index statistics from (e.g., 'main', 'temp', or an attached database name).",
+      ),
+    database: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
+    excludeSystemIndexes: z
+      .boolean()
+      .default(true)
+      .describe(
+        "Exclude system indexes including SpatiaLite and SQLite autoindexes (default: true). Set to false to include all indexes.",
+      ),
+    excludeSystem: z
+      .boolean()
+      .optional()
+      .describe("Alias for excludeSystemIndexes"),
+    includeSystemIndexes: z
+      .boolean()
+      .optional()
+      .describe(
+        "Include system indexes including SpatiaLite and SQLite autoindexes (inverted alias for excludeSystemIndexes).",
+      ),
+    includeSystem: z
+      .boolean()
+      .optional()
+      .describe("Inverted alias for excludeSystemIndexes"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_index_stats`. */
+export const IndexStatsValidationSchema = z.preprocess(
+  preprocessIndexStatsDirectInput,
+  IndexStatsDirectPostPreprocessSchema,
+);
 
 export const IndexStatsPostPreprocessSchema = z
   .object({
@@ -190,7 +238,8 @@ export const IndexStatsPostPreprocessSchema = z
   })
   .strict();
 
-export const IndexStatsValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_index_stats`. */
+export const IndexStatsCodeModeValidationSchema = z.preprocess(
   preprocessIndexStatsInput,
   IndexStatsPostPreprocessSchema,
 );
