@@ -12,6 +12,7 @@ import fs from "node:fs";
 describe("Admin Tools - WAL Management", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let cmTools: Map<string, (params: unknown) => Promise<unknown>>;
   const testDbPath = path.resolve(process.cwd(), "tmp", "test_wal.db");
 
   beforeEach(async () => {
@@ -32,11 +33,16 @@ describe("Admin Tools - WAL Management", () => {
     });
 
     tools = new Map();
+    cmTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const cmContext = { scopes: ["read", "write", "admin"], isCodeMode: true };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      cmTools.set(tool.name, (params) =>
+        tool.handler(params, cmContext as never),
+      );
     }
   });
 
@@ -142,11 +148,11 @@ describe("Admin Tools - WAL Management", () => {
       expect(res.suggestion).toContain("Enable WAL mode first");
     });
 
-    it("should support database/alias/mode aliases, whitespace-padded enums, and quoted schemas", async () => {
+    it("should support database/alias/mode aliases and quoted schemas literally in Direct MCP and gate enum whitespace/case/quote coercions behind isCodeMode", async () => {
       await adapter.rawQuery("PRAGMA journal_mode=WAL");
 
       const statusRes = (await tools.get("sqlite_wal")?.({
-        action: "  STATUS  ",
+        action: "status",
         database: '"main"',
       })) as { success: boolean; journalMode: string };
       expect(statusRes.success).toBe(true);
@@ -154,11 +160,41 @@ describe("Admin Tools - WAL Management", () => {
 
       const cpRes = (await tools.get("sqlite_wal")?.({
         action: "checkpoint",
-        mode: "  passive  ",
+        mode: "PASSIVE",
         alias: "main",
       })) as { success: boolean; journalMode: string };
       expect(cpRes.success).toBe(true);
       expect(cpRes.journalMode.toLowerCase()).toBe("wal");
+
+      const directBadCase = (await tools.get("sqlite_wal")?.({
+        action: "  STATUS  ",
+        database: '"main"',
+      })) as { success: boolean; code: string };
+      expect(directBadCase.success).toBe(false);
+      expect(directBadCase.code).toBe("VALIDATION_ERROR");
+
+      const directBadModeCase = (await tools.get("sqlite_wal")?.({
+        action: "checkpoint",
+        mode: "  passive  ",
+        alias: "main",
+      })) as { success: boolean; code: string };
+      expect(directBadModeCase.success).toBe(false);
+      expect(directBadModeCase.code).toBe("VALIDATION_ERROR");
+
+      const cmStatusRes = (await cmTools.get("sqlite_wal")?.({
+        action: "  STATUS  ",
+        database: '"main"',
+      })) as { success: boolean; journalMode: string };
+      expect(cmStatusRes.success).toBe(true);
+      expect(cmStatusRes.journalMode.toLowerCase()).toBe("wal");
+
+      const cmCpRes = (await cmTools.get("sqlite_wal")?.({
+        action: "checkpoint",
+        mode: "  passive  ",
+        alias: "main",
+      })) as { success: boolean; journalMode: string };
+      expect(cmCpRes.success).toBe(true);
+      expect(cmCpRes.journalMode.toLowerCase()).toBe("wal");
     });
 
     it("should reject quoted empty and dot-bounded schemas with INVALID_IDENTIFIER", async () => {
@@ -179,23 +215,45 @@ describe("Admin Tools - WAL Management", () => {
       }
     });
 
-    it("should support db and operation aliases and outer-quoted enum values", async () => {
+    it("should support db and operation aliases literally in Direct MCP and gate outer-quoted enum values behind isCodeMode", async () => {
       await adapter.rawQuery("PRAGMA journal_mode=WAL");
 
       const statusRes = (await tools.get("sqlite_wal")?.({
-        operation: '"status"',
+        operation: "status",
         db: "main",
       })) as { success: boolean; journalMode: string };
       expect(statusRes.success).toBe(true);
       expect(statusRes.journalMode.toLowerCase()).toBe("wal");
 
       const cpRes = (await tools.get("sqlite_wal")?.({
-        action: "'checkpoint'",
-        checkpointMode: '"PASSIVE"',
+        action: "checkpoint",
+        checkpointMode: "PASSIVE",
         db: "main",
       })) as { success: boolean; journalMode: string };
       expect(cpRes.success).toBe(true);
       expect(cpRes.journalMode.toLowerCase()).toBe("wal");
+
+      const directQuotedOp = (await tools.get("sqlite_wal")?.({
+        operation: '"status"',
+        db: "main",
+      })) as { success: boolean; code: string };
+      expect(directQuotedOp.success).toBe(false);
+      expect(directQuotedOp.code).toBe("VALIDATION_ERROR");
+
+      const cmQuotedOp = (await cmTools.get("sqlite_wal")?.({
+        operation: '"status"',
+        db: "main",
+      })) as { success: boolean; journalMode: string };
+      expect(cmQuotedOp.success).toBe(true);
+      expect(cmQuotedOp.journalMode.toLowerCase()).toBe("wal");
+
+      const cmQuotedCp = (await cmTools.get("sqlite_wal")?.({
+        action: "'checkpoint'",
+        checkpointMode: '"PASSIVE"',
+        db: "main",
+      })) as { success: boolean; journalMode: string };
+      expect(cmQuotedCp.success).toBe(true);
+      expect(cmQuotedCp.journalMode.toLowerCase()).toBe("wal");
     });
 
     it("should support 2-arg and 3-arg positional calls in Code Mode and default resourceName to 'main'", async () => {
@@ -350,7 +408,15 @@ describe("Admin Tools - WAL Management", () => {
       expect(resCpAttachedInvalidMode.error).toContain("checkpointMode");
       await adapter.rawQuery("DETACH DATABASE att_mem");
 
-      const resSnake = (await tools.get("sqlite_wal")?.({
+      const directSnake = (await tools.get("sqlite_wal")?.({
+        action: "checkpoint",
+        checkpoint_mode: "PASSIVE",
+        schema: "main",
+      })) as { success: boolean; code: string };
+      expect(directSnake.success).toBe(false);
+      expect(directSnake.code).toBe("VALIDATION_ERROR");
+
+      const resSnake = (await cmTools.get("sqlite_wal")?.({
         action: "checkpoint",
         checkpoint_mode: "PASSIVE",
         schema: "main",

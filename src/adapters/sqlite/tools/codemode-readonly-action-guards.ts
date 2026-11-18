@@ -16,7 +16,7 @@ import { normalizeParams } from "../../../codemode/normalization/index.js";
 import { createReadonlyViolationResponse } from "../../../codemode/readonly-context.js";
 import { unquoteIdentifier } from "../../../utils/identifiers.js";
 import { isRecord } from "../../../utils/type-guards.js";
-import { WalValidationSchema } from "../schemas/admin.js";
+import { WalCodeModeValidationSchema } from "../schemas/admin.js";
 import {
   isMapValue,
   isSetValue,
@@ -47,7 +47,7 @@ export function createWalReadonlyGuard(
         ? extractSafeAdminRecord(normalizedParams)
         : normalizedParams;
 
-    const parsed = WalValidationSchema.safeParse(safeCandidate);
+    const parsed = WalCodeModeValidationSchema.safeParse(safeCandidate);
     if (!parsed.success || parsed.data.action !== "status") {
       return Promise.resolve(createReadonlyViolationResponse(methodName));
     }

@@ -20,9 +20,13 @@ import { z } from "zod";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import {
+  ReindexCodeModeValidationSchema,
+  ReindexDirectPostPreprocessSchema,
   ReindexPostPreprocessSchema,
   ReindexSchema,
   ReindexValidationSchema,
+  WalCodeModeValidationSchema,
+  WalDirectPostPreprocessSchema,
   WalPostPreprocessSchema,
   WalSchema,
   WalValidationSchema,
@@ -83,9 +87,42 @@ function getSchemaProps(
 describe("Dual-Schema Registration Metadata (ReindexSchema & WalSchema)", () => {
   it("keeps ReindexSchema and WalSchema as pure top-level strict ZodObjects", () => {
     expect(ReindexSchema).toBeInstanceOf(z.ZodObject);
+    expect(ReindexDirectPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(ReindexPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(WalSchema).toBeInstanceOf(z.ZodObject);
+    expect(WalDirectPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(WalPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
+
+    const regReindex = ReindexSchema.parse({
+      target: null,
+      table: "orders",
+      schema: null,
+      db: "main",
+    });
+    expect(ReindexValidationSchema.parse(regReindex)).toEqual({
+      target: "orders",
+      schema: "main",
+    });
+
+    const regWal = WalSchema.parse({
+      action: null,
+      operation: "checkpoint",
+      checkpointMode: null,
+      mode: "FULL",
+      schema: null,
+      alias: "main",
+    });
+    expect(WalValidationSchema.parse(regWal)).toEqual({
+      action: "checkpoint",
+      checkpointMode: "FULL",
+      schema: "main",
+    });
+
+    expect(WalSchema.safeParse({ action: "  STATUS  " }).success).toBe(false);
+    expect(WalSchema.safeParse({ action: '"status"' }).success).toBe(false);
+    expect(
+      WalSchema.safeParse({ action: "checkpoint", mode: "truncate" }).success,
+    ).toBe(false);
   });
 
   it("emits non-empty properties, descriptions, enums, additionalProperties=false, and no default lock-in in z.toJSONSchema", () => {
@@ -167,7 +204,7 @@ describe("Dual-Schema Registration Metadata (ReindexSchema & WalSchema)", () => 
 });
 
 describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
-  it("handles ReindexValidationSchema valid inputs, aliases, Maps, Sets, and 2-tuples", () => {
+  it("validates ReindexValidationSchema literally in Direct MCP and gates Code Mode containers/coercions", () => {
     expect(ReindexValidationSchema.parse(undefined)).toEqual({});
     expect(ReindexValidationSchema.parse({})).toEqual({});
     expect(
@@ -178,6 +215,37 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
     ).toEqual({ target: "orders", schema: "main" });
     expect(
       ReindexValidationSchema.parse({
+        target: "orders",
+        table: "",
+        schema: "main",
+        alias: "  ",
+      }),
+    ).toEqual({ target: "orders", schema: "main" });
+
+    for (const cmOnlyReindex of [
+      { target: "", table: "orders" },
+      { target: "orders", schema: "", alias: "main" },
+      { table_name: "orders" },
+      { index_name: "idx_orders" },
+      { target: ["orders"] },
+      { schema: new Set(["main"]) },
+      new Map([
+        ["indexName", "idx_orders"],
+        ["database", "main"],
+      ]),
+      new Set(["orders", "main"]),
+      ["main", "orders"],
+      ["att", "att.orders"],
+      ["orders", { schema: "main" }],
+      ["main", { table: "orders" }],
+    ]) {
+      expect(ReindexValidationSchema.safeParse(cmOnlyReindex).success).toBe(
+        false,
+      );
+    }
+
+    expect(
+      ReindexCodeModeValidationSchema.parse({
         target: "",
         table: "orders",
         schema: "  ",
@@ -185,7 +253,13 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       }),
     ).toEqual({ target: "orders", schema: "main" });
     expect(
-      ReindexValidationSchema.parse(
+      ReindexCodeModeValidationSchema.parse({
+        table_name: "orders",
+        db: "main",
+      }),
+    ).toEqual({ target: "orders", schema: "main" });
+    expect(
+      ReindexCodeModeValidationSchema.parse(
         new Map([
           ["indexName", "idx_orders"],
           ["database", "main"],
@@ -193,25 +267,27 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       ),
     ).toEqual({ target: "idx_orders", schema: "main" });
     expect(
-      ReindexValidationSchema.parse(new Set(["orders", "main"])),
+      ReindexCodeModeValidationSchema.parse(new Set(["orders", "main"])),
     ).toEqual({ target: "orders", schema: "main" });
-    expect(ReindexValidationSchema.parse(["main", "orders"])).toEqual({
+    expect(ReindexCodeModeValidationSchema.parse(["main", "orders"])).toEqual({
       schema: "main",
       target: "orders",
     });
-    expect(ReindexValidationSchema.parse(["att", "att.orders"])).toEqual({
+    expect(
+      ReindexCodeModeValidationSchema.parse(["att", "att.orders"]),
+    ).toEqual({
       schema: "att",
       target: "att.orders",
     });
     expect(
-      ReindexValidationSchema.parse(["orders", { schema: "main" }]),
+      ReindexCodeModeValidationSchema.parse(["orders", { schema: "main" }]),
     ).toEqual({ target: "orders", schema: "main" });
     expect(
-      ReindexValidationSchema.parse(["main", { table: "orders" }]),
+      ReindexCodeModeValidationSchema.parse(["main", { table: "orders" }]),
     ).toEqual({ schema: "main", target: "orders" });
   });
 
-  it("rejects non-plain, null/primitive, dirty container, Symbol, __proto__, and oversized inputs on ReindexValidationSchema", () => {
+  it("rejects non-plain, null/primitive, dirty container, Symbol, __proto__, and oversized inputs on Reindex schemas", () => {
     const withOwnProto = Object.defineProperty({}, "__proto__", {
       value: { polluted: true },
       enumerable: true,
@@ -268,18 +344,22 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
         ReindexValidationSchema.safeParse(bad).success,
         `Expected ReindexValidationSchema to reject ${String(bad)}`,
       ).toBe(false);
+      expect(
+        ReindexCodeModeValidationSchema.safeParse(bad).success,
+        `Expected ReindexCodeModeValidationSchema to reject ${String(bad)}`,
+      ).toBe(false);
     }
   });
 
-  it("handles WalValidationSchema valid inputs, aliases, Maps, Sets, and 2/3-tuples", () => {
-    expect(WalValidationSchema.parse({ action: "  STATUS  " })).toEqual({
+  it("validates WalValidationSchema literally in Direct MCP and gates Code Mode containers/coercions", () => {
+    expect(WalValidationSchema.parse({ action: "status" })).toEqual({
       action: "status",
       checkpointMode: "PASSIVE",
     });
     expect(
       WalValidationSchema.parse({
         operation: "checkpoint",
-        mode: "full",
+        mode: "FULL",
         db: "main",
       }),
     ).toEqual({
@@ -299,7 +379,66 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       checkpointMode: "PASSIVE",
     });
     expect(
-      WalValidationSchema.parse(
+      WalValidationSchema.parse({
+        action: "status",
+        schema: "main",
+        db: "  ",
+      }),
+    ).toEqual({
+      action: "status",
+      schema: "main",
+      checkpointMode: "PASSIVE",
+    });
+
+    for (const cmOnlyWal of [
+      { action: "  STATUS  " },
+      { action: '"status"' },
+      { operation: "checkpoint", mode: "full", db: "main" },
+      { action: "checkpoint", checkpoint_mode: "PASSIVE" },
+      { action: "status", schema: "", db: "main" },
+      { action: ["status"] },
+      { action: "status", schema: new Set(["main"]) },
+      new Map([
+        ["action", "checkpoint"],
+        ["checkpoint_mode", "truncate"],
+        ["alias", "main"],
+      ]),
+      new Set(["checkpoint", "restart", "main"]),
+      ["FULL", "checkpoint", "main"],
+      ["main", "checkpoint", "FULL"],
+      ["checkpoint", { schema: "main", mode: "FULL" }],
+    ]) {
+      expect(WalValidationSchema.safeParse(cmOnlyWal).success).toBe(false);
+    }
+
+    expect(WalCodeModeValidationSchema.parse({ action: "  STATUS  " })).toEqual({
+      action: "status",
+      checkpointMode: "PASSIVE",
+    });
+    expect(
+      WalCodeModeValidationSchema.parse({
+        operation: "checkpoint",
+        mode: "full",
+        db: "main",
+      }),
+    ).toEqual({
+      action: "checkpoint",
+      checkpointMode: "FULL",
+      schema: "main",
+    });
+    expect(
+      WalCodeModeValidationSchema.parse({
+        action: null,
+        operation: "status",
+        checkpointMode: null,
+        schema: null,
+      }),
+    ).toEqual({
+      action: "status",
+      checkpointMode: "PASSIVE",
+    });
+    expect(
+      WalCodeModeValidationSchema.parse(
         new Map([
           ["action", "checkpoint"],
           ["checkpoint_mode", "truncate"],
@@ -312,24 +451,33 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       schema: "main",
     });
     expect(
-      WalValidationSchema.parse(new Set(["checkpoint", "restart", "main"])),
+      WalCodeModeValidationSchema.parse(
+        new Set(["checkpoint", "restart", "main"]),
+      ),
     ).toEqual({
       action: "checkpoint",
       checkpointMode: "RESTART",
       schema: "main",
     });
-    expect(WalValidationSchema.parse(["FULL", "checkpoint", "main"])).toEqual({
-      action: "checkpoint",
-      checkpointMode: "FULL",
-      schema: "main",
-    });
-    expect(WalValidationSchema.parse(["main", "checkpoint", "FULL"])).toEqual({
+    expect(
+      WalCodeModeValidationSchema.parse(["FULL", "checkpoint", "main"]),
+    ).toEqual({
       action: "checkpoint",
       checkpointMode: "FULL",
       schema: "main",
     });
     expect(
-      WalValidationSchema.parse(["checkpoint", { schema: "main", mode: "FULL" }]),
+      WalCodeModeValidationSchema.parse(["main", "checkpoint", "FULL"]),
+    ).toEqual({
+      action: "checkpoint",
+      checkpointMode: "FULL",
+      schema: "main",
+    });
+    expect(
+      WalCodeModeValidationSchema.parse([
+        "checkpoint",
+        { schema: "main", mode: "FULL" },
+      ]),
     ).toEqual({
       action: "checkpoint",
       checkpointMode: "FULL",
@@ -337,7 +485,7 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
     });
   });
 
-  it("rejects non-plain, null/undefined/primitive, dirty container, Symbol, __proto__, and oversized inputs on WalValidationSchema", () => {
+  it("rejects non-plain, null/undefined/primitive, dirty container, Symbol, __proto__, and oversized inputs on Wal schemas", () => {
     const withOwnProto = Object.defineProperty({}, "__proto__", {
       value: { polluted: true },
       enumerable: true,
@@ -404,6 +552,10 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       expect(
         WalValidationSchema.safeParse(bad).success,
         `Expected WalValidationSchema to reject ${String(bad)}`,
+      ).toBe(false);
+      expect(
+        WalCodeModeValidationSchema.safeParse(bad).success,
+        `Expected WalCodeModeValidationSchema to reject ${String(bad)}`,
       ).toBe(false);
     }
   });
@@ -555,8 +707,48 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
       await callMcp("sqlite_reindex", { target: null, schema: null }),
     ).toMatchObject({ success: true, sql: "REINDEX" });
     expect(
-      await callMcp("sqlite_reindex", { target: "", table: "test_orders" }),
+      await callMcp("sqlite_reindex", { target: "test_orders", table: "" }),
     ).toMatchObject({ success: true, sql: 'REINDEX "test_orders"' });
+
+    // Direct MCP gating: blank canonical override, swapped (schema, target), outer-quoted splitting
+    expect(
+      await callMcp("sqlite_reindex", { target: "", table: "test_orders" }),
+    ).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+      category: "validation",
+    });
+    expect(
+      await callMcp("sqlite_reindex", {
+        target: "test_orders",
+        schema: "",
+        db: "main",
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+      category: "validation",
+    });
+    expect(
+      await callMcp("sqlite_reindex", {
+        target: "main",
+        schema: "test_orders",
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "DATABASE_NOT_FOUND",
+      category: "resource",
+      details: expect.objectContaining({
+        resourceName: "test_orders",
+      }),
+    });
+    expect(
+      await callMcp("sqlite_reindex", { target: '"main.test_orders"' }),
+    ).toMatchObject({
+      success: false,
+      code: "RESOURCE_NOT_FOUND",
+      category: "resource",
+    });
 
     // Structured handler errors (including recoverable: false on empty target)
     expect(await callMcp("sqlite_reindex", { target: "" })).toMatchObject({
@@ -654,8 +846,15 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
     ).toMatchObject({ success: true, journalMode: "wal" });
     expect(
       await callMcp("sqlite_wal", {
-        action: "  STATUS  ",
+        action: "status",
         database: '"main"',
+      }),
+    ).toMatchObject({ success: true, journalMode: "wal" });
+    expect(
+      await callMcp("sqlite_wal", {
+        action: "status",
+        schema: "main",
+        db: "",
       }),
     ).toMatchObject({ success: true, journalMode: "wal" });
     expect(
@@ -684,7 +883,7 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
     expect(
       await callMcp("sqlite_wal", {
         action: "checkpoint",
-        mode: "truncate",
+        mode: "TRUNCATE",
         alias: "main",
       }),
     ).toMatchObject({ success: true });
@@ -695,6 +894,22 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
         schema: null,
       }),
     ).toMatchObject({ success: true });
+
+    // Direct MCP gating rejects Code-Mode-only enum case/whitespace/quotes, snake_case, blank canonical, and mode-as-schema fallback
+    for (const directBad of [
+      { action: "  STATUS  ", database: '"main"' },
+      { action: '"status"' },
+      { action: "checkpoint", mode: "truncate", alias: "main" },
+      { action: "checkpoint", checkpoint_mode: "PASSIVE" },
+      { action: "checkpoint", mode: "mem_aux" },
+      { action: "status", schema: "", db: "main" },
+    ]) {
+      expect(await callMcp("sqlite_wal", directBad)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+    }
 
     // Transition WAL -> DELETE -> WAL
     expect(
@@ -818,11 +1033,23 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
     if (!walTool) return;
 
     const ctx = { timestamp: new Date(), requestId: "req-1" };
+    const cmCtx = { timestamp: new Date(), requestId: "req-cm", isCodeMode: true };
 
-    // Valid Code Mode positional mode -> attached DB fallback
-    const attResult = await walTool.handler(
+    // Direct MCP rejects attached-DB mode fallback literally
+    const directModeErr = await walTool.handler(
       { action: "checkpoint", mode: "mem_aux" },
       ctx,
+    );
+    expect(directModeErr).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+      recoverable: false,
+    });
+
+    // Code Mode retains positional mode -> attached DB fallback
+    const attResult = await walTool.handler(
+      { action: "checkpoint", mode: "mem_aux" },
+      cmCtx,
     );
     expect(attResult).toMatchObject({
       success: false,
@@ -884,7 +1111,30 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
       success: true,
       sql: "REINDEX",
     });
+    expect(
+      await api.admin.reindex({ target: "main", schema: "test_orders" }),
+    ).toMatchObject({
+      success: true,
+      sql: 'REINDEX "main"."test_orders"',
+    });
+    expect(
+      await api.admin.reindex({ target: '"main.test_orders"' }),
+    ).toMatchObject({
+      success: true,
+      sql: 'REINDEX "main"."test_orders"',
+    });
     expect(await api.admin.wal("status")).toMatchObject({
+      success: true,
+      journalMode: "wal",
+    });
+    expect(
+      await api.admin.wal({
+        action: "checkpoint",
+        checkpoint_mode: "truncate",
+        schema: "",
+        db: "main",
+      }),
+    ).toMatchObject({
       success: true,
       journalMode: "wal",
     });
@@ -900,6 +1150,16 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
       success: true,
       journalMode: "wal",
     });
+    expect(await adminApi.wal("  STATUS  ")).toMatchObject({
+      success: true,
+      journalMode: "wal",
+    });
+    expect(
+      await adminApi.wal(new Map([["action", "status"]])),
+    ).toMatchObject({
+      success: true,
+      journalMode: "wal",
+    });
     expect(await adminApi.wal("enable")).toMatchObject({
       success: false,
       error: expect.stringMatching(/read-?only/i),
@@ -909,6 +1169,18 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
       error: expect.stringMatching(/read-?only/i),
     });
     expect(await adminApi.wal("checkpoint")).toMatchObject({
+      success: false,
+      error: expect.stringMatching(/read-?only/i),
+    });
+    expect(
+      await adminApi.wal({ action: "checkpoint", checkpoint_mode: "PASSIVE" }),
+    ).toMatchObject({
+      success: false,
+      error: expect.stringMatching(/read-?only/i),
+    });
+    expect(
+      await adminApi.wal(new Map([["action", "checkpoint"]])),
+    ).toMatchObject({
       success: false,
       error: expect.stringMatching(/read-?only/i),
     });

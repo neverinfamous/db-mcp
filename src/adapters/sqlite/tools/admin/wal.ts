@@ -18,6 +18,7 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
+  WalCodeModeValidationSchema,
   WalOutputSchema,
   WalSchema,
   WalValidationSchema,
@@ -32,8 +33,8 @@ import { extractSafeAdminRecord } from "../../schemas/admin/reindex-wal-preproce
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 import {
   getAttachedDatabaseNames,
@@ -57,122 +58,131 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: WalOutputSchema,
     requiredScopes: ["admin"],
     annotations: admin("WAL Management"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let resolvedSchema: string | undefined;
       try {
         const start = Date.now();
-        let normalizedParams: unknown = params;
-        if (isMapValue(params)) {
-          normalizedParams = extractSafeAdminRecord(params);
-        } else if (
-          isRecord(params) &&
-          !Array.isArray(params) &&
-          !isSetValue(params)
-        ) {
-          normalizedParams = extractSafeAdminRecord(params);
-        }
-        const unwrapSingleStr = (v: unknown): string | undefined => {
-          let item: unknown = v;
-          if (isSetValue(v)) {
-            if (!hasExtraContainerProperties(v, false)) {
-              const arr = Array.from(v);
-              if (arr.length === 1) {
-                item = arr[0];
+        let input;
+        if (isCodeMode) {
+          // [INVARIANT] Gate Code Mode container/quote/case-folding/snake_case/
+          // attached-DB mode fallback heuristics behind context.isCodeMode === true
+          // so direct MCP calls validate literally.
+          let normalizedParams: unknown = params;
+          if (isMapValue(params)) {
+            normalizedParams = extractSafeAdminRecord(params);
+          } else if (
+            isRecord(params) &&
+            !Array.isArray(params) &&
+            !isSetValue(params)
+          ) {
+            normalizedParams = extractSafeAdminRecord(params);
+          }
+          const unwrapSingleStr = (v: unknown): string | undefined => {
+            let item: unknown = v;
+            if (isSetValue(v)) {
+              if (!hasExtraContainerProperties(v, false)) {
+                const arr = Array.from(v);
+                if (arr.length === 1) {
+                  item = arr[0];
+                }
+              }
+            } else if (isUnknownArray(v)) {
+              if (!hasExtraContainerProperties(v, true) && v.length === 1) {
+                item = v[0];
               }
             }
-          } else if (isUnknownArray(v)) {
-            if (!hasExtraContainerProperties(v, true) && v.length === 1) {
-              item = v[0];
-            }
-          }
-          return typeof item === "string" && item.trim() !== ""
-            ? item
-            : undefined;
-        };
-        if (
-          isPlainZeroArgObject(normalizedParams) &&
-          Object.getOwnPropertySymbols(normalizedParams).length === 0 &&
-          !Object.prototype.hasOwnProperty.call(normalizedParams, "__proto__")
-        ) {
-          const rawAction =
-            ("action" in normalizedParams
-              ? unwrapSingleStr(normalizedParams["action"])
-              : undefined) ??
-            ("operation" in normalizedParams
-              ? unwrapSingleStr(normalizedParams["operation"])
-              : undefined);
-          const hasNonEmptyStr = (obj: object, key: string): boolean => {
-            if (!(key in obj)) return false;
-            const v: unknown = Reflect.get(obj, key);
-            const strVal = unwrapSingleStr(v);
-            return strVal !== undefined
-              ? true
-              : typeof v !== "string" &&
-                  !Array.isArray(v) &&
-                  !isSetValue(v) &&
-                  v !== undefined &&
-                  v !== null;
+            return typeof item === "string" && item.trim() !== ""
+              ? item
+              : undefined;
           };
-          const hasExplicitSchema =
-            hasNonEmptyStr(normalizedParams, "schema") ||
-            hasNonEmptyStr(normalizedParams, "database") ||
-            hasNonEmptyStr(normalizedParams, "db") ||
-            hasNonEmptyStr(normalizedParams, "alias");
-          const modeVal =
-            "checkpointMode" in normalizedParams
-              ? unwrapSingleStr(normalizedParams["checkpointMode"])
-              : undefined;
-          const snakeModeVal =
-            modeVal === undefined && "checkpoint_mode" in normalizedParams
-              ? unwrapSingleStr(normalizedParams["checkpoint_mode"])
-              : undefined;
-          const rawMode =
-            modeVal ??
-            snakeModeVal ??
-            ("mode" in normalizedParams
-              ? unwrapSingleStr(normalizedParams["mode"])
-              : undefined);
           if (
-            rawAction !== undefined &&
-            unquoteIdentifier(rawAction.trim()).trim().toLowerCase() ===
-              "checkpoint" &&
-            !hasExplicitSchema &&
-            typeof rawMode === "string"
+            isPlainZeroArgObject(normalizedParams) &&
+            Object.getOwnPropertySymbols(normalizedParams).length === 0 &&
+            !Object.prototype.hasOwnProperty.call(normalizedParams, "__proto__")
           ) {
-            const cleanCandidate = unquoteIdentifier(rawMode.trim()).trim();
+            const rawAction =
+              ("action" in normalizedParams
+                ? unwrapSingleStr(normalizedParams["action"])
+                : undefined) ??
+              ("operation" in normalizedParams
+                ? unwrapSingleStr(normalizedParams["operation"])
+                : undefined);
+            const hasNonEmptyStr = (obj: object, key: string): boolean => {
+              if (!(key in obj)) return false;
+              const v: unknown = Reflect.get(obj, key);
+              const strVal = unwrapSingleStr(v);
+              return strVal !== undefined
+                ? true
+                : typeof v !== "string" &&
+                    !Array.isArray(v) &&
+                    !isSetValue(v) &&
+                    v !== undefined &&
+                    v !== null;
+            };
+            const hasExplicitSchema =
+              hasNonEmptyStr(normalizedParams, "schema") ||
+              hasNonEmptyStr(normalizedParams, "database") ||
+              hasNonEmptyStr(normalizedParams, "db") ||
+              hasNonEmptyStr(normalizedParams, "alias");
+            const modeVal =
+              "checkpointMode" in normalizedParams
+                ? unwrapSingleStr(normalizedParams["checkpointMode"])
+                : undefined;
+            const snakeModeVal =
+              modeVal === undefined && "checkpoint_mode" in normalizedParams
+                ? unwrapSingleStr(normalizedParams["checkpoint_mode"])
+                : undefined;
+            const rawMode =
+              modeVal ??
+              snakeModeVal ??
+              ("mode" in normalizedParams
+                ? unwrapSingleStr(normalizedParams["mode"])
+                : undefined);
             if (
-              cleanCandidate !== "" &&
-              !VALID_CHECKPOINT_MODES.has(cleanCandidate.toUpperCase())
+              rawAction !== undefined &&
+              unquoteIdentifier(rawAction.trim()).trim().toLowerCase() ===
+                "checkpoint" &&
+              !hasExplicitSchema &&
+              typeof rawMode === "string"
             ) {
-              const dbNames = await getAttachedDatabaseNames(adapter);
-              const matchedDb = dbNames.find(
-                (n) => n.toLowerCase() === cleanCandidate.toLowerCase(),
-              );
-              if (matchedDb !== undefined) {
-                const clone = copySafePlainRecord(normalizedParams);
-                if (isRecord(clone)) {
-                  if (modeVal !== undefined) {
-                    Reflect.deleteProperty(clone, "checkpointMode");
-                  } else if (snakeModeVal !== undefined) {
-                    Reflect.deleteProperty(clone, "checkpoint_mode");
-                  } else {
-                    Reflect.deleteProperty(clone, "mode");
+              const cleanCandidate = unquoteIdentifier(rawMode.trim()).trim();
+              if (
+                cleanCandidate !== "" &&
+                !VALID_CHECKPOINT_MODES.has(cleanCandidate.toUpperCase())
+              ) {
+                const dbNames = await getAttachedDatabaseNames(adapter);
+                const matchedDb = dbNames.find(
+                  (n) => n.toLowerCase() === cleanCandidate.toLowerCase(),
+                );
+                if (matchedDb !== undefined) {
+                  const clone = copySafePlainRecord(normalizedParams);
+                  if (isRecord(clone)) {
+                    if (modeVal !== undefined) {
+                      Reflect.deleteProperty(clone, "checkpointMode");
+                    } else if (snakeModeVal !== undefined) {
+                      Reflect.deleteProperty(clone, "checkpoint_mode");
+                    } else {
+                      Reflect.deleteProperty(clone, "mode");
+                    }
+                    Object.defineProperty(clone, "schema", {
+                      value: matchedDb,
+                      enumerable: true,
+                      writable: true,
+                      configurable: true,
+                    });
+                    normalizedParams = clone;
                   }
-                  Object.defineProperty(clone, "schema", {
-                    value: matchedDb,
-                    enumerable: true,
-                    writable: true,
-                    configurable: true,
-                  });
-                  normalizedParams = clone;
                 }
               }
             }
           }
+          input = WalCodeModeValidationSchema.parse(normalizedParams);
+        } else {
+          input = WalValidationSchema.parse(params);
         }
-        const input = WalValidationSchema.parse(normalizedParams);
 
-        if (_context.readonly === true && input.action !== "status") {
+        if (context.readonly === true && input.action !== "status") {
           return createReadonlyViolationResponse("wal");
         }
 

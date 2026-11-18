@@ -8,8 +8,8 @@ import { z } from "zod";
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   ADMIN_SCH_KEYS,
@@ -182,26 +182,6 @@ export const walSchemaField = z.preprocess(
     .min(1, "Schema cannot be empty")
     .max(100, "Schema name exceeds maximum allowed length of 100 characters"),
 );
-
-/** Field preprocessor for MCP registration (`WalSchema`) — normalizes null -> undefined and enum casing. */
-export const coerceNullWalAction = (rawVal: unknown): unknown => {
-  if (rawVal === null || rawVal === undefined) {
-    return undefined;
-  }
-  return typeof rawVal === "string"
-    ? stripEnumQuotes(rawVal).toLowerCase()
-    : rawVal;
-};
-
-/** Field preprocessor for MCP registration (`WalSchema`) — normalizes null -> undefined and enum casing. */
-export const coerceNullWalCheckpointMode = (rawVal: unknown): unknown => {
-  if (rawVal === null || rawVal === undefined) {
-    return undefined;
-  }
-  return typeof rawVal === "string"
-    ? stripEnumQuotes(rawVal).toUpperCase()
-    : rawVal;
-};
 
 export const walCheckpointModeField = z.preprocess((rawVal) => {
   const val = unwrapScalarFieldOrRejectObject(rawVal, false);

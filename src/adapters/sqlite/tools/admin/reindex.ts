@@ -17,6 +17,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
+  ReindexCodeModeValidationSchema,
   ReindexOutputSchema,
   ReindexSchema,
   ReindexValidationSchema,
@@ -37,10 +38,16 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: ReindexOutputSchema,
     requiredScopes: ["admin"],
     annotations: admin("Reindex"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let resolvedTargetInput: string | undefined;
       try {
-        const input = ReindexValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/swapping/snake_case/blank-canonical
+        // heuristics behind context.isCodeMode === true so direct MCP calls
+        // validate literally.
+        const input = isCodeMode
+          ? ReindexCodeModeValidationSchema.parse(params)
+          : ReindexValidationSchema.parse(params);
         resolvedTargetInput = input.target;
         const start = Date.now();
 
@@ -74,6 +81,7 @@ export function createReindexTool(adapter: SqliteAdapter): ToolDefinition {
               adapter,
               input.target,
               input.schema,
+              isCodeMode,
             );
             targetSchema = resolved.targetSchema;
             actualTarget = resolved.actualTarget;

@@ -8,6 +8,7 @@ import {
 describe("Admin Tools - Reindex", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let cmTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -17,11 +18,16 @@ describe("Admin Tools - Reindex", () => {
     });
 
     tools = new Map();
+    cmTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const cmContext = { scopes: ["read", "write", "admin"], isCodeMode: true };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      cmTools.set(tool.name, (params) =>
+        tool.handler(params, cmContext as never),
+      );
     }
 
     await adapter.executeWriteQuery(
@@ -80,20 +86,36 @@ describe("Admin Tools - Reindex", () => {
       expect(res.details?.resourceName).toBe("nonexistent");
     });
 
-    it("should support table, tableName, tbl, table_name, index, indexName, index_name, and name aliases", async () => {
-      for (const key of ["table", "tableName", "tbl", "table_name", "name"]) {
+    it("should support documented target/index aliases in Direct MCP and gate snake_case aliases behind isCodeMode", async () => {
+      for (const key of ["table", "tableName", "tbl", "name"]) {
         const res = (await tools.get("sqlite_reindex")?.({
           [key]: "test_table",
         })) as { success: boolean; sql: string };
         expect(res.success).toBe(true);
         expect(res.sql).toBe('REINDEX "test_table"');
       }
-      for (const key of ["index", "indexName", "index_name"]) {
+      for (const key of ["index", "indexName"]) {
         const res = (await tools.get("sqlite_reindex")?.({
           [key]: "test_idx",
         })) as { success: boolean; sql: string };
         expect(res.success).toBe(true);
         expect(res.sql).toBe('REINDEX "test_idx"');
+      }
+      for (const [key, val] of [
+        ["table_name", "test_table"],
+        ["index_name", "test_idx"],
+      ] as const) {
+        const directErr = (await tools.get("sqlite_reindex")?.({
+          [key]: val,
+        })) as { success: boolean; code: string };
+        expect(directErr.success).toBe(false);
+        expect(directErr.code).toBe("VALIDATION_ERROR");
+
+        const cmOk = (await cmTools.get("sqlite_reindex")?.({
+          [key]: val,
+        })) as { success: boolean; sql: string };
+        expect(cmOk.success).toBe(true);
+        expect(cmOk.sql).toBe(`REINDEX "${val}"`);
       }
     });
 
@@ -300,7 +322,14 @@ describe("Admin Tools - Reindex", () => {
       await adapter.executeWriteQuery(
         'CREATE TABLE att_db."dot.tbl" (id INTEGER PRIMARY KEY, val TEXT)',
       );
-      const rSwappedDotted = (await tools.get("sqlite_reindex")?.({
+      const directSwappedErr = (await tools.get("sqlite_reindex")?.({
+        target: "att_db",
+        schema: "dot.tbl",
+      })) as { success: boolean; code: string };
+      expect(directSwappedErr.success).toBe(false);
+      expect(directSwappedErr.code).toBe("VALIDATION_ERROR");
+
+      const rSwappedDotted = (await cmTools.get("sqlite_reindex")?.({
         target: "att_db",
         schema: "dot.tbl",
       })) as { success: boolean; sql: string };
@@ -308,7 +337,14 @@ describe("Admin Tools - Reindex", () => {
       expect(rSwappedDotted.sql).toBe('REINDEX "att_db"."dot.tbl"');
       await adapter.rawQuery("DETACH DATABASE att_db");
 
-      const rSwappedMainDotted = (await tools.get("sqlite_reindex")?.({
+      const directSwappedMainErr = (await tools.get("sqlite_reindex")?.({
+        target: "main",
+        schema: "main.dot_reindex",
+      })) as { success: boolean; code: string };
+      expect(directSwappedMainErr.success).toBe(false);
+      expect(directSwappedMainErr.code).toBe("VALIDATION_ERROR");
+
+      const rSwappedMainDotted = (await cmTools.get("sqlite_reindex")?.({
         target: "main",
         schema: "main.dot_reindex",
       })) as { success: boolean; sql: string };
