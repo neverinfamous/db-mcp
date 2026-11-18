@@ -45,14 +45,14 @@ const DATE_ADD_COLUMN_ALIASES = [
   "field",
 ] as const;
 
-const DATE_ADD_LIMIT_ALIASES = [
+export const DATE_ADD_LIMIT_ALIASES = [
   "maxResults",
   "max_results",
   "maxRows",
   "max_rows",
 ] as const;
 
-const DATE_ADD_SELECT_ALIASES = [
+export const DATE_ADD_SELECT_ALIASES = [
   "select_columns",
   "returnColumns",
   "return_columns",
@@ -78,7 +78,7 @@ const DATE_ADD_DIRECT_KEYS: readonly string[] = [
   ...FILTER_DIRECT_KEYS,
 ];
 
-const buildDirectAliasMap = (
+export const buildDirectAliasMap = (
   aliasMap: Record<string, string>,
 ): Record<string, string> => {
   const directAliasMap: Record<string, string> = {};
@@ -93,7 +93,7 @@ const buildDirectAliasMap = (
 const TRUNCATE_DIRECT_ALIAS_MAP = buildDirectAliasMap(TRUNCATE_ALIAS_MAP);
 const DATE_ADD_DIRECT_ALIAS_MAP = buildDirectAliasMap(DATE_ADD_ALIAS_MAP);
 
-const prepareCleanDirectRecord = (
+export const prepareCleanDirectRecord = (
   rawVal: unknown,
   documentedKeys: readonly string[],
 ): Record<string, unknown> | symbol => {
@@ -113,7 +113,9 @@ const prepareCleanDirectRecord = (
   return omitNullishDocumentedKeys(safeObj, documentedKeys);
 };
 
-const foldDirectSchemaIntoTable = (resolved: Record<string, unknown>): void => {
+export const foldDirectSchemaIntoTable = (
+  resolved: Record<string, unknown>,
+): void => {
   // [INVARIANT] Fold valid non-blank `schema` into `table` literally (`allowSwappedMainTemp = false`).
   if (
     typeof resolved["schema"] === "string" &&

@@ -341,12 +341,12 @@ describe("Core Tools - Datetime", () => {
         'INSERT INTO "dot.diff_tbl" VALUES (1, 1735689600, 1735776000, \'epoch_row\')',
       );
 
-      // Test Unix epoch timestamps + columns array alias + single-string selectColumns + name alias
+      // Test Unix epoch timestamps + columns array alias + selectColumns array + name alias
       const resEpochDiff = (await tools.get("sqlite_date_diff")?.({
         name: "dot.diff_tbl",
         columns: ["end.ts", "start.ts"],
-        unit: "day",
-        selectColumns: "label.col",
+        unit: "days",
+        selectColumns: ["label.col"],
         filter: { "label.col": "epoch_row" },
       })) as {
         success: boolean;
@@ -356,6 +356,39 @@ describe("Core Tools - Datetime", () => {
       expect(resEpochDiff.rows).toHaveLength(1);
       expect(resEpochDiff.rows?.[0]?.["date_diff_result"]).toBe(1);
       expect(resEpochDiff.rows?.[0]?.["label.col"]).toBe("epoch_row");
+
+      // Direct MCP rejects unit aliases and string selectColumns; Code Mode accepts them
+      const resDirectDiffUnitErr = (await tools.get("sqlite_date_diff")?.({
+        name: "dot.diff_tbl",
+        columns: ["end.ts", "start.ts"],
+        unit: "day",
+      })) as { success: boolean; code?: string };
+      expect(resDirectDiffUnitErr.success).toBe(false);
+      expect(resDirectDiffUnitErr.code).toBe("VALIDATION_ERROR");
+
+      const resDirectDiffStrSelErr = (await tools.get("sqlite_date_diff")?.({
+        name: "dot.diff_tbl",
+        columns: ["end.ts", "start.ts"],
+        unit: "days",
+        selectColumns: "label.col",
+      })) as { success: boolean; code?: string };
+      expect(resDirectDiffStrSelErr.success).toBe(false);
+      expect(resDirectDiffStrSelErr.code).toBe("VALIDATION_ERROR");
+
+      const resCmEpochDiff = (await cmTools.get("sqlite_date_diff")?.({
+        name: "dot.diff_tbl",
+        columns: ["end.ts", "start.ts"],
+        unit: "day",
+        selectColumns: "label.col",
+        filter: { "label.col": "epoch_row" },
+      })) as {
+        success: boolean;
+        rows?: Record<string, unknown>[];
+      };
+      expect(resCmEpochDiff.success).toBe(true);
+      expect(resCmEpochDiff.rows).toHaveLength(1);
+      expect(resCmEpochDiff.rows?.[0]?.["date_diff_result"]).toBe(1);
+      expect(resCmEpochDiff.rows?.[0]?.["label.col"]).toBe("epoch_row");
 
       // Test Unix epoch timestamp in sqlite_date_add
       const resEpochAdd = (await tools.get("sqlite_date_add")?.({
@@ -552,9 +585,30 @@ describe("Core Tools - Datetime", () => {
         "2024-02-29 00:00:00",
       );
 
-      const resReturnColsAlias = (await tools.get("sqlite_date_diff")?.({
+      const resDirectReturnCols = (await tools.get("sqlite_date_diff")?.({
         table: "test_events_dt",
-         columns: ["2024-03-01 00:00:00", "dt"],
+        columns: ["2024-03-01 00:00:00", "dt"],
+        unit: "days",
+        conditions: { id: 1 },
+        returnColumns: ["id", "mode"],
+      })) as DateMathRes;
+      expect(resDirectReturnCols.success).toBe(true);
+      expect(resDirectReturnCols.rows?.[0]?.["mode"]).toBe("fast");
+      expect(resDirectReturnCols.rows?.[0]?.["date_diff_result"]).toBe(2);
+
+      const resDirectJsonRetErr = (await tools.get("sqlite_date_diff")?.({
+        table: "test_events_dt",
+        columns: ["2024-03-01 00:00:00", "dt"],
+        unit: "days",
+        conditions: { id: 1 },
+        returnColumns: '["id", "mode"]',
+      })) as { success: boolean; code?: string };
+      expect(resDirectJsonRetErr.success).toBe(false);
+      expect(resDirectJsonRetErr.code).toBe("VALIDATION_ERROR");
+
+      const resReturnColsAlias = (await cmTools.get("sqlite_date_diff")?.({
+        table: "test_events_dt",
+        columns: ["2024-03-01 00:00:00", "dt"],
         unit: "days",
         conditions: { id: 1 },
         returnColumns: '["id", "mode"]',
@@ -655,7 +709,31 @@ describe("Core Tools - Datetime", () => {
       expect(badSchemaCond.success).toBe(false);
       expect(badSchemaCond.code).toBe("COLUMN_NOT_FOUND");
 
-      const quotedCsvRes = (await tools.get("sqlite_date_diff")?.({
+      const quotedArrayRes = (await tools.get("sqlite_date_diff")?.({
+        table: "dt_edge",
+        column1: "end_dt",
+        column2: "start_dt",
+        unit: "hours",
+        selectColumns: ["col,with,comma", "dt_edge.rowid"],
+        conditions: [{ column: "dt_edge.rowid", operator: "=", value: "lit_rowid_1" }],
+      })) as { success: boolean; rows?: Record<string, unknown>[] };
+      expect(quotedArrayRes.success).toBe(true);
+      expect(quotedArrayRes.rows?.[0]?.["col,with,comma"]).toBe("c1");
+      expect(quotedArrayRes.rows?.[0]?.["dt_edge.rowid"]).toBe("lit_rowid_1");
+      expect(quotedArrayRes.rows?.[0]?.["date_diff_result"]).toBe(43);
+
+      const directCsvErr = (await tools.get("sqlite_date_diff")?.({
+        table: "dt_edge",
+        column1: "end_dt",
+        column2: "start_dt",
+        unit: "hours",
+        selectColumns: '"col,with,comma", "dt_edge.rowid"',
+        conditions: [{ column: "dt_edge.rowid", operator: "=", value: "lit_rowid_1" }],
+      })) as { success: boolean; code?: string };
+      expect(directCsvErr.success).toBe(false);
+      expect(directCsvErr.code).toBe("VALIDATION_ERROR");
+
+      const quotedCsvRes = (await cmTools.get("sqlite_date_diff")?.({
         table: "dt_edge",
         column1: "end_dt",
         column2: "start_dt",

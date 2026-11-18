@@ -16,6 +16,11 @@ import {
   convenienceTableFields,
 } from "./convenience.js";
 import {
+  DirectOptionalSchemaField,
+  directConvenienceTableFields,
+} from "./count-exists.js";
+import { preprocessEnableVersioningDirectInput } from "./date-diff-enable-versioning-direct-preprocess.js";
+import {
   INVALID_CORE_CONVENIENCE_INPUT,
   coerceOptionalCountBoolean,
   coerceOptionalRegistrationString,
@@ -40,6 +45,7 @@ export {
   preprocessCheckVersionInput,
   preprocessConditionalUpdateInput,
   preprocessDisableVersioningInput,
+  preprocessEnableVersioningDirectInput,
   preprocessEnableVersioningInput,
 };
 
@@ -50,11 +56,33 @@ export {
 /** MCP registration schema for `sqlite_enable_versioning`. */
 export const EnableVersioningSchema = z
   .object({
-    ...convenienceTableFields,
+    ...directConvenienceTableFields,
   })
   .strict();
 
-/** Canonical post-preprocessing schema for `sqlite_enable_versioning`. */
+/** Strict Direct MCP post-preprocessing schema for `sqlite_enable_versioning`. */
+export const EnableVersioningDirectPostPreprocessSchema = z
+  .object({
+    table: z
+      .string()
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      })
+      .describe("Name of the table to enable versioning for"),
+    schema: DirectOptionalSchemaField.describe(
+      "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
+    ),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_enable_versioning`. */
+export const EnableVersioningValidationSchema = z.preprocess(
+  preprocessEnableVersioningDirectInput,
+  EnableVersioningDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_enable_versioning`. */
 export const EnableVersioningPostPreprocessSchema = z
   .object({
     table: z
@@ -67,8 +95,8 @@ export const EnableVersioningPostPreprocessSchema = z
   })
   .strict();
 
-/** Handler-side validation schema for `sqlite_enable_versioning` with alias/container preprocessing. */
-export const EnableVersioningValidationSchema = z.preprocess(
+/** Code Mode handler-side validation schema for `sqlite_enable_versioning` with alias/container preprocessing. */
+export const EnableVersioningCodeModeValidationSchema = z.preprocess(
   preprocessEnableVersioningInput,
   EnableVersioningPostPreprocessSchema,
 );

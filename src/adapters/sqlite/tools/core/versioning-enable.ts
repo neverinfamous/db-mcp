@@ -14,10 +14,13 @@ import {
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
 import { isSpatialiteSystemTable } from "../schema/system-filters.js";
+import type { z } from "zod";
 import {
+  EnableVersioningCodeModeValidationSchema,
   EnableVersioningSchema,
   EnableVersioningValidationSchema,
   EnableVersioningOutputSchema,
+  type EnableVersioningDirectPostPreprocessSchema,
 } from "../../schemas/core.js";
 import { preprocessVersioningParams } from "./versioning-helpers.js";
 
@@ -36,12 +39,18 @@ export function createEnableVersioningTool(
     outputSchema: EnableVersioningOutputSchema,
     requiredScopes: ["admin"],
     annotations: write("Enable Versioning"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      let input;
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
+      let input: z.infer<typeof EnableVersioningDirectPostPreprocessSchema>;
       try {
-        input = EnableVersioningValidationSchema.parse(
-          await preprocessVersioningParams(adapter, params),
-        );
+        // [INVARIANT] Gate Code Mode container/swapped-schema heuristics behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs deterministically.
+        const candidateParams = isCodeMode
+          ? await preprocessVersioningParams(adapter, params, false, true)
+          : params;
+        input = isCodeMode
+          ? EnableVersioningCodeModeValidationSchema.parse(candidateParams)
+          : EnableVersioningValidationSchema.parse(candidateParams);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }
@@ -49,12 +58,17 @@ export function createEnableVersioningTool(
       const validationError = await validateConvenienceTableExists(
         adapter,
         input.table,
+        isCodeMode,
       );
       if (validationError) return { ...validationError, sql: "" };
 
       let target: { safeTable: string; schema: string; table: string };
       try {
-        target = await resolveConvenienceTableTarget(adapter, input.table);
+        target = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sql: "" };
       }

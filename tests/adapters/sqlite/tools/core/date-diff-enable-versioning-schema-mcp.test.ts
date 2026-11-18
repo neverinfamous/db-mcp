@@ -13,9 +13,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  DateDiffCodeModeValidationSchema,
+  DateDiffDirectPostPreprocessSchema,
   DateDiffPostPreprocessSchema,
   DateDiffSchema,
   DateDiffValidationSchema,
+  EnableVersioningCodeModeValidationSchema,
+  EnableVersioningDirectPostPreprocessSchema,
   EnableVersioningPostPreprocessSchema,
   EnableVersioningSchema,
   EnableVersioningValidationSchema,
@@ -135,14 +139,31 @@ afterEach(() => {
 describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
   it("exposes pure top-level strict ZodObject JSON Schemas with descriptions and zero defaults", () => {
     expect(DateDiffSchema).toBeInstanceOf(z.ZodObject);
+    expect(DateDiffDirectPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(DateDiffPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(EnableVersioningSchema).toBeInstanceOf(z.ZodObject);
+    expect(EnableVersioningDirectPostPreprocessSchema).toBeInstanceOf(
+      z.ZodObject,
+    );
     expect(EnableVersioningPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
 
     const diffJson = z.toJSONSchema(DateDiffSchema, { io: "input" });
     expect(diffJson.additionalProperties).toBe(false);
     expect(diffJson.required).toBeUndefined();
     const diffProps = diffJson.properties ?? {};
+    expect(diffProps["unit"]).toMatchObject({
+      type: "string",
+      enum: ["days", "hours", "minutes", "seconds"],
+    });
+    expect(diffProps["limit"]).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: 1000,
+    });
+    expect(diffProps["selectColumns"]).toMatchObject({
+      type: "array",
+      items: { type: "string" },
+    });
     expect(Object.keys(diffProps).sort()).toEqual([
       "alias",
       "col1",
@@ -225,6 +246,25 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
       }
     }
 
+    const diffDirectPostJson = z.toJSONSchema(
+      DateDiffDirectPostPreprocessSchema,
+      {
+        io: "input",
+      },
+    );
+    expect(diffDirectPostJson.additionalProperties).toBe(false);
+    expect(Object.keys(diffDirectPostJson.properties ?? {}).sort()).toEqual([
+      "column1",
+      "column2",
+      "conditions",
+      "limit",
+      "schema",
+      "selectColumns",
+      "table",
+      "unit",
+      "whereClause",
+    ]);
+
     const diffPostJson = z.toJSONSchema(DateDiffPostPreprocessSchema, {
       io: "input",
     });
@@ -240,6 +280,19 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
       "whereClause",
     ]);
 
+    const verDirectPostJson = z.toJSONSchema(
+      EnableVersioningDirectPostPreprocessSchema,
+      {
+        io: "input",
+      },
+    );
+    expect(verDirectPostJson.additionalProperties).toBe(false);
+    expect(Object.keys(verDirectPostJson.properties ?? {}).sort()).toEqual([
+      "schema",
+      "table",
+    ]);
+    expect(verDirectPostJson.required).toEqual(["table"]);
+
     const verPostJson = z.toJSONSchema(EnableVersioningPostPreprocessSchema, {
       io: "input",
     });
@@ -250,8 +303,266 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
     expect(verPostJson.required).toEqual(["table"]);
   });
 
-  it("normalizes aliases, tuples, Sets, Maps, null/blank siblings, and qualified columns idempotently", () => {
-    const diffSamples: unknown[] = [
+  it("validates Direct MCP literally while gating Code Mode coercions, containers, and dotted inference behind *CodeModeValidationSchema", () => {
+    const directDiffSamples: unknown[] = [
+      {
+        tableName: "events",
+        endColumn: "end_ts",
+        startColumn: "start_ts",
+        unit: "hours",
+        maxResults: 10,
+        returnColumns: ["id", "name"],
+        where: "WHERE id > 0",
+      },
+      {
+        tbl: "events",
+        db: "main",
+        col_1: "end_ts",
+        col_2: "start_ts",
+        unit: "minutes",
+        max_rows: 5,
+        cols: ["id"],
+        condition: { id: 1 },
+      },
+      {
+        table: "events",
+        columns: ["end_ts", "start_ts"],
+        unit: "seconds",
+        where_clause: "id = 1",
+      },
+      {
+        table: "events",
+        tableName: "   ",
+        schema: null,
+        column_name_1: "end_ts",
+        column_name_2: "start_ts",
+        columns: ["id", "status"],
+        unit: "days",
+        selectColumns: null,
+        limit: null,
+      },
+    ];
+
+    for (const raw of directDiffSamples) {
+      const once = DateDiffValidationSchema.parse(raw);
+      const twice = DateDiffValidationSchema.parse(once);
+      expect(twice).toEqual(once);
+      expect(DateDiffSchema.parse(once)).toEqual(once);
+      expect(once.table.length).toBeGreaterThan(0);
+      expect(once.column1.length).toBeGreaterThan(0);
+      expect(once.column2.length).toBeGreaterThan(0);
+    }
+
+    expect(
+      DateDiffValidationSchema.parse({
+        table_name: "dot.test",
+        alias: "main",
+        columns: ["end_ts", "start_ts"],
+        unit: "days",
+        fields: ["id"],
+      }),
+    ).toEqual({
+      table: '"main"."dot.test"',
+      column1: "end_ts",
+      column2: "start_ts",
+      unit: "days",
+      limit: 50,
+      selectColumns: ["id"],
+    });
+
+    const directVerSamples: unknown[] = [
+      { tableName: "users" },
+      { table_name: "users", database: "main" },
+      { table: "users", tableName: "   ", schema: null },
+      { tbl: "dot.test", alias: "main" },
+    ];
+
+    for (const raw of directVerSamples) {
+      const once = EnableVersioningValidationSchema.parse(raw);
+      const twice = EnableVersioningValidationSchema.parse(once);
+      expect(twice).toEqual(once);
+      expect(EnableVersioningSchema.parse(once)).toEqual(once);
+      expect(once.table.length).toBeGreaterThan(0);
+    }
+
+    expect(
+      EnableVersioningValidationSchema.parse({
+        table_name: "dot.test",
+        alias: "main",
+      }),
+    ).toEqual({ table: '"main"."dot.test"' });
+
+    // Direct MCP rejects Code Mode containers, scalar coercions, unit aliases, CSV/JSON strings, blank overrides, and omitted table
+    for (const cmOnlyDiff of [
+      {
+        table: ["main", "events"],
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+      },
+      {
+        table: new Set(["events"]),
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+      },
+      new Map<string, unknown>([
+        ["name", "events"],
+        ["columns", ["end_ts", "start_ts"]],
+        ["unit", "hours"],
+      ]),
+      {
+        table: "events",
+        column1: ["end_ts"],
+        column2: "start_ts",
+        unit: "days",
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "HR",
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: '"DAYS"',
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        limit: "10",
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        limit: 5n,
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        selectColumns: "id, name",
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        cols: new Set(["id"]),
+      },
+      {
+        table: "events",
+        columns: "end_ts, start_ts",
+        unit: "days",
+      },
+      {
+        column1: "main.events.end_ts",
+        column2: "start_ts",
+        unit: "days",
+      },
+      {
+        table: "   ",
+        tableName: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+      },
+      {
+        table: "events",
+        schema: "",
+        db: "main",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+      },
+      {
+        table: "events",
+        column1: "   ",
+        col1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+      },
+      {
+        table: "events",
+        column1: "   ",
+        columns: ["end_ts", "start_ts"],
+        unit: "days",
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        whereClause: { id: 1 },
+      },
+    ]) {
+      expect(DateDiffValidationSchema.safeParse(cmOnlyDiff).success).toBe(
+        false,
+      );
+    }
+
+    for (const cmOnlyRegDiff of [
+      {
+        table: ["events"],
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "day",
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        limit: "10",
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        selectColumns: "id",
+      },
+    ]) {
+      expect(DateDiffSchema.safeParse(cmOnlyRegDiff).success).toBe(false);
+    }
+
+    for (const cmOnlyVer of [
+      { table: ["main", "users"] },
+      { table: new Set(["users"]) },
+      { tbl: ["users"], db: new Set(["main"]) },
+      new Map<string, unknown>([
+        ["tableName", "users"],
+        ["alias", "main"],
+      ]),
+      { table: "  ", name: "users" },
+      { table: "users", schema: "", db: "main" },
+    ]) {
+      expect(
+        EnableVersioningValidationSchema.safeParse(cmOnlyVer).success,
+      ).toBe(false);
+    }
+    expect(
+      EnableVersioningSchema.safeParse({ table: ["users"] }).success,
+    ).toBe(false);
+    expect(
+      EnableVersioningSchema.safeParse({ table: new Set(["users"]) }).success,
+    ).toBe(false);
+
+    // Code Mode schemas retain tuples, Sets, Maps, coercions, unit aliases, blank overrides, and qualified-column inference
+    const cmDiffSamples: unknown[] = [
       {
         tableName: "events",
         endColumn: "end_ts",
@@ -303,9 +614,9 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
       ]),
     ];
 
-    for (const raw of diffSamples) {
-      const once = DateDiffValidationSchema.parse(raw);
-      const twice = DateDiffValidationSchema.parse(once);
+    for (const raw of cmDiffSamples) {
+      const once = DateDiffCodeModeValidationSchema.parse(raw);
+      const twice = DateDiffCodeModeValidationSchema.parse(once);
       expect(twice).toEqual(once);
       expect(DateDiffSchema.parse(once)).toEqual(once);
       expect(once.table.length).toBeGreaterThan(0);
@@ -313,7 +624,7 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
       expect(once.column2.length).toBeGreaterThan(0);
     }
 
-    const pairedDiff = DateDiffValidationSchema.parse({
+    const pairedDiff = DateDiffCodeModeValidationSchema.parse({
       table: ["main", "events"],
       columns: '["end_ts", "start_ts"]',
       unit: "d",
@@ -324,7 +635,7 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
     expect(pairedDiff.unit).toBe("days");
     expect(pairedDiff.limit).toBe(50);
 
-    const inferredTwoDot = DateDiffValidationSchema.parse({
+    const inferredTwoDot = DateDiffCodeModeValidationSchema.parse({
       columns: ["events.end_ts", "events.start_ts"],
       unit: "hours",
     });
@@ -332,7 +643,7 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
     expect(inferredTwoDot.column1).toBe("events.end_ts");
     expect(inferredTwoDot.column2).toBe("events.start_ts");
 
-    const verSamples: unknown[] = [
+    const cmVerSamples: unknown[] = [
       { tableName: "users" },
       { table_name: "users", database: "main" },
       { name: ["users"], db: new Set(["main"]) },
@@ -345,16 +656,16 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
       ]),
     ];
 
-    for (const raw of verSamples) {
-      const once = EnableVersioningValidationSchema.parse(raw);
-      const twice = EnableVersioningValidationSchema.parse(once);
+    for (const raw of cmVerSamples) {
+      const once = EnableVersioningCodeModeValidationSchema.parse(raw);
+      const twice = EnableVersioningCodeModeValidationSchema.parse(once);
       expect(twice).toEqual(once);
       expect(EnableVersioningSchema.parse(once)).toEqual(once);
       expect(once.table.length).toBeGreaterThan(0);
     }
 
     expect(
-      EnableVersioningValidationSchema.parse({
+      EnableVersioningCodeModeValidationSchema.parse({
         table: ["main", "users"],
       }).table,
     ).toBe("main.users");
@@ -420,6 +731,13 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
         column1: "end_ts",
         column2: "start_ts",
         unit: "days",
+        limit: -0,
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
         limit: 1001,
       },
       {
@@ -472,6 +790,10 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
         DateDiffValidationSchema.safeParse(badDiff).success,
         "DateDiffValidationSchema should reject invalid input",
       ).toBe(false);
+      expect(
+        DateDiffCodeModeValidationSchema.safeParse(badDiff).success,
+        "DateDiffCodeModeValidationSchema should reject invalid input",
+      ).toBe(false);
     }
 
     for (const badVer of [
@@ -495,6 +817,10 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
       expect(
         EnableVersioningValidationSchema.safeParse(badVer).success,
         "EnableVersioningValidationSchema should reject invalid input",
+      ).toBe(false);
+      expect(
+        EnableVersioningCodeModeValidationSchema.safeParse(badVer).success,
+        "EnableVersioningCodeModeValidationSchema should reject invalid input",
       ).toBe(false);
     }
 
@@ -589,6 +915,53 @@ for (const backend of ["native", "wasm"] as const) {
           });
           expect(verBogus.isError).toBe(true);
 
+          // Code Mode coercions rejected at MCP boundary
+          for (const cmDiffArgs of [
+            {
+              table: "events",
+              column1: "end_ts",
+              column2: "start_ts",
+              unit: "day",
+            },
+            {
+              table: "events",
+              column1: "end_ts",
+              column2: "start_ts",
+              unit: "days",
+              limit: "1",
+            },
+            {
+              table: "events",
+              column1: "end_ts",
+              column2: "start_ts",
+              unit: "days",
+              selectColumns: "id, title",
+            },
+            {
+              table: "events",
+              columns: "end_ts, start_ts",
+              unit: "days",
+            },
+            {
+              table: ["events"],
+              column1: "end_ts",
+              column2: "start_ts",
+              unit: "days",
+            },
+          ]) {
+            const rejected = await client.callTool({
+              name: "sqlite_date_diff",
+              arguments: cmDiffArgs,
+            });
+            expect(rejected.isError).toBe(true);
+          }
+
+          const verTupleRejected = await client.callTool({
+            name: "sqlite_enable_versioning",
+            arguments: { table: ["events"] },
+          });
+          expect(verTupleRejected.isError).toBe(true);
+
           // Missing/blank required inputs reach handler and return structured VALIDATION_ERROR
           const diffEmpty = parseToolResponse(
             await client.callTool({
@@ -668,12 +1041,15 @@ for (const backend of ["native", "wasm"] as const) {
           "CREATE TABLE geometry_columns (f_table_name TEXT, srid INTEGER)",
         );
         await adapter.executeWriteQuery(
+          "CREATE TABLE strict_items (id INTEGER PRIMARY KEY, val TEXT) STRICT",
+        );
+        await adapter.executeWriteQuery(
           "CREATE VIEW events_v AS SELECT id, title FROM events",
         );
 
         const { client, close } = await createMcpPair(adapter);
         try {
-          // 1. sqlite_date_diff happy paths via MCP (columns pair, literals, conditions, selectColumns)
+          // 1. sqlite_date_diff happy paths via MCP (columns pair, literals, conditions, selectColumns, NULL)
           const diffHours = parseToolResponse(
             await client.callTool({
               name: "sqlite_date_diff",
@@ -695,25 +1071,26 @@ for (const backend of ["native", "wasm"] as const) {
             ],
           ).toBe(24);
 
-          const diffPairCsv = parseToolResponse(
+          const diffPairArr = parseToolResponse(
             await client.callTool({
               name: "sqlite_date_diff",
               arguments: {
                 table: "events",
-                columns: "end_ts, start_ts",
+                columns: ["end_ts", "start_ts"],
                 unit: "minutes",
                 whereClause: "id = 2",
               },
             }),
           );
-          expect(diffPairCsv["success"]).toBe(true);
+          expect(diffPairArr["success"]).toBe(true);
           expect(
-            (diffPairCsv["rows"] as Array<Record<string, unknown>>)[0]?.[
+            (diffPairArr["rows"] as Array<Record<string, unknown>>)[0]?.[
               "date_diff_result"
             ],
           ).toBe(750.5);
 
-          const diffSwappedSchema = parseToolResponse(
+          // Direct MCP rejects swapped (table, schema), omitted table, and empty schema
+          const diffSwappedSchemaErr = parseToolResponse(
             await client.callTool({
               name: "sqlite_date_diff",
               arguments: {
@@ -725,8 +1102,51 @@ for (const backend of ["native", "wasm"] as const) {
               },
             }),
           );
-          expect(diffSwappedSchema["success"]).toBe(true);
-          expect(diffSwappedSchema["count"]).toBe(1);
+          expect(diffSwappedSchemaErr["success"]).toBe(false);
+          expect(diffSwappedSchemaErr["code"]).toBe("TABLE_NOT_FOUND");
+
+          const diffSwappedPairErr = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_date_diff",
+              arguments: {
+                table: "main",
+                schema: "events",
+                column1: "end_ts",
+                column2: "start_ts",
+                unit: "days",
+              },
+            }),
+          );
+          expect(diffSwappedPairErr["success"]).toBe(false);
+          expect(diffSwappedPairErr["code"]).toBe("TABLE_NOT_FOUND");
+
+          const diffOmittedTableErr = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_date_diff",
+              arguments: {
+                column1: "events.end_ts",
+                column2: "events.start_ts",
+                unit: "days",
+              },
+            }),
+          );
+          expect(diffOmittedTableErr["success"]).toBe(false);
+          expect(diffOmittedTableErr["code"]).toBe("VALIDATION_ERROR");
+
+          const diffEmptySchemaErr = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_date_diff",
+              arguments: {
+                table: "events",
+                schema: "",
+                column1: "end_ts",
+                column2: "start_ts",
+                unit: "days",
+              },
+            }),
+          );
+          expect(diffEmptySchemaErr["success"]).toBe(false);
+          expect(diffEmptySchemaErr["code"]).toBe("VALIDATION_ERROR");
 
           const diffEmptyRows = parseToolResponse(
             await client.callTool({
@@ -758,7 +1178,7 @@ for (const backend of ["native", "wasm"] as const) {
           expect(diffBadTable["success"]).toBe(false);
           expect(diffBadTable["code"]).toBe("TABLE_NOT_FOUND");
 
-          // 2. sqlite_enable_versioning happy paths & system table / view guards
+          // 2. sqlite_enable_versioning happy paths, STRICT table, Direct vs Code Mode isolation, and system/view guards
           const verDot = parseToolResponse(
             await client.callTool({
               name: "sqlite_enable_versioning",
@@ -784,6 +1204,46 @@ for (const backend of ["native", "wasm"] as const) {
             }),
           );
           expect(verWithoutRowid["success"]).toBe(true);
+
+          const verStrict = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_enable_versioning",
+              arguments: { table: "strict_items" },
+            }),
+          );
+          expect(verStrict["success"]).toBe(true);
+          expect(verStrict["alreadyEnabled"]).toBe(false);
+
+          // Direct MCP rejects swapped (table, schema), swapped dotted table.schema, and empty schema
+          const verSwappedSchemaErr = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_enable_versioning",
+              arguments: { table: "main", schema: "events" },
+            }),
+          );
+          expect(verSwappedSchemaErr["success"]).toBe(false);
+          expect(verSwappedSchemaErr["code"]).toBe("TABLE_NOT_FOUND");
+          expect(verSwappedSchemaErr["sql"]).toBe("");
+
+          const verSwappedDotErr = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_enable_versioning",
+              arguments: { table: "events.main" },
+            }),
+          );
+          expect(verSwappedDotErr["success"]).toBe(false);
+          expect(verSwappedDotErr["code"]).toBe("TABLE_NOT_FOUND");
+          expect(verSwappedDotErr["sql"]).toBe("");
+
+          const verEmptySchemaErr = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_enable_versioning",
+              arguments: { table: "events", schema: "" },
+            }),
+          );
+          expect(verEmptySchemaErr["success"]).toBe(false);
+          expect(verEmptySchemaErr["code"]).toBe("VALIDATION_ERROR");
+          expect(verEmptySchemaErr["sql"]).toBe("");
 
           for (const protectedTbl of [
             "sqlite_master",
@@ -852,7 +1312,7 @@ for (const backend of ["native", "wasm"] as const) {
             expect(vRes["sql"]).toBe("");
           }
 
-          // 4. Code Mode parity
+          // 4. Code Mode parity (positional, swapped schema/table, unit aliases, CSV/JSON strings)
           const api = createSqliteApi(toolDefs, ctx);
           const cmDiff = (await api.core["diffDate"]?.(
             "events",
@@ -867,10 +1327,34 @@ for (const backend of ["native", "wasm"] as const) {
             ],
           ).toBe(24);
 
+          const cmDiffSwapped = (await api.core["dateDiff"]?.({
+            table: "main",
+            col_1: "events.end_ts",
+            col_2: "events.start_ts",
+            unit: "day",
+            limit: "1",
+            selectColumns: "id, title",
+          })) as Record<string, unknown>;
+          expect(cmDiffSwapped["success"]).toBe(true);
+          expect(cmDiffSwapped["count"]).toBe(1);
+
           const cmVer = (await api.core["enableVersioning"]?.(
             "events",
           )) as Record<string, unknown>;
           expect(cmVer["success"]).toBe(true);
+
+          const cmVerSwapped = (await api.core["enableVersioning"]?.({
+            table: "main",
+            schema: "events",
+          })) as Record<string, unknown>;
+          expect(cmVerSwapped["success"]).toBe(true);
+          expect(cmVerSwapped["alreadyEnabled"]).toBe(true);
+
+          const cmVerSwappedDot = (await api.core["enableVersioning"]?.({
+            table: "events.main",
+          })) as Record<string, unknown>;
+          expect(cmVerSwappedDot["success"]).toBe(true);
+          expect(cmVerSwappedDot["alreadyEnabled"]).toBe(true);
         } finally {
           await close();
         }

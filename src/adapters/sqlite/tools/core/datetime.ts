@@ -11,10 +11,12 @@ import {
   DateAddCodeModeValidationSchema,
   DateAddSchema,
   DateAddValidationSchema,
+  DateDiffCodeModeValidationSchema,
   DateDiffSchema,
   DateDiffValidationSchema,
   DateMathOutputSchema,
   type DateAddDirectPostPreprocessSchema,
+  type DateDiffDirectPostPreprocessSchema,
 } from "../../schemas/core.js";
 import { validateConvenienceTableExists } from "./convenience-schemas.js";
 import { normalizeConvenienceConditions } from "./convenience.js";
@@ -150,19 +152,29 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: DateMathOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Date/Time Diff"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      let input;
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
+      let input: z.infer<typeof DateDiffDirectPostPreprocessSchema>;
       try {
-        input = DateDiffValidationSchema.parse(
-          await preprocessDateMathParams(adapter, params),
-        );
+        // [INVARIANT] Gate Code Mode container/swapped-schema/omitted-table/scalar
+        // coercions behind context.isCodeMode === true so Direct MCP validates literally.
+        const candidateParams = isCodeMode
+          ? await preprocessDateMathParams(adapter, params)
+          : params;
+        input = isCodeMode
+          ? DateDiffCodeModeValidationSchema.parse(candidateParams)
+          : DateDiffValidationSchema.parse(candidateParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
 
       const { table, column1, column2, unit, limit, selectColumns } = input;
 
-      const tableError = await validateConvenienceTableExists(adapter, table);
+      const tableError = await validateConvenienceTableExists(
+        adapter,
+        table,
+        isCodeMode,
+      );
       if (tableError) return tableError;
 
       let target: { safeTable: string; schema: string; table: string };
@@ -177,6 +189,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
           [column1, column2],
           selectColumns,
           input.conditions,
+          isCodeMode,
         );
         target = ctx.target;
         selectCols = ctx.selectCols;
