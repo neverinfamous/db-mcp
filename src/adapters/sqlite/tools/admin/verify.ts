@@ -23,6 +23,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { rowNumber } from "../../../../utils/row-accessors.js";
 import {
+  VerifyBackupCodeModeValidationSchema,
   VerifyBackupOutputSchema,
   VerifyBackupSchema,
   VerifyBackupValidationSchema,
@@ -43,10 +44,15 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: VerifyBackupOutputSchema,
     requiredScopes: ["admin"],
     annotations: adminFs("Verify Backup"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
       try {
-        input = VerifyBackupValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/quote/snake_case heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? VerifyBackupCodeModeValidationSchema.parse(params)
+          : VerifyBackupValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), backupPath: "" };
       }

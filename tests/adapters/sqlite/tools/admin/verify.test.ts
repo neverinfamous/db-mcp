@@ -25,7 +25,9 @@ import {
   createIndexStatsTool,
 } from "../../../../../src/adapters/sqlite/tools/admin/verify.js";
 import {
+  RestoreCodeModeValidationSchema,
   RestoreValidationSchema,
+  VerifyBackupCodeModeValidationSchema,
   VerifyBackupValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
 import { normalizeParams } from "../../../../../src/codemode/normalization/index.js";
@@ -202,7 +204,7 @@ describe("createVerifyBackupTool", () => {
 
   it("should coerce quoted booleans, snake_case aliases, and Code Mode positional permutations for restore and verifyBackup", () => {
     expect(
-      RestoreValidationSchema.parse({
+      RestoreCodeModeValidationSchema.parse({
         source_path: "/tmp/backup.db",
         allow_triggers: '"true"',
       }),
@@ -211,7 +213,7 @@ describe("createVerifyBackupTool", () => {
       allowTriggers: true,
     });
     expect(
-      RestoreValidationSchema.parse({
+      RestoreCodeModeValidationSchema.parse({
         backup_path: "/tmp/backup.db",
         allowTriggers: "'0'",
       }),
@@ -220,7 +222,7 @@ describe("createVerifyBackupTool", () => {
       allowTriggers: false,
     });
     expect(
-      VerifyBackupValidationSchema.parse({
+      VerifyBackupCodeModeValidationSchema.parse({
         backup_path: '"/tmp/backup.db"',
         source_path: null,
       }),
@@ -228,8 +230,26 @@ describe("createVerifyBackupTool", () => {
       backupPath: "/tmp/backup.db",
     });
 
+    // Direct MCP validation rejects snake_case, containers, and coerced booleans
     expect(
-      RestoreValidationSchema.parse(
+      RestoreValidationSchema.safeParse({
+        source_path: "/tmp/backup.db",
+      }).success,
+    ).toBe(false);
+    expect(
+      RestoreValidationSchema.safeParse({
+        sourcePath: "/tmp/backup.db",
+        allowTriggers: '"true"',
+      }).success,
+    ).toBe(false);
+    expect(
+      VerifyBackupValidationSchema.safeParse({
+        backup_path: "/tmp/backup.db",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      RestoreCodeModeValidationSchema.parse(
         normalizeParams("restore", ['"true"', "/tmp/backup.db"], "admin"),
       ),
     ).toEqual({
@@ -237,7 +257,7 @@ describe("createVerifyBackupTool", () => {
       allowTriggers: true,
     });
     expect(
-      RestoreValidationSchema.parse(
+      RestoreCodeModeValidationSchema.parse(
         normalizeParams("restore", ["/tmp/backup.db", '"true"'], "admin"),
       ),
     ).toEqual({
@@ -245,7 +265,7 @@ describe("createVerifyBackupTool", () => {
       allowTriggers: true,
     });
     expect(
-      RestoreValidationSchema.parse(
+      RestoreCodeModeValidationSchema.parse(
         normalizeParams(
           "restore",
           [{ allowTriggers: true }, "/tmp/backup.db"],
@@ -257,21 +277,21 @@ describe("createVerifyBackupTool", () => {
       allowTriggers: true,
     });
     expect(
-      VerifyBackupValidationSchema.parse(
+      VerifyBackupCodeModeValidationSchema.parse(
         normalizeParams("verifyBackup", [{}, "/tmp/backup.db"], "admin"),
       ),
     ).toEqual({
       backupPath: "/tmp/backup.db",
     });
     expect(
-      VerifyBackupValidationSchema.parse(
+      VerifyBackupCodeModeValidationSchema.parse(
         normalizeParams("verifyBackup", ["", "/tmp/backup.db"], "admin"),
       ),
     ).toEqual({
       backupPath: "/tmp/backup.db",
     });
     expect(
-      VerifyBackupValidationSchema.parse(
+      VerifyBackupCodeModeValidationSchema.parse(
         normalizeParams(
           "verifyBackup",
           [{ backupPath: "/tmp/backup.db" }, undefined],
@@ -282,7 +302,7 @@ describe("createVerifyBackupTool", () => {
       backupPath: "/tmp/backup.db",
     });
     expect(
-      VerifyBackupValidationSchema.parse(
+      VerifyBackupCodeModeValidationSchema.parse(
         normalizeParams(
           "verifyBackup",
           [new Map([["backup_path", "/tmp/backup.db"]])],
@@ -293,14 +313,14 @@ describe("createVerifyBackupTool", () => {
       backupPath: "/tmp/backup.db",
     });
     expect(
-      VerifyBackupValidationSchema.parse(
+      VerifyBackupCodeModeValidationSchema.parse(
         normalizeParams("verifyBackup", [new Set(["/tmp/backup.db"])], "admin"),
       ),
     ).toEqual({
       backupPath: "/tmp/backup.db",
     });
     expect(
-      RestoreValidationSchema.parse(
+      RestoreCodeModeValidationSchema.parse(
         normalizeParams(
           "restore",
           [new Map<string, unknown>([["source_path", "/tmp/backup.db"], ["allow_triggers", "yes"]])],
@@ -312,7 +332,7 @@ describe("createVerifyBackupTool", () => {
       allowTriggers: true,
     });
     expect(
-      RestoreValidationSchema.parse(
+      RestoreCodeModeValidationSchema.parse(
         normalizeParams("restore", [new Set(["/tmp/backup.db"])], "admin"),
       ),
     ).toEqual({
@@ -320,7 +340,7 @@ describe("createVerifyBackupTool", () => {
       allowTriggers: false,
     });
     expect(
-      RestoreValidationSchema.parse(
+      RestoreCodeModeValidationSchema.parse(
         normalizeParams("restore", [["/tmp/backup.db", "on"]], "admin"),
       ),
     ).toEqual({
@@ -328,7 +348,7 @@ describe("createVerifyBackupTool", () => {
       allowTriggers: true,
     });
     expect(
-      RestoreValidationSchema.parse(
+      RestoreCodeModeValidationSchema.parse(
         normalizeParams(
           "restore",
           ["/tmp/backup.db", undefined, true],
@@ -340,7 +360,7 @@ describe("createVerifyBackupTool", () => {
       allowTriggers: true,
     });
     expect(
-      RestoreValidationSchema.parse(
+      RestoreCodeModeValidationSchema.parse(
         normalizeParams(
           "restore",
           [{ sourcePath: "/tmp/backup.db" }, undefined],

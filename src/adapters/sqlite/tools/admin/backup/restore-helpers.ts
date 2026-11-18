@@ -41,6 +41,15 @@ export function stripSqlCommentsAndLiterals(
 }
 
 /**
+ * Determine whether a `sqlite_master.sql` DDL string defines a virtual table.
+ */
+export function isVirtualTableDdl(sql: string): boolean {
+  if (!sql) return false;
+  const cleanSql = stripSqlCommentsAndLiterals(sql, true).trim();
+  return /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(cleanSql);
+}
+
+/**
  * Validate DDL to prevent execution of unauthorized or destructive statements
  * during restore operations.
  */

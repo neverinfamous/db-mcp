@@ -15,7 +15,13 @@ import {
   OptionalAdminString,
   preprocessBackupInput,
 } from "./backup-analyze-preprocess.js";
-import { OptionalOptimizeBoolean } from "./integrity-optimize-preprocess.js";
+import { OptionalAdminBoolean } from "./integrity-optimize-direct-preprocess.js";
+import {
+  preprocessRestoreDirectInput,
+  preprocessVerifyBackupDirectInput,
+  restoreDirectPathField,
+  verifyDirectPathField,
+} from "./restore-verify-direct-preprocess.js";
 import {
   preprocessRestoreInput,
   preprocessVerifyBackupInput,
@@ -96,11 +102,51 @@ export const RestoreSchema = z
     source: OptionalAdminString.describe("Alias for sourcePath"),
     from: OptionalAdminString.describe("Alias for sourcePath"),
     backup: OptionalAdminString.describe("Alias for sourcePath"),
-    allowTriggers: OptionalOptimizeBoolean.describe(
+    allowTriggers: OptionalAdminBoolean.describe(
       "If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted.",
     ),
   })
   .strict();
+
+export const RestoreDirectPostPreprocessSchema = z
+  .object({
+    sourcePath: restoreDirectPathField.describe(
+      "Path to backup file to restore from",
+    ),
+    backupPath: restoreDirectPathField
+      .optional()
+      .describe("Alias for sourcePath"),
+    targetPath: restoreDirectPathField
+      .optional()
+      .describe("Alias for sourcePath"),
+    outputPath: restoreDirectPathField
+      .optional()
+      .describe("Alias for sourcePath"),
+    filePath: restoreDirectPathField
+      .optional()
+      .describe("Alias for sourcePath"),
+    filepath: restoreDirectPathField
+      .optional()
+      .describe("Alias for sourcePath"),
+    path: restoreDirectPathField.optional().describe("Alias for sourcePath"),
+    file: restoreDirectPathField.optional().describe("Alias for sourcePath"),
+    source: restoreDirectPathField.optional().describe("Alias for sourcePath"),
+    from: restoreDirectPathField.optional().describe("Alias for sourcePath"),
+    backup: restoreDirectPathField.optional().describe("Alias for sourcePath"),
+    allowTriggers: z
+      .boolean()
+      .default(false)
+      .describe(
+        "If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted.",
+      ),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_restore`. */
+export const RestoreValidationSchema = z.preprocess(
+  preprocessRestoreDirectInput,
+  RestoreDirectPostPreprocessSchema,
+);
 
 export const RestorePostPreprocessSchema = z
   .object({
@@ -119,7 +165,8 @@ export const RestorePostPreprocessSchema = z
   })
   .strict();
 
-export const RestoreValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_restore`. */
+export const RestoreCodeModeValidationSchema = z.preprocess(
   preprocessRestoreInput,
   RestorePostPreprocessSchema,
 );
@@ -139,6 +186,37 @@ export const VerifyBackupSchema = z
   })
   .strict();
 
+export const VerifyBackupDirectPostPreprocessSchema = z
+  .object({
+    backupPath: verifyDirectPathField.describe("Path to backup file to verify"),
+    sourcePath: verifyDirectPathField
+      .optional()
+      .describe("Alias for backupPath"),
+    targetPath: verifyDirectPathField
+      .optional()
+      .describe("Alias for backupPath"),
+    outputPath: verifyDirectPathField
+      .optional()
+      .describe("Alias for backupPath"),
+    filePath: verifyDirectPathField
+      .optional()
+      .describe("Alias for backupPath"),
+    filepath: verifyDirectPathField
+      .optional()
+      .describe("Alias for backupPath"),
+    path: verifyDirectPathField.optional().describe("Alias for backupPath"),
+    file: verifyDirectPathField.optional().describe("Alias for backupPath"),
+    source: verifyDirectPathField.optional().describe("Alias for backupPath"),
+    backup: verifyDirectPathField.optional().describe("Alias for backupPath"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_verify_backup`. */
+export const VerifyBackupValidationSchema = z.preprocess(
+  preprocessVerifyBackupDirectInput,
+  VerifyBackupDirectPostPreprocessSchema,
+);
+
 export const VerifyBackupPostPreprocessSchema = z
   .object({
     backupPath: verifyPathField.describe("Path to backup file to verify"),
@@ -154,7 +232,8 @@ export const VerifyBackupPostPreprocessSchema = z
   })
   .strict();
 
-export const VerifyBackupValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_verify_backup`. */
+export const VerifyBackupCodeModeValidationSchema = z.preprocess(
   preprocessVerifyBackupInput,
   VerifyBackupPostPreprocessSchema,
 );

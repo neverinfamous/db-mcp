@@ -15,6 +15,7 @@ import {
 } from "../../../../../utils/progress-utils.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 import {
+  RestoreCodeModeValidationSchema,
   RestoreOutputSchema,
   RestoreSchema,
   RestoreValidationSchema,
@@ -25,6 +26,7 @@ import {
 } from "./attached-check.js";
 import {
   stripSqlCommentsAndLiterals,
+  isVirtualTableDdl,
   validateDdl,
   qualifyMainDdl,
   setNativeUnsafeMode,
@@ -55,10 +57,15 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
       sensitiveHint: true,
     },
     handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input;
 
       try {
-        input = RestoreValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/quote/boolean-coercion/snake_case heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        input = isCodeMode
+          ? RestoreCodeModeValidationSchema.parse(params)
+          : RestoreValidationSchema.parse(params);
       } catch (error: unknown) {
         return { ...formatHandlerError(error), sourcePath: "" };
       }
@@ -144,15 +151,24 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
           transactionActive = true;
 
           const allMainObjects = await adapter.executeQuery(
-            `SELECT type, name FROM sqlite_master
+            `SELECT type, name, sql FROM sqlite_master
              WHERE type IN ('table', 'view', 'index', 'trigger')
              AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'`,
           );
 
-          for (const dropTablesPass of [false, true]) {
+          // [INVARIANT] Drop views/indexes/triggers (pass 0), then virtual tables (pass 1)
+          // BEFORE regular/shadow tables (pass 2) so xDestroy cleanly drops virtual tables
+          // before their shadow tables when VACUUM INTO reorders sqlite_master.
+          for (const pass of [0, 1, 2] as const) {
             for (const row of allMainObjects.rows ?? []) {
               const type = rowString(row, "type");
-              if ((type === "table") !== dropTablesPass) continue;
+              const rowPass =
+                type !== "table"
+                  ? 0
+                  : isVirtualTableDdl(rowString(row, "sql"))
+                    ? 1
+                    : 2;
+              if (rowPass !== pass) continue;
               const name = rowString(row, "name");
               await adapter
                 .rawQuery(
@@ -179,11 +195,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
 
           const virtualTableNames = new Set<string>();
           for (const row of allBackupTables.rows ?? []) {
-            const sql = rowString(row, "sql");
-            const cleanSql = sql
-              ? stripSqlCommentsAndLiterals(sql, true).trim()
-              : "";
-            if (/^CREATE\s+VIRTUAL\s+TABLE/i.test(cleanSql)) {
+            if (isVirtualTableDdl(rowString(row, "sql"))) {
               virtualTableNames.add(rowString(row, "name"));
             }
           }

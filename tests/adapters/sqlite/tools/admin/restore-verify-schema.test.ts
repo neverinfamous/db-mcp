@@ -20,9 +20,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  RestoreCodeModeValidationSchema,
   RestoreOutputSchema,
   RestoreSchema,
   RestoreValidationSchema,
+  VerifyBackupCodeModeValidationSchema,
   VerifyBackupOutputSchema,
   VerifyBackupSchema,
   VerifyBackupValidationSchema,
@@ -245,7 +247,20 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
     }
   });
 
-  it("preserves aliases, idempotent registration->validation roundtrips, and rejects blank/non-plain/dirty inputs", () => {
+  it("preserves aliases, idempotent registration->validation roundtrips, gates Code Mode heuristics, and rejects blank/non-plain/dirty inputs", () => {
+    expect(
+      RestoreValidationSchema.parse(
+        RestoreSchema.parse({
+          sourcePath: "  /tmp/bak.db  ",
+          allowTriggers: true,
+        }),
+      ),
+    ).toEqual({
+      sourcePath: "/tmp/bak.db",
+      allowTriggers: true,
+    });
+
+    // Direct MCP does NOT strip surrounding quotes from paths
     expect(
       RestoreValidationSchema.parse(
         RestoreSchema.parse({
@@ -254,7 +269,7 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
         }),
       ),
     ).toEqual({
-      sourcePath: "/tmp/bak.db",
+      sourcePath: '"/tmp/bak.db"',
       allowTriggers: true,
     });
 
@@ -272,6 +287,28 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
     });
 
     expect(
+      RestoreValidationSchema.parse({
+        sourcePath: "/tmp/bak.db",
+        backupPath: "",
+      }),
+    ).toEqual({
+      sourcePath: "/tmp/bak.db",
+      allowTriggers: false,
+    });
+
+    expect(
+      VerifyBackupValidationSchema.parse(
+        VerifyBackupSchema.parse({
+          backupPath: null,
+          outputPath: " /tmp/bak.db ",
+        }),
+      ),
+    ).toEqual({
+      backupPath: "/tmp/bak.db",
+    });
+
+    // Direct MCP does NOT strip surrounding quotes from verify backupPath
+    expect(
       VerifyBackupValidationSchema.parse(
         VerifyBackupSchema.parse({
           backupPath: null,
@@ -279,35 +316,78 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
         }),
       ),
     ).toEqual({
-      backupPath: "/tmp/bak.db",
+      backupPath: '"/tmp/bak.db"',
     });
 
     expect(
-      RestoreValidationSchema.parse({
-        sourcePath: "",
+      VerifyBackupValidationSchema.parse({
         backupPath: "/tmp/bak.db",
+        outputPath: "",
+      }),
+    ).toEqual({
+      backupPath: "/tmp/bak.db",
+    });
+
+    // Code Mode schemas retain quote stripping, snake_case, blank canonical overrides, and boolean coercions
+    expect(
+      RestoreCodeModeValidationSchema.parse({
+        sourcePath: "",
+        backupPath: ' "/tmp/bak.db" ',
         allow_triggers: '"yes"',
       }),
     ).toEqual({
       sourcePath: "/tmp/bak.db",
       allowTriggers: true,
     });
-
     expect(
-      RestoreSchema.safeParse({
-        sourcePath: "/tmp/bak.db",
-        allowTriggers: "",
-      }).success,
-    ).toBe(false);
+      VerifyBackupCodeModeValidationSchema.parse({
+        backupPath: "",
+        outputPath: ' "/tmp/bak.db" ',
+      }),
+    ).toEqual({
+      backupPath: "/tmp/bak.db",
+    });
+    expect(RestoreCodeModeValidationSchema.parse(["/tmp/bak.db"])).toEqual({
+      sourcePath: "/tmp/bak.db",
+      allowTriggers: false,
+    });
+    expect(
+      VerifyBackupCodeModeValidationSchema.parse(new Set(["/tmp/bak.db"])),
+    ).toEqual({
+      backupPath: "/tmp/bak.db",
+    });
+
+    // Registration RestoreSchema rejects coerced/container allowTriggers values
+    for (const badRegTriggers of ["", "true", "yes", 1, 0, [true], ["true"]]) {
+      expect(
+        RestoreSchema.safeParse({
+          sourcePath: "/tmp/bak.db",
+          allowTriggers: badRegTriggers,
+        }).success,
+      ).toBe(false);
+    }
 
     const invalidRestoreCases: unknown[] = [
       {},
       { sourcePath: "" },
       { sourcePath: "   " },
       { sourcePath: null },
+      { sourcePath: "", backupPath: "/tmp/bak.db" },
+      { source_path: "/tmp/bak.db" },
+      { sourcePath: "/tmp/bak.db", allow_triggers: true },
+      ["/tmp/bak.db"],
+      new Set(["/tmp/bak.db"]),
+      new Map([["sourcePath", "/tmp/bak.db"]]),
+      { sourcePath: ["/tmp/bak.db"] },
+      { sourcePath: new Set(["/tmp/bak.db"]) },
       { sourcePath: "/tmp/bak.db", allowTriggers: "" },
       { sourcePath: "/tmp/bak.db", allowTriggers: "   " },
       { sourcePath: "/tmp/bak.db", allow_triggers: "" },
+      { sourcePath: "/tmp/bak.db", allowTriggers: "true" },
+      { sourcePath: "/tmp/bak.db", allowTriggers: "yes" },
+      { sourcePath: "/tmp/bak.db", allowTriggers: 1 },
+      { sourcePath: "/tmp/bak.db", allowTriggers: 1n },
+      { sourcePath: "/tmp/bak.db", allowTriggers: [true] },
       { sourcePath: "/tmp/bak.db", allowTriggers: "maybe" },
       { sourcePath: "/tmp/bak.db", allowTriggers: 2 },
       { sourcePath: "/tmp/bak.db", allowTriggers: {} },
@@ -343,12 +423,28 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
     expect(
       RestoreValidationSchema.safeParse({ sourcePath: dirtyArray }).success,
     ).toBe(false);
+    expect(RestoreCodeModeValidationSchema.safeParse(dirtyArray).success).toBe(
+      false,
+    );
+    expect(RestoreCodeModeValidationSchema.safeParse(dirtySet).success).toBe(
+      false,
+    );
+    expect(RestoreCodeModeValidationSchema.safeParse(dirtyMap).success).toBe(
+      false,
+    );
 
     const invalidVerifyCases: unknown[] = [
       {},
       { backupPath: "" },
       { backupPath: "   " },
       { backupPath: null },
+      { backupPath: "", outputPath: "/tmp/bak.db" },
+      { backup_path: "/tmp/bak.db" },
+      ["/tmp/bak.db"],
+      new Set(["/tmp/bak.db"]),
+      new Map([["backupPath", "/tmp/bak.db"]]),
+      { backupPath: ["/tmp/bak.db"] },
+      { backupPath: new Set(["/tmp/bak.db"]) },
       { backupPath: "/tmp/bak.db", extraParam: true },
       { backupPath: { nested: "/tmp/bak.db" } },
       { backupPath: new Date() },
@@ -365,6 +461,15 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
     for (const bad of invalidVerifyCases) {
       expect(VerifyBackupValidationSchema.safeParse(bad).success).toBe(false);
     }
+    expect(
+      VerifyBackupCodeModeValidationSchema.safeParse(dirtyArray).success,
+    ).toBe(false);
+    expect(
+      VerifyBackupCodeModeValidationSchema.safeParse(dirtySet).success,
+    ).toBe(false);
+    expect(
+      VerifyBackupCodeModeValidationSchema.safeParse(dirtyMap).success,
+    ).toBe(false);
   });
 
   it("verifies and restores databases over real MCP InMemoryTransport while guarding edge and error cases", async () => {
@@ -385,11 +490,11 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
       }
       fs.writeFileSync(corruptBtreeDbPath, corruptChunk);
 
-      // Verify happy paths (primary, alias, null canonical + alias, quoted)
+      // Verify happy paths (primary, alias, null canonical + alias, whitespace-trimmed)
       for (const args of [
         { backupPath: validBackupPath },
         { sourcePath: validBackupPath },
-        { backupPath: null, outputPath: `  "${validBackupPath}"  ` },
+        { backupPath: null, outputPath: `  ${validBackupPath}  ` },
       ]) {
         const res = extractJsonRecord(
           await mcp.client.callTool({
@@ -426,6 +531,9 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
       for (const [args, expectedCode] of [
         [{}, "VALIDATION_ERROR"],
         [{ backupPath: "" }, "VALIDATION_ERROR"],
+        [{ backupPath: "", outputPath: validBackupPath }, "VALIDATION_ERROR"],
+        [{ backup_path: validBackupPath }, "VALIDATION_ERROR"],
+        [{ backupPath: `"${validBackupPath}"` }, "SECURITY_ERROR"],
         [{ backupPath: corruptHeaderDbPath }, "ATTACH_FAILED"],
         [{ backupPath: corruptBtreeDbPath }, "ATTACH_FAILED"],
         [{ backupPath: missingDbPath }, "FILE_NOT_FOUND"],
@@ -449,6 +557,9 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
       for (const [args, expectedCode] of [
         [{}, "VALIDATION_ERROR"],
         [{ sourcePath: "" }, "VALIDATION_ERROR"],
+        [{ sourcePath: "", backupPath: validBackupPath }, "VALIDATION_ERROR"],
+        [{ source_path: validBackupPath }, "VALIDATION_ERROR"],
+        [{ sourcePath: `"${validBackupPath}"` }, "SECURITY_ERROR"],
         [{ sourcePath: corruptHeaderDbPath }, "ATTACH_FAILED"],
         [{ sourcePath: corruptBtreeDbPath }, "ATTACH_FAILED"],
         [{ sourcePath: missingDbPath }, "FILE_NOT_FOUND"],
@@ -460,6 +571,8 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
           "SECURITY_ERROR",
         ],
         [{ sourcePath: validBackupPath, allowTriggers: "" }, "VALIDATION_ERROR"],
+        [{ sourcePath: validBackupPath, allowTriggers: "true" }, "VALIDATION_ERROR"],
+        [{ sourcePath: validBackupPath, allow_triggers: true }, "VALIDATION_ERROR"],
         [
           { sourcePath: validBackupPath, allowTriggers: "maybe" },
           "VALIDATION_ERROR",
@@ -614,10 +727,109 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
         valid: true,
         integrity: "ok",
       });
+      const codeVerifyQuoted = await api.admin.verifyBackup(`"${validBackupPath}"`);
+      expect(codeVerifyQuoted).toMatchObject({
+        success: true,
+        valid: true,
+        integrity: "ok",
+      });
       const codeRestore = await api.admin.restore(validBackupPath, true);
       expect(codeRestore).toMatchObject({ success: true });
+      const codeRestoreQuoted = await api.admin.restore(
+        { source_path: `"${validBackupPath}"`, allow_triggers: '"yes"' },
+      );
+      expect(codeRestoreQuoted).toMatchObject({ success: true });
     } finally {
       await mcp.close();
+    }
+  });
+
+  it("restores VACUUM INTO backups repeatedly when FTS5 shadow tables precede virtual tables in sqlite_master", async () => {
+    const ftsDbPath = path.join(tmpDir, "fts-vacuum-main.db");
+    const ftsBackupPath = path.join(tmpDir, "fts-vacuum-backup.db");
+    const ftsAdapter = new NativeSqliteAdapter();
+    await ftsAdapter.connect({ type: "sqlite", filePath: ftsDbPath });
+
+    try {
+      for (const stmt of [
+        `CREATE TABLE articles (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL)`,
+        `CREATE VIRTUAL TABLE articles_fts USING fts5(title, body, content='articles', content_rowid='id', tokenize="unicode61")`,
+        `CREATE VIRTUAL TABLE "weird "" fts name" USING fts5(body)`,
+        `INSERT INTO articles (title, body) VALUES ('Alpha', 'SQLite virtual table restore')`,
+        `INSERT INTO articles_fts (articles_fts) VALUES ('rebuild')`,
+        `INSERT INTO "weird "" fts name" (body) VALUES ('quoted fts payload')`,
+      ]) {
+        await ftsAdapter.rawQuery(stmt);
+      }
+
+      const mcp = await createConnectedMcp(ftsAdapter, [tmpDir]);
+      try {
+        const bakRes = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_backup",
+            arguments: { targetPath: ftsBackupPath },
+          }),
+        );
+        expect(bakRes["success"]).toBe(true);
+
+        // Mutate data, restore once (reordering main.sqlite_master via VACUUM INTO backup),
+        // then restore a SECOND time over the already-reordered main DB.
+        await ftsAdapter.rawQuery("DELETE FROM articles");
+        await ftsAdapter.rawQuery(`DELETE FROM "weird "" fts name"`);
+
+        for (let pass = 1; pass <= 2; pass++) {
+          const res = extractJsonRecord(
+            await mcp.client.callTool({
+              name: "sqlite_restore",
+              arguments: { sourcePath: ftsBackupPath },
+            }),
+          );
+          expect(RestoreOutputSchema.safeParse(res).success).toBe(true);
+          expect(res["success"], `pass ${pass}`).toBe(true);
+          expect(res["skippedTables"], `pass ${pass}`).toBeUndefined();
+
+          const extFts = await ftsAdapter.executeReadQuery(
+            "SELECT title FROM articles_fts WHERE articles_fts MATCH 'restore'",
+          );
+          expect(extFts.rows).toEqual([{ title: "Alpha" }]);
+
+          const weirdFts = await ftsAdapter.executeReadQuery(
+            `SELECT body FROM "weird "" fts name" WHERE "weird "" fts name" MATCH 'quoted'`,
+          );
+          expect(weirdFts.rows).toEqual([{ body: "quoted fts payload" }]);
+        }
+
+        // Verify validateDdl skips unauthorized triggers (e.g. load_extension) even when allowTriggers: true
+        const evilBakPath = path.join(tmpDir, "fts-evil-trigger-bak.db");
+        const evilSrc = new NativeSqliteAdapter();
+        await evilSrc.connect({ type: "sqlite", filePath: evilBakPath });
+        try {
+          await evilSrc.rawQuery("CREATE TABLE safe_tbl (id INTEGER PRIMARY KEY)");
+          await evilSrc.rawQuery(
+            `CREATE TRIGGER trg_evil AFTER INSERT ON safe_tbl BEGIN SELECT load_extension('evil'); END`,
+          );
+        } finally {
+          await evilSrc.disconnect();
+        }
+        const evilRes = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_restore",
+            arguments: { sourcePath: evilBakPath, allowTriggers: true },
+          }),
+        );
+        expect(evilRes["success"]).toBe(true);
+        expect(evilRes["skippedTables"]).toEqual([
+          expect.stringContaining("trg_evil (Trigger error: DDL validation failed:"),
+        ]);
+        const installedEvilTrg = await ftsAdapter.executeReadQuery(
+          "SELECT name FROM sqlite_master WHERE type='trigger' AND name='trg_evil'",
+        );
+        expect(installedEvilTrg.rows).toHaveLength(0);
+      } finally {
+        await mcp.close();
+      }
+    } finally {
+      await ftsAdapter.disconnect();
     }
   });
 
