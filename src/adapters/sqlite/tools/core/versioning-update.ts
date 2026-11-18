@@ -18,10 +18,13 @@ import {
   resolveConvenienceColumn,
 } from "./convenience.js";
 import { normalizeBindValue as normalizeValue } from "./bind-values.js";
+import type { z } from "zod";
 import {
+  ConditionalUpdateCodeModeValidationSchema,
   ConditionalUpdateSchema,
   ConditionalUpdateValidationSchema,
   ConditionalUpdateOutputSchema,
+  type ConditionalUpdateDirectPostPreprocessSchema,
   type ConditionalUpdateInput,
 } from "../../schemas/core.js";
 import {
@@ -48,11 +51,18 @@ export function createConditionalUpdateTool(
     annotations: write("Conditional Update"),
     handler: async (params: unknown, context: RequestContext) => {
       const isCodeMode = context.isCodeMode === true;
-      let input: ConditionalUpdateInput;
+      let input:
+        | ConditionalUpdateInput
+        | z.infer<typeof ConditionalUpdateDirectPostPreprocessSchema>;
       try {
-        input = ConditionalUpdateValidationSchema.parse(
-          await preprocessVersioningParams(adapter, params, true, isCodeMode),
-        );
+        // [INVARIANT] Gate Code Mode container/swapped-schema/omitted-table/JSON-whereClause/inline-version
+        // heuristics behind context.isCodeMode === true so Direct MCP validates literally.
+        const candidateParams = isCodeMode
+          ? await preprocessVersioningParams(adapter, params, true, true)
+          : params;
+        input = isCodeMode
+          ? ConditionalUpdateCodeModeValidationSchema.parse(candidateParams)
+          : ConditionalUpdateValidationSchema.parse(candidateParams);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }
@@ -63,7 +73,7 @@ export function createConditionalUpdateTool(
           params,
           input,
           (combinedTable, rowIdStr) =>
-            ConditionalUpdateValidationSchema.parse({
+            ConditionalUpdateCodeModeValidationSchema.parse({
               table: combinedTable,
               data: input.data,
               conditions: rowIdStr,

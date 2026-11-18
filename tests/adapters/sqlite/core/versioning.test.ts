@@ -1407,14 +1407,32 @@ describe("Core Tools - Versioning", () => {
       expect(chkBigInt.success).toBe(true);
       expect(chkBigInt.version).toBe(1);
 
-      const cuBigInt = (await tools.get("sqlite_conditional_update")?.({
+      const cuDirectBigIntErr = (await tools.get("sqlite_conditional_update")?.({
         table: "bigint_ver_tbl",
         rowId: 9007199254740993n,
         expectedVersion: 1,
         data: { val: "big_id_v2" },
+      })) as { success: boolean; code?: string };
+      expect(cuDirectBigIntErr.success).toBe(false);
+      expect(cuDirectBigIntErr.code).toBe("VALIDATION_ERROR");
+
+      const cuDirectStrId = (await tools.get("sqlite_conditional_update")?.({
+        table: "bigint_ver_tbl",
+        rowId: "9007199254740993",
+        expectedVersion: 1,
+        data: { val: "big_id_v2" },
+      })) as { success: boolean; currentVersion?: number };
+      expect(cuDirectStrId.success).toBe(true);
+      expect(cuDirectStrId.currentVersion).toBe(2);
+
+      const cuBigInt = (await cmTools.get("sqlite_conditional_update")?.({
+        table: "bigint_ver_tbl",
+        rowId: 9007199254740993n,
+        expectedVersion: 2,
+        data: { val: "big_id_v3" },
       })) as { success: boolean; currentVersion?: number };
       expect(cuBigInt.success).toBe(true);
-      expect(cuBigInt.currentVersion).toBe(2);
+      expect(cuBigInt.currentVersion).toBe(3);
 
       // Unsafe integer _version on row 2 must return CONFIG_ERROR in checkVersion, conditionalUpdate, enableVersioning, and upsert
       const chkUnsafeVer = (await tools.get("sqlite_check_version")?.({
@@ -1503,7 +1521,7 @@ describe("Core Tools - Versioning", () => {
         9007199254740993n,
       )) as { success: boolean; version?: number };
       expect(cmBigIntPos.success).toBe(true);
-      expect(cmBigIntPos.version).toBe(2);
+      expect(cmBigIntPos.version).toBe(3);
 
       // Leading schema positional argument and operator-like string rowId in checkVersion
       const cmLeadingSchema = (await api.core["checkVersion"]?.(

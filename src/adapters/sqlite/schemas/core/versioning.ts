@@ -7,20 +7,19 @@ import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import {
-  coerceOptionalExpectedVersion,
-  coerceOptionalRowRecord,
-} from "./upsert-and-batch-coercion.js";
-import {
-  convenienceFilterFields,
-  convenienceTableFields,
-} from "./convenience.js";
+  coerceDirectOptionalExpectedVersion,
+  coerceDirectOptionalRowRecord,
+  coerceDirectRequiredRowRecord,
+} from "./upsert-and-batch-direct-preprocess.js";
 import {
   DirectOptionalSchemaField,
+  directConvenienceFilterFields,
   directConvenienceTableFields,
 } from "./count-exists.js";
 import { preprocessEnableVersioningDirectInput } from "./date-diff-enable-versioning-direct-preprocess.js";
 import {
   preprocessCheckVersionDirectInput,
+  preprocessConditionalUpdateDirectInput,
   preprocessDisableVersioningDirectInput,
 } from "./versioning-direct-preprocess.js";
 import {
@@ -36,16 +35,12 @@ import {
   DisableVersioningPostPreprocessSchema,
   DisableVersioningSchema,
   DisableVersioningValidationSchema,
+  directVersionRowTargetFields,
   hasValidRowTargetXor,
   sharedVersionRowTargetPostFields,
   type CheckVersionInput,
   type DisableVersioningInput,
 } from "./versioning-disable-check.js";
-import {
-  INVALID_CORE_CONVENIENCE_INPUT,
-  coerceOptionalRegistrationString,
-  isDisallowedValueObject,
-} from "./convenience-preprocess.js";
 import {
   CHECK_VERSION_ALIAS_MAP,
   CONDITIONAL_UPDATE_ALIAS_MAP,
@@ -76,6 +71,7 @@ export {
   ENABLE_VERSIONING_ALIAS_MAP,
   preprocessCheckVersionDirectInput,
   preprocessCheckVersionInput,
+  preprocessConditionalUpdateDirectInput,
   preprocessConditionalUpdateInput,
   preprocessDisableVersioningDirectInput,
   preprocessDisableVersioningInput,
@@ -151,52 +147,6 @@ export const EnableVersioningOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const coerceOptionalRegistrationRowId = (val: unknown): unknown => {
-  if (val === null || val === undefined) {
-    return undefined;
-  }
-  if (isDisallowedValueObject(val)) {
-    return INVALID_CORE_CONVENIENCE_INPUT;
-  }
-  if (typeof val === "bigint") {
-    return val.toString();
-  }
-  return val;
-};
-
-const optionalCheckVersionRowId = z.preprocess(
-  coerceOptionalRegistrationRowId,
-  z
-    .union([
-      z.number().refine((n) => Number.isFinite(n), {
-        message: "rowId must be a finite number",
-      }),
-      z.string(),
-    ])
-    .optional(),
-);
-
-const optionalCheckVersionIdColumn = z.preprocess(
-  coerceOptionalRegistrationString,
-  z.string().optional(),
-);
-
-const sharedVersionRowTargetFields = {
-  rowId: optionalCheckVersionRowId.describe(
-    "Primary key or rowid value of the row",
-  ),
-  id: optionalCheckVersionRowId.describe("Alias for rowId"),
-  row_id: optionalCheckVersionRowId.describe("Alias for rowId"),
-  idColumn: optionalCheckVersionIdColumn.describe(
-    "Name of the primary key column (default: 'rowid')",
-  ),
-  id_column: optionalCheckVersionIdColumn.describe("Alias for idColumn"),
-  column: optionalCheckVersionIdColumn.describe("Alias for idColumn"),
-  columnName: optionalCheckVersionIdColumn.describe("Alias for idColumn"),
-  pk: optionalCheckVersionIdColumn.describe("Alias for idColumn"),
-  primaryKey: optionalCheckVersionIdColumn.describe("Alias for idColumn"),
-};
-
 const ConditionalExpectedVersionNumber = z
   .number()
   .int("Must be an integer")
@@ -205,58 +155,81 @@ const ConditionalExpectedVersionNumber = z
       "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
   });
 
-const optionalConditionalExpectedVersion = z.preprocess(
-  coerceOptionalExpectedVersion,
+const optionalDirectConditionalExpectedVersion = z.preprocess(
+  coerceDirectOptionalExpectedVersion,
   ConditionalExpectedVersionNumber.optional(),
 );
 
-const optionalConditionalUpdateData = z.preprocess(
-  coerceOptionalRowRecord,
+const optionalDirectConditionalUpdateData = z.preprocess(
+  coerceDirectOptionalRowRecord,
   z.record(z.string(), z.unknown()).optional(),
 );
+
+const conditionalUpdateDataPostField = z
+  .record(z.string(), z.unknown())
+  .refine(
+    (d) =>
+      !Object.keys(d).some(
+        (k) => unquoteIdentifier(k).trim().toLowerCase() === "_version",
+      ),
+    {
+      message:
+        "Cannot manually update _version column. It is managed automatically by OCC triggers.",
+    },
+  )
+  .refine((d) => Object.values(d).some((v) => v !== undefined), {
+    message: "Update data cannot be empty",
+  })
+  .describe("Column-value pairs to update");
+
+const directRequiredConditionalUpdateData = z
+  .preprocess(coerceDirectRequiredRowRecord, conditionalUpdateDataPostField)
+  .describe("Column-value pairs to update");
 
 /** MCP registration schema for `sqlite_conditional_update`. */
 export const ConditionalUpdateSchema = z
   .object({
-    ...convenienceTableFields,
-    ...convenienceFilterFields,
-    ...sharedVersionRowTargetFields,
-    data: optionalConditionalUpdateData.describe("Column-value pairs to update"),
-    values: optionalConditionalUpdateData.describe("Alias for data"),
-    set: optionalConditionalUpdateData.describe("Alias for data"),
-    updates: optionalConditionalUpdateData.describe("Alias for data"),
-    expectedVersion: optionalConditionalExpectedVersion.describe(
+    ...directConvenienceTableFields,
+    ...directConvenienceFilterFields,
+    ...directVersionRowTargetFields,
+    data: optionalDirectConditionalUpdateData.describe(
+      "Column-value pairs to update",
+    ),
+    values: optionalDirectConditionalUpdateData.describe("Alias for data"),
+    set: optionalDirectConditionalUpdateData.describe("Alias for data"),
+    updates: optionalDirectConditionalUpdateData.describe("Alias for data"),
+    expectedVersion: optionalDirectConditionalExpectedVersion.describe(
       "The _version value expected to be currently in the database",
     ),
-    expected_version: optionalConditionalExpectedVersion.describe(
+    expected_version: optionalDirectConditionalExpectedVersion.describe(
       "Alias for expectedVersion",
     ),
-    version: optionalConditionalExpectedVersion.describe(
+    version: optionalDirectConditionalExpectedVersion.describe(
       "Alias for expectedVersion",
     ),
   })
   .strict();
 
-/** Canonical post-preprocessing schema for `sqlite_conditional_update`. */
-export const ConditionalUpdatePostPreprocessSchema = z
+/** Strict Direct MCP post-preprocessing schema for `sqlite_conditional_update`. */
+export const ConditionalUpdateDirectPostPreprocessSchema = z
   .object({
-    ...sharedVersionRowTargetPostFields,
-    data: z
-      .record(z.string(), z.unknown())
-      .refine(
-        (d) =>
-          !Object.keys(d).some(
-            (k) => unquoteIdentifier(k).trim().toLowerCase() === "_version",
-          ),
-        {
-          message:
-            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
-        },
-      )
-      .refine((d) => Object.values(d).some((v) => v !== undefined), {
-        message: "Update data cannot be empty",
-      })
-      .describe("Column-value pairs to update"),
+    table: sharedVersionRowTargetPostFields.table,
+    schema: DirectOptionalSchemaField.describe(
+      "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    conditions: sharedVersionRowTargetPostFields.conditions,
+    whereClause: sharedVersionRowTargetPostFields.whereClause,
+    rowId: z
+      .union([
+        z.number().refine((n) => Number.isFinite(n), {
+          message: "rowId must be a finite number",
+        }),
+        z.string(),
+      ])
+      .optional()
+      .describe("Primary key or rowid value of the row"),
+    idColumn: sharedVersionRowTargetPostFields.idColumn,
+    data: directRequiredConditionalUpdateData,
     expectedVersion: ConditionalExpectedVersionNumber.describe(
       "The _version value expected to be currently in the database",
     ),
@@ -267,8 +240,29 @@ export const ConditionalUpdatePostPreprocessSchema = z
       "Conditions are required to identify the row (provide non-empty 'conditions', 'whereClause', or 'rowId', but do not combine 'rowId' with 'conditions'/'whereClause')",
   });
 
-/** Handler-side validation schema for `sqlite_conditional_update` with alias/container preprocessing. */
+/** Direct MCP handler-side validation schema for `sqlite_conditional_update`. */
 export const ConditionalUpdateValidationSchema = z.preprocess(
+  preprocessConditionalUpdateDirectInput,
+  ConditionalUpdateDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_conditional_update`. */
+export const ConditionalUpdatePostPreprocessSchema = z
+  .object({
+    ...sharedVersionRowTargetPostFields,
+    data: conditionalUpdateDataPostField,
+    expectedVersion: ConditionalExpectedVersionNumber.describe(
+      "The _version value expected to be currently in the database",
+    ),
+  })
+  .strict()
+  .refine(hasValidRowTargetXor, {
+    message:
+      "Conditions are required to identify the row (provide non-empty 'conditions', 'whereClause', or 'rowId', but do not combine 'rowId' with 'conditions'/'whereClause')",
+  });
+
+/** Code Mode handler-side validation schema for `sqlite_conditional_update` with alias/container preprocessing. */
+export const ConditionalUpdateCodeModeValidationSchema = z.preprocess(
   preprocessConditionalUpdateInput,
   ConditionalUpdatePostPreprocessSchema,
 );

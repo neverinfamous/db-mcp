@@ -96,11 +96,12 @@ const DATE_ADD_DIRECT_ALIAS_MAP = buildDirectAliasMap(DATE_ADD_ALIAS_MAP);
 export const prepareCleanDirectRecord = (
   rawVal: unknown,
   documentedKeys: readonly string[],
+  bindRecordSlotKeys?: ReadonlySet<string>,
 ): Record<string, unknown> | symbol => {
   if (
     !isPlainZeroArgObject(rawVal) ||
     !isRecord(rawVal) ||
-    hasDeepDirtyDirectValue(rawVal)
+    hasDeepDirtyDirectValue(rawVal, new WeakSet(), bindRecordSlotKeys)
   ) {
     return INVALID_CORE_CONVENIENCE_INPUT;
   }

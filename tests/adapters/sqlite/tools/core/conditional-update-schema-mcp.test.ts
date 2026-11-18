@@ -26,10 +26,13 @@ import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import {
   CONDITIONAL_UPDATE_ALIAS_MAP,
+  ConditionalUpdateCodeModeValidationSchema,
+  ConditionalUpdateDirectPostPreprocessSchema,
   ConditionalUpdateOutputSchema,
   ConditionalUpdatePostPreprocessSchema,
   ConditionalUpdateSchema,
   ConditionalUpdateValidationSchema,
+  preprocessConditionalUpdateDirectInput,
   preprocessConditionalUpdateInput,
 } from "../../../../../src/adapters/sqlite/schemas/core.js";
 import type { ToolDefinition } from "../../../../../src/types/index.js";
@@ -104,6 +107,9 @@ const EXPECTED_CONDITIONAL_UPDATE_PROPS = [
 describe("ConditionalUpdate Dual-Schema Contract", () => {
   it("exposes pure top-level strict ZodObject JSON Schema with descriptions and zero defaults", () => {
     expect(ConditionalUpdateSchema._zod.def.type).toBe("object");
+    expect(ConditionalUpdateDirectPostPreprocessSchema._zod.def.type).toBe(
+      "object",
+    );
     expect(ConditionalUpdatePostPreprocessSchema._zod.def.type).toBe("object");
 
     const jsonSchema = z.toJSONSchema(ConditionalUpdateSchema, {
@@ -144,7 +150,7 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
     });
   });
 
-  it("normalizes aliases, containers, JSON strings, inline expectedVersion, qualified idColumn, and idempotency", () => {
+  it("validates Direct MCP literally while gating Code Mode containers, coercions, inline expectedVersion, and omitted-table inference", () => {
     expect(Object.keys(CONDITIONAL_UPDATE_ALIAS_MAP)).toEqual([
       "tableName",
       "table_name",
@@ -171,8 +177,248 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
       "expected_version",
     ]);
 
+    const directSamples: unknown[] = [
+      {
+        tableName: "items",
+        database: "main",
+        id: 5,
+        id_column: "item_id",
+        values: { label: "renamed" },
+        version: 2,
+      },
+      {
+        table: "items",
+        where: "WHERE id = 1",
+        set: { status: "active" },
+        expected_version: 4,
+        rowId: null,
+        schema: null,
+      },
+      {
+        tbl: "items",
+        filter: { code: "A1" },
+        updates: { label: "mapped" },
+        expectedVersion: -0,
+      },
+      {
+        table: "items",
+        condition: '[{"column":"id","operator":"=","value":4}]',
+        data: { label: "json_cond", created_at: new Date("2026-06-15T10:00:00.000Z") },
+        expectedVersion: 1,
+      },
+      {
+        table: "items",
+        conditions: "id = 5",
+        data: { label: "raw_cond" },
+        expectedVersion: 1,
+      },
+      {
+        table: "items",
+        tableName: "   ",
+        rowId: -0,
+        idColumn: "id",
+        column: "   ",
+        data: { label: "zero" },
+        expectedVersion: 0,
+      },
+    ];
+    for (const raw of directSamples) {
+      const once = ConditionalUpdateValidationSchema.parse(raw);
+      const twice = ConditionalUpdateValidationSchema.parse(once);
+      expect(twice).toEqual(once);
+      expect(ConditionalUpdateSchema.parse(once)).toEqual(once);
+    }
+
     expect(
       ConditionalUpdateValidationSchema.parse({
+        tableName: "items",
+        database: "main",
+        id: 5,
+        id_column: "item_id",
+        values: { label: "renamed" },
+        version: 2,
+      }),
+    ).toEqual({
+      table: "main.items",
+      rowId: 5,
+      idColumn: "item_id",
+      data: { label: "renamed" },
+      expectedVersion: 2,
+    });
+
+    expect(
+      ConditionalUpdateValidationSchema.parse({
+        table: "items",
+        rowId: -0,
+        data: { label: "zero" },
+        expectedVersion: -0,
+      }),
+    ).toEqual({
+      table: "items",
+      rowId: 0,
+      data: { label: "zero" },
+      expectedVersion: 0,
+    });
+
+    expect(
+      ConditionalUpdateValidationSchema.parse({
+        table: "items",
+        whereClause: '{"id": 1}',
+        data: { label: "literal_where" },
+        expectedVersion: 1,
+      }),
+    ).toEqual({
+      table: "items",
+      whereClause: '{"id": 1}',
+      data: { label: "literal_where" },
+      expectedVersion: 1,
+    });
+
+    const firstDirect = preprocessConditionalUpdateDirectInput({
+      name: "items",
+      db: "main",
+      where: "WHERE id = 1",
+      pk: "id",
+      values: { label: "idem" },
+      version: 1,
+    });
+    expect(preprocessConditionalUpdateDirectInput(firstDirect)).toEqual(
+      firstDirect,
+    );
+
+    // Direct MCP rejects Code Mode containers, JSON string data, inline expectedVersion,
+    // string/BigInt expectedVersion, BigInt rowId, omitted-table inference, and blank overrides
+    for (const cmOnlyInput of [
+      { table: ["items"], rowId: 1, data: { label: "x" }, expectedVersion: 1 },
+      {
+        tbl: ["temp", "items"],
+        rowId: 1,
+        data: { label: "x" },
+        expectedVersion: 1,
+      },
+      {
+        table: new Set(["items"]),
+        rowId: 1,
+        data: { label: "x" },
+        expectedVersion: 1,
+      },
+      new Map<string, unknown>([
+        ["table", "items"],
+        ["rowId", 1],
+        ["data", { label: "x" }],
+        ["expectedVersion", 1],
+      ]),
+      {
+        table: "items",
+        rowId: 1,
+        set: '{"status":"active"}',
+        expectedVersion: 1,
+      },
+      {
+        table: "items",
+        rowId: 1,
+        updates: new Map([["label", "mapped"]]),
+        expectedVersion: 1,
+      },
+      {
+        table: "items",
+        rowId: 1,
+        data: { label: "inline", expectedVersion: 2 },
+      },
+      {
+        table: "items",
+        rowId: 1,
+        data: { label: "str_ver" },
+        expectedVersion: "2",
+      },
+      {
+        table: "items",
+        rowId: 1,
+        data: { label: "bigint_ver" },
+        expectedVersion: 4n,
+      },
+      {
+        table: "items",
+        row_id: 9007199254740993n,
+        data: { label: "bigint_id" },
+        expectedVersion: 1,
+      },
+      {
+        schema: "main",
+        columnName: "main.items.item_id",
+        row_id: 9,
+        data: { label: "inferred" },
+        expectedVersion: 3,
+      },
+      {
+        table: "items",
+        filter: new Map([["id", 1]]),
+        data: { label: "x" },
+        expectedVersion: 1,
+      },
+      {
+        table: "items",
+        whereClause: { id: 1 },
+        data: { label: "x" },
+        expectedVersion: 1,
+      },
+      {
+        table: "items",
+        idColumn: ["id"],
+        rowId: 1,
+        data: { label: "x" },
+        expectedVersion: 1,
+      },
+      {
+        table: "   ",
+        name: "items",
+        rowId: 1,
+        data: { label: "x" },
+        expectedVersion: 1,
+      },
+      {
+        table: "items",
+        schema: "",
+        db: "main",
+        rowId: 1,
+        data: { label: "x" },
+        expectedVersion: 1,
+      },
+      {
+        table: "items",
+        idColumn: "   ",
+        pk: "id",
+        rowId: 1,
+        data: { label: "x" },
+        expectedVersion: 1,
+      },
+      {
+        table: "items",
+        rowId: 1,
+        data: { label: new Set(["x"]) },
+        expectedVersion: 1,
+      },
+    ]) {
+      expect(
+        ConditionalUpdateValidationSchema.safeParse(cmOnlyInput).success,
+      ).toBe(false);
+    }
+
+    for (const badReg of [
+      { table: ["items"], rowId: 1, data: { label: "x" }, expectedVersion: 1 },
+      { table: "items", rowId: 1n, data: { label: "x" }, expectedVersion: 1 },
+      { table: "items", rowId: 1, data: '{"label":"x"}', expectedVersion: 1 },
+      { table: "items", rowId: 1, data: { label: "x" }, expectedVersion: "2" },
+      { table: "items", rowId: 1, data: { label: "x" }, expectedVersion: 2n },
+      { table: "items", idColumn: ["id"], rowId: 1, data: { label: "x" }, expectedVersion: 1 },
+    ]) {
+      expect(ConditionalUpdateSchema.safeParse(badReg).success).toBe(false);
+    }
+
+    // Code Mode retains tuples, Sets, Maps, JSON string data, inline expectedVersion,
+    // string/BigInt expectedVersion, BigInt rowId, omitted-table inference, and JSON whereClause
+    expect(
+      ConditionalUpdateCodeModeValidationSchema.parse({
         tableName: "items",
         database: "main",
         id: 5,
@@ -189,7 +435,7 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
     });
 
     expect(
-      ConditionalUpdateValidationSchema.parse({
+      ConditionalUpdateCodeModeValidationSchema.parse({
         tbl: ["temp", "items"],
         where: "WHERE id = 1",
         set: '{"status":"active"}',
@@ -205,7 +451,7 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
     });
 
     expect(
-      ConditionalUpdateValidationSchema.parse(
+      ConditionalUpdateCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["table_name", new Set(["items"])],
           ["alias", "main"],
@@ -228,22 +474,22 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
 
     // Qualified idColumn table inference + inline expected_version
     expect(
-      ConditionalUpdateValidationSchema.parse({
+      ConditionalUpdateCodeModeValidationSchema.parse({
         columnName: "main.items.item_id",
-        row_id: 9,
+        row_id: 9n,
         data: { label: "inferred", expected_version: "3" },
       }),
     ).toEqual({
       table: "main.items",
       idColumn: "main.items.item_id",
-      rowId: 9,
+      rowId: 9n,
       data: { label: "inferred" },
       expectedVersion: 3,
     });
 
     // Negative zero normalization on expectedVersion
     expect(
-      ConditionalUpdateValidationSchema.parse({
+      ConditionalUpdateCodeModeValidationSchema.parse({
         table: "items",
         rowId: 1,
         data: { label: "zero" },
@@ -257,13 +503,13 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
     });
 
     // Idempotency of validation schema and preprocessor
-    const firstPass = ConditionalUpdateValidationSchema.parse({
+    const firstPass = ConditionalUpdateCodeModeValidationSchema.parse({
       name: "items",
       where_clause: '{"id": 1}',
       values: { label: "idem" },
       version: 1,
     });
-    expect(ConditionalUpdateValidationSchema.parse(firstPass)).toEqual(
+    expect(ConditionalUpdateCodeModeValidationSchema.parse(firstPass)).toEqual(
       firstPass,
     );
     expect(preprocessConditionalUpdateInput(firstPass)).toEqual(firstPass);
@@ -486,10 +732,19 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
         data: { label: "x" },
         expectedVersion: 1,
       },
+      {
+        table: "items",
+        rowId: 1,
+        data: new Set(["x"]),
+        expectedVersion: 1,
+      },
     ]) {
       expect(ConditionalUpdateValidationSchema.safeParse(bad).success).toBe(
         false,
       );
+      expect(
+        ConditionalUpdateCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
     }
   });
 });
@@ -678,6 +933,26 @@ for (const backend of ["native", "wasm"] as const) {
         success: false,
         code: "VALIDATION_ERROR",
       });
+
+      // Code Mode containers, JSON string data, and scalar coercions rejected at MCP boundary
+      for (const cmBoundaryArgs of [
+        { table: ["items"], rowId: 1, data: { val: "x" }, expectedVersion: 1 },
+        { table: "items", rowId: 1, data: '{"val":"x"}', expectedVersion: 1 },
+        { table: "items", rowId: 1, data: { val: "x" }, expectedVersion: "1" },
+        {
+          table: "items",
+          idColumn: ["id"],
+          rowId: 1,
+          data: { val: "x" },
+          expectedVersion: 1,
+        },
+      ]) {
+        const cmRejected = await client.callTool({
+          name: "sqlite_conditional_update",
+          arguments: cmBoundaryArgs,
+        });
+        expect(cmRejected.isError).toBe(true);
+      }
     });
 
     it("executes sqlite_conditional_update happy paths, aliases, conflicts, system guards, and validation errors over MCP", async () => {
@@ -702,14 +977,15 @@ for (const backend of ["native", "wasm"] as const) {
       });
       expect(upd1.rows?.[0]?.["val"]).toBe("v2");
 
-      // 2. Aliases + inline expectedVersion + string JSON data/conditions
+      // 2. Direct MCP documented aliases (literal objects and numeric expected_version)
       const upd2 = ConditionalUpdateOutputSchema.parse(
         await callMcp("sqlite_conditional_update", {
           tableName: "items",
           database: "main",
           id: 1,
           pk: "id",
-          values: '{"val":"v3","expectedVersion":2}',
+          values: { val: "v3" },
+          expected_version: 2,
         }),
       );
       expect(upd2).toMatchObject({
@@ -1000,6 +1276,13 @@ for (const backend of ["native", "wasm"] as const) {
       for (const literalMissingTable of [
         {
           table: "main",
+          schema: "items",
+          rowId: 1,
+          data: { val: "x" },
+          expectedVersion: 3,
+        },
+        {
+          table: "main",
           idColumn: "items",
           rowId: 1,
           data: { val: "x" },
@@ -1023,6 +1306,47 @@ for (const backend of ["native", "wasm"] as const) {
             await callMcp("sqlite_conditional_update", literalMissingTable),
           ),
         ).toMatchObject({ success: false, code: "TABLE_NOT_FOUND" });
+      }
+
+      // Direct MCP rejects inline expectedVersion, omitted-table inference, blank overrides, empty schema, and JSON whereClause
+      for (const directInvalid of [
+        {
+          table: "items",
+          rowId: 1,
+          data: { val: "leak", expectedVersion: 3 },
+        },
+        {
+          schema: "main",
+          idColumn: "items.id",
+          rowId: 1,
+          data: { val: "leak" },
+          expectedVersion: 3,
+        },
+        {
+          table: "   ",
+          tableName: "items",
+          rowId: 1,
+          data: { val: "leak" },
+          expectedVersion: 3,
+        },
+        {
+          table: "items",
+          schema: "",
+          rowId: 1,
+          data: { val: "leak" },
+          expectedVersion: 3,
+        },
+        {
+          table: "items",
+          whereClause: '{"id": 1}',
+          data: { val: "leak" },
+          expectedVersion: 3,
+        },
+      ]) {
+        const res = ConditionalUpdateOutputSchema.parse(
+          await callMcp("sqlite_conditional_update", directInvalid),
+        );
+        expect(res.success).toBe(false);
       }
 
       // 10. Direct handler hardening checks & Code Mode parity
@@ -1078,6 +1402,32 @@ for (const backend of ["native", "wasm"] as const) {
         rowsAffected: 1,
         currentVersion: 4,
         newVersion: 4,
+      });
+
+      const cmSwapped = (await api.core["conditionalUpdate"]?.({
+        table: "main",
+        schema: "items",
+        rowId: 1,
+        data: { val: "cm_v5" },
+        expectedVersion: 4,
+      })) as Record<string, unknown>;
+      expect(cmSwapped).toMatchObject({
+        success: true,
+        rowsAffected: 1,
+        currentVersion: 5,
+        newVersion: 5,
+      });
+
+      const cmInlineJson = (await api.core["conditionalUpdate"]?.({
+        idColumn: "items.id",
+        rowId: 1,
+        values: '{"val":"cm_v6","expectedVersion":5}',
+      })) as Record<string, unknown>;
+      expect(cmInlineJson).toMatchObject({
+        success: true,
+        rowsAffected: 1,
+        currentVersion: 6,
+        newVersion: 6,
       });
     });
   });

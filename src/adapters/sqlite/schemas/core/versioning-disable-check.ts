@@ -145,7 +145,7 @@ const optionalDirectCheckVersionIdColumn = z.preprocess(
   z.string().optional(),
 );
 
-const directVersionRowTargetFields = {
+export const directVersionRowTargetFields = {
   rowId: optionalDirectCheckVersionRowId.describe(
     "Primary key or rowid value of the row",
   ),

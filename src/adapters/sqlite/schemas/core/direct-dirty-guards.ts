@@ -152,10 +152,41 @@ const hasDirtyConditionPayload = (
   return dirty;
 };
 
+const hasDirtyBindRecordPayload = (
+  val: unknown,
+  seen: WeakSet<object>,
+): boolean => {
+  if (val === null || val === undefined) {
+    return false;
+  }
+  if (
+    typeof val !== "object" ||
+    Array.isArray(val) ||
+    isSetLike(val) ||
+    isMapLike(val) ||
+    !isPlainZeroArgObject(val) ||
+    !isRecord(val) ||
+    Object.getOwnPropertySymbols(val).length > 0 ||
+    hasOwnProto(val)
+  ) {
+    return true;
+  }
+  if (seen.has(val)) {
+    return true;
+  }
+  seen.add(val);
+  const dirty = Object.entries(val).some(
+    ([k, child]) => k === "__proto__" || hasDirtyConditionBindValue(child, seen),
+  );
+  seen.delete(val);
+  return dirty;
+};
+
 /** Return `true` when any nested value contains disallowed non-plain objects, containers, Symbols, or `__proto__`. */
 export const hasDeepDirtyDirectValue = (
   val: unknown,
   seen = new WeakSet(),
+  bindRecordSlotKeys?: ReadonlySet<string>,
 ): boolean => {
   if (val === null || val === undefined) {
     return false;
@@ -196,6 +227,9 @@ export const hasDeepDirtyDirectValue = (
     }
     if (CONDITION_SLOT_KEYS.has(k)) {
       return hasDirtyConditionPayload(child, seen);
+    }
+    if (bindRecordSlotKeys?.has(k) === true) {
+      return hasDirtyBindRecordPayload(child, seen);
     }
     return hasDeepDirtyDirectValue(child, seen);
   });

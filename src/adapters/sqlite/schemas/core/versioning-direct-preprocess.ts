@@ -1,6 +1,6 @@
 /**
- * Direct MCP Input Preprocessing & Dirty-Input Guards for `sqlite_disable_versioning`
- * and `sqlite_check_version`.
+ * Direct MCP Input Preprocessing & Dirty-Input Guards for `sqlite_disable_versioning`,
+ * `sqlite_check_version`, and `sqlite_conditional_update`.
  *
  * Cycle-free Direct MCP preprocessor (no imports from `tools/` or `codemode/`).
  * Accepts clean plain objects only, strips `null`/`undefined` optional fields,
@@ -12,6 +12,7 @@
 import { INVALID_CORE_CONVENIENCE_INPUT } from "./convenience-preprocess.js";
 import {
   CHECK_VERSION_ALIAS_MAP,
+  CONDITIONAL_UPDATE_ALIAS_MAP,
   DISABLE_VERSIONING_ALIAS_MAP,
 } from "./versioning-preprocess.js";
 import {
@@ -62,11 +63,32 @@ const CHECK_VERSION_DIRECT_KEYS: readonly string[] = [
   ...CHECK_VERSION_ID_COLUMN_ALIASES,
 ];
 
+const CONDITIONAL_UPDATE_DATA_KEYS = ["data", "values", "set", "updates"] as const;
+
+const CONDITIONAL_UPDATE_DATA_SLOTS: ReadonlySet<string> = new Set(
+  CONDITIONAL_UPDATE_DATA_KEYS,
+);
+
+const CONDITIONAL_UPDATE_VERSION_KEYS = [
+  "expectedVersion",
+  "expected_version",
+  "version",
+] as const;
+
+const CONDITIONAL_UPDATE_DIRECT_KEYS: readonly string[] = [
+  ...CHECK_VERSION_DIRECT_KEYS,
+  ...CONDITIONAL_UPDATE_DATA_KEYS,
+  ...CONDITIONAL_UPDATE_VERSION_KEYS,
+];
+
 const DISABLE_VERSIONING_DIRECT_ALIAS_MAP = buildDirectAliasMap(
   DISABLE_VERSIONING_ALIAS_MAP,
 );
 const CHECK_VERSION_DIRECT_ALIAS_MAP = buildDirectAliasMap(
   CHECK_VERSION_ALIAS_MAP,
+);
+const CONDITIONAL_UPDATE_DIRECT_ALIAS_MAP = buildDirectAliasMap(
+  CONDITIONAL_UPDATE_ALIAS_MAP,
 );
 
 /** Direct MCP registration preprocessor for `rowId` (`null` -> `undefined`, `-0` -> `0`, rejects BigInt/containers). */
@@ -137,6 +159,45 @@ export const preprocessCheckVersionDirectInput = (rawVal: unknown): unknown => {
 
   if (typeof resolved["rowId"] === "number" && Object.is(resolved["rowId"], -0)) {
     resolved["rowId"] = 0;
+  }
+
+  normalizeDirectFilterSlots(resolved);
+  foldDirectSchemaIntoTable(resolved);
+  return resolved;
+};
+
+/** Direct MCP preprocessor for `sqlite_conditional_update`. */
+export const preprocessConditionalUpdateDirectInput = (
+  rawVal: unknown,
+): unknown => {
+  const cleaned = prepareCleanDirectRecord(
+    rawVal,
+    CONDITIONAL_UPDATE_DIRECT_KEYS,
+    CONDITIONAL_UPDATE_DATA_SLOTS,
+  );
+  if (typeof cleaned === "symbol") {
+    return cleaned;
+  }
+
+  stripCheckVersionBlankAliases(cleaned);
+
+  const resolved = resolveDocumentedAliasesMoved(
+    cleaned,
+    CONDITIONAL_UPDATE_DIRECT_ALIAS_MAP,
+  );
+  stripCheckVersionBlankAliases(resolved);
+
+  if (
+    typeof resolved["rowId"] === "number" &&
+    Object.is(resolved["rowId"], -0)
+  ) {
+    resolved["rowId"] = 0;
+  }
+  if (
+    typeof resolved["expectedVersion"] === "number" &&
+    Object.is(resolved["expectedVersion"], -0)
+  ) {
+    resolved["expectedVersion"] = 0;
   }
 
   normalizeDirectFilterSlots(resolved);
