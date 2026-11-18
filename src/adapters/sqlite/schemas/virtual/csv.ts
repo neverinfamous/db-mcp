@@ -3,14 +3,25 @@
  *
  * Registration schemas (`CreateCsvTableSchema`, `AnalyzeCsvSchemaSchema`) are
  * pure top-level `.strict()` `ZodObject`s so `McpServer` `tools/list` emits full
- * JSON Schema property types, bounds, and descriptions. Handler validation
- * schemas (`*ValidationSchema`) apply `z.preprocess(...)` container/alias
- * normalization, hostile-object guards, and defaults.
+ * JSON Schema property types, bounds, and descriptions. Direct MCP handler
+ * validation (`*ValidationSchema`) enforces literal plain objects and documented
+ * aliases without Code Mode coercions, while Code Mode handler validation
+ * (`*CodeModeValidationSchema`) preserves container/quote/snake_case heuristics.
  */
 
 import { z } from "zod";
 import { OptionalAdminString } from "../admin/backup-analyze-preprocess.js";
-import { OptionalOptimizeBoolean } from "../admin/integrity-optimize-preprocess.js";
+import { OptionalAdminBoolean } from "../admin/integrity-optimize-direct-preprocess.js";
+import {
+  csvDirectDelimiterField,
+  csvDirectFilePathField,
+  csvDirectSampleRowsField,
+  csvDirectSchemaField,
+  csvDirectTableNameField,
+  OptionalAdminCsvSampleRows,
+  preprocessAnalyzeCsvDirectInput,
+  preprocessCreateCsvDirectInput,
+} from "./csv-direct-preprocess.js";
 import {
   CsvDelimiterDefaultCommaField,
   csvDelimiterField,
@@ -50,10 +61,10 @@ export const CreateCsvTableSchema = z
     filepath: OptionalAdminString.describe("Alias for filePath"),
     path: OptionalAdminString.describe("Alias for filePath"),
     file: OptionalAdminString.describe("Alias for filePath"),
-    header: OptionalOptimizeBoolean.describe(
+    header: OptionalAdminBoolean.describe(
       "First row contains column names (default: true)",
     ),
-    hasHeader: OptionalOptimizeBoolean.describe("Alias for header"),
+    hasHeader: OptionalAdminBoolean.describe("Alias for header"),
     delimiter: OptionalAdminString.describe(
       "Column delimiter character (default: comma)",
     ),
@@ -61,6 +72,54 @@ export const CreateCsvTableSchema = z
     separator: OptionalAdminString.describe("Alias for delimiter"),
   })
   .strict();
+
+export const CreateCsvTableDirectPostPreprocessSchema = z
+  .object({
+    tableName: csvDirectTableNameField.describe(
+      "Name for the CSV virtual table (supports schema-qualified names like 'temp.my_csv')",
+    ),
+    table: csvDirectTableNameField.optional().describe("Alias for tableName"),
+    tbl: csvDirectTableNameField.optional().describe("Alias for tableName"),
+    name: csvDirectTableNameField.optional().describe("Alias for tableName"),
+    vtable: csvDirectTableNameField.optional().describe("Alias for tableName"),
+    virtualTable: csvDirectTableNameField
+      .optional()
+      .describe("Alias for tableName"),
+    target: csvDirectTableNameField.optional().describe("Alias for tableName"),
+    schema: csvDirectSchemaField
+      .optional()
+      .describe(
+        "Target database schema (default: main). Supports attached databases and 'temp'.",
+      ),
+    database: csvDirectSchemaField.optional().describe("Alias for schema"),
+    db: csvDirectSchemaField.optional().describe("Alias for schema"),
+    alias: csvDirectSchemaField.optional().describe("Alias for schema"),
+    filePath: csvDirectFilePathField.describe("Absolute path to the CSV file"),
+    filepath: csvDirectFilePathField
+      .optional()
+      .describe("Alias for filePath"),
+    path: csvDirectFilePathField.optional().describe("Alias for filePath"),
+    file: csvDirectFilePathField.optional().describe("Alias for filePath"),
+    header: z
+      .boolean()
+      .default(true)
+      .describe("First row contains column names (default: true)"),
+    hasHeader: z.boolean().optional().describe("Alias for header"),
+    delimiter: csvDirectDelimiterField
+      .default(",")
+      .describe("Column delimiter character (default: comma)"),
+    sep: csvDirectDelimiterField.optional().describe("Alias for delimiter"),
+    separator: csvDirectDelimiterField
+      .optional()
+      .describe("Alias for delimiter"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_create_csv_table`. */
+export const CreateCsvTableValidationSchema = z.preprocess(
+  preprocessCreateCsvDirectInput,
+  CreateCsvTableDirectPostPreprocessSchema,
+);
 
 export const CreateCsvTablePostPreprocessSchema = z
   .object({
@@ -93,7 +152,8 @@ export const CreateCsvTablePostPreprocessSchema = z
   })
   .strict();
 
-export const CreateCsvTableValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_create_csv_table`. */
+export const CreateCsvTableCodeModeValidationSchema = z.preprocess(
   preprocessCreateCsvInput,
   CreateCsvTablePostPreprocessSchema,
 );
@@ -108,16 +168,16 @@ export const AnalyzeCsvSchemaSchema = z
     filepath: OptionalAdminString.describe("Alias for filePath"),
     path: OptionalAdminString.describe("Alias for filePath"),
     file: OptionalAdminString.describe("Alias for filePath"),
-    header: OptionalOptimizeBoolean.describe(
+    header: OptionalAdminBoolean.describe(
       "First row contains column names (default: true)",
     ),
-    hasHeader: OptionalOptimizeBoolean.describe("Alias for header"),
-    sampleRows: OptionalCsvSampleRows.describe(
+    hasHeader: OptionalAdminBoolean.describe("Alias for header"),
+    sampleRows: OptionalAdminCsvSampleRows.describe(
       "Number of rows to sample for type inference (default: 100)",
     ),
-    sampleSize: OptionalCsvSampleRows.describe("Alias for sampleRows"),
-    limit: OptionalCsvSampleRows.describe("Alias for sampleRows"),
-    maxRows: OptionalCsvSampleRows.describe("Alias for sampleRows"),
+    sampleSize: OptionalAdminCsvSampleRows.describe("Alias for sampleRows"),
+    limit: OptionalAdminCsvSampleRows.describe("Alias for sampleRows"),
+    maxRows: OptionalAdminCsvSampleRows.describe("Alias for sampleRows"),
     delimiter: OptionalAdminString.describe(
       "Column delimiter character (default: comma)",
     ),
@@ -125,6 +185,45 @@ export const AnalyzeCsvSchemaSchema = z
     separator: OptionalAdminString.describe("Alias for delimiter"),
   })
   .strict();
+
+export const AnalyzeCsvSchemaDirectPostPreprocessSchema = z
+  .object({
+    filePath: csvDirectFilePathField.describe("Absolute path to the CSV file"),
+    filepath: csvDirectFilePathField
+      .optional()
+      .describe("Alias for filePath"),
+    path: csvDirectFilePathField.optional().describe("Alias for filePath"),
+    file: csvDirectFilePathField.optional().describe("Alias for filePath"),
+    header: z
+      .boolean()
+      .default(true)
+      .describe("First row contains column names (default: true)"),
+    hasHeader: z.boolean().optional().describe("Alias for header"),
+    sampleRows: csvDirectSampleRowsField
+      .default(100)
+      .describe("Number of rows to sample for type inference (default: 100)"),
+    sampleSize: csvDirectSampleRowsField
+      .optional()
+      .describe("Alias for sampleRows"),
+    limit: csvDirectSampleRowsField.optional().describe("Alias for sampleRows"),
+    maxRows: csvDirectSampleRowsField
+      .optional()
+      .describe("Alias for sampleRows"),
+    delimiter: csvDirectDelimiterField
+      .default(",")
+      .describe("Column delimiter character (default: comma)"),
+    sep: csvDirectDelimiterField.optional().describe("Alias for delimiter"),
+    separator: csvDirectDelimiterField
+      .optional()
+      .describe("Alias for delimiter"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_analyze_csv_schema`. */
+export const AnalyzeCsvSchemaValidationSchema = z.preprocess(
+  preprocessAnalyzeCsvDirectInput,
+  AnalyzeCsvSchemaDirectPostPreprocessSchema,
+);
 
 export const AnalyzeCsvSchemaPostPreprocessSchema = z
   .object({
@@ -144,7 +243,8 @@ export const AnalyzeCsvSchemaPostPreprocessSchema = z
   })
   .strict();
 
-export const AnalyzeCsvSchemaValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_analyze_csv_schema`. */
+export const AnalyzeCsvSchemaCodeModeValidationSchema = z.preprocess(
   preprocessAnalyzeCsvInput,
   AnalyzeCsvSchemaPostPreprocessSchema,
 );

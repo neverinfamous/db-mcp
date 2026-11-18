@@ -1164,11 +1164,12 @@ describe("createCsvTableTool", () => {
     });
 
     const tool = createCsvTableTool(adapter);
+    const cmCtx = { ...ctx, isCodeMode: true };
     const dotRes = (await tool.handler(
       {
         table: "dot.csv_tbl",
         path: "/absolute/path.csv",
-        sep: "\\t",
+        sep: "\t",
       },
       ctx,
     )) as { success: boolean; sql?: string };
@@ -1199,6 +1200,52 @@ describe("createCsvTableTool", () => {
       'CREATE VIRTUAL TABLE "temp"."spaced_csv_tbl"',
     );
 
+    // Direct MCP validates literal identifiers, paths, delimiters, and schemas without Code Mode coercions or swapping
+    const directOuterQuoted = (await tool.handler(
+      {
+        tableName: '"temp.outer_literal_csv"',
+        filePath: "/absolute/path.csv",
+      },
+      ctx,
+    )) as { success: boolean; sql?: string };
+    expect(directOuterQuoted.success).toBe(true);
+    expect(directOuterQuoted.sql).toContain(
+      'CREATE VIRTUAL TABLE "temp.outer_literal_csv"',
+    );
+
+    const directSwappedErr = (await tool.handler(
+      {
+        tableName: "temp",
+        schema: "swapped_csv_tbl",
+        filePath: "/absolute/path.csv",
+      },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directSwappedErr.success).toBe(false);
+    expect(directSwappedErr.code).toBe("DATABASE_NOT_FOUND");
+
+    const directSnakeAndBigIntErr = (await tool.handler(
+      {
+        table_name: "snake_csv",
+        file_path: "/absolute/path.csv",
+        has_header: 1n,
+      },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directSnakeAndBigIntErr.success).toBe(false);
+    expect(directSnakeAndBigIntErr.code).toBe("VALIDATION_ERROR");
+
+    const directQuotedDelimErr = (await tool.handler(
+      {
+        tableName: "quoted_delim_csv",
+        filePath: "/absolute/path.csv",
+        delimiter: '"|"',
+      },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directQuotedDelimErr.success).toBe(false);
+    expect(directQuotedDelimErr.code).toBe("VALIDATION_ERROR");
+
     const outerQuotedQualRes = (await tool.handler(
       {
         table_name: '"temp.outer_qual_csv"',
@@ -1207,7 +1254,7 @@ describe("createCsvTableTool", () => {
         schema: null,
         delimiter: null,
       },
-      ctx,
+      cmCtx,
     )) as { success: boolean; sql?: string; message?: string };
     expect(outerQuotedQualRes.success).toBe(true);
     expect(outerQuotedQualRes.sql).toContain(
@@ -1221,7 +1268,7 @@ describe("createCsvTableTool", () => {
         schema: "temp",
         filePath: "/absolute/path.csv",
       },
-      ctx,
+      cmCtx,
     )) as { success: boolean; sql?: string; message?: string };
     expect(outerQuotedDupSchemaRes.success).toBe(true);
     expect(outerQuotedDupSchemaRes.sql).toContain(
@@ -1235,7 +1282,7 @@ describe("createCsvTableTool", () => {
         schema: "swapped_csv_tbl",
         filePath: "/absolute/path.csv",
       },
-      ctx,
+      cmCtx,
     )) as { success: boolean; sql?: string; message?: string };
     expect(swappedArgsRes.success).toBe(true);
     expect(swappedArgsRes.sql).toContain(
@@ -1251,9 +1298,9 @@ describe("createCsvTableTool", () => {
         path: "   ",
         db: "",
         delimiter: '"|"',
-        sep: "",
+        sep: "\\t",
       },
-      ctx,
+      cmCtx,
     )) as { success: boolean; sql?: string };
     expect(tblAliasAndQuotedDelimRes.success).toBe(true);
     expect(tblAliasAndQuotedDelimRes.sql).toContain(
@@ -1344,6 +1391,7 @@ describe("createCsvTableTool", () => {
     });
 
     const tool = createCsvTableTool(adapter);
+    const cmCtx = { ...ctx, isCodeMode: true };
 
     for (const conflicting of [
       { tableName: "temp.conflict_csv", schema: "main" },
@@ -1352,12 +1400,26 @@ describe("createCsvTableTool", () => {
     ]) {
       const errRes = (await tool.handler(
         { ...conflicting, filePath: "/absolute/path.csv" },
-        ctx,
+        cmCtx,
       )) as { success: boolean; code?: string; error?: string };
       expect(errRes.success).toBe(false);
       expect(errRes.code).toBe("VALIDATION_ERROR");
       expect(errRes.error).toContain("Conflicting schema definitions");
     }
+
+    // Direct MCP treats outer-quoted table name literally without schema splitting
+    const directOuterQuotedOk = (await tool.handler(
+      {
+        tableName: '"ext_csv.conflict_oq"',
+        schema: "temp",
+        filePath: "/absolute/path.csv",
+      },
+      ctx,
+    )) as { success: boolean; sql?: string };
+    expect(directOuterQuotedOk.success).toBe(true);
+    expect(directOuterQuotedOk.sql).toContain(
+      'CREATE VIRTUAL TABLE "temp"."ext_csv.conflict_oq"',
+    );
 
     const dottedOk = (await tool.handler(
       {
@@ -1465,6 +1527,20 @@ describe("createAnalyzeCsvSchemaTool", () => {
     expect(result.columns).toHaveLength(2);
     expect(result.rowCount).toBe(100);
 
+    const cmCtx = { ...ctx, isCodeMode: true };
+    const directAliasAndNullRes = (await tool.handler(
+      {
+        file: "/absolute/data.csv",
+        sampleSize: 5,
+        hasHeader: null,
+        delimiter: null,
+      },
+      ctx,
+    )) as { success: boolean; rowCount?: number; columns?: unknown[] };
+    expect(directAliasAndNullRes.success).toBe(true);
+    expect(directAliasAndNullRes.rowCount).toBe(100);
+    expect(directAliasAndNullRes.columns).toHaveLength(2);
+
     const aliasAndNullRes = (await tool.handler(
       {
         file_path: '"/absolute/data.csv"',
@@ -1474,7 +1550,7 @@ describe("createAnalyzeCsvSchemaTool", () => {
         delimiter: null,
         sep: "",
       },
-      ctx,
+      cmCtx,
     )) as { success: boolean; rowCount?: number; columns?: unknown[] };
     expect(aliasAndNullRes.success).toBe(true);
     expect(aliasAndNullRes.rowCount).toBe(100);
@@ -1530,7 +1606,7 @@ describe("createAnalyzeCsvSchemaTool", () => {
       {
         file: "/absolute/data.csv",
         sampleSize: 2,
-        separator: "\\t",
+        separator: "\t",
       },
       ctx,
     )) as any;
@@ -1671,6 +1747,21 @@ describe("createAnalyzeCsvSchemaTool", () => {
 
     const analyzeTool = createAnalyzeCsvSchemaTool(adapter);
     const createTool = createCsvTableTool(adapter);
+    const cmCtx = { ...ctx, isCodeMode: true };
+
+    const directMapErr = (await analyzeTool.handler(
+      new Map<string, unknown>([["path", "/absolute/data.csv"]]),
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directMapErr.success).toBe(false);
+    expect(directMapErr.code).toBe("VALIDATION_ERROR");
+
+    const directArrErr = (await createTool.handler(
+      ["csv_from_arr", "/absolute/data.csv"],
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(directArrErr.success).toBe(false);
+    expect(directArrErr.code).toBe("VALIDATION_ERROR");
 
     const mapAnalyze = (await analyzeTool.handler(
       new Map<string, unknown>([
@@ -1679,21 +1770,21 @@ describe("createAnalyzeCsvSchemaTool", () => {
         ["sampleSize", ["5"]],
         ["sep", [";"]],
       ]),
-      ctx,
+      cmCtx,
     )) as { success: boolean; hasHeader?: boolean };
     expect(mapAnalyze.success).toBe(true);
     expect(mapAnalyze.hasHeader).toBe(false);
 
     const arrAnalyze = (await analyzeTool.handler(
       ["/absolute/data.csv", "yes", "3", ";"],
-      ctx,
+      cmCtx,
     )) as { success: boolean; hasHeader?: boolean };
     expect(arrAnalyze.success).toBe(true);
     expect(arrAnalyze.hasHeader).toBe(true);
 
     const setCreate = (await createTool.handler(
       new Set(["/absolute/data.csv", "csv_from_set", "off", ";", "temp"]),
-      ctx,
+      cmCtx,
     )) as { success: boolean; message?: string };
     expect(setCreate.success).toBe(true);
     expect(setCreate.message).toContain("temp.csv_from_set");

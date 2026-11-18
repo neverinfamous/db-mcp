@@ -23,10 +23,11 @@ import {
 } from "../../../../../utils/errors/index.js";
 import { isModuleAvailable, isCsvModuleAvailable } from "../analysis.js";
 import {
+  CreateCsvTableCodeModeValidationSchema,
+  CreateCsvTableOutputSchema,
   CreateCsvTableSchema,
   CreateCsvTableValidationSchema,
 } from "../../../schemas/virtual.js";
-import { CreateCsvTableOutputSchema } from "../../../schemas/virtual.js";
 import { getAuthContext } from "../../../../../auth/auth-context.js";
 
 export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
@@ -39,7 +40,8 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: CreateCsvTableOutputSchema,
     requiredScopes: ["admin"],
     annotations: adminFs("Create CSV Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       // Enforce admin scope at handler level for defense-in-depth against Code Mode bypass
       const authCtx = getAuthContext();
       if (authCtx?.authenticated) {
@@ -61,7 +63,11 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       try {
-        const input = CreateCsvTableValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/quote/snake_case/coercion/swapping/
+        // outer-quoted splitting heuristics behind context.isCodeMode === true.
+        const input = isCodeMode
+          ? CreateCsvTableCodeModeValidationSchema.parse(params)
+          : CreateCsvTableValidationSchema.parse(params);
 
         const rawName = input.tableName.trim();
         if (rawName === "" || rawName === "." || rawName.endsWith(".")) {
@@ -120,6 +126,7 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
           (rawName.startsWith("`") && rawName.endsWith("`")) ||
           (rawName.startsWith("[") && rawName.endsWith("]"));
         const hasQuotedQualifiedFallback =
+          isCodeMode &&
           isTargetQuoted &&
           parsedRaw.schema === undefined &&
           rawUnquotedTable.includes(".");
@@ -150,6 +157,12 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             throw new InvalidIdentifierError(
               input.schema,
               "Schema name cannot start or end with a dot",
+            );
+          }
+          if (!isCodeMode && !isQuotedSchema && rawSchema.includes(".")) {
+            throw new InvalidIdentifierError(
+              input.schema,
+              "Schema name cannot contain unquoted dots",
             );
           }
           requestedSchema = unquoteIdentifier(rawSchema).trim();
@@ -256,7 +269,7 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
           );
           if (!matchedDb) {
             const swappedDb =
-              parsed.schema === undefined
+              isCodeMode && parsed.schema === undefined
                 ? dbNames.find(
                     (n) => n.toLowerCase() === rawUnquotedTable.toLowerCase(),
                   )

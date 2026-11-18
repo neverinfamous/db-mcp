@@ -14,10 +14,11 @@ import {
 } from "../../../../../utils/errors/index.js";
 import { isModuleAvailable, isCsvModuleAvailable } from "../analysis.js";
 import {
+  AnalyzeCsvSchemaCodeModeValidationSchema,
+  AnalyzeCsvSchemaOutputSchema,
   AnalyzeCsvSchemaSchema,
   AnalyzeCsvSchemaValidationSchema,
 } from "../../../schemas/virtual.js";
-import { AnalyzeCsvSchemaOutputSchema } from "../../../schemas/virtual.js";
 import {
   validateSameDirPath,
   assertSafeIoPath,
@@ -36,7 +37,8 @@ export function createAnalyzeCsvSchemaTool(
     outputSchema: AnalyzeCsvSchemaOutputSchema,
     requiredScopes: ["admin"],
     annotations: readOnlyFs("Analyze CSV Schema"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       // Enforce admin scope at handler level for defense-in-depth against Code Mode bypass
       const authCtx = getAuthContext();
       if (authCtx?.authenticated) {
@@ -60,7 +62,11 @@ export function createAnalyzeCsvSchemaTool(
       let tempName: string | undefined;
 
       try {
-        const input = AnalyzeCsvSchemaValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/quote/snake_case/coercion heuristics
+        // behind context.isCodeMode === true so direct MCP calls validate literally.
+        const input = isCodeMode
+          ? AnalyzeCsvSchemaCodeModeValidationSchema.parse(params)
+          : AnalyzeCsvSchemaValidationSchema.parse(params);
 
         if (!path.isAbsolute(input.filePath) && !input.filePath.startsWith("file:")) {
           throw new ValidationError(
@@ -281,7 +287,7 @@ export function createAnalyzeCsvSchemaTool(
         return {
           success: true,
           hasHeader: input.header,
-          rowCount,
+          ...(rowCount !== undefined ? { rowCount } : {}),
           columns,
         };
       } catch (error: unknown) {

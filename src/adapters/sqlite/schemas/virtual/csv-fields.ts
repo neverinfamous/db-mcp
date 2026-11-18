@@ -9,7 +9,7 @@ import { z } from "zod";
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
+} from "../../../../utils/type-guards.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,

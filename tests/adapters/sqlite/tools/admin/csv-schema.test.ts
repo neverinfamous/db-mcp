@@ -13,9 +13,13 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
+  AnalyzeCsvSchemaCodeModeValidationSchema,
+  AnalyzeCsvSchemaDirectPostPreprocessSchema,
   AnalyzeCsvSchemaPostPreprocessSchema,
   AnalyzeCsvSchemaSchema,
   AnalyzeCsvSchemaValidationSchema,
+  CreateCsvTableCodeModeValidationSchema,
+  CreateCsvTableDirectPostPreprocessSchema,
   CreateCsvTablePostPreprocessSchema,
   CreateCsvTableSchema,
   CreateCsvTableValidationSchema,
@@ -166,6 +170,10 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
   it("exports pure top-level strict ZodObjects with full JSON Schema types, bounds, and descriptions", () => {
     expect(CreateCsvTableSchema).toBeInstanceOf(z.ZodObject);
     expect(AnalyzeCsvSchemaSchema).toBeInstanceOf(z.ZodObject);
+    expect(CreateCsvTableDirectPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
+    expect(AnalyzeCsvSchemaDirectPostPreprocessSchema).toBeInstanceOf(
+      z.ZodObject,
+    );
     expect(CreateCsvTablePostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(AnalyzeCsvSchemaPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
 
@@ -281,20 +289,33 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
     expect(
       AnalyzeCsvSchemaSchema.safeParse({ unknownParam: true }).success,
     ).toBe(false);
+    // Registration schemas enforce pure types without Code Mode boolean/number coercions
+    expect(
+      CreateCsvTableSchema.safeParse({ header: "yes" }).success,
+    ).toBe(false);
+    expect(
+      CreateCsvTableSchema.safeParse({ hasHeader: 1 }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeCsvSchemaSchema.safeParse({ header: "no" }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeCsvSchemaSchema.safeParse({ sampleRows: "25" }).success,
+    ).toBe(false);
   });
 
-  it("maintains pre-parse -> validation idempotency, alias resolution, tab delimiters, and container normalization", () => {
+  it("validates Direct MCP literally and preserves Code Mode containers/coercions", () => {
     expect(
       CreateCsvTableValidationSchema.parse(
         CreateCsvTableSchema.parse({
           tableName: null,
           tbl: "users_csv",
           filePath: null,
-          filepath: '"/data/users.csv"',
+          filepath: "/data/users.csv",
           header: null,
           hasHeader: false,
           delimiter: null,
-          sep: '";"',
+          sep: ";",
           schema: null,
           database: "temp",
         }),
@@ -312,10 +333,10 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
         AnalyzeCsvSchemaSchema.parse({
           filePath: null,
           file: "/data/users.csv",
-          header: "no",
+          header: false,
           sampleRows: null,
-          limit: "25",
-          delimiter: "\\t",
+          limit: 25,
+          delimiter: "\t",
         }),
       ),
     ).toEqual({
@@ -330,6 +351,7 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
         tableName: "tsv_tbl",
         filePath: "/data/users.tsv",
         delimiter: "\t",
+        sep: "",
       }),
     ).toEqual({
       tableName: "tsv_tbl",
@@ -338,8 +360,93 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       delimiter: "\t",
     });
 
+    // Direct MCP rejects Code-Mode-only containers, snake_case, blank canonical overrides,
+    // quote-wrapped paths/delimiters, tab-escape strings, and boolean/integer coercions
+    const createCodeModeOnly: unknown[] = [
+      ["users_csv", "/data/users.csv"],
+      new Set(["/data/users.csv", "set_tbl", "off", ";", "temp"]),
+      new Map<string, unknown>([
+        ["tableName", "map_tbl"],
+        ["filePath", "/data/users.csv"],
+      ]),
+      { table_name: "users_csv", filePath: "/data/users.csv" },
+      { tableName: "users_csv", file_path: "/data/users.csv" },
+      { tableName: "users_csv", filePath: "/data/users.csv", has_header: false },
+      { tableName: "", table: "users_csv", filePath: "/data/users.csv" },
+      { tableName: "users_csv", filePath: "/data/users.csv", db: "" },
+      { tableName: ["users_csv"], filePath: "/data/users.csv" },
+      { tableName: "users_csv", filePath: "/data/users.csv", header: "no" },
+      { tableName: "users_csv", filePath: "/data/users.csv", header: 1n },
+      { tableName: "users_csv", filePath: "/data/users.csv", delimiter: '";"' },
+      { tableName: "users_csv", filePath: "/data/users.csv", delimiter: "\\t" },
+    ];
+    for (const cmOnly of createCodeModeOnly) {
+      expect(CreateCsvTableValidationSchema.safeParse(cmOnly).success).toBe(
+        false,
+      );
+    }
+
+    const analyzeCodeModeOnly: unknown[] = [
+      ["/data/users.csv", "yes", 2, ";"],
+      new Set(["/data/users.csv"]),
+      new Map<string, unknown>([["filePath", "/data/users.csv"]]),
+      { file_path: "/data/users.csv" },
+      { filePath: "/data/users.csv", sample_rows: 10 },
+      { filePath: "/data/users.csv", has_header: true },
+      { filePath: "", file: "/data/users.csv" },
+      { filePath: ["/data/users.csv"] },
+      { filePath: "/data/users.csv", header: "no" },
+      { filePath: "/data/users.csv", sampleRows: "25" },
+      { filePath: "/data/users.csv", sampleRows: 5n },
+      { filePath: "/data/users.csv", delimiter: '";"' },
+      { filePath: "/data/users.csv", delimiter: "\\t" },
+    ];
+    for (const cmOnly of analyzeCodeModeOnly) {
+      expect(AnalyzeCsvSchemaValidationSchema.safeParse(cmOnly).success).toBe(
+        false,
+      );
+    }
+
+    // Code Mode retains container unwrapping, quote stripping, snake_case, and coercions
     expect(
-      CreateCsvTableValidationSchema.parse(
+      CreateCsvTableCodeModeValidationSchema.parse({
+        tableName: null,
+        tbl: "users_csv",
+        filePath: null,
+        filepath: '"/data/users.csv"',
+        header: null,
+        hasHeader: false,
+        delimiter: null,
+        sep: '";"',
+        schema: null,
+        database: "temp",
+      }),
+    ).toEqual({
+      tableName: "users_csv",
+      schema: "temp",
+      filePath: "/data/users.csv",
+      header: false,
+      delimiter: ";",
+    });
+
+    expect(
+      AnalyzeCsvSchemaCodeModeValidationSchema.parse({
+        filePath: null,
+        file: "/data/users.csv",
+        header: "no",
+        sampleRows: null,
+        limit: "25",
+        delimiter: "\\t",
+      }),
+    ).toEqual({
+      filePath: "/data/users.csv",
+      header: false,
+      sampleRows: 25,
+      delimiter: "\t",
+    });
+
+    expect(
+      CreateCsvTableCodeModeValidationSchema.parse(
         new Set(["/data/users.csv", "set_tbl", "off", ";", "temp"]),
       ),
     ).toEqual({
@@ -351,7 +458,12 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
     });
 
     expect(
-      AnalyzeCsvSchemaValidationSchema.parse(["/data/users.csv", "yes", 2, ";"]),
+      AnalyzeCsvSchemaCodeModeValidationSchema.parse([
+        "/data/users.csv",
+        "yes",
+        2,
+        ";",
+      ]),
     ).toEqual({
       filePath: "/data/users.csv",
       header: true,
@@ -360,7 +472,7 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
     });
 
     expect(
-      CreateCsvTableValidationSchema.parse(
+      CreateCsvTableCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["table_name", "map_tbl"],
           ["file_path", "/data/users.csv"],
@@ -418,7 +530,6 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       { tableName: "t", filePath: "/data/u.csv", unknownParam: true },
       { tableName: "", filePath: "/data/u.csv" },
       { tableName: "t", filePath: "" },
-      { tableName: "t", filePath: '""' },
       { tableName: "t", filePath: "/data/u.csv", header: "" },
       { tableName: "t", filePath: "/data/u.csv", header: "   " },
       { tableName: "t", filePath: "/data/u.csv", delimiter: "" },
@@ -447,6 +558,9 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       expect(CreateCsvTableValidationSchema.safeParse(bad).success).toBe(
         false,
       );
+      expect(
+        CreateCsvTableCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
     }
 
     const invalidAnalyze: unknown[] = [
@@ -473,7 +587,6 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       makeDirtyMap([["filePath", "/data/u.csv"]]),
       { filePath: "/data/u.csv", unknownParam: true },
       { filePath: "" },
-      { filePath: '""' },
       { filePath: "/data/u.csv", header: "" },
       { filePath: "/data/u.csv", header: "invalid" },
       { filePath: "/data/u.csv", delimiter: "" },
@@ -497,7 +610,32 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       expect(AnalyzeCsvSchemaValidationSchema.safeParse(bad).success).toBe(
         false,
       );
+      expect(
+        AnalyzeCsvSchemaCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
     }
+
+    // Code Mode strips empty balanced quote pairs on filePath and rejects them at schema level;
+    // Direct MCP preserves literal quotes without stripping so path validation rejects them in handler
+    expect(
+      CreateCsvTableCodeModeValidationSchema.safeParse({
+        tableName: "t",
+        filePath: '""',
+      }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeCsvSchemaCodeModeValidationSchema.safeParse({ filePath: '""' })
+        .success,
+    ).toBe(false);
+    expect(
+      CreateCsvTableValidationSchema.parse({
+        tableName: "t",
+        filePath: ' "" ',
+      }).filePath,
+    ).toBe('""');
+    expect(
+      AnalyzeCsvSchemaValidationSchema.parse({ filePath: ' "" ' }).filePath,
+    ).toBe('""');
   });
 
   it("exposes full tools/list schemas and executes cleanly over MCP InMemoryTransport + Code Mode (Native & WASM)", async () => {
@@ -574,12 +712,12 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       });
       expect(badSampleRows.isError).toBe(true);
 
-      // Happy path analyze via MCP InMemoryTransport (with TSV + quoted path + aliases)
+      // Happy path analyze via MCP InMemoryTransport (with literal TSV path + aliases)
       const analyzeOk = parseMcpText(
         await nativeMcp.client.callTool({
           name: "sqlite_analyze_csv_schema",
           arguments: {
-            filepath: `"${sampleTsvPath}"`,
+            filepath: sampleTsvPath,
             delimiter: "\t",
             limit: 5,
           },
@@ -595,16 +733,77 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
             arguments: {
               tbl: "mcp_tsv_users",
               file: sampleTsvPath,
-              delimiter: "\\t",
+              delimiter: "\t",
               schema: "temp",
             },
           }),
         );
         expect(createOk["success"]).toBe(true);
         expect(createOk["columns"]).toEqual(["id", "label", "active"]);
+
+        // Direct MCP does not swap (schema, tableName) or split outer-quoted identifiers
+        const directSwappedErr = parseMcpText(
+          await nativeMcp.client.callTool({
+            name: "sqlite_create_csv_table",
+            arguments: {
+              tableName: "temp",
+              schema: "missing_direct_schema",
+              filePath: sampleCsvPath,
+            },
+          }),
+        );
+        expect(directSwappedErr["success"]).toBe(false);
+        expect(directSwappedErr["code"]).toBe("DATABASE_NOT_FOUND");
+
+        const directOuterQuoted = parseMcpText(
+          await nativeMcp.client.callTool({
+            name: "sqlite_create_csv_table",
+            arguments: {
+              tableName: '"temp.direct_literal_tbl"',
+              filePath: sampleCsvPath,
+            },
+          }),
+        );
+        expect(directOuterQuoted["success"]).toBe(true);
+        expect(directOuterQuoted["sql"]).toContain(
+          'CREATE VIRTUAL TABLE "temp.direct_literal_tbl"',
+        );
+        await nativeAdapter.executeWriteQuery(
+          'DROP TABLE IF EXISTS "main"."temp.direct_literal_tbl"',
+        );
       } else {
         expect(analyzeOk["code"]).toBe("EXTENSION_MISSING");
       }
+
+      // Direct MCP rejects quoted paths, tab-escape strings, and Code Mode coercions
+      const directQuotedPathErr = parseMcpText(
+        await nativeMcp.client.callTool({
+          name: "sqlite_analyze_csv_schema",
+          arguments: { filePath: `"${sampleTsvPath}"` },
+        }),
+      );
+      expect(directQuotedPathErr["success"]).toBe(false);
+      expect(directQuotedPathErr["code"]).toBe("VALIDATION_ERROR");
+
+      const directEscapedTabErr = parseMcpText(
+        await nativeMcp.client.callTool({
+          name: "sqlite_create_csv_table",
+          arguments: {
+            tableName: "direct_escaped_tab",
+            filePath: sampleTsvPath,
+            delimiter: "\\t",
+            schema: "temp",
+          },
+        }),
+      );
+      expect(directEscapedTabErr["success"]).toBe(false);
+      expect(directEscapedTabErr["code"]).toBe("VALIDATION_ERROR");
+
+      const directCoercedHeaderErr = await nativeMcp.client.callTool({
+        name: "sqlite_analyze_csv_schema",
+        arguments: { filePath: sampleCsvPath, header: "no" },
+      });
+      expect(directCoercedHeaderErr.isError).toBe(true);
 
       // Code Mode API parity on Native
       const nativeApi = createSqliteApi(nativeAdapter.getToolDefinitions());
@@ -621,11 +820,27 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
         nativeApi.admin,
         [sampleCsvPath, true, 10, ","],
       )) as Record<string, unknown>;
+      const codeModeCreateQuoted = (await Reflect.apply(
+        nativeApi.admin.createCsvTable,
+        nativeApi.admin,
+        [
+          {
+            tableName: '"temp.cm_outer_tbl"',
+            filePath: `"${sampleTsvPath}"`,
+            delimiter: "\\t",
+          },
+        ],
+      )) as Record<string, unknown>;
       if (analyzeOk["success"] === true) {
         expect(codeModeCsv["success"]).toBe(true);
         expect(codeModeCsv["rowCount"]).toBe(3);
+        expect(codeModeCreateQuoted["success"]).toBe(true);
+        expect(codeModeCreateQuoted["sql"]).toContain(
+          'CREATE VIRTUAL TABLE "temp"."cm_outer_tbl"',
+        );
       } else {
         expect(codeModeCsv["code"]).toBe("EXTENSION_MISSING");
+        expect(codeModeCreateQuoted["code"]).toBe("EXTENSION_MISSING");
       }
     } finally {
       await nativeMcp.close();
