@@ -250,6 +250,7 @@ export function preprocessCreateSpatialTableInput(val: unknown): unknown {
   ) {
     return null;
   }
+  const schemaAliasKeys = ["schema", "database", "db", "alias"] as const;
   const rawSchema =
     aliased["schema"] ??
     aliased["database"] ??
@@ -264,10 +265,17 @@ export function preprocessCreateSpatialTableInput(val: unknown): unknown {
     ) {
       aliased["tableName"] = `${trimmedSchema}.${aliased["tableName"].trim()}`;
     }
-    Reflect.deleteProperty(aliased, "schema");
-    Reflect.deleteProperty(aliased, "database");
-    Reflect.deleteProperty(aliased, "db");
-    Reflect.deleteProperty(aliased, "alias");
+  }
+  const hasInvalidSchemaType = schemaAliasKeys.some(
+    (k) =>
+      aliased[k] !== undefined &&
+      aliased[k] !== null &&
+      typeof aliased[k] !== "string",
+  );
+  if (!hasInvalidSchemaType) {
+    for (const k of schemaAliasKeys) {
+      Reflect.deleteProperty(aliased, k);
+    }
   }
   return aliased;
 }

@@ -275,6 +275,29 @@ describe("sqlite_spatialite_load and sqlite_spatialite_create_table dual schemas
       dimension: "XYM",
       additionalColumns: [],
     });
+
+    for (const schemaAlias of ["schema", "database", "db", "alias"] as const) {
+      const preNullSchema = CreateSpatialTableSchema.parse({
+        tableName: "null_schema_tbl",
+        [schemaAlias]: null,
+      });
+      expect(
+        CreateSpatialTableValidationSchema.parse(preNullSchema),
+      ).toMatchObject({
+        tableName: "null_schema_tbl",
+        geometryColumn: "geom",
+        geometryType: "POINT",
+        srid: 4326,
+        dimension: "XY",
+      });
+    }
+    expect(
+      CreateSpatialTableValidationSchema.safeParse({
+        tableName: "bad_schema_tbl",
+        schema: "main",
+        database: 123,
+      }).success,
+    ).toBe(false);
   });
 
   it("rejects non-plain objects, dirty containers, prototype pollution, and symbol keys with VALIDATION_ERROR", async () => {
@@ -512,6 +535,24 @@ describe("MCP E2E and Code Mode parity for sqlite_spatialite_load and sqlite_spa
           tableName: "mcp_pts",
           dimension: "XY",
         });
+
+        // Explicit null on schema aliases (schema/database/db/alias) must fall back cleanly to default 'main'
+        for (const schemaAlias of ["schema", "database", "db", "alias"] as const) {
+          const nullSchemaRes = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_spatialite_create_table",
+              arguments: {
+                tableName: "mcp_pts",
+                [schemaAlias]: null,
+              },
+            }),
+          );
+          expect(nullSchemaRes).toMatchObject({
+            success: true,
+            alreadyExists: true,
+            tableName: "mcp_pts",
+          });
+        }
 
         // Direct MCP calls must reject Code Mode dotted shorthand / unattached schema / omitted tableName
         for (const gatedDirectArgs of [
