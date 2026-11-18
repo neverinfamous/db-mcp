@@ -1,8 +1,22 @@
 import { z } from "zod";
 import { RowRecordSchema } from "./common.js";
-import { convenienceFilterFields } from "./core/convenience.js";
+import {
+  DirectOptionalSchemaField,
+  directConvenienceFilterFields,
+} from "./core/count-exists.js";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 import { splitQuotedCommaColumns } from "./geo-coercion-helpers.js";
+import {
+  directGeoDistanceFields,
+  directGeoLimitFields,
+  directGeoNearbyCenterAndRadiusFields,
+  directGeoNearbyTableAndCoordFields,
+  directGeoReturnColumnsFields,
+} from "./geo-direct-fields.js";
+import {
+  preprocessGeoDistanceDirectInput,
+  preprocessGeoNearbyDirectInput,
+} from "./geo-distance-nearby-direct-preprocess.js";
 import {
   GEO_DISTANCE_ALIAS_MAP,
   preprocessGeoDistanceInput,
@@ -11,13 +25,11 @@ import { preprocessGeoNearbyInput } from "./geo-nearby-preprocess.js";
 import {
   geoBoundsFields,
   geoClusterSpecificFields,
-  geoDistanceFields,
   geoLimitFields,
-  geoNearbyCenterAndRadiusFields,
-  geoNearbyTableAndCoordFields,
   geoReturnColumnsFields,
   geoTableAndCoordFields,
 } from "./geo-table-fields.js";
+import { convenienceFilterFields } from "./core/convenience.js";
 import {
   preprocessGeoBoundingBoxInput,
   preprocessGeoClusterInput,
@@ -28,7 +40,9 @@ export {
   GEO_DISTANCE_ALIAS_MAP,
   preprocessGeoBoundingBoxInput,
   preprocessGeoClusterInput,
+  preprocessGeoDistanceDirectInput,
   preprocessGeoDistanceInput,
+  preprocessGeoNearbyDirectInput,
   preprocessGeoNearbyInput,
   splitQuotedCommaColumns,
 };
@@ -108,11 +122,32 @@ export const GeoClusterOutputSchema = z
 /** MCP registration schema for `sqlite_geo_distance`. */
 export const GeoDistanceSchema = z
   .object({
-    ...geoDistanceFields,
+    ...directGeoDistanceFields,
   })
   .strict();
 
-/** Canonical post-preprocessing schema for `sqlite_geo_distance`. */
+/** Strict Direct MCP post-preprocessing schema for `sqlite_geo_distance`. */
+export const GeoDistanceDirectPostPreprocessSchema = z
+  .object({
+    lat1: z.number().min(-90).max(90).describe("Latitude of point 1"),
+    lon1: z.number().min(-180).max(180).describe("Longitude of point 1"),
+    lat2: z.number().min(-90).max(90).describe("Latitude of point 2"),
+    lon2: z.number().min(-180).max(180).describe("Longitude of point 2"),
+    unit: z
+      .enum(["km", "miles", "meters"])
+      .optional()
+      .default("km")
+      .describe("Unit of distance (km, miles, or meters)"),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_geo_distance`. */
+export const GeoDistanceValidationSchema = z.preprocess(
+  preprocessGeoDistanceDirectInput,
+  GeoDistanceDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_geo_distance`. */
 export const GeoDistancePostPreprocessSchema = z
   .object({
     lat1: z.number().min(-90).max(90).describe("Latitude of point 1"),
@@ -127,9 +162,9 @@ export const GeoDistancePostPreprocessSchema = z
   })
   .strict();
 
-/** Handler-side validation schema for `sqlite_geo_distance` with alias/container preprocessing. */
-export const GeoDistanceValidationSchema = z.preprocess(
-  (val) => preprocessGeoDistanceInput(val, false),
+/** Code Mode handler-side validation schema for `sqlite_geo_distance` with alias/container preprocessing. */
+export const GeoDistanceCodeModeValidationSchema = z.preprocess(
+  (val) => preprocessGeoDistanceInput(val, true),
   GeoDistancePostPreprocessSchema,
 );
 
@@ -139,15 +174,56 @@ export type GeoDistanceInput = z.infer<typeof GeoDistancePostPreprocessSchema>;
 /** MCP registration schema for `sqlite_geo_nearby`. */
 export const GeoNearbySchema = z
   .object({
-    ...geoNearbyTableAndCoordFields,
-    ...geoNearbyCenterAndRadiusFields,
-    ...geoLimitFields,
-    ...geoReturnColumnsFields,
-    ...convenienceFilterFields,
+    ...directGeoNearbyTableAndCoordFields,
+    ...directGeoNearbyCenterAndRadiusFields,
+    ...directGeoLimitFields,
+    ...directGeoReturnColumnsFields,
+    ...directConvenienceFilterFields,
   })
   .strict();
 
-/** Canonical post-preprocessing schema for `sqlite_geo_nearby`. */
+/** Strict Direct MCP post-preprocessing schema for `sqlite_geo_nearby`. */
+export const GeoNearbyDirectPostPreprocessSchema = z
+  .object({
+    table: z.string().describe("Table name"),
+    schema: DirectOptionalSchemaField.describe(
+      "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
+    ),
+    latColumn: z.string().describe("Latitude column"),
+    lonColumn: z.string().describe("Longitude column"),
+    centerLat: z.number().min(-90).max(90).describe("Center latitude"),
+    centerLon: z.number().min(-180).max(180).describe("Center longitude"),
+    radius: z.number().nonnegative().describe("Radius"),
+    unit: z
+      .enum(["km", "miles", "meters"])
+      .optional()
+      .default("km")
+      .describe("Unit of distance (km, miles, or meters)"),
+    limit: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .default(100)
+      .describe("Maximum number of results to return"),
+    returnColumns: z
+      .array(z.string())
+      .optional()
+      .describe("Optional list of columns to return"),
+    conditions: OptionalWhereConditionsSchema.describe(
+      "Optional WHERE conditions",
+    ),
+    whereClause: z.string().optional().describe("Optional SQL WHERE clause"),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_geo_nearby`. */
+export const GeoNearbyValidationSchema = z.preprocess(
+  preprocessGeoNearbyDirectInput,
+  GeoNearbyDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_geo_nearby`. */
 export const GeoNearbyPostPreprocessSchema = z
   .object({
     table: z.string().describe("Table name"),
@@ -179,9 +255,9 @@ export const GeoNearbyPostPreprocessSchema = z
   })
   .strict();
 
-/** Handler-side validation schema for `sqlite_geo_nearby` with alias/container preprocessing. */
-export const GeoNearbyValidationSchema = z.preprocess(
-  (val) => preprocessGeoNearbyInput(val, false),
+/** Code Mode handler-side validation schema for `sqlite_geo_nearby` with alias/container preprocessing. */
+export const GeoNearbyCodeModeValidationSchema = z.preprocess(
+  (val) => preprocessGeoNearbyInput(val, true),
   GeoNearbyPostPreprocessSchema,
 );
 

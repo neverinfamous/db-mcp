@@ -28,7 +28,7 @@ import {
 } from "./geo-coercion-helpers.js";
 import { coerceGeoNumericSlots } from "./geo-table-preprocess.js";
 
-const ALLOWED_POINT_KEYS = new Set<string>([
+export const ALLOWED_POINT_KEYS = new Set<string>([
   "lat",
   "latitude",
   "lon",
@@ -36,7 +36,7 @@ const ALLOWED_POINT_KEYS = new Set<string>([
   "longitude",
 ]);
 
-const GEO_DISTANCE_ALIAS_GROUPS: readonly AliasGroup[] = [
+export const GEO_DISTANCE_ALIAS_GROUPS: readonly AliasGroup[] = [
   { canonical: "lat1", aliases: ["lat_1", "latitude1", "latitude_1"] },
   {
     canonical: "lon1",

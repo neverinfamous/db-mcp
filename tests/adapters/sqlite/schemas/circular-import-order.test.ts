@@ -6,6 +6,8 @@ import "../../../../src/adapters/sqlite/schemas/core/convenience.js";
 import {
   GeoBoundingBoxSchema,
   GeoClusterSchema,
+  GeoDistanceSchema,
+  GeoNearbySchema,
 } from "../../../../src/adapters/sqlite/schemas/geo.js";
 
 const EXPECTED_SHARED_GEO_FIELDS = [
@@ -41,6 +43,24 @@ describe("sqlite schema module evaluation order", () => {
     const keys = getJsonSchemaPropertyKeys(GeoClusterSchema);
     for (const field of EXPECTED_SHARED_GEO_FIELDS) {
       expect(keys).toContain(field);
+    }
+  });
+
+  it("preserves direct fields on GeoDistanceSchema and GeoNearbySchema when core convenience loads first", () => {
+    const distKeys = getJsonSchemaPropertyKeys(GeoDistanceSchema);
+    for (const field of ["lat1", "lon1", "lat2", "lon2", "unit", "points"]) {
+      expect(distKeys).toContain(field);
+    }
+    const nearbyKeys = getJsonSchemaPropertyKeys(GeoNearbySchema);
+    for (const field of [
+      ...EXPECTED_SHARED_GEO_FIELDS,
+      "latColumn",
+      "lonColumn",
+      "centerLat",
+      "centerLon",
+      "radius",
+    ]) {
+      expect(nearbyKeys).toContain(field);
     }
   });
 });

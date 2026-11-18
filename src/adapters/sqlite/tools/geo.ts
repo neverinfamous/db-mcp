@@ -12,11 +12,11 @@ import { readOnly } from "../../../utils/annotations.js";
 import { formatHandlerError } from "../../../utils/errors/index.js";
 import {
   GeoDistanceSchema,
-  GeoDistancePostPreprocessSchema,
   GeoDistanceValidationSchema,
+  GeoDistanceCodeModeValidationSchema,
   GeoNearbySchema,
-  GeoNearbyPostPreprocessSchema,
   GeoNearbyValidationSchema,
+  GeoNearbyCodeModeValidationSchema,
   GeoBoundingBoxSchema,
   GeoBoundingBoxPostPreprocessSchema,
   GeoBoundingBoxValidationSchema,
@@ -29,8 +29,6 @@ import {
   GeoClusterOutputSchema,
   preprocessGeoBoundingBoxInput,
   preprocessGeoClusterInput,
-  preprocessGeoDistanceInput,
-  preprocessGeoNearbyInput,
 } from "../schemas/geo.js";
 import { rowNumber } from "../../../utils/row-accessors.js";
 import {
@@ -72,13 +70,12 @@ function createGeoDistanceTool(): ToolDefinition {
     annotations: readOnly("Geo Distance"),
     handler: (params: unknown, _context: RequestContext) => {
       try {
-        const input = parseGeoInput(
-          params,
-          _context.isCodeMode === true,
-          GeoDistancePostPreprocessSchema,
-          preprocessGeoDistanceInput,
-          GeoDistanceValidationSchema,
-        );
+        // [INVARIANT] Gate Code Mode container/string/synonym/swapping heuristics
+        // behind context.isCodeMode === true so Direct MCP validates literally.
+        const isCodeMode = _context.isCodeMode === true;
+        const input = isCodeMode
+          ? GeoDistanceCodeModeValidationSchema.parse(params)
+          : GeoDistanceValidationSchema.parse(params);
 
         const lat1 = requireCoordinate(input.lat1, "lat1", -90, 90);
         const lon1 = requireCoordinate(input.lon1, "lon1", -180, 180);
@@ -113,14 +110,12 @@ function createGeoNearbyTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Geo Nearby"),
     handler: async (params: unknown, _context: RequestContext) => {
       try {
+        // [INVARIANT] Gate Code Mode container/string/synonym/swapping heuristics
+        // behind context.isCodeMode === true so Direct MCP validates literally.
         const isCodeMode = _context.isCodeMode === true;
-        const input = parseGeoInput(
-          params,
-          isCodeMode,
-          GeoNearbyPostPreprocessSchema,
-          preprocessGeoNearbyInput,
-          GeoNearbyValidationSchema,
-        );
+        const input = isCodeMode
+          ? GeoNearbyCodeModeValidationSchema.parse(params)
+          : GeoNearbyValidationSchema.parse(params);
         const queryParams: unknown[] = [];
 
         const radius = requireNumber(input.radius, "radius");

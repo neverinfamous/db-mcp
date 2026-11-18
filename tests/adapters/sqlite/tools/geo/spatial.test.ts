@@ -136,8 +136,23 @@ describe("Geo Tools - Spatial", () => {
       expect(result.distance).toBe(0);
     });
 
-    it("should normalize unit aliases and coordinate aliases", async () => {
-      const result = (await getTool().handler(
+    it("should normalize coordinate aliases in Direct MCP and unit synonyms in Code Mode", async () => {
+      const directResult = (await getTool().handler(
+        {
+          latitude1: 40.758,
+          longitude1: -73.985,
+          latitude2: 40.785,
+          longitude2: -73.968,
+          unit: "meters",
+        },
+        mockContext,
+      )) as { success: boolean; distance: number; unit: string };
+
+      expect(directResult.success).toBe(true);
+      expect(directResult.unit).toBe("meters");
+      expect(directResult.distance).toBeGreaterThan(2500);
+
+      const directSynonymErr = (await getTool().handler(
         {
           latitude1: 40.758,
           longitude1: -73.985,
@@ -146,11 +161,24 @@ describe("Geo Tools - Spatial", () => {
           unit: "m",
         },
         mockContext,
+      )) as { success: boolean; code: string };
+      expect(directSynonymErr.success).toBe(false);
+      expect(directSynonymErr.code).toBe("VALIDATION_ERROR");
+
+      const codeModeResult = (await getTool().handler(
+        {
+          latitude1: 40.758,
+          longitude1: -73.985,
+          latitude2: 40.785,
+          longitude2: -73.968,
+          unit: "m",
+        },
+        { ...mockContext, isCodeMode: true },
       )) as { success: boolean; distance: number; unit: string };
 
-      expect(result.success).toBe(true);
-      expect(result.unit).toBe("meters");
-      expect(result.distance).toBeGreaterThan(2500);
+      expect(codeModeResult.success).toBe(true);
+      expect(codeModeResult.unit).toBe("meters");
+      expect(codeModeResult.distance).toBeGreaterThan(2500);
     });
 
     it("should reject hex string literals for coordinates", async () => {

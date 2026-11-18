@@ -14,13 +14,19 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   GEO_DISTANCE_ALIAS_MAP,
+  GeoDistanceCodeModeValidationSchema,
+  GeoDistanceDirectPostPreprocessSchema,
   GeoDistancePostPreprocessSchema,
   GeoDistanceSchema,
   GeoDistanceValidationSchema,
+  GeoNearbyCodeModeValidationSchema,
+  GeoNearbyDirectPostPreprocessSchema,
   GeoNearbyPostPreprocessSchema,
   GeoNearbySchema,
   GeoNearbyValidationSchema,
+  preprocessGeoDistanceDirectInput,
   preprocessGeoDistanceInput,
+  preprocessGeoNearbyDirectInput,
   preprocessGeoNearbyInput,
 } from "../../../../../src/adapters/sqlite/schemas/geo.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
@@ -167,8 +173,10 @@ afterEach(() => {
 describe("sqlite_geo_distance and sqlite_geo_nearby dual schemas", () => {
   it("exposes pure top-level strict ZodObject JSON Schemas with descriptions and zero defaults", () => {
     expect(GeoDistanceSchema).toBeInstanceOf(z.ZodObject);
+    expect(GeoDistanceDirectPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(GeoDistancePostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(GeoNearbySchema).toBeInstanceOf(z.ZodObject);
+    expect(GeoNearbyDirectPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(GeoNearbyPostPreprocessSchema).toBeInstanceOf(z.ZodObject);
 
     const distJson = z.toJSONSchema(GeoDistanceSchema, { io: "input" });
@@ -279,9 +287,353 @@ describe("sqlite_geo_distance and sqlite_geo_nearby dual schemas", () => {
       "centerLon",
       "radius",
     ]);
+
+    const nearbyDirectPostJson = z.toJSONSchema(
+      GeoNearbyDirectPostPreprocessSchema,
+      { io: "input" },
+    );
+    expect(nearbyDirectPostJson.additionalProperties).toBe(false);
+    expect(Object.keys(nearbyDirectPostJson.properties ?? {}).sort()).toEqual([
+      "centerLat",
+      "centerLon",
+      "conditions",
+      "latColumn",
+      "limit",
+      "lonColumn",
+      "radius",
+      "returnColumns",
+      "schema",
+      "table",
+      "unit",
+      "whereClause",
+    ]);
   });
 
-  it("normalizes distance and nearby aliases, tuples, Sets, Maps, null fallbacks, and idempotency", () => {
+  it("validates Direct MCP literally while keeping Code Mode coercions, tuples, Sets, Maps, and wrappers behind CodeModeValidationSchemas", () => {
+    const directDistSamples: unknown[] = [
+      {
+        lat_1: 40.7128,
+        lng_1: -74.006,
+        latitude2: 34.0522,
+        longitude_2: -118.2437,
+        units: "miles",
+      },
+      {
+        from: { lat: 40.7128, lon: -74.006 },
+        to: [34.0522, -118.2437],
+        distanceUnit: "miles",
+      },
+      {
+        point1: { latitude: 40.7128, longitude: -74.006 },
+        destination: [34.0522, -118.2437],
+        distance_unit: "miles",
+      },
+      {
+        lat1: null,
+        lat2: null,
+        points: [
+          [40.7128, -74.006],
+          [34.0522, -118.2437],
+        ],
+        unit: "miles",
+      },
+      {
+        pair: [40.7128, -74.006, 34.0522, -118.2437],
+        unit: "miles",
+      },
+    ];
+
+    for (const sample of directDistSamples) {
+      const regParsed = GeoDistanceSchema.parse(sample);
+      const first = GeoDistanceValidationSchema.parse(regParsed);
+      const second = GeoDistanceValidationSchema.parse(first);
+      expect(second).toEqual(first);
+      expect(GeoDistanceSchema.parse(first)).toEqual(first);
+      expect(first).toEqual({
+        lat1: 40.7128,
+        lon1: -74.006,
+        lat2: 34.0522,
+        lon2: -118.2437,
+        unit: "miles",
+      });
+    }
+
+    const directDefaultDist = GeoDistanceValidationSchema.parse({
+      lat1: -0,
+      lon1: -0,
+      lat2: 0,
+      lon2: 0,
+      unit: null,
+    });
+    expect(directDefaultDist.unit).toBe("km");
+    expect(Object.is(directDefaultDist.lat1, -0)).toBe(false);
+    expect(Object.is(directDefaultDist.lon1, -0)).toBe(false);
+
+    const directNearbySamples: unknown[] = [
+      {
+        tableName: "locations",
+        latCol: "latitude",
+        lonCol: "longitude",
+        centerLat: 40.758,
+        centerLon: -73.9855,
+        maxDistance: 10,
+        units: "km",
+        maxResults: 5,
+        selectColumns: ["id", "name"],
+        where: "WHERE type = 'attraction'",
+      },
+      {
+        table: "locations",
+        schema: "main",
+        coordColumns: ["latitude", "longitude"],
+        center: [40.758, -73.9855],
+        rad: 10,
+        unit: null,
+        limit: null,
+        returnColumns: ["name"],
+        filter: { type: "attraction" },
+      },
+      {
+        rel: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        lat: 40.758,
+        lng: -73.9855,
+        distance: 10,
+        topK: 5,
+      },
+      {
+        table: "locations",
+        tableName: "   ",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        point: { lat: 40.758, lon: -73.9855 },
+        radius: 10,
+      },
+    ];
+
+    for (const sample of directNearbySamples) {
+      const regParsed = GeoNearbySchema.parse(sample);
+      const first = GeoNearbyValidationSchema.parse(regParsed);
+      const second = GeoNearbyValidationSchema.parse(first);
+      expect(second).toEqual(first);
+      expect(GeoNearbySchema.parse(first)).toEqual(first);
+      expect(first.latColumn).toBe("latitude");
+      expect(first.lonColumn).toBe("longitude");
+      expect(first.centerLat).toBe(40.758);
+      expect(first.centerLon).toBe(-73.9855);
+      expect(first.radius).toBe(10);
+      expect(first.unit).toBe("km");
+    }
+
+    // Disambiguate lat/lon as column names when latColumn/lonColumn omitted
+    const colAliasNearby = GeoNearbyValidationSchema.parse({
+      table: "locations",
+      lat: "latitude",
+      lon: "longitude",
+      centerLat: 40.758,
+      centerLon: -73.9855,
+      radius: 10,
+    });
+    expect(colAliasNearby.latColumn).toBe("latitude");
+    expect(colAliasNearby.lonColumn).toBe("longitude");
+
+    // Direct MCP rejects Code Mode containers, string coercions, unit synonyms, blank overrides, wrappers, and omitted table
+    for (const cmOnlyDist of [
+      {
+        lat_1: "40.7128",
+        lng_1: -74.006,
+        latitude2: '"34.0522"',
+        longitude_2: -118.2437,
+        units: "mi",
+      },
+      {
+        lat1: 40.7128,
+        lon1: -74.006,
+        lat2: 34.0522,
+        lon2: -118.2437,
+        unit: "m",
+      },
+      {
+        lat1: 40.7128,
+        lon1: -74.006,
+        lat2: 34.0522,
+        lon2: -118.2437,
+        unit: "",
+      },
+      {
+        from: { lat: 40.7128, lon: -74.006 },
+        to: [34.0522, -118.2437],
+        distanceUnit: new Set(["miles"]),
+      },
+      new Map<string, unknown>([
+        ["point1", new Float64Array([40.7128, -74.006])],
+        ["destination", '{"latitude": 34.0522, "longitude": -118.2437}'],
+        ["distance_unit", "miles"],
+      ]),
+      {
+        lat1: null,
+        lon1: "",
+        lat2: null,
+        lon2: null,
+        points: [
+          [40.7128, -74.006],
+          [34.0522, -118.2437],
+          "miles",
+        ],
+      },
+      {
+        pair: "40.7128, -74.006, 34.0522, -118.2437",
+        unit: "miles",
+      },
+    ]) {
+      expect(GeoDistanceValidationSchema.safeParse(cmOnlyDist).success).toBe(
+        false,
+      );
+    }
+    expect(
+      GeoDistanceSchema.safeParse({
+        lat1: 40.7,
+        lon1: -74,
+        lat2: 34,
+        lon2: -118,
+        unit: "",
+      }).success,
+    ).toBe(false);
+    expect(
+      GeoDistanceSchema.safeParse({
+        lat1: 40.7,
+        lon1: -74,
+        lat2: 34,
+        lon2: -118,
+        unit: "m",
+      }).success,
+    ).toBe(false);
+    expect(
+      GeoDistanceSchema.safeParse({
+        lat1: "40.7",
+        lon1: -74,
+        lat2: 34,
+        lon2: -118,
+      }).success,
+    ).toBe(false);
+
+    for (const cmOnlyNearby of [
+      {
+        tableName: "locations",
+        latCol: "latitude",
+        lonCol: "longitude",
+        centerLat: "40.758",
+        centerLon: -73.9855,
+        radius: 10,
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        centerLat: 40.758,
+        centerLon: -73.9855,
+        radius: 10,
+        unit: "",
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        centerLat: 40.758,
+        centerLon: -73.9855,
+        radius: 10,
+        limit: "",
+      },
+      {
+        table: ["main", "locations"],
+        coordColumns: ["latitude", "longitude"],
+        center: [40.758, -73.9855],
+        radius: 10,
+      },
+      {
+        latColumn: "main.locations.latitude",
+        lonColumn: "longitude",
+        point: { lat: 40.758, lon: -73.9855 },
+        radius: 10,
+      },
+      {
+        table: {
+          tbl: "locations",
+          latColumn: "latitude",
+          lonColumn: "longitude",
+          centerLat: 40.758,
+          centerLon: -73.9855,
+          radius: 10,
+        },
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        centerLat: 40.758,
+        centerLon: -73.9855,
+        radius: 10,
+        returnColumns: "id, name",
+      },
+      {
+        table: "locations",
+        schema: "",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        centerLat: 40.758,
+        centerLon: -73.9855,
+        radius: 10,
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        centerLat: 40.758,
+        centerLon: -73.9855,
+        radius: 10,
+        whereClause: { city: "New York" },
+      },
+    ]) {
+      expect(GeoNearbyValidationSchema.safeParse(cmOnlyNearby).success).toBe(
+        false,
+      );
+    }
+    expect(
+      GeoNearbySchema.safeParse({
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        centerLat: 40.758,
+        centerLon: -73.9855,
+        radius: 10,
+        limit: "",
+      }).success,
+    ).toBe(false);
+    expect(
+      GeoNearbySchema.safeParse({
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        centerLat: 40.758,
+        centerLon: -73.9855,
+        radius: 10,
+        unit: "",
+      }).success,
+    ).toBe(false);
+    expect(
+      GeoNearbySchema.safeParse({
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        centerLat: 40.758,
+        centerLon: -73.9855,
+        radius: 10,
+        returnColumns: "id, name",
+      }).success,
+    ).toBe(false);
+
+    // Code Mode schemas retain flexible coercions, tuples, Sets, Maps, null/blank fallbacks, and idempotency
     const distSamples: unknown[] = [
       {
         lat_1: "40.7128",
@@ -318,8 +670,8 @@ describe("sqlite_geo_distance and sqlite_geo_nearby dual schemas", () => {
     ];
 
     for (const sample of distSamples) {
-      const first = GeoDistanceValidationSchema.parse(sample);
-      const second = GeoDistanceValidationSchema.parse(first);
+      const first = GeoDistanceCodeModeValidationSchema.parse(sample);
+      const second = GeoDistanceCodeModeValidationSchema.parse(first);
       expect(second).toEqual(first);
       expect(first).toEqual({
         lat1: 40.7128,
@@ -330,7 +682,7 @@ describe("sqlite_geo_distance and sqlite_geo_nearby dual schemas", () => {
       });
     }
 
-    const defaultDistUnit = GeoDistanceValidationSchema.parse({
+    const defaultDistUnit = GeoDistanceCodeModeValidationSchema.parse({
       lat1: -0,
       lon1: -0,
       lat2: 0,
@@ -394,8 +746,8 @@ describe("sqlite_geo_distance and sqlite_geo_nearby dual schemas", () => {
     ];
 
     for (const sample of nearbySamples) {
-      const first = GeoNearbyValidationSchema.parse(sample);
-      const second = GeoNearbyValidationSchema.parse(first);
+      const first = GeoNearbyCodeModeValidationSchema.parse(sample);
+      const second = GeoNearbyCodeModeValidationSchema.parse(first);
       expect(second).toEqual(first);
       expect(first.latColumn).toBe("latitude");
       expect(first.lonColumn).toBe("longitude");
@@ -405,17 +757,26 @@ describe("sqlite_geo_distance and sqlite_geo_nearby dual schemas", () => {
       expect(first.unit).toBe("km");
     }
 
-    // Disambiguate lat/lon as column names when latColumn/lonColumn omitted
-    const colAliasNearby = GeoNearbyValidationSchema.parse({
-      table: "locations",
-      lat: "latitude",
-      lon: "longitude",
-      centerLat: 40.758,
-      centerLon: -73.9855,
-      radius: 10,
-    });
-    expect(colAliasNearby.latColumn).toBe("latitude");
-    expect(colAliasNearby.lonColumn).toBe("longitude");
+    // Also ensure Direct preprocessors fold schema literally without swapping main/temp
+    expect(
+      preprocessGeoNearbyDirectInput({
+        table: "main",
+        schema: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        centerLat: 40.758,
+        centerLon: -73.9855,
+        radius: 10,
+      }),
+    ).toMatchObject({ table: "locations.main" });
+    expect(
+      preprocessGeoDistanceDirectInput({
+        lat1: 40.7,
+        lon1: -74,
+        lat2: 34,
+        lon2: -118,
+      }),
+    ).toEqual({ lat1: 40.7, lon1: -74, lat2: 34, lon2: -118 });
   });
 
   it("rejects disallowed non-plain objects, dirty containers, Symbol keys, __proto__, and invalid inputs", () => {
@@ -866,6 +1227,103 @@ for (const backend of ["native", "wasm"] as const) {
           expect(directMissingLon["success"]).toBe(false);
           expect(directMissingLon["code"]).toBe("VALIDATION_ERROR");
 
+          // Direct MCP must reject blank unit/limit, unit synonyms, numeric strings, swapped (table, schema), and omitted table
+          const directDistBlankUnit = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_distance",
+              arguments: {
+                lat1: 40.7128,
+                lon1: -74.006,
+                lat2: 34.0522,
+                lon2: -118.2437,
+                unit: "",
+              },
+            }),
+          );
+          expect(directDistBlankUnit["success"]).toBe(false);
+          expect(directDistBlankUnit["code"]).toBe("VALIDATION_ERROR");
+
+          const directDistSynonymUnit = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_distance",
+              arguments: {
+                lat1: 40.7128,
+                lon1: -74.006,
+                lat2: 34.0522,
+                lon2: -118.2437,
+                unit: "m",
+              },
+            }),
+          );
+          expect(directDistSynonymUnit["success"]).toBe(false);
+          expect(directDistSynonymUnit["code"]).toBe("VALIDATION_ERROR");
+
+          const directNearbyBlankLimit = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_nearby",
+              arguments: {
+                table: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+                centerLat: 40.758,
+                centerLon: -73.9855,
+                radius: 10,
+                limit: "",
+              },
+            }),
+          );
+          expect(directNearbyBlankLimit["success"]).toBe(false);
+          expect(directNearbyBlankLimit["code"]).toBe("VALIDATION_ERROR");
+
+          const directNearbyBlankUnit = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_nearby",
+              arguments: {
+                table: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+                centerLat: 40.758,
+                centerLon: -73.9855,
+                radius: 10,
+                unit: "",
+              },
+            }),
+          );
+          expect(directNearbyBlankUnit["success"]).toBe(false);
+          expect(directNearbyBlankUnit["code"]).toBe("VALIDATION_ERROR");
+
+          const directNearbySwappedParamSchema = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_nearby",
+              arguments: {
+                table: "main",
+                schema: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+                centerLat: 40.758,
+                centerLon: -73.9855,
+                radius: 10,
+              },
+            }),
+          );
+          expect(directNearbySwappedParamSchema["success"]).toBe(false);
+          expect(directNearbySwappedParamSchema["code"]).toBe("TABLE_NOT_FOUND");
+
+          const directNearbyOmittedTable = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_nearby",
+              arguments: {
+                latColumn: "locations.latitude",
+                lonColumn: "longitude",
+                centerLat: 40.758,
+                centerLon: -73.9855,
+                radius: 10,
+              },
+            }),
+          );
+          expect(directNearbyOmittedTable["success"]).toBe(false);
+          expect(directNearbyOmittedTable["code"]).toBe("VALIDATION_ERROR");
+
           // 3. Direct handler hardening checks (Symbol, __proto__, non-plain Date)
           const toolDefs = adapter.getToolDefinitions();
           const distHandler = toolDefs.find(
@@ -917,7 +1375,7 @@ for (const backend of ["native", "wasm"] as const) {
             expect(nErr["code"]).toBe("VALIDATION_ERROR");
           }
 
-          // 4. Code Mode parity (isCodeMode === true keeps positional/swapped resolution)
+          // 4. Code Mode parity (isCodeMode === true keeps positional/swapped/unit-synonym resolution)
           const api = createSqliteApi(toolDefs, ctx);
           const cmDist = (await api.geo.distance(
             { lat: 40.7128, lon: -74.006 },
@@ -927,6 +1385,16 @@ for (const backend of ["native", "wasm"] as const) {
           expect(cmDist["success"]).toBe(true);
           expect(cmDist["unit"]).toBe("miles");
           expect(Number(cmDist["distance"])).toBeCloseTo(2445.71, 2);
+
+          const cmDistSynonym = (await api.geo.distance({
+            lat1: "40.7128",
+            lon1: -74.006,
+            lat2: 34.0522,
+            lon2: -118.2437,
+            unit: "m",
+          })) as Record<string, unknown>;
+          expect(cmDistSynonym["success"]).toBe(true);
+          expect(cmDistSynonym["unit"]).toBe("meters");
 
           const cmNearbySwapped = (await api.geo.nearby(
             "locations.latitude",
@@ -938,6 +1406,18 @@ for (const backend of ["native", "wasm"] as const) {
           )) as Record<string, unknown>;
           expect(cmNearbySwapped["success"]).toBe(true);
           expect(Number(cmNearbySwapped["rowCount"])).toBeGreaterThan(0);
+
+          const cmNearbySwappedObj = (await api.geo.nearby({
+            table: "main",
+            schema: "locations",
+            latColumn: "latitude",
+            lonColumn: "longitude",
+            centerLat: 40.758,
+            centerLon: -73.9855,
+            radius: 10,
+          })) as Record<string, unknown>;
+          expect(cmNearbySwappedObj["success"]).toBe(true);
+          expect(Number(cmNearbySwappedObj["rowCount"])).toBeGreaterThan(0);
 
           const cmNearbyCond = (await api.geo.nearby(
             "locations",

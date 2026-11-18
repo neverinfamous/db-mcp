@@ -322,7 +322,7 @@ const inferAndFoldTableAndSchema = (
 
   if (typeof safe["schema"] === "string") {
     if (typeof safe["table"] === "string" && safe["table"].trim() !== "") {
-      applySchemaToTable(safe);
+      applySchemaToTable(safe, options?.allowTableColShift !== false);
     }
     Reflect.deleteProperty(safe, "schema");
   }

@@ -32,7 +32,7 @@ import {
   preprocessGeoTableCore,
 } from "./geo-table-preprocess.js";
 
-const ALLOWED_CENTER_KEYS = new Set<string>([
+export const ALLOWED_CENTER_KEYS = new Set<string>([
   "lat",
   "latitude",
   "centerLat",
@@ -50,7 +50,7 @@ const ALLOWED_CENTER_KEYS = new Set<string>([
   "center_longitude",
 ]);
 
-const GEO_NEARBY_ALIAS_GROUPS: readonly AliasGroup[] = [
+export const GEO_NEARBY_ALIAS_GROUPS: readonly AliasGroup[] = [
   ...SHARED_GEO_TABLE_ALIAS_GROUPS,
   {
     canonical: "centerLat",
