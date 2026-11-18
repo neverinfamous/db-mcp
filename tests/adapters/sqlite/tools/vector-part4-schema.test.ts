@@ -7,11 +7,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   VectorCountValidationSchema,
+  VectorCountDirectValidationSchema,
   VectorStatsValidationSchema,
+  VectorStatsDirectValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
 import type {
   RequestContext,
@@ -131,6 +134,7 @@ describe("Vector Part 4 Dual Schemas & Tools (sqlite_vector_count, sqlite_vector
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     await adapter.disconnect();
@@ -759,5 +763,189 @@ describe("Vector Part 4 Dual Schemas & Tools (sqlite_vector_count, sqlite_vector
       }),
     );
     expect(cmStatsDbErr["code"]).toBe("DATABASE_NOT_FOUND");
+  });
+
+  it("gates Code Mode swapping, JSON-in-table, dotted table.column splitting, and omitted-table heuristics behind isCodeMode while validating Direct MCP literally", async () => {
+    await seedVectorTables();
+
+    // Direct validation schemas reject omitted table with dotted vectorColumn
+    expect(
+      VectorCountDirectValidationSchema.safeParse({
+        vectorColumn: "vec_items.vector",
+      }).success,
+    ).toBe(false);
+    expect(
+      VectorStatsDirectValidationSchema.safeParse({
+        vectorColumn: "custom_no_dims.embedding",
+      }).success,
+    ).toBe(false);
+
+    // Direct MCP sqlite_vector_count rejects Code Mode heuristic inputs literally
+    const directCountSwappedSchema = await callMcp("sqlite_vector_count", {
+      table: "main",
+      schema: "vec_items",
+    });
+    expect(directCountSwappedSchema.parsed["success"]).toBe(false);
+    expect(directCountSwappedSchema.parsed["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directCountDottedSwapped = await callMcp("sqlite_vector_count", {
+      table: "vec_items.main",
+    });
+    expect(directCountDottedSwapped.parsed["success"]).toBe(false);
+    expect(directCountDottedSwapped.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directCountDottedSplit = await callMcp("sqlite_vector_count", {
+      table: "custom_no_dims.embedding",
+    });
+    expect(directCountDottedSplit.parsed["success"]).toBe(false);
+    expect(directCountDottedSplit.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directCountJsonInTable = await callMcp("sqlite_vector_count", {
+      table: '{"table":"vec_items"}',
+    });
+    expect(directCountJsonInTable.parsed["success"]).toBe(false);
+    expect(directCountJsonInTable.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directCountJsonInTableWithSchema = await callMcp(
+      "sqlite_vector_count",
+      {
+        table: '{"table":"vec_items","schema":"missing_db"}',
+      },
+    );
+    expect(directCountJsonInTableWithSchema.parsed["success"]).toBe(false);
+    expect(directCountJsonInTableWithSchema.parsed["code"]).toBe(
+      "TABLE_NOT_FOUND",
+    );
+
+    const directCountOmittedTable = await callMcp("sqlite_vector_count", {
+      vectorColumn: "vec_items.vector",
+    });
+    expect(directCountOmittedTable.parsed["success"]).toBe(false);
+    expect(directCountOmittedTable.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    const directCountSwappedTarget = await callMcp("sqlite_vector_count", {
+      table: "main",
+      vectorColumn: "vec_items",
+    });
+    expect(directCountSwappedTarget.parsed["success"]).toBe(false);
+    expect(directCountSwappedTarget.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directCountSchemaAsVecCol = await callMcp("sqlite_vector_count", {
+      table: "vec_items",
+      vectorColumn: "main",
+    });
+    expect(directCountSchemaAsVecCol.parsed["success"]).toBe(false);
+    expect(directCountSchemaAsVecCol.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+    // Direct MCP sqlite_vector_stats rejects Code Mode heuristic inputs literally
+    const directStatsSwappedSchema = await callMcp("sqlite_vector_stats", {
+      table: "main",
+      schema: "vec_items",
+    });
+    expect(directStatsSwappedSchema.parsed["success"]).toBe(false);
+    expect(directStatsSwappedSchema.parsed["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const directStatsDottedSwapped = await callMcp("sqlite_vector_stats", {
+      table: "vec_items.main",
+    });
+    expect(directStatsDottedSwapped.parsed["success"]).toBe(false);
+    expect(directStatsDottedSwapped.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directStatsDottedSplit = await callMcp("sqlite_vector_stats", {
+      table: "custom_no_dims.embedding",
+    });
+    expect(directStatsDottedSplit.parsed["success"]).toBe(false);
+    expect(directStatsDottedSplit.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directStatsJsonInTable = await callMcp("sqlite_vector_stats", {
+      table: '{"table":"vec_items"}',
+    });
+    expect(directStatsJsonInTable.parsed["success"]).toBe(false);
+    expect(directStatsJsonInTable.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directStatsOmittedTable = await callMcp("sqlite_vector_stats", {
+      vectorColumn: "custom_no_dims.embedding",
+    });
+    expect(directStatsOmittedTable.parsed["success"]).toBe(false);
+    expect(directStatsOmittedTable.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    const directStatsSwappedTarget = await callMcp("sqlite_vector_stats", {
+      table: "main",
+      vectorColumn: "vec_items",
+    });
+    expect(directStatsSwappedTarget.parsed["success"]).toBe(false);
+    expect(directStatsSwappedTarget.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    const directStatsSchemaAsVecCol = await callMcp("sqlite_vector_stats", {
+      table: "vec_items",
+      vectorColumn: "main",
+    });
+    expect(directStatsSchemaAsVecCol.parsed["success"]).toBe(false);
+    expect(directStatsSchemaAsVecCol.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+    // Code Mode retains swapped, dotted-split, JSON-in-table, and omitted-table heuristics
+    const api = createSqliteApi(
+      adapter.getToolDefinitions() as ToolDefinition[],
+    );
+
+    const cmCountSwappedSchema = asRecord(
+      await api.vector.count({ table: "main", schema: "vec_items" }),
+    );
+    expect(cmCountSwappedSchema["success"]).toBe(true);
+    expect(cmCountSwappedSchema["count"]).toBe(4);
+
+    const cmCountDottedSplit = asRecord(
+      await api.vector.count({ table: "custom_no_dims.embedding" }),
+    );
+    expect(cmCountDottedSplit["success"]).toBe(true);
+    expect(cmCountDottedSplit["count"]).toBe(2);
+
+    const cmCountOmittedTable = asRecord(
+      await api.vector.count({ vectorColumn: "custom_no_dims.embedding" }),
+    );
+    expect(cmCountOmittedTable["success"]).toBe(true);
+    expect(cmCountOmittedTable["count"]).toBe(2);
+
+    const cmCountSwappedTarget = asRecord(
+      await api.vector.count({ table: "main", vectorColumn: "vec_items" }),
+    );
+    expect(cmCountSwappedTarget["success"]).toBe(true);
+    expect(cmCountSwappedTarget["count"]).toBe(4);
+
+    const cmCountJsonInTable = asRecord(
+      await api.vector.count({ table: '{"table":"vec_items"}' }),
+    );
+    expect(cmCountJsonInTable["success"]).toBe(true);
+    expect(cmCountJsonInTable["count"]).toBe(4);
+
+    const cmStatsSwappedSchema = asRecord(
+      await api.vector.stats({ table: "main", schema: "vec_items" }),
+    );
+    expect(cmStatsSwappedSchema["success"]).toBe(true);
+    expect(cmStatsSwappedSchema["sampleSize"]).toBe(4);
+
+    const cmStatsDottedSplit = asRecord(
+      await api.vector.stats({ table: "custom_no_dims.embedding" }),
+    );
+    expect(cmStatsDottedSplit["success"]).toBe(true);
+    expect(cmStatsDottedSplit["sampleSize"]).toBe(2);
+
+    const cmStatsOmittedTable = asRecord(
+      await api.vector.stats({ vectorColumn: "custom_no_dims.embedding" }),
+    );
+    expect(cmStatsOmittedTable["success"]).toBe(true);
+    expect(cmStatsOmittedTable["sampleSize"]).toBe(2);
+
+    const cmStatsSwappedTarget = asRecord(
+      await api.vector.stats({ table: "main", vectorColumn: "vec_items" }),
+    );
+    expect(cmStatsSwappedTarget["success"]).toBe(true);
+    expect(cmStatsSwappedTarget["sampleSize"]).toBe(4);
+
+    const cmStatsSchemaAsVecCol = asRecord(
+      await api.vector.stats({ table: "vec_items", vectorColumn: "main" }),
+    );
+    expect(cmStatsSchemaAsVecCol["success"]).toBe(true);
+    expect(cmStatsSchemaAsVecCol["sampleSize"]).toBe(4);
   });
 });

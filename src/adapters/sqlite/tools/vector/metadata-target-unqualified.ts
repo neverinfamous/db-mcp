@@ -94,6 +94,7 @@ export function extractDottedCandidatePairs(
 export async function resolveUnqualifiedVectorMetadataTarget(
   adapter: SqliteAdapter,
   initialResolvedTable: { safeTable: string; schema?: string; table: string },
+  isCodeMode = true,
 ): Promise<{
   resolvedTable: { safeTable: string; schema?: string; table: string };
   vectorColumn: string | undefined;
@@ -119,7 +120,7 @@ export async function resolveUnqualifiedVectorMetadataTarget(
     } catch {
       // Fall through to fallback resolution below
     }
-    if (!pragmaRows || pragmaRows.length === 0) {
+    if (isCodeMode && (!pragmaRows || pragmaRows.length === 0)) {
       let originalSchema = resolvedTable.schema;
       let originalTable = resolvedTable.table;
       if (originalSchema === undefined && originalTable.includes(".")) {

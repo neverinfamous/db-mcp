@@ -141,15 +141,26 @@ export const VectorCountPostPreprocessSchema = z
   })
   .strict();
 
-export const VectorCountValidationSchema = z.preprocess(
-  (val) =>
-    preprocessStrictVectorWhereParams(val, {
-      aliasMap: VECTOR_COUNT_ALIASES,
-      methodName: "count",
-      allowedBinaryKeys: COUNT_ALLOWED_BINARY_KEYS,
-    }),
-  VectorCountPostPreprocessSchema,
-);
+function createVectorCountValidationSchema(
+  isCodeMode: boolean,
+): z.ZodType<z.infer<typeof VectorCountPostPreprocessSchema>> {
+  return z.preprocess(
+    (val) =>
+      preprocessStrictVectorWhereParams(val, {
+        aliasMap: VECTOR_COUNT_ALIASES,
+        methodName: "count",
+        allowedBinaryKeys: COUNT_ALLOWED_BINARY_KEYS,
+        isCodeMode,
+      }),
+    VectorCountPostPreprocessSchema,
+  );
+}
+
+export const VectorCountValidationSchema =
+  createVectorCountValidationSchema(true);
+
+export const VectorCountDirectValidationSchema =
+  createVectorCountValidationSchema(false);
 
 export const VECTOR_STATS_ALIASES: Record<string, string> = {
   tableName: "table",
@@ -277,15 +288,26 @@ export const VectorStatsPostPreprocessSchema = z
   })
   .strict();
 
-export const VectorStatsValidationSchema = z.preprocess(
-  (val) =>
-    preprocessStrictVectorWhereParams(val, {
-      aliasMap: VECTOR_STATS_ALIASES,
-      methodName: "stats",
-      allowedBinaryKeys: STATS_ALLOWED_BINARY_KEYS,
-    }),
-  VectorStatsPostPreprocessSchema,
-);
+function createVectorStatsValidationSchema(
+  isCodeMode: boolean,
+): z.ZodType<z.infer<typeof VectorStatsPostPreprocessSchema>> {
+  return z.preprocess(
+    (val) =>
+      preprocessStrictVectorWhereParams(val, {
+        aliasMap: VECTOR_STATS_ALIASES,
+        methodName: "stats",
+        allowedBinaryKeys: STATS_ALLOWED_BINARY_KEYS,
+        isCodeMode,
+      }),
+    VectorStatsPostPreprocessSchema,
+  );
+}
+
+export const VectorStatsValidationSchema =
+  createVectorStatsValidationSchema(true);
+
+export const VectorStatsDirectValidationSchema =
+  createVectorStatsValidationSchema(false);
 
 export type VectorCountInput = z.infer<typeof VectorCountPostPreprocessSchema>;
 export type VectorStatsInput = z.infer<typeof VectorStatsPostPreprocessSchema>;

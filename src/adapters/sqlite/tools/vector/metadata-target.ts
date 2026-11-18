@@ -26,15 +26,24 @@ export async function resolveVectorMetadataTarget(
   tableInput: string,
   vectorColumnInput: string | undefined,
   defaultColWhenSwapped: string | undefined,
+  isCodeMode = true,
 ): Promise<{
   resolvedTable: { safeTable: string; schema?: string; table: string };
   vectorColumn: string | undefined;
   rawVectorCol: string | undefined;
   pragmaRows: Record<string, unknown>[] | undefined;
 }> {
-  let resolvedTable = await resolveVectorTableTarget(adapter, tableInput);
+  let resolvedTable = await resolveVectorTableTarget(
+    adapter,
+    tableInput,
+    isCodeMode,
+  );
   if (vectorColumnInput === undefined) {
-    return resolveUnqualifiedVectorMetadataTarget(adapter, resolvedTable);
+    return resolveUnqualifiedVectorMetadataTarget(
+      adapter,
+      resolvedTable,
+      isCodeMode,
+    );
   }
 
   let vc: string | undefined = await resolveVectorColumn(
@@ -58,6 +67,7 @@ export async function resolveVectorMetadataTarget(
   }
 
   if (
+    isCodeMode &&
     (!pragmaResult?.rows || pragmaResult.rows.length === 0) &&
     (resolvedTable.schema !== undefined || resolvedTable.table.includes("."))
   ) {
@@ -226,6 +236,7 @@ export async function resolveVectorMetadataTarget(
   }
 
   if (
+    isCodeMode &&
     (!pragmaResult?.rows || pragmaResult.rows.length === 0) &&
     resolvedTable.schema === undefined
   ) {
@@ -281,6 +292,7 @@ export async function resolveVectorMetadataTarget(
       // Fall through to standard TABLE_NOT_FOUND
     }
   } else if (
+    isCodeMode &&
     pragmaResult?.rows &&
     pragmaResult.rows.length > 0 &&
     (resolvedTable.schema === undefined || resolvedTable.table.includes("."))

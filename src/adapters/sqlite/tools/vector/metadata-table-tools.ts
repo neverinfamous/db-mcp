@@ -38,9 +38,11 @@ import {
   VECTOR_STATS_ALIASES,
   VectorCountSchema,
   VectorCountValidationSchema,
+  VectorCountDirectValidationSchema,
   VectorCountOutputSchema,
   VectorStatsSchema,
   VectorStatsValidationSchema,
+  VectorStatsDirectValidationSchema,
   VectorStatsOutputSchema,
   extractExplicitVectorSchema,
   unwrapVectorTupleOrMapParams,
@@ -58,18 +60,24 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: VectorCountOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Count Vectors"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const queryParams: unknown[] = [];
       let explicitSchema: string | undefined;
       try {
+        const isCodeMode = context.isCodeMode === true;
         explicitSchema = extractExplicitVectorSchema(
           params,
           (p) => unwrapVectorTupleOrMapParams(p, "count", "table"),
           VECTOR_COUNT_ALIASES,
+          isCodeMode,
         );
-        const input = VectorCountValidationSchema.parse(params);
+        const input = (
+          isCodeMode
+            ? VectorCountValidationSchema
+            : VectorCountDirectValidationSchema
+        ).parse(params);
 
-        // Validate and quote table and optional vectorColumn (supports literal dotted tables, quoted/qualified columns, and positional schema+table)
+        // Validate and quote table and optional vectorColumn (supports literal dotted tables, quoted/qualified columns, and positional schema+table in Code Mode)
         const {
           resolvedTable,
           vectorColumn: initialVc,
@@ -80,6 +88,7 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
           input.vectorColumn,
           undefined,
+          isCodeMode,
         );
         const table = resolvedTable.safeTable;
         let vc = initialVc;
@@ -242,18 +251,24 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: VectorStatsOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Vector Stats"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       let explicitSchema: string | undefined;
       try {
+        const isCodeMode = context.isCodeMode === true;
         explicitSchema = extractExplicitVectorSchema(
           params,
           (p) => unwrapVectorTupleOrMapParams(p, "stats", "table"),
           VECTOR_STATS_ALIASES,
+          isCodeMode,
         );
-        const input = VectorStatsValidationSchema.parse(params);
+        const input = (
+          isCodeMode
+            ? VectorStatsValidationSchema
+            : VectorStatsDirectValidationSchema
+        ).parse(params);
         const queryParams: unknown[] = [];
 
-        // Validate and quote identifiers (supports literal dotted tables, quoted/qualified columns, and positional schema+table)
+        // Validate and quote identifiers (supports literal dotted tables, quoted/qualified columns, and positional schema+table in Code Mode)
         const {
           resolvedTable,
           vectorColumn: resolvedVecCol,
@@ -264,6 +279,7 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
           input.vectorColumn,
           "vector",
+          isCodeMode,
         );
         const table = resolvedTable.safeTable;
         const vectorColumn =
