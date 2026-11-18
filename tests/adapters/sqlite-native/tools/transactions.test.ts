@@ -715,19 +715,25 @@ describe("Transaction Tools", () => {
       expect(res2.success).toBe(true);
       expect(res2.savepoint).toBe("sp_target");
 
-      const res3 = (await getRollbackToTool().handler(
+      const res3 = await getRollbackToTool().handler(
         { name: "   ", savepoint: "sp_target" },
         mockContext,
-      )) as { success: boolean; savepoint: string };
-      expect(res3.success).toBe(true);
-      expect(res3.savepoint).toBe("sp_target");
+      );
+      expect(res3).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
 
-      const res4 = (await getRollbackToTool().handler(
+      const res4 = await getRollbackToTool().handler(
         { name: '""', savepoint: "sp_target" },
         mockContext,
-      )) as { success: boolean; savepoint: string };
-      expect(res4.success).toBe(true);
-      expect(res4.savepoint).toBe("sp_target");
+      );
+      expect(res4).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
 
       const api = createSqliteApi(tools);
       const tx = api.createSandboxBindings()["transactions"] as Record<
@@ -735,6 +741,8 @@ describe("Transaction Tools", () => {
         (...args: unknown[]) => Promise<unknown>
       >;
       for (const call of [
+        () => tx["rollbackTo"]?.({ name: "   ", savepoint: "sp_target" }),
+        () => tx["rollbackTo"]?.({ name: '""', savepoint: "sp_target" }),
         () => tx["rollbackTo"]?.(new Map([["to", "sp_target"]])),
         () => tx["rollbackTo"]?.(new Set(["sp_target"])),
         () => tx["rollbackTo"]?.(["sp_target"]),

@@ -16,9 +16,12 @@ import {
 } from "../../../../src/adapters/sqlite/schemas/native.js";
 import {
   SAVEPOINT_ALIAS_KEYS,
+  SavepointCodeModeValidationSchema,
+  SavepointPostPreprocessSchema,
   SavepointSchema,
   SavepointValidationSchema,
 } from "../../../../src/adapters/sqlite-native/tools/transaction-schemas.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import type { ToolDefinition, ToolFilterConfig } from "../../../../src/types/index.js";
@@ -140,6 +143,7 @@ describe("Transaction Savepoint & Release Dual-Schema Audit (Part 3)", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await client.close();
     await mcpServer.close();
     if (adapter.isConnected()) {
@@ -278,7 +282,7 @@ describe("Transaction Savepoint & Release Dual-Schema Audit (Part 3)", () => {
         expect(released.payload["savepoint"]).toBe(spName);
       }
 
-      // Null/empty/whitespace primary falls back to first valid alias
+      // Null primary falls back to first valid alias in Direct MCP (matches registration field null->undefined)
       const nullPrimary = await callMcpTool(
         client,
         "sqlite_transaction_savepoint",
@@ -287,12 +291,26 @@ describe("Transaction Savepoint & Release Dual-Schema Audit (Part 3)", () => {
       expect(nullPrimary.isError).toBe(false);
       expect(nullPrimary.payload["name"]).toBe("sp_null_primary");
 
+      const nullPrimaryRelease = await callMcpTool(
+        client,
+        "sqlite_transaction_release",
+        {
+          name: null,
+          savepointName: "sp_null_primary",
+        },
+      );
+      expect(nullPrimaryRelease.isError).toBe(false);
+      expect(nullPrimaryRelease.payload["name"]).toBe("sp_null_primary");
+
+      // Blank/empty-quoted primary in Direct MCP is validated literally (no alias fallback)
       const wsPrimary = await callMcpTool(client, "sqlite_transaction_release", {
         name: "   ",
         savepointName: "sp_null_primary",
       });
       expect(wsPrimary.isError).toBe(false);
-      expect(wsPrimary.payload["name"]).toBe("sp_null_primary");
+      expect(wsPrimary.payload["success"]).toBe(false);
+      expect(wsPrimary.payload["code"]).toBe("VALIDATION_ERROR");
+      expect(wsPrimary.payload["category"]).toBe("validation");
 
       await callMcpTool(client, "sqlite_transaction_rollback", {});
     });
@@ -527,13 +545,19 @@ describe("Transaction Savepoint & Release Dual-Schema Audit (Part 3)", () => {
       }
     });
 
-    it("rejects unknown-undefined keys, Symbol keys, dirty containers, and non-plain JS objects in SavepointValidationSchema", () => {
+    it("rejects unknown-undefined keys, Symbol keys, dirty containers, and non-plain JS objects in Direct & Code Mode", async () => {
       expect(() =>
         SavepointValidationSchema.parse({ name: "sp_ok", extra: undefined }),
       ).toThrow();
+      expect(() =>
+        SavepointCodeModeValidationSchema.parse({
+          name: "sp_ok",
+          extra: undefined,
+        }),
+      ).toThrow();
 
       expect(() =>
-        SavepointValidationSchema.parse(
+        SavepointCodeModeValidationSchema.parse(
           new Map<string, unknown>([
             ["name", "sp_ok"],
             ["extra", undefined],
@@ -544,6 +568,7 @@ describe("Transaction Savepoint & Release Dual-Schema Audit (Part 3)", () => {
       const symbolObj: Record<string | symbol, unknown> = { name: "sp_sym" };
       symbolObj[Symbol("extra")] = 1;
       expect(() => SavepointValidationSchema.parse(symbolObj)).toThrow();
+      expect(() => SavepointCodeModeValidationSchema.parse(symbolObj)).toThrow();
 
       const protoObj = Object.defineProperty(
         { name: "sp_proto" },
@@ -551,6 +576,7 @@ describe("Transaction Savepoint & Release Dual-Schema Audit (Part 3)", () => {
         { value: { admin: true }, enumerable: true, configurable: true },
       );
       expect(() => SavepointValidationSchema.parse(protoObj)).toThrow();
+      expect(() => SavepointCodeModeValidationSchema.parse(protoObj)).toThrow();
 
       const dirtyArray = Object.assign(["sp_arr"], { extra: 1 });
       const dirtySet = Object.assign(new Set(["sp_set"]), { extra: 1 });
@@ -577,10 +603,112 @@ describe("Transaction Savepoint & Release Dual-Schema Audit (Part 3)", () => {
 
       for (const nonPlain of nonPlainInputs) {
         expect(() => SavepointValidationSchema.parse(nonPlain)).toThrow();
+        expect(() => SavepointCodeModeValidationSchema.parse(nonPlain)).toThrow();
       }
+
+      // Direct MCP rejects containers, primitives, field-level arrays/sets/objects, and blank-quoted primary fallback
+      const directOnlyRejectedSavepoint: unknown[] = [
+        null,
+        123,
+        "sp_raw_str",
+        ["sp_arr"],
+        ["", "sp_arr"],
+        [null, "sp_arr"],
+        [],
+        new Set(),
+        new Set(["sp_set"]),
+        new Map([["name", "sp_map"]]),
+        { name: ["sp_field_arr"] },
+        { savepoint: new Set(["sp_field_set"]) },
+        { name: { savepointName: "sp_nested" } },
+        { name: "", savepoint: "sp_fallback" },
+        { name: "   ", savepointName: "sp_fallback" },
+        { name: '""', savepoint: "sp_fallback" },
+        { name: "sp_ok", extra: undefined },
+        symbolObj,
+        protoObj,
+      ];
+
+      const ctx = adapter.createContext("direct-part3");
+      const saveTool = findDirectTool(
+        Array.from(toolsByName.values()),
+        "sqlite_transaction_savepoint",
+      );
+      const releaseTool = findDirectTool(
+        Array.from(toolsByName.values()),
+        "sqlite_transaction_release",
+      );
+
+      for (const badDirect of directOnlyRejectedSavepoint) {
+        expect(SavepointValidationSchema.safeParse(badDirect).success).toBe(
+          false,
+        );
+        expect(await saveTool.handler(badDirect, ctx)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+        expect(await releaseTool.handler(badDirect, ctx)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+      }
+
+      expect(
+        SavepointPostPreprocessSchema.safeParse({
+          name: "sp_ok",
+          savepoint: "sp_other",
+        }).success,
+      ).toBe(false);
+
+      // Idempotency between SDK pre-parse (SavepointSchema) and handler validation
+      const preParsedNullAlias = SavepointSchema.parse({
+        name: null,
+        savepoint: "sp_idem",
+      });
+      expect(SavepointValidationSchema.parse(preParsedNullAlias)).toEqual({
+        name: "sp_idem",
+      });
     });
 
-    it("keeps Code Mode positional and alias calls aligned with structured handler errors", async () => {
+    it("gates Code Mode positional, container, and blank-fallback heuristics behind context.isCodeMode === true", async () => {
+      const codeModeCases: Array<[unknown, string]> = [
+        [["cm_sp_arr"], "cm_sp_arr"],
+        [new Set(["cm_sp_set"]), "cm_sp_set"],
+        [new Map([["name", "cm_sp_map"]]), "cm_sp_map"],
+        [{ name: ["cm_sp_field_arr"] }, "cm_sp_field_arr"],
+        [{ savepoint: new Set(["cm_sp_field_set"]) }, "cm_sp_field_set"],
+        [{ name: { savepointName: "cm_sp_nested" } }, "cm_sp_nested"],
+        [{ name: "   ", savepointName: "cm_sp_ws_fallback" }, "cm_sp_ws_fallback"],
+        [{ name: '""', savepoint: "cm_sp_q_fallback" }, "cm_sp_q_fallback"],
+      ];
+
+      for (const [input, expectedName] of codeModeCases) {
+        expect(SavepointCodeModeValidationSchema.parse(input)).toEqual({
+          name: expectedName,
+        });
+      }
+
+      const dirtyCodeModeInputs: unknown[] = [
+        [JSON.parse('{"__proto__":{}}'), "cm_sp_ok"],
+        [{ name: "cm_sp_ok" }, { extra: undefined }],
+        new Map<unknown, unknown>([
+          ["__proto__", {}],
+          ["name", "cm_sp_ok"],
+        ]),
+        new Map<unknown, unknown>([
+          ["name", "cm_sp_ok"],
+          ["extra", undefined],
+        ]),
+      ];
+
+      for (const dirty of dirtyCodeModeInputs) {
+        expect(SavepointCodeModeValidationSchema.safeParse(dirty).success).toBe(
+          false,
+        );
+      }
+
       const api = createSqliteApi(
         adapter.getToolDefinitions(),
         adapter.createContext("codemode-part3"),
@@ -610,6 +738,34 @@ describe("Transaction Savepoint & Release Dual-Schema Audit (Part 3)", () => {
         target: "cm_sp_2",
       });
       expect(relAlias).toMatchObject({ success: true, name: "cm_sp_2" });
+
+      // Code Mode containers & blank-primary fallbacks succeed via isCodeMode === true
+      expect(await api.transactions.save(["cm_sp_arr"])).toMatchObject({
+        success: true,
+        name: "cm_sp_arr",
+      });
+      expect(
+        await api.transactions.release({
+          name: "   ",
+          savepointName: "cm_sp_arr",
+        }),
+      ).toMatchObject({
+        success: true,
+        name: "cm_sp_arr",
+      });
+
+      expect(
+        await api.transactions.savepoint(new Map([["target", "cm_sp_map"]])),
+      ).toMatchObject({
+        success: true,
+        name: "cm_sp_map",
+      });
+      expect(
+        await api.transactions.release(null, "cm_sp_map"),
+      ).toMatchObject({
+        success: true,
+        name: "cm_sp_map",
+      });
 
       const invalidCm = await api.transactions.savepoint("");
       expect(invalidCm).toMatchObject({

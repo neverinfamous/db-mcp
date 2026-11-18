@@ -28,8 +28,10 @@ import {
   BeginTransactionCodeModeValidationSchema,
   BeginTransactionSchema,
   BeginTransactionValidationSchema,
+  SavepointCodeModeValidationSchema,
   SavepointSchema,
   SavepointValidationSchema,
+  type SavepointValidationInput,
   StatusTransactionCodeModeValidationSchema,
   StatusTransactionSchema,
   StatusTransactionValidationSchema,
@@ -41,12 +43,28 @@ export {
   BeginTransactionValidationSchema,
   ExecuteInTransactionSchema,
   ExecuteInTransactionValidationSchema,
+  SavepointCodeModeValidationSchema,
   SavepointSchema,
   SavepointValidationSchema,
   StatusTransactionCodeModeValidationSchema,
   StatusTransactionSchema,
   StatusTransactionValidationSchema,
 };
+
+/**
+ * Parse savepoint tool inputs, gating Code Mode container/alias heuristics
+ * behind `context.isCodeMode === true` so direct MCP validates literally.
+ */
+function parseSavepointInput(
+  params: unknown,
+  context: RequestContext,
+): SavepointValidationInput {
+  const validationSchema =
+    context.isCodeMode === true
+      ? SavepointCodeModeValidationSchema
+      : SavepointValidationSchema;
+  return validationSchema.parse(params);
+}
 
 /**
  * Get all transaction tools
@@ -235,9 +253,9 @@ function createSavepointTool(adapter: NativeSqliteAdapter): ToolDefinition {
     inputSchema: SavepointSchema,
     annotations: write("Create Savepoint"),
     requiredScopes: ["write"],
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
       try {
-        const input = SavepointValidationSchema.parse(params);
+        const input = parseSavepointInput(params, context);
 
         adapter.savepoint(input.name);
 
@@ -269,9 +287,9 @@ function createReleaseSavepointTool(
     outputSchema: TransactionReleaseOutputSchema,
     annotations: write("Release Savepoint"),
     requiredScopes: ["write"],
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
       try {
-        const input = SavepointValidationSchema.parse(params);
+        const input = parseSavepointInput(params, context);
 
         adapter.releaseSavepoint(input.name);
 
@@ -303,9 +321,9 @@ function createRollbackToSavepointTool(
     outputSchema: TransactionRollbackToOutputSchema,
     annotations: write("Rollback to Savepoint"),
     requiredScopes: ["write"],
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
       try {
-        const input = SavepointValidationSchema.parse(params);
+        const input = parseSavepointInput(params, context);
 
         adapter.rollbackToSavepoint(input.name);
 
