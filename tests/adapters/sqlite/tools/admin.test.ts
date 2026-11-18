@@ -1646,26 +1646,82 @@ describe("Admin Tools", () => {
       expect(detachRes.success).toBe(true);
       expect(detachRes.alias).toBe("mem_test");
 
-      const quotedAttachRes = (await tools.get("sqlite_attach_database")?.({
+      const attachTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_attach_database");
+      const detachTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_detach_database");
+      const cmCtx = {
+        timestamp: new Date(),
+        requestId: "test-cm-attach-detach",
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
+
+      // Direct MCP rejects Code-Mode-only quote stripping, blank canonical overrides, and shared filepath on detach
+      const directQuotedAttach = (await tools.get("sqlite_attach_database")?.({
         targetPath: "':memory:'",
         db: '"quoted_mem"',
-      })) as { success: boolean; alias?: string };
+      })) as { success: boolean; code?: string };
+      expect(directQuotedAttach.success).toBe(false);
+      expect(directQuotedAttach.code).toBe("VALIDATION_ERROR");
+
+      const directQuotedFilepathOnly = (await tools.get(
+        "sqlite_attach_database",
+      )?.({
+        filepath: "':memory:'",
+        alias: "direct_qfp",
+      })) as { success: boolean; code?: string };
+      expect(directQuotedFilepathOnly.success).toBe(false);
+      expect(directQuotedFilepathOnly.code).toBe("SECURITY_ERROR");
+
+      const directQuotedTempOnly = (await tools.get(
+        "sqlite_attach_database",
+      )?.({
+        filepath: "''",
+        alias: "direct_qtmp",
+      })) as { success: boolean; code?: string };
+      expect(directQuotedTempOnly.success).toBe(false);
+      expect(directQuotedTempOnly.code).toBe("SECURITY_ERROR");
+
+      const directDetachWithFilepath = (await tools.get(
+        "sqlite_detach_database",
+      )?.({
+        filepath: ":memory:",
+        target: "mem_test",
+      })) as { success: boolean; code?: string };
+      expect(directDetachWithFilepath.success).toBe(false);
+      expect(directDetachWithFilepath.code).toBe("VALIDATION_ERROR");
+
+      // Code Mode retains outer-quoted values, outer-quoted empty temp DB ("''"), and shared { filepath, alias } detach objects
+      const quotedAttachRes = (await attachTool?.handler(
+        {
+          targetPath: "':memory:'",
+          db: '"quoted_mem"',
+        },
+        cmCtx as never,
+      )) as { success: boolean; alias?: string };
       expect(quotedAttachRes.success).toBe(true);
       expect(quotedAttachRes.alias).toBe("quoted_mem");
 
-      // DetachDatabaseSchema should accept shared { filepath, alias } config object
-      const quotedDetachRes = (await tools.get("sqlite_detach_database")?.({
-        filepath: ":memory:",
-        target: "[quoted_mem]",
-      })) as { success: boolean; alias?: string };
+      const quotedDetachRes = (await detachTool?.handler(
+        {
+          filepath: ":memory:",
+          target: "[quoted_mem]",
+        },
+        cmCtx as never,
+      )) as { success: boolean; alias?: string };
       expect(quotedDetachRes.success).toBe(true);
       expect(quotedDetachRes.alias).toBe("quoted_mem");
 
-      // Outer-quoted empty string ("''") should attach an unnamed temporary database
-      const quotedTempAttachRes = (await tools.get("sqlite_attach_database")?.({
-        filepath: "''",
-        alias: "temp_quoted_db",
-      })) as { success: boolean; alias?: string };
+      const quotedTempAttachRes = (await attachTool?.handler(
+        {
+          filepath: "''",
+          alias: "temp_quoted_db",
+        },
+        cmCtx as never,
+      )) as { success: boolean; alias?: string };
       expect(quotedTempAttachRes.success).toBe(true);
       expect(quotedTempAttachRes.alias).toBe("temp_quoted_db");
 
@@ -1727,10 +1783,41 @@ describe("Admin Tools", () => {
       }
     });
 
-    it("should return DATABASE_NOT_FOUND with unquoted alias as resourceName when detaching unknown database", async () => {
-      const res = (await tools.get("sqlite_detach_database")?.({
+    it("should return DATABASE_NOT_FOUND with alias as resourceName when detaching unknown database (and gate quoted unquoting to Code Mode)", async () => {
+      const directQuotedRes = (await tools.get("sqlite_detach_database")?.({
         alias: '  "ghost_db"  ',
       })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(directQuotedRes.success).toBe(false);
+      expect(directQuotedRes.code).toBe("VALIDATION_ERROR");
+
+      const directTrimmedRes = (await tools.get("sqlite_detach_database")?.({
+        alias: "  ghost_db  ",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(directTrimmedRes.success).toBe(false);
+      expect(directTrimmedRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(directTrimmedRes.details?.resourceName).toBe("ghost_db");
+
+      const detachTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_detach_database");
+      const res = (await detachTool?.handler(
+        {
+          alias: '  "ghost_db"  ',
+        },
+        {
+          timestamp: new Date(),
+          requestId: "test-cm-detach-ghost",
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never,
+      )) as {
         success: boolean;
         code?: string;
         details?: { resourceName?: string };
@@ -1753,7 +1840,7 @@ describe("Admin Tools", () => {
       expect(resWithIgnoredSchema.details?.resourceName).toBe("ghost_canonical");
     });
 
-    it("should strip blank secondary aliases and support Code Mode hybrid positional/object attach and detach patterns", async () => {
+    it("should strip blank secondary aliases and gate quoted-empty canonical fallbacks + hybrid positional/object patterns behind Code Mode", async () => {
       const attBlankSec = (await tools.get("sqlite_attach_database")?.({
         filepath: ":memory:",
         alias: "blank_sec_db",
@@ -1783,18 +1870,57 @@ describe("Admin Tools", () => {
       expect(detBlankSec.success).toBe(true);
       expect(detBlankSec.alias).toBe("blank_sec_db");
 
-      const attQuotedEmptyPrimary = (await tools.get("sqlite_attach_database")?.({
+      // Direct MCP rejects quoted-empty or blank canonical alias overrides
+      const directQuotedEmptyAtt = (await tools.get(
+        "sqlite_attach_database",
+      )?.({
         filepath: ":memory:",
         alias: '""',
         schema: "from_schema_fallback",
-      })) as { success: boolean; alias?: string };
+      })) as { success: boolean; code?: string };
+      expect(directQuotedEmptyAtt.success).toBe(false);
+      expect(directQuotedEmptyAtt.code).toBe("VALIDATION_ERROR");
+
+      const directQuotedEmptyDet = (await tools.get(
+        "sqlite_detach_database",
+      )?.({
+        alias: "[]",
+        schema: "from_schema_fallback",
+      })) as { success: boolean; code?: string };
+      expect(directQuotedEmptyDet.success).toBe(false);
+      expect(directQuotedEmptyDet.code).toBe("VALIDATION_ERROR");
+
+      const attachTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_attach_database");
+      const detachTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_detach_database");
+      const cmCtx = {
+        timestamp: new Date(),
+        requestId: "test-cm-quoted-empty",
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
+
+      const attQuotedEmptyPrimary = (await attachTool?.handler(
+        {
+          filepath: ":memory:",
+          alias: '""',
+          schema: "from_schema_fallback",
+        },
+        cmCtx as never,
+      )) as { success: boolean; alias?: string };
       expect(attQuotedEmptyPrimary.success).toBe(true);
       expect(attQuotedEmptyPrimary.alias).toBe("from_schema_fallback");
 
-      const detQuotedEmptyPrimary = (await tools.get("sqlite_detach_database")?.({
-        alias: "[]",
-        schema: "from_schema_fallback",
-      })) as { success: boolean; alias?: string };
+      const detQuotedEmptyPrimary = (await detachTool?.handler(
+        {
+          alias: "[]",
+          schema: "from_schema_fallback",
+        },
+        cmCtx as never,
+      )) as { success: boolean; alias?: string };
       expect(detQuotedEmptyPrimary.success).toBe(true);
       expect(detQuotedEmptyPrimary.alias).toBe("from_schema_fallback");
 

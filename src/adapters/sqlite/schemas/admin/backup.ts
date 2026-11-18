@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import {
+  attachDetachDirectAliasField,
+  attachDirectPathField,
+  preprocessAttachDirectInput,
+  preprocessDetachDirectInput,
+} from "./attach-detach-direct-preprocess.js";
+import {
   attachedAliasFieldSchema,
   attachPathFieldSchema,
   preprocessAttachDatabaseInput,
@@ -265,6 +271,34 @@ export const AttachDatabaseSchema = z
   })
   .strict();
 
+export const AttachDatabaseDirectPostPreprocessSchema = z
+  .object({
+    filepath: attachDirectPathField.describe(ATTACH_FILEPATH_DESC),
+    filePath: attachDirectPathField.optional().describe("Alias for filepath"),
+    file_path: attachDirectPathField.optional().describe("Alias for filepath"),
+    path: attachDirectPathField.optional().describe("Alias for filepath"),
+    file: attachDirectPathField.optional().describe("Alias for filepath"),
+    targetPath: attachDirectPathField.optional().describe("Alias for filepath"),
+    target_path: attachDirectPathField.optional().describe("Alias for filepath"),
+    sourcePath: attachDirectPathField.optional().describe("Alias for filepath"),
+    source_path: attachDirectPathField.optional().describe("Alias for filepath"),
+    alias: attachDetachDirectAliasField.describe(ATTACH_ALIAS_DESC),
+    schema: attachDetachDirectAliasField.optional().describe("Alias for alias"),
+    database: attachDetachDirectAliasField
+      .optional()
+      .describe("Alias for alias"),
+    db: attachDetachDirectAliasField.optional().describe("Alias for alias"),
+    name: attachDetachDirectAliasField.optional().describe("Alias for alias"),
+    target: attachDetachDirectAliasField.optional().describe("Alias for alias"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_attach_database`. */
+export const AttachDatabaseValidationSchema = z.preprocess(
+  preprocessAttachDirectInput,
+  AttachDatabaseDirectPostPreprocessSchema,
+);
+
 export const AttachDatabasePostPreprocessSchema = z
   .object({
     filepath: attachPathFieldSchema.describe(ATTACH_FILEPATH_DESC),
@@ -285,7 +319,8 @@ export const AttachDatabasePostPreprocessSchema = z
   })
   .strict();
 
-export const AttachDatabaseValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_attach_database`. */
+export const AttachDatabaseCodeModeValidationSchema = z.preprocess(
   preprocessAttachDatabaseInput,
   AttachDatabasePostPreprocessSchema,
 );
@@ -301,6 +336,25 @@ export const DetachDatabaseSchema = z
   })
   .strict();
 
+export const DetachDatabaseDirectPostPreprocessSchema = z
+  .object({
+    alias: attachDetachDirectAliasField.describe(DETACH_ALIAS_DESC),
+    schema: attachDetachDirectAliasField.optional().describe("Alias for alias"),
+    database: attachDetachDirectAliasField
+      .optional()
+      .describe("Alias for alias"),
+    db: attachDetachDirectAliasField.optional().describe("Alias for alias"),
+    name: attachDetachDirectAliasField.optional().describe("Alias for alias"),
+    target: attachDetachDirectAliasField.optional().describe("Alias for alias"),
+  })
+  .strict();
+
+/** Direct MCP handler validation schema for `sqlite_detach_database`. */
+export const DetachDatabaseValidationSchema = z.preprocess(
+  preprocessDetachDirectInput,
+  DetachDatabaseDirectPostPreprocessSchema,
+);
+
 export const DetachDatabasePostPreprocessSchema = z
   .object({
     alias: attachedAliasFieldSchema.describe(DETACH_ALIAS_DESC),
@@ -312,7 +366,8 @@ export const DetachDatabasePostPreprocessSchema = z
   })
   .strict();
 
-export const DetachDatabaseValidationSchema = z.preprocess(
+/** Code Mode handler validation schema for `sqlite_detach_database`. */
+export const DetachDatabaseCodeModeValidationSchema = z.preprocess(
   preprocessDetachDatabaseInput,
   DetachDatabasePostPreprocessSchema,
 );

@@ -8,12 +8,12 @@
  */
 
 import { z } from "zod";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   copySafePlainRecord,

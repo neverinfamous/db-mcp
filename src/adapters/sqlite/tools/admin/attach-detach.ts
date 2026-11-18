@@ -23,9 +23,11 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import {
+  AttachDatabaseCodeModeValidationSchema,
   AttachDatabaseOutputSchema,
   AttachDatabaseSchema,
   AttachDatabaseValidationSchema,
+  DetachDatabaseCodeModeValidationSchema,
   DetachDatabaseOutputSchema,
   DetachDatabaseSchema,
   DetachDatabaseValidationSchema,
@@ -48,9 +50,15 @@ export function createAttachDatabaseTool(
     requiredScopes: ["admin"],
     annotations: adminFs("Attach Database"),
     handler: async (_params: unknown, _context: RequestContext) => {
+      const isCodeMode = _context.isCodeMode === true;
       let resolvedAlias: string | undefined;
       try {
-        const input = AttachDatabaseValidationSchema.parse(_params);
+        // [INVARIANT] Gate Code Mode container/quote/case/blank-canonical
+        // heuristics behind context.isCodeMode === true so direct MCP calls
+        // validate literally.
+        const input = isCodeMode
+          ? AttachDatabaseCodeModeValidationSchema.parse(_params)
+          : AttachDatabaseValidationSchema.parse(_params);
         resolvedAlias = input.alias;
 
         // Prevent attaching as 'main' or 'temp'
@@ -194,9 +202,15 @@ export function createDetachDatabaseTool(
     requiredScopes: ["admin"],
     annotations: admin("Detach Database"),
     handler: async (_params: unknown, _context: RequestContext) => {
+      const isCodeMode = _context.isCodeMode === true;
       let resolvedAlias: string | undefined;
       try {
-        const input = DetachDatabaseValidationSchema.parse(_params);
+        // [INVARIANT] Gate Code Mode container/quote/shared-filepath/blank-canonical
+        // heuristics behind context.isCodeMode === true so direct MCP calls
+        // validate literally.
+        const input = isCodeMode
+          ? DetachDatabaseCodeModeValidationSchema.parse(_params)
+          : DetachDatabaseValidationSchema.parse(_params);
         resolvedAlias = input.alias;
 
         const aliasLower = input.alias.toLowerCase();

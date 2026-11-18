@@ -12,9 +12,13 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
+  AttachDatabaseCodeModeValidationSchema,
+  AttachDatabaseDirectPostPreprocessSchema,
   AttachDatabasePostPreprocessSchema,
   AttachDatabaseSchema,
   AttachDatabaseValidationSchema,
+  DetachDatabaseCodeModeValidationSchema,
+  DetachDatabaseDirectPostPreprocessSchema,
   DetachDatabasePostPreprocessSchema,
   DetachDatabaseSchema,
   DetachDatabaseValidationSchema,
@@ -146,6 +150,7 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
   let allowedRootDbPath: string;
   let badCsvPath: string;
   let corruptDbPath: string;
+  let dirAsDbPath: string;
   let nativeAdapter: NativeSqliteAdapter;
   let wasmAdapter: SqliteAdapter;
 
@@ -159,6 +164,7 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
     allowedRootDbPath = path.join(rootAllowedDir, "root-aux.db");
     badCsvPath = path.join(tmpDir, "not-a-db.csv");
     corruptDbPath = path.join(tmpDir, "corrupt.db");
+    dirAsDbPath = path.join(tmpDir, "directory-as-db.db");
 
     fs.writeFileSync(badCsvPath, "id,name\n1,test\n", "utf8");
     fs.writeFileSync(
@@ -166,6 +172,7 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       "this is definitely not a valid sqlite database header",
       "utf8",
     );
+    fs.mkdirSync(dirAsDbPath);
 
     const seedAux = new NativeSqliteAdapter();
     await seedAux.connect({ type: "sqlite", filePath: auxDbPath });
@@ -208,6 +215,12 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
   it("exports pure top-level strict ZodObjects and preserves full properties/descriptions in JSON Schema & MCP tools/list", async () => {
     expect(AttachDatabaseSchema._zod.def.type).toBe("object");
     expect(DetachDatabaseSchema._zod.def.type).toBe("object");
+    expect(AttachDatabaseDirectPostPreprocessSchema._zod.def.type).toBe(
+      "object",
+    );
+    expect(DetachDatabaseDirectPostPreprocessSchema._zod.def.type).toBe(
+      "object",
+    );
     expect(AttachDatabasePostPreprocessSchema._zod.def.type).toBe("object");
     expect(DetachDatabasePostPreprocessSchema._zod.def.type).toBe("object");
 
@@ -215,6 +228,8 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
     expect(DetachDatabaseSchema.parse({})).toEqual({});
     expect(() => AttachDatabaseValidationSchema.parse({})).toThrow();
     expect(() => DetachDatabaseValidationSchema.parse({})).toThrow();
+    expect(() => AttachDatabaseCodeModeValidationSchema.parse({})).toThrow();
+    expect(() => DetachDatabaseCodeModeValidationSchema.parse({})).toThrow();
 
     const attachJson = z.toJSONSchema(AttachDatabaseSchema, { io: "input" });
     expect(attachJson.type).toBe("object");
@@ -352,7 +367,6 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       { filepath: ":memory:", alias: makeDirtySet(["bad_alias_set"]) },
       { filepath: ":memory:", alias: 42 },
       { filepath: "   ", alias: "ws_path" },
-      { filepath: " '   ' ", alias: "quoted_ws_path" },
       { filepath: "a".repeat(1025), alias: "too_long_path" },
       { filepath: ":memory:", alias: "a".repeat(65) },
       { filepath: ":memory:", alias: "123bad" },
@@ -361,7 +375,24 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
 
     for (const input of badAttachInputs) {
       expect(() => AttachDatabaseValidationSchema.parse(input)).toThrow();
+      expect(() =>
+        AttachDatabaseCodeModeValidationSchema.parse(input),
+      ).toThrow();
     }
+
+    // Quoted whitespace-only path is literal in Direct MCP (fails handler path check) and unwrapped -> rejected in Code Mode
+    expect(
+      AttachDatabaseValidationSchema.parse({
+        filepath: " '   ' ",
+        alias: "quoted_ws_path",
+      }),
+    ).toEqual({ filepath: "'   '", alias: "quoted_ws_path" });
+    expect(() =>
+      AttachDatabaseCodeModeValidationSchema.parse({
+        filepath: " '   ' ",
+        alias: "quoted_ws_path",
+      }),
+    ).toThrow();
 
     const badDetachInputs: unknown[] = [
       null,
@@ -389,11 +420,59 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
 
     for (const input of badDetachInputs) {
       expect(() => DetachDatabaseValidationSchema.parse(input)).toThrow();
+      expect(() =>
+        DetachDatabaseCodeModeValidationSchema.parse(input),
+      ).toThrow();
     }
 
-    // Valid container & whitespace fallback edge cases remain supported
+    // Direct MCP rejects Code-Mode-only containers, positional tuples, quotes, blank canonical overrides, and shared filepath on detach
+    const directRejectedCodeModeAttach: unknown[] = [
+      new Map([
+        ["filepath", "':memory:'"],
+        ["schema", ' "map_mem" '],
+      ]),
+      ["  '   ' ", null, { filePath: ":memory:", alias: "ws_fallback" }],
+      {
+        filepath: "   ",
+        filePath: ":memory:",
+        alias: "ws_direct_fallback",
+      },
+      [":memory:", "pos_1"],
+      ["rev_1", ":memory:"],
+      { filepath: [":memory:"], alias: "arr_field" },
+      { filepath: ":memory:", alias: new Set(["set_field"]) },
+      { filepath: ":memory:", alias: '"quoted_alias"' },
+      { filepath: ":memory:", alias: "[bracketed_alias]" },
+      { filepath: ":memory:", alias: "", schema: "blank_canon" },
+      { filepath: ":memory:", alias: '""', schema: "quoted_empty_canon" },
+    ];
+    for (const input of directRejectedCodeModeAttach) {
+      expect(AttachDatabaseValidationSchema.safeParse(input).success).toBe(
+        false,
+      );
+    }
+
+    const directRejectedCodeModeDetach: unknown[] = [
+      [":memory:", "[quoted_1]"],
+      new Set(["set_detach"]),
+      new Map([["alias", "map_detach"]]),
+      { alias: ["arr_detach"] },
+      { filepath: ":memory:", target: "[quoted_2]" },
+      { filepath: ":memory:", alias: "shared_cfg" },
+      { alias: '"quoted_detach"' },
+      { alias: "[bracketed_detach]" },
+      { alias: "", schema: "blank_canon" },
+      { alias: "[]", schema: "quoted_empty_canon" },
+    ];
+    for (const input of directRejectedCodeModeDetach) {
+      expect(DetachDatabaseValidationSchema.safeParse(input).success).toBe(
+        false,
+      );
+    }
+
+    // CodeModeValidationSchemas retain container, quote, positional tuple, and blank-canonical heuristics
     expect(
-      AttachDatabaseValidationSchema.parse(
+      AttachDatabaseCodeModeValidationSchema.parse(
         new Map([
           ["filepath", "':memory:'"],
           ["schema", ' "map_mem" '],
@@ -401,30 +480,30 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       ),
     ).toEqual({ filepath: ":memory:", alias: "map_mem" });
     expect(
-      AttachDatabaseValidationSchema.parse([
+      AttachDatabaseCodeModeValidationSchema.parse([
         "  '   ' ",
         null,
         { filePath: ":memory:", alias: "ws_fallback" },
       ]),
     ).toEqual({ filepath: ":memory:", alias: "ws_fallback" });
     expect(
-      AttachDatabaseValidationSchema.parse({
+      AttachDatabaseCodeModeValidationSchema.parse({
         filepath: "   ",
         filePath: ":memory:",
         alias: "ws_direct_fallback",
       }),
     ).toEqual({ filepath: ":memory:", alias: "ws_direct_fallback" });
     expect(
-      AttachDatabaseValidationSchema.parse([":memory:", "pos_1"]),
+      AttachDatabaseCodeModeValidationSchema.parse([":memory:", "pos_1"]),
     ).toEqual({ filepath: ":memory:", alias: "pos_1" });
     expect(
-      AttachDatabaseValidationSchema.parse(["rev_1", ":memory:"]),
+      AttachDatabaseCodeModeValidationSchema.parse(["rev_1", ":memory:"]),
     ).toEqual({ filepath: ":memory:", alias: "rev_1" });
     expect(
-      DetachDatabaseValidationSchema.parse([":memory:", "[quoted_1]"]),
+      DetachDatabaseCodeModeValidationSchema.parse([":memory:", "[quoted_1]"]),
     ).toEqual({ alias: "quoted_1" });
     expect(
-      DetachDatabaseValidationSchema.parse({
+      DetachDatabaseCodeModeValidationSchema.parse({
         filepath: ":memory:",
         target: "[quoted_2]",
       }),
@@ -481,14 +560,14 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       );
       expect(auxRows.rows).toEqual([{ label: "from-aux" }]);
 
-      // Alias-only + null field & quoted value roundtrip
+      // Alias-only + null field & whitespace-trimmed value roundtrip
       const aliasRes = parseMcpText(
         await pair.client.callTool({
           name: "sqlite_attach_database",
           arguments: {
             filepath: null,
-            filePath: "':memory:'",
-            schema: ' "wire_q" ',
+            filePath: ":memory:",
+            schema: "  wire_q  ",
           },
         }),
       );
@@ -500,7 +579,7 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
         { alias: "wire_mem" },
         { database: "wire_tmp" },
         { alias: "wire_aux" },
-        { alias: "[wire_q]" },
+        { alias: "  wire_q  " },
       ]) {
         const detachRes = parseMcpText(
           await pair.client.callTool({
@@ -574,8 +653,43 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
         },
         {
           tool: "sqlite_attach_database",
+          args: { filepath: dirAsDbPath, alias: "db_dir_err" },
+          expectedCode: "IS_DIRECTORY",
+        },
+        {
+          tool: "sqlite_attach_database",
           args: { filepath: tmpDir, alias: "dir_err" },
           expectedCode: "SECURITY_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: "':memory:'", alias: "quoted_fp_err" },
+          expectedCode: "SECURITY_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: "''", alias: "quoted_empty_fp_err" },
+          expectedCode: "SECURITY_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":MEMORY:", alias: "upper_mem_err" },
+          expectedCode: "SECURITY_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":memory:", alias: '"quoted_alias"' },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: "   ", filePath: ":memory:", alias: "blank_fp" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":memory:", alias: '""', schema: "fallback_a" },
+          expectedCode: "VALIDATION_ERROR",
         },
         {
           tool: "sqlite_attach_database",
@@ -601,6 +715,21 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
         {
           tool: "sqlite_detach_database",
           args: { alias: "123bad" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_detach_database",
+          args: { alias: "[wire_q]" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_detach_database",
+          args: { alias: "[]", schema: "fallback_d" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          tool: "sqlite_detach_database",
+          args: { filepath: ":memory:", alias: "wire_q" },
           expectedCode: "VALIDATION_ERROR",
         },
         {
@@ -688,6 +817,16 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       expect(extRes["success"]).toBe(false);
       expect(extRes["wasmLimitation"]).toBe(true);
       expect(typeof extRes["code"]).toBe("string");
+
+      // Direct MCP does not unquote "':memory:'" or "''" in WASM mode
+      const directQuotedMem = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: "':memory:'", alias: "wasm_q_mem" },
+        }),
+      );
+      expect(directQuotedMem["success"]).toBe(false);
+      expect(directQuotedMem["wasmLimitation"]).toBe(true);
     } finally {
       await pair.close();
     }
