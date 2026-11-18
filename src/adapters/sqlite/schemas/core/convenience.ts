@@ -4,7 +4,6 @@
 
 import { z } from "zod";
 import {
-  OptionalWhereConditionsSchema,
   WhereConditionSchema,
   normalizeConditions,
 } from "../where.js";
@@ -20,11 +19,28 @@ import {
   EXISTS_ALIAS_MAP,
   INVALID_CORE_CONVENIENCE_INPUT,
   coerceOptionalCountBoolean,
-  coerceOptionalCountColumn,
   coerceOptionalRegistrationString,
   preprocessCountInput,
   preprocessExistsInput,
 } from "./convenience-preprocess.js";
+import {
+  preprocessCountDirectInput,
+  preprocessExistsDirectInput,
+} from "./convenience-direct-preprocess.js";
+import {
+  CountCodeModeValidationSchema,
+  CountDirectPostPreprocessSchema,
+  CountPostPreprocessSchema,
+  CountSchema,
+  CountValidationSchema,
+  ExistsCodeModeValidationSchema,
+  ExistsDirectPostPreprocessSchema,
+  ExistsPostPreprocessSchema,
+  ExistsSchema,
+  ExistsValidationSchema,
+  type CountInput,
+  type ExistsInput,
+} from "./count-exists.js";
 import {
   TRUNCATE_ALIAS_MAP,
   preprocessTruncateInput,
@@ -36,13 +52,27 @@ import {
 
 export {
   COUNT_ALIAS_MAP,
+  CountCodeModeValidationSchema,
+  CountDirectPostPreprocessSchema,
+  CountPostPreprocessSchema,
+  CountSchema,
+  CountValidationSchema,
   EXISTS_ALIAS_MAP,
+  ExistsCodeModeValidationSchema,
+  ExistsDirectPostPreprocessSchema,
+  ExistsPostPreprocessSchema,
+  ExistsSchema,
+  ExistsValidationSchema,
   INVALID_CORE_CONVENIENCE_INPUT,
   TRUNCATE_ALIAS_MAP,
+  preprocessCountDirectInput,
   preprocessCountInput,
+  preprocessExistsDirectInput,
   preprocessExistsInput,
   preprocessTruncateInput,
   unwrapSingleStringIdentifiers,
+  type CountInput,
+  type ExistsInput,
 };
 
 export const preprocessFilterParams = (
@@ -230,128 +260,9 @@ export const convenienceFilterFields = {
     .describe("Alias for whereClause or conditions"),
 };
 
-const convenienceCountColumnFields = {
-  column: z
-    .preprocess(coerceOptionalCountColumn, z.string().optional())
-    .describe("Column to count (default: * for all rows)"),
-  columnName: z
-    .preprocess(coerceOptionalCountColumn, z.string().optional())
-    .describe("Alias for column"),
-  column_name: z
-    .preprocess(coerceOptionalCountColumn, z.string().optional())
-    .describe("Alias for column"),
-  col: z
-    .preprocess(coerceOptionalCountColumn, z.string().optional())
-    .describe("Alias for column"),
-  field: z
-    .preprocess(coerceOptionalCountColumn, z.string().optional())
-    .describe("Alias for column"),
-  valueColumn: z
-    .preprocess(coerceOptionalCountColumn, z.string().optional())
-    .describe("Alias for column"),
-  value_column: z
-    .preprocess(coerceOptionalCountColumn, z.string().optional())
-    .describe("Alias for column"),
-  targetColumn: z
-    .preprocess(coerceOptionalCountColumn, z.string().optional())
-    .describe("Alias for column"),
-  target_column: z
-    .preprocess(coerceOptionalCountColumn, z.string().optional())
-    .describe("Alias for column"),
-  distinct: z
-    .preprocess(coerceOptionalCountBoolean, z.boolean().optional())
-    .describe("Count distinct values of the specified column"),
-};
-
 // [INVARIANT] Dual-schema MCP registration: keep top-level .strict() ZodObjects
 // without top-level z.preprocess or field-level .default(...) so tools/list
 // preserves full JSON Schema metadata and additionalProperties: false.
-
-/** MCP registration schema for `sqlite_count`. */
-export const CountSchema = z
-  .object({
-    ...convenienceTableFields,
-    ...convenienceFilterFields,
-    ...convenienceCountColumnFields,
-  })
-  .strict();
-
-/** Canonical post-preprocessing schema for `sqlite_count`. */
-export const CountPostPreprocessSchema = z
-  .object({
-    table: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    conditions: OptionalWhereConditionsSchema.describe(
-      "Optional WHERE conditions",
-    ),
-    whereClause: z
-      .string()
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
-    column: z
-      .string()
-      .refine((c) => c.trim().length > 0, {
-        message: "Column name cannot be empty",
-      })
-      .optional()
-      .describe("Column to count (default: * for all rows)"),
-    distinct: z
-      .boolean()
-      .optional()
-      .describe("Count distinct values of the specified column"),
-  })
-  .strict();
-
-/** Handler-side validation schema for `sqlite_count` with alias/container preprocessing. */
-export const CountValidationSchema = z.preprocess(
-  preprocessCountInput,
-  CountPostPreprocessSchema,
-);
-
-/** Validated `sqlite_count` input shape. */
-export type CountInput = z.infer<typeof CountPostPreprocessSchema>;
-
-/** MCP registration schema for `sqlite_exists`. */
-export const ExistsSchema = z
-  .object({
-    ...convenienceTableFields,
-    ...convenienceFilterFields,
-  })
-  .strict();
-
-/** Canonical post-preprocessing schema for `sqlite_exists`. */
-export const ExistsPostPreprocessSchema = z
-  .object({
-    table: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    conditions: OptionalWhereConditionsSchema.describe(
-      "Optional WHERE conditions",
-    ),
-    whereClause: z
-      .string()
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
-  })
-  .strict();
-
-/** Handler-side validation schema for `sqlite_exists` with alias/container preprocessing. */
-export const ExistsValidationSchema = z.preprocess(
-  preprocessExistsInput,
-  ExistsPostPreprocessSchema,
-);
-
-/** Validated `sqlite_exists` input shape. */
-export type ExistsInput = z.infer<typeof ExistsPostPreprocessSchema>;
 
 const convenienceTruncateFields = {
   restartIdentity: z

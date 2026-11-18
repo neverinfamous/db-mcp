@@ -20,15 +20,20 @@ import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import {
+  CountCodeModeValidationSchema,
+  CountDirectPostPreprocessSchema,
   CountOutputSchema,
   CountPostPreprocessSchema,
   CountSchema,
   CountValidationSchema,
+  ExistsCodeModeValidationSchema,
+  ExistsDirectPostPreprocessSchema,
   ExistsOutputSchema,
   ExistsPostPreprocessSchema,
   ExistsSchema,
   ExistsValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/core.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import type { ToolDefinition } from "../../../../../src/types/index.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 
@@ -68,6 +73,8 @@ describe("Count & Exists Dual-Schema Contract", () => {
   it("exposes pure top-level strict ZodObject JSON Schemas with descriptions and zero defaults", () => {
     expect(CountSchema._zod.def.type).toBe("object");
     expect(ExistsSchema._zod.def.type).toBe("object");
+    expect(CountDirectPostPreprocessSchema._zod.def.type).toBe("object");
+    expect(ExistsDirectPostPreprocessSchema._zod.def.type).toBe("object");
     expect(CountPostPreprocessSchema._zod.def.type).toBe("object");
     expect(ExistsPostPreprocessSchema._zod.def.type).toBe("object");
 
@@ -133,8 +140,112 @@ describe("Count & Exists Dual-Schema Contract", () => {
     }
   });
 
-  it("normalizes aliases, tuples, Sets, Maps, null/blank siblings, and syntax idempotently", () => {
-    const countInputs: readonly unknown[] = [
+  it("validates Direct MCP literally in CountValidationSchema/ExistsValidationSchema while gating Code Mode coercions behind *CodeModeValidationSchema", () => {
+    const directCountInputs: readonly unknown[] = [
+      {
+        table_name: "orders",
+        db: "aux",
+        column_name: "status",
+        distinct: true,
+        where_clause: "WHERE total > 10",
+      },
+      {
+        table: "orders",
+        schema: "main",
+        field: "1",
+        distinct: false,
+        filter: { status: "completed" },
+      },
+      {
+        tbl: "orders",
+        value_column: "total",
+        condition: '[{"column":"total","operator":">","value":0}]',
+      },
+      {
+        table: "orders",
+        tableName: "   ",
+        col: null,
+        where: { status: "pending" },
+      },
+      {
+        table: "orders",
+        conditions: [{ column: "created_at", operator: ">", value: new Date("2026-01-01T00:00:00Z") }],
+      },
+    ];
+
+    for (const raw of directCountInputs) {
+      const once = CountValidationSchema.parse(raw);
+      const twice = CountValidationSchema.parse(once);
+      const regRoundTrip = CountSchema.parse(once);
+      expect(twice).toEqual(once);
+      expect(regRoundTrip).toEqual(once);
+    }
+
+    expect(
+      CountValidationSchema.parse({
+        table_name: "orders",
+        alias: "aux_db",
+        target_column: "status",
+        distinct: true,
+        where_clause: "WHERE total > 10",
+      }),
+    ).toEqual({
+      table: "aux_db.orders",
+      column: "status",
+      distinct: true,
+      whereClause: "total > 10",
+    });
+
+    const directExistsInputs: readonly unknown[] = [
+      { tbl: "orders", database: "main", where_clause: "WHERE id > 0" },
+      { name: "orders", filter: { status: "completed" } },
+      { table: "scratch_tbl", schema: "temp", where: "1 = 1" },
+    ];
+    for (const raw of directExistsInputs) {
+      const once = ExistsValidationSchema.parse(raw);
+      const twice = ExistsValidationSchema.parse(once);
+      const regRoundTrip = ExistsSchema.parse(once);
+      expect(twice).toEqual(once);
+      expect(regRoundTrip).toEqual(once);
+    }
+
+    // Direct MCP rejects Code Mode containers, scalar coercions, blank canonical overrides, and omitted table
+    for (const cmOnlyCount of [
+      { table: ["main", "orders"] },
+      { table: new Set(["orders"]) },
+      new Map<string, unknown>([["table", "orders"]]),
+      { table: "orders", column: 1 },
+      { table: "orders", column: 1n },
+      { table: "orders", column: ["status"] },
+      { table: "orders", distinct: "yes" },
+      { table: "orders", distinct: 1 },
+      { table: "orders", distinct: 0n },
+      { table: "  ", name: "orders" },
+      { table: "orders", schema: "", db: "temp" },
+      { column: "orders.status" },
+      { table: "orders", conditions: new Set([{ column: "id", operator: "=", value: 1 }]) },
+      { table: "orders", conditions: new Map([["id", 1]]) },
+      { table: "orders", whereClause: ["id > 0"] },
+    ]) {
+      expect(CountValidationSchema.safeParse(cmOnlyCount).success).toBe(false);
+    }
+    expect(CountSchema.safeParse({ table: ["orders"] }).success).toBe(false);
+    expect(CountSchema.safeParse({ table: "orders", column: 1 }).success).toBe(false);
+    expect(CountSchema.safeParse({ table: "orders", distinct: "yes" }).success).toBe(false);
+    expect(ExistsSchema.safeParse({ table: new Set(["orders"]) }).success).toBe(false);
+    for (const cmOnlyExists of [
+      { table: ["temp", "scratch_tbl"] },
+      { name: new Set(["orders"]) },
+      new Map<string, unknown>([["table", "orders"]]),
+      { table: "  ", name: "orders" },
+      { table: "orders", schema: "", db: "temp" },
+      { table: "orders", whereClause: { id: 1 } },
+    ]) {
+      expect(ExistsValidationSchema.safeParse(cmOnlyExists).success).toBe(false);
+    }
+
+    // Code Mode schemas retain tuples, Sets, Maps, blank canonical overrides, dotted column split, and scalar coercions
+    const cmCountInputs: readonly unknown[] = [
       {
         table_name: "orders",
         db: "aux",
@@ -144,7 +255,7 @@ describe("Count & Exists Dual-Schema Contract", () => {
       },
       {
         table: ["main", "orders"],
-        field: "1",
+        field: 1,
         distinct: 0,
         filter: { status: "completed" },
       },
@@ -165,37 +276,22 @@ describe("Count & Exists Dual-Schema Contract", () => {
       },
     ];
 
-    for (const raw of countInputs) {
-      const once = CountValidationSchema.parse(raw);
-      const twice = CountValidationSchema.parse(once);
+    for (const raw of cmCountInputs) {
+      const once = CountCodeModeValidationSchema.parse(raw);
+      const twice = CountCodeModeValidationSchema.parse(once);
       const regRoundTrip = CountSchema.parse(once);
       expect(twice).toEqual(once);
       expect(regRoundTrip).toEqual(once);
     }
 
-    expect(
-      CountValidationSchema.parse({
-        table_name: "orders",
-        alias: "aux_db",
-        target_column: "status",
-        distinct: "yes",
-        where_clause: "WHERE total > 10",
-      }),
-    ).toEqual({
-      table: "aux_db.orders",
-      column: "status",
-      distinct: true,
-      whereClause: "total > 10",
-    });
-
-    const existsInputs: readonly unknown[] = [
+    const cmExistsInputs: readonly unknown[] = [
       { tbl: "orders", database: "main", where_clause: "WHERE id > 0" },
       { name: new Set(["orders"]), filter: { status: "completed" } },
       { table: ["temp", "scratch_tbl"], where: "1 = 1" },
     ];
-    for (const raw of existsInputs) {
-      const once = ExistsValidationSchema.parse(raw);
-      const twice = ExistsValidationSchema.parse(once);
+    for (const raw of cmExistsInputs) {
+      const once = ExistsCodeModeValidationSchema.parse(raw);
+      const twice = ExistsCodeModeValidationSchema.parse(once);
       const regRoundTrip = ExistsSchema.parse(once);
       expect(twice).toEqual(once);
       expect(regRoundTrip).toEqual(once);
@@ -236,18 +332,23 @@ describe("Count & Exists Dual-Schema Contract", () => {
       protoObj,
       symObj,
       { table: "orders", conditions: new Date() },
+      { table: "orders", conditions: [new Date()] },
       { table: "orders", where: /bad/ },
       { table: "orders", distinct: new Uint8Array([1]) },
     ];
 
     for (const bad of badCountInputs) {
       expect(CountValidationSchema.safeParse(bad).success).toBe(false);
+      expect(CountCodeModeValidationSchema.safeParse(bad).success).toBe(false);
     }
     expect(CountSchema.safeParse({ table: "orders", bogusParam: 123 }).success).toBe(false);
     expect(ExistsSchema.safeParse({ table: "orders", bogusParam: 123 }).success).toBe(false);
     expect(ExistsValidationSchema.safeParse({}).success).toBe(false);
     expect(ExistsValidationSchema.safeParse({ table: "  " }).success).toBe(false);
     expect(ExistsValidationSchema.safeParse({ table: "orders", conditions: new Date() }).success).toBe(false);
+    expect(ExistsCodeModeValidationSchema.safeParse({}).success).toBe(false);
+    expect(ExistsCodeModeValidationSchema.safeParse({ table: "  " }).success).toBe(false);
+    expect(ExistsCodeModeValidationSchema.safeParse({ table: "orders", conditions: new Date() }).success).toBe(false);
   });
 });
 
@@ -436,14 +537,47 @@ describe.each(["native", "wasm"] as const)(
 
       expect(
         await callMcp("sqlite_count", {
-          table: "main",
-          schema: "orders",
+          table: "orders",
+          schema: "main",
           column: "orders.status",
         }),
       ).toMatchObject({ success: true, count: 3 });
 
       expect(
+        await callMcp("sqlite_count", {
+          table: "main",
+          schema: "orders",
+          column: "orders.status",
+        }),
+      ).toMatchObject({ success: false, code: "TABLE_NOT_FOUND" });
+
+      expect(
         await callMcp("sqlite_exists", { table: "sqlite_schema" }),
+      ).toMatchObject({ success: true, exists: true });
+
+      // Code Mode parity via createSqliteApi
+      if (adapter === undefined) {
+        throw new Error("SQLite test adapter not initialized");
+      }
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      expect(
+        await api.core.count("main", "orders", "status", true),
+      ).toMatchObject({ success: true, count: 2 });
+      expect(
+        await api.core.count({
+          table: "main",
+          schema: "orders",
+          column: "orders.status",
+        }),
+      ).toMatchObject({ success: true, count: 3 });
+      expect(
+        await api.core.count("orders.status", "yes"),
+      ).toMatchObject({ success: true, count: 2 });
+      expect(
+        await api.core.exists({ table: "main", whereClause: "orders" }),
+      ).toMatchObject({ success: true, exists: true });
+      expect(
+        await api.core.exists("main", "orders", { status: "completed" }),
       ).toMatchObject({ success: true, exists: true });
     });
 
@@ -540,6 +674,32 @@ describe.each(["native", "wasm"] as const)(
       expect(unsafeWhereErr).toMatchObject({
         success: false,
         code: "UNSAFE_WHERE_CLAUSE",
+      });
+
+      const directCoercionErr = await callMcp("sqlite_count", {
+        table: "orders",
+        distinct: "yes",
+      });
+      expect(directCoercionErr).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+
+      const directDottedErr = await callMcp("sqlite_count", {
+        table: "orders.status",
+      });
+      expect(directDottedErr).toMatchObject({
+        success: false,
+        code: "TABLE_NOT_FOUND",
+      });
+
+      const directExistsWhereSwapErr = await callMcp("sqlite_exists", {
+        table: "main",
+        whereClause: "orders",
+      });
+      expect(directExistsWhereSwapErr).toMatchObject({
+        success: false,
+        code: "TABLE_NOT_FOUND",
       });
     });
   },

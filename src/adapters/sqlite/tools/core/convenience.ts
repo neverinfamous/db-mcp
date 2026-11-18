@@ -16,9 +16,11 @@ import { ValidationError } from "../../../../utils/errors/classes.js";
 
 import {
   COUNT_ALIAS_MAP,
+  CountCodeModeValidationSchema,
   CountSchema,
   CountValidationSchema,
   EXISTS_ALIAS_MAP,
+  ExistsCodeModeValidationSchema,
   ExistsSchema,
   ExistsValidationSchema,
   TRUNCATE_ALIAS_MAP,
@@ -27,7 +29,10 @@ import {
   WriteQueryOutputSchema,
   CountOutputSchema,
   ExistsOutputSchema,
+  type CountDirectPostPreprocessSchema,
+  type ExistsDirectPostPreprocessSchema,
 } from "../../schemas/core.js";
+import type { z } from "zod";
 import { resolveSwappedTableSchemaPair } from "../../schemas/core/upsert-and-batch-preprocess.js";
 import {
   resolveConvenienceTableTarget,
@@ -67,16 +72,23 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: CountOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Count Rows"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
-      let input;
+      let input: z.infer<typeof CountDirectPostPreprocessSchema>;
       try {
-        const swappedParams = await resolveSwappedTableSchemaPair(
-          params,
-          COUNT_ALIAS_MAP,
-          () => getDatabaseSchemas(adapter),
-        );
-        input = CountValidationSchema.parse(swappedParams);
+        // [INVARIANT] Gate Code Mode container/swapped-schema/dotted-shorthand/scalar
+        // coercions behind context.isCodeMode === true so Direct MCP validates literally.
+        const candidateParams = isCodeMode
+          ? await resolveSwappedTableSchemaPair(
+              params,
+              COUNT_ALIAS_MAP,
+              () => getDatabaseSchemas(adapter),
+            )
+          : params;
+        input = isCodeMode
+          ? CountCodeModeValidationSchema.parse(candidateParams)
+          : CountValidationSchema.parse(candidateParams);
       } catch (error: unknown) {
         return { ...formatHandlerError(error) };
       }
@@ -84,8 +96,10 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
       let validationError = await validateConvenienceTableExists(
         adapter,
         input.table,
+        isCodeMode,
       );
       if (
+        isCodeMode &&
         input.column !== undefined &&
         input.column !== "*" &&
         input.column !== "1" &&
@@ -120,6 +134,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
                 const tempTarget = await resolveConvenienceTableTarget(
                   adapter,
                   input.table,
+                  isCodeMode,
                 );
                 await resolveConvenienceColumn(
                   adapter,
@@ -140,6 +155,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
                 (await validateConvenienceTableExists(
                   adapter,
                   combinedTable,
+                  isCodeMode,
                 )) === null
               ) {
                 const restInput: typeof input = {
@@ -154,7 +170,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
           }
         }
       }
-      if (validationError?.code === "TABLE_NOT_FOUND") {
+      if (isCodeMode && validationError?.code === "TABLE_NOT_FOUND") {
         try {
           const recoveredInput = await recoverDottedCountTarget(adapter, input);
           if (recoveredInput !== null) {
@@ -168,7 +184,11 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
       if (validationError) return validationError;
 
       try {
-        const target = await resolveConvenienceTableTarget(adapter, input.table);
+        const target = await resolveConvenienceTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         let column = "*";
         const trimmedColumn = input.column?.trim();
         if (trimmedColumn !== undefined && trimmedColumn !== "" && trimmedColumn !== "*") {
@@ -231,16 +251,23 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: ExistsOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Check Existence"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       const queryParams: unknown[] = [];
-      let input;
+      let input: z.infer<typeof ExistsDirectPostPreprocessSchema>;
       try {
-        const swappedParams = await resolveSwappedTableSchemaPair(
-          params,
-          EXISTS_ALIAS_MAP,
-          () => getDatabaseSchemas(adapter),
-        );
-        input = ExistsValidationSchema.parse(swappedParams);
+        // [INVARIANT] Gate Code Mode container/swapped-schema/where-as-table
+        // heuristics behind context.isCodeMode === true so Direct MCP validates literally.
+        const candidateParams = isCodeMode
+          ? await resolveSwappedTableSchemaPair(
+              params,
+              EXISTS_ALIAS_MAP,
+              () => getDatabaseSchemas(adapter),
+            )
+          : params;
+        input = isCodeMode
+          ? ExistsCodeModeValidationSchema.parse(candidateParams)
+          : ExistsValidationSchema.parse(candidateParams);
       } catch (error: unknown) {
         return { ...formatHandlerError(error) };
       }
@@ -248,8 +275,10 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
       let validationError = await validateConvenienceTableExists(
         adapter,
         input.table,
+        isCodeMode,
       );
       if (
+        isCodeMode &&
         input.whereClause !== undefined &&
         input.conditions === undefined &&
         parseTableReference(input.table.trim()).schema === undefined &&
@@ -285,8 +314,11 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
               matchedTable,
             );
             if (
-              (await validateConvenienceTableExists(adapter, combinedTable)) ===
-              null
+              (await validateConvenienceTableExists(
+                adapter,
+                combinedTable,
+                isCodeMode,
+              )) === null
             ) {
               const restInput: typeof input = {
                 ...input,
@@ -305,6 +337,7 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
         const target = await resolveConvenienceTableTarget(
           adapter,
           input.table,
+          isCodeMode,
         );
         let sql = `SELECT 1 FROM ${target.safeTable}`;
         sql += await buildConvenienceWhereFilter(

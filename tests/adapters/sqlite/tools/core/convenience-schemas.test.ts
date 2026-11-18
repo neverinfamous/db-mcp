@@ -5,6 +5,7 @@ import {
 } from "../../../../../src/adapters/sqlite/tools/core/convenience-schemas.js";
 import { createCountTool, createExistsTool } from "../../../../../src/adapters/sqlite/tools/core/convenience.js";
 import {
+  CountCodeModeValidationSchema,
   CountSchema,
   CountValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/core.js";
@@ -57,28 +58,46 @@ describe("convenience-schemas", () => {
   });
 
   describe("CountSchema and convenience count/exists edge cases", () => {
-    it("should keep CountSchema strict without pre-parse clobbering and coerce numeric 1/1n and dotted column in CountValidationSchema", () => {
-      expect(CountSchema.parse({ table: "test_orders", column: 1 }).column).toBe("1");
-      expect(CountValidationSchema.parse({ table: "test_orders", column: 1 }).column).toBe("1");
-      expect(CountValidationSchema.parse({ table: "test_orders", column: 1n }).column).toBe("1");
+    it("should keep CountSchema and Direct CountValidationSchema literal while gating numeric 1/1n, string booleans, and omitted-table dotted column behind CountCodeModeValidationSchema", () => {
+      expect(CountSchema.safeParse({ table: "test_orders", column: 1 }).success).toBe(false);
+      expect(CountSchema.safeParse({ table: "test_orders", distinct: "yes" }).success).toBe(false);
+      expect(CountValidationSchema.safeParse({ table: "test_orders", column: 1 }).success).toBe(false);
+      expect(CountValidationSchema.safeParse({ table: "test_orders", column: 1n }).success).toBe(false);
+      expect(CountValidationSchema.safeParse({ column: "test_orders.status", distinct: "yes" }).success).toBe(false);
+      expect(CountValidationSchema.parse({ table: "test_orders", column: "1", distinct: null })).toEqual({
+        table: "test_orders",
+        column: "1",
+      });
       expect(CountValidationSchema.parse({ table: "test_orders", column: null }).column).toBeUndefined();
-      expect(CountValidationSchema.parse({ column: "test_orders.status", distinct: "yes" })).toMatchObject({
+
+      expect(CountCodeModeValidationSchema.parse({ table: "test_orders", column: 1 }).column).toBe("1");
+      expect(CountCodeModeValidationSchema.parse({ table: "test_orders", column: 1n }).column).toBe("1");
+      expect(CountCodeModeValidationSchema.parse({ table: "test_orders", column: null }).column).toBeUndefined();
+      expect(CountCodeModeValidationSchema.parse({ column: "test_orders.status", distinct: "yes" })).toMatchObject({
         table: "test_orders",
         column: "status",
         distinct: true,
       });
-      expect(CountValidationSchema.parse({ targetColumn: "main.test_orders.status", distinct: "no" })).toMatchObject({
+      expect(CountCodeModeValidationSchema.parse({ targetColumn: "main.test_orders.status", distinct: "no" })).toMatchObject({
         table: "main.test_orders",
         column: "status",
         distinct: false,
       });
     });
 
-    it("should resolve swapped (table, schema) in createCountTool and createExistsTool", async () => {
+    it("should gate swapped (table, schema) behind isCodeMode in createCountTool and createExistsTool", async () => {
       const mockAdapter = {
-        executeReadQuery: vi.fn().mockImplementation(async (sql: string) => {
+        executeReadQuery: vi.fn().mockImplementation(async (sql: string, params?: unknown[]) => {
           if (sql.includes("PRAGMA database_list")) {
             return { rows: [{ name: "main" }, { name: "temp" }] };
+          }
+          if (sql.includes("pragma_table_list")) {
+            const nameParam = String(params?.[0] ?? "").toLowerCase();
+            const schemaParam = params?.[1] ? String(params[1]).toLowerCase() : undefined;
+            if (nameParam === "test_orders" && (schemaParam === undefined || schemaParam === "main")) {
+              return { rows: [{ schema: "main", name: "test_orders" }] };
+            }
+            return { rows: [] };
           }
           if (sql.includes("sqlite_master")) {
             return { rows: [{ name: "test_orders", type: "table" }] };
@@ -94,16 +113,28 @@ describe("convenience-schemas", () => {
       } as unknown as SqliteAdapter;
 
       const countTool = createCountTool(mockAdapter);
+      const directCountErr = await countTool.handler(
+        { table: "main", schema: "test_orders", column: "1" },
+        {} as RequestContext,
+      );
+      expect(directCountErr).toMatchObject({ success: false, code: "TABLE_NOT_FOUND" });
+
       const countRes = await countTool.handler(
         { table: "main", schema: "test_orders", column: 1 },
-        {} as RequestContext,
+        { isCodeMode: true } as RequestContext,
       );
       expect(countRes).toMatchObject({ success: true, count: 5 });
 
       const existsTool = createExistsTool(mockAdapter);
-      const existsRes = await existsTool.handler(
+      const directExistsErr = await existsTool.handler(
         { table: "main", schema: "test_orders" },
         {} as RequestContext,
+      );
+      expect(directExistsErr).toMatchObject({ success: false, code: "TABLE_NOT_FOUND" });
+
+      const existsRes = await existsTool.handler(
+        { table: "main", schema: "test_orders" },
+        { isCodeMode: true } as RequestContext,
       );
       expect(existsRes).toMatchObject({ success: true, exists: true });
     });
@@ -302,9 +333,15 @@ describe("convenience-schemas", () => {
       } as unknown as SqliteAdapter;
 
       const countTool = createCountTool(mockAdapter);
-      const res1 = await countTool.handler(
+      const directRes1 = await countTool.handler(
         { table: "aux_db", column: "orders.status", distinct: true },
         {} as RequestContext,
+      );
+      expect(directRes1).toMatchObject({ success: false, code: "TABLE_NOT_FOUND" });
+
+      const res1 = await countTool.handler(
+        { table: "aux_db", column: "orders.status", distinct: true },
+        { isCodeMode: true } as RequestContext,
       );
       expect(res1).toMatchObject({ success: true, count: 3 });
 

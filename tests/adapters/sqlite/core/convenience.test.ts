@@ -1007,23 +1007,75 @@ describe("Core Tools - Convenience", () => {
       expect(resWildcardDistinctErr.success).toBe(false);
       expect(resWildcardDistinctErr.code).toBe("VALIDATION_ERROR");
 
-      const resFieldAlias = (await tools.get("sqlite_count")?.({
+      const resFieldAliasDirect = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        field: "my.col",
+        distinct: true,
+        conditions: null,
+        whereClause: null,
+      })) as { success: boolean; count: number };
+      expect(resFieldAliasDirect.success).toBe(true);
+      expect(resFieldAliasDirect.count).toBe(2);
+
+      const resValColAliasDirect = (await tools.get("sqlite_count")?.({
+        table: "dot.count_tbl",
+        valueColumn: "my.col",
+        distinct: false,
+      })) as { success: boolean; count: number };
+      expect(resValColAliasDirect.success).toBe(true);
+      expect(resValColAliasDirect.count).toBe(3);
+
+      // Direct MCP rejects Code Mode numeric/string distinct, numeric column, omitted table, and swapped/dotted schema heuristics
+      for (const badDirect of [
+        { table: "dot.count_tbl", field: "my.col", distinct: 1 },
+        { table: "dot.count_tbl", column: "my.col", distinct: "yes" },
+        { table: "dot.count_tbl", column: 1 },
+        { column: "dot.count_tbl.my.col" },
+      ]) {
+        const res = (await tools.get("sqlite_count")?.(badDirect)) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+      for (const badDirectTarget of [
+        { table: "main", schema: "lit_rowid_tbl" },
+        { table: "dot.count_tbl.main" },
+        { table: "dot.count_tbl.my.col" },
+        { table: "main", column: "dot.count_tbl" },
+      ]) {
+        const res = (await tools.get("sqlite_count")?.(badDirectTarget)) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("TABLE_NOT_FOUND");
+      }
+      const resInvalidDottedSchema = (await tools.get("sqlite_count")?.({
+        table: "main",
+        schema: "dot.count_tbl",
+      })) as { success: boolean; code?: string };
+      expect(resInvalidDottedSchema.success).toBe(false);
+      expect(resInvalidDottedSchema.code).toBe("INVALID_IDENTIFIER");
+
+      const resFieldAliasCm = (await cmTools.get("sqlite_count")?.({
         table: "dot.count_tbl",
         field: "my.col",
         distinct: 1,
         conditions: null,
         whereClause: null,
       })) as { success: boolean; count: number };
-      expect(resFieldAlias.success).toBe(true);
-      expect(resFieldAlias.count).toBe(2);
+      expect(resFieldAliasCm.success).toBe(true);
+      expect(resFieldAliasCm.count).toBe(2);
 
-      const resValColAlias = (await tools.get("sqlite_count")?.({
+      const resValColAliasCm = (await cmTools.get("sqlite_count")?.({
         table: "dot.count_tbl",
         valueColumn: "my.col",
         distinct: 0,
       })) as { success: boolean; count: number };
-      expect(resValColAlias.success).toBe(true);
-      expect(resValColAlias.count).toBe(3);
+      expect(resValColAliasCm.success).toBe(true);
+      expect(resValColAliasCm.count).toBe(3);
 
       const resNullOpts = (await tools.get("sqlite_count")?.({
         table: "dot.count_tbl",
@@ -1228,6 +1280,28 @@ describe("Core Tools - Convenience", () => {
       })) as { success: boolean; exists: boolean };
       expect(resNullExistsOpts.success).toBe(true);
       expect(resNullExistsOpts.exists).toBe(true);
+
+      // Direct MCP rejects swapped (table, schema) and (table, whereClause) schema-name heuristics
+      const resDirectSwappedExists = (await tools.get("sqlite_exists")?.({
+        table: "main",
+        schema: "lit_exists_tbl",
+      })) as { success: boolean; code?: string };
+      expect(resDirectSwappedExists.success).toBe(false);
+      expect(resDirectSwappedExists.code).toBe("TABLE_NOT_FOUND");
+
+      const resDirectWhereAsSchema = (await tools.get("sqlite_exists")?.({
+        table: "main",
+        whereClause: "lit_exists_tbl",
+      })) as { success: boolean; code?: string };
+      expect(resDirectWhereAsSchema.success).toBe(false);
+      expect(resDirectWhereAsSchema.code).toBe("TABLE_NOT_FOUND");
+
+      const resCmWhereAsSchema = (await cmTools.get("sqlite_exists")?.({
+        table: "main",
+        whereClause: "lit_exists_tbl",
+      })) as { success: boolean; exists: boolean };
+      expect(resCmWhereAsSchema.success).toBe(true);
+      expect(resCmWhereAsSchema.exists).toBe(true);
 
       const api = createSqliteApi(adapter.getToolDefinitions(), {
         timestamp: new Date(),

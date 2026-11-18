@@ -13,7 +13,7 @@ import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
-import { CountValidationSchema } from "../../schemas/core.js";
+import { CountCodeModeValidationSchema } from "../../schemas/core.js";
 import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
@@ -446,7 +446,7 @@ export async function recoverDottedCountTarget<
         (await validateConvenienceTableExists(adapter, split.table)) === null &&
         (await isValidRecoveredCol(split.table, split.column))
       ) {
-        CountValidationSchema.parse({
+        CountCodeModeValidationSchema.parse({
           ...input,
           table: split.table,
           column: split.column,
