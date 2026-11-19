@@ -290,3 +290,76 @@ test.describe("Zod Sweep: Code Mode", () => {
     await assertZodHandlerError(getBaseURL(testInfo), "sqlite_execute_code");
   });
 });
+
+// =============================================================================
+// Dynamic Type-Mismatch & Unexpected-Field Sweep (migrated from test-zod-errors.mjs)
+// =============================================================================
+
+function generateBadValue(type: unknown): unknown {
+  switch (type) {
+    case "string":
+      return 123;
+    case "number":
+      return "not-a-number";
+    case "integer":
+      return "not-an-int";
+    case "boolean":
+      return "not-a-bool";
+    case "array":
+      return false;
+    case "object":
+      return "not-an-object";
+    default:
+      return { completely: "wrong" };
+  }
+}
+
+test.describe("Zod Sweep: Dynamic Type Mismatches", () => {
+  test("all tools return structured error (not raw -32602) on type-mismatched or unexpected args", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.length).toBeGreaterThan(0);
+
+      for (const tool of tools) {
+        const schema = tool.inputSchema as {
+          properties?: Record<string, { type?: unknown }>;
+          required?: string[];
+        };
+        if (!schema || !schema.properties) continue;
+
+        const props = Object.keys(schema.properties);
+        const badArgs: Record<string, unknown> = {};
+
+        if (props.length === 0) {
+          badArgs["unexpected_field"] = "should_fail";
+        } else {
+          const propName = props[0];
+          const propSchema = schema.properties[propName];
+          if (Array.isArray(schema.required)) {
+            for (const req of schema.required) {
+              if (req !== propName && schema.properties[req]) {
+                const t = schema.properties[req].type;
+                if (t === "string") badArgs[req] = "valid";
+                else if (t === "number" || t === "integer") badArgs[req] = 1;
+                else if (t === "boolean") badArgs[req] = true;
+                else if (t === "array") badArgs[req] = [];
+                else if (t === "object") badArgs[req] = {};
+              }
+            }
+          }
+          badArgs[propName] = generateBadValue(propSchema?.type);
+        }
+
+        const response = await callToolRaw(client, tool.name, badArgs);
+        const text = response.content[0]?.text ?? "";
+        expect(
+          text,
+          `${tool.name}: leaked raw -32602 error: ${text.slice(0, 200)}`,
+        ).not.toContain("-32602");
+      }
+    } finally {
+      await client.close();
+    }
+  });
+});

@@ -41,20 +41,24 @@ test.describe("E2E MCP Subscriptions", () => {
     receivedNotifications = [];
   });
 
-  test("should successfully subscribe to sqlite://schema", async () => {
-    // Should resolve without error
+  test("should successfully subscribe to sqlite://schema, sqlite://tables, sqlite://table/test_products/schema, and sqlite://health", async () => {
     await client.subscribeResource({ uri: "sqlite://schema" });
+    await client.subscribeResource({ uri: "sqlite://tables" });
+    await client.subscribeResource({ uri: "sqlite://table/test_products/schema" });
+    await client.subscribeResource({ uri: "sqlite://health" });
   });
 
-  test("should fail to subscribe to unsupported uri", async () => {
-    await expect(client.subscribeResource({ uri: "sqlite://nonexistent" })).rejects.toThrow();
+  test("should fail to subscribe to unsupported uris", async () => {
+    for (const uri of ["sqlite://nonexistent", "sqlite://meta", "sqlite://help"]) {
+      await expect(client.subscribeResource({ uri })).rejects.toThrow();
+    }
   });
 
-  test("should receive resource update notification on schema change", async () => {
-    // We are subscribed to sqlite://schema. Let's trigger a schema change.
+  test("should receive resource update notifications on CREATE, ALTER, and DROP", async () => {
     const tableName = `test_e2e_sub_${randomUUID().replace(/-/g, "").slice(0, 10)}`;
-    
-    // Create a temporary table to trigger clearSchemaCache and emit schemaChanged
+
+    // CREATE
+    receivedNotifications = [];
     await client.callTool({
       name: "sqlite_create_table",
       arguments: {
@@ -62,20 +66,54 @@ test.describe("E2E MCP Subscriptions", () => {
         columns: [{ name: "id", type: "INTEGER", primaryKey: true }],
       },
     });
+    await expect
+      .poll(() => receivedNotifications, { timeout: 2500 })
+      .toEqual(
+        expect.arrayContaining([
+          "sqlite://schema",
+          "sqlite://tables",
+          "sqlite://table/test_products/schema",
+        ]),
+      );
 
-    // Wait for notification to arrive (poll up to 2.5s)
-    await expect.poll(
-      () => receivedNotifications,
-      { timeout: 2500 }
-    ).toContain("sqlite://schema");
+    // ALTER
+    receivedNotifications = [];
+    await client.callTool({
+      name: "sqlite_alter_table",
+      arguments: {
+        table: tableName,
+        operation: "add_column",
+        column: "sub_test",
+        type: "TEXT",
+      },
+    });
+    await expect
+      .poll(() => receivedNotifications, { timeout: 2500 })
+      .toEqual(
+        expect.arrayContaining([
+          "sqlite://schema",
+          "sqlite://tables",
+          "sqlite://table/test_products/schema",
+        ]),
+      );
 
-    // Clean up
+    // DROP
+    receivedNotifications = [];
     await client.callTool({
       name: "sqlite_drop_table",
       arguments: {
         table: tableName,
       },
     });
+    await expect
+      .poll(() => receivedNotifications, { timeout: 2500 })
+      .toEqual(
+        expect.arrayContaining([
+          "sqlite://schema",
+          "sqlite://tables",
+          "sqlite://table/test_products/schema",
+        ]),
+      );
   });
 
   test("should successfully unsubscribe from sqlite://schema", async () => {

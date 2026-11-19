@@ -350,4 +350,27 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       await client.close();
     }
   });
+
+  test("should expose outputSchema on all standard tools in tools/list", async ({}, testInfo) => {
+    const baseURL = testInfo.project.use.baseURL as string;
+    const client = await createClient(baseURL);
+    try {
+      const { tools } = await client.listTools();
+      const ignoreList = new Set([
+        "sqlite_execute_code",
+        "server_info",
+        "server_health",
+        "list_adapters",
+        "sqlite_server_config",
+      ]);
+
+      const missing = tools
+        .filter((t) => !ignoreList.has(t.name) && !("outputSchema" in t))
+        .map((t) => t.name);
+
+      expect(missing, `Tools missing outputSchema: ${missing.join(", ")}`).toEqual([]);
+    } finally {
+      await client.close();
+    }
+  });
 });

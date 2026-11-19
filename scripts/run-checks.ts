@@ -30,10 +30,12 @@ function checkFileLengths(): boolean {
                 !/\.(test|spec)\./.test(entry)
             ) {
                 const content = readFileSync(fullPath, 'utf-8')
-                const lines = content.split(/\r?\n/).length
+                const segments = content.split(/\r?\n/)
+                // [INVARIANT] A trailing newline does not start a new line (parity with editor/PowerShell counts).
+                const lines = segments.at(-1) === '' ? segments.length - 1 : segments.length
                 if (lines > 500) {
                     violations.push({ path: fullPath, lines })
-                } else if (lines >= 450) {
+                } else if (lines >= 451) {
                     warnings.push({ path: fullPath, lines })
                 }
                 if (
@@ -53,8 +55,10 @@ function checkFileLengths(): boolean {
     walk('src')
     walk('scripts')
 
-    for (const w of warnings.sort((a, b) => b.lines - a.lines)) {
-        console.warn(`⚠️  File approaching 500-line ceiling (${String(w.lines)} lines): ${w.path}`)
+    if (warnings.length > 0) {
+        console.log(
+            `ℹ️  Advisory: ${String(warnings.length)} file(s) approaching 500-line ceiling (451–500 lines).`
+        )
     }
 
     for (const v of violations.sort((a, b) => b.lines - a.lines)) {
