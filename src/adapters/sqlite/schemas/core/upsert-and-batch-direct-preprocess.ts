@@ -14,6 +14,11 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import {
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasDirtyCoreDirectValue,
+  hasForbiddenCoreOwnKeys,
+} from "./queries-direct-preprocess.js";
+import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
   applySchemaToTable,
   copySafePlainRecord,
@@ -69,7 +74,76 @@ const SCHEMA_ALIAS_ONLY = CORE_SCHEMA_ALIAS_KEYS.filter((k) => k !== "schema");
 const isCleanArray = (val: unknown): val is unknown[] =>
   Array.isArray(val) &&
   !hasExtraContainerProperties(val, true) &&
-  Object.getOwnPropertySymbols(val).length === 0;
+  !hasForbiddenCoreOwnKeys(val);
+
+const UPSERT_ROW_SLOT_KEYS: ReadonlySet<string> = new Set(
+  UPSERT_DIRECT_DATA_KEYS,
+);
+const BATCH_ROWS_SLOT_KEYS: ReadonlySet<string> = new Set(
+  BATCH_DIRECT_ROWS_KEYS,
+);
+
+/**
+ * Verify a Direct MCP row object is a clean plain zero-arg record without cycles,
+ * Symbol/forbidden own keys, or non-plain/non-bindable values.
+ */
+const isSafeDirectRowRecord = (
+  val: unknown,
+  seen: WeakSet<object>,
+): val is Record<string, unknown> => {
+  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
+    return false;
+  }
+  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) {
+    return false;
+  }
+  seen.add(val);
+  const dirty = Object.entries(val).some(
+    ([k, child]) =>
+      FORBIDDEN_CORE_OWN_KEYS.has(k) ||
+      hasDirtyCoreDirectValue(child, seen, true),
+  );
+  seen.delete(val);
+  return !dirty;
+};
+
+const hasDirtyDirectTopLevelRecord = (
+  rawVal: Record<string, unknown>,
+  rowSlotKeys: ReadonlySet<string>,
+  batchRowsSlotKeys: ReadonlySet<string>,
+): boolean => {
+  if (hasForbiddenCoreOwnKeys(rawVal)) {
+    return true;
+  }
+  const seen = new WeakSet();
+  seen.add(rawVal);
+  for (const [k, child] of Object.entries(rawVal)) {
+    if (FORBIDDEN_CORE_OWN_KEYS.has(k)) {
+      return true;
+    }
+    if (child === null || child === undefined) {
+      continue;
+    }
+    if (rowSlotKeys.has(k)) {
+      if (!isSafeDirectRowRecord(child, seen)) {
+        return true;
+      }
+    } else if (batchRowsSlotKeys.has(k)) {
+      if (!isCleanArray(child)) {
+        return true;
+      }
+      seen.add(child);
+      const dirtyRow = child.some((item) => !isSafeDirectRowRecord(item, seen));
+      seen.delete(child);
+      if (dirtyRow) {
+        return true;
+      }
+    } else if (hasDirtyCoreDirectValue(child, seen, false)) {
+      return true;
+    }
+  }
+  return false;
+};
 
 /**
  * Reject non-plain objects, dirty containers, `Map`, `Set`, and strings for Direct MCP `data`.
@@ -82,12 +156,12 @@ export const coerceDirectOptionalRowRecord = (val: unknown): unknown => {
   return coerceDirectRequiredRowRecord(val);
 };
 
-/** Reject non-plain objects, `Map`, `Set`, and strings for Direct MCP required `data` or row items. */
+/** Reject non-plain objects, `Map`, `Set`, cycles, forbidden own keys, and strings for Direct MCP required `data` or row items. */
 export const coerceDirectRequiredRowRecord = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return val;
   }
-  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
+  if (!isSafeDirectRowRecord(val, new WeakSet())) {
     return INVALID_CORE_UPSERT_BATCH_INPUT;
   }
   return copySafePlainRecord(val);
@@ -148,7 +222,16 @@ export const coerceDirectRequiredBatchRows = (val: unknown): unknown => {
   if (!isCleanArray(val)) {
     return INVALID_CORE_UPSERT_BATCH_INPUT;
   }
-  return val.map((item) => coerceDirectRequiredRowRecord(item));
+  const seen = new WeakSet();
+  seen.add(val);
+  const out: unknown[] = [];
+  for (const item of val) {
+    if (!isSafeDirectRowRecord(item, seen)) {
+      return INVALID_CORE_UPSERT_BATCH_INPUT;
+    }
+    out.push(copySafePlainRecord(item));
+  }
+  return out;
 };
 
 const omitNullishDocumentedKeys = (
@@ -219,12 +302,20 @@ const resolveDocumentedAliasesMoved = (
   return copy;
 };
 
+const EMPTY_SLOT_KEYS: ReadonlySet<string> = new Set();
+
 const preprocessDirectPlainCoreRecord = (
   rawVal: unknown,
   documentedKeys: readonly string[],
   aliasMap: Record<string, string>,
+  rowSlotKeys: ReadonlySet<string>,
+  batchRowsSlotKeys: ReadonlySet<string>,
 ): unknown => {
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasDirtyDirectTopLevelRecord(rawVal, rowSlotKeys, batchRowsSlotKeys)
+  ) {
     return INVALID_CORE_UPSERT_BATCH_INPUT;
   }
   const safeObj = copySafePlainRecord(rawVal);
@@ -257,6 +348,8 @@ export const preprocessUpsertDirectInput = (rawVal: unknown): unknown =>
     rawVal,
     UPSERT_DIRECT_DOCUMENTED_KEYS,
     UPSERT_ALIAS_MAP,
+    UPSERT_ROW_SLOT_KEYS,
+    EMPTY_SLOT_KEYS,
   );
 
 /** Direct MCP preprocessor for `sqlite_batch_insert`. */
@@ -265,4 +358,6 @@ export const preprocessBatchInsertDirectInput = (rawVal: unknown): unknown =>
     rawVal,
     BATCH_DIRECT_DOCUMENTED_KEYS,
     BATCH_INSERT_ALIAS_MAP,
+    EMPTY_SLOT_KEYS,
+    BATCH_ROWS_SLOT_KEYS,
   );

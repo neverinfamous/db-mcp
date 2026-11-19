@@ -11,6 +11,8 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { hasForbiddenCoreOwnKeys } from "./queries-direct-preprocess.js";
+import { hasUnsafeCodeModeGraph } from "./queries-preprocess.js";
 import {
   parseTableReference,
   unquoteIdentifier,
@@ -210,7 +212,12 @@ const prepareSafeObjectAndResolveAliases = (
   nullOptionalKeys: readonly string[],
   stringAliasGroups: readonly (readonly string[])[],
 ): Record<string, unknown> | symbol => {
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenCoreOwnKeys(rawVal) ||
+    hasUnsafeCodeModeGraph(rawVal, new WeakSet())
+  ) {
     return INVALID_CORE_UPSERT_BATCH_INPUT;
   }
   const safe = copySafePlainRecord(rawVal);
@@ -318,6 +325,14 @@ export async function resolveSwappedTableSchemaPair(
   aliasMap: Record<string, string>,
   getSchemas: () => Promise<string[]>,
 ): Promise<unknown> {
+  if (
+    typeof rawVal === "object" &&
+    rawVal !== null &&
+    (hasForbiddenCoreOwnKeys(rawVal) ||
+      hasUnsafeCodeModeGraph(rawVal, new WeakSet()))
+  ) {
+    return rawVal;
+  }
   let safe = extractSafeMapRecord(rawVal);
   if (safe === undefined) {
     if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {

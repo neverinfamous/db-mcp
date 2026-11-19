@@ -578,6 +578,172 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
         BatchInsertCodeModeValidationSchema.safeParse(invalidBatch).success,
       ).toBe(false);
     }
+
+    // Deep cycles, non-plain values, dirty containers, Symbol/function values, and own __proto__/constructor/prototype
+    const cyclicData: Record<string, unknown> = { id: 1 };
+    cyclicData["self"] = cyclicData;
+    const cyclicTopUpsert: Record<string, unknown> = {
+      table: "users",
+      data: { id: 1 },
+    };
+    (cyclicTopUpsert["data"] as Record<string, unknown>)["parent"] =
+      cyclicTopUpsert;
+    const cyclicTopBatch: Record<string, unknown> = {
+      table: "users",
+      rows: [{ id: 1 }],
+    };
+    (
+      (cyclicTopBatch["rows"] as Record<string, unknown>[])[0] as Record<
+        string,
+        unknown
+      >
+    )["parent"] = cyclicTopBatch;
+    const cyclicNestedArr: unknown[] = [];
+    cyclicNestedArr.push(cyclicNestedArr);
+
+    const nonEnumCtorTop = Object.defineProperty(
+      { table: "users", data: { id: 1 } },
+      "constructor",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumProtoBatch = Object.defineProperty(
+      { table: "users", rows: [{ id: 1 }] },
+      "prototype",
+      { value: 1, enumerable: false },
+    );
+    const dirtyConflictArr = Object.defineProperty(["id"], "__proto__", {
+      value: 1,
+      enumerable: false,
+    });
+    const dirtyArrVal = Object.assign([1], { extra: 1 });
+    const dirtyBufVal = Object.assign(Buffer.from("ab"), { extra: 1 });
+    const dirtyDateVal = Object.assign(new Date("2026-01-01T00:00:00Z"), {
+      extra: 1,
+    });
+
+    expect(UpsertValidationSchema.safeParse(nonEnumCtorTop).success).toBe(
+      false,
+    );
+    expect(BatchInsertValidationSchema.safeParse(nonEnumProtoBatch).success).toBe(
+      false,
+    );
+
+    for (const badDirectDeep of [
+      { table: "users", data: { id: 1 }, constructor: 1 },
+      { table: "users", data: { id: 1 }, prototype: 1 },
+      cyclicTopUpsert,
+      { table: "users", data: cyclicData },
+      { table: "users", data: { id: 1, arr: cyclicNestedArr } },
+      { table: "users", data: { id: 1, constructor: 1 } },
+      { table: "users", data: { id: 1, prototype: 1 } },
+      { table: "users", data: { id: 1, nested: { constructor: 1 } } },
+      { table: "users", data: { id: 1, nested: { prototype: 1 } } },
+      {
+        table: "users",
+        data: { id: 1, nested: JSON.parse('{"__proto__":1}') },
+      },
+      { table: "users", data: { id: 1, nested: { [Symbol("s")]: 1 } } },
+      { table: "users", data: { id: 1, sym: Symbol("v") } },
+      { table: "users", data: { id: 1, fn: () => 1 } },
+      { table: "users", data: { id: 1, m: new Map([["a", 1]]) } },
+      { table: "users", data: { id: 1, s: new Set([1]) } },
+      { table: "users", data: { id: 1, re: /abc/ } },
+      { table: "users", data: { id: 1, err: new Error("e") } },
+      { table: "users", data: { id: 1, u: new URL("https://example.com") } },
+      { table: "users", data: { id: 1, c: new CustomInput() } },
+      { table: "users", data: { id: 1, i32: new Int32Array([1, 2]) } },
+      { table: "users", data: { id: 1, badDate: new Date("invalid-date") } },
+      { table: "users", data: { id: 1, dArr: dirtyArrVal } },
+      { table: "users", data: { id: 1, dBuf: dirtyBufVal } },
+      { table: "users", data: { id: 1, dDate: dirtyDateVal } },
+      {
+        table: "users",
+        data: { id: 1, nested: { d: new Date("2026-01-01T00:00:00Z") } },
+      },
+      { table: "users", data: { id: 1, nested: { n: 1n } } },
+      { table: "users", data: { id: 1 }, conflictColumns: dirtyConflictArr },
+    ]) {
+      expect(UpsertValidationSchema.safeParse(badDirectDeep).success).toBe(
+        false,
+      );
+      expect(UpsertSchema.safeParse(badDirectDeep).success).toBe(false);
+    }
+
+    for (const badBatchDeep of [
+      { table: "users", rows: [{ id: 1 }], prototype: 1 },
+      cyclicTopBatch,
+      { table: "users", rows: [cyclicData] },
+      { table: "users", rows: [{ id: 1, constructor: 1 }] },
+      { table: "users", rows: [{ id: 1, m: new Map() }] },
+      { table: "users", rows: [{ id: 1, s: new Set([1]) }] },
+      { table: "users", rows: [{ id: 1, re: /abc/ }] },
+      { table: "users", rows: [{ id: 1, err: new Error("e") }] },
+      { table: "users", rows: [{ id: 1, u: new URL("https://example.com") }] },
+      { table: "users", rows: [{ id: 1, i32: new Int32Array([1]) }] },
+      { table: "users", rows: [{ id: 1, sym: Symbol("v") }] },
+      { table: "users", rows: [{ id: 1, fn: () => 1 }] },
+      { table: "users", rows: [{ id: 1 }], returning: dirtyConflictArr },
+    ]) {
+      expect(BatchInsertValidationSchema.safeParse(badBatchDeep).success).toBe(
+        false,
+      );
+      expect(BatchInsertSchema.safeParse(badBatchDeep).success).toBe(false);
+    }
+
+    for (const badCodeModeGraph of [
+      nonEnumCtorTop,
+      cyclicTopUpsert,
+      { table: "users", data: cyclicData },
+      { table: "users", data: { id: 1, sym: Symbol("v") } },
+      { table: "users", data: { id: 1, fn: () => 1 } },
+      { table: "users", data: { id: 1, constructor: 1 } },
+      { table: "users", data: new Map<string, unknown>([["self", cyclicData]]) },
+    ]) {
+      expect(
+        UpsertCodeModeValidationSchema.safeParse(badCodeModeGraph).success,
+      ).toBe(false);
+    }
+
+    for (const badCodeModeBatchGraph of [
+      nonEnumProtoBatch,
+      cyclicTopBatch,
+      { table: "users", rows: [cyclicData] },
+      { table: "users", rows: [{ id: 1, fn: () => 1 }] },
+      { table: "users", rows: [{ id: 1, prototype: 1 }] },
+    ]) {
+      expect(
+        BatchInsertCodeModeValidationSchema.safeParse(badCodeModeBatchGraph)
+          .success,
+      ).toBe(false);
+    }
+
+    // Valid Direct MCP bindable BLOBs, valid Date, BigInt, and shared non-cyclic DAG references
+    const sharedMeta = { tag: "reusable" };
+    expect(
+      UpsertValidationSchema.safeParse({
+        table: "users",
+        data: {
+          id: 1,
+          created_at: new Date("2026-01-01T00:00:00Z"),
+          raw_blob: Buffer.from("abc"),
+          u8: new Uint8Array([1, 2]),
+          dv: new DataView(new ArrayBuffer(4)),
+          ab: new ArrayBuffer(4),
+          big: 42n,
+          meta1: sharedMeta,
+          meta2: sharedMeta,
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      BatchInsertValidationSchema.safeParse({
+        table: "users",
+        rows: [
+          { id: 1, meta: sharedMeta },
+          { id: 2, meta: sharedMeta },
+        ],
+      }).success,
+    ).toBe(true);
   });
 });
 
@@ -934,6 +1100,71 @@ describe.each(["native", "wasm"] as const)(
         );
         expect(sysTblErr["success"]).toBe(false);
         expect(sysTblErr["code"]).toBe("SYSTEM_TABLE_PROTECTED");
+
+        const emptyRowsValidRet = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "items",
+              rows: [],
+              returning: ["id", "name"],
+            },
+          }),
+        );
+        expect(emptyRowsValidRet).toMatchObject({
+          success: true,
+          rowsAffected: 0,
+          rows: [],
+        });
+
+        const emptyRowsBadRet = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "items",
+              rows: [],
+              returning: [""],
+            },
+          }),
+        );
+        expect(emptyRowsBadRet["success"]).toBe(false);
+        expect(emptyRowsBadRet["code"]).toBe("INVALID_IDENTIFIER");
+
+        // Direct handler null & non-plain/cyclic runtime calls return structured VALIDATION_ERROR
+        const upsertDef = adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_upsert");
+        const batchDef = adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_batch_insert");
+        if (!upsertDef || !batchDef) {
+          throw new Error("Expected sqlite_upsert and sqlite_batch_insert tools");
+        }
+        const directCtx = {
+          timestamp: new Date(),
+          requestId: "direct-hygiene",
+          scopes: ["read", "write", "admin"],
+        };
+        const cycHandlerData: Record<string, unknown> = { id: 1 };
+        cycHandlerData["self"] = cycHandlerData;
+        for (const [def, badArg] of [
+          [upsertDef, null],
+          [upsertDef, { table: "items", data: cycHandlerData }],
+          [upsertDef, { table: "items", data: { id: 1, name: /re/ } }],
+          [upsertDef, { table: "items", data: { id: 1, name: () => 1 } }],
+          [batchDef, null],
+          [batchDef, { table: "items", rows: [cycHandlerData] }],
+          [batchDef, { table: "items", rows: [{ id: 1, name: new Map() }] }],
+        ] as const) {
+          const handlerRes = await def.handler(badArg, directCtx);
+          expect(handlerRes).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
+            rowsAffected: 0,
+          });
+        }
 
         // 6. Code Mode parity
         const api = createSqliteApi(adapter.getToolDefinitions());

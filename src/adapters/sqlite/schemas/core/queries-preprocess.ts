@@ -98,7 +98,7 @@ export const coerceBoolean = (val: unknown): unknown => {
 };
 
 /** Check for cyclic references, Symbol keys, or forbidden prototype-pollution own keys. */
-const hasUnsafeCodeModeGraph = (
+export const hasUnsafeCodeModeGraph = (
   val: unknown,
   seen: WeakSet<object>,
 ): boolean => {

@@ -156,6 +156,15 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
       }
 
       if (input.rows.length === 0) {
+        if (Array.isArray(input.returning) && input.returning.length > 0) {
+          try {
+            for (const c of input.returning) {
+              formatReturningColumn(c, table, schema, existingCols);
+            }
+          } catch (error: unknown) {
+            return { ...formatHandlerError(error), rowsAffected: 0 };
+          }
+        }
         const response: { success: boolean; rowsAffected: number; rows?: Record<string, unknown>[] } = { success: true, rowsAffected: 0 };
         if (input.returning !== undefined && input.returning !== false) {
           response.rows = [];

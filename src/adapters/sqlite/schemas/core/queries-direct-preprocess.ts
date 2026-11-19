@@ -125,7 +125,7 @@ export const hasForbiddenCoreOwnKeys = (val: object): boolean =>
  * Recursively detect cyclic references, non-plain objects, dirty containers,
  * Symbols, functions, and forbidden own keys inside Direct MCP query inputs.
  */
-const hasDirtyCoreDirectValue = (
+export const hasDirtyCoreDirectValue = (
   val: unknown,
   seen: WeakSet<object>,
   allowBindableObject: boolean,
