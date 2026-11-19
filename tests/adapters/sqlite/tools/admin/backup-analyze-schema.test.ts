@@ -28,6 +28,7 @@ import {
   BackupValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
@@ -436,17 +437,60 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
     class CustomBox {
       value = "orders";
     }
+    const nonEnumProto = { table: "orders", targetPath: bakPath };
+    Object.defineProperty(nonEnumProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtor = { table: "orders", targetPath: bakPath };
+    Object.defineProperty(nonEnumCtor, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototype = { table: "orders", targetPath: bakPath };
+    Object.defineProperty(nonEnumPrototype, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const cyclicObj: Record<string, unknown> = {
+      table: "orders",
+      targetPath: bakPath,
+    };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArray: unknown[] = [];
+    cyclicArray.push(cyclicArray);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("targetPath", cyclicMap);
+
     const nonPlainTopLevel: unknown[] = [
       new Date(),
       /orders/,
       new Error("err"),
       new URL("https://example.com"),
       new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
       new ArrayBuffer(8),
       new CustomBox(),
       Object.create({ table: "orders" }),
       JSON.parse('{"__proto__":{"table":"orders"}}'),
+      { table: "orders", targetPath: bakPath, constructor: "polluted" },
+      { table: "orders", targetPath: bakPath, prototype: "polluted" },
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      cyclicObj,
       { [Symbol("extra")]: "orders" },
+      { targetPath: Symbol("bad"), table: Symbol("bad") },
+      { targetPath: () => bakPath, table: () => "orders" },
+      { targetPath: 42n, table: 42n },
       null,
       42,
     ];
@@ -454,6 +498,8 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
     for (const bad of nonPlainTopLevel) {
       expect(AnalyzeValidationSchema.safeParse(bad).success).toBe(false);
       expect(BackupValidationSchema.safeParse(bad).success).toBe(false);
+      expect(AnalyzeCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+      expect(BackupCodeModeValidationSchema.safeParse(bad).success).toBe(false);
 
       const analyzeRes = (await tools.get("sqlite_analyze")?.(bad)) as Record<
         string,
@@ -461,6 +507,8 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
       >;
       expect(analyzeRes["success"]).toBe(false);
       expect(analyzeRes["code"]).toBe("VALIDATION_ERROR");
+      expect(analyzeRes["category"]).toBe("validation");
+      expect(analyzeRes["recoverable"]).toBe(false);
 
       const backupRes = (await tools.get("sqlite_backup")?.(bad)) as Record<
         string,
@@ -468,6 +516,8 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
       >;
       expect(backupRes["success"]).toBe(false);
       expect(backupRes["code"]).toBe("VALIDATION_ERROR");
+      expect(backupRes["category"]).toBe("validation");
+      expect(backupRes["recoverable"]).toBe(false);
       expect(backupRes["path"]).toBe("");
     }
 
@@ -477,21 +527,40 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
       extra: "bad",
     });
 
-    expect(BackupValidationSchema.safeParse(dirtyArray).success).toBe(false);
-    expect(BackupValidationSchema.safeParse(dirtySet).success).toBe(false);
-    expect(BackupValidationSchema.safeParse(dirtyMap).success).toBe(false);
-    expect(
-      BackupValidationSchema.safeParse({ targetPath: dirtyArray }).success,
-    ).toBe(false);
-    expect(
-      BackupValidationSchema.safeParse({ targetPath: new Date() }).success,
-    ).toBe(false);
-    expect(
-      AnalyzeValidationSchema.safeParse({ table: dirtyArray }).success,
-    ).toBe(false);
-    expect(
-      AnalyzeValidationSchema.safeParse({ table: new Date() }).success,
-    ).toBe(false);
+    for (const badContainer of [
+      dirtyArray,
+      dirtySet,
+      dirtyMap,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
+      { targetPath: dirtyArray },
+      { targetPath: cyclicArray },
+      { targetPath: cyclicSet },
+      { targetPath: new Date() },
+      { targetPath: new Int32Array([1]) },
+    ]) {
+      expect(BackupValidationSchema.safeParse(badContainer).success).toBe(
+        false,
+      );
+      expect(
+        BackupCodeModeValidationSchema.safeParse(badContainer).success,
+      ).toBe(false);
+    }
+    for (const badAnalyzeField of [
+      { table: dirtyArray },
+      { table: cyclicArray },
+      { table: cyclicSet },
+      { table: new Date() },
+      { table: new Int32Array([1]) },
+    ]) {
+      expect(AnalyzeValidationSchema.safeParse(badAnalyzeField).success).toBe(
+        false,
+      );
+      expect(
+        AnalyzeCodeModeValidationSchema.safeParse(badAnalyzeField).success,
+      ).toBe(false);
+    }
   });
 
   it("supports Code Mode api.admin.analyze and api.admin.backup parity", async () => {
@@ -697,5 +766,263 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
     });
     expect(directSnakeAnalyze["success"]).toBe(false);
     expect(directSnakeAnalyze["code"]).toBe("VALIDATION_ERROR");
+  });
+
+  it("maintains Native/WASM MCP InMemoryTransport and Code Mode parity for sqlite_analyze and sqlite_backup", async () => {
+    const wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    await wasmAdapter.executeWriteQuery(`
+      CREATE TABLE orders (
+        id INTEGER PRIMARY KEY,
+        status TEXT NOT NULL
+      )
+    `);
+    await wasmAdapter.executeWriteQuery(
+      `CREATE INDEX idx_orders_status ON orders (status)`,
+    );
+    await wasmAdapter.executeWriteQuery(
+      `INSERT INTO orders (id, status) VALUES (1, 'paid'), (2, 'pending')`,
+    );
+    await wasmAdapter.executeWriteQuery(
+      `CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, label TEXT)`,
+    );
+
+    const wasmServer = new McpServer({
+      name: "test-wasm-admin-backup-analyze",
+      version: "1.0.0",
+    });
+    applyErrorPatch(wasmServer);
+    wasmAdapter.registerTools(wasmServer, {
+      raw: "admin,-codemode",
+      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+      enabledGroups: new Set(["admin"]),
+      excludedTools: new Set(),
+      includedTools: new Set(),
+    });
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const wasmClient = new Client({
+      name: "test-wasm-client",
+      version: "1.0.0",
+    });
+
+    try {
+      await Promise.all([
+        wasmServer.connect(serverTransport),
+        wasmClient.connect(clientTransport),
+      ]);
+
+      // 1. sqlite_analyze WASM parity (happy paths, dotted tables, aliases, null optionals, blank alias)
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {}),
+      ).toMatchObject({
+        success: true,
+        message: "All tables analyzed",
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", { table: "orders" }),
+      ).toMatchObject({
+        success: true,
+        message: "Table 'orders' analyzed",
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {
+          index: "idx_orders_status",
+        }),
+      ).toMatchObject({
+        success: true,
+        message: "Table 'idx_orders_status' analyzed",
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {
+          table: "dot.test",
+        }),
+      ).toMatchObject({
+        success: true,
+        message: "Table 'dot.test' analyzed",
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {
+          db: "main",
+          tbl: "orders",
+        }),
+      ).toMatchObject({
+        success: true,
+        message: "Table 'main.orders' analyzed",
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {
+          schema: null,
+          table: null,
+        }),
+      ).toMatchObject({
+        success: true,
+        message: "All tables analyzed",
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {
+          table: "orders",
+          tableName: "",
+          schema: "main",
+          db: "",
+        }),
+      ).toMatchObject({
+        success: true,
+        message: "Table 'main.orders' analyzed",
+      });
+
+      // 2. sqlite_analyze WASM structured errors & Direct MCP gating (no raw -32602 leaks)
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {
+          table: "nonexistent_tbl",
+        }),
+      ).toMatchObject({
+        success: false,
+        code: "TABLE_NOT_FOUND",
+        category: "resource",
+        recoverable: false,
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {
+          schema: "badschema",
+        }),
+      ).toMatchObject({
+        success: false,
+        code: "DATABASE_NOT_FOUND",
+        category: "resource",
+        recoverable: false,
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", { table: "main." }),
+      ).toMatchObject({
+        success: false,
+        code: "INVALID_IDENTIFIER",
+        category: "validation",
+        recoverable: false,
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {
+          table: "",
+          tableName: "orders",
+        }),
+      ).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {
+          table: "main",
+          schema: "orders",
+        }),
+      ).toMatchObject({
+        success: false,
+        code: "DATABASE_NOT_FOUND",
+        details: { resourceName: "orders" },
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {
+          table: '"main.orders"',
+        }),
+      ).toMatchObject({
+        success: false,
+        code: "TABLE_NOT_FOUND",
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {
+          table_name: "orders",
+        }),
+      ).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_analyze", {
+          table: "orders",
+          extraParam: true,
+        }),
+      ).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+
+      // 3. sqlite_backup WASM graceful fallback + Direct MCP validation parity
+      const wasmBakPath = path.join(tmpDir, "wasm_noop.db");
+      expect(
+        await callToolJson(wasmClient, "sqlite_backup", {
+          targetPath: wasmBakPath,
+        }),
+      ).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+        wasmLimitation: true,
+        path: wasmBakPath,
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_backup", {}),
+      ).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+        path: "",
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_backup", {
+          targetPath: "",
+          backupPath: wasmBakPath,
+        }),
+      ).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+        path: "",
+      });
+      expect(
+        await callToolJson(wasmClient, "sqlite_backup", {
+          target_path: wasmBakPath,
+        }),
+      ).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+
+      // 4. WASM Code Mode parity
+      const wasmApi = createSqliteApi(wasmAdapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-wasm-cm-admin",
+        scopes: ["read", "write", "admin"],
+      }).createSandboxBindings() as {
+        admin: {
+          analyze: (...args: unknown[]) => Promise<Record<string, unknown>>;
+          backup: (...args: unknown[]) => Promise<Record<string, unknown>>;
+        };
+      };
+      expect(
+        await wasmApi.admin.analyze({ table: "main", schema: "orders" }),
+      ).toMatchObject({
+        success: true,
+        message: "Table 'main.orders' analyzed",
+      });
+      expect(await wasmApi.admin.backup(wasmBakPath)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        wasmLimitation: true,
+        path: wasmBakPath,
+      });
+    } finally {
+      clearToolScopes();
+      await wasmClient.close().catch(() => undefined);
+      await wasmServer.close().catch(() => undefined);
+      await wasmAdapter.disconnect().catch(() => undefined);
+    }
   });
 });

@@ -13,6 +13,10 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import {
+  hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
+} from "./admin-input-guards.js";
+import {
   copySafePlainRecord,
   INVALID_ADMIN_INPUT,
 } from "./backup-analyze-preprocess.js";
@@ -158,7 +162,12 @@ export function preprocessBackupDirectInput(rawVal: unknown): unknown {
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), false)
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   const safeObj = copySafePlainRecord(rawVal);
@@ -196,7 +205,12 @@ export function preprocessAnalyzeDirectInput(rawVal: unknown): unknown {
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), false)
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   const safeObj = copySafePlainRecord(rawVal);
@@ -253,7 +267,12 @@ export function preprocessDirectPlainAliasRecord(
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), false)
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   const safeObj = copySafePlainRecord(rawVal);

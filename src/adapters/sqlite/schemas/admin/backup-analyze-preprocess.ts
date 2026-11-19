@@ -15,6 +15,10 @@ import {
 } from "../../../../utils/type-guards.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { resolveAliasesMoved } from "../../types.js";
+import {
+  hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
+} from "./admin-input-guards.js";
 
 /** Sentinel returned when preprocessing detects disallowed non-plain objects or dirty containers. */
 export const INVALID_ADMIN_INPUT = Symbol.for("db-mcp.invalid-admin-input");
@@ -313,6 +317,9 @@ export const preprocessBackupInput = (rawVal: unknown): unknown => {
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true)) {
+    return INVALID_ADMIN_INPUT;
+  }
 
   let candidate: unknown;
   if (isMapValue(rawVal)) {
@@ -424,7 +431,11 @@ export const preprocessAnalyzeInput = (rawVal: unknown): unknown => {
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (!isPlainZeroArgObject(rawVal)) {
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), true)
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   const safeObj = copySafePlainRecord(rawVal);
