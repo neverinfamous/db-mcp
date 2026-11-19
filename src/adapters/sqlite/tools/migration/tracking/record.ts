@@ -8,6 +8,7 @@ import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import {
   MigrationRecordSchema,
   MigrationRecordValidationSchema,
+  MigrationRecordCodeModeValidationSchema,
   MigrationRecordOutputSchema,
 } from "../../../schemas/migration.js";
 import {
@@ -19,6 +20,13 @@ import {
   migrationMutex,
 } from "../helpers.js";
 import { rowNumber, rowString } from "../../../../../utils/row-accessors.js";
+
+const normalizeExistingStatus = (
+  row: Record<string, unknown> | undefined,
+): string =>
+  row !== undefined
+    ? rowString(row, "status").trim().toLowerCase().replace(/[\s-]+/g, "_")
+    : "";
 
 export function createMigrationRecordTool(
   adapter: SqliteAdapter,
@@ -32,10 +40,15 @@ export function createMigrationRecordTool(
     outputSchema: MigrationRecordOutputSchema,
     requiredScopes: ["write"],
     annotations: write("Migration Record"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const releaseLock = await migrationMutex.acquire();
       try {
-        const input = MigrationRecordValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode alias/container/Date/null-sql coercions behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? MigrationRecordCodeModeValidationSchema.parse(params)
+          : MigrationRecordValidationSchema.parse(params);
 
         if (!(await isMigrationTableInitialized(adapter))) {
           return {
@@ -75,10 +88,11 @@ export function createMigrationRecordTool(
             };
           }
           
-          if (existing?.["status"] === "applied" || existing?.["status"] === "recorded") {
+          const existingStatus = normalizeExistingStatus(existing);
+          if (existingStatus === "applied" || existingStatus === "recorded") {
             return {
               success: false,
-              error: `Duplicate migration: SQL matches existing ${rowString(existing, "status")} migration #${String(existing["id"])} (version: ${rowString(existing, "version")})`,
+              error: `Duplicate migration: SQL matches existing ${existingStatus} migration #${String(existing?.["id"])} (version: ${existing !== undefined ? rowString(existing, "version") : "unknown"})`,
               code: "DUPLICATE_MIGRATION",
               category: "domain",
               recoverable: false,
@@ -95,7 +109,8 @@ export function createMigrationRecordTool(
         let existingId: number | undefined = undefined;
         if ((versionCheck.rows?.length ?? 0) > 0) {
           const existing = versionCheck.rows?.[0];
-          if (existing?.["status"] === "applied" || existing?.["status"] === "recorded") {
+          const existingStatus = normalizeExistingStatus(existing);
+          if (existingStatus === "applied" || existingStatus === "recorded") {
             return {
               success: false,
               error: `Duplicate version: '${input.version}' already exists (id=${String(existing?.["id"])}, status=${existing !== undefined ? rowString(existing, "status") : "unknown"}). Use a unique version identifier.`,
@@ -107,8 +122,16 @@ export function createMigrationRecordTool(
           existingId = existing !== undefined ? rowNumber(existing, "id", 0) : undefined;
         }
 
-        const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt.trim()).toISOString() : undefined;
-        const normalizedSourceSystem = input.sourceSystem?.trim() || undefined;
+        const formattedAppliedAt =
+          input.appliedAt !== undefined && input.appliedAt !== null
+            ? new Date(input.appliedAt.trim()).toISOString()
+            : undefined;
+        const trimmedSource =
+          input.sourceSystem !== undefined && input.sourceSystem !== null
+            ? input.sourceSystem.trim()
+            : "";
+        const normalizedSourceSystem =
+          trimmedSource !== "" ? trimmedSource : undefined;
         let record;
         try {
           if (existingId !== undefined) {

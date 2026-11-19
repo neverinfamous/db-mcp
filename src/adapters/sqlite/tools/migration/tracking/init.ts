@@ -7,6 +7,8 @@ import { idempotent } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import {
   MigrationInitSchema,
+  MigrationInitValidationSchema,
+  MigrationInitCodeModeValidationSchema,
   MigrationInitOutputSchema,
 } from "../../../schemas/migration.js";
 import { MIGRATIONS_TABLE, isMigrationTableInitialized, migrationMutex } from "../helpers.js";
@@ -23,10 +25,17 @@ export function createMigrationInitTool(
     outputSchema: MigrationInitOutputSchema,
     requiredScopes: ["write"],
     annotations: idempotent("Migration Init"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const releaseLock = await migrationMutex.acquire();
       try {
-        MigrationInitSchema.parse(params ?? {});
+        // [INVARIANT] Gate Code Mode container unwrapping behind
+        // context.isCodeMode === true so Direct MCP validates literal plain objects strictly.
+        const isCodeMode = context.isCodeMode === true;
+        if (isCodeMode) {
+          MigrationInitCodeModeValidationSchema.parse(params);
+        } else {
+          MigrationInitValidationSchema.parse(params);
+        }
         const exists = await isMigrationTableInitialized(adapter);
 
         if (!exists) {

@@ -12,14 +12,20 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   MigrationInitSchema,
+  MigrationInitValidationSchema,
+  MigrationInitCodeModeValidationSchema,
   MigrationRecordSchema,
+  MigrationRecordValidationSchema,
+  MigrationRecordCodeModeValidationSchema,
   MigrationApplySchema,
   MigrationRollbackSchema,
   MigrationHistorySchema,
   MigrationStatusSchema,
 } from "../../../../src/adapters/sqlite/schemas/migration.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -28,6 +34,7 @@ import {
 describe("Migration Tools", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -37,11 +44,16 @@ describe("Migration Tools", () => {
     });
 
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = { ...context, isCodeMode: true };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
@@ -274,9 +286,15 @@ describe("Migration Tools", () => {
       await tools.get("sqlite_migration_init")?.({});
       const trig = (await tools.get("sqlite_migration_record")?.({
         version: "1.0.0",
-        upSql: 'CREATE TRIGGER"tr1"AFTER INSERT ON"users"BEGIN SELECT 1; END;',
+        sql: 'CREATE TRIGGER"tr1"AFTER INSERT ON"users"BEGIN SELECT 1; END;',
       })) as { success: boolean };
       expect(trig.success).toBe(true);
+
+      const trigCodeModeAlias = (await codeModeTools.get("sqlite_migration_record")?.({
+        version: "1.0.0-cm",
+        upSql: 'CREATE TRIGGER"tr2"AFTER INSERT ON"users"BEGIN SELECT 2; END;',
+      })) as { success: boolean };
+      expect(trigCodeModeAlias.success).toBe(true);
 
       const attachBypass = (await tools.get("sqlite_migration_record")?.({
         version: "1.0.1",
@@ -310,10 +328,11 @@ describe("Migration Tools", () => {
       expect(validCaseTrigger.success).toBe(true);
     });
 
-    it("should handle null sql/alias fallbacks, origin/system aliases, and Date instances in appliedAt", async () => {
+    it("should gate null sql/alias fallbacks, origin/system aliases, and Date instances behind Code Mode while rejecting them in Direct MCP", async () => {
       await tools.get("sqlite_migration_init")?.({});
 
-      const res1 = (await tools.get("sqlite_migration_record")?.({
+      // Code Mode (isCodeMode === true) preserves alias fallbacks, sql: null fallback, and Date appliedAt coercion
+      const res1 = (await codeModeTools.get("sqlite_migration_record")?.({
         version: "1.0.0",
         sql: null,
         migrationSql: "CREATE TABLE t_null_fallback (id INT);",
@@ -327,7 +346,7 @@ describe("Migration Tools", () => {
       expect(res1.record.sourceSystem).toBe("flyway");
       expect(res1.record.appliedAt).toBe("2024-06-15T12:00:00.000Z");
 
-      const res2 = (await tools.get("sqlite_migration_record")?.({
+      const res2 = (await codeModeTools.get("sqlite_migration_record")?.({
         version: "1.0.1",
         upSql: null,
         query: "CREATE TABLE t_alias_fallback (id INT);",
@@ -339,13 +358,127 @@ describe("Migration Tools", () => {
       expect(res2.success).toBe(true);
       expect(res2.record.sourceSystem).toBe("prisma");
 
-      const invalidDateRes = (await tools.get("sqlite_migration_record")?.({
+      const invalidDateRes = (await codeModeTools.get("sqlite_migration_record")?.({
         version: "1.0.2",
         sql: "CREATE TABLE t_bad_date (id INT);",
         appliedAt: new Date("invalid-date"),
       })) as { success: boolean; code: string; error: string };
       expect(invalidDateRes.success).toBe(false);
       expect(invalidDateRes.error).toContain("appliedAt");
+
+      // Direct MCP rejects undocumented aliases, sql: null, Date instances, containers, and dirty objects
+      const symObj: Record<PropertyKey, unknown> = {
+        version: "1.0.3",
+        sql: "CREATE TABLE t_sym (id INT);",
+        [Symbol("dirty")]: true,
+      };
+      const protoObj: Record<string, unknown> = {
+        version: "1.0.4",
+        sql: "CREATE TABLE t_proto (id INT);",
+      };
+      Object.defineProperty(protoObj, "__proto__", {
+        value: { polluted: true },
+        enumerable: true,
+      });
+
+      for (const badDirectInput of [
+        { version: "1.0.5", upSql: "CREATE TABLE t_a (id INT);" },
+        { version: "1.0.5", query: "CREATE TABLE t_b (id INT);" },
+        { version: "1.0.5", migration_sql: "CREATE TABLE t_c (id INT);" },
+        {
+          version: "1.0.5",
+          sql: "CREATE TABLE t_d (id INT);",
+          origin: "flyway",
+        },
+        {
+          version: "1.0.5",
+          sql: null,
+          migrationSql: "CREATE TABLE t_e (id INT);",
+        },
+        {
+          version: "1.0.5",
+          sql: "CREATE TABLE t_f (id INT);",
+          appliedAt: new Date("2024-06-15T12:00:00Z"),
+        },
+        new Date(),
+        new Set(["1.0.5"]),
+        new Map<string, unknown>([
+          ["version", "1.0.5"],
+          ["sql", "CREATE TABLE t_g (id INT);"],
+        ]),
+        ["1.0.5", "CREATE TABLE t_h (id INT);"],
+        null,
+        undefined,
+        symObj,
+        protoObj,
+      ]) {
+        const directErr = (await tools.get("sqlite_migration_record")?.(
+          badDirectInput,
+        )) as { success: boolean; code: string };
+        expect(directErr.success).toBe(false);
+        expect(directErr.code).toBe("VALIDATION_ERROR");
+      }
+
+      // Direct MCP sqlite_migration_init rejects non-plain objects, containers, symbols, and __proto__
+      const initProtoObj: Record<string, unknown> = {};
+      Object.defineProperty(initProtoObj, "__proto__", {
+        value: { polluted: true },
+        enumerable: true,
+      });
+      for (const badInitInput of [
+        new Date(),
+        new Set(),
+        new Map(),
+        [],
+        "init",
+        { [Symbol("dirty")]: true },
+        initProtoObj,
+      ]) {
+        const initErr = (await tools.get("sqlite_migration_init")?.(
+          badInitInput,
+        )) as { success: boolean; code: string };
+        expect(initErr.success).toBe(false);
+        expect(initErr.code).toBe("VALIDATION_ERROR");
+      }
+
+      // Direct vs Code Mode schemas and Code Mode Map/positional API parity
+      expect(MigrationInitValidationSchema.parse(undefined)).toEqual({});
+      expect(MigrationInitValidationSchema.parse(null)).toEqual({});
+      expect(() => MigrationInitValidationSchema.parse(new Date())).toThrow();
+      expect(
+        MigrationInitCodeModeValidationSchema.parse(new Map()),
+      ).toEqual({});
+      expect(() =>
+        MigrationRecordValidationSchema.parse({
+          version: "1.0.6",
+          upSql: "CREATE TABLE t_i (id INT);",
+        }),
+      ).toThrow();
+      expect(
+        MigrationRecordCodeModeValidationSchema.parse(
+          new Map<string, unknown>([
+            ["version", "1.0.6"],
+            ["upSql", "CREATE TABLE t_i (id INT);"],
+          ]),
+        ).sql,
+      ).toBe("CREATE TABLE t_i (id INT);");
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "migration-part1-cm",
+        scopes: ["read", "write", "admin"],
+      });
+      const cmRec = (await api.migration.migrationRecord(
+        "1.0.7-cm-pos",
+        "CREATE TABLE t_cm_pos (id INT);",
+        "Positional record",
+        "DROP TABLE t_cm_pos;",
+        "agent",
+        "tester",
+        "2026-01-01T00:00:00Z",
+      )) as { success: boolean; record?: { version?: string } };
+      expect(cmRec.success).toBe(true);
+      expect(cmRec.record?.version).toBe("1.0.7-cm-pos");
     });
   });
 
@@ -1107,6 +1240,120 @@ describe("Migration Tools", () => {
         await client.close();
         await mcpServer.close();
       }
+    });
+  });
+
+  describe("WASM SqliteAdapter MCP parity (init & record)", () => {
+    let wasmAdapter: SqliteAdapter;
+    let mcpServer: McpServer;
+    let client: Client;
+
+    beforeEach(async () => {
+      wasmAdapter = new SqliteAdapter();
+      await wasmAdapter.connect({ type: "sqlite", database: ":memory:" });
+      mcpServer = new McpServer({ name: "test-wasm-mig", version: "1.0.0" });
+      applyErrorPatch(mcpServer);
+      wasmAdapter.registerTools(mcpServer, {
+        raw: "migration,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["migration"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      client = new Client({ name: "test-wasm-client", version: "1.0.0" });
+      await mcpServer.connect(serverTransport);
+      await client.connect(clientTransport);
+    });
+
+    afterEach(async () => {
+      clearToolScopes();
+      await client.close();
+      await mcpServer.close();
+      await wasmAdapter.disconnect();
+    });
+
+    it("matches Native behavior for init, record, strict Direct MCP validation, and duplicate detection", async () => {
+      const preInit = await client.callTool({
+        name: "sqlite_migration_record",
+        arguments: {
+          version: "1.0.0-wasm",
+          sql: "CREATE TABLE wasm_rec_t (id INTEGER PRIMARY KEY) STRICT;",
+        },
+      });
+      expect(preInit.isError).toBeUndefined();
+      expect(preInit.structuredContent).toMatchObject({
+        success: false,
+        code: "MIGRATION_NOT_INITIALIZED",
+      });
+
+      const init1 = await client.callTool({
+        name: "sqlite_migration_init",
+        arguments: {},
+      });
+      expect(init1.isError).toBeUndefined();
+      expect(init1.structuredContent).toMatchObject({
+        success: true,
+        tableCreated: true,
+        tableName: "_mcp_migrations",
+        existingRecords: 0,
+      });
+
+      const rec1 = await client.callTool({
+        name: "sqlite_migration_record",
+        arguments: {
+          version: "1.0.0-wasm",
+          sql: "CREATE TABLE wasm_rec_t (id INTEGER PRIMARY KEY) STRICT;",
+          sourceSystem: "agent",
+          appliedAt: "2026-11-18T12:00:00Z",
+        },
+      });
+      expect(rec1.isError).toBeUndefined();
+      expect(rec1.structuredContent).toMatchObject({
+        success: true,
+        record: {
+          version: "1.0.0-wasm",
+          status: "recorded",
+          sourceSystem: "agent",
+          appliedAt: "2026-11-18T12:00:00.000Z",
+        },
+      });
+
+      const dupHash = await client.callTool({
+        name: "sqlite_migration_record",
+        arguments: {
+          version: "1.0.1-wasm",
+          sql: "CREATE TABLE wasm_rec_t (id INTEGER PRIMARY KEY) STRICT;",
+        },
+      });
+      expect(dupHash.isError).toBeUndefined();
+      expect(dupHash.structuredContent).toMatchObject({
+        success: false,
+        code: "DUPLICATE_MIGRATION",
+      });
+
+      const badAlias = await client.callTool({
+        name: "sqlite_migration_record",
+        arguments: {
+          version: "1.0.2-wasm",
+          upSql: "CREATE TABLE wasm_bad (id INTEGER PRIMARY KEY) STRICT;",
+        },
+      });
+      expect(badAlias.isError).toBe(true);
+      const badAliasText =
+        (badAlias.content[0] as { type: string; text: string })?.text ?? "";
+      expect(badAliasText).toContain("VALIDATION_ERROR");
+
+      const init2 = await client.callTool({
+        name: "sqlite_migration_init",
+        arguments: {},
+      });
+      expect(init2.structuredContent).toMatchObject({
+        success: true,
+        tableCreated: false,
+        existingRecords: 1,
+      });
     });
   });
 });

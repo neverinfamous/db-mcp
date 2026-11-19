@@ -8,6 +8,8 @@ export {
   MigrationStatusOutputSchema,
   MigrationInitSchema,
   type MigrationInitInput,
+  MigrationInitValidationSchema,
+  MigrationInitCodeModeValidationSchema,
   MigrationStatusSchema,
   type MigrationStatusInput,
 } from "./outputs-and-helpers.js";
@@ -16,6 +18,8 @@ export {
   type MigrationRecordInput,
   MigrationRecordValidationSchema,
   type MigrationRecordValidationInput,
+  MigrationRecordCodeModeValidationSchema,
+  type MigrationRecordCodeModeValidationInput,
   MigrationApplySchema,
   type MigrationApplyInput,
   MigrationApplyValidationSchema,

@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import {
+  preprocessMigrationInitCodeModeInput,
+  preprocessMigrationInitDirectInput,
+} from "./direct-preprocess.js";
 
 export const coerceEnumValues =
   (allowed: readonly string[]) =>
@@ -161,6 +165,18 @@ export const MigrationStatusOutputSchema = z
 // so McpServer.normalizeObjectSchema() preserves additionalProperties: false in tools/list.
 export const MigrationInitSchema = z.object({}).strict();
 export type MigrationInitInput = z.infer<typeof MigrationInitSchema>;
+
+/** Direct MCP handler-side validation schema for `sqlite_migration_init`. */
+export const MigrationInitValidationSchema = z.preprocess(
+  preprocessMigrationInitDirectInput,
+  MigrationInitSchema,
+);
+
+/** Code Mode handler-side validation schema for `sqlite_migration_init`. */
+export const MigrationInitCodeModeValidationSchema = z.preprocess(
+  preprocessMigrationInitCodeModeInput,
+  MigrationInitSchema,
+);
 
 export const MigrationStatusSchema = z.object({}).strict();
 export type MigrationStatusInput = z.infer<typeof MigrationStatusSchema>;

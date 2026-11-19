@@ -5,6 +5,14 @@ import {
   coerceNumber,
   isValidTimestampString,
 } from "./outputs-and-helpers.js";
+import {
+  FORBIDDEN_MIGRATION_OWN_KEYS,
+  INVALID_MIGRATION_CODE_MODE_INPUT,
+  defineCleanMigrationProperty,
+  hasForbiddenMigrationOwnKeys,
+  preprocessMigrationRecordDirectInput,
+  unwrapMigrationCodeModeContainer,
+} from "./direct-preprocess.js";
 
 // =============================================================================
 // Input Schemas
@@ -51,6 +59,9 @@ export const MigrationRecordSchema = z.object({
 
 export function normalizeMigrationRecordInput(val: unknown): unknown {
   if (val === null || typeof val !== "object" || Array.isArray(val)) return val;
+  if (hasForbiddenMigrationOwnKeys(val)) {
+    return INVALID_MIGRATION_CODE_MODE_INPUT;
+  }
   const aliasMap: Record<string, string> = {
     migration_sql: "migrationSql",
     rollback_sql: "rollbackSql",
@@ -73,11 +84,14 @@ export function normalizeMigrationRecordInput(val: unknown): unknown {
   };
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
+    if (FORBIDDEN_MIGRATION_OWN_KEYS.has(k)) {
+      return INVALID_MIGRATION_CODE_MODE_INPUT;
+    }
     if (!(k in aliasMap)) {
       if ((k === "sql" || k === "migrationSql") && v === null) {
         continue;
       }
-      out[k] = v;
+      defineCleanMigrationProperty(out, k, v);
     }
   }
   for (const [k, v] of Object.entries(val)) {
@@ -90,18 +104,35 @@ export function normalizeMigrationRecordInput(val: unknown): unknown {
         out[canonical] === undefined ||
         (out[canonical] === null && v !== null && v !== undefined)
       ) {
-        out[canonical] = v;
+        defineCleanMigrationProperty(out, canonical, v);
       }
     }
   }
-  if (
-    out["appliedAt"] instanceof Date ||
-    Object.prototype.toString.call(out["appliedAt"]) === "[object Date]"
+  const rawAppliedAt = out["appliedAt"];
+  if (rawAppliedAt instanceof Date) {
+    defineCleanMigrationProperty(
+      out,
+      "appliedAt",
+      Number.isNaN(rawAppliedAt.getTime())
+        ? "Invalid Date"
+        : rawAppliedAt.toISOString(),
+    );
+  } else if (
+    typeof rawAppliedAt === "object" &&
+    rawAppliedAt !== null &&
+    Object.prototype.toString.call(rawAppliedAt) === "[object Date]"
   ) {
-    const d = out["appliedAt"] as Date;
-    out["appliedAt"] = Number.isNaN(d.getTime())
-      ? "Invalid Date"
-      : d.toISOString();
+    const getTimeFn: unknown = Reflect.get(rawAppliedAt, "getTime");
+    const ms: unknown =
+      typeof getTimeFn === "function"
+        ? Reflect.apply(getTimeFn, rawAppliedAt, [])
+        : NaN;
+    const d = typeof ms === "number" ? new Date(ms) : new Date(NaN);
+    defineCleanMigrationProperty(
+      out,
+      "appliedAt",
+      Number.isNaN(d.getTime()) ? "Invalid Date" : d.toISOString(),
+    );
   }
   return out;
 }
@@ -135,9 +166,8 @@ export function normalizeMigrationRollbackInput(val: unknown): unknown {
   return out;
 }
 
-export const MigrationRecordValidationSchema = z.preprocess(
-  normalizeMigrationRecordInput,
-  MigrationRecordSchema.superRefine((data, ctx) => {
+const MigrationRecordRefinedSchema = MigrationRecordSchema.superRefine(
+  (data, ctx) => {
     if (!/^[a-zA-Z0-9_.-]+$/.test(data.version)) {
       ctx.addIssue({
         code: "custom",
@@ -175,12 +205,26 @@ export const MigrationRecordValidationSchema = z.preprocess(
         });
       }
     }
-  }),
+  },
+);
+
+/** Direct MCP handler-side validation schema for `sqlite_migration_record`. */
+export const MigrationRecordValidationSchema = z.preprocess(
+  preprocessMigrationRecordDirectInput,
+  MigrationRecordRefinedSchema,
+);
+
+/** Code Mode handler-side validation schema for `sqlite_migration_record`. */
+export const MigrationRecordCodeModeValidationSchema = z.preprocess(
+  (val: unknown) =>
+    normalizeMigrationRecordInput(unwrapMigrationCodeModeContainer(val)),
+  MigrationRecordRefinedSchema,
 );
 
 export const MigrationApplySchema = MigrationRecordSchema;
 
-export const MigrationApplyValidationSchema = MigrationRecordValidationSchema;
+export const MigrationApplyValidationSchema =
+  MigrationRecordCodeModeValidationSchema;
 
 export const MigrationRollbackSchema = z.object({
   id: z.preprocess(
@@ -333,6 +377,9 @@ export const MigrationHistoryValidationSchema = z.preprocess(
 export type MigrationRecordInput = z.infer<typeof MigrationRecordSchema>;
 export type MigrationRecordValidationInput = z.infer<
   typeof MigrationRecordValidationSchema
+>;
+export type MigrationRecordCodeModeValidationInput = z.infer<
+  typeof MigrationRecordCodeModeValidationSchema
 >;
 export type MigrationApplyInput = z.infer<typeof MigrationApplySchema>;
 export type MigrationApplyValidationInput = z.infer<
