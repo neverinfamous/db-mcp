@@ -13,6 +13,7 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
+import { hasDirtyAdminValue } from "../admin/admin-input-guards.js";
 import {
   copySafePlainRecord,
   extractSafeMapRecord,
@@ -292,6 +293,9 @@ export const preprocessCreateCsvInput = (rawVal: unknown): unknown => {
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return INVALID_ADMIN_INPUT;
   }
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true, true)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const candidate = unwrapCreateCsvContainer(rawVal);
   if (typeof candidate === "symbol" || !isRecord(candidate)) {
     return candidate;
@@ -346,6 +350,9 @@ export const preprocessCreateCsvInput = (rawVal: unknown): unknown => {
 /** Preprocess input for `sqlite_analyze_csv_schema`: guard containers, prune blank aliases, resolve aliases. */
 export const preprocessAnalyzeCsvInput = (rawVal: unknown): unknown => {
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
+    return INVALID_ADMIN_INPUT;
+  }
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true, true)) {
     return INVALID_ADMIN_INPUT;
   }
   const candidate = unwrapAnalyzeCsvContainer(rawVal);

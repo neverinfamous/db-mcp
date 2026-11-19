@@ -30,6 +30,7 @@ import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import type { RequestContext } from "../../../../../src/types/index.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 
 class CustomBox {
@@ -373,6 +374,13 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       { tableName: "users_csv", file_path: "/data/users.csv" },
       { tableName: "users_csv", filePath: "/data/users.csv", has_header: false },
       { tableName: "", table: "users_csv", filePath: "/data/users.csv" },
+      { tableName: "   ", table: "users_csv", filePath: "/data/users.csv" },
+      { tableName: "users_csv", filePath: "", path: "/data/users.csv" },
+      { tableName: "users_csv", filePath: "   ", path: "/data/users.csv" },
+      { tableName: "users_csv", filePath: "/data/users.csv", schema: "", db: "temp" },
+      { tableName: "users_csv", filePath: "/data/users.csv", schema: "   ", db: "temp" },
+      { tableName: "users_csv", filePath: "/data/users.csv", delimiter: "", sep: ";" },
+      { tableName: "users_csv", filePath: "/data/users.csv", delimiter: "   ", sep: ";" },
       { tableName: "users_csv", filePath: "/data/users.csv", db: "" },
       { tableName: ["users_csv"], filePath: "/data/users.csv" },
       { tableName: "users_csv", filePath: "/data/users.csv", header: "no" },
@@ -394,6 +402,9 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       { filePath: "/data/users.csv", sample_rows: 10 },
       { filePath: "/data/users.csv", has_header: true },
       { filePath: "", file: "/data/users.csv" },
+      { filePath: "   ", file: "/data/users.csv" },
+      { filePath: "/data/users.csv", delimiter: "", sep: ";" },
+      { filePath: "/data/users.csv", delimiter: "   ", sep: ";" },
       { filePath: ["/data/users.csv"] },
       { filePath: "/data/users.csv", header: "no" },
       { filePath: "/data/users.csv", sampleRows: "25" },
@@ -494,6 +505,85 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       filePath: "/data/users.csv",
     });
     const analyzeProto = makeOwnProtoObject({ filePath: "/data/users.csv" });
+    const hiddenProtoCreate = {
+      tableName: "users_csv",
+      filePath: "/data/users.csv",
+    };
+    Object.defineProperty(hiddenProtoCreate, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenCtorCreate = {
+      tableName: "users_csv",
+      filePath: "/data/users.csv",
+    };
+    Object.defineProperty(hiddenCtorCreate, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenPrototypeCreate = {
+      tableName: "users_csv",
+      filePath: "/data/users.csv",
+    };
+    Object.defineProperty(hiddenPrototypeCreate, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenSymbolCreate = {
+      tableName: "users_csv",
+      filePath: "/data/users.csv",
+    };
+    Object.defineProperty(hiddenSymbolCreate, Symbol("hidden"), {
+      value: "polluted",
+      enumerable: false,
+    });
+    const hiddenProtoAnalyze = { filePath: "/data/users.csv" };
+    Object.defineProperty(hiddenProtoAnalyze, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenCtorAnalyze = { filePath: "/data/users.csv" };
+    Object.defineProperty(hiddenCtorAnalyze, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenPrototypeAnalyze = { filePath: "/data/users.csv" };
+    Object.defineProperty(hiddenPrototypeAnalyze, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenSymbolAnalyze = { filePath: "/data/users.csv" };
+    Object.defineProperty(hiddenSymbolAnalyze, Symbol("hidden"), {
+      value: "polluted",
+      enumerable: false,
+    });
+    const cyclicCreate: Record<string, unknown> = {
+      tableName: "users_csv",
+      filePath: "/data/users.csv",
+    };
+    cyclicCreate["self"] = cyclicCreate;
+    const cyclicAnalyze: Record<string, unknown> = {
+      filePath: "/data/users.csv",
+    };
+    cyclicAnalyze["self"] = cyclicAnalyze;
+    const cyclicArray: unknown[] = [];
+    cyclicArray.push(cyclicArray);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("filePath", cyclicMap);
     const inheritedCreate = Object.create({
       tableName: "users_csv",
       filePath: "/data/users.csv",
@@ -517,10 +607,28 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       new Error("boom"),
       new URL("https://example.com"),
       new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(8),
       new CustomBox(),
       inheritedCreate,
       { tableName: "users_csv", filePath: "/data/users.csv", [Symbol("x")]: 1 },
+      hiddenSymbolCreate,
       protoPayload,
+      hiddenProtoCreate,
+      { tableName: "users_csv", filePath: "/data/users.csv", constructor: "bad" },
+      { tableName: "users_csv", filePath: "/data/users.csv", prototype: "bad" },
+      hiddenCtorCreate,
+      hiddenPrototypeCreate,
+      cyclicCreate,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
+      [hiddenCtorCreate],
+      new Set([hiddenPrototypeCreate]),
+      new Map<string, unknown>([
+        ["tableName", "users_csv"],
+        ["filePath", hiddenCtorCreate],
+      ]),
       makeDirtyArray(["users_csv", "/data/users.csv"]),
       makeDirtySet(["users_csv", "/data/users.csv"]),
       makeDirtyMap([
@@ -528,6 +636,7 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
         ["filePath", "/data/users.csv"],
       ]),
       { tableName: "t", filePath: "/data/u.csv", unknownParam: true },
+      { tableName: () => "t", filePath: "/data/u.csv" },
       { tableName: "", filePath: "/data/u.csv" },
       { tableName: "t", filePath: "" },
       { tableName: "t", filePath: "/data/u.csv", header: "" },
@@ -546,6 +655,10 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       {
         tableName: "t",
         filePath: { nested: "/data/u.csv" },
+      },
+      {
+        tableName: "t",
+        filePath: cyclicSet,
       },
       {
         tableName: "t",
@@ -578,15 +691,32 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       new Error("boom"),
       new URL("https://example.com"),
       new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(8),
       new CustomBox(),
       inheritedAnalyze,
       { filePath: "/data/u.csv", [Symbol("x")]: 1 },
+      hiddenSymbolAnalyze,
       analyzeProto,
+      hiddenProtoAnalyze,
+      { filePath: "/data/u.csv", constructor: "bad" },
+      { filePath: "/data/u.csv", prototype: "bad" },
+      hiddenCtorAnalyze,
+      hiddenPrototypeAnalyze,
+      cyclicAnalyze,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
+      [hiddenCtorAnalyze],
+      new Set([hiddenPrototypeAnalyze]),
+      new Map<string, unknown>([["filePath", hiddenCtorAnalyze]]),
       makeDirtyArray(["/data/u.csv"]),
       makeDirtySet(["/data/u.csv"]),
       makeDirtyMap([["filePath", "/data/u.csv"]]),
       { filePath: "/data/u.csv", unknownParam: true },
+      { filePath: () => "/data/u.csv" },
       { filePath: "" },
+      { filePath: cyclicSet },
       { filePath: "/data/u.csv", header: "" },
       { filePath: "/data/u.csv", header: "invalid" },
       { filePath: "/data/u.csv", delimiter: "" },
@@ -875,6 +1005,124 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       expect(wasmAnalyze["code"]).toBe("EXTENSION_MISSING");
     } finally {
       await wasmMcp.close();
+    }
+  });
+
+  it("enforces handler input-hygiene parity across Native & WASM (Direct + Code Mode)", async () => {
+    const directCtx: RequestContext = {
+      timestamp: new Date(),
+      requestId: "csv-hygiene-direct",
+    };
+    const cmCtx: RequestContext = {
+      timestamp: new Date(),
+      requestId: "csv-hygiene-cm",
+      isCodeMode: true,
+    };
+
+    const hiddenProto = { tableName: "t", filePath: sampleCsvPath };
+    Object.defineProperty(hiddenProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenCtor = { tableName: "t", filePath: sampleCsvPath };
+    Object.defineProperty(hiddenCtor, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenPrototype = { tableName: "t", filePath: sampleCsvPath };
+    Object.defineProperty(hiddenPrototype, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const cyclicObj: Record<string, unknown> = {
+      tableName: "t",
+      filePath: sampleCsvPath,
+    };
+    cyclicObj["self"] = cyclicObj;
+
+    const sharedBad: unknown[] = [
+      undefined,
+      null,
+      new Date(),
+      /csv/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      { [Symbol("evil")]: "t", filePath: sampleCsvPath },
+      makeOwnProtoObject({ tableName: "t", filePath: sampleCsvPath }),
+      hiddenProto,
+      hiddenCtor,
+      hiddenPrototype,
+      cyclicObj,
+    ];
+
+    const createDirectOnlyBad: unknown[] = [
+      { tableName: "", table: "t", filePath: sampleCsvPath },
+      { tableName: "t", filePath: "", path: sampleCsvPath },
+      { tableName: "t", filePath: sampleCsvPath, schema: "", db: "temp" },
+      { tableName: "t", filePath: sampleCsvPath, delimiter: "", sep: ";" },
+      { tableName: "t", filePath: sampleCsvPath, header: 1n },
+    ];
+
+    const analyzeDirectOnlyBad: unknown[] = [
+      { filePath: "", file: sampleCsvPath },
+      { filePath: sampleCsvPath, delimiter: "", sep: ";" },
+      { filePath: sampleCsvPath, sampleRows: 5n },
+    ];
+
+    for (const adapter of [nativeAdapter, wasmAdapter]) {
+      const tools = adapter.getToolDefinitions();
+      const createTool = tools.find(
+        (t) => t.name === "sqlite_create_csv_table",
+      );
+      const analyzeTool = tools.find(
+        (t) => t.name === "sqlite_analyze_csv_schema",
+      );
+      expect(createTool).toBeDefined();
+      expect(analyzeTool).toBeDefined();
+
+      for (const tool of [createTool, analyzeTool]) {
+        for (const payload of sharedBad) {
+          for (const ctx of [directCtx, cmCtx]) {
+            const res = (await tool?.handler(payload, ctx)) as Record<
+              string,
+              unknown
+            >;
+            expect(res["success"]).toBe(false);
+            expect(res["code"]).toBe("VALIDATION_ERROR");
+            expect(res["category"]).toBe("validation");
+            expect(res["recoverable"]).toBe(false);
+          }
+        }
+      }
+
+      for (const payload of createDirectOnlyBad) {
+        const res = (await createTool?.handler(payload, directCtx)) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+        expect(res["recoverable"]).toBe(false);
+      }
+
+      for (const payload of analyzeDirectOnlyBad) {
+        const res = (await analyzeTool?.handler(payload, directCtx)) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+        expect(res["recoverable"]).toBe(false);
+      }
     }
   });
 });

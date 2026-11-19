@@ -1686,11 +1686,11 @@ describe("createAnalyzeCsvSchemaTool", () => {
       }
       if (sql.includes("SELECT *")) {
         return Promise.resolve({
-          rows: [{ col: null }, { col: "" }, { col: null }],
+          rows: [{ col: null }, { col: "" }, { col: undefined }, { col: null }],
         });
       }
       if (sql.includes("COUNT(*)"))
-        return Promise.resolve({ rows: [{ cnt: 3 }] });
+        return Promise.resolve({ rows: [{ cnt: 4 }] });
       return Promise.resolve({ rows: [] });
     };
     adapter.executeWriteQuery.mockImplementation(mockImpl);
@@ -1702,7 +1702,8 @@ describe("createAnalyzeCsvSchemaTool", () => {
       ctx,
     )) as any;
     expect(result.success).toBe(true);
-    expect(result.columns[0].nullCount).toBe(3);
+    expect(result.columns[0].nullCount).toBe(4);
+    expect(result.columns[0].sampleValues).toEqual([]);
     expect(result.columns[0].inferredType).toBe("TEXT");
   });
 

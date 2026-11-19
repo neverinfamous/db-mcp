@@ -213,9 +213,13 @@ export function createAnalyzeCsvSchemaTool(
               ? row[lookupKey]
               : null;
             const strVal =
-              typeof val === "string" ? val : JSON.stringify(val ?? "");
+              val === null || val === undefined
+                ? ""
+                : typeof val === "string"
+                  ? val
+                  : JSON.stringify(val);
 
-            if (val === null || strVal === "") {
+            if (val === null || val === undefined || strVal === "") {
               nullCount++;
             } else {
               if (samples.length < 3) samples.push(strVal);

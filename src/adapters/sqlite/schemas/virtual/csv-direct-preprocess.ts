@@ -9,17 +9,9 @@
  */
 
 import { z } from "zod";
+import { isRecord } from "../../../../utils/type-guards.js";
+import { preprocessDirectPlainAliasRecord } from "../admin/backup-analyze-direct-preprocess.js";
 import {
-  isPlainZeroArgObject,
-  isRecord,
-} from "../../../../utils/type-guards.js";
-import {
-  omitNullishDocumentedKeys,
-  resolveDocumentedAliasesMoved,
-  stripBlankAliasesWhenCanonicalPopulated,
-} from "../admin/backup-analyze-direct-preprocess.js";
-import {
-  copySafePlainRecord,
   INVALID_ADMIN_INPUT,
   nullToUndefined,
 } from "../admin/backup-analyze-preprocess.js";
@@ -179,21 +171,14 @@ function preprocessCsvDirectPlainRecord(
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return INVALID_ADMIN_INPUT;
   }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const safeObj = copySafePlainRecord(rawVal);
-  if (typeof safeObj === "symbol") {
-    return safeObj;
-  }
-  const cleaned = omitNullishDocumentedKeys(safeObj, documentedKeys);
-  for (const { canonicalKey, aliasKeys } of stringGroups) {
-    stripBlankAliasesWhenCanonicalPopulated(cleaned, canonicalKey, aliasKeys);
-  }
-  stripBlankDelimiterAliasesWhenPopulated(cleaned);
-  const resolved = resolveDocumentedAliasesMoved(cleaned, aliasMap);
-  for (const { canonicalKey, aliasKeys } of stringGroups) {
-    stripBlankAliasesWhenCanonicalPopulated(resolved, canonicalKey, aliasKeys);
+  const resolved = preprocessDirectPlainAliasRecord(
+    rawVal,
+    documentedKeys,
+    aliasMap,
+    stringGroups,
+  );
+  if (!isRecord(resolved)) {
+    return resolved;
   }
   stripBlankDelimiterAliasesWhenPopulated(resolved);
   return resolved;
