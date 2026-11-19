@@ -174,6 +174,12 @@ export const JsonGroupArrayPostPreprocessSchema = z
       .refine((t) => t.trim().length > 0, {
         message: "Table name cannot be empty",
       }),
+    schema: z
+      .string()
+      .refine((s) => s.trim().length > 0, {
+        message: "Schema name cannot be empty",
+      })
+      .optional(),
     valueColumn: z
       .string({ message: "valueColumn is required" })
       .min(1, "valueColumn is required")
@@ -204,7 +210,7 @@ export const JsonGroupArrayPostPreprocessSchema = z
     ),
     offset: z.preprocess(
       coerceAnalyzeSampleSize,
-      z.number().int().min(0).optional().default(0),
+      z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().default(0),
     ),
   })
   .strict();

@@ -205,7 +205,7 @@ export const JsonExtractPostPreprocessSchema = z
     ),
     offset: z.preprocess(
       coerceAnalyzeSampleSize,
-      z.number().int().min(0).optional().default(0),
+      z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().default(0),
     ),
   })
   .strict();

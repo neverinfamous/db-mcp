@@ -22,6 +22,7 @@ import {
   promoteAliasGroups,
   unwrapCleanListContainer,
 } from "./admin-collection-coercers.js";
+import { hasDisallowedDirectJsonContainerInputs } from "./array-append-preprocess.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import {
   JSON_EXTRACT_ALIAS_GROUPS,
@@ -37,6 +38,8 @@ import {
   JSON_MERGE_SCHEMA_ALIASES,
   JSON_MERGE_TABLE_ALIASES,
   JSON_MERGE_WHERE_ALIASES,
+  isMapLike,
+  isSetLike,
 } from "./validate-merge-preprocess.js";
 
 /** Documented alias groups for `sqlite_json_each`. */
@@ -124,6 +127,48 @@ const GROUP_ARRAY_CONDITION_KEYS = [
   "whereClause",
   "where_clause",
 ] as const;
+
+const GROUP_ARRAY_DIRECT_SCALAR_KEYS: ReadonlySet<string> = new Set([
+  "table",
+  ...JSON_MERGE_TABLE_ALIASES,
+  "schema",
+  ...JSON_MERGE_SCHEMA_ALIASES,
+  "valueColumn",
+  ...JSON_GROUP_ARRAY_VALUE_COLUMN_ALIASES,
+  "groupByColumn",
+  ...JSON_GROUP_ARRAY_GROUP_BY_ALIASES,
+  "whereClause",
+  ...JSON_MERGE_WHERE_ALIASES,
+]);
+
+const GROUP_ARRAY_DIRECT_CONDITION_KEYS: ReadonlySet<string> = new Set([
+  "conditions",
+  ...JSON_MERGE_CONDITIONS_ALIASES,
+]);
+
+const hasDisallowedDirectGroupArrayContainerInputs = (
+  rawVal: Record<string, unknown>,
+): boolean => {
+  for (const [k, v] of Object.entries(rawVal)) {
+    if (v === undefined || v === null) {
+      continue;
+    }
+    if (GROUP_ARRAY_DIRECT_SCALAR_KEYS.has(k)) {
+      if (Array.isArray(v) || isSetLike(v) || isMapLike(v)) {
+        return true;
+      }
+    } else if (GROUP_ARRAY_DIRECT_CONDITION_KEYS.has(k)) {
+      if (
+        isSetLike(v) ||
+        isMapLike(v) ||
+        (Array.isArray(v) && v.some(isMapLike))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
 
 const GROUP_ARRAY_OPTION_VALUE_KEYS: ReadonlySet<string> = new Set([
   "valueColumn",
@@ -223,6 +268,9 @@ export const preprocessJsonEachInput = (
   if (rawVal === INVALID_JSON_CORE_INPUT) {
     return INVALID_JSON_CORE_INPUT;
   }
+  if (!isCodeMode && hasDisallowedDirectJsonContainerInputs(rawVal)) {
+    return INVALID_JSON_CORE_INPUT;
+  }
   const pre = preprocessJsonInspectInput(rawVal, isCodeMode);
   if (typeof pre === "symbol" || !isRecord(pre)) {
     return pre;
@@ -287,6 +335,10 @@ export const preprocessJsonGroupArrayInput = (
     }
   }
 
+  if (!isCodeMode && hasDisallowedDirectGroupArrayContainerInputs(safe)) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+
   for (const condKey of GROUP_ARRAY_CONDITION_KEYS) {
     if (!Object.hasOwn(safe, condKey)) {
       continue;
@@ -349,26 +401,31 @@ export const preprocessJsonGroupArrayInput = (
       safe[strKey] = unwrapped;
       continue;
     }
-    const items = unwrapCleanListContainer(raw);
-    if (typeof items === "symbol") {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    if (items !== undefined) {
-      if (items.length === 1 && typeof items[0] === "string") {
-        safe[strKey] = items[0];
-      } else if (
-        !(strKey === "whereClause" && items.some((i) => isPlainRecord(i)))
-      ) {
-        // Leave non-string or multi-element identifier containers untouched for Zod rejection
-        safe[strKey] = raw;
+    if (isCodeMode) {
+      const items = unwrapCleanListContainer(raw);
+      if (typeof items === "symbol") {
+        return INVALID_JSON_CORE_INPUT;
+      }
+      if (items !== undefined) {
+        if (items.length === 1 && typeof items[0] === "string") {
+          safe[strKey] = items[0];
+        } else if (
+          !(strKey === "whereClause" && items.some((i) => isPlainRecord(i)))
+        ) {
+          // Leave non-string or multi-element identifier containers untouched for Zod rejection
+          safe[strKey] = raw;
+        }
       }
     }
   }
 
-  if (typeof safe["schema"] === "string") {
-    if (typeof safe["table"] === "string" && safe["table"].trim() !== "") {
-      applySchemaToTable(safe, isCodeMode);
-    }
+  if (
+    typeof safe["schema"] === "string" &&
+    safe["schema"].trim() !== "" &&
+    typeof safe["table"] === "string" &&
+    safe["table"].trim() !== ""
+  ) {
+    applySchemaToTable(safe, isCodeMode);
     Reflect.deleteProperty(safe, "schema");
   } else if (safe["schema"] === null || safe["schema"] === undefined) {
     Reflect.deleteProperty(safe, "schema");

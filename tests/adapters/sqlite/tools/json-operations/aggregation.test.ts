@@ -153,10 +153,19 @@ describe("JSON Operations Tools - Aggregation", () => {
       const dashSpaceRes = (await tools.get("sqlite_json_group_array")?.({
         table: "edge_agg",
         valueColumn: "col-with-dash",
-        groupByColumn: ["col with space"],
+        groupByColumn: "col with space",
       })) as { success: boolean; rows: Record<string, unknown>[] };
       expect(dashSpaceRes.success).toBe(true);
       expect(dashSpaceRes.rows.length).toBe(2);
+
+      // Direct MCP rejects single-element array containers on groupByColumn/table aliases
+      const directArrGroupErr = (await tools.get("sqlite_json_group_array")?.({
+        table: "edge_agg",
+        valueColumn: "col-with-dash",
+        groupByColumn: ["col with space"],
+      })) as { success: boolean; code?: string };
+      expect(directArrGroupErr.success).toBe(false);
+      expect(directArrGroupErr.code).toBe("VALIDATION_ERROR");
 
       const api = new SqliteApi(adapter.getToolDefinitions());
       const groupArrFn = (
@@ -188,7 +197,7 @@ describe("JSON Operations Tools - Aggregation", () => {
         `INSERT INTO big_agg VALUES (1, 9007199254740993, 'article', 'a1'), (2, -9007199254740993, 'note', 'n1')`,
       );
       const bigGrpRes = (await tools.get("sqlite_json_group_array")?.({
-        tbl: ["big_agg"],
+        tbl: "big_agg",
         schema: "main",
         valueColumn: "val",
         groupByColumn: "big_grp",
@@ -198,6 +207,31 @@ describe("JSON Operations Tools - Aggregation", () => {
       expect(bigGrpRes.success).toBe(true);
       expect(bigGrpRes.rows[0]?.big_grp).toBe("-9007199254740993");
       expect(bigGrpRes.rows[1]?.big_grp).toBe("9007199254740993");
+
+      const directArrTblErr = (await tools.get("sqlite_json_group_array")?.({
+        tbl: ["big_agg"],
+        schema: "main",
+        valueColumn: "val",
+      })) as { success: boolean; code?: string };
+      expect(directArrTblErr.success).toBe(false);
+      expect(directArrTblErr.code).toBe("VALIDATION_ERROR");
+
+      const groupArrayTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_json_group_array");
+      const cmArrRes = (await groupArrayTool?.handler(
+        {
+          tbl: ["big_agg"],
+          schema: "main",
+          valueColumn: "val",
+          groupByColumn: ["big_grp"],
+          maxResults: 2,
+          skip: 0,
+        },
+        { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+      )) as { success: boolean; rows: Record<string, unknown>[] };
+      expect(cmArrRes.success).toBe(true);
+      expect(cmArrRes.rows[0]?.big_grp).toBe("-9007199254740993");
 
       const typeCondRes = (await groupArrFn?.("big_agg", "val", { type: "article" })) as {
         success: boolean;

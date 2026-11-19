@@ -415,7 +415,8 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       page_offset: 1n,
       where_clause: null,
     };
-    const eachOnce = preprocessJsonEachInput(eachRaw);
+    expect(preprocessJsonEachInput(eachRaw, false)).toBe(INVALID_JSON_CORE_INPUT);
+    const eachOnce = preprocessJsonEachInput(eachRaw, true);
     expect(eachOnce).toEqual({
       table: "aux.docs",
       column: "doc",
@@ -423,7 +424,7 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       limit: "5",
       offset: 1n,
     });
-    expect(preprocessJsonEachInput(eachOnce)).toEqual(eachOnce);
+    expect(preprocessJsonEachInput(eachOnce, true)).toEqual(eachOnce);
     expect(JsonEachPostPreprocessSchema.parse(eachOnce)).toEqual({
       table: "aux.docs",
       column: "doc",
@@ -476,7 +477,10 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       skip: 2n,
       where_clause: null,
     };
-    const gaOnce = preprocessJsonGroupArrayInput(gaRaw);
+    expect(preprocessJsonGroupArrayInput(gaRaw, false)).toBe(
+      INVALID_JSON_CORE_INPUT,
+    );
+    const gaOnce = preprocessJsonGroupArrayInput(gaRaw, true);
     expect(gaOnce).toEqual({
       table: "main.events_tbl",
       valueColumn: "user_id",
@@ -485,7 +489,7 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       limit: "15",
       offset: 2n,
     });
-    expect(preprocessJsonGroupArrayInput(gaOnce)).toEqual(gaOnce);
+    expect(preprocessJsonGroupArrayInput(gaOnce, true)).toEqual(gaOnce);
     expect(JsonGroupArrayPostPreprocessSchema.parse(gaOnce)).toEqual({
       table: "main.events_tbl",
       valueColumn: "user_id",
@@ -494,6 +498,20 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       limit: 15,
       offset: 2,
     });
+
+    const gaBlankSchema = preprocessJsonGroupArrayInput({
+      table: "events_tbl",
+      schema: "   ",
+      valueColumn: "user_id",
+    });
+    expect(gaBlankSchema).toEqual({
+      table: "events_tbl",
+      schema: "   ",
+      valueColumn: "user_id",
+    });
+    expect(JsonGroupArrayValidationSchema.safeParse(gaBlankSchema).success).toBe(
+      false,
+    );
 
     const gaDirectLiteral = preprocessJsonGroupArrayInput({
       schema: "events_tbl",
@@ -1199,6 +1217,57 @@ describe.each(["native", "wasm"] as const)(
             tool: "sqlite_json_each" as const,
             args: { table: ["aux", "ext_docs"], column: "payload" },
             code: "VALIDATION_ERROR",
+            wireTypeMismatch: true,
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", limit: 0 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", limit: 10001 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", limit: 1.5 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", offset: -1 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", offset: 1.5 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", offset: 1e22 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", conditions: [] },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", conditions: {} },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", conditions: "   " },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", schema: "   " },
+            code: "VALIDATION_ERROR",
           },
           {
             tool: "sqlite_json_group_array" as const,
@@ -1235,6 +1304,62 @@ describe.each(["native", "wasm"] as const)(
             code: "TABLE_NOT_FOUND",
           },
           {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl", valueColumn: "user_id", limit: 0 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl", valueColumn: "user_id", limit: 10001 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl", valueColumn: "user_id", limit: 1.5 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl", valueColumn: "user_id", offset: -1 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl", valueColumn: "user_id", offset: 1.5 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl", valueColumn: "user_id", offset: 1e22 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl", valueColumn: "user_id", conditions: [] },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl", valueColumn: "user_id", conditions: {} },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl", valueColumn: "user_id", conditions: "   " },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl", valueColumn: "user_id", schema: "   " },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: ["aux", "ext_docs"], valueColumn: "payload" },
+            code: "VALIDATION_ERROR",
+            wireTypeMismatch: true,
+          },
+          {
             tool: "sqlite_json_each" as const,
             args: {
               table: "docs_tbl",
@@ -1253,14 +1378,24 @@ describe.each(["native", "wasm"] as const)(
         ];
 
         for (const tc of negativeCases) {
-          const res = extractToolPayload(
-            await pair.client.callTool({
-              name: tc.tool,
-              arguments: tc.args,
-            }),
-          );
+          const callRes = await pair.client.callTool({
+            name: tc.tool,
+            arguments: tc.args,
+          });
+          const res = extractToolPayload(callRes);
           expect(res["success"], `${tc.tool} ${tc.code}`).toBe(false);
           expect(res["code"], `${tc.tool} expected ${tc.code}`).toBe(tc.code);
+          if ("wireTypeMismatch" in tc && tc.wireTypeMismatch) {
+            expect(callRes.isError, `${tc.tool} wire type mismatch`).toBe(true);
+          } else {
+            expect(callRes.isError ?? false, `${tc.tool} ${tc.code} isError`).toBe(
+              false,
+            );
+            expect(
+              typeof res["recoverable"],
+              `${tc.tool} ${tc.code} recoverable`,
+            ).toBe("boolean");
+          }
         }
 
         for (const badPath of [
@@ -1430,6 +1565,56 @@ describe.each(["native", "wasm"] as const)(
             rowCount: 1,
             rows: [{ event_type: "click", array_result: [10] }],
           });
+
+          // Direct MCP must reject Set/Map and single-element Array container shorthands
+          for (const directGatedEach of [
+            { table: ["docs_tbl"], column: "doc", path: "$.nested.level1", conditions: [{ column: "id", operator: "=", value: 1 }] },
+            { table: "docs_tbl", column: new Set(["doc"]), path: "$.nested.level1", conditions: [{ column: "id", operator: "=", value: 1 }] },
+            { table: "docs_tbl", column: "doc", path: new Set(["$.nested.level1"]), conditions: [{ column: "id", operator: "=", value: 1 }] },
+            { table: "docs_tbl", column: "doc", path: "$.nested.level1", conditions: new Map([["id", 1]]) },
+            { table: "docs_tbl", column: "doc", path: "$.nested.level1", conditions: new Set([{ column: "id", operator: "=", value: 1 }]) },
+          ]) {
+            expect(await eachTool.handler(directGatedEach, ctx)).toMatchObject({
+              success: false,
+              code: "VALIDATION_ERROR",
+            });
+            expect(
+              await eachTool.handler(directGatedEach, {
+                ...ctx,
+                isCodeMode: true,
+              }),
+            ).toEqual({
+              success: true,
+              rowCount: 1,
+              elements: [
+                { row_id: 1, key: "level2", value: "deep", type: "text" },
+              ],
+            });
+          }
+
+          for (const directGatedGa of [
+            { table: ["events_tbl"], valueColumn: "user_id", groupByColumn: "event_type", conditions: [{ column: "id", operator: "=", value: 1 }] },
+            { table: "events_tbl", valueColumn: new Set(["user_id"]), groupByColumn: "event_type", conditions: [{ column: "id", operator: "=", value: 1 }] },
+            { table: "events_tbl", valueColumn: "user_id", groupByColumn: new Set(["event_type"]), conditions: [{ column: "id", operator: "=", value: 1 }] },
+            { table: "events_tbl", valueColumn: "user_id", groupByColumn: "event_type", conditions: new Map([["id", 1]]) },
+            { table: "events_tbl", valueColumn: "user_id", groupByColumn: "event_type", conditions: new Set([{ column: "id", operator: "=", value: 1 }]) },
+            { table: "events_tbl", valueColumn: "user_id", groupByColumn: "event_type", whereClause: ["id = 1"] },
+          ]) {
+            expect(await gaTool.handler(directGatedGa, ctx)).toMatchObject({
+              success: false,
+              code: "VALIDATION_ERROR",
+            });
+            expect(
+              await gaTool.handler(directGatedGa, {
+                ...ctx,
+                isCodeMode: true,
+              }),
+            ).toEqual({
+              success: true,
+              rowCount: 1,
+              rows: [{ event_type: "click", array_result: [10] }],
+            });
+          }
         }
 
         const api = createSqliteApi(tools);
