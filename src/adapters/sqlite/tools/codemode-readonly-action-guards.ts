@@ -22,7 +22,7 @@ import {
   isSetValue,
 } from "../schemas/admin/backup-analyze-preprocess.js";
 import { extractSafeAdminRecord } from "../schemas/admin/reindex-wal-preprocess.js";
-import { MigrationRollbackValidationSchema } from "../schemas/migration.js";
+import { MigrationRollbackCodeModeValidationSchema } from "../schemas/migration.js";
 import { SpatialIndexCodeModeValidationSchema } from "../../sqlite-native/tools/spatialite/schemas.js";
 
 export function createWalReadonlyGuard(
@@ -108,7 +108,7 @@ export function createMigrationRollbackReadonlyGuard(
     }
 
     const parsed =
-      MigrationRollbackValidationSchema.safeParse(normalizedParams);
+      MigrationRollbackCodeModeValidationSchema.safeParse(normalizedParams);
     if (!parsed.success || parsed.data.dryRun !== true) {
       return Promise.resolve(createReadonlyViolationResponse(methodName));
     }

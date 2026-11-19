@@ -20,6 +20,24 @@ export const MIGRATIONS_TABLE = "_mcp_migrations";
 // =============================================================================
 
 /**
+ * Normalize a persisted migration status string (handles casing, whitespace,
+ * and hyphens/spaces such as `'rolled-back'` or `'rolledback'`).
+ */
+export function normalizeMigrationStatus(status: string): string {
+  const normalized = status.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return normalized === "rolledback" ? "rolled_back" : normalized;
+}
+
+/**
+ * Normalize the `status` field of a migration tracking row if present.
+ */
+export function normalizeMigrationRowStatus(
+  row: Record<string, unknown> | undefined,
+): string {
+  return row !== undefined ? normalizeMigrationStatus(rowString(row, "status")) : "";
+}
+
+/**
  * Map a raw SQLite row to a typed migration record.
  * Shared by record, apply, rollback, and history tools.
  */
@@ -34,12 +52,6 @@ export function toMigrationRecord(row: Record<string, unknown>): {
   status: string;
   rolledBackAt: string | null;
 } {
-  const rawStatus = rowString(row, "status")
-    .trim()
-    .toLowerCase()
-    .replace(/[\s-]+/g, "_");
-  const normalizedStatus =
-    rawStatus === "rolledback" ? "rolled_back" : rawStatus;
   const rawSource = rowStringOrNull(row, "source_system");
   return {
     id: rowNumber(row, "id", 0),
@@ -49,7 +61,7 @@ export function toMigrationRecord(row: Record<string, unknown>): {
     appliedBy: rowStringOrNull(row, "applied_by"),
     migrationHash: rowString(row, "migration_hash"),
     sourceSystem: rawSource !== null ? rawSource.trim() || null : null,
-    status: normalizedStatus,
+    status: normalizeMigrationStatus(rowString(row, "status")),
     rolledBackAt: rowStringOrNull(row, "rolled_back_at"),
   };
 }

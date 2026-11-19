@@ -9,11 +9,13 @@ import { createReadonlyViolationResponse } from "../../../../../codemode/readonl
 import {
   MigrationRollbackSchema,
   MigrationRollbackValidationSchema,
+  MigrationRollbackCodeModeValidationSchema,
   MigrationRollbackOutputSchema,
 } from "../../../schemas/migration.js";
 import {
   MIGRATIONS_TABLE,
   isMigrationTableInitialized,
+  normalizeMigrationStatus,
   toMigrationRecord,
   validateMigrationSql,
   migrationMutex,
@@ -32,12 +34,17 @@ export function createMigrationRollbackTool(
     outputSchema: MigrationRollbackOutputSchema,
     requiredScopes: ["admin"],
     annotations: write("Migration Rollback"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const releaseLock = await migrationMutex.acquire();
       try {
-        const input = MigrationRollbackValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode alias/container/string-number/string-boolean coercions
+        // behind context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? MigrationRollbackCodeModeValidationSchema.parse(params)
+          : MigrationRollbackValidationSchema.parse(params);
 
-        if (_context.readonly === true && input.dryRun !== true) {
+        if (context.readonly === true && input.dryRun !== true) {
           return createReadonlyViolationResponse("migrationRollback");
         }
 
@@ -96,7 +103,9 @@ export function createMigrationRollbackTool(
           }
         }
 
-        const currentStatus = rowString(migration, "status");
+        const currentStatus = normalizeMigrationStatus(
+          rowString(migration, "status"),
+        );
         if (currentStatus === "rolled_back") {
           return {
             success: false,

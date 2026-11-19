@@ -8,12 +8,14 @@ import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import {
   MigrationApplySchema,
   MigrationApplyValidationSchema,
+  MigrationApplyCodeModeValidationSchema,
   MigrationApplyOutputSchema,
 } from "../../../schemas/migration.js";
 import {
   MIGRATIONS_TABLE,
   hashMigration,
   isMigrationTableInitialized,
+  normalizeMigrationRowStatus,
   toMigrationRecord,
   validateMigrationSql,
   migrationMutex,
@@ -36,10 +38,15 @@ export function createMigrationApplyTool(
     outputSchema: MigrationApplyOutputSchema,
     requiredScopes: ["admin"],
     annotations: write("Migration Apply"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       const releaseLock = await migrationMutex.acquire();
       try {
-        const input = MigrationApplyValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode alias/container/Date/null-sql coercions behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? MigrationApplyCodeModeValidationSchema.parse(params)
+          : MigrationApplyValidationSchema.parse(params);
 
         if (!(await isMigrationTableInitialized(adapter))) {
           return {
@@ -80,10 +87,10 @@ export function createMigrationApplyTool(
              };
           }
           
-          if (existing?.["status"] === "applied") {
+          if (normalizeMigrationRowStatus(existing) === "applied") {
              return {
                success: false,
-               error: `Duplicate migration: SQL matches existing applied migration #${String(existing["id"])} (version: ${rowString(existing, "version")})`,
+               error: `Duplicate migration: SQL matches existing applied migration #${String(existing?.["id"])} (version: ${existing !== undefined ? rowString(existing, "version") : "unknown"})`,
                code: "DUPLICATE_MIGRATION",
                category: "domain",
                recoverable: false,
@@ -91,7 +98,7 @@ export function createMigrationApplyTool(
           }
         }
 
-        // Block duplicate version names to prevent rollback ambiguity, UNLESS it's just 'recorded' or 'failed'
+        // Block duplicate version names to prevent rollback ambiguity, UNLESS it's just 'recorded', 'failed', or 'rolled_back'
         const versionCheck = await adapter.executeReadQuery(
           `SELECT id, status FROM "main"."${MIGRATIONS_TABLE}" WHERE version = ?`,
           [input.version],
@@ -100,10 +107,10 @@ export function createMigrationApplyTool(
 
         if ((versionCheck.rows?.length ?? 0) > 0) {
           const existing = versionCheck.rows?.[0];
-          if (existing?.["status"] === "applied") {
+          if (normalizeMigrationRowStatus(existing) === "applied") {
             return {
               success: false,
-              error: `Duplicate version: '${input.version}' already exists (id=${String(existing?.["id"])}, status=${rowString(existing, "status")}). Use a unique version identifier.`,
+              error: `Duplicate version: '${input.version}' already exists (id=${String(existing?.["id"])}, status=${existing !== undefined ? rowString(existing, "status") : "unknown"}). Use a unique version identifier.`,
               code: "DUPLICATE_VERSION",
             category: "domain",
             recoverable: false,
@@ -112,11 +119,19 @@ export function createMigrationApplyTool(
           existingId = existing ? rowNumber(existing, "id", 0) : undefined;
         }
 
-        const formattedAppliedAt = input.appliedAt ? new Date(input.appliedAt.trim()).toISOString() : undefined;
-        const normalizedSourceSystem = input.sourceSystem?.trim() || undefined;
+        const formattedAppliedAt =
+          input.appliedAt !== undefined && input.appliedAt !== null
+            ? new Date(input.appliedAt.trim()).toISOString()
+            : undefined;
+        const trimmedSource =
+          input.sourceSystem !== undefined && input.sourceSystem !== null
+            ? input.sourceSystem.trim()
+            : "";
+        const normalizedSourceSystem =
+          trimmedSource !== "" ? trimmedSource : undefined;
         
         try {
-          const progress = buildProgressContext(_context);
+          const progress = buildProgressContext(context);
           await sendProgress(
             progress,
             1,

@@ -15,18 +15,12 @@ import {
   MIGRATIONS_TABLE,
   hashMigration,
   isMigrationTableInitialized,
+  normalizeMigrationRowStatus,
   toMigrationRecord,
   validateMigrationSql,
   migrationMutex,
 } from "../helpers.js";
 import { rowNumber, rowString } from "../../../../../utils/row-accessors.js";
-
-const normalizeExistingStatus = (
-  row: Record<string, unknown> | undefined,
-): string =>
-  row !== undefined
-    ? rowString(row, "status").trim().toLowerCase().replace(/[\s-]+/g, "_")
-    : "";
 
 export function createMigrationRecordTool(
   adapter: SqliteAdapter,
@@ -88,7 +82,7 @@ export function createMigrationRecordTool(
             };
           }
           
-          const existingStatus = normalizeExistingStatus(existing);
+          const existingStatus = normalizeMigrationRowStatus(existing);
           if (existingStatus === "applied" || existingStatus === "recorded") {
             return {
               success: false,
@@ -109,7 +103,7 @@ export function createMigrationRecordTool(
         let existingId: number | undefined = undefined;
         if ((versionCheck.rows?.length ?? 0) > 0) {
           const existing = versionCheck.rows?.[0];
-          const existingStatus = normalizeExistingStatus(existing);
+          const existingStatus = normalizeMigrationRowStatus(existing);
           if (existingStatus === "applied" || existingStatus === "recorded") {
             return {
               success: false,

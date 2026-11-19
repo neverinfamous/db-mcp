@@ -18,7 +18,11 @@ import {
   MigrationRecordValidationSchema,
   MigrationRecordCodeModeValidationSchema,
   MigrationApplySchema,
+  MigrationApplyValidationSchema,
+  MigrationApplyCodeModeValidationSchema,
   MigrationRollbackSchema,
+  MigrationRollbackValidationSchema,
+  MigrationRollbackCodeModeValidationSchema,
   MigrationHistorySchema,
   MigrationStatusSchema,
 } from "../../../../src/adapters/sqlite/schemas/migration.js";
@@ -26,6 +30,8 @@ import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
+import { wrapReadonlyGuards } from "../../../../src/adapters/sqlite/tools/codemode-readonly-guards.js";
+import { hashMigration } from "../../../../src/adapters/sqlite/tools/migration/helpers.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -956,6 +962,16 @@ describe("Migration Tools", () => {
       expect(applyJsonSchema.additionalProperties).toBe(false);
       expect(applyJsonSchema.required).toEqual(["version"]);
       expect(rollbackJsonSchema.additionalProperties).toBe(false);
+      expect(
+        (rollbackJsonSchema.properties?.["id"] as { type?: unknown })?.type,
+      ).toBe("integer");
+      expect(
+        (rollbackJsonSchema.properties?.["id"] as { minimum?: unknown })
+          ?.minimum,
+      ).toBe(1);
+      expect(
+        (rollbackJsonSchema.properties?.["dryRun"] as { type?: unknown })?.type,
+      ).toBe("boolean");
 
       const mcpServer = new McpServer({ name: "test", version: "1.0.0" });
       applyErrorPatch(mcpServer);
@@ -1007,6 +1023,21 @@ describe("Migration Tools", () => {
         expect(rollbackTool?.inputSchema.properties).toHaveProperty("id");
         expect(rollbackTool?.inputSchema.properties).toHaveProperty("version");
         expect(rollbackTool?.inputSchema.properties).toHaveProperty("dryRun");
+        expect(
+          (
+            rollbackTool?.inputSchema.properties?.["id"] as {
+              type?: unknown;
+              minimum?: unknown;
+            }
+          )?.type,
+        ).toBe("integer");
+        expect(
+          (
+            rollbackTool?.inputSchema.properties?.["id"] as {
+              minimum?: unknown;
+            }
+          )?.minimum,
+        ).toBe(1);
 
         await client.callTool({
           name: "sqlite_migration_init",
@@ -1236,14 +1267,329 @@ describe("Migration Tools", () => {
         });
         expect(rbBadId.isError).toBe(true);
         expect(getFirstText(rbBadId.content)).toContain("VALIDATION_ERROR");
+
+        // Direct MCP via SDK rejects numeric-string id, string/numeric dryRun, aliases, and invalid id bounds
+        for (const badRbArgs of [
+          { id: "1" },
+          { id: 0 },
+          { id: -1 },
+          { id: 1.5 },
+          { version: "1.0.0-mcp-apply", dryRun: "true" },
+          { version: "1.0.0-mcp-apply", dryRun: "'true'" },
+          { version: "1.0.0-mcp-apply", dryRun: 1 },
+          { migrationId: 1 },
+          { dry_run: true },
+        ]) {
+          const rbSdkErr = await client.callTool({
+            name: "sqlite_migration_rollback",
+            arguments: badRbArgs,
+          });
+          expect(rbSdkErr.isError).toBe(true);
+          expect(getFirstText(rbSdkErr.content)).toContain("VALIDATION_ERROR");
+        }
+
+        // Direct MCP via SDK accepts explicit null optional fields and strips them cleanly
+        const rbNullDryTrue = await client.callTool({
+          name: "sqlite_migration_rollback",
+          arguments: {
+            id: null,
+            version: "1.0.0-mcp-apply",
+            dryRun: true,
+          },
+        });
+        expect(rbNullDryTrue.isError).toBeUndefined();
+        expect(rbNullDryTrue.structuredContent).toMatchObject({
+          success: true,
+          dryRun: true,
+          rollbackSql: "DROP TABLE mcp_app_t;",
+        });
+
+        const rbNullOptDefault = await client.callTool({
+          name: "sqlite_migration_rollback",
+          arguments: {
+            id: null,
+            version: "1.0.0-mcp-apply",
+            dryRun: null,
+          },
+        });
+        expect(rbNullOptDefault.isError).toBeUndefined();
+        expect(rbNullOptDefault.structuredContent).toMatchObject({
+          success: true,
+          dryRun: false,
+          rollbackSql: "DROP TABLE mcp_app_t;",
+          record: { status: "rolled_back" },
+        });
+
+        const rbBothNull = await client.callTool({
+          name: "sqlite_migration_rollback",
+          arguments: { id: null, version: null },
+        });
+        expect(rbBothNull.isError).toBeUndefined();
+        expect(rbBothNull.structuredContent).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+
+        const rbBadVer = await client.callTool({
+          name: "sqlite_migration_rollback",
+          arguments: { version: "bad/ver" },
+        });
+        expect(rbBadVer.isError).toBeUndefined();
+        expect(rbBadVer.structuredContent).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
       } finally {
         await client.close();
         await mcpServer.close();
       }
     });
+
+    it("should isolate Direct MCP vs Code Mode validation, normalize dirty persisted statuses, and preserve readonly guard parity for apply & rollback", async () => {
+      await tools.get("sqlite_migration_init")?.({});
+
+      // Code Mode apply accepts aliases, sql: null fallback, Date appliedAt, and Map/Set containers
+      const cmApply1 = (await codeModeTools.get("sqlite_migration_apply")?.({
+        version: "1.0.0-cm-apply",
+        sql: null,
+        migrationSql: "CREATE TABLE cm_app_1 (id INTEGER PRIMARY KEY) STRICT;",
+        downSql: "DROP TABLE cm_app_1;",
+        origin: "drizzle",
+        appliedAt: new Date("2026-06-01T00:00:00Z"),
+      })) as {
+        success: boolean;
+        record: { id: number; sourceSystem: string; appliedAt: string };
+      };
+      expect(cmApply1.success).toBe(true);
+      expect(cmApply1.record.sourceSystem).toBe("drizzle");
+      expect(cmApply1.record.appliedAt).toBe("2026-06-01T00:00:00.000Z");
+
+      const cmApplyMap = (await codeModeTools.get("sqlite_migration_apply")?.(
+        new Map<string, unknown>([
+          ["version", "1.0.1-cm-map"],
+          ["upSql", "CREATE TABLE cm_app_2 (id INTEGER PRIMARY KEY) STRICT;"],
+          ["undoSql", "DROP TABLE cm_app_2;"],
+        ]),
+      )) as { success: boolean; record: { id: number } };
+      expect(cmApplyMap.success).toBe(true);
+
+      // Code Mode rollback accepts BigInt id, string booleans, aliases, and Map/Set containers
+      const cmRbMap = (await codeModeTools.get("sqlite_migration_rollback")?.(
+        new Map<string, unknown>([
+          ["migration_id", BigInt(cmApply1.record.id)],
+          ["dry_run", "'true'"],
+        ]),
+      )) as { success: boolean; dryRun: boolean; rollbackSql: string };
+      expect(cmRbMap.success).toBe(true);
+      expect(cmRbMap.dryRun).toBe(true);
+      expect(cmRbMap.rollbackSql).toBe("DROP TABLE cm_app_1;");
+
+      const cmRbSet = (await codeModeTools.get("sqlite_migration_rollback")?.(
+        new Set([{ version: "1.0.1-cm-map", dryRun: "false" }]),
+      )) as { success: boolean; dryRun: boolean; record: { status: string } };
+      expect(cmRbSet.success).toBe(true);
+      expect(cmRbSet.dryRun).toBe(false);
+      expect(cmRbSet.record.status).toBe("rolled_back");
+
+      // Direct MCP rejects aliases, sql: null, Date, BigInt, containers, symbols, and own __proto__
+      const symApply: Record<PropertyKey, unknown> = {
+        version: "1.0.2-sym",
+        sql: "CREATE TABLE t_sym (id INT);",
+        [Symbol("dirty")]: true,
+      };
+      const protoApply: Record<string, unknown> = {
+        version: "1.0.2-proto",
+        sql: "CREATE TABLE t_proto (id INT);",
+      };
+      Object.defineProperty(protoApply, "__proto__", {
+        value: { polluted: true },
+        enumerable: true,
+      });
+
+      for (const badDirectApply of [
+        { version: "1.0.2-a", upSql: "CREATE TABLE t_a (id INT);" },
+        { version: "1.0.2-b", query: "CREATE TABLE t_b (id INT);" },
+        { version: "1.0.2-c", migration_sql: "CREATE TABLE t_c (id INT);" },
+        { version: "1.0.2-d", sql: "CREATE TABLE t_d (id INT);", origin: "flyway" },
+        { version: "1.0.2-e", sql: null, migrationSql: "CREATE TABLE t_e (id INT);" },
+        { version: "1.0.2-f", sql: "CREATE TABLE t_f (id INT);", appliedAt: new Date() },
+        new Date(),
+        new Set(["1.0.2"]),
+        new Map([["version", "1.0.2"], ["sql", "CREATE TABLE t_g (id INT);"]]),
+        ["1.0.2"],
+        null,
+        undefined,
+        symApply,
+        protoApply,
+      ]) {
+        const err = (await tools.get("sqlite_migration_apply")?.(
+          badDirectApply,
+        )) as { success: boolean; code: string };
+        expect(err.success).toBe(false);
+        expect(err.code).toBe("VALIDATION_ERROR");
+      }
+
+      const symRb: Record<PropertyKey, unknown> = {
+        id: 1,
+        [Symbol("dirty")]: true,
+      };
+      const protoRb: Record<string, unknown> = { id: 1 };
+      Object.defineProperty(protoRb, "__proto__", {
+        value: { polluted: true },
+        enumerable: true,
+      });
+
+      for (const badDirectRb of [
+        { migrationId: 1 },
+        { migration_id: "1" },
+        { version: "1.0.0-cm-apply", dry_run: true },
+        { id: "1" },
+        { id: 1n },
+        { id: 0 },
+        { id: -0 },
+        { id: -1 },
+        { id: 1.5 },
+        { id: NaN },
+        { id: Infinity },
+        { version: "1.0.0-cm-apply", dryRun: "true" },
+        { version: "1.0.0-cm-apply", dryRun: "'true'" },
+        { version: new Set(["1.0.0-cm-apply"]) },
+        new Date(),
+        new Set([{ id: 1 }]),
+        new Map([["id", 1]]),
+        [1],
+        null,
+        undefined,
+        symRb,
+        protoRb,
+      ]) {
+        const err = (await tools.get("sqlite_migration_rollback")?.(
+          badDirectRb,
+        )) as { success: boolean; code: string };
+        expect(err.success).toBe(false);
+        expect(err.code).toBe("VALIDATION_ERROR");
+      }
+
+      // Schema exports validate Direct MCP vs Code Mode split cleanly
+      expect(() =>
+        MigrationApplyValidationSchema.parse({
+          version: "1.0.3",
+          upSql: "CREATE TABLE t (id INT);",
+        }),
+      ).toThrow();
+      expect(
+        MigrationApplyCodeModeValidationSchema.parse({
+          version: "1.0.3",
+          upSql: "CREATE TABLE t (id INT);",
+        }).sql,
+      ).toBe("CREATE TABLE t (id INT);");
+      expect(() =>
+        MigrationRollbackValidationSchema.parse({ id: "1" }),
+      ).toThrow();
+      expect(
+        MigrationRollbackCodeModeValidationSchema.parse({
+          migration_id: "1",
+          dry_run: "'true'",
+        }),
+      ).toEqual({ id: 1, dryRun: true });
+
+      // Dirty persisted status normalization in apply & rollback
+      const dirtyAppSql = "CREATE TABLE dirty_app (id INT);";
+      await adapter.executeQuery(
+        `INSERT INTO "main"."_mcp_migrations" (version, migration_sql, rollback_sql, migration_hash, source_system, status)
+         VALUES ('1.0.4-dirty-applied', ?, 'DROP TABLE dirty_app;', ?, 'manual', '  APPLIED  ')`,
+        [dirtyAppSql, hashMigration(dirtyAppSql)],
+      );
+      await adapter.executeQuery(
+        `INSERT INTO "main"."_mcp_migrations" (version, migration_sql, rollback_sql, migration_hash, source_system, status)
+         VALUES ('1.0.5-dirty-rb', 'CREATE TABLE dirty_rb (id INT);', 'DROP TABLE dirty_rb;', 'hash_dirty_rb', 'manual', 'ROLLED-BACK')`,
+      );
+      await adapter.executeQuery(
+        `INSERT INTO "main"."_mcp_migrations" (version, migration_sql, rollback_sql, migration_hash, source_system, status)
+         VALUES ('1.0.6-dirty-rec', 'CREATE TABLE dirty_rec (id INT);', 'DROP TABLE dirty_rec;', 'hash_dirty_rec', 'manual', '  RECORDED  ')`,
+      );
+
+      const dupDirtyHash = (await tools.get("sqlite_migration_apply")?.({
+        version: "1.0.4-dirty-applied",
+        sql: dirtyAppSql,
+      })) as { success: boolean; code: string };
+      expect(dupDirtyHash.success).toBe(false);
+      expect(dupDirtyHash.code).toBe("DUPLICATE_MIGRATION");
+
+      const dupDirtyVersion = (await tools.get("sqlite_migration_apply")?.({
+        version: "1.0.4-dirty-applied",
+        sql: "CREATE TABLE dirty_app_other (id INT);",
+      })) as { success: boolean; code: string };
+      expect(dupDirtyVersion.success).toBe(false);
+      expect(dupDirtyVersion.code).toBe("DUPLICATE_VERSION");
+
+      const alreadyDirtyRb = (await tools.get("sqlite_migration_rollback")?.({
+        version: "1.0.5-dirty-rb",
+      })) as { success: boolean; code: string };
+      expect(alreadyDirtyRb.success).toBe(false);
+      expect(alreadyDirtyRb.code).toBe("ALREADY_ROLLED_BACK");
+
+      const recDirtyRb = (await tools.get("sqlite_migration_rollback")?.({
+        version: "1.0.6-dirty-rec",
+        dryRun: true,
+      })) as { success: boolean; dryRun: boolean; rollbackSql: null; warning: string };
+      expect(recDirtyRb.success).toBe(true);
+      expect(recDirtyRb.dryRun).toBe(true);
+      expect(recDirtyRb.rollbackSql).toBeNull();
+      expect(recDirtyRb.warning).toContain("recorded");
+
+      // Code Mode positional & readonly guard parity
+      const roApi = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "migration-part2-ro",
+        scopes: ["read", "write", "admin"],
+        readonly: true,
+      });
+      const roBindings = roApi.createSandboxBindings();
+      wrapReadonlyGuards(roApi, adapter.getToolDefinitions(), roBindings, adapter as never);
+      const roMigration = roApi.migration as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+
+      const roDryOk = await roMigration["rollback"]!(
+        cmApply1.record.id,
+        "'true'",
+      );
+      expect(roDryOk["success"]).toBe(true);
+      expect(roDryOk["dryRun"]).toBe(true);
+
+      const roDryBlocked = await roMigration["undo"]!(
+        "1.0.0-cm-apply",
+        "false",
+      );
+      expect(roDryBlocked["success"]).toBe(false);
+      expect(roDryBlocked["code"]).toBe("CODEMODE_READONLY_VIOLATION");
+
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "migration-part2-cm",
+        scopes: ["read", "write", "admin"],
+      });
+      const cmPosApply = (await api.migration.migrationApply(
+        "1.0.7-cm-pos",
+        "CREATE TABLE t_cm_apply_pos (id INTEGER PRIMARY KEY) STRICT;",
+        "Positional apply",
+        "DROP TABLE t_cm_apply_pos;",
+      )) as { success: boolean; record?: { id: number; status: string } };
+      expect(cmPosApply.success).toBe(true);
+      expect(cmPosApply.record?.status).toBe("applied");
+
+      const cmPosRb = (await api.migration.rollback(
+        cmPosApply.record?.id,
+        false,
+      )) as { success: boolean; record?: { status: string } };
+      expect(cmPosRb.success).toBe(true);
+      expect(cmPosRb.record?.status).toBe("rolled_back");
+    });
   });
 
-  describe("WASM SqliteAdapter MCP parity (init & record)", () => {
+  describe("WASM SqliteAdapter MCP parity (init, record, apply, rollback)", () => {
     let wasmAdapter: SqliteAdapter;
     let mcpServer: McpServer;
     let client: Client;
@@ -1354,6 +1700,121 @@ describe("Migration Tools", () => {
         tableCreated: false,
         existingRecords: 1,
       });
+    });
+
+    it("matches Native behavior for apply, savepoint rollback, dryRun, rollback, and strict Direct MCP validation", async () => {
+      await client.callTool({
+        name: "sqlite_migration_init",
+        arguments: {},
+      });
+
+      const applyOk = await client.callTool({
+        name: "sqlite_migration_apply",
+        arguments: {
+          version: "2.0.0-wasm",
+          sql: "CREATE TABLE wasm_app_t (id INTEGER PRIMARY KEY) STRICT;",
+          rollbackSql: "DROP TABLE wasm_app_t;",
+        },
+      });
+      expect(applyOk.isError).toBeUndefined();
+      expect(applyOk.structuredContent).toMatchObject({
+        success: true,
+        record: {
+          version: "2.0.0-wasm",
+          status: "applied",
+        },
+      });
+
+      const applyFail = await client.callTool({
+        name: "sqlite_migration_apply",
+        arguments: {
+          version: "2.0.1-wasm-fail",
+          sql: "CREATE TABLE wasm_fail_t (id INTEGER PRIMARY KEY) STRICT; INSERT INTO missing_tbl VALUES (1);",
+          rollbackSql: "DROP TABLE IF EXISTS wasm_fail_t;",
+        },
+      });
+      expect(applyFail.isError).toBeUndefined();
+      expect(applyFail.structuredContent).toMatchObject({
+        success: false,
+        code: "MIGRATION_EXECUTION_FAILED",
+      });
+
+      const failTbl = await wasmAdapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'wasm_fail_t'",
+      );
+      expect(failTbl.rows?.length ?? 0).toBe(0);
+
+      const retryOk = await client.callTool({
+        name: "sqlite_migration_apply",
+        arguments: {
+          version: "2.0.1-wasm-fail",
+          sql: "CREATE TABLE wasm_fail_t (id INTEGER PRIMARY KEY) STRICT;",
+        },
+      });
+      expect(retryOk.isError).toBeUndefined();
+      expect(retryOk.structuredContent).toMatchObject({
+        success: true,
+        record: { status: "applied" },
+      });
+
+      const dryRunRb = await client.callTool({
+        name: "sqlite_migration_rollback",
+        arguments: {
+          version: "2.0.1-wasm-fail",
+          dryRun: true,
+        },
+      });
+      expect(dryRunRb.isError).toBeUndefined();
+      expect(dryRunRb.structuredContent).toMatchObject({
+        success: true,
+        dryRun: true,
+        rollbackSql: "DROP TABLE IF EXISTS wasm_fail_t;",
+      });
+
+      const actualRb = await client.callTool({
+        name: "sqlite_migration_rollback",
+        arguments: {
+          version: "2.0.1-wasm-fail",
+          dryRun: false,
+        },
+      });
+      expect(actualRb.isError).toBeUndefined();
+      expect(actualRb.structuredContent).toMatchObject({
+        success: true,
+        dryRun: false,
+        record: { status: "rolled_back" },
+      });
+
+      const alreadyRb = await client.callTool({
+        name: "sqlite_migration_rollback",
+        arguments: { version: "2.0.1-wasm-fail" },
+      });
+      expect(alreadyRb.isError).toBeUndefined();
+      expect(alreadyRb.structuredContent).toMatchObject({
+        success: false,
+        code: "ALREADY_ROLLED_BACK",
+      });
+
+      const badDirectId = await client.callTool({
+        name: "sqlite_migration_rollback",
+        arguments: { id: "1" },
+      });
+      expect(badDirectId.isError).toBe(true);
+      const badDirectIdText =
+        (badDirectId.content[0] as { type: string; text: string })?.text ?? "";
+      expect(badDirectIdText).toContain("VALIDATION_ERROR");
+
+      const badDirectAlias = await client.callTool({
+        name: "sqlite_migration_apply",
+        arguments: {
+          version: "2.0.2-wasm-bad",
+          upSql: "CREATE TABLE wasm_bad_t (id INT);",
+        },
+      });
+      expect(badDirectAlias.isError).toBe(true);
+      const badDirectAliasText =
+        (badDirectAlias.content[0] as { type: string; text: string })?.text ?? "";
+      expect(badDirectAliasText).toContain("VALIDATION_ERROR");
     });
   });
 });

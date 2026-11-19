@@ -9,8 +9,10 @@ import {
   FORBIDDEN_MIGRATION_OWN_KEYS,
   INVALID_MIGRATION_CODE_MODE_INPUT,
   defineCleanMigrationProperty,
+  directMigrationNullToUndefined,
   hasForbiddenMigrationOwnKeys,
   preprocessMigrationRecordDirectInput,
+  preprocessMigrationRollbackDirectInput,
   unwrapMigrationCodeModeContainer,
 } from "./direct-preprocess.js";
 
@@ -139,6 +141,9 @@ export function normalizeMigrationRecordInput(val: unknown): unknown {
 
 export function normalizeMigrationRollbackInput(val: unknown): unknown {
   if (val === null || typeof val !== "object" || Array.isArray(val)) return val;
+  if (hasForbiddenMigrationOwnKeys(val)) {
+    return INVALID_MIGRATION_CODE_MODE_INPUT;
+  }
   const aliasMap: Record<string, string> = {
     migrationId: "id",
     migration_id: "id",
@@ -147,11 +152,14 @@ export function normalizeMigrationRollbackInput(val: unknown): unknown {
   const optionalKnownKeys = new Set(["id", "version", "dryRun"]);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
+    if (FORBIDDEN_MIGRATION_OWN_KEYS.has(k)) {
+      return INVALID_MIGRATION_CODE_MODE_INPUT;
+    }
     if (!(k in aliasMap)) {
       if (optionalKnownKeys.has(k) && v === null) {
         continue;
       }
-      out[k] = v;
+      defineCleanMigrationProperty(out, k, v);
     }
   }
   for (const [k, v] of Object.entries(val)) {
@@ -160,7 +168,7 @@ export function normalizeMigrationRollbackInput(val: unknown): unknown {
       if (v === null) {
         continue;
       }
-      out[canonical] = v;
+      defineCleanMigrationProperty(out, canonical, v);
     }
   }
   return out;
@@ -223,63 +231,120 @@ export const MigrationRecordCodeModeValidationSchema = z.preprocess(
 
 export const MigrationApplySchema = MigrationRecordSchema;
 
-export const MigrationApplyValidationSchema =
+/** Direct MCP handler-side validation schema for `sqlite_migration_apply`. */
+export const MigrationApplyValidationSchema = MigrationRecordValidationSchema;
+
+/** Code Mode handler-side validation schema for `sqlite_migration_apply`. */
+export const MigrationApplyCodeModeValidationSchema =
   MigrationRecordCodeModeValidationSchema;
 
-export const MigrationRollbackSchema = z.object({
-  id: z.preprocess(
-    coerceNumber,
-    z
-      .union([z.number(), z.string()])
-      .refine((v) => v === undefined || typeof v === "number", {
-        message: "Expected number, received string",
-      })
-      .optional()
-      .describe("Migration ID to roll back. Note: Either id or version MUST be provided."),
-  ),
-  version: z
-    .string()
-    .optional()
-    .describe("Migration version to roll back (alternative to id). MUST contain only alphanumeric characters, dots, dashes, or underscores. Note: Either id or version MUST be provided."),
-  dryRun: z.preprocess(
-    coerceBoolean,
-    z.boolean()
-      .optional()
+const refineMigrationRollback = (
+  data: {
+    id?: number | string | undefined;
+    version?: string | undefined;
+    dryRun?: boolean | undefined;
+  },
+  ctx: z.RefinementCtx,
+): void => {
+  if (data.id === undefined && data.version === undefined) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["version"],
+      message: "Either id or version must be provided",
+    });
+  }
+  if (
+    typeof data.id === "number" &&
+    (!Number.isSafeInteger(data.id) || data.id < 1)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["id"],
+      message: "Migration ID must be a positive integer",
+    });
+  }
+  if (data.version !== undefined && !/^[a-zA-Z0-9_.-]+$/.test(data.version)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["version"],
+      message:
+        "Version must contain only alphanumeric characters, dots, dashes, or underscores",
+    });
+  }
+};
+
+// [INVARIANT] Dual-schema MCP registration: keep top-level .strict() ZodObject
+// without Code Mode coercers so tools/list emits integer/string/boolean types accurately
+// and Direct MCP validates literal inputs deterministically.
+export const MigrationRollbackSchema = z
+  .object({
+    id: z
+      .preprocess(
+        directMigrationNullToUndefined,
+        z
+          .number()
+          .int("Migration ID must be a positive integer")
+          .min(1, "Migration ID must be a positive integer")
+          .optional(),
+      )
+      .describe(
+        "Migration ID to roll back. Note: Either id or version MUST be provided.",
+      ),
+    version: z
+      .preprocess(
+        directMigrationNullToUndefined,
+        z
+          .string()
+          .max(100, "Version must be 100 characters or less")
+          .optional(),
+      )
+      .describe(
+        "Migration version to roll back (alternative to id). MUST contain only alphanumeric characters, dots, dashes, or underscores. Note: Either id or version MUST be provided.",
+      ),
+    dryRun: z
+      .preprocess(directMigrationNullToUndefined, z.boolean().optional())
       .describe(
         "If true, return the rollback SQL without executing (default: false)",
       ),
-  ),
-}).strict();
+  })
+  .strict();
 
+const MigrationRollbackDirectPostPreprocessSchema = z
+  .object({
+    id: z.number().int("Migration ID must be a positive integer").min(1, "Migration ID must be a positive integer").optional(),
+    version: z.string().max(100, "Version must be 100 characters or less").optional(),
+    dryRun: z.boolean().optional(),
+  })
+  .strict()
+  .superRefine(refineMigrationRollback);
+
+/** Direct MCP handler-side validation schema for `sqlite_migration_rollback`. */
 export const MigrationRollbackValidationSchema = z.preprocess(
-  normalizeMigrationRollbackInput,
-  MigrationRollbackSchema.superRefine((data, ctx) => {
-    if (data.id === undefined && data.version === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["version"],
-        message: "Either id or version must be provided",
-      });
-    }
-    if (
-      typeof data.id === "number" &&
-      (!Number.isSafeInteger(data.id) || data.id < 1)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["id"],
-        message: "Migration ID must be a positive integer",
-      });
-    }
-    if (data.version !== undefined && !/^[a-zA-Z0-9_.-]+$/.test(data.version)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["version"],
-        message:
-          "Version must contain only alphanumeric characters, dots, dashes, or underscores",
-      });
-    }
-  }),
+  preprocessMigrationRollbackDirectInput,
+  MigrationRollbackDirectPostPreprocessSchema,
+);
+
+const MigrationRollbackCodeModeBaseSchema = z
+  .object({
+    id: z.preprocess(
+      coerceNumber,
+      z
+        .union([z.number(), z.string()])
+        .refine((v) => v === undefined || typeof v === "number", {
+          message: "Expected number, received string",
+        })
+        .optional(),
+    ),
+    version: z.string().max(100, "Version must be 100 characters or less").optional(),
+    dryRun: z.preprocess(coerceBoolean, z.boolean().optional()),
+  })
+  .strict();
+
+/** Code Mode handler-side validation schema for `sqlite_migration_rollback`. */
+export const MigrationRollbackCodeModeValidationSchema = z.preprocess(
+  (val: unknown) =>
+    normalizeMigrationRollbackInput(unwrapMigrationCodeModeContainer(val)),
+  MigrationRollbackCodeModeBaseSchema.superRefine(refineMigrationRollback),
 );
 
 export function normalizeMigrationHistoryInput(val: unknown): unknown {
@@ -385,9 +450,15 @@ export type MigrationApplyInput = z.infer<typeof MigrationApplySchema>;
 export type MigrationApplyValidationInput = z.infer<
   typeof MigrationApplyValidationSchema
 >;
+export type MigrationApplyCodeModeValidationInput = z.infer<
+  typeof MigrationApplyCodeModeValidationSchema
+>;
 export type MigrationRollbackInput = z.infer<typeof MigrationRollbackSchema>;
 export type MigrationRollbackValidationInput = z.infer<
   typeof MigrationRollbackValidationSchema
+>;
+export type MigrationRollbackCodeModeValidationInput = z.infer<
+  typeof MigrationRollbackCodeModeValidationSchema
 >;
 export type MigrationHistoryInput = z.infer<typeof MigrationHistorySchema>;
 export type MigrationHistoryValidationInput = z.infer<

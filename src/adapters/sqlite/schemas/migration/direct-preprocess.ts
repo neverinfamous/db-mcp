@@ -21,10 +21,25 @@ export const INVALID_MIGRATION_RECORD_DIRECT_INPUT = Symbol.for(
   "db-mcp.invalid-migration-record-direct-input",
 );
 
+/** Sentinel emitted when Direct MCP preprocessing rejects non-plain objects or dirty values for `sqlite_migration_rollback`. */
+export const INVALID_MIGRATION_ROLLBACK_DIRECT_INPUT = Symbol.for(
+  "db-mcp.invalid-migration-rollback-direct-input",
+);
+
 /** Sentinel emitted when Code Mode preprocessing rejects dirty containers or invalid objects. */
 export const INVALID_MIGRATION_CODE_MODE_INPUT = Symbol.for(
   "db-mcp.invalid-migration-code-mode-input",
 );
+
+const ROLLBACK_DIRECT_OPTIONAL_KEYS = new Set<string>([
+  "id",
+  "version",
+  "dryRun",
+]);
+
+/** Convert JSON `null` to `undefined` for optional Direct MCP registration slots. */
+export const directMigrationNullToUndefined = (val: unknown): unknown =>
+  val === null ? undefined : val;
 
 export const FORBIDDEN_MIGRATION_OWN_KEYS = new Set<string>([
   "__proto__",
@@ -97,6 +112,7 @@ const copyCleanPlainObject = (
   rawVal: object,
   invalidSentinel: symbol,
   rejectObjectValues: boolean,
+  stripNullKeys?: ReadonlySet<string>,
 ): unknown => {
   if (
     !isPlainZeroArgObject(rawVal) ||
@@ -114,6 +130,9 @@ const copyCleanPlainObject = (
         : typeof v === "symbol" || typeof v === "function")
     ) {
       return invalidSentinel;
+    }
+    if (stripNullKeys?.has(k) && (v === null || v === undefined)) {
+      continue;
     }
     defineCleanMigrationProperty(clean, k, v);
   }
@@ -179,7 +198,7 @@ export const preprocessMigrationInitCodeModeInput = (
   return copyCleanPlainObject(rawVal, INVALID_MIGRATION_CODE_MODE_INPUT, false);
 };
 
-/** Direct MCP preprocessor for `sqlite_migration_record`. */
+/** Direct MCP preprocessor for `sqlite_migration_record` and `sqlite_migration_apply`. */
 export const preprocessMigrationRecordDirectInput = (
   rawVal: unknown,
 ): unknown => {
@@ -190,6 +209,21 @@ export const preprocessMigrationRecordDirectInput = (
     rawVal,
     INVALID_MIGRATION_RECORD_DIRECT_INPUT,
     true,
+  );
+};
+
+/** Direct MCP preprocessor for `sqlite_migration_rollback`. */
+export const preprocessMigrationRollbackDirectInput = (
+  rawVal: unknown,
+): unknown => {
+  if (typeof rawVal !== "object" || rawVal === null) {
+    return INVALID_MIGRATION_ROLLBACK_DIRECT_INPUT;
+  }
+  return copyCleanPlainObject(
+    rawVal,
+    INVALID_MIGRATION_ROLLBACK_DIRECT_INPUT,
+    true,
+    ROLLBACK_DIRECT_OPTIONAL_KEYS,
   );
 };
 

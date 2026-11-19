@@ -14,6 +14,7 @@ import {
 describe("Migration Tools Edge Cases", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -23,11 +24,16 @@ describe("Migration Tools Edge Cases", () => {
     });
 
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = { ...context, isCodeMode: true };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
@@ -286,8 +292,41 @@ describe("Migration Tools Edge Cases", () => {
       expect(row.rows?.[0]?.["rollback_sql"]).toBe("DROP TABLE rerecord_test");
     });
 
-    it("should accept snake_case and alias parameters in migrationApply and migrationRollback", async () => {
-      const applied = (await tools.get("sqlite_migration_apply")?.({
+    it("should accept snake_case and alias parameters in Code Mode while rejecting them in Direct MCP for migrationApply and migrationRollback", async () => {
+      // Direct MCP rejects snake_case aliases and string-to-number/boolean coercions
+      for (const badDirectApply of [
+        {
+          version: "1.0.0-direct-snake",
+          migration_sql: "CREATE TABLE direct_snake_t (id INT PRIMARY KEY)",
+        },
+        {
+          version: "1.0.0-direct-origin",
+          sql: "CREATE TABLE direct_origin_t (id INT PRIMARY KEY)",
+          origin: "ci",
+        },
+      ]) {
+        const directApplyErr = (await tools.get("sqlite_migration_apply")?.(
+          badDirectApply,
+        )) as { success: boolean; code: string };
+        expect(directApplyErr.success).toBe(false);
+        expect(directApplyErr.code).toBe("VALIDATION_ERROR");
+      }
+
+      for (const badDirectRollback of [
+        { migration_id: "1", dry_run: "true" },
+        { migrationId: 1, dryRun: true },
+        { id: "1" },
+        { version: "1.0.0-snake", dryRun: "true" },
+      ]) {
+        const directRbErr = (await tools.get("sqlite_migration_rollback")?.(
+          badDirectRollback,
+        )) as { success: boolean; code: string };
+        expect(directRbErr.success).toBe(false);
+        expect(directRbErr.code).toBe("VALIDATION_ERROR");
+      }
+
+      // Code Mode accepts snake_case, aliases, and numeric/boolean string coercions
+      const applied = (await codeModeTools.get("sqlite_migration_apply")?.({
         version: "1.0.0-snake",
         migration_sql: "CREATE TABLE snake_t (id INT PRIMARY KEY)",
         rollback_sql: "DROP TABLE snake_t",
@@ -309,7 +348,7 @@ describe("Migration Tools Edge Cases", () => {
       expect(applied.record.appliedBy).toBe("bot");
       expect(applied.record.appliedAt).toBe("2026-01-15T10:00:00.000Z");
 
-      const dryRunResult = (await tools.get("sqlite_migration_rollback")?.({
+      const dryRunResult = (await codeModeTools.get("sqlite_migration_rollback")?.({
         migration_id: "1",
         dry_run: "true",
       })) as {
@@ -321,7 +360,7 @@ describe("Migration Tools Edge Cases", () => {
       expect(dryRunResult.dryRun).toBe(true);
       expect(dryRunResult.rollbackSql).toBe("DROP TABLE snake_t");
 
-      const nullVersionDryRun = (await tools.get("sqlite_migration_rollback")?.({
+      const nullVersionDryRun = (await codeModeTools.get("sqlite_migration_rollback")?.({
         id: null,
         migrationId: 1,
         version: null,
@@ -336,29 +375,34 @@ describe("Migration Tools Edge Cases", () => {
       expect(nullVersionDryRun.dryRun).toBe(true);
       expect(nullVersionDryRun.rollbackSql).toBe("DROP TABLE snake_t");
 
-      const bothNullRes = (await tools.get("sqlite_migration_rollback")?.({
-        id: null,
-        version: null,
-      })) as {
-        success: boolean;
-        code: string;
-        error: string;
-      };
-      expect(bothNullRes.success).toBe(false);
-      expect(bothNullRes.code).toBe("VALIDATION_ERROR");
-      expect(bothNullRes.error).toContain("Either id or version must be provided");
-    });
-
-    it("should reject non-positive, float, or hex id in migrationRollback", async () => {
-      for (const badId of [0, -1, 1.5, "0x10", "Infinity"]) {
-        const res = (await tools.get("sqlite_migration_rollback")?.({
-          id: badId,
+      // Both Direct MCP and Code Mode strip explicit nulls on id/version and reject empty selector
+      for (const targetMap of [tools, codeModeTools]) {
+        const bothNullRes = (await targetMap.get("sqlite_migration_rollback")?.({
+          id: null,
+          version: null,
         })) as {
           success: boolean;
           code: string;
+          error: string;
         };
-        expect(res.success).toBe(false);
-        expect(res.code).toBe("VALIDATION_ERROR");
+        expect(bothNullRes.success).toBe(false);
+        expect(bothNullRes.code).toBe("VALIDATION_ERROR");
+        expect(bothNullRes.error).toContain("Either id or version must be provided");
+      }
+    });
+
+    it("should reject non-positive, float, or hex id in migrationRollback across Direct MCP and Code Mode", async () => {
+      for (const targetMap of [tools, codeModeTools]) {
+        for (const badId of [0, -0, -1, 1.5, NaN, "0x10", "Infinity"]) {
+          const res = (await targetMap.get("sqlite_migration_rollback")?.({
+            id: badId,
+          })) as {
+            success: boolean;
+            code: string;
+          };
+          expect(res.success).toBe(false);
+          expect(res.code).toBe("VALIDATION_ERROR");
+        }
       }
     });
 
