@@ -12,6 +12,8 @@ export {
   MigrationInitCodeModeValidationSchema,
   MigrationStatusSchema,
   type MigrationStatusInput,
+  MigrationStatusValidationSchema,
+  MigrationStatusCodeModeValidationSchema,
 } from "./outputs-and-helpers.js";
 export {
   MigrationRecordSchema,
@@ -32,9 +34,13 @@ export {
   type MigrationRollbackValidationInput,
   MigrationRollbackCodeModeValidationSchema,
   type MigrationRollbackCodeModeValidationInput,
+} from "./inputs.js";
+export {
   MigrationHistorySchema,
   type MigrationHistoryInput,
   MigrationHistoryValidationSchema,
   type MigrationHistoryValidationInput,
-} from "./inputs.js";
+  MigrationHistoryCodeModeValidationSchema,
+  type MigrationHistoryCodeModeValidationInput,
+} from "./history-input.js";
 

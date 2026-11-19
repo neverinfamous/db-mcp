@@ -7,9 +7,15 @@ import { readOnly } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import {
   MigrationStatusSchema,
+  MigrationStatusValidationSchema,
+  MigrationStatusCodeModeValidationSchema,
   MigrationStatusOutputSchema,
 } from "../../../schemas/migration.js";
-import { MIGRATIONS_TABLE, isMigrationTableInitialized } from "../helpers.js";
+import {
+  MIGRATIONS_TABLE,
+  isMigrationTableInitialized,
+  normalizeMigrationStatus,
+} from "../helpers.js";
 import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
 
 export function createMigrationStatusTool(
@@ -24,9 +30,16 @@ export function createMigrationStatusTool(
     outputSchema: MigrationStatusOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Migration Status"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        MigrationStatusSchema.parse(params ?? {});
+        // [INVARIANT] Gate Code Mode container unwrapping behind
+        // context.isCodeMode === true so Direct MCP validates literal plain objects strictly.
+        const isCodeMode = context.isCodeMode === true;
+        if (isCodeMode) {
+          MigrationStatusCodeModeValidationSchema.parse(params);
+        } else {
+          MigrationStatusValidationSchema.parse(params);
+        }
         const initialized = await isMigrationTableInitialized(adapter);
 
         if (!initialized) {
@@ -62,24 +75,21 @@ export function createMigrationStatusTool(
           failed: 0,
         };
         for (const row of countsResult.rows ?? []) {
-          const status = rowString(row, "status")
-            .trim()
-            .toLowerCase()
-            .replace(/[\s-]+/g, "_");
+          const status = normalizeMigrationStatus(rowString(row, "status"));
           const cnt = Number(row["cnt"]);
           counts.total += cnt;
           if (status === "applied") counts.applied += cnt;
           else if (status === "recorded") counts.recorded += cnt;
-          else if (status === "rolled_back" || status === "rolledback") {
+          else if (status === "rolled_back") {
             counts.rolledBack += cnt;
           } else if (status === "failed") counts.failed += cnt;
         }
 
         const systemsResult = await adapter.executeReadQuery(
-          `SELECT DISTINCT trim(source_system) AS source_system FROM "main"."${MIGRATIONS_TABLE}" WHERE source_system IS NOT NULL AND trim(source_system) != '' ORDER BY source_system LIMIT 50`,
+          `SELECT DISTINCT trim(source_system, ' ' || char(9) || char(10) || char(13)) AS trimmed_source FROM "main"."${MIGRATIONS_TABLE}" WHERE source_system IS NOT NULL AND trim(source_system, ' ' || char(9) || char(10) || char(13)) != '' ORDER BY trimmed_source LIMIT 50`,
         );
         const sourceSystems = (systemsResult.rows ?? []).map(
-          (r) => rowString(r, "source_system"),
+          (r) => rowString(r, "trimmed_source"),
         );
 
         return {

@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
   coerceBoolean,
-  coerceEnumValues,
   coerceNumber,
   isValidTimestampString,
 } from "./outputs-and-helpers.js";
@@ -347,94 +346,6 @@ export const MigrationRollbackCodeModeValidationSchema = z.preprocess(
   MigrationRollbackCodeModeBaseSchema.superRefine(refineMigrationRollback),
 );
 
-export function normalizeMigrationHistoryInput(val: unknown): unknown {
-  if (val === null || val === undefined) return {};
-  if (typeof val !== "object" || Array.isArray(val)) return val;
-  const aliasMap: Record<string, string> = {
-    source_system: "sourceSystem",
-    source: "sourceSystem",
-    origin: "sourceSystem",
-    system: "sourceSystem",
-    maxResults: "limit",
-    max_results: "limit",
-    maxRows: "limit",
-    max_rows: "limit",
-    topK: "limit",
-    top_k: "limit",
-    pageSize: "limit",
-    page_size: "limit",
-    pageOffset: "offset",
-    page_offset: "offset",
-    skip: "offset",
-  };
-  const optionalKnownKeys = new Set([
-    "status",
-    "sourceSystem",
-    "limit",
-    "offset",
-    "compact",
-  ]);
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(val)) {
-    if (!(k in aliasMap)) {
-      if (optionalKnownKeys.has(k) && v === null) {
-        continue;
-      }
-      out[k] = v;
-    }
-  }
-  for (const [k, v] of Object.entries(val)) {
-    const canonical = aliasMap[k];
-    if (canonical !== undefined && out[canonical] === undefined) {
-      if (v === null) {
-        continue;
-      }
-      out[canonical] = v;
-    }
-  }
-  return out;
-}
-
-// [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({})
-// so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
-export const MigrationHistorySchema = z
-  .object({
-    status: z
-      .preprocess(
-        coerceEnumValues(["applied", "recorded", "rolled_back", "failed"]),
-        z.enum(["applied", "recorded", "rolled_back", "failed"]).optional(),
-      )
-      .describe("Filter by status"),
-    sourceSystem: z
-      .string()
-      .max(50, "Source system filter must be 50 characters or less")
-      .optional()
-      .describe("Filter by source system"),
-    limit: z
-      .preprocess(
-        coerceNumber,
-        z.number().int().min(1).max(1000).optional(),
-      )
-      .describe("Maximum records to return (default: 50)"),
-    offset: z
-      .preprocess(
-        coerceNumber,
-        z.number().int().min(0).optional(),
-      )
-      .describe("Offset for pagination (default: 0)"),
-    compact: z
-      .preprocess(coerceBoolean, z.boolean().optional())
-      .describe(
-        "Omit migrationHash and sourceSystem from records to reduce payload (default: false)",
-      ),
-  })
-  .strict();
-
-export const MigrationHistoryValidationSchema = z.preprocess(
-  normalizeMigrationHistoryInput,
-  MigrationHistorySchema,
-);
-
 // =============================================================================
 // Types
 // =============================================================================
@@ -459,8 +370,4 @@ export type MigrationRollbackValidationInput = z.infer<
 >;
 export type MigrationRollbackCodeModeValidationInput = z.infer<
   typeof MigrationRollbackCodeModeValidationSchema
->;
-export type MigrationHistoryInput = z.infer<typeof MigrationHistorySchema>;
-export type MigrationHistoryValidationInput = z.infer<
-  typeof MigrationHistoryValidationSchema
 >;

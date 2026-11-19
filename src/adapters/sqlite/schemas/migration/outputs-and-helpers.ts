@@ -3,6 +3,8 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
   preprocessMigrationInitCodeModeInput,
   preprocessMigrationInitDirectInput,
+  preprocessMigrationStatusCodeModeInput,
+  preprocessMigrationStatusDirectInput,
 } from "./direct-preprocess.js";
 
 export const coerceEnumValues =
@@ -180,6 +182,18 @@ export const MigrationInitCodeModeValidationSchema = z.preprocess(
 
 export const MigrationStatusSchema = z.object({}).strict();
 export type MigrationStatusInput = z.infer<typeof MigrationStatusSchema>;
+
+/** Direct MCP handler-side validation schema for `sqlite_migration_status`. */
+export const MigrationStatusValidationSchema = z.preprocess(
+  preprocessMigrationStatusDirectInput,
+  MigrationStatusSchema,
+);
+
+/** Code Mode handler-side validation schema for `sqlite_migration_status`. */
+export const MigrationStatusCodeModeValidationSchema = z.preprocess(
+  preprocessMigrationStatusCodeModeInput,
+  MigrationStatusSchema,
+);
 
 export function isValidTimestampString(val: string): boolean {
   const trimmed = val.trim();

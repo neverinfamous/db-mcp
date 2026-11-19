@@ -8,6 +8,7 @@ import { formatHandlerError, ConfigurationError } from "../../../../../utils/err
 import {
   MigrationHistorySchema,
   MigrationHistoryValidationSchema,
+  MigrationHistoryCodeModeValidationSchema,
   MigrationHistoryOutputSchema,
 } from "../../../schemas/migration.js";
 import {
@@ -28,10 +29,15 @@ export function createMigrationHistoryTool(
     outputSchema: MigrationHistoryOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Migration History"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
         const queryParams: unknown[] = [];
-        const input = MigrationHistoryValidationSchema.parse(params ?? {});
+        // [INVARIANT] Gate Code Mode alias/container/string/BigInt coercions behind
+        // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? MigrationHistoryCodeModeValidationSchema.parse(params)
+          : MigrationHistoryValidationSchema.parse(params);
         if (!(await isMigrationTableInitialized(adapter))) {
           return formatHandlerError(
             new ConfigurationError(
@@ -59,7 +65,9 @@ export function createMigrationHistoryTool(
           }
         }
         if (input.sourceSystem !== undefined) {
-          conditions.push("trim(source_system) = ?");
+          conditions.push(
+            "trim(source_system, ' ' || char(9) || char(10) || char(13)) = ?",
+          );
           queryParams.push(input.sourceSystem.trim());
         }
 
@@ -72,9 +80,9 @@ export function createMigrationHistoryTool(
           countQuery,
           queryParams,
         );
-        const total = countResult.rows?.[0]?.["cnt"] != null 
-          ? Number(countResult.rows[0]["cnt"]) 
-          : 0;
+        const rawCount = countResult.rows?.[0]?.["cnt"];
+        const total =
+          rawCount !== undefined && rawCount !== null ? Number(rawCount) : 0;
 
         const query = `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at FROM "main"."${MIGRATIONS_TABLE}"${baseWhere} ORDER BY id DESC LIMIT ? OFFSET ?`;
         queryParams.push(limit, offset);
@@ -87,7 +95,7 @@ export function createMigrationHistoryTool(
           const row = rows[i];
           if (row) {
             const rec = toMigrationRecord(row);
-            if (input.compact) {
+            if (input.compact === true) {
               // Compact mode omits migrationHash and sourceSystem
               outputRecords.push({
                 id: rec.id,

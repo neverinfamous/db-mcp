@@ -24,7 +24,11 @@ import {
   MigrationRollbackValidationSchema,
   MigrationRollbackCodeModeValidationSchema,
   MigrationHistorySchema,
+  MigrationHistoryValidationSchema,
+  MigrationHistoryCodeModeValidationSchema,
   MigrationStatusSchema,
+  MigrationStatusValidationSchema,
+  MigrationStatusCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/migration.js";
 import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
@@ -746,7 +750,7 @@ describe("Migration Tools", () => {
       expect(result.total).toBe(5);
     });
 
-    it("should expose MCP JSON Schema properties in tools/list, handle undefined params, and remain idempotent after SDK pre-parse", async () => {
+    it("should expose MCP JSON Schema properties in tools/list, isolate Direct MCP vs Code Mode for history and status, and remain idempotent after SDK pre-parse", async () => {
       expect(MigrationHistorySchema._zod.def.type).toBe("object");
       expect(MigrationStatusSchema._zod.def.type).toBe("object");
 
@@ -764,8 +768,18 @@ describe("Migration Tools", () => {
           "offset" in historyJsonSchema.properties &&
           "compact" in historyJsonSchema.properties,
       ).toBe(true);
+      expect(
+        (historyJsonSchema.properties?.["limit"] as { type?: unknown })?.type,
+      ).toBe("integer");
+      expect(
+        (historyJsonSchema.properties?.["offset"] as { type?: unknown })?.type,
+      ).toBe("integer");
+      expect(
+        (historyJsonSchema.properties?.["compact"] as { type?: unknown })?.type,
+      ).toBe("boolean");
 
       const mcpServer = new McpServer({ name: "test", version: "1.0.0" });
+      applyErrorPatch(mcpServer);
       adapter.registerTools(mcpServer, {
         raw: "migration,-codemode",
         rules: [{ type: "exclude", target: "codemode", isGroup: true }],
@@ -798,18 +812,83 @@ describe("Migration Tools", () => {
             "offset" in historyProps &&
             "compact" in historyProps,
         ).toBe(true);
+        expect(
+          (historyProps?.["limit"] as { type?: unknown })?.type,
+        ).toBe("integer");
+        expect(
+          (historyProps?.["compact"] as { type?: unknown })?.type,
+        ).toBe("boolean");
         expect(statusTool?.inputSchema.additionalProperties).toBe(false);
+
+        await client.callTool({
+          name: "sqlite_migration_init",
+          arguments: {},
+        });
+        await client.callTool({
+          name: "sqlite_migration_apply",
+          arguments: {
+            version: "1.0.0-sdk-hist",
+            sql: "CREATE TABLE hist_sdk (id INTEGER PRIMARY KEY) STRICT;",
+            sourceSystem: "agent",
+          },
+        });
+
+        // SDK Direct MCP accepts explicit null on all optional history fields
+        const sdkNullOpts = await client.callTool({
+          name: "sqlite_migration_history",
+          arguments: {
+            status: null,
+            sourceSystem: null,
+            limit: null,
+            offset: null,
+            compact: null,
+          },
+        });
+        expect(sdkNullOpts.isError).toBeUndefined();
+        expect(sdkNullOpts.structuredContent).toMatchObject({
+          success: true,
+          total: 1,
+          limit: 50,
+          offset: 0,
+        });
+
+        // SDK Direct MCP strictly rejects aliases, string coercions, fuzzy statuses, and extra fields
+        for (const badSdkArgs of [
+          { status: "rolledBack" },
+          { status: "applied " },
+          { limit: "10" },
+          { offset: "0" },
+          { compact: "true" },
+          { source_system: "agent" },
+          { maxResults: 5 },
+          { skip: 0 },
+          { limit: 0 },
+          { limit: 1001 },
+          { offset: -1 },
+          { extra: true },
+        ]) {
+          const errRes = await client.callTool({
+            name: "sqlite_migration_history",
+            arguments: badSdkArgs,
+          });
+          expect(errRes.isError).toBe(true);
+          const errText =
+            (errRes.content[0] as { type: string; text: string })?.text ?? "";
+          expect(errText).toContain("VALIDATION_ERROR");
+        }
+
+        const badStatusSdk = await client.callTool({
+          name: "sqlite_migration_status",
+          arguments: { extra: true },
+        });
+        expect(badStatusSdk.isError).toBe(true);
+        const badStatusText =
+          (badStatusSdk.content[0] as { type: string; text: string })?.text ?? "";
+        expect(badStatusText).toContain("VALIDATION_ERROR");
       } finally {
         await client.close();
         await mcpServer.close();
       }
-
-      await tools.get("sqlite_migration_init")?.({});
-      await tools.get("sqlite_migration_apply")?.({
-        version: "1.0.0",
-        migrationSql: "CREATE TABLE hist_undef (id INTEGER PRIMARY KEY)",
-        sourceSystem: "agent",
-      });
 
       const undefRes = (await tools.get("sqlite_migration_history")?.(
         undefined,
@@ -819,6 +898,15 @@ describe("Migration Tools", () => {
       };
       expect(undefRes.success).toBe(true);
       expect(undefRes.total).toBe(1);
+
+      const nullRes = (await tools.get("sqlite_migration_history")?.(
+        null,
+      )) as {
+        success: boolean;
+        total: number;
+      };
+      expect(nullRes.success).toBe(true);
+      expect(nullRes.total).toBe(1);
 
       const preParsed = MigrationHistorySchema.parse({
         status: "applied",
@@ -838,6 +926,178 @@ describe("Migration Tools", () => {
       expect(preParsedRes.total).toBe(1);
       expect(preParsedRes.records[0]).not.toHaveProperty("migrationHash");
       expect(preParsedRes.records[0]).not.toHaveProperty("sourceSystem");
+
+      // Direct MCP handler rejects containers, Date, primitives, symbols, own __proto__, and non-plain objects
+      const symHist: Record<PropertyKey, unknown> = {
+        limit: 5,
+        [Symbol("dirty")]: true,
+      };
+      const protoHist: Record<string, unknown> = { limit: 5 };
+      Object.defineProperty(protoHist, "__proto__", {
+        value: { polluted: true },
+        enumerable: true,
+      });
+      const inheritedHist = Object.assign(
+        Object.create({ inherited: true }) as Record<string, unknown>,
+        { limit: 5 },
+      );
+
+      for (const badDirectHist of [
+        new Date(),
+        new Set([{ compact: true }]),
+        new Map([["limit", 5]]),
+        [5],
+        "applied",
+        5,
+        symHist,
+        protoHist,
+        inheritedHist,
+        { limit: 5n },
+        { offset: 1n },
+        { limit: "5" },
+        { compact: "true" },
+        { status: "rolledBack" },
+        { source_system: "agent" },
+      ]) {
+        const err = (await tools.get("sqlite_migration_history")?.(
+          badDirectHist,
+        )) as { success: boolean; code: string };
+        expect(err.success).toBe(false);
+        expect(err.code).toBe("VALIDATION_ERROR");
+      }
+
+      const symStatus: Record<PropertyKey, unknown> = {
+        [Symbol("dirty")]: true,
+      };
+      const protoStatus: Record<string, unknown> = {};
+      Object.defineProperty(protoStatus, "__proto__", {
+        value: { polluted: true },
+        enumerable: true,
+      });
+      const inheritedStatus = Object.create({ inherited: true }) as Record<
+        string,
+        unknown
+      >;
+
+      for (const badDirectStatus of [
+        new Date(),
+        new Set(),
+        new Set([1]),
+        new Map(),
+        new Map([["extra", 1]]),
+        [],
+        "status",
+        symStatus,
+        protoStatus,
+        inheritedStatus,
+        { extra: true },
+      ]) {
+        const err = (await tools.get("sqlite_migration_status")?.(
+          badDirectStatus,
+        )) as { success: boolean; code: string };
+        expect(err.success).toBe(false);
+        expect(err.code).toBe("VALIDATION_ERROR");
+      }
+
+      // Code Mode accepts Map/Set containers, aliases, BigInt, string coercions, and rejects dirty containers
+      const cmHistMap = (await codeModeTools.get("sqlite_migration_history")?.(
+        new Map<string, unknown>([
+          ["origin", "agent"],
+          ["maxResults", 5n],
+          ["compact", "'true'"],
+        ]),
+      )) as {
+        success: boolean;
+        total: number;
+        limit: number;
+        records: Record<string, unknown>[];
+      };
+      expect(cmHistMap.success).toBe(true);
+      expect(cmHistMap.total).toBe(1);
+      expect(cmHistMap.limit).toBe(5);
+      expect(cmHistMap.records[0]).not.toHaveProperty("migrationHash");
+
+      const cmHistSet = (await codeModeTools.get("sqlite_migration_history")?.(
+        new Set([{ status: "APPLIED", skip: "0" }]),
+      )) as { success: boolean; total: number; offset: number };
+      expect(cmHistSet.success).toBe(true);
+      expect(cmHistSet.total).toBe(1);
+      expect(cmHistSet.offset).toBe(0);
+
+      const cmStatusSet = (await codeModeTools.get("sqlite_migration_status")?.(
+        new Set(),
+      )) as { success: boolean; initialized: boolean };
+      expect(cmStatusSet.success).toBe(true);
+      expect(cmStatusSet.initialized).toBe(true);
+
+      const cmStatusNonEmptySetErr = (await codeModeTools.get(
+        "sqlite_migration_status",
+      )?.(new Set(["extra"]))) as { success: boolean; code: string };
+      expect(cmStatusNonEmptySetErr.success).toBe(false);
+      expect(cmStatusNonEmptySetErr.code).toBe("VALIDATION_ERROR");
+
+      const cmStatusNonEmptyMapErr = (await codeModeTools.get(
+        "sqlite_migration_status",
+      )?.(new Map([["extra", 1]]))) as { success: boolean; code: string };
+      expect(cmStatusNonEmptyMapErr.success).toBe(false);
+      expect(cmStatusNonEmptyMapErr.code).toBe("VALIDATION_ERROR");
+
+      const dirtyHistSet = Object.assign(new Set([{ compact: true }]), {
+        dirty: true,
+      });
+      const dirtyHistErr = (await codeModeTools.get(
+        "sqlite_migration_history",
+      )?.(dirtyHistSet)) as { success: boolean; code: string };
+      expect(dirtyHistErr.success).toBe(false);
+      expect(dirtyHistErr.code).toBe("VALIDATION_ERROR");
+
+      // Schema exports validate Direct vs Code Mode split cleanly
+      expect(() =>
+        MigrationHistoryValidationSchema.parse({ maxResults: 5 }),
+      ).toThrow();
+      expect(
+        MigrationHistoryCodeModeValidationSchema.parse(
+          new Map<string, unknown>([
+            ["maxResults", "5"],
+            ["compact", "true"],
+          ]),
+        ),
+      ).toEqual({ limit: 5, compact: true });
+      expect(() =>
+        MigrationStatusValidationSchema.parse(new Set()),
+      ).toThrow();
+      expect(MigrationStatusCodeModeValidationSchema.parse(new Set())).toEqual(
+        {},
+      );
+
+      // Code Mode API positional and container parity
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "migration-part3-cm",
+        scopes: ["read", "write", "admin"],
+      });
+      const apiHist = (await api.migration.migrationHistory(
+        "agent",
+        "applied",
+        5n,
+        0,
+        true,
+      )) as { success: boolean; total: number };
+      expect(apiHist.success).toBe(true);
+      expect(apiHist.total).toBe(1);
+
+      const apiHistSet = (await api.migration.migrationHistory(
+        new Set([{ compact: true }]),
+      )) as { success: boolean; total: number };
+      expect(apiHistSet.success).toBe(true);
+      expect(apiHistSet.total).toBe(1);
+
+      const apiStatus = (await api.migration.migrationStatus(new Set())) as {
+        success: boolean;
+        initialized: boolean;
+      };
+      expect(apiStatus.success).toBe(true);
+      expect(apiStatus.initialized).toBe(true);
     });
   });
 
@@ -1815,6 +2075,128 @@ describe("Migration Tools", () => {
       const badDirectAliasText =
         (badDirectAlias.content[0] as { type: string; text: string })?.text ?? "";
       expect(badDirectAliasText).toContain("VALIDATION_ERROR");
+    });
+
+    it("matches Native behavior for migration_history and migration_status including strict Direct MCP validation", async () => {
+      // Uninitialized state
+      const preInitStatus = await client.callTool({
+        name: "sqlite_migration_status",
+        arguments: {},
+      });
+      expect(preInitStatus.isError).toBeUndefined();
+      expect(preInitStatus.structuredContent).toMatchObject({
+        success: true,
+        initialized: false,
+        latestVersion: null,
+        counts: { total: 0, applied: 0, recorded: 0, rolledBack: 0, failed: 0 },
+        sourceSystems: [],
+      });
+
+      const preInitHistory = await client.callTool({
+        name: "sqlite_migration_history",
+        arguments: {},
+      });
+      expect(preInitHistory.isError).toBeUndefined();
+      expect(preInitHistory.structuredContent).toMatchObject({
+        success: false,
+        code: "MIGRATION_NOT_INITIALIZED",
+      });
+
+      await client.callTool({
+        name: "sqlite_migration_init",
+        arguments: {},
+      });
+
+      await client.callTool({
+        name: "sqlite_migration_apply",
+        arguments: {
+          version: "3.0.0-wasm-h1",
+          sql: "CREATE TABLE wasm_h1 (id INTEGER PRIMARY KEY) STRICT;",
+          rollbackSql: "DROP TABLE wasm_h1;",
+          sourceSystem: "agent",
+          appliedAt: "2026-02-01T10:00:00Z",
+        },
+      });
+      await client.callTool({
+        name: "sqlite_migration_record",
+        arguments: {
+          version: "3.0.1-wasm-h2",
+          sql: "CREATE TABLE wasm_h2 (id INTEGER PRIMARY KEY) STRICT;",
+          sourceSystem: "  prisma  ",
+          appliedAt: "2026-02-02T10:00:00Z",
+        },
+      });
+      await client.callTool({
+        name: "sqlite_migration_rollback",
+        arguments: { version: "3.0.0-wasm-h1" },
+      });
+
+      const statusOk = await client.callTool({
+        name: "sqlite_migration_status",
+        arguments: {},
+      });
+      expect(statusOk.isError).toBeUndefined();
+      expect(statusOk.structuredContent).toMatchObject({
+        success: true,
+        initialized: true,
+        latestVersion: "3.0.1-wasm-h2",
+        latestAppliedAt: "2026-02-02T10:00:00.000Z",
+        counts: { total: 2, applied: 0, recorded: 1, rolledBack: 1, failed: 0 },
+        sourceSystems: ["agent", "prisma"],
+      });
+
+      const histFiltered = await client.callTool({
+        name: "sqlite_migration_history",
+        arguments: {
+          status: "rolled_back",
+          sourceSystem: "agent",
+          compact: true,
+        },
+      });
+      expect(histFiltered.isError).toBeUndefined();
+      expect(histFiltered.structuredContent).toMatchObject({
+        success: true,
+        total: 1,
+        limit: 50,
+        offset: 0,
+      });
+      const histRecords = (
+        histFiltered.structuredContent as {
+          records: Record<string, unknown>[];
+        }
+      ).records;
+      expect(histRecords).toHaveLength(1);
+      expect(histRecords[0]).not.toHaveProperty("migrationHash");
+      expect(histRecords[0]).not.toHaveProperty("sourceSystem");
+
+      // Strict Direct MCP rejection on WASM
+      const badHistAlias = await client.callTool({
+        name: "sqlite_migration_history",
+        arguments: { source_system: "agent" },
+      });
+      expect(badHistAlias.isError).toBe(true);
+      expect(
+        (badHistAlias.content[0] as { type: string; text: string })?.text ?? "",
+      ).toContain("VALIDATION_ERROR");
+
+      const badHistType = await client.callTool({
+        name: "sqlite_migration_history",
+        arguments: { limit: "10" },
+      });
+      expect(badHistType.isError).toBe(true);
+      expect(
+        (badHistType.content[0] as { type: string; text: string })?.text ?? "",
+      ).toContain("VALIDATION_ERROR");
+
+      const badStatusExtra = await client.callTool({
+        name: "sqlite_migration_status",
+        arguments: { extra: 1 },
+      });
+      expect(badStatusExtra.isError).toBe(true);
+      expect(
+        (badStatusExtra.content[0] as { type: string; text: string })?.text ??
+          "",
+      ).toContain("VALIDATION_ERROR");
     });
   });
 });

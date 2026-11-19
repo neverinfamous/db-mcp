@@ -7,7 +7,10 @@
 import { ValidationError } from "../../../utils/errors/index.js";
 import {
   applyConditionPolymorphism,
+  hasDirtyMigrationObjectKeys,
+  hasExtraContainerProperties,
   isBinaryOrDateValue,
+  isDirtyMigrationMap,
   applyMethodAliasDefaults,
   isZeroArgMethod,
   normalizeZeroArgSingle,
@@ -74,7 +77,8 @@ export function normalizeSingleArg(
     (arg instanceof Map || Object.prototype.toString.call(arg) === "[object Map]") &&
     paramMapping !== "json" &&
     !["valid", "pretty", "format", "prettyPrint"].includes(methodName) &&
-    !["json.valid", "json.pretty", "json.format", "json.prettyPrint"].includes(scopedKey ?? "")
+    !["json.valid", "json.pretty", "json.format", "json.prettyPrint"].includes(scopedKey ?? "") &&
+    !isDirtyMigrationMap(groupName, arg)
   ) {
     arg = Object.fromEntries(arg as Iterable<[unknown, unknown]>);
   }
@@ -88,9 +92,11 @@ export function normalizeSingleArg(
     (!items.every((item) => typeof item === "string") ||
       (typeof items[0] === "string" && !items[0].includes(".")));
   if (
+    typeof arg === "object" &&
     arg !== null &&
     (arg instanceof Set || Object.prototype.toString.call(arg) === "[object Set]") &&
     (groupName === "admin" || groupName === "schema" ||
+      (groupName === "migration" && !hasExtraContainerProperties(arg, false)) ||
       (groupName === "transactions" &&
         !["execute", "exec", "transactionExecute"].includes(methodName)) ||
       (groupName === "monitoring" &&
@@ -116,7 +122,11 @@ export function normalizeSingleArg(
       arg = {};
     } else if (setArr.length === 1) {
       arg = setArr[0] ?? {};
-      if (arg !== null && (arg instanceof Map || Object.prototype.toString.call(arg) === "[object Map]")) {
+      if (
+        arg !== null &&
+        (arg instanceof Map || Object.prototype.toString.call(arg) === "[object Map]") &&
+        !isDirtyMigrationMap(groupName, arg)
+      ) {
         arg = Object.fromEntries(arg as Iterable<[unknown, unknown]>);
       }
     } else {
@@ -187,6 +197,9 @@ export function normalizeSingleArg(
 
   // Object arg — pass through and normalize keys
   if (typeof arg === "object" && arg !== null && !Array.isArray(arg)) {
+    if (hasDirtyMigrationObjectKeys(groupName, arg)) {
+      return arg;
+    }
     const normalized: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(arg)) {
       const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
@@ -206,7 +219,12 @@ export function normalizeSingleArg(
           value !== undefined &&
           (!valueIsBlank || existing === null || existingIsBlank))
       ) {
-        normalized[camelKey] = value;
+        Object.defineProperty(normalized, camelKey, {
+          value,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
       }
     }
     if (

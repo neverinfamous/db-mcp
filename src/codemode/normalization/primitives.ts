@@ -133,6 +133,50 @@ export function mergeZeroArgOptions(
   return merged;
 }
 
+/** Detect dirty Map containers passed to migration Code Mode methods. */
+export function isDirtyMigrationMap(
+  groupName: string | undefined,
+  mapVal: unknown,
+): boolean {
+  if (
+    groupName !== "migration" ||
+    typeof mapVal !== "object" ||
+    mapVal === null
+  ) {
+    return false;
+  }
+  if (hasExtraContainerProperties(mapVal, false)) {
+    return true;
+  }
+  for (const [k, v] of mapVal as Iterable<[unknown, unknown]>) {
+    if (
+      typeof k === "symbol" ||
+      (typeof k === "object" && k !== null) ||
+      typeof v === "symbol" ||
+      typeof v === "function"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Detect symbol or forbidden prototype own keys on migration objects. */
+export function hasDirtyMigrationObjectKeys(
+  groupName: string | undefined,
+  obj: object,
+): boolean {
+  if (groupName !== "migration") {
+    return false;
+  }
+  return (
+    Object.getOwnPropertySymbols(obj).length > 0 ||
+    ["__proto__", "constructor", "prototype"].some((k) =>
+      Object.prototype.hasOwnProperty.call(obj, k),
+    )
+  );
+}
+
 /** Normalize a single argument passed to a zero-arg Code Mode method without unwrapping non-plain prototypes. */
 export function normalizeZeroArgSingle(
   arg: unknown,

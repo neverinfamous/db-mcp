@@ -16,6 +16,16 @@ export const INVALID_MIGRATION_INIT_DIRECT_INPUT = Symbol.for(
   "db-mcp.invalid-migration-init-direct-input",
 );
 
+/** Sentinel emitted when Direct MCP preprocessing rejects non-plain objects or dirty values for `sqlite_migration_status`. */
+export const INVALID_MIGRATION_STATUS_DIRECT_INPUT = Symbol.for(
+  "db-mcp.invalid-migration-status-direct-input",
+);
+
+/** Sentinel emitted when Direct MCP preprocessing rejects non-plain objects or dirty values for `sqlite_migration_history`. */
+export const INVALID_MIGRATION_HISTORY_DIRECT_INPUT = Symbol.for(
+  "db-mcp.invalid-migration-history-direct-input",
+);
+
 /** Sentinel emitted when Direct MCP preprocessing rejects non-plain objects or dirty values for `sqlite_migration_record`. */
 export const INVALID_MIGRATION_RECORD_DIRECT_INPUT = Symbol.for(
   "db-mcp.invalid-migration-record-direct-input",
@@ -35,6 +45,14 @@ const ROLLBACK_DIRECT_OPTIONAL_KEYS = new Set<string>([
   "id",
   "version",
   "dryRun",
+]);
+
+const HISTORY_DIRECT_OPTIONAL_KEYS = new Set<string>([
+  "status",
+  "sourceSystem",
+  "limit",
+  "offset",
+  "compact",
 ]);
 
 /** Convert JSON `null` to `undefined` for optional Direct MCP registration slots. */
@@ -139,29 +157,44 @@ const copyCleanPlainObject = (
   return clean;
 };
 
-/** Direct MCP preprocessor for `sqlite_migration_init`. */
-export const preprocessMigrationInitDirectInput = (
+/** Shared Direct MCP zero-arg preprocessor for `sqlite_migration_init` and `sqlite_migration_status`. */
+export const preprocessMigrationZeroArgDirectInput = (
   rawVal: unknown,
+  invalidSentinel: symbol = INVALID_MIGRATION_INIT_DIRECT_INPUT,
 ): unknown => {
   if (rawVal === undefined || rawVal === null) {
     return {};
   }
   if (typeof rawVal !== "object") {
-    return INVALID_MIGRATION_INIT_DIRECT_INPUT;
+    return invalidSentinel;
   }
-  return copyCleanPlainObject(
-    rawVal,
-    INVALID_MIGRATION_INIT_DIRECT_INPUT,
-    false,
-  );
+  return copyCleanPlainObject(rawVal, invalidSentinel, false);
 };
 
-/** Code Mode preprocessor for `sqlite_migration_init`. */
-export const preprocessMigrationInitCodeModeInput = (
+/** Direct MCP preprocessor for `sqlite_migration_init`. */
+export const preprocessMigrationInitDirectInput = (
   rawVal: unknown,
+): unknown =>
+  preprocessMigrationZeroArgDirectInput(
+    rawVal,
+    INVALID_MIGRATION_INIT_DIRECT_INPUT,
+  );
+
+/** Direct MCP preprocessor for `sqlite_migration_status`. */
+export const preprocessMigrationStatusDirectInput = (
+  rawVal: unknown,
+): unknown =>
+  preprocessMigrationZeroArgDirectInput(
+    rawVal,
+    INVALID_MIGRATION_STATUS_DIRECT_INPUT,
+  );
+
+const unwrapMigrationCodeModeContainerImpl = (
+  rawVal: unknown,
+  allowOptionalEmpty: boolean,
 ): unknown => {
   if (rawVal === undefined || rawVal === null) {
-    return {};
+    return allowOptionalEmpty ? {} : INVALID_MIGRATION_CODE_MODE_INPUT;
   }
   if (isSetLike(rawVal)) {
     if (hasExtraContainerProperties(rawVal, false)) {
@@ -169,23 +202,24 @@ export const preprocessMigrationInitCodeModeInput = (
     }
     const items = Array.from(rawVal);
     if (items.length === 0) {
-      return {};
+      return allowOptionalEmpty ? {} : INVALID_MIGRATION_CODE_MODE_INPUT;
     }
     if (items.length === 1) {
       const first = items[0];
       if (first === undefined || first === null) {
-        return {};
+        return allowOptionalEmpty ? {} : INVALID_MIGRATION_CODE_MODE_INPUT;
+      }
+      if (typeof first !== "object") {
+        return INVALID_MIGRATION_CODE_MODE_INPUT;
       }
       if (isMapLike(first)) {
         return mapToCleanRecord(first, INVALID_MIGRATION_CODE_MODE_INPUT);
       }
-      if (typeof first === "object") {
-        return copyCleanPlainObject(
-          first,
-          INVALID_MIGRATION_CODE_MODE_INPUT,
-          false,
-        );
-      }
+      return copyCleanPlainObject(
+        first,
+        INVALID_MIGRATION_CODE_MODE_INPUT,
+        false,
+      );
     }
     return INVALID_MIGRATION_CODE_MODE_INPUT;
   }
@@ -193,9 +227,50 @@ export const preprocessMigrationInitCodeModeInput = (
     return mapToCleanRecord(rawVal, INVALID_MIGRATION_CODE_MODE_INPUT);
   }
   if (typeof rawVal !== "object") {
-    return rawVal;
+    return INVALID_MIGRATION_CODE_MODE_INPUT;
   }
   return copyCleanPlainObject(rawVal, INVALID_MIGRATION_CODE_MODE_INPUT, false);
+};
+
+/** Code Mode container unwrapper for optional-arg migration tools (`init`, `status`, `history`). */
+export const unwrapMigrationOptionalCodeModeContainer = (
+  rawVal: unknown,
+): unknown => unwrapMigrationCodeModeContainerImpl(rawVal, true);
+
+/** Code Mode preprocessor for `sqlite_migration_init`. */
+export const preprocessMigrationInitCodeModeInput = (
+  rawVal: unknown,
+): unknown => unwrapMigrationOptionalCodeModeContainer(rawVal);
+
+/** Code Mode preprocessor for `sqlite_migration_status`. */
+export const preprocessMigrationStatusCodeModeInput = (
+  rawVal: unknown,
+): unknown => unwrapMigrationOptionalCodeModeContainer(rawVal);
+
+/** Direct MCP preprocessor for `sqlite_migration_history`. */
+export const preprocessMigrationHistoryDirectInput = (
+  rawVal: unknown,
+): unknown => {
+  if (rawVal === undefined || rawVal === null) {
+    return {};
+  }
+  if (typeof rawVal !== "object") {
+    return INVALID_MIGRATION_HISTORY_DIRECT_INPUT;
+  }
+  const clean = copyCleanPlainObject(
+    rawVal,
+    INVALID_MIGRATION_HISTORY_DIRECT_INPUT,
+    true,
+    HISTORY_DIRECT_OPTIONAL_KEYS,
+  );
+  if (
+    isRecord(clean) &&
+    typeof clean["offset"] === "number" &&
+    Object.is(clean["offset"], -0)
+  ) {
+    defineCleanMigrationProperty(clean, "offset", 0);
+  }
+  return clean;
 };
 
 /** Direct MCP preprocessor for `sqlite_migration_record` and `sqlite_migration_apply`. */
@@ -227,30 +302,6 @@ export const preprocessMigrationRollbackDirectInput = (
   );
 };
 
-/** Code Mode container unwrapper for `sqlite_migration_record`. */
-export const unwrapMigrationCodeModeContainer = (rawVal: unknown): unknown => {
-  if (typeof rawVal !== "object" || rawVal === null) {
-    return INVALID_MIGRATION_CODE_MODE_INPUT;
-  }
-  if (isSetLike(rawVal)) {
-    if (hasExtraContainerProperties(rawVal, false)) {
-      return INVALID_MIGRATION_CODE_MODE_INPUT;
-    }
-    const items = Array.from(rawVal);
-    if (items.length !== 1) {
-      return INVALID_MIGRATION_CODE_MODE_INPUT;
-    }
-    const first = items[0];
-    if (typeof first !== "object" || first === null) {
-      return INVALID_MIGRATION_CODE_MODE_INPUT;
-    }
-    if (isMapLike(first)) {
-      return mapToCleanRecord(first, INVALID_MIGRATION_CODE_MODE_INPUT);
-    }
-    return copyCleanPlainObject(first, INVALID_MIGRATION_CODE_MODE_INPUT, false);
-  }
-  if (isMapLike(rawVal)) {
-    return mapToCleanRecord(rawVal, INVALID_MIGRATION_CODE_MODE_INPUT);
-  }
-  return copyCleanPlainObject(rawVal, INVALID_MIGRATION_CODE_MODE_INPUT, false);
-};
+/** Code Mode container unwrapper for `sqlite_migration_record`, `apply`, and `rollback`. */
+export const unwrapMigrationCodeModeContainer = (rawVal: unknown): unknown =>
+  unwrapMigrationCodeModeContainerImpl(rawVal, false);

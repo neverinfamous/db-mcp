@@ -2494,6 +2494,12 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      await histApi["migrationHistory"]?.(new Set([{ compact: true }]));
+      expect(historyTool.handler).toHaveBeenCalledWith(
+        { compact: true },
+        expect.any(Object),
+      );
+
       await migrationApi["migrationRollback"]?.(1n, true);
       expect(rollbackTool.handler).toHaveBeenCalledWith(
         { id: 1n, dryRun: true },

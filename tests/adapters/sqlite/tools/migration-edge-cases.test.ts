@@ -477,7 +477,7 @@ describe("Migration Tools Edge Cases", () => {
       expect(res.code).toBe("VALIDATION_ERROR");
     });
 
-    it("should support rolledBack/rolled-back status coercion and source_system/source aliases in migrationHistory", async () => {
+    it("should support rolledBack/rolled-back status coercion and source_system/source aliases in Code Mode migrationHistory while rejecting them in Direct MCP", async () => {
       await tools.get("sqlite_migration_apply")?.({
         version: "1.0.0-hist",
         migrationSql: "CREATE TABLE hist_t1 (id INT)",
@@ -488,7 +488,21 @@ describe("Migration Tools Edge Cases", () => {
         version: "1.0.0-hist",
       });
 
-      const byCamelStatus = (await tools.get("sqlite_migration_history")?.({
+      // Direct MCP rejects aliases, fuzzy status strings, string limits, and string booleans
+      for (const badDirect of [
+        { status: "rolledBack", source_system: "agent" },
+        { status: " ROLLED-BACK ", source: "  agent ", compact: "true", limit: "5" },
+        { limit: "5" },
+        { compact: "true" },
+      ]) {
+        const directErr = (await tools.get("sqlite_migration_history")?.(
+          badDirect,
+        )) as { success: boolean; code: string };
+        expect(directErr.success).toBe(false);
+        expect(directErr.code).toBe("VALIDATION_ERROR");
+      }
+
+      const byCamelStatus = (await codeModeTools.get("sqlite_migration_history")?.({
         status: "rolledBack",
         source_system: "agent",
       })) as {
@@ -500,7 +514,7 @@ describe("Migration Tools Edge Cases", () => {
       expect(byCamelStatus.total).toBe(1);
       expect(byCamelStatus.records[0]?.status).toBe("rolled_back");
 
-      const byHyphenStatus = (await tools.get("sqlite_migration_history")?.({
+      const byHyphenStatus = (await codeModeTools.get("sqlite_migration_history")?.({
         status: " ROLLED-BACK ",
         source: "  agent ",
         compact: "true",
@@ -563,7 +577,7 @@ describe("Migration Tools Edge Cases", () => {
       expect(dirtyHist.records[0]?.sourceSystem).toBe("prisma");
     });
 
-    it("should handle -0, BigInt, null optional fields, pagination aliases, and space-separated 'rolled back' status", async () => {
+    it("should handle -0, BigInt, null optional fields, pagination aliases, and space-separated 'rolled back' status in Code Mode while rejecting aliases/BigInt/string coercions in Direct MCP", async () => {
       await adapter.executeQuery(
         `INSERT INTO "main"."_mcp_migrations" (version, migration_sql, migration_hash, source_system, applied_at, status)
          VALUES ('1.0.0-space-rb', 'CREATE TABLE sp_rb (id INT)', 'hash_sp_rb', 'cli', '2026-01-01 00:00:00', 'rolled back')`,
@@ -579,7 +593,7 @@ describe("Migration Tools Edge Cases", () => {
       expect(statusRes.counts.total).toBe(1);
       expect(statusRes.counts.rolledBack).toBe(1);
 
-      const histRes = (await tools.get("sqlite_migration_history")?.({
+      const histRes = (await codeModeTools.get("sqlite_migration_history")?.({
         status: '"rolled back"',
         origin: "cli",
         maxResults: 5n,
@@ -598,7 +612,7 @@ describe("Migration Tools Edge Cases", () => {
       expect(Object.is(histRes.offset, 0)).toBe(true);
       expect(histRes.records[0]?.status).toBe("rolled_back");
 
-      const nullOptsRes = (await tools.get("sqlite_migration_history")?.({
+      const nullOptsRes = (await codeModeTools.get("sqlite_migration_history")?.({
         status: null,
         sourceSystem: null,
         limit: null,
@@ -612,6 +626,39 @@ describe("Migration Tools Edge Cases", () => {
       expect(nullOptsRes.success).toBe(true);
       expect(Object.is(nullOptsRes.offset, 0)).toBe(true);
       expect(nullOptsRes.records[0]).not.toHaveProperty("migrationHash");
+
+      // Direct MCP accepts null optional fields and normalizes -0 offset, while rejecting BigInt/aliases/string coercions
+      const directNullRes = (await tools.get("sqlite_migration_history")?.({
+        status: null,
+        sourceSystem: null,
+        limit: null,
+        offset: -0,
+        compact: null,
+      })) as {
+        success: boolean;
+        offset: number;
+        total: number;
+      };
+      expect(directNullRes.success).toBe(true);
+      expect(Object.is(directNullRes.offset, 0)).toBe(true);
+      expect(directNullRes.total).toBe(1);
+
+      for (const badDirect of [
+        { origin: "cli" },
+        { maxResults: 5 },
+        { skip: 0 },
+        { limit: 5n },
+        { offset: "-0" },
+        { compact: '"true"' },
+        { status: '"rolled back"' },
+      ]) {
+        const err = (await tools.get("sqlite_migration_history")?.(badDirect)) as {
+          success: boolean;
+          code: string;
+        };
+        expect(err.success).toBe(false);
+        expect(err.code).toBe("VALIDATION_ERROR");
+      }
     });
   });
 });
