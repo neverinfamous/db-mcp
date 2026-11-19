@@ -4,13 +4,19 @@
 
 import type { z } from "zod";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { parseTableReference, unquoteIdentifier } from "../../../../utils/index.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import { ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   type CreateIndexValidationSchema,
   CreateIndexCodeModeValidationSchema,
 } from "../../schemas/schema.js";
 import {
+  databaseNotFoundError,
+  dottedNameSuggestion,
   isEntirelyQuotedIdentifier,
   validateTargetIdentifier,
   formatIndexColumn,
@@ -53,6 +59,11 @@ export async function resolveIndexNameAndSchema(
   adapter: SqliteAdapter,
   idxInput: string,
   explicitSchema: string | undefined,
+  options?: {
+    rejectUnknownPrefix?: boolean;
+    ifNotExists?: boolean;
+    targetSchema?: string;
+  },
 ): Promise<{ actualIndexName: string; indexSchema: string | undefined }> {
   const trimmedIdx = idxInput.trim();
   const rawUnquoted = unquoteIdentifier(trimmedIdx);
@@ -69,6 +80,22 @@ export async function resolveIndexNameAndSchema(
       if (explicitSchema !== undefined && parsedIdx.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
         throw new ValidationError(
           `Schema mismatch: index schema '${parsedIdx.schema}' does not match schema '${explicitSchema}'`,
+        );
+      }
+    } else if (explicitSchema === undefined && options?.rejectUnknownPrefix === true) {
+      let literalExists = false;
+      if (options.ifNotExists === true && options.targetSchema !== undefined) {
+        const checkSql =
+          options.targetSchema.toLowerCase() === "temp"
+            ? "SELECT 1 FROM sqlite_temp_master WHERE type='index' AND name=? COLLATE NOCASE"
+            : `SELECT 1 FROM ${quoteSingleIdentifier(options.targetSchema)}.sqlite_master WHERE type='index' AND name=? COLLATE NOCASE`;
+        const res = await adapter.executeReadQuery(checkSql, [rawUnquoted]);
+        literalExists = (res.rows?.length ?? 0) > 0;
+      }
+      if (!literalExists) {
+        throw databaseNotFoundError(
+          parsedIdx.schema,
+          dottedNameSuggestion(parsedIdx.schema, parsedIdx.table, "index"),
         );
       }
     }
@@ -228,13 +255,32 @@ export async function resolveCreateIndexTargetsWithSwaps(
 }> {
   let input = initialInput;
   const idxResolved = await resolveIndexNameAndSchema(adapter, input.indexName, explicitSchema);
-  let actualIndexName = idxResolved.actualIndexName;
   let indexSchema = idxResolved.indexSchema;
 
+  const tableScopeSchema = explicitSchema ?? indexSchema;
   let resolved: { schema: string; table: string; tableRefToValidate: string };
   try {
-    resolved = await resolveScopedTableRef(adapter, input.table, explicitSchema, isCodeMode);
+    resolved = await resolveScopedTableRef(adapter, input.table, tableScopeSchema, isCodeMode);
   } catch (tblErr: unknown) {
+    if (
+      explicitSchema === undefined &&
+      indexSchema !== undefined &&
+      tblErr instanceof ResourceNotFoundError &&
+      tblErr.code === "TABLE_NOT_FOUND"
+    ) {
+      try {
+        const elsewhere = await resolveScopedTableRef(adapter, input.table, undefined, isCodeMode);
+        if (elsewhere.schema.toLowerCase() !== indexSchema.toLowerCase()) {
+          throw new ValidationError(
+            `Schema mismatch: table schema '${elsewhere.schema}' does not match index schema '${indexSchema}'`,
+          );
+        }
+      } catch (elsewhereErr: unknown) {
+        if (elsewhereErr instanceof ValidationError) {
+          throw elsewhereErr;
+        }
+      }
+    }
     if (!isCodeMode) throw tblErr;
     const firstCol = input.columns[0];
     let recoveredResolved: { schema: string; table: string; tableRefToValidate: string } | undefined;
@@ -255,7 +301,6 @@ export async function resolveCreateIndexTargetsWithSwaps(
         const swappedIndexName = tblIsCol && !idxIsCol ? input.indexName : input.table;
         const swappedCol = tblIsCol && !idxIsCol ? input.table : input.indexName;
         const swappedIdxResolved = await resolveIndexNameAndSchema(adapter, swappedIndexName, explicitSchema);
-        actualIndexName = swappedIdxResolved.actualIndexName;
         indexSchema = swappedIdxResolved.indexSchema;
         input = { ...input, indexName: swappedIndexName, table: firstCol, columns: reparseSwappedColumns(swappedCol) };
         recoveredResolved = swappedResolved;
@@ -286,7 +331,6 @@ export async function resolveCreateIndexTargetsWithSwaps(
         }
         const swappedTableName = input.indexName;
         const swappedIdxResolved = await resolveIndexNameAndSchema(adapter, swappedIndexName, explicitSchema);
-        actualIndexName = swappedIdxResolved.actualIndexName;
         indexSchema = swappedIdxResolved.indexSchema;
         input = { ...input, indexName: swappedIndexName, table: swappedTableName, columns: swappedColumns };
         recoveredResolved = swappedTblResolved;
@@ -320,12 +364,27 @@ export async function resolveCreateIndexTargetsWithSwaps(
     if (!col0Valid && idxValidCol) {
       const swappedIdxName = input.columns[0];
       const swappedColName = input.indexName;
-      const swappedIdxResolved = await resolveIndexNameAndSchema(adapter, swappedIdxName, explicitSchema);
-      actualIndexName = swappedIdxResolved.actualIndexName;
-      indexSchema = swappedIdxResolved.indexSchema;
       input = { ...input, indexName: swappedIdxName, columns: reparseSwappedColumns(swappedColName) };
     }
   }
 
-  return { input, actualIndexName, indexSchema, targetSchema, actualTableName, tableRefToValidate };
+  const finalIdxResolved = await resolveIndexNameAndSchema(
+    adapter,
+    input.indexName,
+    explicitSchema,
+    {
+      rejectUnknownPrefix: true,
+      ifNotExists: input.ifNotExists,
+      targetSchema,
+    },
+  );
+
+  return {
+    input,
+    actualIndexName: finalIdxResolved.actualIndexName,
+    indexSchema: finalIdxResolved.indexSchema,
+    targetSchema,
+    actualTableName,
+    tableRefToValidate,
+  };
 }

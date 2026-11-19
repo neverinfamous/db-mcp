@@ -266,9 +266,14 @@ export function databaseNotFoundError(
  * Suggestion used when an UNQUOTED `prefix.name` target names a schema that is
  * not attached. Literal dotted identifiers must be quoted explicitly.
  */
-export function dottedNameSuggestion(prefix: string, name: string): string {
+export function dottedNameSuggestion(
+  prefix: string,
+  name: string,
+  objectType = "table",
+): string {
   const literal = `${prefix}.${name}`.replace(/"/g, '""');
-  return `'${prefix}' is not an attached database (see sqlite_pragma_database_list). To create a table whose name literally contains a dot, quote it: '"${literal}"'.`;
+  const article = /^[aeiou]/i.test(objectType) ? "an" : "a";
+  return `'${prefix}' is not an attached database (see sqlite_pragma_database_list). To create ${article} ${objectType} whose name literally contains a dot, quote it: '"${literal}"'.`;
 }
 
 export function parseAndValidateTableRef(rawTable: string): {

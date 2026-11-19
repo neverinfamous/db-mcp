@@ -455,6 +455,71 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
       }),
     );
     expect(tempList["count"]).toBe(1);
+
+    // Schema-qualified indexName resolves main table even when shadowed by a temp table
+    await adapter.executeWriteQuery(
+      "CREATE TEMP TABLE orders (id INTEGER PRIMARY KEY, temp_only TEXT)",
+    );
+    const shadowedMainRes = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "main.idx_orders_shadowed_main",
+          table: "orders",
+          columns: ["email"],
+        },
+      }),
+    );
+    expect(shadowedMainRes["success"]).toBe(true);
+    expect(String(shadowedMainRes["sql"])).toContain(
+      '"main"."idx_orders_shadowed_main" ON "orders" ("email")',
+    );
+
+    const shadowedTempOnlyMismatch = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "main.idx_temp_only_mismatch",
+          table: "temp_events",
+          columns: ["kind"],
+        },
+      }),
+    );
+    expect(shadowedTempOnlyMismatch["success"]).toBe(false);
+    expect(shadowedTempOnlyMismatch["code"]).toBe("VALIDATION_ERROR");
+    expect(String(shadowedTempOnlyMismatch["error"])).toContain("Schema mismatch");
+
+    // Quoted literal dotted indexName and explicit-schema dotted indexName succeed
+    const quotedDottedIdx = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: '"ghost_prefix.idx_lit"',
+          table: "main.orders",
+          columns: ["status"],
+        },
+      }),
+    );
+    expect(quotedDottedIdx["success"]).toBe(true);
+    expect(String(quotedDottedIdx["sql"])).toContain(
+      '"ghost_prefix.idx_lit" ON "orders" ("status")',
+    );
+
+    const explicitSchemaDottedIdx = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "ghost_prefix.idx_explicit",
+          table: "orders",
+          columns: ["amount"],
+          schema: "main",
+        },
+      }),
+    );
+    expect(explicitSchemaDottedIdx["success"]).toBe(true);
+    expect(String(explicitSchemaDottedIdx["sql"])).toContain(
+      '"ghost_prefix.idx_explicit" ON "orders" ("amount")',
+    );
   });
 
   it("should enforce idempotency, conflict errors, constraint violations, view/vtable/shadow/system guards, and strict validation errors", async () => {
@@ -608,6 +673,15 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
           table: "orders",
           columns: ["status"],
           schema: "missing_db_xyz",
+        },
+        expectedCode: "DATABASE_NOT_FOUND",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "missing_db_xyz.idx_unquoted_dot",
+          table: "orders",
+          columns: ["status"],
         },
         expectedCode: "DATABASE_NOT_FOUND",
       },
@@ -987,6 +1061,35 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
     };
     expect(cmGetTemp.success).toBe(true);
     expect(cmGetTemp.indexes?.map((i) => i.name)).toContain("idx_temp_gate");
+
+    // Code Mode swap recovery still handles literal dotted table placed in indexName
+    const cmSwappedDotTbl = (await api.schema["createIndex"]?.({
+      indexName: "dot.table",
+      table: "idx_cm_swapped_dot",
+      columns: ["my.col"],
+    })) as { success: boolean; sql?: string };
+    expect(cmSwappedDotTbl.success).toBe(true);
+    expect(cmSwappedDotTbl.sql).toContain(
+      '"idx_cm_swapped_dot" ON "dot.table" ("my.col")',
+    );
+
+    // Pre-existing literal dotted index resolves idempotently when ifNotExists is true
+    await adapter.executeWriteQuery(
+      'CREATE INDEX "pre.lit_idx" ON orders (status)',
+    );
+    const existingLitDot = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "pre.lit_idx",
+          table: "orders",
+          columns: ["status"],
+          ifNotExists: true,
+        },
+      }),
+    );
+    expect(existingLitDot["success"]).toBe(true);
+    expect(String(existingLitDot["message"])).toContain("no changes made");
 
     // Dirty containers, Symbols, and own __proto__ are still rejected in Code Mode
     const getDef = adapter

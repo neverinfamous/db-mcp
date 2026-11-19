@@ -511,8 +511,16 @@ describe("Core Tools - Introspection", () => {
       expect(directStrBoolCreate.success).toBe(false);
       expect(directStrBoolCreate.code).toBe("VALIDATION_ERROR");
 
-      const createRes = (await codeModeTools.get("sqlite_create_index")?.({
+      const unquotedDottedErr = (await codeModeTools.get("sqlite_create_index")?.({
         name: "my.dotted_idx",
+        tableName: "idx_fmt_tbl",
+        cols: ["name"],
+      })) as { success: boolean; code?: string };
+      expect(unquotedDottedErr.success).toBe(false);
+      expect(unquotedDottedErr.code).toBe("DATABASE_NOT_FOUND");
+
+      const createRes = (await codeModeTools.get("sqlite_create_index")?.({
+        name: '"my.dotted_idx"',
         tableName: "idx_fmt_tbl",
         cols: [
           "idx_fmt_tbl.name COLLATE NOCASE DESC",
