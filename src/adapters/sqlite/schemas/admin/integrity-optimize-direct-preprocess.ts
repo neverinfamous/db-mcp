@@ -8,20 +8,9 @@
  */
 
 import { z } from "zod";
-import {
-  isPlainZeroArgObject,
-  isRecord,
-} from "../../../../utils/type-guards.js";
-import {
-  omitNullishDocumentedKeys,
-  resolveDocumentedAliasesMoved,
-  stripBlankAliasesWhenCanonicalPopulated,
-} from "./backup-analyze-direct-preprocess.js";
-import {
-  copySafePlainRecord,
-  INVALID_ADMIN_INPUT,
-  nullToUndefined,
-} from "./backup-analyze-preprocess.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import { preprocessDirectPlainAliasRecord } from "./backup-analyze-direct-preprocess.js";
+import { nullToUndefined } from "./backup-analyze-preprocess.js";
 
 const INTEGRITY_DIRECT_TBL_ALIAS_MAP: Record<string, string> = {
   table: "tableName",
@@ -147,84 +136,58 @@ export const integrityDirectMaxErrorsField = z
   .min(1)
   .max(2147483647);
 
-function preprocessDirectTargetSchemaRecord(
-  rawVal: unknown,
-  documentedKeys: readonly string[],
-  aliasMap: Record<string, string>,
-  targetKey: string,
-  targetAliases: readonly string[],
-  schemaAliases: readonly string[],
-): unknown {
-  if (rawVal === undefined) {
-    return {};
-  }
-  if (rawVal === null || typeof rawVal !== "object") {
-    return rawVal;
-  }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const safeObj = copySafePlainRecord(rawVal);
-  if (typeof safeObj === "symbol") {
-    return safeObj;
-  }
-  const cleaned = omitNullishDocumentedKeys(safeObj, documentedKeys);
-  stripBlankAliasesWhenCanonicalPopulated(cleaned, targetKey, targetAliases);
-  stripBlankAliasesWhenCanonicalPopulated(cleaned, "schema", schemaAliases);
-  const resolved = resolveDocumentedAliasesMoved(cleaned, aliasMap);
-  stripBlankAliasesWhenCanonicalPopulated(resolved, targetKey, targetAliases);
-  stripBlankAliasesWhenCanonicalPopulated(resolved, "schema", schemaAliases);
-  return resolved;
-}
-
 /**
  * Direct MCP preprocessor for `sqlite_integrity_check`:
  * Accepts `undefined` (as `{}`) or clean plain objects only, rejects `null`/containers/
- * non-plain objects/Symbols/`__proto__` and undocumented `snake_case` keys, and
- * resolves documented aliases literally without numeric string/BigInt coercions.
+ * non-plain objects/Symbols/`__proto__`/`constructor`/`prototype`/cycles and undocumented
+ * `snake_case` keys, and resolves documented aliases literally without numeric string/BigInt coercions.
  */
 export function preprocessIntegrityCheckDirectInput(rawVal: unknown): unknown {
-  return preprocessDirectTargetSchemaRecord(
+  return preprocessDirectPlainAliasRecord(
     rawVal,
     INTEGRITY_DIRECT_KEYS,
     INTEGRITY_DIRECT_ALIAS_MAP,
-    "tableName",
-    INTEGRITY_DIRECT_TBL_ALIASES,
-    INTEGRITY_DIRECT_SCH_ALIASES,
+    [
+      { canonicalKey: "tableName", aliasKeys: INTEGRITY_DIRECT_TBL_ALIASES },
+      { canonicalKey: "schema", aliasKeys: INTEGRITY_DIRECT_SCH_ALIASES },
+    ],
   );
 }
 
 /**
  * Direct MCP preprocessor for `sqlite_optimize`:
  * Accepts `undefined` (as `{}`) or clean plain objects only, rejects `null`/containers/
- * non-plain objects/Symbols/`__proto__` and undocumented `snake_case` keys, and
- * resolves documented aliases literally without boolean coercions.
+ * non-plain objects/Symbols/`__proto__`/`constructor`/`prototype`/cycles and undocumented
+ * `snake_case` keys, and resolves documented aliases literally without boolean coercions.
  */
 export function preprocessOptimizeDirectInput(rawVal: unknown): unknown {
-  return preprocessDirectTargetSchemaRecord(
+  return preprocessDirectPlainAliasRecord(
     rawVal,
     OPTIMIZE_DIRECT_KEYS,
     OPTIMIZE_DIRECT_ALIAS_MAP,
-    "table",
-    OPTIMIZE_DIRECT_TBL_ALIASES,
-    OPTIMIZE_DIRECT_SCH_ALIASES,
+    [
+      { canonicalKey: "table", aliasKeys: OPTIMIZE_DIRECT_TBL_ALIASES },
+      { canonicalKey: "schema", aliasKeys: OPTIMIZE_DIRECT_SCH_ALIASES },
+    ],
   );
 }
 
 /**
  * Direct MCP preprocessor for `sqlite_index_stats`:
  * Accepts `undefined` (as `{}`) or clean plain objects only, rejects `null`/containers/
- * non-plain objects/Symbols/`__proto__` and undocumented `snake_case` keys, resolves
- * documented aliases literally, and inverts literal boolean `includeSystem*` aliases.
+ * non-plain objects/Symbols/`__proto__`/`constructor`/`prototype`/cycles and undocumented
+ * `snake_case` keys, resolves documented aliases literally, and inverts literal boolean
+ * `includeSystem*` aliases.
  */
 export function preprocessIndexStatsDirectInput(rawVal: unknown): unknown {
-  const resolved = preprocessDirectTargetSchemaRecord(
+  const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
     INDEX_STATS_DIRECT_KEYS,
     INDEX_STATS_DIRECT_ALIAS_MAP,
-    "table",
-    INDEX_STATS_DIRECT_TBL_ALIASES,
-    INDEX_STATS_DIRECT_SCH_ALIASES,
+    [
+      { canonicalKey: "table", aliasKeys: INDEX_STATS_DIRECT_TBL_ALIASES },
+      { canonicalKey: "schema", aliasKeys: INDEX_STATS_DIRECT_SCH_ALIASES },
+    ],
   );
   if (!isRecord(resolved)) {
     return resolved;

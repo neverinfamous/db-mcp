@@ -14,6 +14,10 @@ import {
 } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
+} from "./admin-input-guards.js";
+import {
   ADMIN_SCH_KEYS,
   ADMIN_TBL_ALIAS_MAP,
   ADMIN_TBL_KEYS,
@@ -193,7 +197,7 @@ export const OptionalOptimizeBoolean = z.preprocess(
   z.boolean().optional(),
 );
 
-/** Reject non-plain objects, symbols, and `__proto__` payloads; map `undefined` to `{}`. */
+/** Reject non-plain objects, symbols, forbidden own keys, dirty containers/cycles, and `__proto__`; map `undefined` to `{}`. */
 export const preparePlainAdminObject = (rawVal: unknown): unknown => {
   if (rawVal === undefined) {
     return {};
@@ -201,7 +205,11 @@ export const preparePlainAdminObject = (rawVal: unknown): unknown => {
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (!isPlainZeroArgObject(rawVal)) {
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), true, true)
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   return copySafePlainRecord(rawVal);

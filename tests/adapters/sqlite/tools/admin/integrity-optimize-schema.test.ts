@@ -29,6 +29,7 @@ import {
   OptimizeValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
 import { createIntegrityCheckTool } from "../../../../../src/adapters/sqlite/tools/admin/integrity.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
@@ -336,10 +337,57 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
     ).toEqual({ table: "idx_orders_status", reindex: true, analyze: false });
   });
 
-  it("rejects non-plain objects, dirty containers, Symbol/__proto__, and blank numeric/boolean strings", () => {
+  it("rejects non-plain objects, dirty containers, Symbol/__proto__/constructor/prototype, cycles, and blank numeric/boolean strings", async () => {
     const protoPayload = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
     const inheritedObj = Object.create({ tableName: "users" }) as unknown;
-    const invalidContainers: unknown[] = [
+    const nonEnumProto = { tableName: "users", table: "orders" };
+    Object.defineProperty(nonEnumProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtor = { tableName: "users", table: "orders" };
+    Object.defineProperty(nonEnumCtor, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototype = { tableName: "users", table: "orders" };
+    Object.defineProperty(nonEnumPrototype, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const cyclicObj: Record<string, unknown> = {
+      tableName: "users",
+      table: "orders",
+    };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArray: unknown[] = [];
+    cyclicArray.push(cyclicArray);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("tableName", cyclicMap);
+    const nonEnumCtorArray = ["users"];
+    Object.defineProperty(nonEnumCtorArray, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorSet = new Set(["orders"]);
+    Object.defineProperty(nonEnumCtorSet, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+
+    const commonNonPlainTopLevel: unknown[] = [
       null,
       42,
       "users",
@@ -352,10 +400,25 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       new Error("boom"),
       new URL("https://example.com"),
       new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(8),
       new CustomBox(),
       inheritedObj,
       { [Symbol("extra")]: "x" },
       protoPayload,
+      { tableName: "users", constructor: "polluted" },
+      { tableName: "users", prototype: "polluted" },
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      cyclicObj,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
+    ];
+
+    const invalidContainers: unknown[] = [
+      ...commonNonPlainTopLevel,
       { maxErrors: "" },
       { maxErrors: "   " },
       { maxErrors: '""' },
@@ -363,43 +426,122 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       { maxErrors: -0 },
       { maxErrors: 0 },
       { maxErrors: 2147483648 },
+      { maxErrors: Symbol("bad") },
+      { maxErrors: () => 10 },
+      { maxErrors: 10n },
       { maxErrors: Object.assign([10], { extra: true }) },
       { tableName: Object.assign(["users"], { extra: true }) },
       { tableName: Object.assign(new Set(["users"]), { extra: true }) },
+      { tableName: nonEnumCtorArray },
+      { tableName: nonEnumCtorSet },
+      { tableName: cyclicArray },
+      { tableName: cyclicSet },
+      { tableName: new Date() },
+      { tableName: new Int32Array([1]) },
+      { tableName: Symbol("bad") },
+      { tableName: () => "users" },
       { tableName: { nested: "users" } },
     ];
 
+    const integrityTool = getAdapter()
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_integrity_check");
+    const optimizeTool = getAdapter()
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_optimize");
+    expect(integrityTool).toBeDefined();
+    expect(optimizeTool).toBeDefined();
+    const directCtx = {
+      timestamp: new Date(),
+      requestId: "dirty-guard-test",
+    };
+
     for (const bad of invalidContainers) {
       expect(IntegrityCheckValidationSchema.safeParse(bad).success).toBe(false);
+      const res = (await integrityTool?.handler(
+        bad,
+        directCtx as never,
+      )) as Record<string, unknown>;
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+      expect(res["category"]).toBe("validation");
+      expect(res["recoverable"]).toBe(false);
     }
 
     const invalidOptimize: unknown[] = [
-      null,
-      42,
-      "orders",
-      [],
-      new Set(["orders"]),
-      new Map([["table", "orders"]]),
-      new Date(),
-      /orders/,
-      new Error("boom"),
-      new URL("https://example.com"),
-      new CustomBox(),
-      inheritedObj,
-      { [Symbol("extra")]: "x" },
-      protoPayload,
+      ...commonNonPlainTopLevel,
+      { table: "orders", constructor: "polluted" },
+      { table: "orders", prototype: "polluted" },
       { reindex: "" },
       { reindex: "   " },
       { analyze: "" },
       { analyze: "invalid_bool" },
       { reindex: 2 },
+      { reindex: Symbol("bad") },
+      { reindex: () => true },
+      { reindex: 1n },
       { reindex: Object.assign([true], { extra: true }) },
       { table: Object.assign(["orders"], { extra: true }) },
+      { table: Object.assign(new Set(["orders"]), { extra: true }) },
+      { table: nonEnumCtorArray },
+      { table: nonEnumCtorSet },
+      { table: cyclicArray },
+      { table: cyclicSet },
+      { table: new Date() },
+      { table: new Int32Array([1]) },
+      { table: Symbol("bad") },
+      { table: () => "orders" },
       { table: { nested: "orders" } },
     ];
 
     for (const bad of invalidOptimize) {
       expect(OptimizeValidationSchema.safeParse(bad).success).toBe(false);
+      const res = (await optimizeTool?.handler(
+        bad,
+        directCtx as never,
+      )) as Record<string, unknown>;
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+      expect(res["category"]).toBe("validation");
+      expect(res["recoverable"]).toBe(false);
+    }
+
+    for (const badCodeMode of [
+      ...commonNonPlainTopLevel,
+      { tableName: nonEnumCtorArray },
+      { tableName: nonEnumCtorSet },
+      { tableName: cyclicArray },
+      { tableName: cyclicSet },
+      { tableName: new Date() },
+      { tableName: new Int32Array([1]) },
+      { tableName: Symbol("bad") },
+      { tableName: () => "users" },
+      { maxErrors: Symbol("bad") },
+      { maxErrors: () => 10 },
+      { maxErrors: [cyclicArray] },
+    ]) {
+      expect(
+        IntegrityCheckCodeModeValidationSchema.safeParse(badCodeMode).success,
+      ).toBe(false);
+    }
+
+    for (const badCodeModeOpt of [
+      ...commonNonPlainTopLevel,
+      { table: nonEnumCtorArray },
+      { table: nonEnumCtorSet },
+      { table: cyclicArray },
+      { table: cyclicSet },
+      { table: new Date() },
+      { table: new Int32Array([1]) },
+      { table: Symbol("bad") },
+      { table: () => "orders" },
+      { reindex: Symbol("bad") },
+      { reindex: () => true },
+      { reindex: [cyclicArray] },
+    ]) {
+      expect(
+        OptimizeCodeModeValidationSchema.safeParse(badCodeModeOpt).success,
+      ).toBe(false);
     }
   });
 
@@ -788,5 +930,249 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
         analyze: 0n,
       }),
     ).toEqual({ table: "orders", reindex: true, analyze: false });
+  });
+
+  it("maintains Native/WASM MCP InMemoryTransport and Code Mode parity for sqlite_integrity_check and sqlite_optimize", async () => {
+    const wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, status TEXT)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_status ON orders(status)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      'CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, val TEXT)',
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE test_without_rowid (k TEXT PRIMARY KEY, v INT) WITHOUT ROWID",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE VIEW v_users AS SELECT id, name FROM users",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE sqlite1_custom (id INTEGER PRIMARY KEY, note TEXT)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TEMP TABLE temp_notes (id INTEGER PRIMARY KEY, note TEXT)",
+    );
+
+    const wasmAttach = wasmAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_attach_database");
+    if (!wasmAttach) {
+      throw new Error("sqlite_attach_database tool not registered on WASM");
+    }
+    const attachRes = (await wasmAttach.handler(
+      { path: ":memory:", alias: "aux_db" },
+      {
+        scopes: ["read", "write", "admin"],
+        timestamp: new Date(),
+        requestId: "wasm-setup-attach",
+      } as never,
+    )) as { success?: boolean; error?: string };
+    if (attachRes.success !== true) {
+      throw new Error(
+        `Failed to attach aux_db on WASM: ${attachRes.error ?? "unknown"}`,
+      );
+    }
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE aux_db.aux_items (id INTEGER PRIMARY KEY, label TEXT)",
+    );
+
+    const wasmServer = new McpServer({
+      name: "test-wasm-integrity-optimize",
+      version: "1.0.0",
+    });
+    applyErrorPatch(wasmServer);
+    wasmAdapter.registerTools(wasmServer, ADMIN_FILTER);
+
+    const wasmClient = new Client({
+      name: "test-wasm-client",
+      version: "1.0.0",
+    });
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+
+    try {
+      await Promise.all([
+        wasmServer.connect(serverTransport),
+        wasmClient.connect(clientTransport),
+      ]);
+
+      // 1. sqlite_integrity_check WASM parity
+      for (const args of [
+        {},
+        { maxErrors: 10 },
+        { maxErrors: null, limit: 5 },
+        { tableName: "users" },
+        { tableName: null, tbl: "users" },
+        { tableName: "users", tbl: "" },
+        { tableName: "dot.test" },
+        { tableName: "test_without_rowid" },
+        { tableName: "v_users" },
+        { schema: "main", maxErrors: 1 },
+        { schema: "temp" },
+        { schema: "aux_db" },
+        { tableName: "main.users" },
+        { schema: "aux_db", tableName: "aux_items" },
+      ]) {
+        const res = parseMcpText(
+          await wasmClient.callTool({
+            name: "sqlite_integrity_check",
+            arguments: args,
+          }),
+        );
+        expect(res).toMatchObject({
+          success: true,
+          integrity: "ok",
+          errorCount: 0,
+        });
+      }
+
+      for (const tc of [
+        { args: { tableName: "nonexistent_xyz" }, code: "TABLE_NOT_FOUND" },
+        { args: { tableName: "idx_orders_status" }, code: "TABLE_NOT_FOUND" },
+        { args: { tableName: "aux_db" }, code: "TABLE_NOT_FOUND" },
+        { args: { tableName: '"main.users"' }, code: "TABLE_NOT_FOUND" },
+        { args: { schema: "no_such_schema" }, code: "DATABASE_NOT_FOUND" },
+        { args: { tableName: "no_such_db.users" }, code: "DATABASE_NOT_FOUND" },
+        { args: { schema: "main." }, code: "INVALID_IDENTIFIER" },
+        { args: { tableName: "" }, code: "VALIDATION_ERROR" },
+        { args: { tableName: "", tbl: "users" }, code: "VALIDATION_ERROR" },
+        { args: { maxErrors: 0 }, code: "VALIDATION_ERROR" },
+        { args: { maxErrors: "10" }, code: "VALIDATION_ERROR" },
+        { args: { table_name: "users" }, code: "VALIDATION_ERROR" },
+        { args: { unknownParam: true }, code: "VALIDATION_ERROR" },
+      ]) {
+        const errPayload = parseMcpText(
+          await wasmClient.callTool({
+            name: "sqlite_integrity_check",
+            arguments: tc.args,
+          }),
+        );
+        expect(errPayload["success"]).toBe(false);
+        expect(errPayload["code"]).toBe(tc.code);
+      }
+
+      // 2. sqlite_optimize WASM parity + sqlite_% wildcard escaping
+      const wasmExecSpy = vi.spyOn(wasmAdapter, "executeQuery");
+      const wasmSchemaReindex = parseMcpText(
+        await wasmClient.callTool({
+          name: "sqlite_optimize",
+          arguments: { schema: "main", reindex: true, analyze: false },
+        }),
+      );
+      expect(wasmSchemaReindex).toMatchObject({
+        success: true,
+        operations: ["reindexed main"],
+      });
+      const wasmSqlCalls = wasmExecSpy.mock.calls.map((c) => c[0]);
+      expect(
+        wasmSqlCalls.some((q) =>
+          q.includes("name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"),
+        ),
+      ).toBe(true);
+      expect(
+        wasmSqlCalls.some((q) => q === 'REINDEX "main"."sqlite1_custom"'),
+      ).toBe(true);
+
+      for (const [args, expectedOps] of [
+        [{}, ["analyzed all"]],
+        [
+          { analyze: true, reindex: true },
+          ["reindexed all", "analyzed all"],
+        ],
+        [{ analyze: false, reindex: false }, []],
+        [{ table: "orders" }, ["analyzed orders"]],
+        [{ table: "idx_orders_status" }, ["analyzed idx_orders_status"]],
+        [{ table: null, tbl: "dot.test" }, ["analyzed dot.test"]],
+        [{ table: "test_without_rowid" }, ["analyzed test_without_rowid"]],
+        [{ table: "v_users" }, ["analyzed v_users"]],
+        [
+          { schema: "temp", reindex: true, analyze: true },
+          ["reindexed temp", "analyzed temp"],
+        ],
+        [
+          { schema: "aux_db", reindex: true, analyze: true },
+          ["reindexed aux_db", "analyzed aux_db"],
+        ],
+        [
+          { schema: "main", table: "orders", reindex: true, analyze: false },
+          ["reindexed main.orders"],
+        ],
+      ] as const) {
+        const res = parseMcpText(
+          await wasmClient.callTool({
+            name: "sqlite_optimize",
+            arguments: args as Record<string, unknown>,
+          }),
+        );
+        expect(res["success"]).toBe(true);
+        expect(res["operations"]).toEqual(expectedOps);
+      }
+
+      for (const tc of [
+        { args: { table: "nonexistent_xyz" }, code: "TABLE_NOT_FOUND" },
+        { args: { table: "aux_db" }, code: "TABLE_NOT_FOUND" },
+        { args: { schema: "no_such_schema" }, code: "DATABASE_NOT_FOUND" },
+        { args: { table: "no_such_db.orders" }, code: "DATABASE_NOT_FOUND" },
+        { args: { schema: "main." }, code: "INVALID_IDENTIFIER" },
+        { args: { table: "" }, code: "VALIDATION_ERROR" },
+        { args: { table: "", tbl: "orders" }, code: "VALIDATION_ERROR" },
+        { args: { reindex: "true" }, code: "VALIDATION_ERROR" },
+        { args: { table_name: "orders" }, code: "VALIDATION_ERROR" },
+        { args: { unknownParam: true }, code: "VALIDATION_ERROR" },
+      ]) {
+        const errPayload = parseMcpText(
+          await wasmClient.callTool({
+            name: "sqlite_optimize",
+            arguments: tc.args,
+          }),
+        );
+        expect(errPayload["success"]).toBe(false);
+        expect(errPayload["code"]).toBe(tc.code);
+      }
+
+      // 3. WASM Code Mode parity
+      const wasmApi = createSqliteApi(wasmAdapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-wasm-cm-integrity-optimize",
+        scopes: ["read", "write", "admin"],
+      }).createSandboxBindings() as {
+        admin: {
+          integrityCheck: (...args: unknown[]) => Promise<Record<string, unknown>>;
+          optimize: (...args: unknown[]) => Promise<Record<string, unknown>>;
+        };
+      };
+      expect(await wasmApi.admin.integrityCheck("aux_db")).toMatchObject({
+        success: true,
+        integrity: "ok",
+      });
+      expect(
+        await wasmApi.admin.integrityCheck({
+          table_name: ["users"],
+          max_errors: "5",
+        }),
+      ).toMatchObject({ success: true, integrity: "ok" });
+      expect(await wasmApi.admin.optimize("aux_db", true, true)).toMatchObject({
+        success: true,
+        operations: ["reindexed aux_db", "analyzed aux_db"],
+      });
+      expect(
+        await wasmApi.admin.optimize({ table: "main", schema: "orders" }),
+      ).toMatchObject({
+        success: true,
+        operations: ["analyzed main.orders"],
+      });
+    } finally {
+      clearToolScopes();
+      await wasmClient.close().catch(() => undefined);
+      await wasmServer.close().catch(() => undefined);
+      await wasmAdapter.disconnect().catch(() => undefined);
+    }
   });
 });

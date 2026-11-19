@@ -35,6 +35,7 @@ export function hasDirtyAdminValue(
   val: unknown,
   seen = new WeakSet(),
   allowCleanContainers = false,
+  allowBigInt = false,
 ): boolean {
   if (val === null || val === undefined) {
     return false;
@@ -42,7 +43,7 @@ export function hasDirtyAdminValue(
   if (
     typeof val === "symbol" ||
     typeof val === "function" ||
-    typeof val === "bigint"
+    (!allowBigInt && typeof val === "bigint")
   ) {
     return true;
   }
@@ -58,7 +59,7 @@ export function hasDirtyAdminValue(
     }
     seen.add(val);
     const dirty = val.some((item) =>
-      hasDirtyAdminValue(item, seen, allowCleanContainers),
+      hasDirtyAdminValue(item, seen, allowCleanContainers, allowBigInt),
     );
     seen.delete(val);
     return dirty;
@@ -76,7 +77,7 @@ export function hasDirtyAdminValue(
     }
     seen.add(val);
     for (const item of val as Iterable<unknown>) {
-      if (hasDirtyAdminValue(item, seen, allowCleanContainers)) {
+      if (hasDirtyAdminValue(item, seen, allowCleanContainers, allowBigInt)) {
         seen.delete(val);
         return true;
       }
@@ -107,7 +108,7 @@ export function hasDirtyAdminValue(
         typeof key === "symbol" ||
         (typeof key === "object" && key !== null) ||
         FORBIDDEN_ADMIN_OWN_KEYS.has(String(key)) ||
-        hasDirtyAdminValue(entryVal, seen, allowCleanContainers)
+        hasDirtyAdminValue(entryVal, seen, allowCleanContainers, allowBigInt)
       ) {
         seen.delete(val);
         return true;
@@ -121,7 +122,7 @@ export function hasDirtyAdminValue(
   }
   seen.add(val);
   const dirty = Object.values(val).some((child) =>
-    hasDirtyAdminValue(child, seen, allowCleanContainers),
+    hasDirtyAdminValue(child, seen, allowCleanContainers, allowBigInt),
   );
   seen.delete(val);
   return dirty;
