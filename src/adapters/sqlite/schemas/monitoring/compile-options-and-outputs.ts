@@ -1,22 +1,21 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
-import {
-  hasExtraContainerProperties,
-  isPlainZeroArgObject,
-  isRecord,
-} from "../../../../utils/type-guards.js";
+import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  INVALID_MONITORING_INPUT,
+  defineSafeMonitoringProp,
+  extractCleanMonitoringMapObject,
+  hasDeepDirtyMonitoringValue,
   isBlankMonitoringDbString,
   isMapInstance,
-  isSetInstance,
   nullToUndefined,
-} from "./database-metrics.js";
+  preprocessDirectMonitoringObject,
+  toMonitoringList,
+} from "./input-guards.js";
 
 /** Sentinel returned when preprocessing detects disallowed non-plain objects or dirty containers. */
-export const INVALID_COMPILE_OPTIONS_INPUT = Symbol.for(
-  "db-mcp.invalid-compile-options-input",
-);
+export const INVALID_COMPILE_OPTIONS_INPUT = INVALID_MONITORING_INPUT;
 
 const pragmaCompileOptionsFilterField = z
   .string()
@@ -57,109 +56,6 @@ const PRAGMA_COMPILE_OPTIONS_KEYS = [
   "option_name",
 ] as const;
 
-const defineSafeProp = (
-  target: Record<string, unknown>,
-  key: string,
-  value: unknown,
-): void => {
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-};
-
-const hasDirtyObjectMeta = (obj: object): boolean =>
-  Object.getOwnPropertySymbols(obj).length > 0 ||
-  Object.hasOwn(obj, "__proto__") ||
-  Object.getOwnPropertyNames(obj).includes("__proto__");
-
-const hasDeepDirtyCompileOptionsValue = (
-  val: unknown,
-  seen = new WeakSet(),
-): boolean => {
-  if (val === null || typeof val !== "object") {
-    return typeof val === "symbol" || typeof val === "function";
-  }
-  if (seen.has(val)) {
-    return true;
-  }
-  if (hasDirtyObjectMeta(val)) {
-    return true;
-  }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    const dirty = val.some((item) =>
-      hasDeepDirtyCompileOptionsValue(item, seen),
-    );
-    seen.delete(val);
-    return dirty;
-  }
-  if (isSetInstance(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const item of val) {
-      if (hasDeepDirtyCompileOptionsValue(item, seen)) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
-  }
-  if (isMapInstance(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const entry of val) {
-      if (!Array.isArray(entry) || entry.length !== 2) {
-        seen.delete(val);
-        return true;
-      }
-      const k: unknown = entry[0];
-      const v: unknown = entry[1];
-      if (
-        typeof k !== "string" ||
-        k === "__proto__" ||
-        hasDeepDirtyCompileOptionsValue(v, seen)
-      ) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
-  }
-  if (isPlainZeroArgObject(val)) {
-    seen.add(val);
-    const dirty = Object.values(val).some((child) =>
-      hasDeepDirtyCompileOptionsValue(child, seen),
-    );
-    seen.delete(val);
-    return dirty;
-  }
-  return true;
-};
-
-const extractCleanMapObject = (
-  mapVal: Iterable<[PropertyKey, unknown]>,
-): Record<string, unknown> => {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of mapVal) {
-    if (typeof k === "string" && k !== "__proto__") {
-      defineSafeProp(out, k, v);
-    }
-  }
-  return out;
-};
-
 const isNullOrObjectOrMap = (item: unknown): boolean =>
   item === null ||
   item === undefined ||
@@ -168,7 +64,7 @@ const isNullOrObjectOrMap = (item: unknown): boolean =>
 
 const unwrapSingleCompileOptionsValue = (val: unknown): unknown => {
   if (isMapInstance(val))
-    return unwrapSingleCompileOptionsValue(extractCleanMapObject(val));
+    return unwrapSingleCompileOptionsValue(extractCleanMonitoringMapObject(val));
   if (
     isPlainZeroArgObject(val) &&
     Object.keys(val).every((k) =>
@@ -186,11 +82,7 @@ const unwrapSingleCompileOptionsValue = (val: unknown): unknown => {
     }
     return undefined;
   }
-  const items = Array.isArray(val)
-    ? (val as unknown[])
-    : isSetInstance(val)
-      ? Array.from(val)
-      : undefined;
+  const items = toMonitoringList(val);
   if (items !== undefined) {
     if (items.length === 0) return undefined;
     if (items.every(isNullOrObjectOrMap)) {
@@ -220,35 +112,21 @@ export const preprocessPragmaCompileOptionsParams = (
   val: unknown,
   isCodeMode = false,
 ): unknown => {
+  if (!isCodeMode) {
+    return preprocessDirectMonitoringObject(val, INVALID_COMPILE_OPTIONS_INPUT);
+  }
+
   if (val === undefined) {
     return {};
   }
 
-  if (!isCodeMode) {
-    if (!isPlainZeroArgObject(val) || hasDirtyObjectMeta(val)) {
-      return INVALID_COMPILE_OPTIONS_INPUT;
-    }
-    const clean: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val)) {
-      if (typeof v === "symbol" || typeof v === "function") {
-        return INVALID_COMPILE_OPTIONS_INPUT;
-      }
-      defineSafeProp(clean, k, v);
-    }
-    return clean;
-  }
-
-  if (hasDeepDirtyCompileOptionsValue(val)) {
+  if (hasDeepDirtyMonitoringValue(val)) {
     return INVALID_COMPILE_OPTIONS_INPUT;
   }
 
   let raw: unknown = val;
-  if (isMapInstance(raw)) raw = extractCleanMapObject(raw);
-  const topList = isSetInstance(raw)
-    ? Array.from(raw)
-    : Array.isArray(raw)
-      ? (raw as unknown[])
-      : undefined;
+  if (isMapInstance(raw)) raw = extractCleanMonitoringMapObject(raw);
+  const topList = toMonitoringList(raw);
   if (topList !== undefined) {
     if (topList.length === 0) {
       raw = {};
@@ -256,7 +134,7 @@ export const preprocessPragmaCompileOptionsParams = (
       const merged: Record<string, unknown> = {};
       for (const item of topList) {
         const unwrapped = isMapInstance(item)
-          ? extractCleanMapObject(item)
+          ? extractCleanMonitoringMapObject(item)
           : item;
         if (isRecord(unwrapped)) {
           for (const [k, v] of Object.entries(unwrapped)) {
@@ -267,7 +145,7 @@ export const preprocessPragmaCompileOptionsParams = (
                 merged[k] === null ||
                 isBlankMonitoringDbString(merged[k]))
             ) {
-              defineSafeProp(merged, k, v);
+              defineSafeMonitoringProp(merged, k, v);
             }
           }
         }
@@ -279,12 +157,16 @@ export const preprocessPragmaCompileOptionsParams = (
   const copy: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
     if (k !== "__proto__") {
-      defineSafeProp(copy, k, v);
+      defineSafeMonitoringProp(copy, k, v);
     }
   }
   for (const k of PRAGMA_COMPILE_OPTIONS_KEYS) {
     if (k in copy) {
-      defineSafeProp(copy, k, unwrapSingleCompileOptionsValue(copy[k]));
+      defineSafeMonitoringProp(
+        copy,
+        k,
+        unwrapSingleCompileOptionsValue(copy[k]),
+      );
     }
   }
   const hasNonBlankFilter = PRAGMA_COMPILE_OPTIONS_KEYS.some(

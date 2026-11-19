@@ -8,15 +8,25 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   ActiveLocksSchema,
+  ActiveLocksValidationSchema,
+  ActiveLocksCodeModeValidationSchema,
   WalSizeSchema,
+  WalSizeValidationSchema,
+  WalSizeCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/monitoring.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+
+type BackendKind = "native" | "wasm";
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -44,9 +54,50 @@ function extractToolPayload(
   return {};
 }
 
+function collectSchemaKeys(node: unknown, targetKey: string): unknown[] {
+  const matches: unknown[] = [];
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      matches.push(...collectSchemaKeys(item, targetKey));
+    }
+    return matches;
+  }
+  if (isRecord(node)) {
+    for (const [k, v] of Object.entries(node)) {
+      if (k === targetKey) {
+        matches.push(v);
+      }
+      matches.push(...collectSchemaKeys(v, targetKey));
+    }
+  }
+  return matches;
+}
+
+async function createBackendAdapter(
+  backend: BackendKind,
+): Promise<{ adapter: SqliteAdapterType; cleanup: () => Promise<void> }> {
+  const adapter =
+    backend === "native"
+      ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+      : new SqliteAdapter();
+  await adapter.connect({
+    type: "sqlite",
+    connectionString: ":memory:",
+  });
+  return {
+    adapter,
+    cleanup: async () => {
+      if (adapter.isConnected()) {
+        await adapter.disconnect();
+      }
+    },
+  };
+}
+
 describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -56,23 +107,36 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
     });
 
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
-    const context = {
+    const directContext = {
       timestamp: new Date(),
       requestId: "test-req-part1",
     };
+    const codeModeContext = {
+      timestamp: new Date(),
+      requestId: "test-req-part1-codemode",
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
-      tools.set(tool.name, (params) => tool.handler(params, context));
+      tools.set(tool.name, (params) => tool.handler(params, directContext));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext),
+      );
     }
   });
 
   afterEach(async () => {
     clearToolScopes();
-    await adapter.disconnect();
+    if (adapter.isConnected()) {
+      await adapter.disconnect();
+    }
   });
 
-  it("should expose MCP JSON Schema properties and additionalProperties: false in tools/list", async () => {
+  it("should preserve Dual-Schema invariants and registration->validation idempotency", () => {
+    expect(ActiveLocksSchema).toBeInstanceOf(z.ZodObject);
+    expect(WalSizeSchema).toBeInstanceOf(z.ZodObject);
     expect(ActiveLocksSchema._zod.def.type).toBe("object");
     expect(WalSizeSchema._zod.def.type).toBe("object");
 
@@ -81,6 +145,7 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
     });
     expect(activeLocksJsonSchema.type).toBe("object");
     expect(activeLocksJsonSchema.additionalProperties).toBe(false);
+    expect(collectSchemaKeys(activeLocksJsonSchema, "default")).toEqual([]);
 
     const walSizeJsonSchema = z.toJSONSchema(WalSizeSchema, {
       io: "input",
@@ -88,119 +153,233 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
     expect(walSizeJsonSchema.type).toBe("object");
     expect(walSizeJsonSchema.required).toBeUndefined();
     expect(walSizeJsonSchema.additionalProperties).toBe(false);
+    expect(collectSchemaKeys(walSizeJsonSchema, "default")).toEqual([]);
     expect(
       walSizeJsonSchema.properties !== undefined &&
-        "database" in walSizeJsonSchema.properties,
-    ).toBe(true);
-
-    const mcpServer = new McpServer({ name: "test", version: "1.0.0" });
-    applyErrorPatch(mcpServer);
-    adapter.registerTools(mcpServer, {
-      raw: "monitoring,-codemode",
-      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
-      enabledGroups: new Set(["monitoring"]),
-      excludedTools: new Set(),
-      includedTools: new Set(),
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "test-client", version: "1.0.0" });
-    await mcpServer.connect(serverTransport);
-    await client.connect(clientTransport);
-
-    try {
-      const listed = await client.listTools();
-      const activeLocksTool = listed.tools.find(
-        (t) => t.name === "sqlite_active_locks",
-      );
-      const walSizeTool = listed.tools.find(
-        (t) => t.name === "sqlite_wal_size",
-      );
-
-      expect(activeLocksTool?.inputSchema.additionalProperties).toBe(false);
-      expect(walSizeTool?.inputSchema.additionalProperties).toBe(false);
-
-      const walProps = walSizeTool?.inputSchema.properties;
-      expect(walProps).toBeDefined();
-      expect(walProps !== undefined && "database" in walProps).toBe(true);
-
-      const mcpLocksRes = await client.callTool({
-        name: "sqlite_active_locks",
-        arguments: {},
-      });
-      expect(mcpLocksRes.isError).toBeUndefined();
-
-      const mcpLocksErr = await client.callTool({
-        name: "sqlite_active_locks",
-        arguments: { extra: true },
-      });
-      expect(mcpLocksErr.isError).toBe(true);
-      expect(extractToolPayload(mcpLocksErr)).toMatchObject({
-        success: false,
-        code: "VALIDATION_ERROR",
-        category: "validation",
-      });
-
-      const mcpWalRes = await client.callTool({
-        name: "sqlite_wal_size",
-        arguments: { database: "  temp  " },
-      });
-      expect(mcpWalRes.isError).toBeUndefined();
-      expect(extractToolPayload(mcpWalRes)).toMatchObject({
-        success: true,
-        walSizeBytes: 0,
-      });
-
-      const mcpWalErr = await client.callTool({
-        name: "sqlite_wal_size",
-        arguments: { database: "" },
-      });
-      expect(mcpWalErr.isError).toBe(true);
-      expect(extractToolPayload(mcpWalErr)).toMatchObject({
-        success: false,
-        code: "VALIDATION_ERROR",
-        category: "validation",
-      });
-
-      const mcpWalNotFound = await client.callTool({
-        name: "sqlite_wal_size",
-        arguments: { database: "nonexistent_db" },
-      });
-      expect(extractToolPayload(mcpWalNotFound)).toMatchObject({
-        success: false,
-        code: "DATABASE_NOT_FOUND",
-        category: "resource",
-      });
-
-      const mcpWalInvalidIdent = await client.callTool({
-        name: "sqlite_wal_size",
-        arguments: { database: "main.sub" },
-      });
-      expect(extractToolPayload(mcpWalInvalidIdent)).toMatchObject({
-        success: false,
-        code: "INVALID_IDENTIFIER",
-        category: "validation",
-      });
-    } finally {
-      await client.close();
-      await mcpServer.close();
-    }
+        Object.keys(walSizeJsonSchema.properties),
+    ).toEqual(["database"]);
 
     const preParsedLocks = ActiveLocksSchema.parse({});
-    const locksAfterPreParse = (await tools.get("sqlite_active_locks")?.(
-      preParsedLocks,
-    )) as { success: boolean };
-    expect(locksAfterPreParse.success).toBe(true);
+    expect(ActiveLocksValidationSchema.parse(preParsedLocks)).toEqual({});
+    expect(ActiveLocksValidationSchema.parse(undefined)).toEqual({});
+    expect(ActiveLocksCodeModeValidationSchema.parse(null)).toEqual({});
 
     const preParsedWal = WalSizeSchema.parse({ database: "  main  " });
-    const walAfterPreParse = (await tools.get("sqlite_wal_size")?.(
-      preParsedWal,
-    )) as { success: boolean; walSizeBytes?: number };
-    expect(walAfterPreParse.success).toBe(true);
-    expect(walAfterPreParse.walSizeBytes).toBe(0);
+    expect(preParsedWal).toEqual({ database: "main" });
+    expect(WalSizeValidationSchema.parse(preParsedWal)).toEqual({
+      database: "main",
+    });
+    expect(WalSizeValidationSchema.parse(undefined)).toEqual({});
+    expect(WalSizeCodeModeValidationSchema.parse({ schema: "main" })).toEqual({
+      database: "main",
+    });
   });
 
-  it("should map PRAGMA lock_status rows cleanly without attaching an undefined message", async () => {
+  it("should gate null/Map/Set/Array/alias heuristics behind isCodeMode and reject dirty containers", async () => {
+    const dirtyArr = Object.assign([{ database: "main" }], { extra: 1 });
+    const dirtyEmptyArr = Object.assign([], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["main"]), { extra: 1 });
+    const dirtyEmptySet = Object.assign(new Set(), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["database", "main"]]), {
+      extra: 1,
+    });
+    const dirtyEmptyMap = Object.assign(new Map(), { extra: 1 });
+    const protoObj = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+    const symObj: Record<string | symbol, unknown> = { [Symbol("secret")]: 1 };
+
+    // sqlite_active_locks Direct MCP rejects null, containers, non-plain prototypes, Symbols, and __proto__
+    for (const invalidDirect of [
+      null,
+      123,
+      true,
+      "main",
+      [],
+      new Set(),
+      new Map(),
+      [{}],
+      [null],
+      { database: "main" },
+      { extra: true },
+      Object.create({ extra: 1 }),
+      new Date(),
+      new Error("boom"),
+      new URL("https://example.com"),
+      symObj,
+      protoObj,
+      dirtyEmptyArr,
+      dirtyEmptySet,
+      dirtyEmptyMap,
+    ]) {
+      const res = (await tools.get("sqlite_active_locks")?.(
+        invalidDirect,
+      )) as Record<string, unknown>;
+      expect(res["success"], String(invalidDirect)).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+      expect(res["category"]).toBe("validation");
+    }
+
+    // sqlite_active_locks Code Mode accepts null/Map/Set/Array zero-arg variants while rejecting dirty inputs
+    for (const validCodeMode of [
+      undefined,
+      null,
+      {},
+      new Map(),
+      new Set(),
+      [],
+      [{}],
+      [null],
+      [new Map()],
+      new Set([{}]),
+    ]) {
+      const res = (await codeModeTools.get("sqlite_active_locks")?.(
+        validCodeMode,
+      )) as { success: boolean; locks?: unknown[] };
+      expect(res.success).toBe(true);
+      expect(Array.isArray(res.locks)).toBe(true);
+    }
+
+    for (const invalidCodeMode of [
+      "main",
+      123,
+      [{}, {}],
+      { database: "main" },
+      new Map([["database", "main"]]),
+      dirtyEmptyArr,
+      dirtyEmptySet,
+      dirtyEmptyMap,
+      Object.create({ extra: 1 }),
+      new Date(),
+      new Error("boom"),
+      new URL("https://example.com"),
+      symObj,
+      protoObj,
+      new Map([["__proto__", { polluted: true }]]),
+      [Object.create({ extra: 1 })],
+      [new Date()],
+    ]) {
+      const res = (await codeModeTools.get("sqlite_active_locks")?.(
+        invalidCodeMode,
+      )) as Record<string, unknown>;
+      expect(res["success"], String(invalidCodeMode)).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+      expect(res["category"]).toBe("validation");
+    }
+
+    // sqlite_wal_size Direct MCP rejects null, containers, aliases, non-plain prototypes, Symbols, and __proto__
+    for (const invalidDirect of [
+      null,
+      123,
+      true,
+      "main",
+      [],
+      new Set(),
+      new Map([["database", "main"]]),
+      [{ database: "main" }],
+      new Set([{ database: "main" }]),
+      { database: null },
+      { database: 123 },
+      { database: ["main"] },
+      { database: { schema: "main" } },
+      { database: Symbol("x") },
+      { schema: "main" },
+      { alias: "main" },
+      { db: "main" },
+      { name: "main" },
+      { target: "main" },
+      { databaseName: "main" },
+      { database_name: "main" },
+      { dbName: "main" },
+      { db_name: "main" },
+      { schemaName: "main" },
+      { schema_name: "main" },
+      { unknownKey: "main" },
+      Object.create({ database: "main" }),
+      new Date(),
+      new Error("boom"),
+      new URL("https://example.com"),
+      symObj,
+      protoObj,
+      dirtyArr,
+      dirtySet,
+      dirtyMap,
+    ]) {
+      const res = (await tools.get("sqlite_wal_size")?.(
+        invalidDirect,
+      )) as Record<string, unknown>;
+      expect(res["success"], String(invalidDirect)).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+      expect(res["category"]).toBe("validation");
+    }
+
+    // sqlite_wal_size Code Mode preserves container/alias/null ergonomics while rejecting dirty/invalid lists
+    for (const validCodeMode of [
+      undefined,
+      null,
+      {},
+      { schema: "main" },
+      new Map([["db", "temp"]]),
+      ["main"],
+      new Set(["temp"]),
+      [{ database: "" }, { schema: "temp" }],
+      [null, "main"],
+      { database: "", schema: "main" },
+    ]) {
+      const res = (await codeModeTools.get("sqlite_wal_size")?.(
+        validCodeMode,
+      )) as { success: boolean; walSizeBytes?: number };
+      expect(res.success).toBe(true);
+      expect(typeof res.walSizeBytes).toBe("number");
+    }
+
+    for (const invalidCodeMode of [
+      123,
+      true,
+      [123, 456],
+      ["main", 123],
+      { database: [123, 456] },
+      { unknownKey: "main" },
+      dirtyArr,
+      dirtySet,
+      dirtyMap,
+      Object.create({ database: "main" }),
+      new Date(),
+      new Error("boom"),
+      new URL("https://example.com"),
+      symObj,
+      protoObj,
+      new Map([["__proto__", "main"]]),
+    ]) {
+      const res = (await codeModeTools.get("sqlite_wal_size")?.(
+        invalidCodeMode,
+      )) as Record<string, unknown>;
+      expect(res["success"], String(invalidCodeMode)).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+      expect(res["category"]).toBe("validation");
+    }
+
+    // Code Mode API bindings sanity check
+    const api = createSqliteApi(adapter.getToolDefinitions());
+    const bindings = api.createSandboxBindings();
+    const mon = bindings["monitoring"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+    const locksApiRes = (await mon["activeLocks"]?.()) as {
+      success: boolean;
+      locks?: unknown[];
+    };
+    expect(locksApiRes.success).toBe(true);
+    expect(Array.isArray(locksApiRes.locks)).toBe(true);
+
+    const walApiRes = (await mon["walSize"]?.("temp")) as {
+      success: boolean;
+      walSizeBytes?: number;
+    };
+    expect(walApiRes.success).toBe(true);
+    expect(walApiRes.walSizeBytes).toBe(0);
+  });
+
+  it("should map PRAGMA lock_status rows cleanly and return DB_NOT_CONNECTED when disconnected", async () => {
     const spy = vi
       .spyOn(adapter, "executeReadQuery")
       .mockResolvedValueOnce({
@@ -225,6 +404,22 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
     } finally {
       spy.mockRestore();
     }
+
+    await adapter.disconnect();
+
+    const locksDisconnected = (await tools.get("sqlite_active_locks")?.(
+      {},
+    )) as Record<string, unknown>;
+    expect(locksDisconnected["success"]).toBe(false);
+    expect(locksDisconnected["code"]).toBe("DB_NOT_CONNECTED");
+    expect(locksDisconnected["category"]).toBe("connection");
+
+    const walDisconnected = (await tools.get("sqlite_wal_size")?.(
+      {},
+    )) as Record<string, unknown>;
+    expect(walDisconnected["success"]).toBe(false);
+    expect(walDisconnected["code"]).toBe("DB_NOT_CONNECTED");
+    expect(walDisconnected["category"]).toBe("connection");
   });
 
   it("should report exact WAL file byte size on file-backed and attached WAL databases", async () => {
@@ -306,4 +501,140 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
       await fs.promises.rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  describe.each<BackendKind>(["native", "wasm"])(
+    "E2E McpServer + InMemoryTransport (%s)",
+    (backend) => {
+      it("should expose MCP JSON Schema and handle happy paths, boundary cases, and structured errors", async () => {
+        const { adapter: backendAdapter, cleanup } =
+          await createBackendAdapter(backend);
+        const mcpServer = new McpServer({
+          name: `test-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(mcpServer);
+        backendAdapter.registerTools(mcpServer, {
+          raw: "monitoring,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["monitoring"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+
+        const [clientTransport, serverTransport] =
+          InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "test-client", version: "1.0.0" });
+        await mcpServer.connect(serverTransport);
+        await client.connect(clientTransport);
+
+        try {
+          const listed = await client.listTools();
+          const activeLocksTool = listed.tools.find(
+            (t) => t.name === "sqlite_active_locks",
+          );
+          const walSizeTool = listed.tools.find(
+            (t) => t.name === "sqlite_wal_size",
+          );
+
+          expect(activeLocksTool?.inputSchema.additionalProperties).toBe(false);
+          expect(walSizeTool?.inputSchema.additionalProperties).toBe(false);
+
+          const walProps = walSizeTool?.inputSchema.properties;
+          expect(walProps).toBeDefined();
+          expect(walProps !== undefined ? Object.keys(walProps) : []).toEqual([
+            "database",
+          ]);
+
+          const mcpLocksRes = await client.callTool({
+            name: "sqlite_active_locks",
+            arguments: {},
+          });
+          expect(mcpLocksRes.isError).toBeUndefined();
+          expect(extractToolPayload(mcpLocksRes)).toMatchObject({
+            success: true,
+            locks: [],
+          });
+
+          const mcpLocksErr = await client.callTool({
+            name: "sqlite_active_locks",
+            arguments: { extra: true },
+          });
+          expect(mcpLocksErr.isError).toBe(true);
+          expect(extractToolPayload(mcpLocksErr)).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+            category: "validation",
+          });
+
+          for (const validArgs of [
+            {},
+            { database: "main" },
+            { database: "  temp  " },
+            { database: '"main"' },
+            { database: "[main]" },
+            { database: "MAIN" },
+          ]) {
+            const mcpWalRes = await client.callTool({
+              name: "sqlite_wal_size",
+              arguments: validArgs,
+            });
+            expect(mcpWalRes.isError).toBeUndefined();
+            expect(extractToolPayload(mcpWalRes)).toMatchObject({
+              success: true,
+              walSizeBytes: 0,
+            });
+          }
+
+          for (const invalidArgs of [
+            { extra: true },
+            { schema: "main" },
+            { database: null },
+            { database: 123 },
+            { database: "" },
+            { database: "   " },
+            { database: "a".repeat(101) },
+          ]) {
+            const mcpWalErr = await client.callTool({
+              name: "sqlite_wal_size",
+              arguments: invalidArgs,
+            });
+            expect(mcpWalErr.isError).toBe(true);
+            expect(extractToolPayload(mcpWalErr)).toMatchObject({
+              success: false,
+              code: "VALIDATION_ERROR",
+              category: "validation",
+            });
+          }
+
+          for (const missingDb of ["nonexistent_db", "a".repeat(100)]) {
+            const mcpWalNotFound = await client.callTool({
+              name: "sqlite_wal_size",
+              arguments: { database: missingDb },
+            });
+            expect(extractToolPayload(mcpWalNotFound)).toMatchObject({
+              success: false,
+              code: "DATABASE_NOT_FOUND",
+              category: "resource",
+            });
+          }
+
+          for (const badIdent of ["main.sub", '""', "main\x00"]) {
+            const mcpWalInvalidIdent = await client.callTool({
+              name: "sqlite_wal_size",
+              arguments: { database: badIdent },
+            });
+            expect(extractToolPayload(mcpWalInvalidIdent)).toMatchObject({
+              success: false,
+              code: "INVALID_IDENTIFIER",
+              category: "validation",
+            });
+          }
+        } finally {
+          await client.close();
+          await mcpServer.close();
+          await cleanup();
+        }
+      });
+    },
+  );
 });

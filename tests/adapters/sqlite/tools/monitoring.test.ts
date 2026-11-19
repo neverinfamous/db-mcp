@@ -8,6 +8,7 @@ import { createSqliteApi } from "../../../../src/codemode/api.js";
 describe("Monitoring Tools", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -17,14 +18,23 @@ describe("Monitoring Tools", () => {
     });
 
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = {
       timestamp: new Date(),
       requestId: "test-req",
     };
+    const codeModeContext = {
+      timestamp: new Date(),
+      requestId: "test-req-codemode",
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext),
+      );
     }
   });
 
@@ -106,7 +116,7 @@ describe("Monitoring Tools", () => {
   });
 
   describe("sqlite_wal_size", () => {
-    it("should return WAL size for main and temp with trimmed/quoted names, null coercion, and parameter aliases", async () => {
+    it("should return WAL size for main and temp with literal Direct MCP inputs and Code Mode aliases/containers", async () => {
       const api = createSqliteApi(adapter.getToolDefinitions());
       const bindings = api.createSandboxBindings();
       const mon = bindings["monitoring"] as Record<
@@ -115,18 +125,40 @@ describe("Monitoring Tools", () => {
       >;
 
       for (const variant of [
-        {}, undefined, null, new Map([["database", "main"]]), ["main"], new Set(["main"]),
+        {},
+        undefined,
+        { database: "main" },
+        { database: "  main  " },
+        { database: '"main"' },
+        { database: "'main'" },
+        { database: "[main]" },
+        { database: "`main`" },
+        { database: "MAIN" },
+        { database: '"temp"' },
+        { database: "TEMP" },
+      ]) {
+        const res = (await tools.get("sqlite_wal_size")?.(variant)) as {
+          success: boolean;
+          walSizeBytes?: number;
+        };
+        expect(res.success).toBe(true);
+        expect(typeof res.walSizeBytes).toBe("number");
+        expect(res.walSizeBytes).toBeGreaterThanOrEqual(0);
+      }
+
+      for (const variant of [
+        null, new Map([["database", "main"]]), ["main"], new Set(["main"]),
         [], new Set(), [{ schema: "main" }], new Set([{ database: "main" }]),
         { database: new Map([["database", "main"]]) }, { database: [] }, { database: [null, "main"] },
         { database: null }, { database: null, schema: "main" },
         { database: "main", schema: null }, { database: "main", schema: "", alias: "   " },
         { database: "", schema: "main" }, { database: '""', schema: "main" },
-        { database: "  main  " }, { database: '"main"' }, { database: "'main'" },
-        { database: "[main]" }, { database: "`main`" }, { database: "MAIN" },
         { schema: "main" }, { alias: "main" }, { db: "main" }, { name: "main" },
-        { database: '"temp"' }, { schema: "TEMP" },
+        { schema: "TEMP" },
       ]) {
-        const res = (await tools.get("sqlite_wal_size")?.(variant)) as {
+        const res = (await codeModeTools.get("sqlite_wal_size")?.(
+          variant,
+        )) as {
           success: boolean;
           walSizeBytes?: number;
         };
@@ -207,7 +239,18 @@ describe("Monitoring Tools", () => {
       expect(notFound.details?.resourceType).toBe("database");
       expect(notFound.details?.resourceName).toBe("nonexistent_wal_db");
 
-      const wrongAliasType = (await tools.get("sqlite_wal_size")?.({
+      const directAliasRejected = (await tools.get("sqlite_wal_size")?.({
+        schema: "main",
+      })) as {
+        success: boolean;
+        code?: string;
+        category?: string;
+      };
+      expect(directAliasRejected.success).toBe(false);
+      expect(directAliasRejected.code).toBe("VALIDATION_ERROR");
+      expect(directAliasRejected.category).toBe("validation");
+
+      const wrongAliasType = (await codeModeTools.get("sqlite_wal_size")?.({
         schema: 123,
       })) as {
         success: boolean;

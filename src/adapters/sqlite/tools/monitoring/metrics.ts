@@ -13,6 +13,7 @@ import {
 import {
   WalSizeSchema,
   WalSizeValidationSchema,
+  WalSizeCodeModeValidationSchema,
   WalSizeOutputSchema,
   MemoryUsageSchema,
   MemoryUsageValidationSchema,
@@ -165,7 +166,12 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("WAL Size"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const parsed = WalSizeValidationSchema.parse(_params ?? {});
+        const isCodeMode = _context.isCodeMode === true;
+        // [INVARIANT]: Gate Map/Set/Array/alias/null coercions behind
+        // context.isCodeMode === true so direct MCP calls validate literal inputs deterministically.
+        const parsed = isCodeMode
+          ? WalSizeCodeModeValidationSchema.parse(_params)
+          : WalSizeValidationSchema.parse(_params);
         const resolvedDb = await resolveMonitoringDatabase(
           adapter,
           parsed.database,

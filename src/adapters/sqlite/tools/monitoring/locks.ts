@@ -5,6 +5,7 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   ActiveLocksSchema,
   ActiveLocksValidationSchema,
+  ActiveLocksCodeModeValidationSchema,
   ActiveLocksOutputSchema,
 } from "../../schemas/monitoring.js";
 
@@ -22,7 +23,14 @@ export function createActiveLocksTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Active Locks"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        ActiveLocksValidationSchema.parse(_params ?? {});
+        const isCodeMode = _context.isCodeMode === true;
+        // [INVARIANT]: Gate null/Map/Set/Array container unwrapping behind
+        // context.isCodeMode === true so direct MCP calls validate plain objects literally.
+        if (isCodeMode) {
+          ActiveLocksCodeModeValidationSchema.parse(_params);
+        } else {
+          ActiveLocksValidationSchema.parse(_params);
+        }
         let rows: Record<string, unknown>[] = [];
         try {
           const result = await adapter.executeReadQuery("PRAGMA lock_status");

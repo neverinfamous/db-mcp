@@ -1,46 +1,42 @@
 import { z } from "zod";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
+import {
+  INVALID_MONITORING_INPUT,
+  copyCleanMonitoringObject,
+  defineSafeMonitoringProp,
+  extractCleanMonitoringMapObject,
+  hasDeepDirtyMonitoringValue,
+  isBlankMonitoringDbString,
+  isMapInstance,
+  nullToUndefined,
+  preprocessDirectMonitoringObject,
+  toMonitoringList,
+} from "./input-guards.js";
 
-export const nullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
-
-export const isMapInstance = (
-  val: unknown,
-): val is Iterable<[PropertyKey, unknown]> =>
-  val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
-
-export const isSetInstance = (val: unknown): val is Iterable<unknown> =>
-  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
-
-export const isBlankMonitoringDbString = (val: unknown): boolean => {
-  if (typeof val !== "string") return false;
-  const trimmed = val.trim();
-  if (trimmed === "") return true;
-  return unquoteIdentifier(trimmed).trim() === "";
-};
-
-const preprocessActiveLocksParams = (val: unknown): unknown => {
+const preprocessActiveLocksCodeModeParams = (val: unknown): unknown => {
   if (val === undefined || val === null) return {};
-  if (isMapInstance(val)) {
-    return Object.fromEntries(val);
+  if (hasDeepDirtyMonitoringValue(val)) {
+    return INVALID_MONITORING_INPUT;
   }
-  const listVal = isSetInstance(val)
-    ? Array.from(val)
-    : Array.isArray(val)
-      ? (val as unknown[])
-      : undefined;
+  if (isMapInstance(val)) {
+    return extractCleanMonitoringMapObject(val);
+  }
+  const listVal = toMonitoringList(val);
   if (listVal !== undefined) {
     if (listVal.length === 0) return {};
     if (listVal.length === 1) {
-      const first = listVal[0];
+      const first: unknown = listVal[0];
       if (first === undefined || first === null) return {};
-      if (isMapInstance(first)) return Object.fromEntries(first);
-      if (isRecord(first)) return first;
+      if (isMapInstance(first)) return extractCleanMonitoringMapObject(first);
+      if (isPlainZeroArgObject(first)) return copyCleanMonitoringObject(first);
     }
+    return INVALID_MONITORING_INPUT;
   }
-  return val;
+  if (isPlainZeroArgObject(val)) {
+    return copyCleanMonitoringObject(val);
+  }
+  return INVALID_MONITORING_INPUT;
 };
 
 // [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({}) or z.preprocess()
@@ -48,7 +44,12 @@ const preprocessActiveLocksParams = (val: unknown): unknown => {
 export const ActiveLocksSchema = z.object({}).strict();
 
 export const ActiveLocksValidationSchema = z.preprocess(
-  preprocessActiveLocksParams,
+  (val) => preprocessDirectMonitoringObject(val),
+  ActiveLocksSchema,
+);
+
+export const ActiveLocksCodeModeValidationSchema = z.preprocess(
+  preprocessActiveLocksCodeModeParams,
   ActiveLocksSchema,
 );
 
@@ -112,11 +113,7 @@ const unwrapSingleMonitoringDbValue = (val: unknown): unknown => {
     }
     return undefined;
   }
-  const items = Array.isArray(val)
-    ? (val as unknown[])
-    : isSetInstance(val)
-      ? Array.from(val)
-      : undefined;
+  const items = toMonitoringList(val);
   if (items !== undefined) {
     if (items.length === 0) return undefined;
     if (items.length === 1) {
@@ -140,40 +137,52 @@ const unwrapSingleMonitoringDbValue = (val: unknown): unknown => {
   return val;
 };
 
-const unwrapMonitoringCollectionInput = (rawVal: unknown): unknown => {
+const unwrapMonitoringCollectionInput = (
+  rawVal: unknown,
+  strictListItems = false,
+): unknown => {
   if (rawVal === undefined || rawVal === null) return {};
   if (isMapInstance(rawVal)) {
-    return Object.fromEntries(rawVal);
+    return extractCleanMonitoringMapObject(rawVal);
   }
-  const topList = isSetInstance(rawVal)
-    ? Array.from(rawVal)
-    : Array.isArray(rawVal)
-      ? (rawVal as unknown[])
-      : undefined;
+  const topList = toMonitoringList(rawVal);
   if (topList !== undefined) {
     if (topList.length === 0) return {};
     if (topList.length === 1) {
-      const first = topList[0];
+      const first: unknown = topList[0];
       if (first === undefined || first === null) return {};
-      if (isMapInstance(first)) return Object.fromEntries(first);
-      if (isRecord(first)) return first;
+      if (isMapInstance(first)) return extractCleanMonitoringMapObject(first);
+      if (isRecord(first)) return copyCleanMonitoringObject(first);
       return { database: first };
     }
     const merged: Record<string, unknown> = {};
     for (const item of topList) {
+      if (item === undefined || item === null) continue;
       const unwrappedItem = isMapInstance(item)
-        ? Object.fromEntries(item)
+        ? extractCleanMonitoringMapObject(item)
         : item;
       if (isRecord(unwrappedItem)) {
         for (const [k, v] of Object.entries(unwrappedItem)) {
-          if (v !== undefined) merged[k] = v;
+          if (
+            k !== "__proto__" &&
+            v !== undefined &&
+            (!strictListItems ||
+              merged[k] === undefined ||
+              merged[k] === null ||
+              isBlankMonitoringDbString(merged[k]))
+          ) {
+            defineSafeMonitoringProp(merged, k, v);
+          }
         }
-      } else if (
-        typeof unwrappedItem === "string" &&
-        (merged["database"] === undefined ||
-          isBlankMonitoringDbString(merged["database"]))
-      ) {
-        merged["database"] = unwrappedItem;
+      } else if (typeof unwrappedItem === "string") {
+        if (
+          merged["database"] === undefined ||
+          isBlankMonitoringDbString(merged["database"])
+        ) {
+          defineSafeMonitoringProp(merged, "database", unwrappedItem);
+        }
+      } else if (strictListItems) {
+        return INVALID_MONITORING_INPUT;
       }
     }
     return merged;
@@ -186,7 +195,10 @@ const unwrapMonitoringCollectionInput = (rawVal: unknown): unknown => {
     ) {
       const inner = rawVal[singleKey];
       if (isMapInstance(inner)) {
-        return unwrapMonitoringCollectionInput(Object.fromEntries(inner));
+        return unwrapMonitoringCollectionInput(
+          extractCleanMonitoringMapObject(inner),
+          strictListItems,
+        );
       }
       if (
         isRecord(inner) &&
@@ -194,28 +206,37 @@ const unwrapMonitoringCollectionInput = (rawVal: unknown): unknown => {
           (MONITORING_DB_KEYS as readonly string[]).includes(k),
         )
       ) {
-        return unwrapMonitoringCollectionInput(inner);
+        return unwrapMonitoringCollectionInput(inner, strictListItems);
       }
-      const innerList = isSetInstance(inner)
-        ? Array.from(inner)
-        : Array.isArray(inner)
-          ? (inner as unknown[])
-          : undefined;
+      const innerList = toMonitoringList(inner);
       if (innerList !== undefined) {
-        return unwrapMonitoringCollectionInput(innerList);
+        return unwrapMonitoringCollectionInput(innerList, strictListItems);
       }
     }
   }
   return rawVal;
 };
 
-const preprocessMonitoringDatabaseParams = (val: unknown): unknown => {
-  const raw = unwrapMonitoringCollectionInput(val);
+const preprocessMonitoringDatabaseParams = (
+  val: unknown,
+  strictMode = false,
+): unknown => {
+  if (strictMode) {
+    if (val === undefined || val === null) return {};
+    if (hasDeepDirtyMonitoringValue(val)) {
+      return INVALID_MONITORING_INPUT;
+    }
+  }
+  const raw = unwrapMonitoringCollectionInput(val, strictMode);
   if (!isRecord(raw)) return raw;
-  const copy: Record<string, unknown> = { ...raw };
+  const copy = copyCleanMonitoringObject(raw);
   for (const k of MONITORING_DB_KEYS) {
     if (k in copy) {
-      copy[k] = unwrapSingleMonitoringDbValue(copy[k]);
+      defineSafeMonitoringProp(
+        copy,
+        k,
+        unwrapSingleMonitoringDbValue(copy[k]),
+      );
     }
   }
   const hasNonBlankDb = MONITORING_DB_KEYS.some(
@@ -272,7 +293,12 @@ export const WalSizeSchema = z
   .strict();
 
 export const WalSizeValidationSchema = z.preprocess(
-  preprocessMonitoringDatabaseParams,
+  (val) => preprocessDirectMonitoringObject(val),
+  WalSizeSchema,
+);
+
+export const WalSizeCodeModeValidationSchema = z.preprocess(
+  (val) => preprocessMonitoringDatabaseParams(val, true),
   monitoringDatabaseObjectSchema,
 );
 
@@ -287,7 +313,7 @@ export const MemoryUsageSchema = z
   .strict();
 
 export const MemoryUsageValidationSchema = z.preprocess(
-  preprocessMonitoringDatabaseParams,
+  (val) => preprocessMonitoringDatabaseParams(val, false),
   monitoringDatabaseObjectSchema,
 );
 
@@ -302,7 +328,7 @@ export const DatabaseStatsSchema = z
   .strict();
 
 export const DatabaseStatsValidationSchema = z.preprocess(
-  preprocessMonitoringDatabaseParams,
+  (val) => preprocessMonitoringDatabaseParams(val, false),
   monitoringDatabaseObjectSchema,
 );
 
@@ -310,8 +336,14 @@ export type ActiveLocksInput = z.infer<typeof ActiveLocksSchema>;
 export type ActiveLocksValidationInput = z.infer<
   typeof ActiveLocksValidationSchema
 >;
+export type ActiveLocksCodeModeValidationInput = z.infer<
+  typeof ActiveLocksCodeModeValidationSchema
+>;
 export type WalSizeInput = z.infer<typeof WalSizeSchema>;
 export type WalSizeValidationInput = z.infer<typeof WalSizeValidationSchema>;
+export type WalSizeCodeModeValidationInput = z.infer<
+  typeof WalSizeCodeModeValidationSchema
+>;
 export type MemoryUsageInput = z.infer<typeof MemoryUsageSchema>;
 export type MemoryUsageValidationInput = z.infer<
   typeof MemoryUsageValidationSchema
