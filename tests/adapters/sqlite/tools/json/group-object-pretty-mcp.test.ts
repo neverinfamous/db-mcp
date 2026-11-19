@@ -672,12 +672,64 @@ describe("Dual-Schema Preprocessing, Guardrails & Idempotency (Part 10)", () => 
     });
     expect(nullOptionals.success).toBe(true);
 
+    // Blank schema preservation and explicit blank canonical protection in Direct mode
+    const blankSchemaDirect = preprocessJsonGroupObjectInput({
+      table: "items_tbl",
+      schema: "   ",
+      valueColumn: "price",
+    });
+    expect(blankSchemaDirect).toEqual({
+      table: "items_tbl",
+      schema: "   ",
+      valueColumn: "price",
+    });
+    expect(JsonGroupObjectValidationSchema.safeParse(blankSchemaDirect).success).toBe(false);
+    expect(
+      JsonGroupObjectValidationSchema.safeParse({
+        table: "items_tbl",
+        schema: "",
+        db: "main",
+        valueColumn: "price",
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonGroupObjectPostPreprocessSchema.safeParse(
+        preprocessJsonGroupObjectInput(
+          { table: "items_tbl", schema: "", db: "main", valueColumn: "price" },
+          true,
+        ),
+      ).success,
+    ).toBe(true);
+
+    // Direct mode rejects container shorthands while Code Mode unwraps them
+    for (const directContainerInput of [
+      { table: ["items_tbl"], keyColumn: "name", valueColumn: "price" },
+      { table: "items_tbl", keyColumn: new Set(["name"]), valueColumn: "price" },
+      { table: "items_tbl", keyColumn: "name", valueColumn: new Set(["price"]) },
+      { table: "items_tbl", keyColumn: "name", valueColumn: "price", groupByColumn: ["category"] },
+      { table: "items_tbl", keyColumn: "name", aggregateFunction: ["COUNT(*)"] },
+      { table: "items_tbl", keyColumn: "name", valueColumn: "price", whereClause: ["category = 'office'"] },
+      {
+        table: "items_tbl",
+        keyColumn: "name",
+        valueColumn: "price",
+        conditions: new Set([{ column: "category", operator: "=", value: "office" }]),
+      },
+    ]) {
+      expect(preprocessJsonGroupObjectInput(directContainerInput)).toBe(INVALID_JSON_CORE_INPUT);
+      expect(JsonGroupObjectValidationSchema.safeParse(directContainerInput).success).toBe(false);
+      const cmPre = preprocessJsonGroupObjectInput(directContainerInput, true);
+      expect(JsonGroupObjectPostPreprocessSchema.safeParse(cmPre).success).toBe(true);
+    }
+
     // Invalid bounds & blank values fail at PostPreprocessSchema (not registration)
     for (const invalidInput of [
       { table: "items_tbl", limit: 0 },
       { table: "items_tbl", limit: 10001 },
       { table: "items_tbl", limit: 1.5 },
       { table: "items_tbl", offset: -1 },
+      { table: "items_tbl", offset: 1e22 },
+      { table: "items_tbl", schema: "   ", valueColumn: "price" },
       { table: "items_tbl", conditions: [] },
       { table: "items_tbl", whereClause: "   " },
       { table: "items_tbl", allowExpressions: "maybe" },
@@ -867,6 +919,9 @@ describe.each(["native", "wasm"] as const)(
           [{ table: "items_tbl.main", valueColumn: "price" }, "TABLE_NOT_FOUND"],
           [{ table: "aux", valueColumn: "aux_items", groupByColumn: "k" }, "TABLE_NOT_FOUND"],
           [{ table: ["aux", "aux_items"], keyColumn: "k", valueColumn: "v" }, "VALIDATION_ERROR"],
+          [{ table: "items_tbl", schema: "", keyColumn: "name", valueColumn: "price" }, "VALIDATION_ERROR"],
+          [{ table: "items_tbl", schema: "   ", keyColumn: "name", valueColumn: "price" }, "VALIDATION_ERROR"],
+          [{ table: "items_tbl", keyColumn: "name", valueColumn: "price", offset: 1e22 }, "VALIDATION_ERROR"],
           [{ table: "items_tbl", conditions: { col: "price", limit: 2 } }, "VALIDATION_ERROR"],
         ] as const) {
           const negRes = await mcp.client.callTool({
@@ -923,6 +978,61 @@ describe.each(["native", "wasm"] as const)(
           expect(cmMapCondRes["rows"]).toEqual([
             { object_result: { Desk: 300, Chair: 200 } },
           ]);
+
+          for (const [directGatedObj, expectedCmRows] of [
+            [
+              {
+                table: ["items_tbl"],
+                keyColumn: "name",
+                valueColumn: "price",
+                conditions: [{ column: "category", operator: "=", value: "office" }],
+              },
+              [{ object_result: { Desk: 300, Chair: 200 } }],
+            ],
+            [
+              {
+                table: "items_tbl",
+                keyColumn: new Set(["name"]),
+                valueColumn: new Set(["price"]),
+                conditions: new Set([{ column: "category", operator: "=", value: "office" }]),
+              },
+              [{ object_result: { Desk: 300, Chair: 200 } }],
+            ],
+            [
+              {
+                table: "items_tbl",
+                keyColumn: "name",
+                valueColumn: "price",
+                groupByColumn: ["category"],
+                whereClause: ["category = 'office'"],
+              },
+              [{ category: "office", object_result: { Desk: 300, Chair: 200 } }],
+            ],
+            [
+              {
+                table: "items_tbl",
+                keyColumn: "category",
+                aggregateFunction: ["COUNT(*)"],
+                conditions: [{ column: "category", operator: "=", value: "office" }],
+              },
+              [{ object_result: { office: 2 } }],
+            ],
+          ] as const) {
+            const directRejected = expectRecord(
+              await groupObjTool.handler(directGatedObj, directCtx),
+            );
+            expect(directRejected["success"]).toBe(false);
+            expect(directRejected["code"]).toBe("VALIDATION_ERROR");
+
+            const cmAccepted = expectRecord(
+              await groupObjTool.handler(directGatedObj, {
+                ...directCtx,
+                isCodeMode: true,
+              }),
+            );
+            expect(cmAccepted["success"]).toBe(true);
+            expect(cmAccepted["rows"]).toEqual(expectedCmRows);
+          }
         }
 
         // 7. Code Mode parity

@@ -43,6 +43,7 @@ import {
   isPlainRecord,
   normalizeCleanMapCondition,
 } from "./validate-extract-preprocess.js";
+import { isMapLike, isSetLike } from "./validate-merge-preprocess.js";
 
 export {
   JSON_GROUP_OBJECT_AGGREGATE_ALIASES,
@@ -60,13 +61,51 @@ export {
   JSON_GROUP_OBJECT_WHERE_ALIASES,
 };
 
-function isMapLike(val: unknown): boolean {
-  return (
-    val instanceof Map ||
-    (typeof val === "object" &&
-      val !== null &&
-      Object.prototype.toString.call(val) === "[object Map]")
-  );
+const GROUP_OBJECT_DIRECT_SCALAR_KEYS: ReadonlySet<string> = new Set([
+  "table",
+  ...JSON_GROUP_OBJECT_TABLE_ALIASES,
+  "schema",
+  ...JSON_GROUP_OBJECT_SCHEMA_ALIASES,
+  "keyColumn",
+  ...JSON_GROUP_OBJECT_KEY_COLUMN_ALIASES,
+  "valueColumn",
+  ...JSON_GROUP_OBJECT_VALUE_COLUMN_ALIASES,
+  ...JSON_GROUP_OBJECT_GENERIC_COLUMN_ALIASES,
+  "groupByColumn",
+  ...JSON_GROUP_OBJECT_GROUP_BY_ALIASES,
+  "aggregateFunction",
+  ...JSON_GROUP_OBJECT_AGGREGATE_ALIASES,
+  "whereClause",
+  ...JSON_GROUP_OBJECT_WHERE_ALIASES,
+]);
+
+const GROUP_OBJECT_DIRECT_CONDITION_KEYS: ReadonlySet<string> = new Set([
+  "conditions",
+  ...JSON_GROUP_OBJECT_CONDITIONS_ALIASES,
+]);
+
+function hasDisallowedDirectGroupObjectContainerInputs(
+  rawVal: Record<string, unknown>,
+): boolean {
+  for (const [k, v] of Object.entries(rawVal)) {
+    if (v === undefined || v === null) {
+      continue;
+    }
+    if (GROUP_OBJECT_DIRECT_SCALAR_KEYS.has(k)) {
+      if (Array.isArray(v) || isSetLike(v) || isMapLike(v)) {
+        return true;
+      }
+    } else if (GROUP_OBJECT_DIRECT_CONDITION_KEYS.has(k)) {
+      if (
+        isSetLike(v) ||
+        isMapLike(v) ||
+        (Array.isArray(v) && v.some(isMapLike))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 const WHERE_SHORT_GUARD_KEYS = new Set(["operator", "op", "val"]);
@@ -131,7 +170,10 @@ export function coerceGroupObjectOptionalRegNumber(val: unknown): unknown {
   return coerceJsonSelectQueryInt(val);
 }
 
-function promoteGroupObjectAliases(safe: Record<string, unknown>): void {
+function promoteGroupObjectAliases(
+  safe: Record<string, unknown>,
+  isCodeMode: boolean,
+): void {
   for (const { canonical, aliases } of JSON_GROUP_OBJECT_ALIAS_GROUPS) {
     let current = safe[canonical];
     for (const alias of aliases) {
@@ -139,13 +181,17 @@ function promoteGroupObjectAliases(safe: Record<string, unknown>): void {
         continue;
       }
       const aliasVal = safe[alias];
-      if (!hasNonBlankValue(current) && hasNonBlankValue(aliasVal)) {
+      if (
+        (current === undefined || current === null) &&
+        aliasVal !== undefined &&
+        aliasVal !== null
+      ) {
         defineProp(safe, canonical, aliasVal);
         current = aliasVal;
       } else if (
-        current === undefined &&
-        aliasVal !== undefined &&
-        aliasVal !== null
+        isCodeMode &&
+        !hasNonBlankValue(current) &&
+        hasNonBlankValue(aliasVal)
       ) {
         defineProp(safe, canonical, aliasVal);
         current = aliasVal;
@@ -225,23 +271,24 @@ function normalizeStringFields(
       defineProp(safe, field, unwrapped);
       continue;
     }
-    const items = unwrapCleanListContainer(raw);
-    if (typeof items === "symbol") {
-      return false;
-    }
-    if (items !== undefined) {
-      if (items.length === 1 && typeof items[0] === "string") {
-        defineProp(safe, field, items[0]);
-      } else if (
-        isCodeMode &&
-        field === "table" &&
-        items.length === 2 &&
-        typeof items[0] === "string" &&
-        typeof items[1] === "string" &&
-        safe["schema"] === undefined
-      ) {
-        defineProp(safe, "schema", items[0]);
-        defineProp(safe, "table", items[1]);
+    if (isCodeMode) {
+      const items = unwrapCleanListContainer(raw);
+      if (typeof items === "symbol") {
+        return false;
+      }
+      if (items !== undefined) {
+        if (items.length === 1 && typeof items[0] === "string") {
+          defineProp(safe, field, items[0]);
+        } else if (
+          field === "table" &&
+          items.length === 2 &&
+          typeof items[0] === "string" &&
+          typeof items[1] === "string" &&
+          safe["schema"] === undefined
+        ) {
+          defineProp(safe, "schema", items[0]);
+          defineProp(safe, "table", items[1]);
+        }
       }
     }
   }
@@ -323,6 +370,10 @@ export const preprocessJsonGroupObjectInput = (
     }
   }
 
+  if (!isCodeMode && hasDisallowedDirectGroupObjectContainerInputs(safe)) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+
   if (isCodeMode) {
     for (const condKey of GROUP_OBJECT_CONDITION_KEYS) {
       if (!Object.hasOwn(safe, condKey)) {
@@ -351,19 +402,9 @@ export const preprocessJsonGroupObjectInput = (
         );
       }
     }
-  } else {
-    for (const condKey of GROUP_OBJECT_CONDITION_KEYS) {
-      if (!Object.hasOwn(safe, condKey)) {
-        continue;
-      }
-      const condVal = safe[condKey];
-      if (isMapLike(condVal) || (Array.isArray(condVal) && condVal.some(isMapLike))) {
-        return INVALID_JSON_CORE_INPUT;
-      }
-    }
   }
 
-  promoteGroupObjectAliases(safe);
+  promoteGroupObjectAliases(safe, isCodeMode);
   disambiguateGenericColumnAliases(safe);
 
   if (
@@ -380,7 +421,7 @@ export const preprocessJsonGroupObjectInput = (
         defineProp(safe, k, v);
       }
     }
-    promoteGroupObjectAliases(safe);
+    promoteGroupObjectAliases(safe, isCodeMode);
     disambiguateGenericColumnAliases(safe);
   }
 
@@ -398,11 +439,15 @@ export const preprocessJsonGroupObjectInput = (
     return INVALID_JSON_CORE_INPUT;
   }
 
-  // Fold schema + table; only allow swapped (table, main|temp) in Code Mode
-  if (typeof safe["schema"] === "string") {
-    if (typeof safe["table"] === "string" && safe["table"].trim() !== "") {
-      applySchemaToTable(safe, isCodeMode);
-    }
+  // Fold schema + table; only allow swapped (table, main|temp) in Code Mode.
+  // Preserve blank schema so JsonGroupObjectPostPreprocessSchema reports VALIDATION_ERROR.
+  if (
+    typeof safe["schema"] === "string" &&
+    safe["schema"].trim() !== "" &&
+    typeof safe["table"] === "string" &&
+    safe["table"].trim() !== ""
+  ) {
+    applySchemaToTable(safe, isCodeMode);
     Reflect.deleteProperty(safe, "schema");
   } else if (safe["schema"] === null || safe["schema"] === undefined) {
     Reflect.deleteProperty(safe, "schema");

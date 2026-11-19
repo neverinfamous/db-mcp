@@ -334,6 +334,7 @@ export const JsonGroupObjectPostPreprocessSchema = z
       .number()
       .int("offset must be an integer")
       .min(0, "offset must be non-negative")
+      .max(Number.MAX_SAFE_INTEGER, "offset must be a safe integer")
       .optional()
       .default(0)
       .describe("Number of rows/groups to skip"),
