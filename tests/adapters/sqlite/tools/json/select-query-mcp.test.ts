@@ -377,6 +377,9 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
             CREATE TABLE wr_docs (id TEXT PRIMARY KEY, doc TEXT) WITHOUT ROWID
           `);
           await adapter.executeWriteQuery(`
+            CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, "my.col" TEXT)
+          `);
+          await adapter.executeWriteQuery(`
             INSERT INTO docs (id, doc, tags) VALUES
               (1, '{"type":"article","title":"Intro","views":1250,"nested":{"level2":"deep"}}', '["sqlite","json"]'),
               (2, '{"type":"video","title":"MCP","views":5400}', '["mcp","video"]'),
@@ -384,6 +387,9 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
           `);
           await adapter.executeWriteQuery(
             `INSERT INTO wr_docs (id, doc) VALUES ('k1', '{"ok":true}')`,
+          );
+          await adapter.executeWriteQuery(
+            `INSERT INTO "dot.test" (id, "my.col") VALUES (1, '{"dotted":true,"label":"dot"}')`,
           );
 
           const pair = await createMcpPair(adapter);
@@ -506,20 +512,36 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
             expect(aliasSelect["rowCount"]).toBe(1);
             expect(aliasSelect["rows"]).toEqual([{ title: "MCP" }]);
 
-            // 5. Dotted table.column and polymorphic conditions on MCP wire
-            const dottedSelect = extractToolPayload(
+            // 5. Literal dotted identifiers & polymorphic JSON conditions on MCP wire
+            const literalSelect = extractToolPayload(
               await pair.client.callTool({
                 name: "sqlite_json_select",
                 arguments: {
-                  table: "docs.doc",
+                  table: "docs",
+                  column: "doc",
                   paths: "$.title, $.nested.level2",
                   conditions: { id: 1 },
                 },
               }),
             );
-            expect(dottedSelect["success"]).toBe(true);
-            expect(dottedSelect["rows"]).toEqual([
+            expect(literalSelect["success"]).toBe(true);
+            expect(literalSelect["rows"]).toEqual([
               { title: "Intro", level2: "deep" },
+            ]);
+
+            const literalDottedIdent = extractToolPayload(
+              await pair.client.callTool({
+                name: "sqlite_json_select",
+                arguments: {
+                  table: "dot.test",
+                  column: "my.col",
+                  paths: ["$.dotted", "$.label"],
+                },
+              }),
+            );
+            expect(literalDottedIdent["success"]).toBe(true);
+            expect(literalDottedIdent["rows"]).toEqual([
+              { dotted: true, label: "dot" },
             ]);
 
             // 6. Nullable optional fields pass cleanly on MCP wire
@@ -642,37 +664,393 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
             expect(unsafeWhere["success"]).toBe(false);
             expect(unsafeWhere["code"]).toBe("UNSAFE_WHERE_CLAUSE");
 
-            const wsWhere = extractToolPayload(
-              await pair.client.callTool({
-                name: "sqlite_json_query",
-                arguments: {
-                  table: "docs",
-                  column: "doc",
-                  whereClause: "   ",
-                },
-              }),
-            );
+            const wsWhereCall = await pair.client.callTool({
+              name: "sqlite_json_query",
+              arguments: {
+                table: "docs",
+                column: "doc",
+                whereClause: "   ",
+              },
+            });
+            expect(wsWhereCall.isError ?? false).toBe(false);
+            const wsWhere = extractToolPayload(wsWhereCall);
             expect(wsWhere["success"]).toBe(false);
             expect(wsWhere["code"]).toBe("VALIDATION_ERROR");
+            expect(typeof wsWhere["recoverable"]).toBe("boolean");
 
             const tooManyFilters: Record<string, unknown> = {};
             for (let i = 0; i < 51; i++) {
               tooManyFilters[`$.k${i}`] = i;
             }
-            const overLimitFilters = extractToolPayload(
-              await pair.client.callTool({
-                name: "sqlite_json_query",
-                arguments: {
-                  table: "docs",
-                  column: "doc",
-                  filterPaths: tooManyFilters,
-                },
-              }),
-            );
+            const overLimitCall = await pair.client.callTool({
+              name: "sqlite_json_query",
+              arguments: {
+                table: "docs",
+                column: "doc",
+                filterPaths: tooManyFilters,
+              },
+            });
+            expect(overLimitCall.isError ?? false).toBe(false);
+            const overLimitFilters = extractToolPayload(overLimitCall);
             expect(overLimitFilters["success"]).toBe(false);
             expect(overLimitFilters["code"]).toBe("VALIDATION_ERROR");
+            expect(typeof overLimitFilters["recoverable"]).toBe("boolean");
 
-            // 9. Code Mode parity
+            // 8b. Domain-invalid bounds must bypass -32602 and return structured errors on MCP wire
+            const tooManySelectPaths = Array.from(
+              { length: 101 },
+              (_, i) => `$.k${i}`,
+            );
+            const structuredWireCases: ReadonlyArray<{
+              label: string;
+              toolName: "sqlite_json_select" | "sqlite_json_query";
+              args: Record<string, unknown>;
+              expectedCode: string;
+            }> = [
+              {
+                label: "select limit 0",
+                toolName: "sqlite_json_select",
+                args: { table: "docs", column: "doc", limit: 0 },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "select limit 10001",
+                toolName: "sqlite_json_select",
+                args: { table: "docs", column: "doc", limit: 10001 },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "select limit float",
+                toolName: "sqlite_json_select",
+                args: { table: "docs", column: "doc", limit: 1.5 },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "select offset -1",
+                toolName: "sqlite_json_select",
+                args: { table: "docs", column: "doc", offset: -1 },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "select conditions []",
+                toolName: "sqlite_json_select",
+                args: { table: "docs", column: "doc", conditions: [] },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "select conditions {}",
+                toolName: "sqlite_json_select",
+                args: { table: "docs", column: "doc", conditions: {} },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "select conditions blank",
+                toolName: "sqlite_json_select",
+                args: { table: "docs", column: "doc", conditions: "   " },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "select whereClause blank",
+                toolName: "sqlite_json_select",
+                args: { table: "docs", column: "doc", whereClause: "   " },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "select >100 paths",
+                toolName: "sqlite_json_select",
+                args: {
+                  table: "docs",
+                  column: "doc",
+                  paths: tooManySelectPaths,
+                },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "select blank schema",
+                toolName: "sqlite_json_select",
+                args: { table: "docs", column: "doc", schema: "   " },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "select dotted table.column rejected on Direct MCP",
+                toolName: "sqlite_json_select",
+                args: { table: "docs.doc", paths: ["$.title"] },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "select dotted table.column + path-in-column rejected",
+                toolName: "sqlite_json_select",
+                args: { table: "docs.doc", column: "$.title" },
+                expectedCode: "TABLE_NOT_FOUND",
+              },
+              {
+                label: "select swapped table.schema docs.main rejected",
+                toolName: "sqlite_json_select",
+                args: { table: "docs.main", column: "doc" },
+                expectedCode: "TABLE_NOT_FOUND",
+              },
+              {
+                label: "select swapped schema/table rejected",
+                toolName: "sqlite_json_select",
+                args: { schema: "docs", table: "main", column: "doc" },
+                expectedCode: "TABLE_NOT_FOUND",
+              },
+              {
+                label: "select option-object inside conditions rejected",
+                toolName: "sqlite_json_select",
+                args: {
+                  table: "docs",
+                  conditions: { column: "doc", paths: ["$.title"] },
+                },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "query limit 0",
+                toolName: "sqlite_json_query",
+                args: { table: "docs", column: "doc", limit: 0 },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "query limit 10001",
+                toolName: "sqlite_json_query",
+                args: { table: "docs", column: "doc", limit: 10001 },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "query limit float",
+                toolName: "sqlite_json_query",
+                args: { table: "docs", column: "doc", limit: 1.5 },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "query offset -1",
+                toolName: "sqlite_json_query",
+                args: { table: "docs", column: "doc", offset: -1 },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "query conditions []",
+                toolName: "sqlite_json_query",
+                args: { table: "docs", column: "doc", conditions: [] },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "query conditions {}",
+                toolName: "sqlite_json_query",
+                args: { table: "docs", column: "doc", conditions: {} },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "query >100 selectPaths",
+                toolName: "sqlite_json_query",
+                args: {
+                  table: "docs",
+                  column: "doc",
+                  selectPaths: tooManySelectPaths,
+                },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "query blank schema",
+                toolName: "sqlite_json_query",
+                args: { table: "docs", column: "doc", schema: "   " },
+                expectedCode: "VALIDATION_ERROR",
+              },
+            ];
+
+            for (const tc of structuredWireCases) {
+              const callRes = await pair.client.callTool({
+                name: tc.toolName,
+                arguments: tc.args,
+              });
+              expect(callRes.isError ?? false, `${tc.label} isError`).toBe(
+                false,
+              );
+              const payload = extractToolPayload(callRes);
+              expect(payload["success"], `${tc.label} success`).toBe(false);
+              expect(payload["code"], `${tc.label} code`).toBe(
+                tc.expectedCode,
+              );
+              expect(typeof payload["recoverable"], `${tc.label} recoverable`).toBe(
+                "boolean",
+              );
+            }
+
+            // 8c. Explicit directCtx vs cmCtx (isCodeMode: true) gating on handlers
+            const directCtx = {
+              timestamp: new Date(),
+              requestId: "direct-ctx",
+              isCodeMode: false,
+            };
+            const cmCtx = {
+              timestamp: new Date(),
+              requestId: "cm-ctx",
+              isCodeMode: true,
+            };
+            const selectTool = adapter
+              .getToolDefinitions()
+              .find((t) => t.name === "sqlite_json_select");
+            const queryTool = adapter
+              .getToolDefinitions()
+              .find((t) => t.name === "sqlite_json_query");
+            expect(selectTool).toBeDefined();
+            expect(queryTool).toBeDefined();
+            if (!selectTool || !queryTool) {
+              throw new Error("Expected sqlite_json_select and sqlite_json_query");
+            }
+
+            const gatingCases: ReadonlyArray<{
+              label: string;
+              tool: typeof selectTool;
+              args: unknown;
+            }> = [
+              {
+                label: "select positional tuple",
+                tool: selectTool,
+                args: ["docs", "doc", ["$.title"], { id: 1 }],
+              },
+              {
+                label: "select top-level Map",
+                tool: selectTool,
+                args: new Map<string, unknown>([
+                  ["table", "docs"],
+                  ["column", "doc"],
+                  ["paths", ["$.title"]],
+                  ["conditions", { id: 1 }],
+                ]),
+              },
+              {
+                label: "select [schema, table] 2-tuple",
+                tool: selectTool,
+                args: {
+                  table: ["main", "docs"],
+                  column: "doc",
+                  paths: ["$.title"],
+                  conditions: { id: 1 },
+                },
+              },
+              {
+                label: "select Set/Map conditions and Set paths",
+                tool: selectTool,
+                args: {
+                  table: "docs",
+                  column: "doc",
+                  paths: new Set(["$.title"]),
+                  conditions: new Set([
+                    new Map<string, unknown>([
+                      ["column", "id"],
+                      ["operator", "="],
+                      ["value", 1],
+                    ]),
+                  ]),
+                },
+              },
+              {
+                label: "select swapped main/docs schema",
+                tool: selectTool,
+                args: {
+                  schema: "docs",
+                  table: "main",
+                  column: "doc",
+                  paths: ["$.title"],
+                  conditions: { id: 1 },
+                },
+              },
+              {
+                label: "select swapped docs.main table",
+                tool: selectTool,
+                args: {
+                  table: "docs.main",
+                  column: "doc",
+                  paths: ["$.title"],
+                  conditions: { id: 1 },
+                },
+              },
+              {
+                label: "select option-object inside conditions",
+                tool: selectTool,
+                args: {
+                  table: "docs",
+                  conditions: { column: "doc", paths: ["$.title"], limit: 1 },
+                },
+              },
+              {
+                label: "select dotted table.column",
+                tool: selectTool,
+                args: {
+                  table: "docs.doc",
+                  paths: "$.title",
+                  conditions: { id: 1 },
+                },
+              },
+              {
+                label: "query positional tuple",
+                tool: queryTool,
+                args: ["docs", "doc", { "$.type": "article" }, ["$.title"], 1],
+              },
+              {
+                label: "query top-level Map and Map filterPaths",
+                tool: queryTool,
+                args: new Map<string, unknown>([
+                  ["table", "docs"],
+                  ["column", "doc"],
+                  ["filterPaths", new Map<string, unknown>([["$.type", "article"]])],
+                  ["selectPaths", new Set(["$.title"])],
+                  ["limit", 1],
+                ]),
+              },
+              {
+                label: "query [schema, table] 2-tuple",
+                tool: queryTool,
+                args: {
+                  table: ["main", "docs"],
+                  column: "doc",
+                  filterPaths: { "$.type": "article" },
+                  selectPaths: ["$.title"],
+                  limit: 1,
+                },
+              },
+              {
+                label: "query swapped docs.main",
+                tool: queryTool,
+                args: {
+                  table: "docs.main",
+                  column: "doc",
+                  filterPaths: { "$.type": "article" },
+                  selectPaths: ["$.title"],
+                  limit: 1,
+                },
+              },
+              {
+                label: "query dotted table.column",
+                tool: queryTool,
+                args: {
+                  table: "docs.doc",
+                  filterPaths: { "$.type": "article" },
+                  selectPaths: ["$.title"],
+                  limit: 1,
+                },
+              },
+            ];
+
+            for (const gc of gatingCases) {
+              const directOut = await gc.tool.handler(gc.args, directCtx);
+              expect(isRecord(directOut), `${gc.label} direct record`).toBe(
+                true,
+              );
+              if (isRecord(directOut)) {
+                expect(directOut["success"], `${gc.label} direct fails`).toBe(
+                  false,
+                );
+              }
+              const cmOut = await gc.tool.handler(gc.args, cmCtx);
+              expect(isRecord(cmOut), `${gc.label} cm record`).toBe(true);
+              if (isRecord(cmOut)) {
+                expect(cmOut["success"], `${gc.label} cm succeeds`).toBe(true);
+              }
+            }
+
+            // 9. Code Mode API parity (positional, Set/Map, dotted, schema-qualified)
             const api = createSqliteApi(adapter.getToolDefinitions());
             const cmSelect = await api.json.select({
               table: "docs",
@@ -684,6 +1062,26 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
               success: true,
               rowCount: 1,
               rows: [{ title: "MCP" }],
+            });
+
+            const cmPositionalSelect = await (
+              api.json.select as (...args: unknown[]) => Promise<unknown>
+            )("docs", "doc", ["$.title"], { id: 1 });
+            expect(cmPositionalSelect).toMatchObject({
+              success: true,
+              rowCount: 1,
+              rows: [{ title: "Intro" }],
+            });
+
+            const cmDottedSelect = await api.json.select({
+              table: "dot.test",
+              column: "my.col",
+              paths: ["$.dotted"],
+            });
+            expect(cmDottedSelect).toMatchObject({
+              success: true,
+              rowCount: 1,
+              rows: [{ dotted: true }],
             });
 
             const cmQuery = await api.json.query({
@@ -698,6 +1096,15 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
               success: true,
               rowCount: 1,
               rows: [{ title: "Perf" }],
+            });
+
+            const cmPositionalQuery = await (
+              api.json.query as (...args: unknown[]) => Promise<unknown>
+            )("docs", "doc", { "$.type": "video" }, ["$.title"]);
+            expect(cmPositionalQuery).toMatchObject({
+              success: true,
+              rowCount: 1,
+              rows: [{ title: "MCP" }],
             });
           } finally {
             await pair.close();

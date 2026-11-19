@@ -98,6 +98,8 @@ export type JsonTupleNormalizer = (
 ) => unknown;
 
 type JsonTupleMethodName =
+  | "select"
+  | "query"
   | "arrayAppend"
   | "keys"
   | "each"

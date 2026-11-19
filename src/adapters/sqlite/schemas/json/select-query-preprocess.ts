@@ -1,204 +1,39 @@
+import {
+  hasExtraContainerProperties,
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
+import { applySchemaToTable } from "../core/upsert-and-batch-coercion.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { splitTopLevelCommaPaths } from "./core.js";
 import { normalizeConditions } from "../where.js";
-import { resolveConditionsPolymorphism } from "../../../../utils/conditions-polymorphism.js";
-
-const INVALID_FILTER_PATHS_VALUE = Symbol("INVALID_FILTER_PATHS_VALUE");
-const INVALID_PATHS_VALUE = Symbol("INVALID_PATHS_VALUE");
-
-type SelectQueryAliasGroup = readonly [
-  canonical: string,
-  aliases: readonly string[],
-];
-
-const SHARED_SELECT_QUERY_ALIAS_GROUPS: readonly SelectQueryAliasGroup[] = [
-  [
-    "table",
-    [
-      "tableName",
-      "table_name",
-      "name",
-      "tbl",
-      "collection",
-      "collectionName",
-      "collection_name",
-    ],
-  ],
-  ["schema", ["database", "db", "alias"]],
-  [
-    "column",
-    [
-      "columnName",
-      "column_name",
-      "col",
-      "field",
-      "jsonColumn",
-      "json_column",
-      "dataColumn",
-      "data_column",
-    ],
-  ],
-  ["conditions", ["condition", "filter"]],
-  ["whereClause", ["where", "where_clause"]],
-  [
-    "limit",
-    ["maxResults", "max_results", "maxRows", "max_rows", "topK", "top_k"],
-  ],
-  ["offset", ["skip", "pageOffset", "page_offset"]],
-];
-
-const SELECT_ALIAS_GROUPS: readonly SelectQueryAliasGroup[] = [
-  ...SHARED_SELECT_QUERY_ALIAS_GROUPS,
-  [
-    "paths",
-    [
-      "path",
-      "selectPaths",
-      "select_paths",
-      "selectPath",
-      "select_path",
-      "jsonPath",
-      "json_path",
-      "jsonPaths",
-      "json_paths",
-      "keys",
-    ],
-  ],
-];
-
-const QUERY_ALIAS_GROUPS: readonly SelectQueryAliasGroup[] = [
-  ...SHARED_SELECT_QUERY_ALIAS_GROUPS,
-  ["filterPaths", ["filters", "filter_paths"]],
-  [
-    "selectPaths",
-    [
-      "paths",
-      "path",
-      "selectPath",
-      "select_path",
-      "select_paths",
-      "jsonPath",
-      "json_path",
-      "jsonPaths",
-      "json_paths",
-      "keys",
-    ],
-  ],
-];
-
-function isSetLike(val: unknown): val is ReadonlySet<unknown> {
-  return (
-    val instanceof Set ||
-    (typeof val === "object" &&
-      val !== null &&
-      Object.prototype.toString.call(val) === "[object Set]")
-  );
-}
-
-function isMapLike(val: unknown): val is ReadonlyMap<unknown, unknown> {
-  return (
-    val instanceof Map ||
-    (typeof val === "object" &&
-      val !== null &&
-      Object.prototype.toString.call(val) === "[object Map]")
-  );
-}
-
-function isPlainRecord(val: unknown): val is Record<string, unknown> {
-  if (val === null || typeof val !== "object" || Array.isArray(val)) {
-    return false;
-  }
-  if (isDisallowedValueObject(val)) {
-    return false;
-  }
-  const proto: unknown = Object.getPrototypeOf(val);
-  return proto === Object.prototype || proto === null;
-}
-
-function copyOwnStringProperties(
-  raw: Record<string, unknown>,
-): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT {
-  if (Object.getOwnPropertySymbols(raw).length > 0) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    Object.defineProperty(out, key, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  return out;
-}
-
-function extractSafeTopLevelRecord(
-  raw: unknown,
-): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT {
-  if (!isPlainRecord(raw)) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-  return copyOwnStringProperties(raw);
-}
-
-function moveAliasGroups(
-  target: Record<string, unknown>,
-  groups: readonly SelectQueryAliasGroup[],
-): Record<string, unknown> {
-  const entries = new Map<string, unknown>(Object.entries(target));
-  for (const [canonical, aliases] of groups) {
-    let current = entries.get(canonical);
-    for (const alias of aliases) {
-      if (!entries.has(alias)) {
-        continue;
-      }
-      const aliasValue = entries.get(alias);
-      if (
-        (current === undefined || current === null) &&
-        aliasValue !== undefined &&
-        aliasValue !== null
-      ) {
-        entries.set(canonical, aliasValue);
-        current = aliasValue;
-      }
-      entries.delete(alias);
-    }
-
-    if (entries.has(canonical) && (current === undefined || current === null)) {
-      entries.delete(canonical);
-    }
-  }
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of entries.entries()) {
-    Object.defineProperty(out, key, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  return out;
-}
-
-function unwrapSingleStringArrayFields(
-  target: Record<string, unknown>,
-  fields: readonly string[],
-): void {
-  const entries = new Map<string, unknown>(Object.entries(target));
-  for (const field of fields) {
-    const val = entries.get(field);
-    if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
-      Object.defineProperty(target, field, {
-        value: val[0],
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    }
-  }
-}
+import {
+  isSetOrMap,
+  resolveConditionsPolymorphism,
+} from "../../../../utils/conditions-polymorphism.js";
+import {
+  CONDITION_CONTEXT_KEYS,
+  copyOwnStringProperties,
+  type DirtyContext,
+  extractSafeTopLevelRecord,
+  FILTER_PATH_CONTEXT_KEYS,
+  hasDeepDirtyValue,
+  hasDirtyObjectMeta,
+  hasDisallowedDirectConditionContainer,
+  hasDisallowedDirectFilterPathsContainer,
+  INVALID_FILTER_PATHS_VALUE,
+  INVALID_PATHS_VALUE,
+  isMapLike,
+  isPlainRecord,
+  isSetLike,
+  moveAliasGroups,
+  PATH_CONTEXT_KEYS,
+  QUERY_ALIAS_GROUPS,
+  SELECT_ALIAS_GROUPS,
+  type SelectQueryAliasGroup,
+  unpackSchemaTableTuple,
+  unwrapSingleStringFieldsSafe,
+} from "./select-query-guards.js";
 
 /**
  * [INTENT] Coerce nullable/string/bigint pagination bounds while strictly rejecting floats,
@@ -250,6 +85,9 @@ export function coerceJsonPathsRegistration(val: unknown): unknown {
   if (val === null || val === undefined) {
     return undefined;
   }
+  if (hasDeepDirtyValue(val, "none")) {
+    return INVALID_PATHS_VALUE;
+  }
   if (isSetLike(val)) {
     return Array.from(val.values());
   }
@@ -274,6 +112,9 @@ function trimDollarPathItems(items: readonly unknown[]): unknown[] {
 export function coerceJsonPathsValidation(val: unknown): unknown {
   if (val === null || val === undefined) {
     return undefined;
+  }
+  if (hasDeepDirtyValue(val, "none")) {
+    return INVALID_PATHS_VALUE;
   }
   if (isSetLike(val)) {
     return trimDollarPathItems(Array.from(val.values()));
@@ -310,6 +151,9 @@ export function coerceJsonConditionsValue(val: unknown): unknown {
   if (val === null || val === undefined) {
     return undefined;
   }
+  if (hasDeepDirtyValue(val, "condition")) {
+    return INVALID_FILTER_PATHS_VALUE;
+  }
   if (isSetLike(val)) {
     return normalizeConditions(Array.from(val.values()));
   }
@@ -326,14 +170,8 @@ export function coerceJsonConditionsValue(val: unknown): unknown {
     }
     try {
       const parsed: unknown = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) {
+      if (Array.isArray(parsed) || isPlainRecord(parsed)) {
         return normalizeConditions(parsed);
-      }
-      if (isPlainRecord(parsed)) {
-        const resolved = resolveConditionsPolymorphism({ conditions: parsed });
-        if (isPlainRecord(resolved)) {
-          return normalizeConditions(Reflect.get(resolved, "conditions"));
-        }
       }
       return val;
     } catch {
@@ -344,10 +182,7 @@ export function coerceJsonConditionsValue(val: unknown): unknown {
     if (Object.getOwnPropertySymbols(val).length > 0) {
       return INVALID_FILTER_PATHS_VALUE;
     }
-    const resolved = resolveConditionsPolymorphism({ conditions: val });
-    if (isPlainRecord(resolved)) {
-      return normalizeConditions(Reflect.get(resolved, "conditions"));
-    }
+    return normalizeConditions(val);
   }
   return val;
 }
@@ -361,9 +196,12 @@ export function coerceJsonFilterPathsValue(val: unknown): unknown {
     return undefined;
   }
   if (isMapLike(val)) {
+    if (hasExtraContainerProperties(val, false) || hasDirtyObjectMeta(val)) {
+      return INVALID_FILTER_PATHS_VALUE;
+    }
     const out: Record<string, unknown> = {};
     for (const [k, v] of val.entries()) {
-      if (typeof k !== "string") {
+      if (typeof k !== "string" || hasDeepDirtyValue(v, "filterPaths")) {
         return INVALID_FILTER_PATHS_VALUE;
       }
       Object.defineProperty(out, k, {
@@ -396,6 +234,9 @@ export function coerceJsonFilterPathsValue(val: unknown): unknown {
     return val;
   }
   if (isPlainRecord(val)) {
+    if (hasDeepDirtyValue(val, "filterPaths")) {
+      return INVALID_FILTER_PATHS_VALUE;
+    }
     const copied = copyOwnStringProperties(val);
     return copied === INVALID_JSON_CORE_INPUT
       ? INVALID_FILTER_PATHS_VALUE
@@ -404,27 +245,164 @@ export function coerceJsonFilterPathsValue(val: unknown): unknown {
   return INVALID_FILTER_PATHS_VALUE;
 }
 
-function applyTopLevelConditionPolymorphism(
+function mapEntriesToPlainRecord(
+  mapVal: ReadonlyMap<unknown, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of mapVal.entries()) {
+    if (typeof k === "string") {
+      Object.defineProperty(out, k, {
+        value: v,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+  return out;
+}
+
+function normalizeConditionItem(item: unknown): unknown {
+  return isMapLike(item) ? mapEntriesToPlainRecord(item) : item;
+}
+
+function normalizeConditionSlot(val: unknown): unknown {
+  if (isSetLike(val)) {
+    return Array.from(val.values(), normalizeConditionItem);
+  }
+  if (isMapLike(val)) {
+    return mapEntriesToPlainRecord(val);
+  }
+  if (Array.isArray(val)) {
+    const items: readonly unknown[] = val;
+    return items.some(isMapLike) ? items.map(normalizeConditionItem) : val;
+  }
+  return val;
+}
+
+function applyDirectConditionStringPolymorphism(
   target: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (!Object.prototype.hasOwnProperty.call(target, "conditions")) {
+  if (typeof target["conditions"] !== "string") {
     return target;
   }
-  const condVal = Reflect.get(target, "conditions");
-  if (isSetLike(condVal)) {
-    Object.defineProperty(target, "conditions", {
-      value: Array.from(condVal.values()),
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+  const rawCond = target["conditions"];
+  if (rawCond.trim().length === 0) {
     return target;
   }
-  if (isDisallowedValueObject(condVal)) {
-    return target;
+  try {
+    const parsed: unknown = JSON.parse(rawCond);
+    if (Array.isArray(parsed) || isRecord(parsed)) {
+      return target;
+    }
+  } catch {
+    // Plain SQL expression string in `conditions` flows into `whereClause`.
   }
-  const resolved = resolveConditionsPolymorphism(target);
-  return isPlainRecord(resolved) ? resolved : target;
+
+  const existingWhere = target["whereClause"];
+  if (existingWhere === undefined || existingWhere === null) {
+    target["whereClause"] = rawCond;
+    Reflect.deleteProperty(target, "conditions");
+  } else if (typeof existingWhere === "string" && existingWhere.trim().length > 0) {
+    target["whereClause"] = `(${existingWhere}) AND (${rawCond})`;
+    Reflect.deleteProperty(target, "conditions");
+  }
+  return target;
+}
+
+function preprocessSelectOrQueryInput(
+  rawParams: unknown,
+  groups: readonly SelectQueryAliasGroup[],
+  isQuery: boolean,
+  isCodeMode: boolean,
+): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT {
+  if (rawParams === INVALID_JSON_CORE_INPUT) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  const safe = extractSafeTopLevelRecord(rawParams, isCodeMode);
+  if (safe === INVALID_JSON_CORE_INPUT) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+
+  for (const [k, v] of Object.entries(safe)) {
+    if (v === undefined) continue;
+    const ctx: DirtyContext = CONDITION_CONTEXT_KEYS.has(k)
+      ? "condition"
+      : isQuery && FILTER_PATH_CONTEXT_KEYS.has(k)
+        ? "filterPaths"
+        : "none";
+    if (hasDeepDirtyValue(v, ctx)) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    if (!isCodeMode) {
+      if (PATH_CONTEXT_KEYS.has(k) && isSetOrMap(v)) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+      if (
+        CONDITION_CONTEXT_KEYS.has(k) &&
+        hasDisallowedDirectConditionContainer(v)
+      ) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+      if (
+        isQuery &&
+        FILTER_PATH_CONTEXT_KEYS.has(k) &&
+        hasDisallowedDirectFilterPathsContainer(v)
+      ) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+    }
+  }
+
+  let normalized = moveAliasGroups(safe, groups);
+
+  if (isCodeMode) {
+    unpackSchemaTableTuple(normalized);
+    if (
+      !unwrapSingleStringFieldsSafe(normalized, ["table", "column", "schema"])
+    ) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    if (Object.prototype.hasOwnProperty.call(normalized, "conditions")) {
+      normalized["conditions"] = normalizeConditionSlot(normalized["conditions"]);
+    }
+    if (Object.prototype.hasOwnProperty.call(normalized, "whereClause")) {
+      normalized["whereClause"] = normalizeConditionSlot(
+        normalized["whereClause"],
+      );
+    }
+    const resolved = resolveConditionsPolymorphism(normalized);
+    if (!isPlainRecord(resolved)) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    normalized = resolved;
+    unpackSchemaTableTuple(normalized);
+    if (
+      !unwrapSingleStringFieldsSafe(normalized, ["table", "column", "schema"])
+    ) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    normalized = moveAliasGroups(normalized, groups);
+  } else {
+    normalized = applyDirectConditionStringPolymorphism(normalized);
+  }
+
+  if (
+    typeof normalized["schema"] === "string" &&
+    normalized["schema"].trim() !== "" &&
+    typeof normalized["table"] === "string" &&
+    normalized["table"].trim() !== ""
+  ) {
+    applySchemaToTable(normalized, isCodeMode);
+    Reflect.deleteProperty(normalized, "schema");
+  } else if (
+    normalized["schema"] === null ||
+    normalized["schema"] === undefined
+  ) {
+    Reflect.deleteProperty(normalized, "schema");
+  }
+
+  return normalized;
 }
 
 /**
@@ -432,14 +410,14 @@ function applyTopLevelConditionPolymorphism(
  */
 export function preprocessJsonSelectInput(
   rawParams: unknown,
+  isCodeMode = false,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT {
-  const safe = extractSafeTopLevelRecord(rawParams);
-  if (safe === INVALID_JSON_CORE_INPUT) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-  const normalized = moveAliasGroups(safe, SELECT_ALIAS_GROUPS);
-  unwrapSingleStringArrayFields(normalized, ["table", "column", "schema"]);
-  return applyTopLevelConditionPolymorphism(normalized);
+  return preprocessSelectOrQueryInput(
+    rawParams,
+    SELECT_ALIAS_GROUPS,
+    false,
+    isCodeMode,
+  );
 }
 
 /**
@@ -447,12 +425,12 @@ export function preprocessJsonSelectInput(
  */
 export function preprocessJsonQueryInput(
   rawParams: unknown,
+  isCodeMode = false,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT {
-  const safe = extractSafeTopLevelRecord(rawParams);
-  if (safe === INVALID_JSON_CORE_INPUT) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-  const normalized = moveAliasGroups(safe, QUERY_ALIAS_GROUPS);
-  unwrapSingleStringArrayFields(normalized, ["table", "column", "schema"]);
-  return applyTopLevelConditionPolymorphism(normalized);
+  return preprocessSelectOrQueryInput(
+    rawParams,
+    QUERY_ALIAS_GROUPS,
+    true,
+    isCodeMode,
+  );
 }

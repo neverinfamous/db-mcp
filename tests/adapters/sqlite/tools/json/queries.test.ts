@@ -14,6 +14,7 @@ import {
 describe("JSON Query Tools", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -32,11 +33,16 @@ describe("JSON Query Tools", () => {
 
     // Get tools as a map for easy access
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = { ...context, isCodeMode: true };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
@@ -401,7 +407,31 @@ describe("JSON Query Tools", () => {
       expect(fullDocRes.success).toBe(true);
       expect(fullDocRes.rows[0]?.data["big"]).toBe("9007199254740993");
 
-      const schemaAliasRes = (await tools.get("sqlite_json_select")?.({
+      const directArrayWrapReject = (await tools.get("sqlite_json_select")?.({
+        tbl: ["documents"],
+        schema: "main",
+        jsonColumn: ["data"],
+      })) as { success: boolean; code?: string };
+      expect(directArrayWrapReject.success).toBe(false);
+      expect(directArrayWrapReject.code).toBe("VALIDATION_ERROR");
+
+      const directSchemaAliasRes = (await tools.get("sqlite_json_select")?.({
+        tbl: "documents",
+        schema: "main",
+        jsonColumn: "data",
+        paths: null,
+        conditions: null,
+        whereClause: null,
+        maxResults: 1,
+        skip: 0,
+      })) as {
+        success: boolean;
+        rowCount: number;
+      };
+      expect(directSchemaAliasRes.success).toBe(true);
+      expect(directSchemaAliasRes.rowCount).toBe(1);
+
+      const schemaAliasRes = (await codeModeTools.get("sqlite_json_select")?.({
         tbl: ["documents"],
         schema: "main",
         jsonColumn: ["data"],
@@ -610,7 +640,38 @@ describe("JSON Query Tools", () => {
       expect(outOfRangeBigInt.success).toBe(false);
       expect(outOfRangeBigInt.code).toBe("VALIDATION_ERROR");
 
-      const querySchemaAliasRes = (await tools.get("sqlite_json_query")?.({
+      const directQueryArrayWrapReject = (await tools.get(
+        "sqlite_json_query",
+      )?.({
+        tbl: ["documents"],
+        db: "main",
+        dataColumn: ["data"],
+      })) as { success: boolean; code?: string };
+      expect(directQueryArrayWrapReject.success).toBe(false);
+      expect(directQueryArrayWrapReject.code).toBe("VALIDATION_ERROR");
+
+      const directQuerySchemaAliasRes = (await tools.get(
+        "sqlite_json_query",
+      )?.({
+        tbl: "documents",
+        db: "main",
+        dataColumn: "data",
+        filterPaths: null,
+        selectPaths: null,
+        conditions: null,
+        whereClause: null,
+        maxRows: 2,
+        pageOffset: 0,
+      })) as {
+        success: boolean;
+        rowCount: number;
+      };
+      expect(directQuerySchemaAliasRes.success).toBe(true);
+      expect(directQuerySchemaAliasRes.rowCount).toBe(2);
+
+      const querySchemaAliasRes = (await codeModeTools.get(
+        "sqlite_json_query",
+      )?.({
         tbl: ["documents"],
         db: "main",
         dataColumn: ["data"],
@@ -636,14 +697,40 @@ describe("JSON Query Tools", () => {
       expect(queryBadSchemaRes.code).toBe("TABLE_NOT_FOUND");
     });
 
-    it("should support Set for paths/selectPaths and Set, Map, and BigInt64Array in filterPaths", async () => {
+    it("should gate Set/Map container coercion behind Code Mode for paths, conditions, and filterPaths", async () => {
       await adapter.executeWriteQuery(
         `INSERT INTO documents (id, data) VALUES
          (30, '{"tags": ["x", "y"], "meta": {"k": 1}, "bigs": [1, 9007199254740993]}'),
          (31, '{"tags": {}, "meta": {}, "bigs": []}')`,
       );
 
-      const selectWithSet = (await tools.get("sqlite_json_select")?.({
+      const directSetReject = (await tools.get("sqlite_json_select")?.({
+        table: "documents",
+        column: "data",
+        paths: new Set(["$.tags", "$.meta.k"]),
+        conditions: new Set([{ column: "id", operator: "=", value: 30 }]),
+      })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(directSetReject.success).toBe(false);
+      expect(directSetReject.code).toBe("VALIDATION_ERROR");
+
+      const directMapReject = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        selectPaths: new Set(["$.meta.k"]),
+        filterPaths: new Map<string, unknown>([
+          ["$.tags", new Set(["x", "y"])],
+        ]),
+      })) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(directMapReject.success).toBe(false);
+      expect(directMapReject.code).toBe("VALIDATION_ERROR");
+
+      const selectWithSet = (await codeModeTools.get("sqlite_json_select")?.({
         table: "documents",
         column: "data",
         paths: new Set(["$.tags", "$.meta.k"]),
@@ -657,7 +744,9 @@ describe("JSON Query Tools", () => {
       expect(selectWithSet.rowCount).toBe(1);
       expect(selectWithSet.rows[0]).toEqual({ tags: ["x", "y"], k: 1 });
 
-      const queryWithSetMapTyped = (await tools.get("sqlite_json_query")?.({
+      const queryWithSetMapTyped = (await codeModeTools.get(
+        "sqlite_json_query",
+      )?.({
         table: "documents",
         column: "data",
         selectPaths: new Set(["$.meta.k"]),

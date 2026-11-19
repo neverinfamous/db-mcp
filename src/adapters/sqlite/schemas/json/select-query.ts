@@ -9,6 +9,8 @@ import {
   coerceJsonPathsValidation,
   coerceJsonSelectQueryInt,
   coerceNullableWhereString,
+  preprocessJsonQueryInput,
+  preprocessJsonSelectInput,
 } from "./select-query-preprocess.js";
 
 const optionalRegString = z.preprocess(
@@ -18,21 +20,12 @@ const optionalRegString = z.preprocess(
 
 const optionalRegPaths = z.preprocess(
   coerceJsonPathsRegistration,
-  z.union([z.array(z.string()).max(100), z.string()]).optional(),
+  z.union([z.array(z.string()), z.string()]).optional(),
 );
 
 const optionalRegConditions = z.preprocess(
   coerceJsonConditionsValue,
-  z
-    .union([
-      z
-        .array(WhereConditionSchema)
-        .min(1, "conditions cannot be empty when provided"),
-      z.string().refine((s) => s.trim().length > 0, {
-        message: "conditions cannot be empty when provided",
-      }),
-    ])
-    .optional(),
+  z.union([z.array(WhereConditionSchema), z.string()]).optional(),
 );
 
 const optionalValidationConditions = z.preprocess(
@@ -45,6 +38,11 @@ const optionalValidationConditions = z.preprocess(
 
 const optionalRegWhereClause = z.preprocess(
   coerceNullableWhereString,
+  z.string().optional(),
+);
+
+const optionalValidationWhereClause = z.preprocess(
+  coerceNullableWhereString,
   z
     .string()
     .refine((w) => w.trim().length > 0, {
@@ -55,12 +53,12 @@ const optionalRegWhereClause = z.preprocess(
 
 const optionalRegOffset = z.preprocess(
   coerceJsonSelectQueryInt,
-  z.number().int().min(0).optional(),
+  z.number().optional(),
 );
 
 const optionalRegLimit = z.preprocess(
   coerceJsonSelectQueryInt,
-  z.number().int().min(1).max(10000).optional(),
+  z.number().optional(),
 );
 
 const optionalRegFilterPaths = z.preprocess(
@@ -114,9 +112,9 @@ export const JsonSelectSchema = z
   .strict();
 
 /**
- * Handler-side strict validation schema for `sqlite_json_select` after alias/table normalization.
+ * Handler-side strict post-preprocess validation schema for `sqlite_json_select`.
  */
-export const JsonSelectValidationSchema = z
+export const JsonSelectPostPreprocessSchema = z
   .object({
     table: z
       .string()
@@ -144,7 +142,7 @@ export const JsonSelectValidationSchema = z
       )
       .describe("JSON paths to extract"),
     conditions: optionalValidationConditions.describe("Optional WHERE conditions"),
-    whereClause: optionalRegWhereClause.describe(
+    whereClause: optionalValidationWhereClause.describe(
       "Optional SQL WHERE clause for complex conditions (e.g. using json_extract)",
     ),
     offset: z.preprocess(
@@ -157,6 +155,14 @@ export const JsonSelectValidationSchema = z
     ),
   })
   .strict();
+
+/**
+ * Handler-side direct MCP validation schema for `sqlite_json_select`.
+ */
+export const JsonSelectValidationSchema = z.preprocess(
+  (val) => preprocessJsonSelectInput(val, false),
+  JsonSelectPostPreprocessSchema,
+);
 
 /**
  * [BOUNDARY] Pure `.strict()` MCP registration schema for `sqlite_json_query`.
@@ -211,7 +217,10 @@ export const JsonQuerySchema = z
 /**
  * Handler-side strict validation schema for `sqlite_json_query` after alias/table normalization.
  */
-export const JsonQueryValidationSchema = z
+/**
+ * Handler-side strict post-preprocess validation schema for `sqlite_json_query`.
+ */
+export const JsonQueryPostPreprocessSchema = z
   .object({
     table: z
       .string()
@@ -242,7 +251,7 @@ export const JsonQueryValidationSchema = z
       )
       .describe("JSON paths to extract from matching rows"),
     conditions: optionalValidationConditions.describe("Optional WHERE conditions"),
-    whereClause: optionalRegWhereClause.describe(
+    whereClause: optionalValidationWhereClause.describe(
       "Optional SQL WHERE clause for complex conditions (e.g. using json_extract)",
     ),
     offset: z.preprocess(
@@ -255,6 +264,14 @@ export const JsonQueryValidationSchema = z
     ),
   })
   .strict();
+
+/**
+ * Handler-side direct MCP validation schema for `sqlite_json_query`.
+ */
+export const JsonQueryValidationSchema = z.preprocess(
+  (val) => preprocessJsonQueryInput(val, false),
+  JsonQueryPostPreprocessSchema,
+);
 
 export type JsonSelectInput = z.infer<typeof JsonSelectSchema>;
 export type JsonSelectValidationInput = z.infer<
