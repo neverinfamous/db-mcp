@@ -9,10 +9,6 @@
         "-v",
         "./data:/app/data",
         "-e",
-        "PROJECT_REGISTRY",
-        "-e",
-        "TEAM_DB_PATH",
-        "-e",
         "MCP_HOST",
         "-e",
         "LOG_LEVEL",
@@ -74,16 +70,14 @@
         "--metrics-export",
         "prometheus",
         "--audit-log",
-        "/tmp/db-mcp-logs/audit.jsonl"
+        "/app/data/audit.db"
       ],
       "env": {
-        "PROJECT_REGISTRY": "<path_placeholder>",
-        "TEAM_DB_PATH": "<path_placeholder>",
         "MCP_HOST": "0.0.0.0",
         "LOG_LEVEL": "info",
         "METADATA_CACHE_TTL_MS": "5000",
         "CODEMODE_ISOLATION": "isolate",
-        "CODE_MODE_MAX_RESULT_SIZE": "102400",
+        "CODE_MODE_MAX_RESULT_SIZE": "10485760",
         "MCP_RATE_LIMIT_MAX": "100",
         "SQLITE_DATABASE": "/app/data/my-database.db",
         "DB_ENCRYPTION_KEY": "your-strong-passphrase-here",
@@ -96,14 +90,14 @@
         "OAUTH_ISSUER": "http://localhost:8080/realms/db-mcp",
         "OAUTH_AUDIENCE": "db-mcp-server",
         "OAUTH_JWKS_URI": "http://localhost:8080/realms/db-mcp/protocol/openid-connect/certs",
-        "OAUTH_CLOCK_TOLERANCE": "60",
+        "OAUTH_CLOCK_TOLERANCE": "30",
         "MCP_ENABLE_HSTS": "false",
         "NO_AUTH_ENFORCEMENT": "false",
         "AUDIT_BACKUP": "false",
         "AUDIT_REDACT": "true",
         "AUDIT_READS": "false",
         "AUDIT_BACKUP_DATA": "false",
-        "AUDIT_LOG": "/tmp/db-mcp-logs/audit.jsonl",
+        "AUDIT_LOG": "/app/data/audit.db",
         "ALLOWED_IO_ROOTS": "[\"/app/data\"]"
       }
     }

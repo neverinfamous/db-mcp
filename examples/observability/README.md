@@ -8,38 +8,35 @@ This directory contains production-ready observability configurations and sideca
 
 | File | Purpose |
 |---|---|
-| [`prometheus.yml`](./prometheus.yml) | Minimal Prometheus scrape configuration targeting `db-mcp:3100` on `/metrics`. |
+| [`docker-compose.monitoring.yml`](./docker-compose.monitoring.yml) | Self-hosted `db-mcp-monitoring` (`3120:3100`), Prometheus (`prom/prometheus:v3.16.0` on `9099:9090`), and Grafana (`grafana/grafana:13.3.1` on `3011:3000`) stack with auto-provisioned datasource and dashboard. |
+| [`prometheus.yml`](./prometheus.yml) | Prometheus scrape configuration targeting the host `db-mcp` stdio metrics listener (`192.168.48.1:3130` on `/metrics`, or `db-mcp:3100` for container-only scraping). |
 | [`datadog-labels.yml`](./datadog-labels.yml) | Docker Compose service template with Datadog OpenMetrics Autodiscovery labels. |
-| [`grafana-dashboard.json`](./grafana-dashboard.json) | Ready-to-import Grafana overview dashboard definition. |
-| [`docker-compose.monitoring.yml`](./docker-compose.monitoring.yml) | Optional Prometheus + Grafana sidecar stack for local or self-hosted monitoring. |
+| [`grafana-dashboard.json`](./grafana-dashboard.json) | Pre-provisioned 7-panel Grafana overview dashboard (`db-mcp Overview`). |
+| [`datadog-dashboard.json`](./datadog-dashboard.json) | Portable 14-widget Datadog overview dashboard synced via `scripts/upload-dashboard.mjs` / `scripts/backup-dashboard.mjs`. |
+| [`provisioning/`](./provisioning/) | Grafana datasource (`prometheus.yml`) and dashboard provider (`dashboards.yml`) auto-provisioning configs. |
+| [`scripts/`](./scripts/) | Helper scripts for uploading (`upload-dashboard.mjs`) and backing up (`backup-dashboard.mjs`) the Datadog dashboard via `pup`. |
 
 ---
 
-## 🚀 Quick Start: Monitoring Sidecar Stack
+## 🚀 Quick Start: Monitoring Stack
 
-You can run a complete Prometheus and Grafana monitoring stack alongside `db-mcp` using Docker Compose.
+You can run the complete `db-mcp-monitoring` + Prometheus + Grafana stack directly via Docker Compose:
 
-### 1. Start db-mcp with the Monitoring Sidecar
-
-Combine your base Docker Compose configuration with the monitoring overlay:
+### 1. Start the Monitoring Stack
 
 ```bash
-docker compose -f docker-compose.prod.yml -f examples/observability/docker-compose.monitoring.yml up -d
+docker network create unified-database-ecosystem-net 2>/dev/null || true
+docker compose -f examples/observability/docker-compose.monitoring.yml up -d
 ```
 
-### 2. Access Dashboards
+### 2. Access Endpoints & Auto-Provisioned Dashboards
 
-- **Prometheus UI**: [http://localhost:9090](http://localhost:9090) — Run PromQL queries and verify scrape targets under **Status** → **Targets**.
-- **Grafana UI**: [http://localhost:3001](http://localhost:3001)
-  - **Username**: `admin`
-  - **Password**: `admin`
-
-### 3. Add Prometheus Data Source in Grafana
-
-1. In Grafana, navigate to **Connections** → **Data Sources** → **Add data source**.
-2. Select **Prometheus**.
-3. Set the Prometheus server URL to `http://prometheus:9090`.
-4. Click **Save & test**.
+- **`db-mcp-monitoring` Health / Metrics**: [http://localhost:3120/health](http://localhost:3120/health) | [http://localhost:3120/metrics](http://localhost:3120/metrics)
+- **Host Stdio `db-mcp` Metrics** *(when IDE runs `--transport stdio --port 3130 --metrics-export prometheus`)*: `http://localhost:3130/metrics` (`http://192.168.48.1:3130/metrics` from WSL2 Docker)
+- **Prometheus UI**: [http://localhost:9099](http://localhost:9099) — Run PromQL queries and verify scrape targets under **Status** → **Targets**.
+- **Grafana UI**: [http://localhost:3011](http://localhost:3011) (`admin` / `admin`)
+  - Both the **Prometheus** datasource (`http://prometheus:9090`) and the **`db-mcp Overview`** dashboard are **auto-provisioned** on startup via `./provisioning/`.
+  - *(Browser cache tip: After upgrading Grafana container versions, press `Ctrl+Shift+R` if cached SPA panel chunks show `"Error loading: stat"`.)*
 
 ---
 
@@ -47,7 +44,7 @@ docker compose -f docker-compose.prod.yml -f examples/observability/docker-compo
 
 ### `prometheus.yml`
 
-A minimal Prometheus scrape configuration:
+Configures Prometheus (`:9099`) to poll `/metrics` every 15 seconds:
 
 ```yaml
 global:
@@ -57,10 +54,8 @@ scrape_configs:
   - job_name: 'db-mcp'
     metrics_path: '/metrics'
     static_configs:
-      - targets: ['db-mcp:3100']
+      - targets: ['192.168.48.1:3130'] # Change to ['db-mcp:3100'] for container-only scraping
 ```
-
-This instructs Prometheus to poll `db-mcp:3100/metrics` every 15 seconds.
 
 ---
 
@@ -71,10 +66,13 @@ For environments monitored with Datadog Agent, attach these OpenMetrics Autodisc
 ```yaml
 services:
   db-mcp:
-    image: neverinfamous/db-mcp:latest
+    image: writenotenow/db-mcp:latest
     command: >
-      --transport http --port 3100
+      --transport http --port 3100 --server-host 0.0.0.0
       --metrics-export prometheus
+      --no-auth-enforcement
+      --allowed-io-roots /data
+      --sqlite-native /data/database.db
       --audit-log /data/audit.db
       --audit-reads
     labels:
@@ -97,71 +95,29 @@ services:
         }]
 ```
 
+> **Note:** In `docker-compose.monitoring.yml`, `"openmetrics_endpoint"` is set to `"http://192.168.48.1:3130/metrics"` so a WSL2 Datadog Agent scrapes live tool/token metrics from a Windows host IDE running `db-mcp` in `stdio` mode (`--metrics-export prometheus --port 3130 --audit-log <path> --audit-reads`). In production HTTP deployments, replace `--no-auth-enforcement` with `--oauth-enabled` (and add `/metrics` to `oauth.publicPaths` or configure scraper bearer auth).
+
 **Datadog Metric Mapping:**
 - Prometheus counters ending in `_total` (such as `db_mcp_tool_calls_total`) are automatically mapped to Datadog monotonic count metrics (`db_mcp.db_mcp_tool_calls.count`).
 - Metrics matching `gen_ai*` and `nodejs*` prefixes are collected under the `db_mcp` namespace.
 
 ---
 
-### `grafana-dashboard.json`
+### `grafana-dashboard.json` & `datadog-dashboard.json`
 
-A Grafana dashboard definition visualizing:
-- **Tool Invocations & Error Rates**: Per-tool call volume and error counts over time.
-- **Latency Percentiles**: P50, P95, and P99 latency graphs per tool.
-- **Token Bandwidth**: Prompt (input) vs. Completion (output) token breakdown and tokens-per-call gauges.
-- **Schema Cache Performance**: Cache hits, misses, evictions, and current item count.
-- **HTTP Health & Runtime**: HTTP 4xx/5xx status counts, Node.js V8 heap usage, RSS memory, and active handles.
-
-To import:
-1. Go to **Dashboards** → **New** → **Import** in Grafana.
-2. Upload `grafana-dashboard.json` or paste the JSON text.
-3. Select your Prometheus data source and click **Import**.
+- **`grafana-dashboard.json`** (auto-provisioned in Grafana `:3011`, 7 panels): Tool Call Rate, Error Rate & Success Ratio, P95 Execution Latency, GenAI Token Usage (`gen_ai_usage_prompt_tokens_total` vs. `gen_ai_usage_completion_tokens_total`), Schema Cache Hit Ratio, HTTP Errors by Status Code, and Node.js Heap/RSS Memory.
+- **`datadog-dashboard.json`** (14 widgets across `Tool Performance`, `Token Analytics (gen_ai.*)`, and `Infrastructure`): Includes P50/P95/P99 latencies, tokens-per-call gauges, cache evictions/items, active handles, and server uptime. Sync via `node examples/observability/scripts/upload-dashboard.mjs`.
 
 ---
 
 ### `docker-compose.monitoring.yml`
 
-Launches Prometheus (`prom/prometheus:v3.13.2`) and Grafana (`grafana/grafana:12.6.1`) on a shared `db-mcp-net` bridge network with persistent volume storage:
-
-```yaml
-services:
-  prometheus:
-    image: prom/prometheus:v3.13.2
-    volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - prometheus_data:/prometheus
-    ports:
-      - "127.0.0.1:9090:9090"
-    restart: unless-stopped
-    networks:
-      - db-mcp-net
-
-  grafana:
-    image: grafana/grafana:12.6.1
-    environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
-      - GF_USERS_ALLOW_SIGN_UP=false
-    volumes:
-      - grafana_data:/var/lib/grafana
-    ports:
-      - "127.0.0.1:3001:3000"
-    restart: unless-stopped
-    networks:
-      - db-mcp-net
-
-volumes:
-  prometheus_data:
-  grafana_data:
-
-networks:
-  db-mcp-net:
-    driver: bridge
-```
+Launches `db-mcp-monitoring` (`3120:3100`), Prometheus (`prom/prometheus:v3.16.0` on `9099:9090`), and Grafana (`grafana/grafana:13.3.1` on `3011:3000`) across `db-mcp-net` and `unified-database-ecosystem-net` with healthchecks and auto-provisioned Grafana resources.
 
 ---
 
 ## 🔗 Related Documentation
 
-- [Observability Wiki Page](../../../db-mcp.wiki/Observability.md) — Complete metrics reference, OpenTelemetry integration, and architecture details.
-- [Audit Trail Wiki Page](../../../db-mcp.wiki/Audit-Trail.md) — Audit logging, SystemDb schemas, and pre-mutation backups.
-- [Docker Deployment Wiki Page](../../../db-mcp.wiki/Docker-Deployment.md) — Production container deployment patterns.
+- [Observability Wiki Page](https://github.com/neverinfamous/db-mcp/wiki/Observability) — Complete metrics reference, OpenTelemetry integration, and architecture details.
+- [Audit Trail Wiki Page](https://github.com/neverinfamous/db-mcp/wiki/Audit-Trail) — Audit logging, SystemDb schemas, and pre-mutation backups.
+- [Docker Deployment Wiki Page](https://github.com/neverinfamous/db-mcp/wiki/Docker-Deployment) — Production container deployment patterns.

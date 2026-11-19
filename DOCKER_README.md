@@ -175,24 +175,24 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 | `SQLITE_DATABASE`           | —           | SQLite database path (`--sqlite` / `--sqlite-native`)                          |
 | `DB_ENCRYPTION_KEY`         | —           | SQLCipher encryption key (Native only) (`--encryption-key`)                    |
 | `DB_MCP_TOOL_FILTER`        | —           | Tool filter string (`--tool-filter`)                                           |
-| `METRICS_EXPORT`            | —           | Export metrics at HTTP /metrics (e.g., `prometheus`) (`--metrics-export`)      |
+| `METRICS_EXPORT`            | —           | Export Prometheus `/metrics` on HTTP or stdio `--port` (`--metrics-export`)    |
 | `OAUTH_ENABLED`             | `false`     | Enable OAuth 2.1 (`--oauth-enabled`)                                           |
 | `OAUTH_ISSUER`              | —           | Authorization server URL (`--oauth-issuer`)                                    |
 | `OAUTH_AUDIENCE`            | —           | Expected token audience (`--oauth-audience`)                                   |
 | `OAUTH_JWKS_URI`            | —           | JWKS URI, auto-discovered if omitted (`--oauth-jwks-uri`)                      |
-| `OAUTH_CLOCK_TOLERANCE`     | `60`        | Clock tolerance in seconds (`--oauth-clock-tolerance`)                         |
+| `OAUTH_CLOCK_TOLERANCE`     | `30`        | Clock tolerance in seconds (`--oauth-clock-tolerance`)                         |
 | `MCP_ENABLE_HSTS`           | `false`     | Enable HSTS header (`--enable-hsts`)                                           |
 | `NO_AUTH_ENFORCEMENT`       | `false`     | Explicitly bypass auth enforcement for HTTP (`--no-auth-enforcement`)          |
 | `ALLOWED_IO_ROOTS`          | —           | JSON array or comma-separated list of absolute paths allowed for IO operations |
 | `LOG_LEVEL`                 | `info`      | Log verbosity: `debug`, `info`, `warning`, `error`                             |
 | `METADATA_CACHE_TTL_MS`     | `5000`      | Schema cache TTL in ms (auto-invalidated on DDL)                               |
-| `CODEMODE_ISOLATION`        | `isolate`   | Code Mode sandbox: `isolate` (isolated-vm native) or `worker`                  |
-| `CODE_MODE_MAX_RESULT_SIZE` | `102400`    | Max Code Mode result payload in bytes (default 100KB, cap 50MB)                |
+| `CODEMODE_ISOLATION`        | `isolate`   | Code Mode sandbox (`isolate` native V8 only)                                   |
+| `CODE_MODE_MAX_RESULT_SIZE` | `10485760`  | Max Code Mode result payload in bytes (default 10MB, cap 50MB)                 |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
 | `CSV_EXTENSION_PATH`        | —           | Path to CSV extension binary (native only)                                     |
 | `SPATIALITE_PATH`           | —           | Path to SpatiaLite extension binary (native only)                              |
-| `MCP_AUTH_TOKEN`            | —           | Simple bearer token for HTTP auth (`--auth-token`)                             |
-| `AUDIT_LOG`                 | —           | Audit log file path, or `stderr` (`--audit-log`)                               |
+| `MCP_AUTH_TOKEN`            | —           | Simple bearer token for HTTP auth                                              |
+| `AUDIT_LOG`                 | —           | SQLite SystemDb path, or `stderr` for JSONL (`--audit-log`)                    |
 | `AUDIT_REDACT`              | `true`      | Redact tool arguments from audit entries (`--audit-no-redact` to disable)      |
 | `AUDIT_READS`               | `false`     | Also log read-scoped tool invocations (`--audit-reads`)                        |
 | `AUDIT_BACKUP`              | `false`     | Enable pre-mutation DDL snapshots (`--audit-backup`)                           |
@@ -200,10 +200,11 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 
 ### HTTP/SSE Transport
 
-For remote access or web-based clients:
+For remote access or web-based clients (pass `-e MCP_AUTH_TOKEN=...`, OAuth flags, or `--no-auth-enforcement` for local dev):
 
 ```bash
 docker run --rm -p 3000:3000 \
+  -e MCP_AUTH_TOKEN=replace-me \
   -v ./data:/app/data \
   writenotenow/db-mcp:latest \
   --transport http --port 3000 --server-host 0.0.0.0 --sqlite-native /app/data/database.db --allowed-io-roots /app/data
@@ -221,6 +222,7 @@ docker run --rm -p 3000:3000 \
 | `DELETE /mcp`    | Session termination                              | Stateful |
 | `GET /sse`       | Legacy SSE connection (MCP 2024-11-05)           | Stateful |
 | `POST /messages` | Legacy SSE message endpoint                      | Stateful |
+| `GET /metrics`   | Prometheus metrics (`--metrics-export prometheus`)| Both    |
 | `GET /health`    | Health check (always public)                     | Both     |
 | `GET /`          | Server info and available endpoints              | Both     |
 
@@ -240,7 +242,7 @@ docker run --rm -p 3000:3000 \
   --allowed-io-roots /app/data
 ```
 
-**Scopes:** `full`, `read`, `write`, `admin`, `db:{name}`, `table:{db}:{table}`. See [Keycloak Setup](https://github.com/neverinfamous/db-mcp/blob/main/docs/KEYCLOAK_SETUP.md) for provider configuration.
+**Scopes:** `full`, `read`, `write`, `admin`, `db:{name}`, `table:{db}:{table}`. See [Keycloak Example](https://github.com/neverinfamous/db-mcp/blob/main/config/db-mcp.keycloak.example.json) for provider configuration.
 
 > **Audit identity:** When OAuth is enabled with audit logging (`--audit-log`), write/admin audit entries capture the authenticated user (`claims.sub`) and granted scopes.
 

@@ -28,16 +28,30 @@ services:
     tmpfs:
       - /tmp:size=256M,noexec,nosuid,nodev
 
-    # ── Environment ──
+    # ── Startup Command & Environment ──
+    command:
+      - "--transport"
+      - "http"
+      - "--port"
+      - "3100"
+      - "--server-host"
+      - "0.0.0.0"
+      - "--sqlite-native"
+      - "/data/database.db"
+      - "--allowed-io-roots"
+      - "/data"
     environment:
       - NODE_ENV=production
-      - MCP_TRANSPORT=http
-      - MCP_PORT=3100
-      - DB_PATH=/data/database.db
+      - ALLOWED_IO_ROOTS=/data
+      # Observability & Audit (optional)
+      # - METRICS_EXPORT=prometheus
+      # - AUDIT_LOG=/data/audit.db
+      # - AUDIT_READS=true
       # OAuth 2.1 (recommended for production)
-      # - MCP_OAUTH_ISSUER=https://auth.example.com
-      # - MCP_OAUTH_AUDIENCE=https://api.example.com
-      # - MCP_OAUTH_JWKS_URL=https://auth.example.com/.well-known/jwks.json
+      # - OAUTH_ENABLED=true
+      # - OAUTH_ISSUER=https://auth.example.com
+      # - OAUTH_AUDIENCE=https://api.example.com
+      # - OAUTH_JWKS_URI=https://auth.example.com/.well-known/jwks.json
       # Simple bearer auth (single-tenant fallback)
       # - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN}
 

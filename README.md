@@ -134,16 +134,14 @@ pnpm run test
 
 Code Mode (`sqlite_execute_code`) dramatically reduces token usage (70–90%) and is included by default in all presets.
 
-Code executes in a **worker-thread sandbox** — a separate V8 isolate with its own memory space. All `sqlite.*` API calls are forwarded to the main thread via a `MessagePort`-based RPC bridge, where the actual database operations execute. This provides:
+Code executes in a **native V8 isolate sandbox (`isolated-vm`)** with its own isolated heap. All `sqlite.*` API calls cross the isolate boundary via C++ `ivm.Reference` closure wrappers into the host adapter. This provides:
 
-- **Process-level isolation** — user code runs in a separate V8 instance with enforced heap limits
+- **Process-level V8 isolation** — user code runs in a dedicated native V8 isolate with enforced heap limits
 - **Readonly enforcement** — when `readonly: true`, stripped methods throw clear error messages listing available methods via Proxy traps
-- **Hard timeouts** — worker termination if execution exceeds the configured limit
-- **V8 code generation restrictions** — `eval()` and `Function()` construction from strings disabled at the V8 engine level via `codeGeneration: { strings: false, wasm: false }`
-- **RPC allowlist** — host-side validation prevents workers from invoking unauthorized API methods
-- **Full API access** — all 10 tool groups are available via `sqlite.*` (e.g., `sqlite.core.readQuery()`, `sqlite.json.extract()`)
-
-Set `CODEMODE_ISOLATION=vm` with `CODEMODE_ISOLATION_INSECURE=1` to fall back to the in-process `vm` module sandbox if needed.
+- **Hard synchronous timeouts** — C++ isolate termination if execution exceeds the configured limit
+- **Zero host global leakage** — native Node.js globals (`process`, `require`, filesystem/network APIs) do not exist inside the isolate
+- **RPC allowlist** — host-side validation prevents sandboxed scripts from invoking unauthorized API methods
+- **Full API access** — all enabled tool groups are available via `sqlite.*` (e.g., `sqlite.core.readQuery()`, `sqlite.json.extract()`)
 
 ### ⚡ Code Mode Only (Maximum Token Savings)
 
@@ -419,24 +417,24 @@ MCP prompts provide AI-assisted database workflows:
 | `SQLITE_DATABASE`           | —           | SQLite database path (CLI: `--sqlite` / `--sqlite-native`)                     |
 | `DB_ENCRYPTION_KEY`         | —           | SQLCipher encryption key (Native only) (CLI: `--encryption-key`)               |
 | `DB_MCP_TOOL_FILTER`        | —           | Tool filter string (CLI: `--tool-filter`)                                      |
-| `METRICS_EXPORT`            | —           | Export metrics at HTTP /metrics (e.g., `prometheus`) (CLI: `--metrics-export`) |
+| `METRICS_EXPORT`            | —           | Export Prometheus `/metrics` on HTTP or stdio `--port` (CLI: `--metrics-export`) |
 | `OAUTH_ENABLED`             | `false`     | Enable OAuth 2.1 (CLI: `--oauth-enabled`)                                      |
 | `OAUTH_ISSUER`              | —           | Authorization server URL (CLI: `--oauth-issuer`)                               |
 | `OAUTH_AUDIENCE`            | —           | Expected token audience (CLI: `--oauth-audience`)                              |
 | `OAUTH_JWKS_URI`            | —           | JWKS URI, auto-discovered if omitted (CLI: `--oauth-jwks-uri`)                 |
-| `OAUTH_CLOCK_TOLERANCE`     | `60`        | Clock tolerance in seconds (CLI: `--oauth-clock-tolerance`)                    |
+| `OAUTH_CLOCK_TOLERANCE`     | `30`        | Clock tolerance in seconds (CLI: `--oauth-clock-tolerance`)                    |
 | `MCP_ENABLE_HSTS`           | `false`     | Enable HSTS header (CLI: `--enable-hsts`)                                      |
 | `NO_AUTH_ENFORCEMENT`       | `false`     | Explicitly bypass auth enforcement for HTTP (CLI: `--no-auth-enforcement`)     |
 | `LOG_LEVEL`                 | `info`      | Log verbosity: `debug`, `info`, `warning`, `error`                             |
 | `METADATA_CACHE_TTL_MS`     | `5000`      | Schema cache TTL in ms (auto-invalidated on DDL operations)                    |
-| `CODEMODE_ISOLATION`        | `isolate`   | Code Mode sandbox: `isolate` (isolated-vm native) or `worker`                  |
-| `CODE_MODE_MAX_RESULT_SIZE` | `102400`    | Maximum Code Mode result payload in bytes (default 100KB, cap 50MB)            |
+| `CODEMODE_ISOLATION`        | `isolate`   | Code Mode sandbox (`isolate` native V8 only)                                   |
+| `CODE_MODE_MAX_RESULT_SIZE` | `10485760`  | Maximum Code Mode result payload in bytes (default 10MB, cap 50MB)             |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
 | `CSV_EXTENSION_PATH`        | —           | Custom path to CSV extension binary (native only)                              |
 | `SPATIALITE_PATH`           | —           | Custom path to SpatiaLite extension binary (native only)                       |
 | `ALLOWED_IO_ROOTS`          | —           | JSON array or comma-separated list of absolute paths allowed for IO operations |
-| `MCP_AUTH_TOKEN`            | —           | Simple bearer token for HTTP auth (CLI: `--auth-token`)                        |
-| `AUDIT_LOG`                 | —           | Audit log file path, or `stderr` (CLI: `--audit-log`)                          |
+| `MCP_AUTH_TOKEN`            | —           | Simple bearer token for HTTP auth                                              |
+| `AUDIT_LOG`                 | —           | SQLite `SystemDb` file path, or `stderr` for JSONL (CLI: `--audit-log`)        |
 | `AUDIT_REDACT`              | `true`      | Redact tool arguments from audit entries (CLI: `--audit-no-redact` to disable) |
 | `AUDIT_READS`               | `false`     | Also log read-scoped tool invocations (CLI: `--audit-reads`)                   |
 | `AUDIT_BACKUP`              | `false`     | Enable pre-mutation DDL snapshots (CLI: `--audit-backup`)                      |
@@ -457,13 +455,13 @@ Commands:
   config               Configuration management utilities
 
 start command options:
-  Transport:    --transport <stdio|http|sse>  --port <N>  --server-host <host>  --stateless
-  Auth:         --oauth-enabled --oauth-issuer <url> --oauth-audience <aud>
+  Transport:    --transport <stdio|http>  --port <N>  --server-host <host>  --stateless
+  Auth:         --oauth-enabled --oauth-issuer <url> --oauth-audience <aud> --no-auth-enforcement
   Database:     --sqlite <path>  |  --sqlite-native <path>  [--encryption-key <key>]
   Extensions:   --csv  --spatialite                         (native only)
   Security:     --allowed-io-roots <paths>
-  Audit:        --audit-log <path>  --audit-no-redact  --audit-reads  --audit-backup  --audit-backup-data
-  Server:       --name <name>  --version <ver>  --metrics-export <type>  --tool-filter <filter>
+  Audit:        --audit-log <path>  --audit-redact  --audit-no-redact  --audit-reads  --audit-backup  --audit-backup-data
+  Server:       --server-name <name>  --server-version <ver>  --metrics-export <prometheus>  --tool-filter <filter>  --dry-run
 ```
 
 > CLI flags override environment variables. Run `node dist/cli.js --help` for full details.
@@ -510,12 +508,13 @@ Add to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 
 ## 🌐 HTTP/SSE Transport (Remote Access)
 
-For remote access, web-based clients, or HTTP-compatible MCP hosts, use the HTTP transport:
+For remote access, web-based clients, or HTTP-compatible MCP hosts, use the HTTP transport (pass `--oauth-enabled`, `MCP_AUTH_TOKEN`, or `--no-auth-enforcement` for local dev):
 
 ```bash
 node dist/cli.js \
   --transport http \
   --port 3000 \
+  --no-auth-enforcement \
   --sqlite-native ./database.db \
   --allowed-io-roots $(pwd)
 ```
@@ -524,9 +523,10 @@ node dist/cli.js \
 
 ```bash
 docker run --rm -p 3000:3000 \
+  -e MCP_AUTH_TOKEN=replace-me \
   -v ./data:/app/data \
   writenotenow/db-mcp:latest \
-  --transport http --port 3000 \
+  --transport http --port 3000 --server-host 0.0.0.0 \
   --sqlite-native /app/data/database.db \
   --allowed-io-roots /app/data
 ```
@@ -550,7 +550,7 @@ Sessions are managed via the `Mcp-Session-Id` header.
 For serverless/stateless deployments where sessions are not needed:
 
 ```bash
-node dist/cli.js --transport http --port 3000 --stateless --sqlite-native ./database.db --allowed-io-roots $(pwd)
+node dist/cli.js --transport http --port 3000 --stateless --no-auth-enforcement --sqlite-native ./database.db --allowed-io-roots $(pwd)
 ```
 
 In stateless mode: `GET /mcp` returns 405, `DELETE /mcp` returns 204, `/sse` and `/messages` return 404. Each `POST /mcp` creates a fresh transport.
@@ -566,9 +566,11 @@ Legacy protocol (MCP 2024-11-05) — for clients like Python `mcp.client.sse`:
 
 ### Utility Endpoints
 
-| Method | Endpoint  | Purpose                                                                |
-| ------ | --------- | ---------------------------------------------------------------------- |
-| `GET`  | `/health` | Health check (bypasses rate limiting, always available for monitoring) |
+| Method | Endpoint   | Purpose                                                                |
+| ------ | ---------- | ---------------------------------------------------------------------- |
+| `GET`  | `/health`  | Health check (bypasses rate limiting, always available for monitoring) |
+| `GET`  | `/metrics` | Prometheus exposition endpoint (requires `--metrics-export prometheus`)|
+| `GET`  | `/`        | Server metadata and available endpoint index                           |
 
 ## 🔐 Authentication
 
@@ -589,7 +591,7 @@ node dist/cli.js \
   --oauth-audience db-mcp-server
 ```
 
-> **Additional flags:** `--oauth-jwks-uri <url>` (auto-discovered if omitted), `--oauth-clock-tolerance <seconds>` (default: 60).
+> **Additional flags:** `--oauth-jwks-uri <url>` (auto-discovered if omitted), `--oauth-clock-tolerance <seconds>` (default: 30).
 
 ### OAuth Scopes
 

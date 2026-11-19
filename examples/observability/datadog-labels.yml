@@ -12,10 +12,13 @@
 
 services:
   db-mcp:
-    image: neverinfamous/db-mcp:latest
+    image: writenotenow/db-mcp:latest
     command: >
-      --transport http --port 3100
+      --transport http --port 3100 --server-host 0.0.0.0
       --metrics-export prometheus
+      --no-auth-enforcement
+      --allowed-io-roots /data
+      --sqlite-native /data/database.db
       --audit-log /data/audit.db
       --audit-reads
     labels:

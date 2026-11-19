@@ -4,10 +4,10 @@
 
 # Basic Server Information
 name: "db-mcp"
-version: "4.0.0"
+version: "5.0.1"
 
 # Transport configuration
-# Options: "stdio", "http", "sse"
+# Options: "stdio", "http"
 transport: "stdio"
 port: 3000
 
