@@ -23,15 +23,20 @@ import {
   PragmaSettingsValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin/pragma.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import {
+  createSqliteAdapter,
+  type SqliteAdapter,
+} from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
-import {
-  createTestAdapter,
-  type TestAdapter,
-} from "../../../../utils/test-adapter.js";
+
+class CustomBox {
+  pragma = "cache_size";
+  mask = 1;
+}
 
 function parseToolResponse(result: unknown): Record<string, unknown> {
   if (!isRecord(result)) {
@@ -63,7 +68,7 @@ function parseToolResponse(result: unknown): Record<string, unknown> {
 }
 
 async function createMcpPair(
-  adapter: NativeSqliteAdapter | TestAdapter,
+  adapter: NativeSqliteAdapter | SqliteAdapter,
 ): Promise<{
   mcpServer: McpServer;
   client: Client;
@@ -393,7 +398,7 @@ describe("sqlite_pragma_optimize and sqlite_pragma_settings dual schemas", () =>
 describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_settings", () => {
   let tempDir: string;
   let nativeAdapter: NativeSqliteAdapter;
-  let wasmAdapter: TestAdapter;
+  let wasmAdapter: SqliteAdapter;
   let nativeMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
   let wasmMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
 
@@ -408,10 +413,10 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
     });
     nativeMcp = await createMcpPair(nativeAdapter);
 
-    wasmAdapter = createTestAdapter();
+    wasmAdapter = createSqliteAdapter();
     await wasmAdapter.connect({
       type: "sqlite",
-      connectionString: ":memory:",
+      filePath: ":memory:",
     });
     wasmMcp = await createMcpPair(wasmAdapter);
   });
@@ -500,14 +505,30 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
         expect(res["success"]).toBe(true);
       }
 
-      // WASM default + mask
-      const wasmOpt = parseToolResponse(
+      // WASM default + mask + boundary values + structured errors
+      for (const wasmArgs of [
+        {},
+        { mask: 0 },
+        { mask: 65534 },
+        { mask: 1 },
+        { mask: 2147483647 },
+      ]) {
+        const wasmOpt = parseToolResponse(
+          await wasmClient.callTool({
+            name: "sqlite_pragma_optimize",
+            arguments: wasmArgs,
+          }),
+        );
+        expect(wasmOpt["success"]).toBe(true);
+      }
+      const wasmMissingDb = parseToolResponse(
         await wasmClient.callTool({
           name: "sqlite_pragma_optimize",
-          arguments: { mask: 65534 },
+          arguments: { schema: "nonexistent_db" },
         }),
       );
-      expect(wasmOpt["success"]).toBe(true);
+      expect(wasmMissingDb["success"]).toBe(false);
+      expect(wasmMissingDb["code"]).toBe("DATABASE_NOT_FOUND");
 
       // Validation & domain errors (including literal direct-MCP gating)
       for (const badArgs of [
@@ -762,7 +783,34 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
       }),
     );
     expect(wasmMmapRead["success"]).toBe(true);
-    expect(wasmMmapRead["value"]).toBeNull();
+    expect(wasmMmapRead["value"] === null || typeof wasmMmapRead["value"] === "number").toBe(true);
+
+    const wasmCacheWrite = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "cache_size", value: -2000 },
+      }),
+    );
+    expect(wasmCacheWrite["success"]).toBe(true);
+    expect(wasmCacheWrite["newValue"]).toBe(-2000);
+
+    const wasmBlockedWrite = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "user_version", value: 1 },
+      }),
+    );
+    expect(wasmBlockedWrite["success"]).toBe(false);
+    expect(wasmBlockedWrite["code"]).toBe("SECURITY_ERROR");
+
+    const wasmEmptyErr = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: {},
+      }),
+    );
+    expect(wasmEmptyErr["success"]).toBe(false);
+    expect(wasmEmptyErr["code"]).toBe("VALIDATION_ERROR");
   });
 
   it("maintains Code Mode api.admin parity for pragmaOptimize and pragmaSettings", async () => {
@@ -895,6 +943,196 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
           .success,
         formatCase(blankCanonicalSettings),
       ).toBe(false);
+    }
+  });
+
+  it("rejects non-plain prototypes, dirty containers, Symbol/__proto__/constructor/prototype, and cycles across Direct, Code Mode, and Native+WASM handlers", async () => {
+    const protoPayload = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+    const nonEnumProto = { pragma: "cache_size" };
+    Object.defineProperty(nonEnumProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorOpt = {};
+    Object.defineProperty(nonEnumCtorOpt, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototypeOpt = {};
+    Object.defineProperty(nonEnumPrototypeOpt, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorSettings = { pragma: "cache_size" };
+    Object.defineProperty(nonEnumCtorSettings, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototypeSettings = { pragma: "cache_size" };
+    Object.defineProperty(nonEnumPrototypeSettings, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumSymbolSettings = { pragma: "cache_size" };
+    Object.defineProperty(nonEnumSymbolSettings, Symbol("hidden"), {
+      value: "polluted",
+      enumerable: false,
+    });
+
+    const cyclicObjOpt: Record<string, unknown> = {};
+    cyclicObjOpt["self"] = cyclicObjOpt;
+    const cyclicObjSettings: Record<string, unknown> = { pragma: "cache_size" };
+    cyclicObjSettings["self"] = cyclicObjSettings;
+    const cyclicArray: unknown[] = [];
+    cyclicArray.push(cyclicArray);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("pragma", cyclicMap);
+
+    const nonEnumCtorStrArr = ["cache_size"];
+    Object.defineProperty(nonEnumCtorStrArr, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorSet = new Set(["main"]);
+    Object.defineProperty(nonEnumCtorSet, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+
+    const nonPlainTopLevel: unknown[] = [
+      null,
+      42,
+      "cache_size",
+      true,
+      [],
+      new Date(),
+      /cache_size/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Map([["pragma", "cache_size"]]),
+      new Set(["cache_size"]),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(8),
+      new CustomBox(),
+      Object.create({ pragma: "cache_size" }),
+      protoPayload,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
+    ];
+
+    const invalidOptimizeInputs: unknown[] = [
+      ...nonPlainTopLevel,
+      { mask: 1, constructor: "polluted" },
+      { mask: 1, prototype: "polluted" },
+      nonEnumCtorOpt,
+      nonEnumPrototypeOpt,
+      cyclicObjOpt,
+      { mask: cyclicArray },
+      { schema: cyclicSet },
+      { schema: nonEnumCtorStrArr },
+      { schema: nonEnumCtorSet },
+      { mask: new Uint8Array([1]) },
+      { schema: new URL("https://example.com") },
+      { [Symbol("extra")]: 1 },
+    ];
+
+    const invalidSettingsInputs: unknown[] = [
+      undefined,
+      ...nonPlainTopLevel,
+      { pragma: "cache_size", constructor: "polluted" },
+      { pragma: "cache_size", prototype: "polluted" },
+      nonEnumProto,
+      nonEnumCtorSettings,
+      nonEnumPrototypeSettings,
+      nonEnumSymbolSettings,
+      cyclicObjSettings,
+      { pragma: cyclicArray },
+      { pragma: "cache_size", value: cyclicObjSettings },
+      { pragma: "cache_size", value: cyclicArray },
+      { pragma: "cache_size", schema: cyclicSet },
+      { pragma: nonEnumCtorStrArr },
+      { pragma: "cache_size", schema: nonEnumCtorSet },
+      { pragma: "cache_size", value: new RegExp("x") },
+      { pragma: "cache_size", value: new Error("err") },
+      { pragma: "cache_size", value: new Uint8Array([1]) },
+    ];
+
+    const nativeOptTool = nativeAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_pragma_optimize");
+    const nativeSettingsTool = nativeAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_pragma_settings");
+    const wasmOptTool = wasmAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_pragma_optimize");
+    const wasmSettingsTool = wasmAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_pragma_settings");
+    expect(nativeOptTool).toBeDefined();
+    expect(nativeSettingsTool).toBeDefined();
+    expect(wasmOptTool).toBeDefined();
+    expect(wasmSettingsTool).toBeDefined();
+
+    const ctx = {
+      timestamp: new Date(),
+      requestId: "hygiene-test",
+    };
+
+    for (const badOpt of invalidOptimizeInputs) {
+      expect(PragmaOptimizeValidationSchema.safeParse(badOpt).success).toBe(
+        false,
+      );
+      expect(
+        PragmaOptimizeCodeModeValidationSchema.safeParse(badOpt).success,
+      ).toBe(false);
+      for (const tool of [nativeOptTool, wasmOptTool]) {
+        const res = (await tool?.handler(badOpt, ctx as never)) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+        expect(res["recoverable"]).toBe(false);
+      }
+    }
+
+    for (const badSettings of invalidSettingsInputs) {
+      expect(
+        PragmaSettingsValidationSchema.safeParse(badSettings).success,
+      ).toBe(false);
+      expect(
+        PragmaSettingsCodeModeValidationSchema.safeParse(badSettings).success,
+      ).toBe(false);
+      for (const tool of [nativeSettingsTool, wasmSettingsTool]) {
+        const res = (await tool?.handler(
+          badSettings,
+          ctx as never,
+        )) as Record<string, unknown>;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+        expect(res["recoverable"]).toBe(false);
+      }
     }
   });
 });

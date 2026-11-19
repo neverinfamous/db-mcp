@@ -4,8 +4,15 @@
  */
 
 import { z } from "zod";
-import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
+import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
+import {
+  hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
+} from "./admin-input-guards.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,
@@ -194,17 +201,28 @@ const omitNullAndUndefinedKeys = (
   return result;
 };
 
+const preparePlainPragmaCodeModeObject = (
+  rawVal: unknown,
+  mapUndefinedToEmpty: boolean,
+): Record<string, unknown> | symbol => {
+  if (rawVal === undefined) {
+    return mapUndefinedToEmpty ? {} : INVALID_ADMIN_INPUT;
+  }
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), true, true)
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
+  return copySafePlainRecord(rawVal);
+};
+
 /** Prepare plain record input for `PragmaOptimizeValidationSchema`, resolving schema aliases safely. */
 export function preprocessPragmaOptimizeInput(rawVal: unknown): unknown {
-  if (rawVal === undefined) {
-    return {};
-  }
-  if (!isPlainZeroArgObject(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const safeRecord = copySafePlainRecord(rawVal);
-  if (typeof safeRecord === "symbol") {
-    return INVALID_ADMIN_INPUT;
+  const safeRecord = preparePlainPragmaCodeModeObject(rawVal, true);
+  if (!isRecord(safeRecord)) {
+    return safeRecord;
   }
   const clean = omitNullAndUndefinedKeys(
     safeRecord,
@@ -220,12 +238,9 @@ export function preprocessPragmaOptimizeInput(rawVal: unknown): unknown {
 
 /** Prepare plain record input for `PragmaSettingsValidationSchema`, enforcing plain objects and resolving aliases. */
 export function preprocessPragmaSettingsInput(rawVal: unknown): unknown {
-  if (!isPlainZeroArgObject(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const safeRecord = copySafePlainRecord(rawVal);
-  if (typeof safeRecord === "symbol") {
-    return INVALID_ADMIN_INPUT;
+  const safeRecord = preparePlainPragmaCodeModeObject(rawVal, false);
+  if (!isRecord(safeRecord)) {
+    return safeRecord;
   }
   const clean = omitNullAndUndefinedKeys(
     safeRecord,
@@ -240,12 +255,9 @@ export function preprocessPragmaSettingsInput(rawVal: unknown): unknown {
 
 /** Prepare plain record input for `PragmaTableInfoValidationSchema`, enforcing plain objects and resolving aliases. */
 export function preprocessPragmaTableInfoInput(rawVal: unknown): unknown {
-  if (!isPlainZeroArgObject(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const safeRecord = copySafePlainRecord(rawVal);
-  if (typeof safeRecord === "symbol") {
-    return INVALID_ADMIN_INPUT;
+  const safeRecord = preparePlainPragmaCodeModeObject(rawVal, false);
+  if (!isRecord(safeRecord)) {
+    return safeRecord;
   }
   const clean = omitNullAndUndefinedKeys(
     safeRecord,
