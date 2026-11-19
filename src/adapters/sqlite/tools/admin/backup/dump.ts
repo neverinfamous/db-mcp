@@ -116,7 +116,12 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
       if (fs.existsSync(resolvedPath)) {
         if (fs.statSync(resolvedPath).isDirectory()) {
           return {
-            ...formatHandlerError(new ValidationError("Output path is a directory. SQL Dump requires a file path.")),
+            ...formatHandlerError(
+              new ValidationError(
+                "Output path is a directory. SQL Dump requires a file path.",
+                "IS_DIRECTORY",
+              ),
+            ),
             path: input.outputPath,
           };
         }

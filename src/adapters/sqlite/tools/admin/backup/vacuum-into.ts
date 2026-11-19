@@ -196,6 +196,7 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
             ...formatHandlerError(
               new ValidationError(
                 "Output path is a directory. VACUUM INTO requires a file path.",
+                "IS_DIRECTORY",
               ),
             ),
             outputPath: input.outputPath,
@@ -215,10 +216,7 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
           outputPath: input.outputPath,
         };
       } catch (e: unknown) {
-        if (
-          e instanceof Error &&
-          (e as NodeJS.ErrnoException).code !== "ENOENT"
-        ) {
+        if (e instanceof Error && "code" in e && e.code !== "ENOENT") {
           return {
             ...formatHandlerError(e),
             outputPath: input.outputPath,

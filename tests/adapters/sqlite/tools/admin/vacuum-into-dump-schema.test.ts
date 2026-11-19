@@ -30,6 +30,7 @@ import {
   VacuumIntoCopyValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
@@ -485,17 +486,85 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
     class CustomBox {
       outputPath = vacPath;
     }
+    const nonEnumCtorObj = Object.defineProperty(
+      { outputPath: vacPath },
+      "constructor",
+      { value: "bad", enumerable: false },
+    );
+    const nonEnumProtoPropObj = Object.defineProperty(
+      { outputPath: vacPath },
+      "prototype",
+      { value: "bad", enumerable: false },
+    );
+    const nonEnumDunderProtoObj = Object.defineProperty(
+      { outputPath: vacPath },
+      "__proto__",
+      { value: "bad", enumerable: false },
+    );
+    const nonEnumCtorArr = Object.defineProperty([vacPath], "constructor", {
+      value: "bad",
+      enumerable: false,
+    });
+    const nonEnumCtorSet = Object.defineProperty(
+      new Set([vacPath]),
+      "constructor",
+      { value: "bad", enumerable: false },
+    );
+    const nonEnumCtorMap = Object.defineProperty(
+      new Map([["outputPath", vacPath]]),
+      "constructor",
+      { value: "bad", enumerable: false },
+    );
+    const cyclicObj: Record<string, unknown> = { outputPath: vacPath };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>([["outputPath", vacPath]]);
+    cyclicMap.set("self", cyclicMap);
+
     const nonPlainTopLevel: unknown[] = [
       new Date(),
       /vac/,
       new Error("err"),
       new URL("https://example.com"),
       new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new DataView(new ArrayBuffer(8)),
       new ArrayBuffer(8),
       new CustomBox(),
       Object.create({ outputPath: vacPath }),
       JSON.parse(`{"__proto__":{"outputPath":${JSON.stringify(vacPath)}}}`),
+      nonEnumCtorObj,
+      nonEnumProtoPropObj,
+      nonEnumDunderProtoObj,
+      nonEnumCtorArr,
+      nonEnumCtorSet,
+      nonEnumCtorMap,
+      cyclicObj,
+      cyclicArr,
+      cyclicSet,
+      cyclicMap,
+      new Map([
+        ["outputPath", vacPath],
+        ["constructor", "bad"],
+      ]),
+      new Map([
+        ["outputPath", vacPath],
+        ["prototype", "bad"],
+      ]),
+      new Map([
+        ["outputPath", vacPath],
+        ["__proto__", "bad"],
+      ]),
       { [Symbol("extra")]: vacPath },
+      { outputPath: vacPath, extra: Symbol("s") },
+      { outputPath: vacPath, extra: () => "fn" },
+      { outputPath: vacPath, extra: 1n },
+      Symbol("top"),
+      () => vacPath,
+      1n,
       null,
       42,
       [],
@@ -758,5 +827,164 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
       path: cmDump3,
     });
     expect(fs.existsSync(cmDump3)).toBe(true);
+
+    // IS_DIRECTORY parity across sqlite_vacuum_into and sqlite_dump
+    const dirVac = path.join(tmpDir, "dir_target.db");
+    const dirDump = path.join(tmpDir, "dir_target.sql");
+    fs.mkdirSync(dirVac, { recursive: true });
+    fs.mkdirSync(dirDump, { recursive: true });
+    expect(
+      await callToolJson(client, "sqlite_vacuum_into", { outputPath: dirVac }),
+    ).toMatchObject({
+      success: false,
+      code: "IS_DIRECTORY",
+      category: "validation",
+      recoverable: false,
+      outputPath: dirVac,
+    });
+    expect(
+      await callToolJson(client, "sqlite_dump", { outputPath: dirDump }),
+    ).toMatchObject({
+      success: false,
+      code: "IS_DIRECTORY",
+      category: "validation",
+      recoverable: false,
+      path: dirDump,
+    });
+  });
+
+  it("maintains Native/WASM MCP InMemoryTransport and Code Mode parity for sqlite_vacuum_into and sqlite_dump", async () => {
+    const wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT NOT NULL)",
+    );
+
+    const wasmServer = new McpServer({
+      name: "test-wasm-admin-vacuum-dump",
+      version: "1.0.0",
+    });
+    applyErrorPatch(wasmServer);
+    wasmAdapter.registerTools(wasmServer, {
+      raw: "admin,-codemode",
+      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+      enabledGroups: new Set(["admin"]),
+      excludedTools: new Set(),
+      includedTools: new Set(),
+    });
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const wasmClient = new Client({
+      name: "test-wasm-client",
+      version: "1.0.0",
+    });
+
+    try {
+      await Promise.all([
+        wasmServer.connect(serverTransport),
+        wasmClient.connect(clientTransport),
+      ]);
+
+      const listed = await wasmClient.listTools();
+      const vacTool = listed.tools.find(
+        (t) => t.name === "sqlite_vacuum_into",
+      );
+      const dumpTool = listed.tools.find((t) => t.name === "sqlite_dump");
+      expect(vacTool?.inputSchema.additionalProperties).toBe(false);
+      expect(dumpTool?.inputSchema.additionalProperties).toBe(false);
+
+      const wasmVacPath = path.join(tmpDir, "wasm_vac.db");
+      const wasmDumpPath = path.join(tmpDir, "wasm_dump.sql");
+
+      for (const args of [
+        { outputPath: wasmVacPath },
+        { targetPath: `  ${wasmVacPath}  `, db: "main" },
+        { outputPath: null, backupPath: wasmVacPath, schema: null },
+      ]) {
+        const res = await callToolJson(wasmClient, "sqlite_vacuum_into", args);
+        expect(VacuumIntoCopyOutputSchema.safeParse(res).success).toBe(true);
+        expect(res).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+          wasmLimitation: true,
+          outputPath: wasmVacPath,
+        });
+      }
+
+      for (const args of [
+        { outputPath: wasmDumpPath },
+        { dumpPath: `  ${wasmDumpPath}  `, database: "main" },
+        { outputPath: null, sqlPath: wasmDumpPath, schema: null },
+      ]) {
+        const res = await callToolJson(wasmClient, "sqlite_dump", args);
+        expect(SqlDumpOutputSchema.safeParse(res).success).toBe(true);
+        expect(res).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+          wasmLimitation: true,
+          path: wasmDumpPath,
+        });
+      }
+
+      for (const [tool, badArgs] of [
+        ["sqlite_vacuum_into", {}],
+        ["sqlite_vacuum_into", { outputPath: "" }],
+        [
+          "sqlite_vacuum_into",
+          { outputPath: "", targetPath: wasmVacPath },
+        ],
+        ["sqlite_vacuum_into", { output_path: wasmVacPath }],
+        [
+          "sqlite_vacuum_into",
+          { outputPath: wasmVacPath, extraParam: true },
+        ],
+        ["sqlite_dump", {}],
+        ["sqlite_dump", { outputPath: "" }],
+        ["sqlite_dump", { outputPath: "", dumpPath: wasmDumpPath }],
+        ["sqlite_dump", { dump_path: wasmDumpPath }],
+        ["sqlite_dump", { outputPath: wasmDumpPath, extraParam: true }],
+      ] as const) {
+        const res = await callToolJson(wasmClient, tool, badArgs);
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+        expect(res["wasmLimitation"]).toBeUndefined();
+      }
+
+      const wasmApi = createSqliteApi(wasmAdapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-wasm-cm-vac-dump",
+        scopes: ["read", "write", "admin"],
+      }).createSandboxBindings() as {
+        admin: {
+          vacuumInto: (...args: unknown[]) => Promise<Record<string, unknown>>;
+          dump: (...args: unknown[]) => Promise<Record<string, unknown>>;
+        };
+      };
+      expect(await wasmApi.admin.vacuumInto("main", wasmVacPath)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        recoverable: false,
+        wasmLimitation: true,
+        outputPath: wasmVacPath,
+      });
+      expect(await wasmApi.admin.dump("main", wasmDumpPath)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        recoverable: false,
+        wasmLimitation: true,
+        path: wasmDumpPath,
+      });
+    } finally {
+      clearToolScopes();
+      await wasmClient.close().catch(() => undefined);
+      await wasmServer.close().catch(() => undefined);
+      await wasmAdapter.disconnect().catch(() => undefined);
+    }
   });
 });

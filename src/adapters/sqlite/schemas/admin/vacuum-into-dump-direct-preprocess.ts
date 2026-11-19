@@ -13,6 +13,10 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import {
+  hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
+} from "./admin-input-guards.js";
+import {
   omitNullishDocumentedKeys,
   resolveDocumentedAliasesMoved,
   stripBlankAliasesWhenCanonicalPopulated,
@@ -103,7 +107,12 @@ function preprocessDirectOutputWithSchemaInput(
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), false)
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   const safeObj = copySafePlainRecord(rawVal);

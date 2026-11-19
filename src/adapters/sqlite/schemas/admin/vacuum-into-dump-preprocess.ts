@@ -14,6 +14,7 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
+import { hasDirtyAdminValue } from "./admin-input-guards.js";
 import {
   copySafePlainRecord,
   extractSafeMapRecord,
@@ -208,6 +209,9 @@ const preprocessOutputWithSchemaInput = (
 ): unknown => {
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
+  }
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true)) {
+    return INVALID_ADMIN_INPUT;
   }
 
   const allPathKeys = ["outputPath", ...pathAliases];
