@@ -115,6 +115,20 @@ function makeOwnProtoObject(
   return obj;
 }
 
+function makeOwnNonEnumKey<T extends object>(
+  obj: T,
+  key: string,
+  value: unknown,
+): T {
+  Object.defineProperty(obj, key, {
+    value,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  return obj;
+}
+
 const EXPECTED_ATTACH_KEYS = [
   "filepath",
   "filePath",
@@ -326,7 +340,7 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
     }
   });
 
-  it("hardens validation schemas against non-plain objects, dirty containers, prototype/symbol keys, and oversized tuples", () => {
+  it("hardens validation schemas against non-plain objects, dirty containers, prototype/symbol keys, and oversized tuples", async () => {
     const inheritedProto = Object.create({
       filepath: ":memory:",
       alias: "proto_db",
@@ -335,28 +349,101 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       '{"filepath":":memory:","alias":"json_proto","__proto__":{"polluted":true}}',
     ) as unknown;
 
+    const cyclicAttachObj: Record<string, unknown> = {
+      filepath: ":memory:",
+      alias: "cyc_attach",
+    };
+    cyclicAttachObj["self"] = cyclicAttachObj;
+    const cyclicDetachObj: Record<string, unknown> = { alias: "cyc_detach" };
+    cyclicDetachObj["self"] = cyclicDetachObj;
+    const cyclicNestedObj: Record<string, unknown> = {};
+    cyclicNestedObj["self"] = cyclicNestedObj;
+    const cyclicArray: unknown[] = [":memory:"];
+    cyclicArray.push(cyclicArray);
+    const cyclicSingleArray: unknown[] = [];
+    cyclicSingleArray.push(cyclicSingleArray);
+    const cyclicSet = new Set<unknown>([":memory:"]);
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<unknown, unknown>([
+      ["filepath", ":memory:"],
+      ["alias", "cyc_map"],
+    ]);
+    cyclicMap.set("self", cyclicMap);
+
     const badAttachInputs: unknown[] = [
       null,
       undefined,
       {},
       ":memory:",
       123,
+      42n,
+      () => ":memory:",
+      Symbol("sym_top"),
       new Date(),
       /regex/,
       new Error("boom"),
       new URL("https://example.com"),
       new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new Float32Array([1.5]),
       new ArrayBuffer(8),
+      new DataView(new ArrayBuffer(8)),
       new CustomBox(),
       inheritedProto,
       makeOwnProtoObject({ filepath: ":memory:", alias: "own_proto" }),
+      makeOwnNonEnumKey(
+        { filepath: ":memory:", alias: "nonenum_proto" },
+        "__proto__",
+        { polluted: true },
+      ),
+      makeOwnNonEnumKey(
+        { filepath: ":memory:", alias: "nonenum_ctor" },
+        "constructor",
+        "polluted",
+      ),
+      makeOwnNonEnumKey(
+        { filepath: ":memory:", alias: "nonenum_prototype" },
+        "prototype",
+        "polluted",
+      ),
+      { filepath: ":memory:", alias: "enum_ctor", constructor: "polluted" },
+      { filepath: ":memory:", alias: "enum_prototype", prototype: "polluted" },
       parsedJsonProto,
       { filepath: ":memory:", alias: "sym_key", [Symbol("s")]: 1 },
+      { filepath: Symbol("s"), alias: "sym_val" },
+      { filepath: () => ":memory:", alias: "fn_val" },
+      { filepath: 42n, alias: "bigint_val" },
+      { filepath: ":memory:", alias: 42n },
+      cyclicAttachObj,
+      { filepath: ":memory:", alias: "nested_cyc", schema: cyclicNestedObj },
+      cyclicArray,
+      cyclicSingleArray,
+      cyclicSet,
+      cyclicMap,
       makeDirtyArray([":memory:", "dirty_arr"]),
       makeDirtySet([":memory:", "dirty_set"]),
       makeDirtyMap([
         ["filepath", ":memory:"],
         ["alias", "dirty_map"],
+      ]),
+      makeOwnNonEnumKey([":memory:", "arr_ctor"], "constructor", "polluted"),
+      makeOwnNonEnumKey(
+        new Set([":memory:", "set_proto"]),
+        "__proto__",
+        { polluted: true },
+      ),
+      makeOwnNonEnumKey(
+        new Map([
+          ["filepath", ":memory:"],
+          ["alias", "map_prototype"],
+        ]),
+        "prototype",
+        "polluted",
+      ),
+      new Map([
+        ["filepath", ":memory:"],
+        ["alias", "map_ctor_key"],
+        ["constructor", "polluted"],
       ]),
       [":memory:", "ok", "extra_scalar"],
       [":memory:", "ok", new Date()],
@@ -373,11 +460,42 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       { filepath: ":memory:", alias: "", unknownKey: true },
     ];
 
+    const attachToolDef = nativeAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_attach_database");
+    const detachToolDef = nativeAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_detach_database");
+    expect(attachToolDef).toBeDefined();
+    expect(detachToolDef).toBeDefined();
+    const directCtx = {
+      timestamp: new Date(),
+      requestId: "test-direct-hygiene",
+      scopes: ["read", "write", "admin"],
+    };
+    const cmCtx = { ...directCtx, isCodeMode: true };
+
     for (const input of badAttachInputs) {
       expect(() => AttachDatabaseValidationSchema.parse(input)).toThrow();
       expect(() =>
         AttachDatabaseCodeModeValidationSchema.parse(input),
       ).toThrow();
+      if (attachToolDef) {
+        const directRes = await attachToolDef.handler(input, directCtx);
+        expect(directRes).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+        const cmRes = await attachToolDef.handler(input, cmCtx);
+        expect(cmRes).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+      }
     }
 
     // Quoted whitespace-only path is literal in Direct MCP (fails handler path check) and unwrapped -> rejected in Code Mode
@@ -399,15 +517,53 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       undefined,
       {},
       "only_string",
+      42n,
+      () => "only_fn",
+      Symbol("sym_top"),
       new Date(),
+      new Int32Array([1, 2]),
+      new DataView(new ArrayBuffer(8)),
       new CustomBox(),
       inheritedProto,
       makeOwnProtoObject({ alias: "own_proto" }),
+      makeOwnNonEnumKey({ alias: "nonenum_proto" }, "__proto__", {
+        polluted: true,
+      }),
+      makeOwnNonEnumKey({ alias: "nonenum_ctor" }, "constructor", "polluted"),
+      makeOwnNonEnumKey(
+        { alias: "nonenum_prototype" },
+        "prototype",
+        "polluted",
+      ),
+      { alias: "enum_ctor", constructor: "polluted" },
+      { alias: "enum_prototype", prototype: "polluted" },
       JSON.parse('{"alias":"json_proto","__proto__":{"polluted":true}}'),
       { alias: "sym_key", [Symbol("s")]: 1 },
+      { alias: Symbol("sym_val") },
+      { alias: () => "fn_val" },
+      { alias: 42n },
+      cyclicDetachObj,
+      { alias: "nested_cyc", schema: cyclicNestedObj },
+      cyclicArray,
+      cyclicSingleArray,
+      cyclicSet,
+      new Map<unknown, unknown>([["alias", cyclicNestedObj]]),
       makeDirtyArray(["dirty_arr"]),
       makeDirtySet(["dirty_set"]),
       makeDirtyMap([["alias", "dirty_map"]]),
+      makeOwnNonEnumKey(["arr_ctor"], "constructor", "polluted"),
+      makeOwnNonEnumKey(new Set(["set_proto"]), "__proto__", {
+        polluted: true,
+      }),
+      makeOwnNonEnumKey(
+        new Map([["alias", "map_prototype"]]),
+        "prototype",
+        "polluted",
+      ),
+      new Map([
+        ["alias", "map_ctor_key"],
+        ["constructor", "polluted"],
+      ]),
       ["a", "b", "c"],
       [":memory:", "a", new Date()],
       { alias: makeDirtyArray(["a"]) },
@@ -423,6 +579,22 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       expect(() =>
         DetachDatabaseCodeModeValidationSchema.parse(input),
       ).toThrow();
+      if (detachToolDef) {
+        const directRes = await detachToolDef.handler(input, directCtx);
+        expect(directRes).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+        const cmRes = await detachToolDef.handler(input, cmCtx);
+        expect(cmRes).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+      }
     }
 
     // Direct MCP rejects Code-Mode-only containers, positional tuples, quotes, blank canonical overrides, and shared filepath on detach
@@ -784,12 +956,45 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       );
       expect(blockedOutside["success"]).toBe(false);
       expect(blockedOutside["code"]).toBe("SECURITY_ERROR");
+
+      // TOO_MANY_ATTACHED_DATABASES enrichment (>10 attached DBs) and clean detach
+      for (let i = 1; i <= 10; i += 1) {
+        const res = parseMcpText(
+          await rootedPair.client.callTool({
+            name: "sqlite_attach_database",
+            arguments: { filepath: ":memory:", alias: `n_lim_${String(i)}` },
+          }),
+        );
+        expect(res["success"]).toBe(true);
+      }
+      const tooManyRes = parseMcpText(
+        await rootedPair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: ":memory:", alias: "n_lim_11" },
+        }),
+      );
+      expect(tooManyRes).toMatchObject({
+        success: false,
+        code: "TOO_MANY_ATTACHED_DATABASES",
+        category: "resource",
+        recoverable: false,
+        details: { resourceType: "database", resourceName: "n_lim_11" },
+      });
+      for (let i = 1; i <= 10; i += 1) {
+        const det = parseMcpText(
+          await rootedPair.client.callTool({
+            name: "sqlite_detach_database",
+            arguments: { alias: `n_lim_${String(i)}` },
+          }),
+        );
+        expect(det["success"]).toBe(true);
+      }
     } finally {
       await rootedPair.close();
     }
   });
 
-  it("supports :memory:/unnamed attach & detach on WASM and returns wasmLimitation on external file paths", async () => {
+  it("maintains WASM MCP parity for :memory:/unnamed attach & detach, structured errors, and wasmLimitation on external files", async () => {
     const pair = await createMcpPair(wasmAdapter, "wasm-part11");
     try {
       const memRes = parseMcpText(
@@ -800,6 +1005,29 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       );
       expect(memRes["success"]).toBe(true);
 
+      const tmpRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: "", alias: "wasm_tmp" },
+        }),
+      );
+      expect(tmpRes["success"]).toBe(true);
+      expect(tmpRes["filepath"]).toBe("");
+
+      const dupRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: ":memory:", alias: "wasm_mem" },
+        }),
+      );
+      expect(dupRes).toMatchObject({
+        success: false,
+        code: "DATABASE_ALREADY_ATTACHED",
+        category: "validation",
+        recoverable: false,
+        details: { resourceType: "database", resourceName: "wasm_mem" },
+      });
+
       const detRes = parseMcpText(
         await pair.client.callTool({
           name: "sqlite_detach_database",
@@ -807,6 +1035,82 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
         }),
       );
       expect(detRes["success"]).toBe(true);
+
+      const detTmpRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_detach_database",
+          arguments: { database: "wasm_tmp" },
+        }),
+      );
+      expect(detTmpRes["success"]).toBe(true);
+
+      const missingDetachRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_detach_database",
+          arguments: { alias: "wasm_never_attached" },
+        }),
+      );
+      expect(missingDetachRes).toMatchObject({
+        success: false,
+        code: "DATABASE_NOT_FOUND",
+        category: "resource",
+        recoverable: false,
+        details: { resourceType: "database", resourceName: "wasm_never_attached" },
+      });
+
+      const wasmValidationCases: Array<{
+        tool: "sqlite_attach_database" | "sqlite_detach_database";
+        args: Record<string, unknown>;
+      }> = [
+        { tool: "sqlite_attach_database", args: {} },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":memory:", alias: "main" },
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":memory:", alias: "TEMP" },
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":memory:", alias: "123bad" },
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":memory:", alias: '"quoted_alias"' },
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":memory:", alias: '""', schema: "fallback_a" },
+        },
+        {
+          tool: "sqlite_attach_database",
+          args: { filepath: ":memory:", alias: "ok", extraProp: true },
+        },
+        { tool: "sqlite_detach_database", args: {} },
+        { tool: "sqlite_detach_database", args: { alias: "main" } },
+        { tool: "sqlite_detach_database", args: { alias: "TEMP" } },
+        { tool: "sqlite_detach_database", args: { alias: "[quoted_detach]" } },
+        {
+          tool: "sqlite_detach_database",
+          args: { alias: "[]", schema: "fallback_d" },
+        },
+        {
+          tool: "sqlite_detach_database",
+          args: { filepath: ":memory:", alias: "wasm_mem" },
+        },
+        {
+          tool: "sqlite_detach_database",
+          args: { alias: "x", extraKey: 1 },
+        },
+      ];
+      for (const tc of wasmValidationCases) {
+        const res = parseMcpText(
+          await pair.client.callTool({ name: tc.tool, arguments: tc.args }),
+        );
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
 
       const extRes = parseMcpText(
         await pair.client.callTool({
@@ -827,6 +1131,39 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       );
       expect(directQuotedMem["success"]).toBe(false);
       expect(directQuotedMem["wasmLimitation"]).toBe(true);
+
+      // TOO_MANY_ATTACHED_DATABASES parity on WASM
+      for (let i = 1; i <= 10; i += 1) {
+        const res = parseMcpText(
+          await pair.client.callTool({
+            name: "sqlite_attach_database",
+            arguments: { filepath: ":memory:", alias: `w_lim_${String(i)}` },
+          }),
+        );
+        expect(res["success"]).toBe(true);
+      }
+      const wasmTooMany = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: ":memory:", alias: "w_lim_11" },
+        }),
+      );
+      expect(wasmTooMany).toMatchObject({
+        success: false,
+        code: "TOO_MANY_ATTACHED_DATABASES",
+        category: "resource",
+        recoverable: false,
+        details: { resourceType: "database", resourceName: "w_lim_11" },
+      });
+      for (let i = 1; i <= 10; i += 1) {
+        const det = parseMcpText(
+          await pair.client.callTool({
+            name: "sqlite_detach_database",
+            arguments: { alias: `w_lim_${String(i)}` },
+          }),
+        );
+        expect(det["success"]).toBe(true);
+      }
     } finally {
       await pair.close();
     }

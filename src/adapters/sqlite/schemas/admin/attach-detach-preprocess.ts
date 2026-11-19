@@ -15,6 +15,7 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
+import { hasDirtyAdminValue } from "./admin-input-guards.js";
 import {
   copySafePlainRecord,
   extractSafeMapRecord,
@@ -310,8 +311,11 @@ const unwrapAttachDetachContainer = (
 
 /** Normalize containers, nullish fields, quotes, and aliases for `sqlite_attach_database`. */
 export const preprocessAttachDatabaseInput = (rawVal: unknown): unknown => {
-  if (rawVal === null || typeof rawVal !== "object") {
+  if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
+  }
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true)) {
+    return INVALID_ADMIN_INPUT;
   }
   const candidate = unwrapAttachDetachContainer(rawVal, true);
   if (!isRecord(candidate)) {
@@ -327,8 +331,11 @@ export const preprocessAttachDatabaseInput = (rawVal: unknown): unknown => {
 
 /** Normalize containers, nullish fields, quotes, and aliases for `sqlite_detach_database`. */
 export const preprocessDetachDatabaseInput = (rawVal: unknown): unknown => {
-  if (rawVal === null || typeof rawVal !== "object") {
+  if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
+  }
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true)) {
+    return INVALID_ADMIN_INPUT;
   }
   const candidate = unwrapAttachDetachContainer(rawVal, false);
   if (!isRecord(candidate)) {

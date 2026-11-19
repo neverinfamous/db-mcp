@@ -9,19 +9,7 @@
  */
 
 import { z } from "zod";
-import {
-  isPlainZeroArgObject,
-  isRecord,
-} from "../../../../utils/type-guards.js";
-import {
-  omitNullishDocumentedKeys,
-  resolveDocumentedAliasesMoved,
-  stripBlankAliasesWhenCanonicalPopulated,
-} from "./backup-analyze-direct-preprocess.js";
-import {
-  copySafePlainRecord,
-  INVALID_ADMIN_INPUT,
-} from "./backup-analyze-preprocess.js";
+import { preprocessDirectPlainAliasRecord } from "./backup-analyze-direct-preprocess.js";
 
 const ATTACH_DIRECT_PATH_ALIAS_MAP: Record<string, string> = {
   filePath: "filepath",
@@ -59,7 +47,16 @@ const ATTACH_DIRECT_KEYS = [
   ...ATTACH_DIRECT_SCHEMA_ALIASES,
 ] as const;
 
+const ATTACH_DIRECT_GROUPS = [
+  { canonicalKey: "filepath", aliasKeys: ATTACH_DIRECT_PATH_ALIASES },
+  { canonicalKey: "alias", aliasKeys: ATTACH_DIRECT_SCHEMA_ALIASES },
+] as const;
+
 const DETACH_DIRECT_KEYS = ["alias", ...ATTACH_DIRECT_SCHEMA_ALIASES] as const;
+
+const DETACH_DIRECT_GROUPS = [
+  { canonicalKey: "alias", aliasKeys: ATTACH_DIRECT_SCHEMA_ALIASES },
+] as const;
 
 /** Direct MCP filepath field for `sqlite_attach_database` (literal string, no quote/case coercion). */
 export const attachDirectPathField = z
@@ -84,79 +81,36 @@ export const attachDetachDirectAliasField = z
 /**
  * Direct MCP preprocessor for `sqlite_attach_database`:
  * Accepts clean plain objects only, rejects `undefined`/`null`/containers/non-plain
- * objects/Symbols/`__proto__` and blank canonical overrides, and resolves documented
- * aliases literally without quote stripping or container unwrapping.
+ * objects/Symbols/`__proto__`/`constructor`/`prototype`/cycles and blank canonical
+ * overrides, and resolves documented aliases literally without quote stripping or
+ * container unwrapping.
  */
 export function preprocessAttachDirectInput(rawVal: unknown): unknown {
-  if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
+  if (rawVal === undefined) {
     return rawVal;
   }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const safeObj = copySafePlainRecord(rawVal);
-  if (typeof safeObj === "symbol") {
-    return safeObj;
-  }
-  const cleaned = omitNullishDocumentedKeys(safeObj, ATTACH_DIRECT_KEYS);
-  stripBlankAliasesWhenCanonicalPopulated(
-    cleaned,
-    "filepath",
-    ATTACH_DIRECT_PATH_ALIASES,
-  );
-  stripBlankAliasesWhenCanonicalPopulated(
-    cleaned,
-    "alias",
-    ATTACH_DIRECT_SCHEMA_ALIASES,
-  );
-  const resolved = resolveDocumentedAliasesMoved(
-    cleaned,
+  return preprocessDirectPlainAliasRecord(
+    rawVal,
+    ATTACH_DIRECT_KEYS,
     ATTACH_DIRECT_ALIAS_MAP,
+    ATTACH_DIRECT_GROUPS,
   );
-  stripBlankAliasesWhenCanonicalPopulated(
-    resolved,
-    "filepath",
-    ATTACH_DIRECT_PATH_ALIASES,
-  );
-  stripBlankAliasesWhenCanonicalPopulated(
-    resolved,
-    "alias",
-    ATTACH_DIRECT_SCHEMA_ALIASES,
-  );
-  return resolved;
 }
 
 /**
  * Direct MCP preprocessor for `sqlite_detach_database`:
  * Accepts clean plain objects only, rejects `undefined`/`null`/containers/non-plain
- * objects/Symbols/`__proto__`, blank canonical overrides, and undocumented `filepath`
- * keys, and resolves documented aliases literally.
+ * objects/Symbols/`__proto__`/`constructor`/`prototype`/cycles, blank canonical
+ * overrides, and undocumented `filepath` keys, and resolves documented aliases literally.
  */
 export function preprocessDetachDirectInput(rawVal: unknown): unknown {
-  if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
+  if (rawVal === undefined) {
     return rawVal;
   }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const safeObj = copySafePlainRecord(rawVal);
-  if (typeof safeObj === "symbol") {
-    return safeObj;
-  }
-  const cleaned = omitNullishDocumentedKeys(safeObj, DETACH_DIRECT_KEYS);
-  stripBlankAliasesWhenCanonicalPopulated(
-    cleaned,
-    "alias",
-    ATTACH_DIRECT_SCHEMA_ALIASES,
-  );
-  const resolved = resolveDocumentedAliasesMoved(
-    cleaned,
+  return preprocessDirectPlainAliasRecord(
+    rawVal,
+    DETACH_DIRECT_KEYS,
     ATTACH_DIRECT_SCHEMA_ALIAS_MAP,
+    DETACH_DIRECT_GROUPS,
   );
-  stripBlankAliasesWhenCanonicalPopulated(
-    resolved,
-    "alias",
-    ATTACH_DIRECT_SCHEMA_ALIASES,
-  );
-  return resolved;
 }
