@@ -23,6 +23,7 @@ import {
   PerformanceDetectSchemaRisksOutputSchema,
   DetectSchemaRisksSchema,
   DetectSchemaRisksValidationSchema,
+  DetectSchemaRisksCodeModeValidationSchema,
 } from "../../schemas/performance.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 import { riskFromScore } from "./anomaly-detection.js";
@@ -50,9 +51,14 @@ export function createDetectSchemaRisksTool(
     outputSchema: PerformanceDetectSchemaRisksOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Detect Schema Risks"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = DetectSchemaRisksValidationSchema.parse(params);
+        // [INVARIANT] Gate Map/Set/Array/JSON-string/snake_case/blank-override heuristics
+        // behind context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? DetectSchemaRisksCodeModeValidationSchema.parse(params)
+          : DetectSchemaRisksValidationSchema.parse(params);
         const { limit, includeZeroRisk } = input;
         const rawIncludeSys = input.includeSystemTables ?? input.includeSystem;
         const excludeSystem =

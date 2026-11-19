@@ -16,10 +16,17 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   DetectBloatSchema,
+  DetectBloatDirectPostPreprocessSchema,
   DetectBloatValidationSchema,
+  DetectBloatCodeModeValidationSchema,
   DetectSchemaRisksSchema,
+  DetectSchemaRisksDirectPostPreprocessSchema,
   DetectSchemaRisksValidationSchema,
+  DetectSchemaRisksCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/performance.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { collectVirtualAndShadowTables } from "../../../../src/adapters/sqlite/tools/introspection/diagnostics/helpers.js";
@@ -28,6 +35,29 @@ import {
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
+
+async function createBackendAdapter(
+  backend: BackendKind,
+): Promise<{ adapter: SqliteAdapterType; cleanup: () => Promise<void> }> {
+  const adapter =
+    backend === "native"
+      ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+      : new SqliteAdapter();
+  await adapter.connect({
+    type: "sqlite",
+    connectionString: ":memory:",
+  });
+  return {
+    adapter,
+    cleanup: async () => {
+      if (adapter.isConnected()) {
+        await adapter.disconnect();
+      }
+    },
+  };
+}
 
 function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
   if (Array.isArray(node)) {
@@ -89,6 +119,7 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
   let mcpServer: McpServer;
   let client: Client;
   let directTools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -190,9 +221,12 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
     );
 
     directTools = new Map();
+    codeModeTools = new Map();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = { ...context, isCodeMode: true };
     for (const def of adapter.getToolDefinitions()) {
       directTools.set(def.name, (p) => def.handler(p, context as never));
+      codeModeTools.set(def.name, (p) => def.handler(p, codeModeContext as never));
     }
 
     mcpServer = new McpServer({ name: "test-perf-part3", version: "1.0.0" });
@@ -451,10 +485,31 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
     }
   });
 
-  it("exposes zero defaults and zero null types on JSON Schemas and handles empty-string alias fallbacks", async () => {
+  it("exposes zero defaults and zero null types on JSON Schemas and gates empty-string alias fallbacks behind Code Mode", async () => {
+    expect(DetectBloatDirectPostPreprocessSchema._zod.def.type).toBe("object");
+    expect(DetectSchemaRisksDirectPostPreprocessSchema._zod.def.type).toBe(
+      "object",
+    );
+
     for (const schema of [DetectBloatSchema, DetectSchemaRisksSchema]) {
       const jsonSchema = z.toJSONSchema(schema);
       assertNoDefaultOrNullSchema(jsonSchema);
+
+      // Registration schema must NOT coerce strings, arrays, Sets, or BigInt
+      for (const nonLiteral of [
+        { limit: "5" },
+        { limit: '""' },
+        { limit: [5] },
+        { limit: new Set([5]) },
+        { limit: 5n },
+        { includeZeroRisk: "true" },
+        { includeZeroRisk: "yes" },
+        { includeZeroRisk: 1 },
+        { includeZeroRisk: [true] },
+        { excludeSystemTables: new Set([false]) },
+      ]) {
+        expect(() => schema.parse(nonLiteral)).toThrow();
+      }
     }
 
     const listed = await client.listTools();
@@ -467,11 +522,23 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
       assertNoDefaultOrNullSchema(listedTool?.inputSchema);
     }
 
-    for (const validationSchema of [
+    for (const directSchema of [
       DetectBloatValidationSchema,
       DetectSchemaRisksValidationSchema,
     ]) {
-      const parsed = validationSchema.parse({
+      expect(() =>
+        directSchema.parse({
+          maxTables: '""',
+          maxResults: 2,
+        }),
+      ).toThrow();
+    }
+
+    for (const codeModeSchema of [
+      DetectBloatCodeModeValidationSchema,
+      DetectSchemaRisksCodeModeValidationSchema,
+    ]) {
+      const parsed = codeModeSchema.parse({
         maxTables: '""',
         maxResults: 2,
       });
@@ -482,16 +549,233 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
       "sqlite_detect_bloat_risk",
       "sqlite_detect_schema_risks",
     ]) {
-      const res = await directTools.get(toolName)?.({
+      const mcpEmptyStr = await client.callTool({
+        name: toolName,
+        arguments: {
+          maxTables: '""' as unknown as number,
+          maxResults: 2,
+          includeZeroRisk: true,
+        },
+      });
+      expect(mcpEmptyStr.isError).toBe(true);
+      expect(extractToolPayload(mcpEmptyStr)["code"]).toBe("VALIDATION_ERROR");
+
+      const directEmptyStr = await directTools.get(toolName)?.({
         maxTables: '""',
         maxResults: 2,
         includeZeroRisk: true,
       });
-      expect(isRecord(res) && res["success"]).toBe(true);
-      if (isRecord(res)) {
-        const tables = Array.isArray(res["tables"]) ? res["tables"] : [];
+      expect(isRecord(directEmptyStr) && directEmptyStr["success"]).toBe(false);
+      expect(isRecord(directEmptyStr) && directEmptyStr["code"]).toBe(
+        "VALIDATION_ERROR",
+      );
+
+      const cmRes = await codeModeTools.get(toolName)?.({
+        maxTables: '""',
+        maxResults: 2,
+        includeZeroRisk: true,
+      });
+      expect(isRecord(cmRes) && cmRes["success"]).toBe(true);
+      if (isRecord(cmRes)) {
+        const tables = Array.isArray(cmRes["tables"]) ? cmRes["tables"] : [];
         expect(tables.length).toBeLessThanOrEqual(2);
       }
+    }
+  });
+
+  it("gates coercions, containers, snake_case aliases, and dirty/cyclic inputs properly", async () => {
+    const symObj: Record<PropertyKey, unknown> = {
+      limit: 2,
+      [Symbol("dirty")]: true,
+    };
+    const protoObj: Record<string, unknown> = { limit: 2 };
+    Object.defineProperty(protoObj, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+    });
+    const ctorObj: Record<string, unknown> = { limit: 2 };
+    Object.defineProperty(ctorObj, "constructor", {
+      value: "bad",
+      enumerable: true,
+    });
+    const dirtyArr: unknown[] = [2];
+    Object.defineProperty(dirtyArr, "extra", { value: true, enumerable: true });
+    const dirtySet = new Set([2]);
+    Object.defineProperty(dirtySet, "extra", { value: true, enumerable: true });
+    const dirtyMap = new Map<string, unknown>([["limit", 2]]);
+    Object.defineProperty(dirtyMap, "extra", { value: true, enumerable: true });
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["self"] = cyclicObj;
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("a", cyclicMap);
+    const fakeMapTag: Record<PropertyKey, unknown> = {
+      [Symbol.toStringTag]: "Map",
+    };
+
+    for (const toolName of [
+      "sqlite_detect_bloat_risk",
+      "sqlite_detect_schema_risks",
+    ]) {
+      // Wire MCP rejects string coercions, containers, and undocumented snake_case aliases
+      for (const badMcpArgs of [
+        { limit: "2" },
+        { limit: '""', maxTables: 2 },
+        { includeZeroRisk: "true" },
+        { includeZeroRisk: "yes" },
+        { includeZeroRisk: 1 },
+        { excludeSystemTables: [false] },
+        { max_results: 2 },
+        { include_zero_risk: true },
+        { limit: 1, maxTables: "bad" },
+      ]) {
+        const res = await client.callTool({
+          name: toolName,
+          arguments: badMcpArgs,
+        });
+        expect(res.isError, `${toolName} wire: ${JSON.stringify(badMcpArgs)}`).toBe(
+          true,
+        );
+        const payload = extractToolPayload(res);
+        expect(payload["success"]).toBe(false);
+        expect(payload["code"]).toBe("VALIDATION_ERROR");
+      }
+
+      // Direct canonical precedence & boundary values over wire
+      const canonicalWins = extractToolPayload(
+        await client.callTool({
+          name: toolName,
+          arguments: {
+            limit: 1,
+            maxTables: 10,
+            includeZeroRisk: false,
+            includeZero: true,
+          },
+        }),
+      );
+      expect(canonicalWins["success"]).toBe(true);
+      const cwTables = Array.isArray(canonicalWins["tables"])
+        ? canonicalWins["tables"].filter(isRecord)
+        : [];
+      expect(cwTables.length).toBeLessThanOrEqual(1);
+      expect(cwTables.every((t) => Number(t["riskScore"]) > 0)).toBe(true);
+
+      for (const boundLimit of [1, 500]) {
+        const boundRes = await client.callTool({
+          name: toolName,
+          arguments: { limit: boundLimit, includeZeroRisk: true },
+        });
+        expect(boundRes.isError).toBeUndefined();
+        expect(extractToolPayload(boundRes)["success"]).toBe(true);
+      }
+
+      // Direct handler rejects non-plain objects, containers, Symbols, __proto__, BigInt, NaN, and cycles
+      for (const badDirectInput of [
+        null,
+        "true",
+        "5",
+        '{"limit": 2}',
+        [2],
+        [2, true],
+        new Set([2]),
+        new Map([["limit", 2]]),
+        new Error("boom"),
+        new URL("https://example.com"),
+        Object.create({ limit: 5 }),
+        { limit: 2n },
+        { limit: Number.NaN },
+        { limit: Number.POSITIVE_INFINITY },
+        { limit: Symbol("x") },
+        { limit: () => 2 },
+        { unknownKey: dirtyArr },
+        { unknownKey: cyclicArr },
+        symObj,
+        protoObj,
+        ctorObj,
+        dirtyArr,
+        dirtySet,
+        dirtyMap,
+        cyclicArr,
+        cyclicObj,
+      ]) {
+        const res = await directTools.get(toolName)?.(badDirectInput);
+        expect(isRecord(res) && res["success"], `${toolName} direct bad`).toBe(
+          false,
+        );
+        expect(isRecord(res) && res["code"]).toBe("VALIDATION_ERROR");
+        expect(isRecord(res) && res["category"]).toBe("validation");
+      }
+
+      // Code Mode rejects cycles, dirty containers, prototype pollution, Symbols, and non-plain objects cleanly
+      for (const badCodeModeInput of [
+        new Date(),
+        /abc/,
+        new Uint8Array([1, 2]),
+        new Error("boom"),
+        new URL("https://example.com"),
+        Object.create({ limit: 5 }),
+        symObj,
+        protoObj,
+        ctorObj,
+        dirtyArr,
+        dirtySet,
+        dirtyMap,
+        cyclicArr,
+        cyclicObj,
+        cyclicSet,
+        cyclicMap,
+        fakeMapTag,
+        new Map<string, unknown>([["__proto__", 2]]),
+        new Map<unknown, unknown>([[Symbol("k"), 2]]),
+        new Map<unknown, unknown>([[{ nested: 1 }, 2]]),
+        '{"__proto__":{"polluted":true}}',
+        { limit: '{"__proto__":{"x":1}}' },
+      ]) {
+        const res = await codeModeTools.get(toolName)?.(badCodeModeInput);
+        expect(isRecord(res) && res["success"], `${toolName} cm dirty`).toBe(
+          false,
+        );
+        expect(isRecord(res) && res["code"]).toBe("VALIDATION_ERROR");
+        expect(isRecord(res) && res["category"]).toBe("validation");
+      }
+
+      // Code Mode accepts valid positional/container/snake_case/blank-override inputs
+      for (const validCmInput of [
+        undefined,
+        null,
+        "true",
+        [2, "yes", "off"],
+        new Set([2, "on", "off"]),
+        new Map<string, unknown>([
+          ["maxTables", 2],
+          ["includeZeroRisk", "yes"],
+          ["excludeSystemTables", "no"],
+        ]),
+        '{"max_results": 2, "include_zero_risk": "on", "exclude_system_tables": "off"}',
+        { limit: '{"maxResults": 2}' },
+        { limit: 2n, includeZeroRisk: 1n },
+      ]) {
+        const res = await codeModeTools.get(toolName)?.(validCmInput);
+        expect(isRecord(res) && res["success"], `${toolName} cm valid`).toBe(
+          true,
+        );
+      }
+    }
+  });
+
+  it("should return DB_NOT_CONNECTED when adapter is disconnected", async () => {
+    await adapter.disconnect();
+    for (const toolName of [
+      "sqlite_detect_bloat_risk",
+      "sqlite_detect_schema_risks",
+    ]) {
+      const res = await directTools.get(toolName)?.({});
+      expect(isRecord(res) && res["success"]).toBe(false);
+      expect(isRecord(res) && res["code"]).toBe("DB_NOT_CONNECTED");
+      expect(isRecord(res) && res["category"]).toBe("connection");
     }
   });
 
@@ -638,4 +922,117 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
       }
     }
   });
+
+  describe.each<BackendKind>(["native", "wasm"])(
+    "E2E McpServer + InMemoryTransport (%s)",
+    (backend) => {
+      it("should execute bloat and schema risk detection accurately with strict Direct MCP validation", async () => {
+        const { adapter: backendAdapter, cleanup } =
+          await createBackendAdapter(backend);
+        const server = new McpServer({
+          name: `test-perf3-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(server);
+        backendAdapter.registerTools(server, {
+          raw: "performance,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["performance"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+        const [clientTransport, serverTransport] =
+          InMemoryTransport.createLinkedPair();
+        const backendClient = new Client({
+          name: "test-client",
+          version: "1.0.0",
+        });
+        await server.connect(serverTransport);
+        await backendClient.connect(clientTransport);
+
+        try {
+          await backendAdapter.executeWriteQuery(
+            "CREATE TABLE parent_ref (id INTEGER PRIMARY KEY, code TEXT)",
+          );
+          await backendAdapter.executeWriteQuery(
+            "CREATE TABLE child_unindexed (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent_ref(id), note TEXT)",
+          );
+          await backendAdapter.executeWriteQuery(
+            "INSERT INTO parent_ref VALUES (1, 'A')",
+          );
+          await backendAdapter.executeWriteQuery(
+            "INSERT INTO child_unindexed VALUES (1, 1, 'hello'), (2, 1, 'world')",
+          );
+          await backendAdapter.executeWriteQuery(
+            "CREATE TABLE wor_items (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID",
+          );
+          await backendAdapter.executeWriteQuery(
+            "INSERT INTO wor_items VALUES ('a', '1')",
+          );
+          await backendAdapter.executeWriteQuery(
+            "CREATE TABLE spatial_ref_sys (srid INTEGER PRIMARY KEY, auth_name TEXT)",
+          );
+
+          const bloatRes = extractToolPayload(
+            await backendClient.callTool({
+              name: "sqlite_detect_bloat_risk",
+              arguments: { includeZeroRisk: true, limit: 50 },
+            }),
+          );
+          expect(bloatRes["success"]).toBe(true);
+          expect(bloatRes["totalAnalyzed"]).toBe(3);
+          const bloatTables = Array.isArray(bloatRes["tables"])
+            ? bloatRes["tables"].filter(isRecord)
+            : [];
+          const bloatChild = bloatTables.find(
+            (t) => t["name"] === "child_unindexed",
+          );
+          expect(bloatChild?.["rowCount"]).toBe(2);
+          expect(Number(bloatChild?.["sizeBytes"])).toBeGreaterThan(0);
+
+          const bloatWithSys = extractToolPayload(
+            await backendClient.callTool({
+              name: "sqlite_detect_bloat_risk",
+              arguments: { excludeSystemTables: false, includeZeroRisk: true },
+            }),
+          );
+          expect(bloatWithSys["success"]).toBe(true);
+          expect(bloatWithSys["totalAnalyzed"]).toBe(4);
+
+          const risksRes = extractToolPayload(
+            await backendClient.callTool({
+              name: "sqlite_detect_schema_risks",
+              arguments: { includeZeroRisk: true, limit: 50 },
+            }),
+          );
+          expect(risksRes["success"]).toBe(true);
+          expect(risksRes["totalAnalyzed"]).toBe(3);
+          const riskTables = Array.isArray(risksRes["tables"])
+            ? risksRes["tables"].filter(isRecord)
+            : [];
+          const riskChild = riskTables.find(
+            (t) => t["name"] === "child_unindexed",
+          );
+          expect(riskChild?.["unindexedForeignKeys"]).toEqual(["parent_id"]);
+
+          for (const toolName of [
+            "sqlite_detect_bloat_risk",
+            "sqlite_detect_schema_risks",
+          ]) {
+            const errRes = await backendClient.callTool({
+              name: toolName,
+              arguments: { limit: "2" as unknown as number },
+            });
+            expect(errRes.isError).toBe(true);
+            expect(extractToolPayload(errRes)["code"]).toBe("VALIDATION_ERROR");
+          }
+        } finally {
+          clearToolScopes();
+          await backendClient.close();
+          await server.close();
+          await cleanup();
+        }
+      });
+    },
+  );
 });

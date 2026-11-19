@@ -11,6 +11,7 @@ import {
   PerformanceDetectBloatOutputSchema,
   DetectBloatSchema,
   DetectBloatValidationSchema,
+  DetectBloatCodeModeValidationSchema,
 } from "../../schemas/performance.js";
 import {
   collectVirtualAndShadowTables,
@@ -66,9 +67,14 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
     outputSchema: PerformanceDetectBloatOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Detect Bloat Risk"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = DetectBloatValidationSchema.parse(params);
+        // [INVARIANT] Gate Map/Set/Array/JSON-string/snake_case/blank-override heuristics
+        // behind context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? DetectBloatCodeModeValidationSchema.parse(params)
+          : DetectBloatValidationSchema.parse(params);
         const { limit, includeZeroRisk } = input;
         const rawIncludeSys = input.includeSystemTables ?? input.includeSystem;
         const excludeSystem =

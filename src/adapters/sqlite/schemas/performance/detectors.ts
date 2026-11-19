@@ -7,239 +7,82 @@ import {
   coerceScalarNumber,
   nullToUndefined,
 } from "./queries-and-indexes.js";
+import {
+  preprocessDetectRiskDirectInput,
+  unwrapRiskDetectorInput,
+} from "./detectors-preprocess.js";
 
 // =============================================================================
 // Performance Detector Inputs
 // =============================================================================
 
-const unquoteRiskStr = (v: unknown): string =>
-  typeof v === "string"
-    ? v
-        .trim()
-        .replace(/^([`"'])(.*)\1$/, "$2")
-        .trim()
-    : "";
-
-const isRiskBoolStr = (v: unknown): boolean =>
-  typeof v === "boolean" ||
-  (typeof v === "string" &&
-    ["true", "false", "yes", "no", "on", "off"].includes(
-      unquoteRiskStr(v).toLowerCase(),
-    ));
-
-const isRiskNumArg = (v: unknown): boolean => {
-  if (typeof v === "number" || typeof v === "bigint") return true;
-  const u = unquoteRiskStr(v);
-  return u !== "" && !isRiskBoolStr(v) && /^-?\d+$/.test(u);
-};
-
-export const unwrapRiskDetectorInput = (val: unknown): unknown => {
-  if (val === null || val === undefined) return {};
-  if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
-    return unwrapRiskDetectorInput(
-      Object.fromEntries(val as Iterable<[unknown, unknown]>),
-    );
-  }
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    return unwrapRiskDetectorInput(Array.from(val as Iterable<unknown>));
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (
-      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-      (trimmed.startsWith("[") && trimmed.endsWith("]"))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (
-          Array.isArray(parsed) ||
-          (typeof parsed === "object" && parsed !== null)
-        ) {
-          return unwrapRiskDetectorInput(parsed);
-        }
-      } catch {
-        // Fall through
-      }
-    }
-    return isRiskBoolStr(val) ? { includeZeroRisk: val } : { limit: val };
-  }
-  if (Array.isArray(val)) {
-    const arr = val as unknown[];
-    if (arr.length === 0) return {};
-    if (arr.length === 1) {
-      const first = arr[0];
-      if (first === null || first === undefined) return {};
-      if (typeof first === "object" || typeof first === "string") {
-        return unwrapRiskDetectorInput(first);
-      }
-      return typeof first === "boolean"
-        ? { includeZeroRisk: first }
-        : { limit: first };
-    }
-    const mergedOpts: Record<string, unknown> = {};
-    const posItems: unknown[] = [];
-    for (let item of arr) {
-      if (
-        item instanceof Set ||
-        Object.prototype.toString.call(item) === "[object Set]"
-      ) {
-        const sArr = Array.from(item as Iterable<unknown>);
-        if (sArr.length === 1) item = sArr[0];
-      } else if (Array.isArray(item) && item.length === 1) {
-        item = item[0];
-      }
-      if (
-        item instanceof Map ||
-        Object.prototype.toString.call(item) === "[object Map]"
-      ) {
-        Object.assign(
-          mergedOpts,
-          Object.fromEntries(item as Iterable<[unknown, unknown]>),
-        );
-      } else if (
-        typeof item === "object" &&
-        item !== null &&
-        !Array.isArray(item) &&
-        !(item instanceof Date) &&
-        Object.prototype.toString.call(item) !== "[object Date]" &&
-        !(item instanceof RegExp) &&
-        !ArrayBuffer.isView(item)
-      ) {
-        Object.assign(mergedOpts, item as Record<string, unknown>);
-      } else {
-        posItems.push(item);
-      }
-    }
-    const boolKeys = ["includeZeroRisk", "excludeSystemTables"];
-    const defaultRest = ["limit", "includeZeroRisk", "excludeSystemTables"];
-    const dynamicMapping: string[] = [];
-    const isZero = (v: unknown): boolean =>
-      v === 0 || v === 0n || unquoteRiskStr(v) === "0";
-    const isZeroOrOne = (v: unknown): boolean =>
-      isZero(v) || v === 1 || v === 1n || unquoteRiskStr(v) === "1";
-    const hasNonBoolNum = posItems.some(
-      (a) => isRiskNumArg(a) && !isZeroOrOne(a),
-    );
-    const hasPositiveNum = posItems.some((a) => isRiskNumArg(a) && !isZero(a));
-    for (let i = 0; i < posItems.length; i++) {
-      const arg = posItems[i];
-      const treatNumericAsBool =
-        isZeroOrOne(arg) &&
-        (dynamicMapping.includes("limit") ||
-          hasNonBoolNum ||
-          (isZero(arg) && hasPositiveNum));
-      if (
-        isRiskNumArg(arg) &&
-        !treatNumericAsBool &&
-        !dynamicMapping.includes("limit")
-      ) {
-        dynamicMapping.push("limit");
-      } else if (isRiskBoolStr(arg) || treatNumericAsBool) {
-        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
-        dynamicMapping.push(
-          nextBool ??
-            defaultRest.find((k) => !dynamicMapping.includes(k)) ??
-            "limit",
-        );
-      } else if (
-        (arg === undefined || arg === null) &&
-        !dynamicMapping.includes("limit") &&
-        posItems.slice(i + 1).some(isRiskNumArg)
-      ) {
-        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
-        dynamicMapping.push(nextBool ?? "limit");
-      } else {
-        dynamicMapping.push(
-          defaultRest.find((k) => !dynamicMapping.includes(k)) ?? "limit",
-        );
-      }
-    }
-    const out: Record<string, unknown> = { ...mergedOpts };
-    for (let i = 0; i < posItems.length && i < dynamicMapping.length; i++) {
-      const k = dynamicMapping[i];
-      if (k !== undefined && posItems[i] !== undefined) {
-        out[k] = posItems[i];
-      }
-    }
-    return unwrapRiskDetectorInput(out);
-  }
-  if (
-    val instanceof Date ||
-    Object.prototype.toString.call(val) === "[object Date]" ||
-    val instanceof RegExp ||
-    Object.prototype.toString.call(val) === "[object RegExp]" ||
-    ArrayBuffer.isView(val)
-  ) {
-    return Symbol.for("db-mcp.invalid-risk-input");
-  }
-  if (typeof val === "object") {
-    const raw = val as Record<string, unknown>;
-    if (Object.keys(raw).length === 1 && typeof raw["limit"] === "string") {
-      const trimmedLimit = raw["limit"].trim();
-      if (
-        (trimmedLimit.startsWith("{") && trimmedLimit.endsWith("}")) ||
-        (trimmedLimit.startsWith("[") && trimmedLimit.endsWith("]"))
-      ) {
-        try {
-          const parsed: unknown = JSON.parse(trimmedLimit);
-          if (
-            Array.isArray(parsed) ||
-            (typeof parsed === "object" && parsed !== null)
-          ) {
-            return unwrapRiskDetectorInput(parsed);
-          }
-        } catch {
-          // Leave as string so Zod reports validation error
-        }
-      }
-    }
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(raw)) {
-      const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
-        letter.toUpperCase(),
-      );
-      if (out[camelKey] === undefined || k === camelKey) {
-        out[camelKey] = v;
-      }
-    }
-    const isEmptyVal = (v: unknown): boolean =>
-      v === undefined ||
-      v === null ||
-      (typeof v === "string" && unquoteRiskStr(v) === "");
-    if (isEmptyVal(out["limit"])) {
-      const fallbackLimit = [
-        out["maxTables"],
-        out["maxResults"],
-        out["maxRows"],
-      ].find((v) => !isEmptyVal(v));
-      if (fallbackLimit !== undefined) {
-        out["limit"] = fallbackLimit;
-      }
-    }
-    if (isEmptyVal(out["includeZeroRisk"])) {
-      if (!isEmptyVal(out["includeZero"])) {
-        out["includeZeroRisk"] = out["includeZero"];
-      }
-    }
-    return out;
-  }
-  return val;
-};
-
 const riskLimitAliasField = z
-  .preprocess(coerceNumber, z.number().int().min(1).max(500).optional())
+  .preprocess(nullToUndefined, z.number().int().min(1).max(500).optional())
   .describe("Alias for limit");
 
-const riskBoolFields = {
+const riskDirectAliasFields = {
   maxTables: riskLimitAliasField,
   maxResults: riskLimitAliasField,
   maxRows: riskLimitAliasField,
+  excludeSystemTables: z
+    .preprocess(nullToUndefined, z.boolean().optional())
+    .describe("Exclude SpatiaLite system tables (default: true)"),
+  excludeSystem: z
+    .preprocess(nullToUndefined, z.boolean().optional())
+    .describe("Alias for excludeSystemTables"),
+  includeSystemTables: z
+    .preprocess(nullToUndefined, z.boolean().optional())
+    .describe("Inverted alias for excludeSystemTables"),
+  includeSystem: z
+    .preprocess(nullToUndefined, z.boolean().optional())
+    .describe("Inverted alias for excludeSystemTables"),
+  includeZeroRisk: z
+    .preprocess(nullToUndefined, z.boolean().optional())
+    .describe("Include tables with 0 risk score (default: false)"),
+  includeZero: z
+    .preprocess(nullToUndefined, z.boolean().optional())
+    .describe("Alias for includeZeroRisk"),
+};
+
+const riskDirectPostAliasFields = {
+  maxTables: z.number().int().min(1).max(500).optional().describe("Alias for limit"),
+  maxResults: z.number().int().min(1).max(500).optional().describe("Alias for limit"),
+  maxRows: z.number().int().min(1).max(500).optional().describe("Alias for limit"),
+  excludeSystemTables: z
+    .boolean()
+    .optional()
+    .describe("Exclude SpatiaLite system tables (default: true)"),
+  excludeSystem: z
+    .boolean()
+    .optional()
+    .describe("Alias for excludeSystemTables"),
+  includeSystemTables: z
+    .boolean()
+    .optional()
+    .describe("Inverted alias for excludeSystemTables"),
+  includeSystem: z
+    .boolean()
+    .optional()
+    .describe("Inverted alias for excludeSystemTables"),
+  includeZeroRisk: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Include tables with 0 risk score (default: false)"),
+  includeZero: z
+    .boolean()
+    .optional()
+    .describe("Alias for includeZeroRisk"),
+};
+
+const riskCodeModeLimitAliasField = z
+  .preprocess(coerceNumber, z.number().int().min(1).max(500).optional())
+  .describe("Alias for limit");
+
+const riskCodeModeBoolFields = {
+  maxTables: riskCodeModeLimitAliasField,
+  maxResults: riskCodeModeLimitAliasField,
+  maxRows: riskCodeModeLimitAliasField,
   excludeSystemTables: z
     .preprocess(coerceBoolean, z.boolean().optional())
     .describe("Exclude SpatiaLite system tables (default: true)"),
@@ -261,30 +104,54 @@ const riskBoolFields = {
 };
 
 // [INVARIANT] Keep registration schemas as top-level ZodObject (.strict()) without
-// field-level .default(...) so MCP tools/list exposes all properties and
-// additionalProperties: false, and McpServer pre-parsing does not clobber aliases.
+// field-level .default(...) or Code Mode coercers so MCP tools/list exposes all
+// properties and additionalProperties: false, and Direct MCP validates literal types.
 export const DetectSchemaRisksSchema = z
   .object({
     limit: z
-      .preprocess(coerceNumber, z.number().int().min(1).max(500).optional())
+      .preprocess(nullToUndefined, z.number().int().min(1).max(500).optional())
       .describe("Maximum tables to analyze (default: 50)"),
-    ...riskBoolFields,
+    ...riskDirectAliasFields,
   })
   .strict();
 
-export const DetectSchemaRisksValidationSchema = z.preprocess(
-  unwrapRiskDetectorInput,
-  DetectSchemaRisksSchema.extend({
+/** Strict Direct MCP post-preprocessing schema for `sqlite_detect_schema_risks`. */
+export const DetectSchemaRisksDirectPostPreprocessSchema = z
+  .object({
     limit: z
-      .preprocess(
-        coerceNumber,
-        z.number().int().min(1).max(500).optional().default(50),
-      )
+      .number()
+      .int()
+      .min(1)
+      .max(500)
+      .optional()
+      .default(50)
       .describe("Maximum tables to analyze (default: 50)"),
-    includeZeroRisk: z
-      .preprocess(coerceBoolean, z.boolean().optional().default(false))
-      .describe("Include tables with 0 risk score (default: false)"),
+    ...riskDirectPostAliasFields,
   })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_detect_schema_risks`. */
+export const DetectSchemaRisksValidationSchema = z.preprocess(
+  preprocessDetectRiskDirectInput,
+  DetectSchemaRisksDirectPostPreprocessSchema,
+);
+
+/** Code Mode handler-side validation schema for `sqlite_detect_schema_risks`. */
+export const DetectSchemaRisksCodeModeValidationSchema = z.preprocess(
+  unwrapRiskDetectorInput,
+  z
+    .object({
+      limit: z
+        .preprocess(
+          coerceNumber,
+          z.number().int().min(1).max(500).optional().default(50),
+        )
+        .describe("Maximum tables to analyze (default: 50)"),
+      ...riskCodeModeBoolFields,
+      includeZeroRisk: z
+        .preprocess(coerceBoolean, z.boolean().optional().default(false))
+        .describe("Include tables with 0 risk score (default: false)"),
+    })
     .strict()
     .default(() => ({ limit: 50, includeZeroRisk: false })),
 );
@@ -352,25 +219,49 @@ export type DetectAnomaliesInput = z.infer<typeof DetectAnomaliesValidationSchem
 export const DetectBloatSchema = z
   .object({
     limit: z
-      .preprocess(coerceNumber, z.number().int().min(1).max(500).optional())
+      .preprocess(nullToUndefined, z.number().int().min(1).max(500).optional())
       .describe("Maximum tables to analyze (default: 25)"),
-    ...riskBoolFields,
+    ...riskDirectAliasFields,
   })
   .strict();
 
-export const DetectBloatValidationSchema = z.preprocess(
-  unwrapRiskDetectorInput,
-  DetectBloatSchema.extend({
+/** Strict Direct MCP post-preprocessing schema for `sqlite_detect_bloat_risk`. */
+export const DetectBloatDirectPostPreprocessSchema = z
+  .object({
     limit: z
-      .preprocess(
-        coerceNumber,
-        z.number().int().min(1).max(500).optional().default(25),
-      )
+      .number()
+      .int()
+      .min(1)
+      .max(500)
+      .optional()
+      .default(25)
       .describe("Maximum tables to analyze (default: 25)"),
-    includeZeroRisk: z
-      .preprocess(coerceBoolean, z.boolean().optional().default(false))
-      .describe("Include tables with 0 risk score (default: false)"),
+    ...riskDirectPostAliasFields,
   })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_detect_bloat_risk`. */
+export const DetectBloatValidationSchema = z.preprocess(
+  preprocessDetectRiskDirectInput,
+  DetectBloatDirectPostPreprocessSchema,
+);
+
+/** Code Mode handler-side validation schema for `sqlite_detect_bloat_risk`. */
+export const DetectBloatCodeModeValidationSchema = z.preprocess(
+  unwrapRiskDetectorInput,
+  z
+    .object({
+      limit: z
+        .preprocess(
+          coerceNumber,
+          z.number().int().min(1).max(500).optional().default(25),
+        )
+        .describe("Maximum tables to analyze (default: 25)"),
+      ...riskCodeModeBoolFields,
+      includeZeroRisk: z
+        .preprocess(coerceBoolean, z.boolean().optional().default(false))
+        .describe("Include tables with 0 risk score (default: false)"),
+    })
     .strict()
     .default(() => ({ limit: 25, includeZeroRisk: false })),
 );
