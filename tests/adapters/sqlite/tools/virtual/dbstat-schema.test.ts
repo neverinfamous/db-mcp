@@ -398,7 +398,13 @@ describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
       "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL)",
     );
     await wasmAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_status ON orders(status)",
+    );
+    await wasmAdapter.executeWriteQuery(
       "INSERT INTO orders (status) VALUES ('open')",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE VIEW orders_view AS SELECT id, status FROM orders",
     );
     wasmMcp = await createMcpPair(wasmAdapter);
   });
@@ -595,6 +601,41 @@ describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
     );
     expect(wasmBareTempRes["success"]).toBe(true);
 
+    const wasmTempSchemaRes = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { schema: "temp" },
+      }),
+    );
+    expect(wasmTempSchemaRes["success"]).toBe(true);
+
+    const wasmViewRes = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "orders_view" },
+      }),
+    );
+    expect(wasmViewRes["success"]).toBe(true);
+    expect(wasmViewRes["rowCount"]).toBe(0);
+
+    const wasmIndexRes = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "idx_orders_status" },
+      }),
+    );
+    expect(wasmIndexRes["success"]).toBe(true);
+    expect(wasmIndexRes["rowCount"]).toBe(0);
+
+    const wasmNullByteErr = parseToolResponse(
+      await wasmClient.callTool({
+        name: "sqlite_dbstat",
+        arguments: { table: "orders\x00evil" },
+      }),
+    );
+    expect(wasmNullByteErr["success"]).toBe(false);
+    expect(wasmNullByteErr["code"]).toBe("INVALID_IDENTIFIER");
+
     const notFoundErr = parseToolResponse(
       await nativeClient.callTool({
         name: "sqlite_dbstat",
@@ -756,5 +797,148 @@ describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
     expect(regularFtsRes["objects"]).toEqual([
       expect.objectContaining({ name: "fts_regular", totalCells: 1 }),
     ]);
+  });
+
+  it("rejects non-plain prototypes, dirty containers, Symbol/__proto__/constructor/prototype, and cycles across Direct, Code Mode, and Native+WASM handlers", async () => {
+    if (nativeAdapter === undefined || wasmAdapter === undefined) {
+      throw new Error("Adapters were not initialized");
+    }
+    const protoPayload = JSON.parse(
+      '{"table":"orders","__proto__":{"polluted":true}}',
+    ) as unknown;
+    const nonEnumProto = { table: "orders" };
+    Object.defineProperty(nonEnumProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorEmpty = {};
+    Object.defineProperty(nonEnumCtorEmpty, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtor = { table: "orders" };
+    Object.defineProperty(nonEnumCtor, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototype = { table: "orders" };
+    Object.defineProperty(nonEnumPrototype, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumSymbol = { table: "orders" };
+    Object.defineProperty(nonEnumSymbol, Symbol("hidden"), {
+      value: "polluted",
+      enumerable: false,
+    });
+
+    const cyclicObj: Record<string, unknown> = { table: "orders" };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArray: unknown[] = [];
+    cyclicArray.push(cyclicArray);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("table", cyclicMap);
+
+    const nonEnumCtorStrArr = ["orders"];
+    Object.defineProperty(nonEnumCtorStrArr, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorSet = new Set(["main"]);
+    Object.defineProperty(nonEnumCtorSet, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+
+    const invalidInputs: unknown[] = [
+      null,
+      42,
+      "orders",
+      true,
+      [],
+      new Date(),
+      /orders/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Map([["table", "orders"]]),
+      new Set(["orders"]),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(8),
+      new CustomBox(),
+      Object.create({ table: "orders" }),
+      protoPayload,
+      nonEnumProto,
+      nonEnumCtorEmpty,
+      { table: "orders", constructor: "polluted" },
+      { table: "orders", prototype: "polluted" },
+      nonEnumCtor,
+      nonEnumPrototype,
+      nonEnumSymbol,
+      { [Symbol("extra")]: "orders" },
+      cyclicObj,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
+      { table: cyclicObj },
+      { table: cyclicArray },
+      { schema: cyclicSet },
+      { limit: cyclicArray },
+      { summarize: cyclicObj },
+      { table: nonEnumCtorStrArr },
+      { schema: nonEnumCtorSet },
+      { table: new Uint8Array([1]) },
+      { schema: new URL("https://example.com") },
+    ];
+
+    const nativeTool = nativeAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_dbstat");
+    const wasmTool = wasmAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_dbstat");
+    expect(nativeTool).toBeDefined();
+    expect(wasmTool).toBeDefined();
+
+    const directCtx = {
+      timestamp: new Date(),
+      requestId: "hygiene-dbstat-direct",
+    };
+    const cmCtx = {
+      timestamp: new Date(),
+      requestId: "hygiene-dbstat-cm",
+      isCodeMode: true,
+    };
+
+    for (const bad of invalidInputs) {
+      expect(DbStatValidationSchema.safeParse(bad).success).toBe(false);
+      expect(DbStatCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+      for (const tool of [nativeTool, wasmTool]) {
+        for (const ctx of [directCtx, cmCtx]) {
+          const res = (await tool?.handler(bad, ctx as never)) as Record<
+            string,
+            unknown
+          >;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["category"]).toBe("validation");
+          expect(res["recoverable"]).toBe(false);
+        }
+      }
+    }
   });
 });

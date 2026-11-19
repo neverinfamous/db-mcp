@@ -9,20 +9,9 @@
  */
 
 import { z } from "zod";
-import {
-  isPlainZeroArgObject,
-  isRecord,
-} from "../../../../utils/type-guards.js";
-import {
-  omitNullishDocumentedKeys,
-  resolveDocumentedAliasesMoved,
-  stripBlankAliasesWhenCanonicalPopulated,
-} from "../admin/backup-analyze-direct-preprocess.js";
-import {
-  copySafePlainRecord,
-  INVALID_ADMIN_INPUT,
-  nullToUndefined,
-} from "../admin/backup-analyze-preprocess.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import { preprocessDirectPlainAliasRecord } from "../admin/backup-analyze-direct-preprocess.js";
+import { nullToUndefined } from "../admin/backup-analyze-preprocess.js";
 
 const DBSTAT_DIRECT_TBL_ALIAS_MAP: Record<string, string> = {
   tableName: "table",
@@ -103,48 +92,23 @@ export const dbstatDirectSchemaField = z
 /**
  * Direct MCP preprocessor for `sqlite_dbstat`:
  * Accepts `undefined` (as `{}`) or clean plain objects only, rejects `null`/containers/
- * non-plain objects/Symbols/`__proto__` and undocumented `snake_case` keys, resolves
- * documented aliases literally, and inverts literal boolean `includeSystem*` aliases.
+ * non-plain objects/Symbols/`__proto__`/`constructor`/`prototype`/cycles and undocumented
+ * `snake_case` keys, resolves documented aliases literally, and inverts literal boolean
+ * `includeSystem*` aliases.
  */
 export function preprocessDbStatDirectInput(rawVal: unknown): unknown {
-  if (rawVal === undefined) {
-    return {};
-  }
-  if (rawVal === null || typeof rawVal !== "object") {
-    return rawVal;
-  }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const safeObj = copySafePlainRecord(rawVal);
-  if (typeof safeObj === "symbol") {
-    return safeObj;
-  }
-  const cleaned = omitNullishDocumentedKeys(safeObj, DBSTAT_DIRECT_KEYS);
-  stripBlankAliasesWhenCanonicalPopulated(
-    cleaned,
-    "table",
-    DBSTAT_DIRECT_TBL_ALIASES,
-  );
-  stripBlankAliasesWhenCanonicalPopulated(
-    cleaned,
-    "schema",
-    DBSTAT_DIRECT_SCH_ALIASES,
-  );
-  const resolved = resolveDocumentedAliasesMoved(
-    cleaned,
+  const resolved = preprocessDirectPlainAliasRecord(
+    rawVal,
+    DBSTAT_DIRECT_KEYS,
     DBSTAT_DIRECT_ALIAS_MAP,
+    [
+      { canonicalKey: "table", aliasKeys: DBSTAT_DIRECT_TBL_ALIASES },
+      { canonicalKey: "schema", aliasKeys: DBSTAT_DIRECT_SCH_ALIASES },
+    ],
   );
-  stripBlankAliasesWhenCanonicalPopulated(
-    resolved,
-    "table",
-    DBSTAT_DIRECT_TBL_ALIASES,
-  );
-  stripBlankAliasesWhenCanonicalPopulated(
-    resolved,
-    "schema",
-    DBSTAT_DIRECT_SCH_ALIASES,
-  );
+  if (!isRecord(resolved)) {
+    return resolved;
+  }
 
   const hasRawInclude = "includeSystemTables" in resolved;
   const hasRawIncludeAlias = "includeSystem" in resolved;

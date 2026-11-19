@@ -18,15 +18,15 @@ import {
   PragmaTableInfoValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin/pragma.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import {
+  createSqliteAdapter,
+  type SqliteAdapter,
+} from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
-import {
-  createTestAdapter,
-  type TestAdapter,
-} from "../../../../utils/test-adapter.js";
 
 class CustomBox {
   table = "orders";
@@ -62,7 +62,7 @@ function parseToolResponse(result: unknown): Record<string, unknown> {
 }
 
 async function createMcpPair(
-  adapter: NativeSqliteAdapter | TestAdapter,
+  adapter: NativeSqliteAdapter | SqliteAdapter,
 ): Promise<{
   mcpServer: McpServer;
   client: Client;
@@ -285,7 +285,7 @@ describe("sqlite_pragma_table_info dual schema", () => {
 describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity", () => {
   let tempDir: string;
   let nativeAdapter: NativeSqliteAdapter;
-  let wasmAdapter: TestAdapter;
+  let wasmAdapter: SqliteAdapter;
   let nativeMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
   let wasmMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
 
@@ -307,15 +307,30 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
     await nativeAdapter.executeWriteQuery(
       "CREATE VIEW orders_view AS SELECT id, status FROM orders",
     );
+    await nativeAdapter.executeWriteQuery(
+      "CREATE TABLE gen_items (id INTEGER PRIMARY KEY, qty INTEGER, doubled INTEGER GENERATED ALWAYS AS (qty * 2) VIRTUAL)",
+    );
     nativeMcp = await createMcpPair(nativeAdapter);
 
-    wasmAdapter = createTestAdapter();
+    wasmAdapter = createSqliteAdapter();
     await wasmAdapter.connect({
       type: "sqlite",
       connectionString: ":memory:",
     });
     await wasmAdapter.executeWriteQuery(
       "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      'CREATE TABLE "dot.table" (id INTEGER PRIMARY KEY, label TEXT)',
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE kv_store (k TEXT PRIMARY KEY, v BLOB) WITHOUT ROWID",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE VIEW orders_view AS SELECT id, status FROM orders",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE gen_items (id INTEGER PRIMARY KEY, qty INTEGER, doubled INTEGER GENERATED ALWAYS AS (qty * 2) VIRTUAL)",
     );
     wasmMcp = await createMcpPair(wasmAdapter);
   });
@@ -440,59 +455,106 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
     expect(outerQuotedDirectErr["success"]).toBe(false);
     expect(outerQuotedDirectErr["code"]).toBe("TABLE_NOT_FOUND");
 
-    const wasmRes = parseToolResponse(
-      await wasmClient.callTool({
-        name: "sqlite_pragma_table_info",
-        arguments: { tableName: "orders", schema: null },
-      }),
-    );
-    expect(wasmRes["success"]).toBe(true);
-
-    for (const valErrArgs of [
-      {},
-      { table: "" },
-      { table: "", tableName: "orders" },
-      { table: "orders", db: "   " },
-      { table_name: "orders" },
-      { table: ["orders"] },
-      { table: "orders", unknownParam: true },
-    ]) {
-      const valErr = parseToolResponse(
-        await nativeClient.callTool({
+    for (const client of [nativeClient, wasmClient]) {
+      const ordersRes = parseToolResponse(
+        await client.callTool({
           name: "sqlite_pragma_table_info",
-          arguments: valErrArgs,
+          arguments: { tableName: "orders", schema: null },
         }),
       );
-      expect(valErr["success"]).toBe(false);
-      expect(valErr["code"]).toBe("VALIDATION_ERROR");
+      expect(ordersRes["success"]).toBe(true);
+
+      const clientDottedRes = parseToolResponse(
+        await client.callTool({
+          name: "sqlite_pragma_table_info",
+          arguments: { table: "dot.table" },
+        }),
+      );
+      expect(clientDottedRes["success"]).toBe(true);
+
+      const clientKvRes = parseToolResponse(
+        await client.callTool({
+          name: "sqlite_pragma_table_info",
+          arguments: { tbl: "kv_store" },
+        }),
+      );
+      expect(clientKvRes["success"]).toBe(true);
+
+      const clientViewRes = parseToolResponse(
+        await client.callTool({
+          name: "sqlite_pragma_table_info",
+          arguments: { target: "orders_view" },
+        }),
+      );
+      expect(clientViewRes["success"]).toBe(true);
+
+      const genRes = parseToolResponse(
+        await client.callTool({
+          name: "sqlite_pragma_table_info",
+          arguments: { table: "gen_items" },
+        }),
+      );
+      expect(genRes["success"]).toBe(true);
+      expect(
+        Array.isArray(genRes["columns"]) &&
+          genRes["columns"].map((c) => (isRecord(c) ? c["name"] : undefined)),
+      ).toEqual(["id", "qty", "doubled"]);
+
+      for (const valErrArgs of [
+        {},
+        { table: "" },
+        { table: "", tableName: "orders" },
+        { table: "orders", db: "   " },
+        { table_name: "orders" },
+        { table: ["orders"] },
+        { table: "orders", unknownParam: true },
+      ]) {
+        const valErr = parseToolResponse(
+          await client.callTool({
+            name: "sqlite_pragma_table_info",
+            arguments: valErrArgs,
+          }),
+        );
+        expect(valErr["success"]).toBe(false);
+        expect(valErr["code"]).toBe("VALIDATION_ERROR");
+      }
+
+      const notFoundErr = parseToolResponse(
+        await client.callTool({
+          name: "sqlite_pragma_table_info",
+          arguments: { table: "nonexistent_table_xyz" },
+        }),
+      );
+      expect(notFoundErr["success"]).toBe(false);
+      expect(notFoundErr["code"]).toBe("TABLE_NOT_FOUND");
+
+      const badSchemaErr = parseToolResponse(
+        await client.callTool({
+          name: "sqlite_pragma_table_info",
+          arguments: { table: "orders", schema: "nonexistent_schema_xyz" },
+        }),
+      );
+      expect(badSchemaErr["success"]).toBe(false);
+      expect(badSchemaErr["code"]).toBe("DATABASE_NOT_FOUND");
+
+      const invalidIdentErr = parseToolResponse(
+        await client.callTool({
+          name: "sqlite_pragma_table_info",
+          arguments: { table: "orders", schema: "main." },
+        }),
+      );
+      expect(invalidIdentErr["success"]).toBe(false);
+      expect(invalidIdentErr["code"]).toBe("INVALID_IDENTIFIER");
+
+      const nullByteErr = parseToolResponse(
+        await client.callTool({
+          name: "sqlite_pragma_table_info",
+          arguments: { table: "orders\x00evil" },
+        }),
+      );
+      expect(nullByteErr["success"]).toBe(false);
+      expect(nullByteErr["code"]).toBe("INVALID_IDENTIFIER");
     }
-
-    const notFoundErr = parseToolResponse(
-      await nativeClient.callTool({
-        name: "sqlite_pragma_table_info",
-        arguments: { table: "nonexistent_table_xyz" },
-      }),
-    );
-    expect(notFoundErr["success"]).toBe(false);
-    expect(notFoundErr["code"]).toBe("TABLE_NOT_FOUND");
-
-    const badSchemaErr = parseToolResponse(
-      await nativeClient.callTool({
-        name: "sqlite_pragma_table_info",
-        arguments: { table: "orders", schema: "nonexistent_schema_xyz" },
-      }),
-    );
-    expect(badSchemaErr["success"]).toBe(false);
-    expect(badSchemaErr["code"]).toBe("DATABASE_NOT_FOUND");
-
-    const invalidIdentErr = parseToolResponse(
-      await nativeClient.callTool({
-        name: "sqlite_pragma_table_info",
-        arguments: { table: "orders", schema: "main." },
-      }),
-    );
-    expect(invalidIdentErr["success"]).toBe(false);
-    expect(invalidIdentErr["code"]).toBe("INVALID_IDENTIFIER");
   });
 
   it("maintains Code Mode api.admin.pragmaTableInfo parity", async () => {
@@ -533,5 +595,140 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
       success: false,
       code: "VALIDATION_ERROR",
     });
+  });
+
+  it("rejects non-plain prototypes, dirty containers, Symbol/__proto__/constructor/prototype, and cycles across Direct, Code Mode, and Native+WASM handlers", async () => {
+    const protoPayload = JSON.parse(
+      '{"table":"orders","__proto__":{"polluted":true}}',
+    ) as unknown;
+    const nonEnumProto = { table: "orders" };
+    Object.defineProperty(nonEnumProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtor = { table: "orders" };
+    Object.defineProperty(nonEnumCtor, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototype = { table: "orders" };
+    Object.defineProperty(nonEnumPrototype, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumSymbol = { table: "orders" };
+    Object.defineProperty(nonEnumSymbol, Symbol("hidden"), {
+      value: "polluted",
+      enumerable: false,
+    });
+
+    const cyclicObj: Record<string, unknown> = { table: "orders" };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArray: unknown[] = [];
+    cyclicArray.push(cyclicArray);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("table", cyclicMap);
+
+    const nonEnumCtorStrArr = ["orders"];
+    Object.defineProperty(nonEnumCtorStrArr, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorSet = new Set(["main"]);
+    Object.defineProperty(nonEnumCtorSet, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+
+    const invalidInputs: unknown[] = [
+      undefined,
+      null,
+      42,
+      "orders",
+      true,
+      [],
+      new Date(),
+      /orders/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Map([["table", "orders"]]),
+      new Set(["orders"]),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(8),
+      new CustomBox(),
+      Object.create({ table: "orders" }),
+      protoPayload,
+      nonEnumProto,
+      { table: "orders", constructor: "polluted" },
+      { table: "orders", prototype: "polluted" },
+      nonEnumCtor,
+      nonEnumPrototype,
+      nonEnumSymbol,
+      { [Symbol("extra")]: "orders" },
+      cyclicObj,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
+      { table: cyclicObj },
+      { table: cyclicArray },
+      { table: "orders", schema: cyclicSet },
+      { table: nonEnumCtorStrArr },
+      { table: "orders", schema: nonEnumCtorSet },
+      { table: new Uint8Array([1]) },
+      { table: "orders", schema: new URL("https://example.com") },
+    ];
+
+    const nativeTool = nativeAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_pragma_table_info");
+    const wasmTool = wasmAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_pragma_table_info");
+    expect(nativeTool).toBeDefined();
+    expect(wasmTool).toBeDefined();
+
+    const directCtx = {
+      timestamp: new Date(),
+      requestId: "hygiene-ti-direct",
+    };
+    const cmCtx = {
+      timestamp: new Date(),
+      requestId: "hygiene-ti-cm",
+      isCodeMode: true,
+    };
+
+    for (const bad of invalidInputs) {
+      expect(PragmaTableInfoValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+      expect(
+        PragmaTableInfoCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
+      for (const tool of [nativeTool, wasmTool]) {
+        for (const ctx of [directCtx, cmCtx]) {
+          const res = (await tool?.handler(bad, ctx as never)) as Record<
+            string,
+            unknown
+          >;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["category"]).toBe("validation");
+          expect(res["recoverable"]).toBe(false);
+        }
+      }
+    }
   });
 });
