@@ -19,6 +19,13 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { coerceBoolean } from "./queries.js";
+import { hasForbiddenCoreOwnKeys } from "./queries-direct-preprocess.js";
+import { hasUnsafeCodeModeGraph } from "./queries-preprocess.js";
+import {
+  hasDirtyConditionPayload,
+  isMapLike,
+  isSetLike,
+} from "./condition-dirty-guards.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
   applySchemaToTable,
@@ -92,20 +99,6 @@ const COUNT_ALIAS_GROUPS: readonly AliasGroup[] = [
 const SCALAR_COUNT_KEYS = ["table", "schema", "column"] as const;
 const SCALAR_EXISTS_KEYS = ["table", "schema"] as const;
 
-const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
-  typeof val === "object" &&
-  val !== null &&
-  (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") &&
-  Symbol.iterator in val &&
-  typeof Reflect.get(val, Symbol.iterator) === "function";
-
-const isMapLike = (val: unknown): val is object & Iterable<unknown> =>
-  typeof val === "object" &&
-  val !== null &&
-  (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]") &&
-  Symbol.iterator in val &&
-  typeof Reflect.get(val, Symbol.iterator) === "function";
-
 /** Reject Date, RegExp, TypedArray, ArrayBuffer, Error, class instances, and dirty containers. */
 export const isDisallowedValueObject = (val: unknown): boolean => {
   if (typeof val !== "object" || val === null) {
@@ -131,23 +124,18 @@ export const isDisallowedValueObject = (val: unknown): boolean => {
   }
   if (Array.isArray(val)) {
     return (
-      hasExtraContainerProperties(val, true) ||
-      Object.getOwnPropertySymbols(val).length > 0
+      hasExtraContainerProperties(val, true) || hasForbiddenCoreOwnKeys(val)
     );
   }
   if (isSetLike(val) || isMapLike(val)) {
     return (
-      hasExtraContainerProperties(val, false) ||
-      Object.getOwnPropertySymbols(val).length > 0
+      hasExtraContainerProperties(val, false) || hasForbiddenCoreOwnKeys(val)
     );
   }
   if (!isPlainZeroArgObject(val)) {
     return true;
   }
-  return (
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.hasOwn(val, "__proto__")
-  );
+  return hasForbiddenCoreOwnKeys(val);
 };
 
 export const isUnsetOrBlank = (val: unknown): boolean =>
@@ -206,7 +194,10 @@ export const coerceOptionalCountBoolean = (val: unknown): unknown => {
 };
 
 const normalizeCleanFilterValue = (val: unknown): unknown => {
-  if (isDisallowedValueObject(val)) {
+  if (
+    isDisallowedValueObject(val) ||
+    hasDirtyConditionPayload(val, new WeakSet(), true)
+  ) {
     return INVALID_CORE_CONVENIENCE_INPUT;
   }
   if (isSetLike(val)) {
@@ -229,7 +220,9 @@ export const extractTopLevelPlainRecord = (
     rawVal === undefined ||
     typeof rawVal !== "object" ||
     Array.isArray(rawVal) ||
-    isSetLike(rawVal)
+    isSetLike(rawVal) ||
+    hasForbiddenCoreOwnKeys(rawVal) ||
+    hasUnsafeCodeModeGraph(rawVal, new WeakSet())
   ) {
     return INVALID_CORE_CONVENIENCE_INPUT;
   }

@@ -3,17 +3,28 @@
  *
  * Cycle-free pure helpers (no imports from `tools/` or `codemode/`).
  * Rejects non-plain objects, dirty containers (`Set`/`Map`/extra-property arrays),
- * Symbols, and own `__proto__` keys before Zod validation.
+ * Symbols, and own `__proto__`/`constructor`/`prototype` keys before Zod validation.
  */
 
 import {
   hasExtraContainerProperties,
-  isArrayBuffer,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { normalizeConditions } from "../where.js";
 import { INVALID_CORE_CONVENIENCE_INPUT } from "./convenience-preprocess.js";
+import {
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasForbiddenCoreOwnKeys,
+} from "./queries-direct-preprocess.js";
+import {
+  hasDirtyConditionBindValue,
+  hasDirtyConditionPayload,
+  isMapLike,
+  isSetLike,
+} from "./condition-dirty-guards.js";
+
+export { isMapLike, isSetLike };
 
 const CONDITION_SLOT_KEYS = new Set<string>([
   "conditions",
@@ -21,136 +32,6 @@ const CONDITION_SLOT_KEYS = new Set<string>([
   "filter",
   "where",
 ]);
-
-/** Return `true` if `val` is a `Set` (including cross-realm `Set` instances). */
-export const isSetLike = (val: unknown): boolean =>
-  typeof val === "object" &&
-  val !== null &&
-  (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]");
-
-/** Return `true` if `val` is a `Map` (including cross-realm `Map` instances). */
-export const isMapLike = (val: unknown): boolean =>
-  typeof val === "object" &&
-  val !== null &&
-  (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]");
-
-const hasOwnProto = (val: object): boolean =>
-  Object.hasOwn(val, "__proto__") ||
-  Object.getOwnPropertyNames(val).includes("__proto__");
-
-const isBindableSpecialObject = (val: object): boolean =>
-  val instanceof Date ||
-  Object.prototype.toString.call(val) === "[object Date]" ||
-  ArrayBuffer.isView(val) ||
-  isArrayBuffer(val);
-
-const hasDirtyConditionBindValue = (
-  val: unknown,
-  seen: WeakSet<object>,
-): boolean => {
-  if (val === null || val === undefined) {
-    return false;
-  }
-  if (typeof val === "symbol" || typeof val === "function") {
-    return true;
-  }
-  if (typeof val !== "object") {
-    return false;
-  }
-  if (seen.has(val)) {
-    return true;
-  }
-  if (isSetLike(val) || isMapLike(val)) {
-    return true;
-  }
-  if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
-    return true;
-  }
-  if (isBindableSpecialObject(val)) {
-    return false;
-  }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    const dirty = val.some((item) => hasDirtyConditionBindValue(item, seen));
-    seen.delete(val);
-    return dirty;
-  }
-  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
-    return true;
-  }
-  seen.add(val);
-  const dirty = Object.entries(val).some(
-    ([k, child]) => k === "__proto__" || hasDirtyConditionBindValue(child, seen),
-  );
-  seen.delete(val);
-  return dirty;
-};
-
-const hasDirtyConditionPayload = (
-  val: unknown,
-  seen: WeakSet<object>,
-): boolean => {
-  if (val === null || val === undefined || typeof val === "string") {
-    return false;
-  }
-  if (typeof val === "symbol" || typeof val === "function") {
-    return true;
-  }
-  if (typeof val !== "object") {
-    return false;
-  }
-  if (seen.has(val)) {
-    return true;
-  }
-  if (
-    isSetLike(val) ||
-    isMapLike(val) ||
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    hasOwnProto(val)
-  ) {
-    return true;
-  }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    const dirty = val.some((item) => {
-      if (
-        typeof item !== "object" ||
-        item === null ||
-        Array.isArray(item) ||
-        isSetLike(item) ||
-        isMapLike(item) ||
-        !isPlainZeroArgObject(item) ||
-        !isRecord(item) ||
-        Object.getOwnPropertySymbols(item).length > 0 ||
-        hasOwnProto(item)
-      ) {
-        return true;
-      }
-      return Object.entries(item).some(
-        ([k, child]) =>
-          k === "__proto__" || hasDirtyConditionBindValue(child, seen),
-      );
-    });
-    seen.delete(val);
-    return dirty;
-  }
-  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
-    return true;
-  }
-  seen.add(val);
-  const dirty = Object.entries(val).some(
-    ([k, child]) =>
-      k === "__proto__" || hasDirtyConditionBindValue(child, seen),
-  );
-  seen.delete(val);
-  return dirty;
-};
 
 const hasDirtyBindRecordPayload = (
   val: unknown,
@@ -166,8 +47,7 @@ const hasDirtyBindRecordPayload = (
     isMapLike(val) ||
     !isPlainZeroArgObject(val) ||
     !isRecord(val) ||
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    hasOwnProto(val)
+    hasForbiddenCoreOwnKeys(val)
   ) {
     return true;
   }
@@ -176,13 +56,15 @@ const hasDirtyBindRecordPayload = (
   }
   seen.add(val);
   const dirty = Object.entries(val).some(
-    ([k, child]) => k === "__proto__" || hasDirtyConditionBindValue(child, seen),
+    ([k, child]) =>
+      FORBIDDEN_CORE_OWN_KEYS.has(k) ||
+      hasDirtyConditionBindValue(child, seen, true, false, false),
   );
   seen.delete(val);
   return dirty;
 };
 
-/** Return `true` when any nested value contains disallowed non-plain objects, containers, Symbols, or `__proto__`. */
+/** Return `true` when any nested value contains disallowed non-plain objects, containers, Symbols, or forbidden own keys. */
 export const hasDeepDirtyDirectValue = (
   val: unknown,
   seen = new WeakSet(),
@@ -203,8 +85,7 @@ export const hasDeepDirtyDirectValue = (
   if (
     isSetLike(val) ||
     isMapLike(val) ||
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    hasOwnProto(val)
+    hasForbiddenCoreOwnKeys(val)
   ) {
     return true;
   }
@@ -222,11 +103,11 @@ export const hasDeepDirtyDirectValue = (
   }
   seen.add(val);
   const dirty = Object.entries(val).some(([k, child]) => {
-    if (k === "__proto__") {
+    if (FORBIDDEN_CORE_OWN_KEYS.has(k)) {
       return true;
     }
     if (CONDITION_SLOT_KEYS.has(k)) {
-      return hasDirtyConditionPayload(child, seen);
+      return hasDirtyConditionPayload(child, seen, false);
     }
     if (bindRecordSlotKeys?.has(k) === true) {
       return hasDirtyBindRecordPayload(child, seen);
@@ -237,11 +118,11 @@ export const hasDeepDirtyDirectValue = (
   return dirty;
 };
 
-/** Return `true` when `val` is a plain array with no extra properties or Symbols. */
+/** Return `true` when `val` is a plain array with no extra properties, Symbols, or forbidden own keys. */
 export const isCleanDirectArray = (val: unknown): val is unknown[] =>
   Array.isArray(val) &&
   !hasExtraContainerProperties(val, true) &&
-  Object.getOwnPropertySymbols(val).length === 0;
+  !hasForbiddenCoreOwnKeys(val);
 
 /** Direct registration preprocessor converting JSON `null` to `undefined` for optional scalar slots. */
 export const directNullToUndefined = (val: unknown): unknown =>

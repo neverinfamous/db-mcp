@@ -171,6 +171,14 @@ describe("Count & Exists Dual-Schema Contract", () => {
         table: "orders",
         conditions: [{ column: "created_at", operator: ">", value: new Date("2026-01-01T00:00:00Z") }],
       },
+      {
+        table: "orders",
+        conditions: { created_at: { operator: ">", value: new Date("2026-01-01T00:00:00Z") } },
+      },
+      {
+        table: "orders",
+        conditions: [{ column: "blob_col", operator: "=", value: Buffer.from("ab") }],
+      },
     ];
 
     for (const raw of directCountInputs) {
@@ -298,16 +306,35 @@ describe("Count & Exists Dual-Schema Contract", () => {
     }
   });
 
-  it("rejects unknown keys, empty strings, non-plain objects, dirty containers, and __proto__/Symbol keys", () => {
+  it("rejects unknown keys, empty strings, non-plain objects, dirty containers, cycles, and __proto__/constructor/prototype/Symbol keys", () => {
     const dirtyArr = Object.assign(["orders"], { extra: true });
     const dirtySet = Object.assign(new Set(["orders"]), { extra: true });
     const dirtyMap = Object.assign(new Map([["table", "orders"]]), { extra: true });
+    const dirtyDate = Object.assign(new Date("2026-01-01T00:00:00Z"), {
+      extra: true,
+    });
+    const dirtyBuf = Object.assign(Buffer.from("ab"), { extra: true });
+    const dirtyAb = Object.assign(new ArrayBuffer(4), { extra: true });
     const protoObj: Record<string, unknown> = {};
     Object.defineProperty(protoObj, "__proto__", {
       value: { polluted: true },
       enumerable: true,
     });
     Object.assign(protoObj, { table: "orders" });
+    const nonEnumCtorObj = Object.defineProperty(
+      { table: "orders" },
+      "constructor",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumProtoPropObj = Object.defineProperty(
+      { table: "orders" },
+      "prototype",
+      { value: 1, enumerable: false },
+    );
+    const cyclicTop: Record<string, unknown> = { table: "orders" };
+    cyclicTop["self"] = cyclicTop;
+    const cyclicCondVal: Record<string, unknown> = {};
+    cyclicCondVal["self"] = cyclicCondVal;
     const symObj: Record<string | symbol, unknown> = {
       table: "orders",
       [Symbol("secret")]: 1,
@@ -317,24 +344,128 @@ describe("Count & Exists Dual-Schema Contract", () => {
     }
 
     const badCountInputs: readonly unknown[] = [
+      null,
+      undefined,
+      "orders",
+      42,
+      true,
       {},
       { table: "   " },
       { table: "orders", column: "   " },
       { table: "orders", bogusParam: 123 },
+      { table: "orders", constructor: 1 },
+      { table: "orders", prototype: 1 },
       new Date(),
       /orders/,
+      new Error("boom"),
+      new URL("https://example.com"),
       new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new DataView(new ArrayBuffer(4)),
       new ArrayBuffer(4),
       new CustomInput(),
       { table: dirtyArr },
       { table: dirtySet },
       dirtyMap,
       protoObj,
+      nonEnumCtorObj,
+      nonEnumProtoPropObj,
+      cyclicTop,
       symObj,
       { table: "orders", conditions: new Date() },
       { table: "orders", conditions: [new Date()] },
       { table: "orders", where: /bad/ },
       { table: "orders", distinct: new Uint8Array([1]) },
+      {
+        table: "orders",
+        conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
+      },
+      {
+        table: "orders",
+        conditions: [{ column: "id", operator: "=", value: { prototype: 1 } }],
+      },
+      {
+        table: "orders",
+        conditions: [
+          {
+            column: "id",
+            operator: "=",
+            value: JSON.parse('{"__proto__":1}') as unknown,
+          },
+        ],
+      },
+      {
+        table: "orders",
+        conditions: [{ column: "id", operator: "=", value: 1, constructor: 1 }],
+      },
+      { table: "orders", conditions: { constructor: 1 } },
+      { table: "orders", conditions: { prototype: 1 } },
+      { table: "orders", conditions: JSON.parse('{"__proto__":1}') as unknown },
+      {
+        table: "orders",
+        conditions: '[{"column":"id","operator":"=","value":{"__proto__":1}}]',
+      },
+      {
+        table: "orders",
+        conditions: '[{"column":"id","operator":"=","value":{"constructor":1}}]',
+      },
+      { table: "orders", conditions: '{"constructor":1}' },
+      {
+        table: "orders",
+        conditions: [
+          { column: "id", operator: "=", value: new URL("https://example.com") },
+        ],
+      },
+      {
+        table: "orders",
+        conditions: [
+          { column: "id", operator: "=", value: new Int32Array([1, 2]) },
+        ],
+      },
+      {
+        table: "orders",
+        conditions: [
+          { column: "created_at", operator: ">", value: new Date("invalid") },
+        ],
+      },
+      {
+        table: "orders",
+        conditions: [{ column: "created_at", operator: ">", value: dirtyDate }],
+      },
+      {
+        table: "orders",
+        conditions: [{ column: "blob_col", operator: "=", value: dirtyBuf }],
+      },
+      {
+        table: "orders",
+        conditions: [{ column: "blob_col", operator: "=", value: dirtyAb }],
+      },
+      {
+        table: "orders",
+        conditions: [
+          {
+            column: "doc",
+            operator: "=",
+            value: { nested: new Date("2026-01-01T00:00:00Z") },
+          },
+        ],
+      },
+      {
+        table: "orders",
+        conditions: [{ column: "doc", operator: "=", value: { n: 1n } }],
+      },
+      {
+        table: "orders",
+        conditions: [{ column: "id", operator: "=", value: cyclicCondVal }],
+      },
+      {
+        table: "orders",
+        conditions: [{ column: "id", operator: "=", value: Symbol("s") }],
+      },
+      {
+        table: "orders",
+        conditions: [{ column: "id", operator: "=", value: () => 1 }],
+      },
     ];
 
     for (const bad of badCountInputs) {
@@ -342,12 +473,46 @@ describe("Count & Exists Dual-Schema Contract", () => {
       expect(CountCodeModeValidationSchema.safeParse(bad).success).toBe(false);
     }
     expect(CountSchema.safeParse({ table: "orders", bogusParam: 123 }).success).toBe(false);
+    expect(
+      CountSchema.safeParse({
+        table: "orders",
+        conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
+      }).success,
+    ).toBe(false);
+    expect(
+      CountSchema.safeParse({
+        table: "orders",
+        conditions: '[{"column":"id","operator":"=","value":{"__proto__":1}}]',
+      }).success,
+    ).toBe(false);
+    expect(
+      CountSchema.safeParse({
+        table: "orders",
+        conditions: [{ column: "id", operator: "=", value: new Int32Array([1]) }],
+      }).success,
+    ).toBe(false);
     expect(ExistsSchema.safeParse({ table: "orders", bogusParam: 123 }).success).toBe(false);
+    expect(
+      ExistsSchema.safeParse({
+        table: "orders",
+        conditions: [{ column: "id", operator: "=", value: { prototype: 1 } }],
+      }).success,
+    ).toBe(false);
+    expect(ExistsValidationSchema.safeParse(null).success).toBe(false);
+    expect(ExistsValidationSchema.safeParse(undefined).success).toBe(false);
     expect(ExistsValidationSchema.safeParse({}).success).toBe(false);
     expect(ExistsValidationSchema.safeParse({ table: "  " }).success).toBe(false);
+    expect(ExistsValidationSchema.safeParse(nonEnumCtorObj).success).toBe(false);
     expect(ExistsValidationSchema.safeParse({ table: "orders", conditions: new Date() }).success).toBe(false);
+    expect(
+      ExistsValidationSchema.safeParse({
+        table: "orders",
+        conditions: '[{"column":"id","operator":"=","value":{"constructor":1}}]',
+      }).success,
+    ).toBe(false);
     expect(ExistsCodeModeValidationSchema.safeParse({}).success).toBe(false);
     expect(ExistsCodeModeValidationSchema.safeParse({ table: "  " }).success).toBe(false);
+    expect(ExistsCodeModeValidationSchema.safeParse(nonEnumProtoPropObj).success).toBe(false);
     expect(ExistsCodeModeValidationSchema.safeParse({ table: "orders", conditions: new Date() }).success).toBe(false);
   });
 });
@@ -629,6 +794,45 @@ describe.each(["native", "wasm"] as const)(
         arguments: { table: "orders", bogusParam: 123 },
       });
       expect(strictRejected.isError).toBe(true);
+      const strictPayload = extractToolPayload(strictRejected);
+      expect(strictPayload).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+      expect(String(strictPayload["error"])).not.toContain("-32602");
+
+      const dirtyJsonCondMcp = await callMcp("sqlite_count", {
+        table: "orders",
+        conditions: '[{"column":"id","operator":"=","value":{"constructor":1}}]',
+      });
+      expect(dirtyJsonCondMcp).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+
+      const nullDirectCount = await toolDefs.get("sqlite_count")?.handler(
+        null,
+        { timestamp: new Date(), requestId: "req-null-count" },
+      );
+      expect(nullDirectCount).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+
+      const nullDirectExists = await toolDefs.get("sqlite_exists")?.handler(
+        undefined,
+        { timestamp: new Date(), requestId: "req-undef-exists" },
+      );
+      expect(nullDirectExists).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
 
       const strictDirect = await toolDefs.get("sqlite_exists")?.handler(
         { table: "orders", bogusParam: 123 },
@@ -638,6 +842,7 @@ describe.each(["native", "wasm"] as const)(
         success: false,
         code: "VALIDATION_ERROR",
         category: "validation",
+        recoverable: false,
       });
 
       const withoutRowidErr = await callMcp("sqlite_count", {
