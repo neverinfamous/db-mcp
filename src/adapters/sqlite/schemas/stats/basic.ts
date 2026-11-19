@@ -45,6 +45,7 @@ export {
   StatsCountCodeModeValidationSchema,
   preprocessBasicStatsDirectParams,
   preprocessStatsCountDirectParams,
+  preprocessStatsDirectBase,
   preprocessBasicStatsInput,
   preprocessStatsCountInput,
   type BasicStatsInput,

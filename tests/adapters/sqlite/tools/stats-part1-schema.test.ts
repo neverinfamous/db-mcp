@@ -20,6 +20,7 @@ import {
   StatsCountSchema,
   StatsCountValidationSchema,
   StatsCountCodeModeValidationSchema,
+  preprocessStatsDirectBase,
 } from "../../../../src/adapters/sqlite/schemas/stats.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 
@@ -148,6 +149,18 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
         BasicStatsValidationSchema.parse(raw),
       );
     }
+
+    expect(
+      preprocessStatsDirectBase({
+        col: "dot.stats.my.val",
+        db: "main",
+        where: { "my.cat": "a" },
+      }),
+    ).toEqual({
+      column: "dot.stats.my.val",
+      schema: "main",
+      conditions: { "my.cat": "a" },
+    });
 
     for (const raw of [
       { tableName: "sales" },

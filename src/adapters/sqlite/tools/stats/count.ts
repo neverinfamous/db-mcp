@@ -6,7 +6,7 @@ import {
   buildStatWhereClause,
 } from "./helpers.js";
 import {
-  resolveDottedWithOptionalSchema,
+  resolveDirectStatsCandidate,
   resolveExplicitStatsSchemaTarget,
 } from "./basic-count-target.js";
 import {
@@ -25,13 +25,11 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import {
   StatsCountOutputSchema,
   StatsCountSchema,
   StatsCountValidationSchema,
   StatsCountCodeModeValidationSchema,
-  preprocessStatsCountDirectParams,
 } from "../../schemas/stats.js";
 
 /**
@@ -59,26 +57,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
             params,
           );
         } else {
-          const directPre = preprocessStatsCountDirectParams(params);
-          if (
-            isRecord(directPre) &&
-            directPre["table"] === undefined &&
-            typeof directPre["column"] === "string" &&
-            directPre["column"].includes(".")
-          ) {
-            const split = await resolveDottedWithOptionalSchema(
-              adapter,
-              directPre["column"],
-              directPre["schema"],
-            );
-            if (split !== null) {
-              candidateParams = {
-                ...directPre,
-                table: split.table,
-                column: split.column,
-              };
-            }
-          }
+          candidateParams = await resolveDirectStatsCandidate(adapter, params);
         }
 
         const input = isCodeMode

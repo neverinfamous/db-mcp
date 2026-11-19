@@ -11,6 +11,8 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import { preprocessStatsDirectBase } from "../../schemas/stats.js";
 import { resolveValidatedSchemaAndTable } from "../performance/indexes.js";
 import { validateIdentifierReference } from "../table-validation.js";
 import {
@@ -236,6 +238,40 @@ export async function resolveDottedWithOptionalSchema(
     }
   }
   return resolveDottedTableAndColumn(adapter, dottedInput, allowSwappedSchema);
+}
+
+/**
+ * Normalize Direct MCP stats parameters and resolve omitted-`table` dotted
+ * `column` references (`[schema.]table.column`, including tables/columns with
+ * literal dots) against the live database without Code Mode swapped-schema
+ * heuristics.
+ */
+export async function resolveDirectStatsCandidate(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<unknown> {
+  const directPre = preprocessStatsDirectBase(params);
+  if (
+    isRecord(directPre) &&
+    directPre["table"] === undefined &&
+    typeof directPre["column"] === "string" &&
+    directPre["column"].includes(".")
+  ) {
+    const split = await resolveDottedWithOptionalSchema(
+      adapter,
+      directPre["column"],
+      directPre["schema"],
+      false,
+    );
+    if (split !== null) {
+      return {
+        ...directPre,
+        table: split.table,
+        column: split.column,
+      };
+    }
+  }
+  return params;
 }
 
 /**

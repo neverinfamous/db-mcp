@@ -21,6 +21,7 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
   preprocessBasicStatsDirectParams,
   preprocessStatsCountDirectParams,
+  preprocessStatsDirectBase,
   statsDirectNullToUndefined,
 } from "./basic-count-direct-preprocess.js";
 import {
@@ -34,6 +35,7 @@ import {
 export {
   preprocessBasicStatsDirectParams,
   preprocessStatsCountDirectParams,
+  preprocessStatsDirectBase,
   preprocessBasicStatsCodeModeInput as preprocessBasicStatsInput,
   preprocessStatsCountCodeModeInput as preprocessStatsCountInput,
 };

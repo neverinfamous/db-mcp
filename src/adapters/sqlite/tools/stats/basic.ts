@@ -8,7 +8,7 @@ import {
 } from "./helpers.js";
 import {
   assertDynamicNumericColumn,
-  resolveDottedWithOptionalSchema,
+  resolveDirectStatsCandidate,
   resolveExplicitStatsSchemaTarget,
 } from "./basic-count-target.js";
 import {
@@ -36,13 +36,11 @@ import {
   ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import {
   StatsBasicOutputSchema,
   BasicStatsSchema,
   BasicStatsValidationSchema,
   BasicStatsCodeModeValidationSchema,
-  preprocessBasicStatsDirectParams,
 } from "../../schemas/stats.js";
 
 /** Largest magnitude integer that round-trips through a JS number (2^53 - 1). */
@@ -128,26 +126,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           candidateParams = prepared.candidateParams;
           unsplitTableOrColumnInput = prepared.unsplitTableOrColumnInput;
         } else {
-          const directPre = preprocessBasicStatsDirectParams(params);
-          if (
-            isRecord(directPre) &&
-            directPre["table"] === undefined &&
-            typeof directPre["column"] === "string" &&
-            directPre["column"].includes(".")
-          ) {
-            const split = await resolveDottedWithOptionalSchema(
-              adapter,
-              directPre["column"],
-              directPre["schema"],
-            );
-            if (split !== null) {
-              candidateParams = {
-                ...directPre,
-                table: split.table,
-                column: split.column,
-              };
-            }
-          }
+          candidateParams = await resolveDirectStatsCandidate(adapter, params);
         }
 
         const input = isCodeMode

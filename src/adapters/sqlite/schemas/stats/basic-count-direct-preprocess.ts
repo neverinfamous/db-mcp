@@ -312,7 +312,12 @@ export function normalizeWherePolymorphism(obj: Record<string, unknown>): void {
   }
 }
 
-function preprocessStatsDirect(raw: unknown): unknown {
+/**
+ * Normalize clean Direct MCP stats inputs (dirty-input guards, null deletion,
+ * blank-alias stripping, alias mapping, and WHERE polymorphism) without
+ * prematurely splitting dotted `column` strings at the last dot.
+ */
+export function preprocessStatsDirectBase(raw: unknown): unknown {
   if (
     !isPlainZeroArgObject(raw) ||
     !isRecord(raw) ||
@@ -331,6 +336,14 @@ function preprocessStatsDirect(raw: unknown): unknown {
   resolveDirectAliases(obj, DIRECT_STATS_ALIAS_MAP);
   stripBlankStatsAliases(obj);
   normalizeWherePolymorphism(obj);
+  return obj;
+}
+
+function preprocessStatsDirect(raw: unknown): unknown {
+  const obj = preprocessStatsDirectBase(raw);
+  if (!isRecord(obj)) {
+    return obj;
+  }
 
   // Derive table from qualified `table.column` only when `table` was genuinely omitted
   if (obj["table"] === undefined && typeof obj["column"] === "string") {

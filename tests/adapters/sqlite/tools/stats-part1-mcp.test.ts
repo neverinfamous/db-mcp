@@ -248,6 +248,68 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
       isRecord(basicColDerived["stats"]) ? basicColDerived["stats"]["count"] : 0,
     ).toBe(4);
 
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "dot.stats" ("my.val" REAL, "my.cat" TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      'INSERT INTO "dot.stats" VALUES (10.5, \'a\'), (20.5, \'a\'), (30.0, \'b\')',
+    );
+
+    const basicDottedDerived = await callMcp("sqlite_stats_basic", {
+      column: "dot.stats.my.val",
+    });
+    expect(basicDottedDerived).toEqual({
+      success: true,
+      column: "my.val",
+      stats: {
+        count: 3,
+        sum: 61,
+        avg: 61 / 3,
+        min: 10.5,
+        max: 30,
+        range: 19.5,
+      },
+    });
+
+    const basicDottedWithSchema = await callMcp("sqlite_stats_basic", {
+      schema: "main",
+      col: "dot.stats.my.val",
+      where: { "my.cat": "a" },
+    });
+    expect(basicDottedWithSchema).toEqual({
+      success: true,
+      column: "my.val",
+      stats: {
+        count: 2,
+        sum: 31,
+        avg: 15.5,
+        min: 10.5,
+        max: 20.5,
+        range: 10,
+      },
+    });
+
+    const countDottedDerived = await callMcp("sqlite_stats_count", {
+      column: "dot.stats.my.cat",
+      distinct: true,
+    });
+    expect(countDottedDerived).toEqual({
+      success: true,
+      count: 2,
+      distinct: true,
+    });
+
+    const countDottedSchemaPrefix = await callMcp("sqlite_stats_count", {
+      col: "main.dot.stats.my.cat",
+      schema: "main",
+      distinct: true,
+    });
+    expect(countDottedSchemaPrefix).toEqual({
+      success: true,
+      count: 2,
+      distinct: true,
+    });
+
     const countAll = await callMcp("sqlite_stats_count", {
       tableName: "sales",
       database: "main",
@@ -515,6 +577,8 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
       [{ table: '"sales"."main"', column: "price" }, "TABLE_NOT_FOUND"],
       [{ table: "main", column: "sales.price" }, "TABLE_NOT_FOUND"],
       [{ schema: "sales", table: "main", column: "price" }, "DATABASE_NOT_FOUND"],
+      [{ column: "sales.main.price" }, "COLUMN_NOT_FOUND"],
+      [{ schema: "sales", column: "main.price" }, "DATABASE_NOT_FOUND"],
       [{ table_name: "sales", column_name: "price" }, "VALIDATION_ERROR"],
       [{ table: ["sales"], column: "price" }, "VALIDATION_ERROR"],
     ] as const) {
@@ -529,6 +593,8 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
       [{ table: "sales.main" }, "TABLE_NOT_FOUND"],
       [{ schema: "main", table: "sales.category", distinct: true }, "TABLE_NOT_FOUND"],
       [{ schema: "sales", table: "main" }, "DATABASE_NOT_FOUND"],
+      [{ column: "sales.main.category" }, "COLUMN_NOT_FOUND"],
+      [{ schema: "sales", column: "main.category" }, "DATABASE_NOT_FOUND"],
       [{ table_name: "sales" }, "VALIDATION_ERROR"],
       [{ table: "sales", column: 1 }, "VALIDATION_ERROR"],
       [{ table: "sales", column: "category", distinct: "yes" }, "VALIDATION_ERROR"],
