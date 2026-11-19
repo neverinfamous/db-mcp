@@ -162,6 +162,39 @@ describe("Core Tools - Versioning", () => {
         { k1: "a", k2: null, val: "v2", _version: 2 },
         { k1: "a", k2: "b", val: "v2", _version: 2 },
       ]);
+
+      // 7. Untyped _version column with integer/NULL values succeeds and backfills NULL -> 1; TEXT-typed _version fails
+      await adapter.executeWriteQuery(
+        "CREATE TABLE untyped_ver_tbl (id INTEGER PRIMARY KEY, val TEXT, _version)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO untyped_ver_tbl VALUES (1, 'v1', NULL), (2, 'v2', 3)",
+      );
+      const enUntyped = (await tools.get("sqlite_enable_versioning")?.({
+        table: "untyped_ver_tbl",
+        schema: "main",
+      })) as { success: boolean; alreadyEnabled?: boolean; sql?: string };
+      expect(enUntyped.success).toBe(true);
+      expect(enUntyped.alreadyEnabled).toBe(true);
+      expect(enUntyped.sql).toContain('AFTER UPDATE ON "untyped_ver_tbl"');
+      expect(enUntyped.sql).not.toContain('AFTER UPDATE ON "main".');
+
+      const untypedRows = await adapter.executeReadQuery(
+        "SELECT id, _version FROM untyped_ver_tbl ORDER BY id",
+      );
+      expect(untypedRows.rows).toEqual([
+        { id: 1, _version: 1 },
+        { id: 2, _version: 3 },
+      ]);
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE text_ver_tbl (id INTEGER PRIMARY KEY, _version TEXT)",
+      );
+      const enTextVer = (await tools.get("sqlite_enable_versioning")?.({
+        table: "text_ver_tbl",
+      })) as { success: boolean; code?: string };
+      expect(enTextVer.success).toBe(false);
+      expect(enTextVer.code).toBe("CONFIG_ERROR");
     });
   });
 

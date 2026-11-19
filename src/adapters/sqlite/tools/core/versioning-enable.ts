@@ -182,8 +182,15 @@ export function createEnableVersioningTool(
               sql: "",
             };
           }
-          const colType = String(versionCol["type"]).toUpperCase();
-          if (!colType.includes("INT") && colType !== "NUMERIC") {
+          const colType =
+            typeof versionCol["type"] === "string"
+              ? versionCol["type"].toUpperCase()
+              : "";
+          if (
+            colType !== "" &&
+            !colType.includes("INT") &&
+            colType !== "NUMERIC"
+          ) {
             return {
               ...formatHandlerError(
                 new ConfigurationError(
@@ -275,7 +282,7 @@ BEGIN
 END;`;
         const displayTriggerSql = `
 CREATE TRIGGER IF NOT EXISTS ${safeTriggerName}
-AFTER UPDATE ON ${safeTable}
+AFTER UPDATE ON ${safeUnqualifiedTable}
 FOR EACH ROW
 WHEN NEW._version = OLD._version
 BEGIN

@@ -1204,6 +1204,28 @@ for (const backend of ["native", "wasm"] as const) {
             }),
           );
           expect(verWithoutRowid["success"]).toBe(true);
+          expect(verWithoutRowid["sql"]).toContain('AFTER UPDATE ON "kv_tbl"');
+          expect(verWithoutRowid["sql"]).not.toContain(
+            'AFTER UPDATE ON "main".',
+          );
+
+          await adapter.executeWriteQuery(
+            "CREATE TABLE untyped_ver_mcp (id INTEGER PRIMARY KEY, val TEXT, _version)",
+          );
+          await adapter.executeWriteQuery(
+            "INSERT INTO untyped_ver_mcp VALUES (1, 'a', NULL)",
+          );
+          const verUntypedMcp = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_enable_versioning",
+              arguments: { table: "untyped_ver_mcp", schema: "main" },
+            }),
+          );
+          expect(verUntypedMcp["success"]).toBe(true);
+          expect(verUntypedMcp["alreadyEnabled"]).toBe(true);
+          expect(verUntypedMcp["sql"]).toContain(
+            'AFTER UPDATE ON "untyped_ver_mcp"',
+          );
 
           const verStrict = parseToolResponse(
             await client.callTool({
