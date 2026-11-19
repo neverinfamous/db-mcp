@@ -31,6 +31,7 @@ import {
   VectorDistanceOutputSchema,
   VectorNormalizeSchema,
   VectorNormalizeValidationSchema,
+  VectorNormalizeDirectValidationSchema,
   VectorDistanceSchema,
   VectorDistanceValidationSchema,
   VectorDistanceDirectValidationSchema,
@@ -160,9 +161,14 @@ export function createVectorNormalizeTool(): ToolDefinition {
     outputSchema: VectorNormalizeOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Normalize Vector"),
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
       try {
-        const input = VectorNormalizeValidationSchema.parse(params);
+        const isCodeMode = context.isCodeMode === true;
+        const input = (
+          isCodeMode
+            ? VectorNormalizeValidationSchema
+            : VectorNormalizeDirectValidationSchema
+        ).parse(params);
 
         if (input.vector.length === 0) {
           throw new ValidationError(

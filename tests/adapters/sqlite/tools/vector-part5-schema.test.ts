@@ -17,6 +17,7 @@ import {
   VectorDimensionsDirectValidationSchema,
   VectorNormalizeSchema,
   VectorNormalizeValidationSchema,
+  VectorNormalizeDirectValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
 import type { RequestContext } from "../../../../src/types/index.js";
 
@@ -889,5 +890,103 @@ describe("Vector Part 5 Dual Schema, Strict Validation & Domain Audit", () => {
       vectorColumn: "main",
     });
     expect(cmSchemaAsVecCol).toEqual({ success: true, dimensions: 4 });
+  });
+
+  it("gates Code Mode wrapper, Map, JSON-root, string, Set, and chaining heuristics behind isCodeMode in sqlite_vector_normalize while rejecting unexpected schema keys in both modes", async () => {
+    const f32 = new Float32Array([3, 4]);
+    const dv = new DataView(f32.buffer);
+
+    // Direct mode still supports literal number[], -0 normalization, aliases, and binary TypedArray/DataView
+    const directLiteral = await callDirect("sqlite_vector_normalize", {
+      vec: [-0, 5],
+    });
+    expect(directLiteral).toEqual({
+      success: true,
+      original: [0, 5],
+      normalized: [0, 1],
+      originalMagnitude: 5,
+    });
+    expect(Object.is((directLiteral["original"] as number[])[0], -0)).toBe(
+      false,
+    );
+
+    const directDv = await callDirect("sqlite_vector_normalize", { data: dv });
+    expect(directDv["success"]).toBe(true);
+    expect(directDv["originalMagnitude"]).toBe(5);
+
+    // Direct mode rejects Code Mode wrappers, Maps, JSON roots, nested objects, result envelopes, strings, Sets, and unexpected schema
+    const directRejectNormalizeCases: unknown[] = [
+      [{ vec: [3, 4] }],
+      new Set([{ vec: [3, 4] }]),
+      new Map<string, unknown>([["embedding", [3, 4]]]),
+      '{"values":[3,4]}',
+      { vector: { vec: [3, 4] } },
+      { vector: new Map<string, unknown>([["vec", [3, 4]]]) },
+      { vector: '{"vec":[3,4]}' },
+      { vector: new Set([{ vec: [3, 4] }]) },
+      { success: true, original: [3, 4], normalized: [0.6, 0.8] },
+      { vector: { success: true, original: [3, 4], normalized: [0.6, 0.8] } },
+      { vector: "[3, 4]" },
+      { vector: "3, 4" },
+      { vector: ["3", "4"] },
+      { vector: [[3, 4]] },
+      { vector: new Set([3, 4]) },
+      { vector: [3, 4], schema: "main" },
+    ];
+    for (const invalidDirect of directRejectNormalizeCases) {
+      expect(
+        VectorNormalizeDirectValidationSchema.safeParse(invalidDirect).success,
+      ).toBe(false);
+      const res = await callDirect("sqlite_vector_normalize", invalidDirect);
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Direct MCP also rejects unexpected schema and stringified vectors cleanly
+    const mcpSchemaKey = await callMcp("sqlite_vector_normalize", {
+      vector: [3, 4],
+      schema: "main",
+    });
+    expect(mcpSchemaKey.isError).toBe(true);
+    expect(mcpSchemaKey.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    // Code Mode retains wrapper, Map, JSON-root, nested record, string/Set, and envelope chaining while rejecting unexpected schema
+    const api = createSqliteApi(adapter.getToolDefinitions());
+
+    expect(
+      await api.vector.normalize(
+        new Map<string, unknown>([["embedding", [3, 4]]]),
+      ),
+    ).toEqual({
+      success: true,
+      original: [3, 4],
+      normalized: [0.6, 0.8],
+      originalMagnitude: 5,
+    });
+    expect(await api.vector.normalize('{"values":[3,4]}')).toEqual({
+      success: true,
+      original: [3, 4],
+      normalized: [0.6, 0.8],
+      originalMagnitude: 5,
+    });
+    expect(await api.vector.normalize({ vector: { vec: [3, 4] } })).toEqual({
+      success: true,
+      original: [3, 4],
+      normalized: [0.6, 0.8],
+      originalMagnitude: 5,
+    });
+    expect(await api.vector.normalize({ vector: "[3, 4,]" })).toEqual({
+      success: true,
+      original: [3, 4],
+      normalized: [0.6, 0.8],
+      originalMagnitude: 5,
+    });
+
+    const cmSchemaErr = (await api.vector.normalize({
+      vector: [3, 4],
+      schema: "main",
+    })) as Record<string, unknown>;
+    expect(cmSchemaErr["success"]).toBe(false);
+    expect(cmSchemaErr["code"]).toBe("VALIDATION_ERROR");
   });
 });

@@ -4,15 +4,20 @@
  */
 
 import { z } from "zod";
+import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
+import { resolveAliasesMoved } from "../../types.js";
 import {
   coerceNumberArray,
+  isBigIntTypedArray,
+  isBinaryBufferOrView,
   isMapInstance,
+  isNumericTypedArray,
   isVectorLikeValue,
 } from "./helpers-coercion.js";
 import {
   hasInvalidVectorInputValue,
   INVALID_VECTOR_INPUT,
-  preprocessStrictVectorParams,
+  isVectorTypedArrayOrBinary,
 } from "./helpers-strict.js";
 
 export const VECTOR_NORMALIZE_ALIASES: Record<string, string> = {
@@ -51,10 +56,40 @@ export const VectorNormalizeSchema = z
   })
   .strict();
 
+const coerceDirectNormalizeVector = (val: unknown): unknown => {
+  if (Array.isArray(val)) {
+    const normalized: unknown[] = [];
+    for (const raw of val) {
+      const item: unknown = raw;
+      normalized.push(
+        typeof item === "number" && Object.is(item, -0) ? 0 : item,
+      );
+    }
+    return normalized;
+  }
+  if (
+    isNumericTypedArray(val) ||
+    isBigIntTypedArray(val) ||
+    isBinaryBufferOrView(val)
+  ) {
+    return coerceNumberArray(val);
+  }
+  return val;
+};
+
 export const VectorNormalizePostPreprocessSchema = z
   .object({
     vector: z.preprocess(
       coerceNumberArray,
+      z.array(z.number()).min(1).describe("Vector to normalize"),
+    ),
+  })
+  .strict();
+
+export const VectorNormalizeDirectPostPreprocessSchema = z
+  .object({
+    vector: z.preprocess(
+      coerceDirectNormalizeVector,
       z.array(z.number()).min(1).describe("Vector to normalize"),
     ),
   })
@@ -231,17 +266,148 @@ const unwrapVectorNormalizeInput = (val: unknown): unknown => {
   return copied;
 };
 
+const tryParseNormalizeJsonRoot = (val: unknown): unknown => {
+  if (typeof val !== "string") {
+    return val;
+  }
+  const trimmed = val.trim();
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      return JSON.parse(trimmed) as unknown;
+    } catch {
+      return val;
+    }
+  }
+  return val;
+};
+
+const cleanupConsumedNormalizeAliases = (val: unknown): unknown => {
+  if (!isPlainZeroArgObject(val)) {
+    return val;
+  }
+  const out = Object.fromEntries(Object.entries(val));
+  for (const [alias, canonical] of Object.entries(VECTOR_NORMALIZE_ALIASES)) {
+    if (alias !== canonical && alias in out && out[alias] === undefined) {
+      Reflect.deleteProperty(out, alias);
+    }
+  }
+  return out;
+};
+
+const hasInvalidNormalizeMapKeys = (val: unknown): boolean => {
+  if (typeof val !== "object" || val === null) {
+    return false;
+  }
+  if (Array.isArray(val)) {
+    return val.some((item) => hasInvalidNormalizeMapKeys(item));
+  }
+  if (isSetInstance(val)) {
+    for (const item of val) {
+      if (hasInvalidNormalizeMapKeys(item)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (isMapInstance(val)) {
+    for (const [k, v] of val.entries()) {
+      if (typeof k !== "string" || k === "__proto__") {
+        return true;
+      }
+      if (hasInvalidNormalizeMapKeys(v)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (isPlainZeroArgObject(val)) {
+    for (const v of Object.values(val)) {
+      if (hasInvalidNormalizeMapKeys(v)) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+const preprocessStrictVectorNormalize = (
+  val: unknown,
+  isCodeMode: boolean,
+): unknown => {
+  const candidate = isCodeMode ? tryParseNormalizeJsonRoot(val) : val;
+  if (
+    typeof candidate === "function" ||
+    typeof candidate === "symbol" ||
+    isVectorTypedArrayOrBinary(candidate)
+  ) {
+    return INVALID_VECTOR_INPUT;
+  }
+  if (
+    typeof candidate === "object" &&
+    candidate !== null &&
+    (hasInvalidVectorInputValue(candidate, {
+      allowedBinaryKeys: NORMALIZE_ALLOWED_BINARY_KEYS,
+      allowTupleBinary: isCodeMode,
+    }) ||
+      hasInvalidNormalizeMapKeys(candidate))
+  ) {
+    return INVALID_VECTOR_INPUT;
+  }
+
+  if (!isCodeMode) {
+    if (!isPlainZeroArgObject(candidate)) {
+      return candidate;
+    }
+    const safeObj = copySafePlainRecord(candidate);
+    if (safeObj === INVALID_VECTOR_INPUT) {
+      return INVALID_VECTOR_INPUT;
+    }
+    const moved = resolveAliasesMoved(safeObj, VECTOR_NORMALIZE_ALIASES);
+    if (
+      typeof moved === "object" &&
+      moved !== null &&
+      hasInvalidVectorInputValue(moved, {
+        allowedBinaryKeys: NORMALIZE_ALLOWED_BINARY_KEYS,
+      })
+    ) {
+      return INVALID_VECTOR_INPUT;
+    }
+    return cleanupConsumedNormalizeAliases(moved);
+  }
+
+  const movedInitial = resolveAliasesMoved(candidate, VECTOR_NORMALIZE_ALIASES);
+  const unwrapped = unwrapVectorNormalizeInput(movedInitial);
+  const movedAfter = resolveAliasesMoved(unwrapped, VECTOR_NORMALIZE_ALIASES);
+  if (
+    isVectorTypedArrayOrBinary(movedAfter) ||
+    (typeof movedAfter === "object" &&
+      movedAfter !== null &&
+      hasInvalidVectorInputValue(movedAfter, {
+        allowedBinaryKeys: NORMALIZE_ALLOWED_BINARY_KEYS,
+      }))
+  ) {
+    return INVALID_VECTOR_INPUT;
+  }
+  return cleanupConsumedNormalizeAliases(movedAfter);
+};
+
 /**
- * Full preprocessing + strict validation schema for sqlite_vector_normalize handlers and Code Mode.
+ * Full preprocessing + strict validation schema for sqlite_vector_normalize handlers in Code Mode.
  */
 export const VectorNormalizeValidationSchema = z.preprocess(
-  (val) =>
-    preprocessStrictVectorParams(val, {
-      aliasMap: VECTOR_NORMALIZE_ALIASES,
-      unwrap: unwrapVectorNormalizeInput,
-      allowedBinaryKeys: NORMALIZE_ALLOWED_BINARY_KEYS,
-    }),
+  (val) => preprocessStrictVectorNormalize(val, true),
   VectorNormalizePostPreprocessSchema,
+);
+
+/**
+ * Strict validation schema for Direct MCP sqlite_vector_normalize calls (no Code Mode heuristics).
+ */
+export const VectorNormalizeDirectValidationSchema = z.preprocess(
+  (val) => preprocessStrictVectorNormalize(val, false),
+  VectorNormalizeDirectPostPreprocessSchema,
 );
 
 export type VectorNormalizeInput = z.infer<
