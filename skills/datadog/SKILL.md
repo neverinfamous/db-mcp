@@ -109,6 +109,20 @@ pup dashboards update <id> --file dashboard.json -y
 > [!CAUTION]
 > **`$scope` Variable Safety**: When constructing dashboard JSON programmatically (e.g., via `node -e`), the `$scope` template variable in metric queries like `avg:metric{$scope}` will be stripped by shell variable expansion (both PowerShell and the agent-exec rewriter). Use `String.fromCharCode(36) + 'scope'` in Node.js scripts, or write queries to a file first rather than inline.
 
+### Ecosystem Batch Scripts (`backup-dashboards.mjs` & `upload-dashboards.mjs`)
+For bulk ecosystem dashboard synchronization:
+1. Ensure `/datadog` auth is active (`pup auth status`).
+2. **Backup & sanitize dashboards locally**:
+   ```pwsh
+   node <infra_dir>/scripts/backup-dashboards.mjs
+   ```
+   Verify modified `.json` definitions via `get-git-history-json.ts --cwd <repo_path> --uncommitted --stats` and commit with explicit paths via `commit.ts`.
+3. **Upload validated dashboards to Datadog**:
+   ```pwsh
+   node <infra_dir>/scripts/upload-dashboards.mjs
+   ```
+   Verify each dashboard outputs `-> Successfully uploaded.` and spot-check live widgets in Datadog.
+
 ## 3. Integration Configuration Anti-Patterns
 
 ### Duplicate Autodiscovery (CRITICAL)
