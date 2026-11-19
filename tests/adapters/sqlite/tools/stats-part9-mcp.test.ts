@@ -588,4 +588,96 @@ describe("Stats Tools Part 9 (Window Running Total & Moving Average MCP Transpor
     expect(isRecord(wasmMaOver20) ? wasmMaOver20["rowCount"] : 0).toBe(24);
     expect(isRecord(wasmMaOver20) ? wasmMaOver20["windowSize"] : 0).toBe(4);
   });
+
+  it("should preserve extreme float overflow recovery, MIN_INT64 precision, and column clash safety across native and shared/WASM", async () => {
+    const sqliteAdapter = asSqliteAdapter(adapter);
+    const statsRtTool = createWindowRunningTotalTool(sqliteAdapter);
+    const statsMaTool = createWindowMovingAvgTool(sqliteAdapter);
+    const ctx = { timestamp: new Date(), requestId: "test-stats-part9-overflow" };
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE ovf_parity (id INTEGER PRIMARY KEY, pos_flt REAL, neg_flt REAL, min_i INTEGER, max_i INTEGER, running_total REAL, moving_avg REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO ovf_parity VALUES (1, 1e308, -1e308, -9223372036854775808, 9223372036854775807, 999, 888), (2, 1e308, -1e308, 1, 1, 777, 666), (3, -1e308, 1e308, 2, 0, 555, 444)",
+    );
+
+    const getRows = (res: unknown): Record<string, unknown>[] => {
+      if (!isRecord(res) || !Array.isArray(res["rows"])) return [];
+      return res["rows"].filter((r): r is Record<string, unknown> => isRecord(r));
+    };
+
+    for (const [col, expected] of [
+      ["pos_flt", [1e308, "Infinity", 1e308]],
+      ["neg_flt", [-1e308, "-Infinity", -1e308]],
+      ["min_i", ["-9223372036854775808", "-9223372036854775807", "-9223372036854775805"]],
+    ] as const) {
+      const nativeRes = await callMcp("sqlite_window_running_total", {
+        table: "ovf_parity",
+        column: col,
+        orderBy: "id ASC",
+        selectColumns: ["id", col],
+      });
+      const wasmRes = await statsRtTool.handler(
+        { table: "ovf_parity", column: col, orderBy: "id ASC", selectColumns: ["id", col] },
+        ctx,
+      );
+      expect(nativeRes["success"]).toBe(true);
+      expect(isRecord(wasmRes) ? wasmRes["success"] : false).toBe(true);
+      expect(getRows(nativeRes).map((r) => r["running_total"])).toEqual([...expected]);
+      expect(getRows(wasmRes).map((r) => r["running_total"])).toEqual([...expected]);
+    }
+
+    const wasmMaxIntOvf = await statsRtTool.handler(
+      { table: "ovf_parity", column: "max_i", orderBy: "id ASC", selectColumns: ["id", "max_i"] },
+      ctx,
+    );
+    expect(isRecord(wasmMaxIntOvf) ? wasmMaxIntOvf["success"] : false).toBe(true);
+    expect(Number(getRows(wasmMaxIntOvf)[1]?.["running_total"])).toBeGreaterThan(9e18);
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE ma_ovf_parity (id INTEGER PRIMARY KEY, pos_flt REAL, neg_flt REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO ma_ovf_parity VALUES (1, 1e308, -1e308), (2, 1e308, -1e308), (3, 10, -10)",
+    );
+
+    const nativeMaPos = await callMcp("sqlite_window_moving_avg", {
+      table: "ma_ovf_parity",
+      column: "pos_flt",
+      orderBy: "id ASC",
+      windowSize: 2,
+    });
+    const wasmMaPos = await statsMaTool.handler(
+      { table: "ma_ovf_parity", column: "pos_flt", orderBy: "id ASC", windowSize: 2 },
+      ctx,
+    );
+    expect(getRows(nativeMaPos).map((r) => r["moving_avg"])).toEqual([1e308, 1e308, 5e307]);
+    expect(getRows(wasmMaPos).map((r) => r["moving_avg"])).toEqual([1e308, 1e308, 5e307]);
+
+    const nativeMaNeg = await callMcp("sqlite_window_moving_avg", {
+      table: "ma_ovf_parity",
+      column: "neg_flt",
+      orderBy: "id ASC",
+      windowSize: 2,
+    });
+    const wasmMaNeg = await statsMaTool.handler(
+      { table: "ma_ovf_parity", column: "neg_flt", orderBy: "id ASC", windowSize: 2 },
+      ctx,
+    );
+    expect(getRows(nativeMaNeg).map((r) => r["moving_avg"])).toEqual([-1e308, -1e308, -5e307]);
+    expect(getRows(wasmMaNeg).map((r) => r["moving_avg"])).toEqual([-1e308, -1e308, -5e307]);
+
+    // Table with columns literally named `running_total` and `moving_avg`
+    const rtClash = await statsRtTool.handler(
+      { table: "ovf_parity", column: "id", orderBy: "id ASC" },
+      ctx,
+    );
+    expect(getRows(rtClash).map((r) => r["running_total"])).toEqual([1, 3, 6]);
+    const maClash = await statsMaTool.handler(
+      { table: "ovf_parity", column: "id", orderBy: "id ASC", windowSize: 2 },
+      ctx,
+    );
+    expect(getRows(maClash).map((r) => r["moving_avg"])).toEqual([1, 1.5, 2.5]);
+  });
 });

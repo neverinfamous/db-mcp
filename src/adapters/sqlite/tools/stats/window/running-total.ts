@@ -78,7 +78,7 @@ export function createWindowRunningTotalTool(
         const finiteExpr = `(CASE WHEN ${numericExpr} > -9e999 AND ${numericExpr} < 9e999 THEN ${numericExpr} ELSE NULL END)`;
         const scale = "9.332636185032189e-302";
         const scaledRunningSum = `(SUM(${finiteExpr} * ${scale}) ${overClause} / ${scale})`;
-        const runningTotalExpr = `CASE WHEN ABS(SUM(${finiteExpr}) ${overClause}) > 9e999 AND ABS(${scaledRunningSum}) <= 9e999 THEN ${scaledRunningSum} ELSE SUM(${finiteExpr}) ${overClause} END`;
+        const runningTotalExpr = `CASE WHEN ABS(CAST(SUM(${finiteExpr}) ${overClause} AS REAL)) >= 9e999 AND ABS(${scaledRunningSum}) < 9e999 THEN ${scaledRunningSum} ELSE SUM(${finiteExpr}) ${overClause} END`;
 
         const { whereSql, whereParams } = await buildStatWhereClause(
           adapter,
@@ -139,7 +139,7 @@ export function createWindowRunningTotalTool(
             queryErr instanceof Error ? queryErr.message : String(queryErr);
           if (/integer overflow/i.test(msg)) {
             const realCastExpr = `CAST(${finiteExpr} AS REAL)`;
-            const fallbackExpr = `CASE WHEN ABS(SUM(${realCastExpr}) ${overClause}) > 9e999 AND ABS(${scaledRunningSum}) <= 9e999 THEN ${scaledRunningSum} ELSE SUM(${realCastExpr}) ${overClause} END`;
+            const fallbackExpr = `CASE WHEN ABS(SUM(${realCastExpr}) ${overClause}) >= 9e999 AND ABS(${scaledRunningSum}) < 9e999 THEN ${scaledRunningSum} ELSE SUM(${realCastExpr}) ${overClause} END`;
             result = await adapter.executeReadQuery(
               buildSql(fallbackExpr),
               queryParams,
