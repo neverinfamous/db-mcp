@@ -14,6 +14,7 @@ import { createSqliteApi } from "../../../src/codemode/api.js";
 describe("Performance Tools", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -23,11 +24,16 @@ describe("Performance Tools", () => {
     });
 
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = { ...context, isCodeMode: true };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
 
     // Create test schema and data
@@ -159,22 +165,53 @@ describe("Performance Tools", () => {
       }
     });
 
-    it("should accept statement alias and fall back when query is whitespace", async () => {
+    it("should accept statement alias and gate whitespace fallback behind isCodeMode", async () => {
       const r1 = (await tools.get("sqlite_explain_query")?.({
         statement: "SELECT * FROM items WHERE id = ?",
         params: [1],
       })) as { success: boolean };
       expect(r1.success).toBe(true);
 
-      const r2 = (await tools.get("sqlite_explain_query")?.({
+      const directWhitespace = (await tools.get("sqlite_explain_query")?.({
+        query: "   ",
+        sql: "SELECT * FROM items WHERE id = 1",
+      })) as { success: boolean; code?: string };
+      expect(directWhitespace.success).toBe(false);
+      expect(directWhitespace.code).toBe("VALIDATION_ERROR");
+
+      const cmWhitespace = (await codeModeTools.get("sqlite_explain_query")?.({
         query: "   ",
         sql: "SELECT * FROM items WHERE id = 1",
       })) as { success: boolean };
-      expect(r2.success).toBe(true);
+      expect(cmWhitespace.success).toBe(true);
     });
 
-    it("should tolerate null optional/alias fields, leading semicolons, and TypedArray/Set parameters", async () => {
-      const r1 = (await tools.get("sqlite_explain_query")?.({
+    it("should tolerate null optional/alias fields and leading semicolons in Direct MCP while gating TypedArray/Set/values behind isCodeMode", async () => {
+      const directLeadSemi = (await tools.get("sqlite_explain_query")?.({
+        query: "; SELECT * FROM items WHERE id = ?",
+        sql: null,
+        statement: null,
+        parameters: null,
+        params: [1],
+      })) as { success: boolean; plan: unknown[] };
+      expect(directLeadSemi.success).toBe(true);
+      expect(directLeadSemi.plan.length).toBeGreaterThan(0);
+
+      const directTypedArrErr = (await tools.get("sqlite_explain_query")?.({
+        query: "; SELECT * FROM items WHERE id = ?",
+        values: new Int32Array([1]),
+      })) as { success: boolean; code?: string };
+      expect(directTypedArrErr.success).toBe(false);
+      expect(directTypedArrErr.code).toBe("VALIDATION_ERROR");
+
+      const directSetErr = (await tools.get("sqlite_explain_query")?.({
+        query: "EXPLAIN QUERY PLAN ; SELECT * FROM items WHERE id = ?",
+        params: new Set([1]),
+      })) as { success: boolean; code?: string };
+      expect(directSetErr.success).toBe(false);
+      expect(directSetErr.code).toBe("VALIDATION_ERROR");
+
+      const r1 = (await codeModeTools.get("sqlite_explain_query")?.({
         query: "; SELECT * FROM items WHERE id = ?",
         sql: null,
         statement: null,
@@ -184,13 +221,13 @@ describe("Performance Tools", () => {
       expect(r1.success).toBe(true);
       expect(r1.plan.length).toBeGreaterThan(0);
 
-      const r2 = (await tools.get("sqlite_explain_query")?.({
+      const r2 = (await codeModeTools.get("sqlite_explain_query")?.({
         query: "EXPLAIN QUERY PLAN ; SELECT * FROM items WHERE id = ?",
         params: new Set([1]),
       })) as { success: boolean; plan: unknown[] };
       expect(r2.success).toBe(true);
 
-      const r3 = (await tools.get("sqlite_explain_query")?.({
+      const r3 = (await codeModeTools.get("sqlite_explain_query")?.({
         query: "SELECT 1",
         parameters: null,
         params: null,
@@ -284,10 +321,17 @@ describe("Performance Tools", () => {
       );
       const wrRes = (await tools.get("sqlite_query_cost")?.({
         query: "SELECT * FROM wr_items WHERE id = ?",
-        values: [1],
+        parameters: [1],
       })) as { success: boolean; cost: number };
       expect(wrRes.success).toBe(true);
       expect(wrRes.cost).toBe(1);
+
+      const wrCmRes = (await codeModeTools.get("sqlite_query_cost")?.({
+        query: "SELECT * FROM wr_items WHERE id = ?",
+        values: [1],
+      })) as { success: boolean; cost: number };
+      expect(wrCmRes.success).toBe(true);
+      expect(wrCmRes.cost).toBe(1);
 
       // 2. Aliased materialized CTE -> same cost as unaliased CTE
       const cteUnaliased = (await tools.get("sqlite_query_cost")?.({
@@ -357,14 +401,28 @@ describe("Performance Tools", () => {
       expect(queryPlanAliasRes.plan[0]?.scanType).toBe("full_scan");
       expect(queryPlanAliasRes.plan[0]?.table).toBe("items");
 
-      // 6. Out-of-range 64-bit BigInt parameter -> VALIDATION_ERROR
-      const bigIntErr = (await tools.get("sqlite_explain_query")?.({
+      // 6. Out-of-range 64-bit BigInt parameter -> VALIDATION_ERROR (and Direct rejects BigInt; Code Mode supports valid BigInt)
+      const directBigIntErr = (await tools.get("sqlite_explain_query")?.({
+        query: "SELECT * FROM items WHERE id = ?",
+        parameters: [1n],
+      })) as { success: boolean; code: string; category: string };
+      expect(directBigIntErr.success).toBe(false);
+      expect(directBigIntErr.code).toBe("VALIDATION_ERROR");
+      expect(directBigIntErr.category).toBe("validation");
+
+      const bigIntErr = (await codeModeTools.get("sqlite_explain_query")?.({
         query: "SELECT * FROM items WHERE id = ?",
         parameters: [9223372036854775808n],
       })) as { success: boolean; code: string; category: string };
       expect(bigIntErr.success).toBe(false);
       expect(bigIntErr.code).toBe("VALIDATION_ERROR");
       expect(bigIntErr.category).toBe("validation");
+
+      const cmValidBigInt = (await codeModeTools.get("sqlite_explain_query")?.({
+        query: "SELECT * FROM items WHERE id = ?",
+        parameters: [9223372036854775807n],
+      })) as { success: boolean };
+      expect(cmValidBigInt.success).toBe(true);
 
       // 7. String literals/comments containing 'FROM constant row' should remain cost 1
       const litConstRes = (await tools.get("sqlite_query_cost")?.({
@@ -378,17 +436,31 @@ describe("Performance Tools", () => {
       expect(commentConstRes.success).toBe(true);
       expect(commentConstRes.cost).toBe(1);
 
-      // 8. Surrogate-safe 1000-char query truncation and JSON-string parameters
+      // 8. Surrogate-safe 1000-char query truncation and Code Mode JSON-string parameters
       const emojiQuery =
         "SELECT '" + "a".repeat(991) + "🚀' FROM items WHERE id = ?";
-      const emojiExplain = (await tools.get("sqlite_explain_query")?.({
+      const directEmojiExplain = (await tools.get("sqlite_explain_query")?.({
+        query: emojiQuery,
+        parameters: [1],
+      })) as { success: boolean; query: string };
+      const directJsonStrErr = (await tools.get("sqlite_explain_query")?.({
+        query: emojiQuery,
+        parameters: "[1]",
+      })) as { success: boolean; code: string };
+      const emojiExplain = (await codeModeTools.get("sqlite_explain_query")?.({
         query: emojiQuery,
         parameters: "[1]",
       })) as { success: boolean; query: string };
-      const emojiCost = (await tools.get("sqlite_query_cost")?.({
+      const emojiCost = (await codeModeTools.get("sqlite_query_cost")?.({
         query: emojiQuery.replace("?", ":id"),
         params: '{"id": 1}',
       })) as { success: boolean; query: string };
+      expect(directEmojiExplain.success).toBe(true);
+      expect(directEmojiExplain.query).toBe(
+        "SELECT '" + "a".repeat(991) + "...",
+      );
+      expect(directJsonStrErr.success).toBe(false);
+      expect(directJsonStrErr.code).toBe("VALIDATION_ERROR");
       expect(emojiExplain.success).toBe(true);
       expect(emojiExplain.query).toBe(
         "SELECT '" + "a".repeat(991) + "...",
@@ -424,10 +496,16 @@ describe("Performance Tools", () => {
       const cmEmptyFirstWithOpts = await explainFn("", { query: "SELECT 1" });
       const cmOptsFirstStrSecond = await costFn({ parameters: [1] }, "SELECT * FROM items WHERE id = ?");
       const cmNullFirstStrSecond = await costFn(null, "SELECT * FROM items WHERE id = 1");
-      const quotedEmptyWithSql = (await tools.get("sqlite_explain_query")?.({
+      const directQuotedEmptyErr = (await tools.get("sqlite_explain_query")?.({
+        query: '""', sql: "SELECT * FROM items WHERE id = ?", parameters: [], params: [1],
+      })) as { success: boolean; code: string };
+      const directEmptyObjParamsErr = (await tools.get("sqlite_query_cost")?.({
+        query: "SELECT * FROM items WHERE id = :id", parameters: {}, params: { id: 1 },
+      })) as { success: boolean; code: string };
+      const quotedEmptyWithSql = (await codeModeTools.get("sqlite_explain_query")?.({
         query: '""', sql: "SELECT * FROM items WHERE id = ?", parameters: [], params: [1],
       })) as { success: boolean };
-      const emptyObjParamsWithAlias = (await tools.get("sqlite_query_cost")?.({
+      const emptyObjParamsWithAlias = (await codeModeTools.get("sqlite_query_cost")?.({
         query: "SELECT * FROM items WHERE id = :id", parameters: {}, params: { id: 1 },
       })) as { success: boolean; cost: number };
       const valuesAliasCost = (await tools.get("sqlite_query_cost")?.({
@@ -436,6 +514,10 @@ describe("Performance Tools", () => {
       const subqAliasPlan = (await tools.get("sqlite_query_plan")?.({
         sql: 'SELECT * FROM items AS "subquery 1"',
       })) as { success: boolean; analysis: { fullScans: string[] }; plan: { table?: string }[] };
+      expect(directQuotedEmptyErr.success).toBe(false);
+      expect(directQuotedEmptyErr.code).toBe("VALIDATION_ERROR");
+      expect(directEmptyObjParamsErr.success).toBe(false);
+      expect(directEmptyObjParamsErr.code).toBe("PARAMETER_MISMATCH");
       expect(cmQuotedIdent.success).toBe(true);
       expect(cmDashLiteral.success).toBe(true);
       expect(cmDashLiteral.cost).toBe(1);

@@ -1,8 +1,9 @@
 /**
  * Performance Part 1 Tools Tests
  *
- * End-to-end MCP protocol (`McpServer` + `InMemoryTransport`) and schema
- * contract tests for `sqlite_explain_query` and `sqlite_query_cost`.
+ * End-to-end MCP protocol (`McpServer` + `InMemoryTransport`), Dual-Schema
+ * contract, Direct MCP vs Code Mode isolation, and Native/WASM parity tests
+ * for `sqlite_explain_query` and `sqlite_query_cost`.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
@@ -12,17 +13,27 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   ExplainQuerySchema,
+  ExplainQueryDirectPostPreprocessSchema,
   ExplainQueryValidationSchema,
+  ExplainQueryCodeModeValidationSchema,
   QueryCostSchema,
+  QueryCostDirectPostPreprocessSchema,
   QueryCostValidationSchema,
+  QueryCostCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/performance.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+
+type BackendKind = "native" | "wasm";
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -46,10 +57,42 @@ function extractToolPayload(
   return {};
 }
 
+async function seedPerfPart1Db(adapter: {
+  executeWriteQuery: (sql: string) => Promise<unknown>;
+}): Promise<void> {
+  await adapter.executeWriteQuery(
+    "CREATE TABLE items (id INTEGER PRIMARY KEY, category TEXT, val REAL)",
+  );
+  await adapter.executeWriteQuery(
+    "CREATE INDEX idx_items_category_val ON items(category, val)",
+  );
+  await adapter.executeWriteQuery(
+    "INSERT INTO items (category, val) VALUES ('A', 10), ('A', 25), ('B', 50)",
+  );
+  await adapter.executeWriteQuery(
+    "CREATE TABLE wr_items (code TEXT PRIMARY KEY, qty INTEGER) WITHOUT ROWID",
+  );
+  await adapter.executeWriteQuery(
+    "INSERT INTO wr_items (code, qty) VALUES ('k1', 7), ('k2', 9)",
+  );
+}
+
+function performanceGroupFilter() {
+  return {
+    raw: "performance,-codemode",
+    rules: [{ type: "exclude" as const, target: "codemode", isGroup: true }],
+    enabledGroups: new Set(["performance"]),
+    excludedTools: new Set<string>(),
+    includedTools: new Set<string>(),
+  };
+}
+
 describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", () => {
   let adapter: TestAdapter;
   let mcpServer: McpServer;
   let client: Client;
+  let directTools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -58,25 +101,20 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
       connectionString: ":memory:",
     });
 
-    await adapter.executeWriteQuery(
-      "CREATE TABLE items (id INTEGER PRIMARY KEY, category TEXT, val REAL)",
-    );
-    await adapter.executeWriteQuery(
-      "CREATE INDEX idx_items_category_val ON items(category, val)",
-    );
-    await adapter.executeWriteQuery(
-      "INSERT INTO items (category, val) VALUES ('A', 10), ('A', 25), ('B', 50)",
-    );
+    await seedPerfPart1Db(adapter);
+
+    directTools = new Map();
+    codeModeTools = new Map();
+    const directCtx = { scopes: ["read", "write", "admin"] };
+    const codeModeCtx = { ...directCtx, isCodeMode: true };
+    for (const def of adapter.getToolDefinitions()) {
+      directTools.set(def.name, (p) => def.handler(p, directCtx as never));
+      codeModeTools.set(def.name, (p) => def.handler(p, codeModeCtx as never));
+    }
 
     mcpServer = new McpServer({ name: "test-perf-part1", version: "1.0.0" });
     applyErrorPatch(mcpServer);
-    adapter.registerTools(mcpServer, {
-      raw: "performance,-codemode",
-      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
-      enabledGroups: new Set(["performance"]),
-      excludedTools: new Set(),
-      includedTools: new Set(),
-    });
+    adapter.registerTools(mcpServer, performanceGroupFilter());
 
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
@@ -115,11 +153,13 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
     }
   }
 
-  it("should expose full MCP JSON Schema properties and additionalProperties: false without requiring query when aliases exist", async () => {
+  it("should expose full MCP JSON Schema properties and additionalProperties: false without Code Mode coercers", async () => {
     expect(ExplainQuerySchema._zod.def.type).toBe("object");
     expect(QueryCostSchema._zod.def.type).toBe("object");
-    expect(ExplainQueryValidationSchema._zod.def.type).toBe("object");
-    expect(QueryCostValidationSchema._zod.def.type).toBe("object");
+    expect(ExplainQueryDirectPostPreprocessSchema._zod.def.type).toBe(
+      "object",
+    );
+    expect(QueryCostDirectPostPreprocessSchema._zod.def.type).toBe("object");
 
     for (const schema of [ExplainQuerySchema, QueryCostSchema]) {
       const jsonSchema = z.toJSONSchema(schema, { io: "input" });
@@ -139,7 +179,40 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
       expect(
         Object.prototype.hasOwnProperty.call(parsedOnce, "query"),
       ).toBe(false);
+
+      // Registration schema must NOT coerce JSON strings, Sets, Maps, or TypedArrays
+      for (const nonLiteralParams of [
+        "[1]",
+        '{"id": 1}',
+        new Set([1]),
+        new Map([["id", 1]]),
+        new Int32Array([1]),
+      ]) {
+        expect(() =>
+          schema.parse({ query: "SELECT 1", parameters: nonLiteralParams }),
+        ).toThrow();
+        expect(() =>
+          schema.parse({ query: "SELECT 1", params: nonLiteralParams }),
+        ).toThrow();
+      }
     }
+
+    expect(ExplainQueryValidationSchema.parse(undefined)).toEqual({});
+    expect(QueryCostValidationSchema.parse(undefined)).toEqual({});
+    expect(
+      ExplainQueryCodeModeValidationSchema.parse(
+        new Map<string, unknown>([
+          ["q", "SELECT 1"],
+          ["values", "[1]"],
+        ]),
+      ),
+    ).toEqual({ query: "SELECT 1", parameters: [1] });
+    expect(
+      QueryCostCodeModeValidationSchema.parse({
+        sql_query: "SELECT 1",
+        query_params: new Set([1]),
+      }),
+    ).toEqual({ query: "SELECT 1", parameters: [1] });
 
     const listed = await client.listTools();
     for (const toolName of ["sqlite_explain_query", "sqlite_query_cost"]) {
@@ -209,6 +282,20 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
     const costStmtPayload = extractToolPayload(costStmtRes);
     expect(costStmtPayload["success"]).toBe(true);
     expect(costStmtPayload["cost"]).toBe(1);
+
+    // Empty `query: ""` falls back to `sql` in Direct MCP, matching sqlite_query_plan
+    const emptyQueryFallback = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_query_cost",
+        arguments: {
+          query: "",
+          sql: "SELECT * FROM wr_items WHERE code = ?",
+          parameters: ["k1"],
+        },
+      }),
+    );
+    expect(emptyQueryFallback["success"]).toBe(true);
+    expect(emptyQueryFallback["cost"]).toBe(1);
   });
 
   it("should explain DML queries without mutating database state", async () => {
@@ -282,8 +369,8 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
     }
 
     // Direct handler undefined input fallback
-    const toolDefs = adapter.getToolDefinitions();
     const ctx = { timestamp: new Date(), requestId: "undef-check" };
+    const toolDefs = adapter.getToolDefinitions();
     for (const toolName of ["sqlite_explain_query", "sqlite_query_cost"]) {
       const def = toolDefs.find((t) => t.name === toolName);
       expect(def).toBeDefined();
@@ -297,23 +384,380 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
       const invalidCases: Record<string, unknown>[] = [
         { query: 123 },
         { query: "SELECT 1", parameters: 42 },
+        { query: "SELECT * FROM items WHERE id = ?", parameters: "[1]" },
       ];
       for (const args of invalidCases) {
         const result = await client.callTool({
           name: toolName,
           arguments: args,
         });
-        const firstContent = Array.isArray(result.content)
-          ? result.content[0]
-          : undefined;
-        const text =
-          isRecord(firstContent) && typeof firstContent["text"] === "string"
-            ? firstContent["text"]
-            : "";
-        const parsed: unknown = JSON.parse(text);
-        expect(isRecord(parsed) && parsed["success"]).toBe(false);
-        expect(isRecord(parsed) && parsed["code"]).toBe("VALIDATION_ERROR");
+        const payload = extractToolPayload(result);
+        expect(payload["success"]).toBe(false);
+        expect(payload["code"]).toBe("VALIDATION_ERROR");
       }
     }
   });
+
+  it("should gate undocumented aliases, coercions, and dirty containers behind isCodeMode: true", async () => {
+    const symObj: Record<PropertyKey, unknown> = {
+      query: "SELECT 1",
+      [Symbol("dirty")]: true,
+    };
+    const protoObj: Record<string, unknown> = { query: "SELECT 1" };
+    Object.defineProperty(protoObj, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+    });
+    const ctorObj: Record<string, unknown> = { query: "SELECT 1" };
+    Object.defineProperty(ctorObj, "constructor", {
+      value: "bad",
+      enumerable: true,
+    });
+    const dirtyArr: unknown[] = [1];
+    Object.defineProperty(dirtyArr, "extra", { value: true, enumerable: true });
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["self"] = cyclicObj;
+
+    for (const toolName of ["sqlite_explain_query", "sqlite_query_cost"]) {
+      // Undocumented aliases and coercions rejected in Direct MCP over wire
+      for (const badMcpArgs of [
+        { q: "SELECT 1" },
+        { sqlQuery: "SELECT 1" },
+        { sql_query: "SELECT 1" },
+        { query: "SELECT * FROM items WHERE id = ?", values: [1] },
+        { query: "SELECT * FROM items WHERE id = ?", args: [1] },
+        { query: "SELECT * FROM items WHERE id = ?", queryParams: [1] },
+        { query: "SELECT * FROM items WHERE id = ?", query_params: [1] },
+        { query: "SELECT * FROM items WHERE id = ?", parameters: "[1]" },
+        { query: "SELECT * FROM items WHERE id = :id", params: '{"id": 1}' },
+        { query: ["SELECT 1"] },
+        { query: "   ", sql: "SELECT 1" },
+        { query: '""', sql: "SELECT 1" },
+      ]) {
+        const res = extractToolPayload(
+          await client.callTool({
+            name: toolName,
+            arguments: badMcpArgs,
+          }),
+        );
+        expect(res["success"], `${toolName} wire: ${JSON.stringify(badMcpArgs)}`).toBe(
+          false,
+        );
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
+
+      // Direct MCP does not override explicit empty `parameters: []` or `{}` with `params`
+      const explicitEmptyArr = extractToolPayload(
+        await client.callTool({
+          name: toolName,
+          arguments: {
+            query: "SELECT * FROM items WHERE id = ?",
+            parameters: [],
+            params: [1],
+          },
+        }),
+      );
+      expect(explicitEmptyArr["success"]).toBe(false);
+      expect(explicitEmptyArr["code"]).toBe("PARAMETER_MISMATCH");
+
+      const explicitEmptyObj = extractToolPayload(
+        await client.callTool({
+          name: toolName,
+          arguments: {
+            query: "SELECT * FROM items WHERE id = :id",
+            parameters: {},
+            params: { id: 1 },
+          },
+        }),
+      );
+      expect(explicitEmptyObj["success"]).toBe(false);
+      expect(explicitEmptyObj["code"]).toBe("PARAMETER_MISMATCH");
+
+      // Direct handler rejects non-plain objects, containers, Symbols, __proto__, BigInt, NaN, and cycles
+      for (const dirtyInput of [
+        null,
+        "SELECT 1",
+        ["SELECT 1"],
+        new Set(["SELECT 1"]),
+        new Map([["query", "SELECT 1"]]),
+        new Date(),
+        /SELECT/,
+        new Uint8Array([1]),
+        new Error("boom"),
+        new URL("https://example.com"),
+        Object.create({ query: "SELECT 1" }),
+        { query: "SELECT 1", parameters: new Set([1]) },
+        { query: "SELECT 1", parameters: new Map([["id", 1]]) },
+        { query: "SELECT 1", parameters: new Int32Array([1]) },
+        { query: "SELECT 1", parameters: [1n] },
+        { query: "SELECT 1", parameters: [Number.NaN] },
+        { query: "SELECT 1", parameters: [Number.POSITIVE_INFINITY] },
+        { query: "SELECT 1", parameters: dirtyArr },
+        { query: "SELECT 1", parameters: cyclicArr },
+        { query: "SELECT 1", parameters: cyclicObj },
+        symObj,
+        protoObj,
+        ctorObj,
+      ]) {
+        const res = (await directTools.get(toolName)?.(
+          dirtyInput,
+        )) as Record<string, unknown>;
+        expect(res["success"], `${toolName} direct dirty`).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+      }
+
+      // Dirty containers rejected in Code Mode too
+      const dirtyMap = new Map<string, unknown>([["query", "SELECT 1"]]);
+      Object.defineProperty(dirtyMap, "extra", { value: 1, enumerable: true });
+      const dirtySet = new Set(["SELECT 1"]);
+      Object.defineProperty(dirtySet, "extra", { value: 1, enumerable: true });
+      for (const badCmInput of [
+        new Date(),
+        dirtyMap,
+        { query: dirtySet },
+        { query: "SELECT 1", parameters: dirtyArr },
+        { query: "SELECT 1", parameters: dirtySet },
+        new Map<string, unknown>([["__proto__", "SELECT 1"]]),
+        symObj,
+        protoObj,
+        ctorObj,
+      ]) {
+        const cmErr = (await codeModeTools.get(toolName)?.(
+          badCmInput,
+        )) as Record<string, unknown>;
+        expect(cmErr["success"], `${toolName} cm dirty`).toBe(false);
+        expect(cmErr["code"]).toBe("VALIDATION_ERROR");
+      }
+
+      // Code Mode parity: Map, Set, TypedArray, JSON string, aliases, and blank/empty overrides
+      for (const validCmInput of [
+        { q: "SELECT * FROM items WHERE id = ?", values: [1] },
+        { sqlQuery: "SELECT * FROM items WHERE id = ?", args: new Set([1]) },
+        {
+          sql_query: "SELECT * FROM items WHERE id = ?",
+          query_params: new Int32Array([1]),
+        },
+        {
+          query: '""',
+          sql: "SELECT * FROM items WHERE id = ?",
+          parameters: [],
+          params: "[1]",
+        },
+        new Map<string, unknown>([
+          ["query", "   "],
+          ["statement", "SELECT * FROM items WHERE id = :id"],
+          ["queryParams", new Map([["id", 1]])],
+        ]),
+        { query: ["SELECT 1"] },
+        { query: new Set(["SELECT 1"]) },
+      ]) {
+        const cmOk = (await codeModeTools.get(toolName)?.(
+          validCmInput,
+        )) as Record<string, unknown>;
+        expect(cmOk["success"], `${toolName} cm valid`).toBe(true);
+      }
+    }
+
+    // createSqliteApi parity including method aliases
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "perf-part1-cm-api",
+      scopes: ["read", "write", "admin"],
+    });
+    const explainAlias = api.performance["explain"] as (
+      ...a: unknown[]
+    ) => Promise<{ success: boolean }>;
+    const planAlias = api.performance["plan"] as (
+      ...a: unknown[]
+    ) => Promise<{ success: boolean }>;
+    const costAlias = api.performance["cost"] as (
+      ...a: unknown[]
+    ) => Promise<{ success: boolean; cost: number }>;
+
+    expect(
+      (await explainAlias("SELECT * FROM items WHERE id = ?", 1)).success,
+    ).toBe(true);
+    expect(
+      (await planAlias("SELECT * FROM items WHERE category = ?", "A")).success,
+    ).toBe(true);
+    const costRes = await costAlias("SELECT * FROM items WHERE id = ?", 1);
+    expect(costRes.success).toBe(true);
+    expect(costRes.cost).toBe(1);
+  });
+
+  it("should return DB_NOT_CONNECTED when adapter is disconnected", async () => {
+    await adapter.disconnect();
+    for (const toolName of ["sqlite_explain_query", "sqlite_query_cost"]) {
+      const res = (await directTools.get(toolName)?.({
+        query: "SELECT 1",
+      })) as Record<string, unknown>;
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("DB_NOT_CONNECTED");
+      expect(res["category"]).toBe("connection");
+    }
+  });
 });
+
+describe.each<BackendKind>(["native", "wasm"])(
+  "Performance Tools Part 1 E2E MCP + Code Mode Parity (%s)",
+  (backend) => {
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    it("executes explain_query and query_cost consistently across Direct MCP and Code Mode", async () => {
+      const adapter: SqliteAdapterType =
+        backend === "native"
+          ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+          : new SqliteAdapter();
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      try {
+        await seedPerfPart1Db(adapter);
+
+        const server = new McpServer({
+          name: `perf1-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(server);
+        adapter.registerTools(server, performanceGroupFilter());
+
+        const client = new Client({ name: "perf1-parity", version: "1.0.0" });
+        const [ct, st] = InMemoryTransport.createLinkedPair();
+        await Promise.all([server.connect(st), client.connect(ct)]);
+
+        try {
+          // Covering index search (cost 5), PK search (cost 1), WITHOUT ROWID PK (cost 1), full scan (cost 1000)
+          const coveringCost = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_query_cost",
+              arguments: {
+                query:
+                  "SELECT category, val FROM items WHERE category = ? AND val > ?",
+                parameters: ["A", 5],
+              },
+            }),
+          );
+          expect(coveringCost["success"]).toBe(true);
+          expect(coveringCost["cost"]).toBe(5);
+
+          const pkExplain = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_explain_query",
+              arguments: {
+                sql: "SELECT * FROM items WHERE id = ?",
+                params: [1],
+              },
+            }),
+          );
+          expect(pkExplain["success"]).toBe(true);
+          expect(Array.isArray(pkExplain["plan"])).toBe(true);
+
+          const worCost = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_query_cost",
+              arguments: {
+                statement: "SELECT * FROM wr_items WHERE code = :code",
+                parameters: { code: "k1" },
+              },
+            }),
+          );
+          expect(worCost["success"]).toBe(true);
+          expect(worCost["cost"]).toBe(1);
+
+          const fullScanCost = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_query_cost",
+              arguments: {
+                query: "SELECT * FROM items ORDER BY val DESC",
+              },
+            }),
+          );
+          expect(fullScanCost["success"]).toBe(true);
+          expect(Number(fullScanCost["cost"])).toBeGreaterThanOrEqual(1000);
+
+          const valuesCost = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_query_cost",
+              arguments: { query: "VALUES (1, 'x'), (2, 'y')" },
+            }),
+          );
+          expect(valuesCost["success"]).toBe(true);
+          expect(valuesCost["cost"]).toBe(2);
+
+          // DML does not mutate
+          const dmlExplain = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_explain_query",
+              arguments: { query: "DELETE FROM items WHERE id = 1" },
+            }),
+          );
+          expect(dmlExplain["success"]).toBe(true);
+          const countAfter = await adapter.executeReadQuery(
+            "SELECT COUNT(*) AS cnt FROM items",
+          );
+          expect(countAfter.rows?.[0]?.["cnt"]).toBe(3);
+
+          // Structured errors
+          for (const [args, expectedCode] of [
+            [{ query: "CREATE TABLE t (a INT)" }, "VALIDATION_ERROR"],
+            [{ query: "SELECT 1; DROP TABLE items" }, "DB_DANGEROUS_PATTERN"],
+            [{ query: "SELECT * FROM missing_tbl" }, "TABLE_NOT_FOUND"],
+            [{ query: "SELECT missing_col FROM items" }, "COLUMN_NOT_FOUND"],
+            [
+              { query: "SELECT * FROM items WHERE id = ?", parameters: [1, 2] },
+              backend === "native" ? "PARAMETER_MISMATCH" : "DB_QUERY_FAILED",
+            ],
+            [
+              { query: "SELECT * FROM items WHERE id = ?", parameters: "[1]" },
+              "VALIDATION_ERROR",
+            ],
+          ] as const) {
+            const errPayload = extractToolPayload(
+              await client.callTool({
+                name: "sqlite_explain_query",
+                arguments: args,
+              }),
+            );
+            expect(errPayload["success"]).toBe(false);
+            expect(errPayload["code"]).toBe(expectedCode);
+          }
+
+          // Code Mode parity
+          const api = createSqliteApi(adapter.getToolDefinitions(), {
+            scopes: ["read", "write", "admin"],
+            timestamp: new Date(),
+            requestId: `perf1-${backend}-cm`,
+          });
+          const explainFn = api.performance["explainQuery"] as (
+            ...a: unknown[]
+          ) => Promise<{ success: boolean; plan: unknown[] }>;
+          const costFn = api.performance["queryCost"] as (
+            ...a: unknown[]
+          ) => Promise<{ success: boolean; cost: number }>;
+
+          const cmExplain = await explainFn(
+            "WITH cte AS (SELECT * FROM items) SELECT * FROM cte WHERE id = ?",
+            1,
+          );
+          expect(cmExplain.success).toBe(true);
+          expect(cmExplain.plan.length).toBeGreaterThan(0);
+
+          const cmCost = await costFn(
+            "SELECT * FROM wr_items WHERE code = :code",
+            { code: "k1" },
+          );
+          expect(cmCost.success).toBe(true);
+          expect(cmCost.cost).toBe(1);
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      } finally {
+        await adapter.disconnect();
+      }
+    });
+  },
+);

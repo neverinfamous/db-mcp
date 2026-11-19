@@ -1,56 +1,18 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
+  coerceExplainCodeModeBindParams,
+  coerceExplainCodeModeString,
+  preprocessExplainCodeModeInput,
+  preprocessExplainDirectInput,
+} from "./explain-preprocess.js";
+import {
   preprocessIndexHitRateDirectParams,
   unwrapIndexHitRateInput,
 } from "./index-hit-rate-preprocess.js";
 
 export const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
-
-export const coerceBindParams = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    return Array.from(val as Iterable<unknown>);
-  }
-  if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
-    return Object.fromEntries(val as Iterable<[unknown, unknown]>);
-  }
-  if (
-    ArrayBuffer.isView(val) &&
-    !(val instanceof DataView) &&
-    !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
-    !(val instanceof Uint8Array)
-  ) {
-    return Array.from(val as unknown as ArrayLike<unknown>);
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (
-      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
-      (trimmed.startsWith("{") && trimmed.endsWith("}"))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (
-          Array.isArray(parsed) ||
-          (typeof parsed === "object" && parsed !== null)
-        ) {
-          return parsed;
-        }
-      } catch {
-        // Leave as original string so Zod rejects invalid JSON string for parameters
-      }
-    }
-  }
-  return val;
-};
 
 export const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
@@ -194,8 +156,8 @@ export const coerceBoolean = (val: unknown): unknown => {
 // =============================================================================
 
 // [INVARIANT]: Keep top-level registration schemas as pure .strict() ZodObjects with zero .default(...)
-// so McpServer.normalizeObjectSchema() preserves properties, additionalProperties: false, and alias payloads in tools/list.
-// Companion *ValidationSchema exports apply handler-side defaults after alias normalization.
+// or Code Mode coercers so McpServer.normalizeObjectSchema() preserves properties, additionalProperties: false,
+// and alias payloads in tools/list while Direct MCP validates literal inputs strictly.
 export const ExplainQuerySchema = z
   .object({
     query: z
@@ -209,7 +171,7 @@ export const ExplainQuerySchema = z
       .describe("Alias for query"),
     parameters: z
       .preprocess(
-        coerceBindParams,
+        nullToUndefined,
         z
           .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
           .optional(),
@@ -217,7 +179,7 @@ export const ExplainQuerySchema = z
       .describe("Optional parameters for the query"),
     params: z
       .preprocess(
-        coerceBindParams,
+        nullToUndefined,
         z
           .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
           .optional(),
@@ -226,11 +188,65 @@ export const ExplainQuerySchema = z
   })
   .strict();
 
-export const ExplainQueryValidationSchema = ExplainQuerySchema.extend({
-  query: z
-    .preprocess(nullToUndefined, z.string().default(""))
-    .describe("The SQL query to explain"),
-}).strict();
+/** Strict Direct MCP post-preprocessing schema for `sqlite_explain_query`. */
+export const ExplainQueryDirectPostPreprocessSchema = z
+  .object({
+    query: z.string().optional().describe("The SQL query to explain"),
+    sql: z.string().optional().describe("Alias for query"),
+    statement: z.string().optional().describe("Alias for query"),
+    parameters: z
+      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+      .optional()
+      .describe("Optional parameters for the query"),
+    params: z
+      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+      .optional()
+      .describe("Alias for parameters"),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_explain_query`. */
+export const ExplainQueryValidationSchema = z.preprocess(
+  preprocessExplainDirectInput,
+  ExplainQueryDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_explain_query`. */
+export const ExplainQueryCodeModePostPreprocessSchema = z
+  .object({
+    query: z
+      .preprocess(coerceExplainCodeModeString, z.string().optional())
+      .describe("The SQL query to explain"),
+    sql: z
+      .preprocess(coerceExplainCodeModeString, z.string().optional())
+      .describe("Alias for query"),
+    statement: z
+      .preprocess(coerceExplainCodeModeString, z.string().optional())
+      .describe("Alias for query"),
+    parameters: z
+      .preprocess(
+        coerceExplainCodeModeBindParams,
+        z
+          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+          .optional(),
+      )
+      .describe("Optional parameters for the query"),
+    params: z
+      .preprocess(
+        coerceExplainCodeModeBindParams,
+        z
+          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+          .optional(),
+      )
+      .describe("Alias for parameters"),
+  })
+  .strict();
+
+/** Code Mode handler-side validation schema for `sqlite_explain_query`. */
+export const ExplainQueryCodeModeValidationSchema = z.preprocess(
+  preprocessExplainCodeModeInput,
+  ExplainQueryCodeModePostPreprocessSchema,
+);
 export type ExplainQueryInput = z.infer<typeof ExplainQueryValidationSchema>;
 
 export const QueryCostSchema = z
@@ -246,7 +262,7 @@ export const QueryCostSchema = z
       .describe("Alias for query"),
     parameters: z
       .preprocess(
-        coerceBindParams,
+        nullToUndefined,
         z
           .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
           .optional(),
@@ -254,7 +270,7 @@ export const QueryCostSchema = z
       .describe("Optional parameters for the query"),
     params: z
       .preprocess(
-        coerceBindParams,
+        nullToUndefined,
         z
           .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
           .optional(),
@@ -263,11 +279,65 @@ export const QueryCostSchema = z
   })
   .strict();
 
-export const QueryCostValidationSchema = QueryCostSchema.extend({
-  query: z
-    .preprocess(nullToUndefined, z.string().default(""))
-    .describe("The SQL query to estimate cost for"),
-}).strict();
+/** Strict Direct MCP post-preprocessing schema for `sqlite_query_cost`. */
+export const QueryCostDirectPostPreprocessSchema = z
+  .object({
+    query: z.string().optional().describe("The SQL query to estimate cost for"),
+    sql: z.string().optional().describe("Alias for query"),
+    statement: z.string().optional().describe("Alias for query"),
+    parameters: z
+      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+      .optional()
+      .describe("Optional parameters for the query"),
+    params: z
+      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+      .optional()
+      .describe("Alias for parameters"),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_query_cost`. */
+export const QueryCostValidationSchema = z.preprocess(
+  preprocessExplainDirectInput,
+  QueryCostDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_query_cost`. */
+export const QueryCostCodeModePostPreprocessSchema = z
+  .object({
+    query: z
+      .preprocess(coerceExplainCodeModeString, z.string().optional())
+      .describe("The SQL query to estimate cost for"),
+    sql: z
+      .preprocess(coerceExplainCodeModeString, z.string().optional())
+      .describe("Alias for query"),
+    statement: z
+      .preprocess(coerceExplainCodeModeString, z.string().optional())
+      .describe("Alias for query"),
+    parameters: z
+      .preprocess(
+        coerceExplainCodeModeBindParams,
+        z
+          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+          .optional(),
+      )
+      .describe("Optional parameters for the query"),
+    params: z
+      .preprocess(
+        coerceExplainCodeModeBindParams,
+        z
+          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+          .optional(),
+      )
+      .describe("Alias for parameters"),
+  })
+  .strict();
+
+/** Code Mode handler-side validation schema for `sqlite_query_cost`. */
+export const QueryCostCodeModeValidationSchema = z.preprocess(
+  preprocessExplainCodeModeInput,
+  QueryCostCodeModePostPreprocessSchema,
+);
 export type QueryCostInput = z.infer<typeof QueryCostValidationSchema>;
 
 // [INVARIANT] Keep registration schema as top-level ZodObject (.strict()) so

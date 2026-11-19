@@ -2,14 +2,16 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
-import { resolveAliasesMoved } from "../../types.js";
 import {
   PerformanceExplainQueryOutputSchema,
   PerformanceQueryCostOutputSchema,
   ExplainQuerySchema,
   ExplainQueryValidationSchema,
+  ExplainQueryCodeModeValidationSchema,
+  type ExplainQueryInput,
   QueryCostSchema,
   QueryCostValidationSchema,
+  QueryCostCodeModeValidationSchema,
 } from "../../schemas/performance.js";
 import {
   stripLeadingExplainAndComments,
@@ -20,7 +22,6 @@ import {
   extractExplainTargetAndIndex,
   resolveTableAliasFromSql,
 } from "../introspection/diagnostics/helpers.js";
-import { mapStrictAliases } from "../introspection/graph/helpers.js";
 
 function truncateQuerySurrogateSafe(
   str: string,
@@ -46,21 +47,67 @@ function cleanAndNormalizeExplainSql(rawSql: string): string {
   return stripped;
 }
 
-function normalizeExplainParams(params: unknown): unknown {
-  const mapped = mapStrictAliases(params === undefined ? {} : params, {
-    q: "query",
-    sqlQuery: "query",
-    sql_query: "query",
-    values: "parameters",
-    args: "parameters",
-    queryParams: "parameters",
-    query_params: "parameters",
-  });
-  return resolveAliasesMoved(mapped, {
-    sql: "query",
-    statement: "query",
-    params: "parameters",
-  });
+type PreparedExplainResult =
+  | {
+      ok: true;
+      displayQuery: string;
+      cleanSql: string;
+      planRows: Record<string, unknown>[];
+    }
+  | {
+      ok: false;
+      errorResponse: ReturnType<typeof formatHandlerError>;
+    };
+
+async function executeExplainPlan(
+  adapter: SqliteAdapter,
+  input: ExplainQueryInput,
+  isCodeMode: boolean,
+  emptyMessage: string,
+  nonExplainableVerb: string,
+): Promise<PreparedExplainResult> {
+  const rawQuery = isCodeMode
+    ? (input.query ?? "")
+    : input.query !== undefined && input.query !== ""
+      ? input.query
+      : input.sql !== undefined && input.sql !== ""
+        ? input.sql
+        : input.statement !== undefined && input.statement !== ""
+          ? input.statement
+          : "";
+  const rawParameters = isCodeMode
+    ? input.parameters
+    : (input.parameters ?? input.params);
+
+  const cleanSql = cleanAndNormalizeExplainSql(rawQuery);
+  if (cleanSql.length === 0) {
+    return {
+      ok: false,
+      errorResponse: formatHandlerError(new ValidationError(emptyMessage)),
+    };
+  }
+
+  if (!isExplainableQuery(cleanSql)) {
+    return {
+      ok: false,
+      errorResponse: formatHandlerError(
+        new ValidationError(
+          `Only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be ${nonExplainableVerb}. Received: ${truncateQuerySurrogateSafe(cleanSql, 20)}`,
+        ),
+      ),
+    };
+  }
+
+  const result = await adapter.executeReadQuery(
+    `EXPLAIN QUERY PLAN ${cleanSql}`,
+    rawParameters,
+  );
+  return {
+    ok: true,
+    displayQuery: truncateQuerySurrogateSafe(rawQuery, 1000, "..."),
+    cleanSql,
+    planRows: result.rows ?? [],
+  };
 }
 
 export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
@@ -72,39 +119,30 @@ export function createExplainQueryTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: PerformanceExplainQueryOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Explain Query"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = ExplainQueryValidationSchema.parse(
-          normalizeExplainParams(params),
+        // [INVARIANT] Gate Code Mode alias/container/JSON-string/blank-override heuristics
+        // behind context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? ExplainQueryCodeModeValidationSchema.parse(params)
+          : ExplainQueryValidationSchema.parse(params);
+
+        const prepared = await executeExplainPlan(
+          adapter,
+          input,
+          isCodeMode,
+          "Query cannot be empty. Provide a valid SQL statement to explain.",
+          "explained",
         );
-
-        const cleanSql = cleanAndNormalizeExplainSql(input.query);
-        if (cleanSql.length === 0) {
-          return formatHandlerError(
-            new ValidationError(
-              "Query cannot be empty. Provide a valid SQL statement to explain.",
-            ),
-          );
+        if (!prepared.ok) {
+          return prepared.errorResponse;
         }
-
-        if (!isExplainableQuery(cleanSql)) {
-          return formatHandlerError(
-            new ValidationError(
-              `Only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be explained. Received: ${truncateQuerySurrogateSafe(cleanSql, 20)}`,
-            ),
-          );
-        }
-
-        // Use EXPLAIN QUERY PLAN
-        const result = await adapter.executeReadQuery(
-          `EXPLAIN QUERY PLAN ${cleanSql}`,
-          input.parameters,
-        );
 
         return {
           success: true,
-          query: truncateQuerySurrogateSafe(input.query, 1000, "..."),
-          plan: result.rows ?? [],
+          query: prepared.displayQuery,
+          plan: prepared.planRows,
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -123,35 +161,27 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: PerformanceQueryCostOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Query Cost"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
       try {
-        const input = QueryCostValidationSchema.parse(
-          normalizeExplainParams(params),
-        );
+        // [INVARIANT] Gate Code Mode alias/container/JSON-string/blank-override heuristics
+        // behind context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+        const isCodeMode = context.isCodeMode === true;
+        const input = isCodeMode
+          ? QueryCostCodeModeValidationSchema.parse(params)
+          : QueryCostValidationSchema.parse(params);
 
-        const cleanSql = cleanAndNormalizeExplainSql(input.query);
-        if (cleanSql.length === 0) {
-          return formatHandlerError(
-            new ValidationError(
-              "Query cannot be empty. Provide a valid SQL statement to estimate cost.",
-            ),
-          );
+        const prepared = await executeExplainPlan(
+          adapter,
+          input,
+          isCodeMode,
+          "Query cannot be empty. Provide a valid SQL statement to estimate cost.",
+          "analyzed for cost",
+        );
+        if (!prepared.ok) {
+          return prepared.errorResponse;
         }
 
-        if (!isExplainableQuery(cleanSql)) {
-          return formatHandlerError(
-            new ValidationError(
-              `Only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be analyzed for cost. Received: ${truncateQuerySurrogateSafe(cleanSql, 20)}`,
-            ),
-          );
-        }
-
-        // Use EXPLAIN QUERY PLAN
-        const result = await adapter.executeReadQuery(
-          `EXPLAIN QUERY PLAN ${cleanSql}`,
-          input.parameters,
-        );
-        const planRows = result.rows ?? [];
+        const { displayQuery, cleanSql, planRows } = prepared;
         const localSyntheticTables = collectLocalSyntheticTables(planRows);
         const dynamicSyntheticTables = collectLocalSyntheticTables(
           planRows,
@@ -271,7 +301,7 @@ export function createQueryCostTool(adapter: SqliteAdapter): ToolDefinition {
 
         return {
           success: true,
-          query: truncateQuerySurrogateSafe(input.query, 1000, "..."),
+          query: displayQuery,
           estimatedRows: 0, // SQLite explain doesn't return estimated rows by default
           cost,
           plan: planRows,
