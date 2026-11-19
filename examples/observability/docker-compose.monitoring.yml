@@ -39,7 +39,7 @@ services:
       com.datadoghq.ad.init_configs: '[{}]'
       com.datadoghq.ad.instances: |-
         [{
-          "openmetrics_endpoint": "http://db-mcp-monitoring:3100/metrics",
+          "openmetrics_endpoint": "http://192.168.48.1:3130/metrics",
           "namespace": "db_mcp",
           "metrics": ["db_mcp*", "gen_ai*", "nodejs*"],
           "send_monotonic_counter": true,
