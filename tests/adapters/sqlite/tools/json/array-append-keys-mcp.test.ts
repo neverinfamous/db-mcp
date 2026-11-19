@@ -462,7 +462,11 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
       filter: [{ column: "id", operator: "=", value: 1 }],
       version: "2",
     };
-    const appendOnce = preprocessJsonArrayAppendInput(appendRaw);
+    // Direct MCP rejects JS Array/Set container shorthands; Code Mode accepts them
+    expect(preprocessJsonArrayAppendInput(appendRaw)).toBe(
+      INVALID_JSON_CORE_INPUT,
+    );
+    const appendOnce = preprocessJsonArrayAppendInput(appendRaw, true);
     expect(appendOnce).not.toBe(INVALID_JSON_CORE_INPUT);
     expect(appendOnce).toEqual({
       table: "main.docs",
@@ -627,7 +631,9 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
       page_offset: 1n,
       where_clause: null,
     };
-    const keysOnce = preprocessJsonKeysInput(keysRaw);
+    // Direct MCP rejects JS Array container shorthands on scalar fields; Code Mode accepts them
+    expect(preprocessJsonKeysInput(keysRaw)).toBe(INVALID_JSON_CORE_INPUT);
+    const keysOnce = preprocessJsonKeysInput(keysRaw, true);
     expect(keysOnce).toEqual({
       table: "aux.docs",
       column: "doc",
@@ -643,7 +649,15 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
       limit: 5,
       offset: 1,
     });
-    expect(JsonKeysValidationSchema.parse(keysRaw)).toEqual({
+    expect(JsonKeysValidationSchema.parse({
+      tbl: "docs",
+      db: "aux",
+      col: "doc",
+      array_path: "  $.nested  ",
+      max_results: "5",
+      page_offset: 1n,
+      where_clause: null,
+    })).toEqual({
       table: "aux.docs",
       column: "doc",
       path: "$.nested",
@@ -918,6 +932,22 @@ describe.each(["native", "wasm"] as const)(
         expect(auxKeys).toMatchObject({
           success: true,
           keys: ["items", "auxKey"],
+        });
+
+        const sqlCondKeys = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_keys",
+            arguments: {
+              table: "docs_tbl",
+              column: "doc",
+              conditions: "id = 1",
+            },
+          }),
+        );
+        expect(sqlCondKeys).toMatchObject({
+          success: true,
+          rowCount: 5,
+          keys: ["title", "items", "nested", "scalar", "obj"],
         });
 
         const emptyTableKeys = extractToolPayload(
@@ -1265,6 +1295,128 @@ describe.each(["native", "wasm"] as const)(
             code: "UNSAFE_WHERE_CLAUSE",
           },
           {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.items",
+              value: 1,
+              expectedVersion: 0,
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.items",
+              value: 1,
+              expectedVersion: -1,
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.items",
+              value: 1,
+              expectedVersion: 1.5,
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.items",
+              value: 1,
+              expectedVersion: Number.MAX_SAFE_INTEGER,
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.items",
+              value: 1,
+              conditions: {},
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.items",
+              value: 1,
+              conditions: "   ",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.items",
+              value: 1,
+              schema: "   ",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl", column: "doc", limit: 0 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl", column: "doc", limit: 10001 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl", column: "doc", limit: 1.5 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl", column: "doc", offset: -1 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl", column: "doc", offset: 1.5 },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl", column: "doc", conditions: [] },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl", column: "doc", conditions: {} },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl", column: "doc", conditions: "   " },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl", column: "doc", schema: "   " },
+            code: "VALIDATION_ERROR",
+          },
+          {
             tool: "sqlite_json_keys" as const,
             args: { table: "missing_tbl", column: "doc" },
             code: "TABLE_NOT_FOUND",
@@ -1370,6 +1522,7 @@ describe.each(["native", "wasm"] as const)(
               value: "v1",
             },
             code: "VALIDATION_ERROR",
+            wireTypeMismatch: true,
           },
           {
             tool: "sqlite_json_keys" as const,
@@ -1405,18 +1558,29 @@ describe.each(["native", "wasm"] as const)(
             tool: "sqlite_json_keys" as const,
             args: { table: ["aux", "ext_docs"], column: "payload" },
             code: "VALIDATION_ERROR",
+            wireTypeMismatch: true,
           },
         ];
 
         for (const tc of negativeCases) {
-          const res = extractToolPayload(
-            await pair.client.callTool({
-              name: tc.tool,
-              arguments: tc.args,
-            }),
-          );
+          const callRes = await pair.client.callTool({
+            name: tc.tool,
+            arguments: tc.args,
+          });
+          const res = extractToolPayload(callRes);
           expect(res["success"], `${tc.tool} ${tc.code}`).toBe(false);
           expect(res["code"], `${tc.tool} expected ${tc.code}`).toBe(tc.code);
+          if ("wireTypeMismatch" in tc && tc.wireTypeMismatch) {
+            expect(callRes.isError, `${tc.tool} wire type mismatch`).toBe(true);
+          } else {
+            expect(callRes.isError ?? false, `${tc.tool} ${tc.code} isError`).toBe(
+              false,
+            );
+            expect(
+              typeof res["recoverable"],
+              `${tc.tool} ${tc.code} recoverable`,
+            ).toBe("boolean");
+          }
         }
 
         for (const badAppendPath of [
@@ -1595,6 +1759,86 @@ describe.each(["native", "wasm"] as const)(
             success: true,
             rowsAffected: 1,
           });
+
+          // Direct MCP must reject Set/Map and single-element Array container shorthands
+          for (const directGatedKeys of [
+            { table: ["docs_tbl"], column: "doc", path: "$.nested" },
+            { table: "docs_tbl", column: new Set(["doc"]), path: "$.nested" },
+            { table: "docs_tbl", column: "doc", path: new Set(["$.nested"]) },
+            {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.nested",
+              conditions: new Map([["id", 1]]),
+            },
+            {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.nested",
+              conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+            },
+          ]) {
+            expect(await keysTool.handler(directGatedKeys, ctx)).toMatchObject({
+              success: false,
+              code: "VALIDATION_ERROR",
+            });
+            expect(
+              await keysTool.handler(directGatedKeys, {
+                ...ctx,
+                isCodeMode: true,
+              }),
+            ).toMatchObject({
+              success: true,
+              keys: ["level1"],
+            });
+          }
+
+          for (const directGatedAppend of [
+            {
+              table: ["docs_tbl"],
+              column: "doc",
+              path: "$.items",
+              value: 42,
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+            {
+              table: "docs_tbl",
+              column: new Set(["doc"]),
+              path: new Set(["$.items"]),
+              value: 43,
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+            {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.items",
+              value: 44,
+              conditions: new Map([["id", 1]]),
+            },
+            {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.items",
+              value: 45,
+              conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+            },
+          ]) {
+            expect(
+              await appendTool.handler(directGatedAppend, ctx),
+            ).toMatchObject({
+              success: false,
+              code: "VALIDATION_ERROR",
+            });
+            expect(
+              await appendTool.handler(directGatedAppend, {
+                ...ctx,
+                isCodeMode: true,
+              }),
+            ).toMatchObject({
+              success: true,
+              rowsAffected: 1,
+            });
+          }
         }
 
         const api = createSqliteApi(tools);

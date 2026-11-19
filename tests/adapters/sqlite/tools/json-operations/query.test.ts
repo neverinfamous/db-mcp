@@ -182,7 +182,7 @@ describe("createJsonKeysTool", () => {
     }
   });
 
-  it("should trim whitespace-padded paths and unwrap single-element Set paths/columns", async () => {
+  it("should trim whitespace-padded paths and gate single-element Set paths/columns behind Code Mode", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
       if (
@@ -195,7 +195,9 @@ describe("createJsonKeysTool", () => {
       return Promise.resolve({ rows: [{ key: "k" }] });
     });
     const tool = createJsonKeysTool(adapter);
-    const res = (await tool.handler(
+
+    // Direct MCP rejects Set containers while still trimming whitespace-padded string paths
+    const directSetErr = (await tool.handler(
       {
         table: "users",
         column: new Set(["data"]),
@@ -204,6 +206,32 @@ describe("createJsonKeysTool", () => {
         conditions: [{ column: "id", operator: "=", value: 1 }],
       },
       ctx,
+    )) as any;
+    expect(directSetErr.success).toBe(false);
+    expect(directSetErr.code).toBe("VALIDATION_ERROR");
+
+    const directStrRes = (await tool.handler(
+      {
+        table: "users",
+        column: "data",
+        path: "  $.meta  ",
+        whereClause: null,
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      },
+      ctx,
+    )) as any;
+    expect(directStrRes.success).toBe(true);
+    expect(directStrRes.keys).toEqual(["k"]);
+
+    const res = (await tool.handler(
+      {
+        table: "users",
+        column: new Set(["data"]),
+        path: new Set(["  $.meta  "]),
+        whereClause: null,
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      },
+      { ...ctx, isCodeMode: true },
     )) as any;
     expect(res.success).toBe(true);
     expect(res.keys).toEqual(["k"]);

@@ -973,15 +973,38 @@ describe("JSON Mutation Tools", () => {
       expect(genColRes.success).toBe(false);
       expect(genColRes.code).toBe("GENERATED_COLUMN_MODIFICATION");
 
-      // arrayAppend should trim whitespace-padded paths and unwrap single-element Set paths/columns
+      // arrayAppend should trim whitespace-padded string paths and gate Set paths/columns behind Code Mode
       await adapter.executeWriteQuery(
         `INSERT INTO documents (id, data) VALUES (99, '{"items":["a"]}')`,
       );
-      const appendRes = (await tools.get("sqlite_json_array_append")?.({
+      const directSetErr = (await tools.get("sqlite_json_array_append")?.({
         table: "documents",
         column: new Set(["data"]),
         path: new Set(["  $.items  "]),
         value: "b",
+        whereClause: null,
+        conditions: { id: 99 },
+      })) as { success: boolean; code: string };
+      expect(directSetErr.success).toBe(false);
+      expect(directSetErr.code).toBe("VALIDATION_ERROR");
+
+      const directTrimRes = (await tools.get("sqlite_json_array_append")?.({
+        table: "documents",
+        column: "data",
+        path: "  $.items  ",
+        value: "b",
+        whereClause: null,
+        conditions: { id: 99 },
+      })) as { success: boolean; rowsAffected: number; message: string };
+      expect(directTrimRes.success).toBe(true);
+      expect(directTrimRes.rowsAffected).toBe(1);
+      expect(directTrimRes.message).toContain("$.items");
+
+      const appendRes = (await codeModeTools.get("sqlite_json_array_append")?.({
+        table: "documents",
+        column: new Set(["data"]),
+        path: new Set(["  $.items  "]),
+        value: "c",
         whereClause: null,
         conditions: { id: 99 },
       })) as { success: boolean; rowsAffected: number; message: string };

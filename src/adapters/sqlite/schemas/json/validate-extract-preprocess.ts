@@ -298,10 +298,13 @@ export const preprocessJsonExtractInput = (
     return INVALID_JSON_CORE_INPUT;
   }
 
-  if (typeof safe["schema"] === "string") {
-    if (typeof safe["table"] === "string" && safe["table"].trim() !== "") {
-      applySchemaToTable(safe, isCodeMode);
-    }
+  if (
+    typeof safe["schema"] === "string" &&
+    safe["schema"].trim() !== "" &&
+    typeof safe["table"] === "string" &&
+    safe["table"].trim() !== ""
+  ) {
+    applySchemaToTable(safe, isCodeMode);
     Reflect.deleteProperty(safe, "schema");
   } else if (safe["schema"] === null || safe["schema"] === undefined) {
     Reflect.deleteProperty(safe, "schema");
@@ -342,22 +345,10 @@ export const preprocessJsonExtractInput = (
 
 const INSPECT_CONDITION_KEYS = ["conditions", "condition", "filter"] as const;
 const INSPECT_PATH_KEYS = [
-  "path",
-  "jsonPath",
-  "json_path",
-  "selectPath",
-  "select_path",
-  "selectPaths",
-  "select_paths",
-  "paths",
-  "expr",
-  "expression",
-  "targetPath",
-  "target_path",
-  "objectPath",
-  "object_path",
-  "arrayPath",
-  "array_path",
+  "path", "jsonPath", "json_path", "selectPath", "select_path",
+  "selectPaths", "select_paths", "paths", "expr", "expression",
+  "targetPath", "target_path", "objectPath", "object_path",
+  "arrayPath", "array_path",
 ] as const;
 
 export function isPlainRecord(val: unknown): val is Record<string, unknown> {
@@ -428,35 +419,44 @@ export const preprocessJsonInspectInput = (
   rawVal: unknown,
   isCodeMode = true,
 ): unknown => {
-  if (
-    !isPlainRecord(rawVal) ||
-    Object.getOwnPropertySymbols(rawVal).length > 0
-  ) {
+  if (!isPlainRecord(rawVal) || Object.getOwnPropertySymbols(rawVal).length > 0) {
     return preprocessJsonExtractInput(rawVal, isCodeMode);
   }
   const working: Record<string, unknown> = { ...rawVal };
 
   for (const condKey of INSPECT_CONDITION_KEYS) {
-    if (!Object.prototype.hasOwnProperty.call(working, condKey)) {
-      continue;
-    }
-    const condVal = working[condKey];
-    if (condVal !== undefined && !hasDirtyContainer(condVal)) {
-      const unwrappedMapCond: unknown = Array.isArray(condVal)
-        ? condVal.map((item: unknown): unknown =>
-            isCodeMode ? normalizeCleanMapCondition(item) : item,
-          )
-        : isCodeMode
-          ? normalizeCleanMapCondition(condVal)
-          : condVal;
-      const normalized = resolveConditionsPolymorphism({
-        conditions: unwrappedMapCond,
-      });
-      if (
-        isRecord(normalized) &&
-        Object.prototype.hasOwnProperty.call(normalized, "conditions")
-      ) {
-        working[condKey] = normalized["conditions"];
+    if (Object.prototype.hasOwnProperty.call(working, condKey)) {
+      const condVal = working[condKey];
+      if (condVal !== undefined && !hasDirtyContainer(condVal)) {
+        const unwrappedMapCond: unknown = Array.isArray(condVal)
+          ? condVal.map((item: unknown): unknown =>
+              isCodeMode ? normalizeCleanMapCondition(item) : item,
+            )
+          : isCodeMode
+            ? normalizeCleanMapCondition(condVal)
+            : condVal;
+        const normalized = resolveConditionsPolymorphism({ conditions: unwrappedMapCond });
+        if (isRecord(normalized)) {
+          if (Object.prototype.hasOwnProperty.call(normalized, "conditions")) {
+            working[condKey] = normalized["conditions"];
+          } else if (typeof normalized["whereClause"] === "string") {
+            Reflect.deleteProperty(working, condKey);
+            const rawExisting =
+              working["whereClause"] ?? working["where"] ?? working["where_clause"];
+            const existingWhere =
+              typeof rawExisting === "string" && rawExisting.trim().length > 0
+                ? rawExisting
+                : undefined;
+            if (existingWhere !== undefined) {
+              Reflect.deleteProperty(working, "where");
+              Reflect.deleteProperty(working, "where_clause");
+            }
+            working["whereClause"] =
+              existingWhere !== undefined && normalized["whereClause"].trim().length > 0
+                ? `(${existingWhere}) AND (${normalized["whereClause"]})`
+                : normalized["whereClause"];
+          }
+        }
       }
     }
   }
@@ -470,11 +470,7 @@ export const preprocessJsonInspectInput = (
     if (pathVal === undefined || pathVal === null) {
       continue;
     }
-    if (
-      Array.isArray(pathVal) &&
-      pathVal.length !== 1 &&
-      !hasDirtyContainer(pathVal)
-    ) {
+    if (Array.isArray(pathVal) && pathVal.length !== 1 && !hasDirtyContainer(pathVal)) {
       preservedMultiArrayPath = pathVal;
       Reflect.deleteProperty(working, pathKey);
     }
@@ -482,11 +478,7 @@ export const preprocessJsonInspectInput = (
   }
 
   const preprocessed = preprocessJsonExtractInput(working, isCodeMode);
-  if (
-    preservedMultiArrayPath !== undefined &&
-    isRecord(preprocessed) &&
-    !Object.prototype.hasOwnProperty.call(preprocessed, "path")
-  ) {
+  if (preservedMultiArrayPath !== undefined && isRecord(preprocessed) && !Object.prototype.hasOwnProperty.call(preprocessed, "path")) {
     preprocessed["path"] = preservedMultiArrayPath;
   }
   return preprocessed;

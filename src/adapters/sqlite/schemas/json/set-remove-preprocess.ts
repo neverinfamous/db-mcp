@@ -300,19 +300,15 @@ export const normalizeSharedSetRemoveFields = (
     }
   }
 
-  if (extracted["schema"] === null || extracted["schema"] === "") {
-    Reflect.deleteProperty(extracted, "schema");
-  }
-  if (
-    typeof extracted["table"] === "string" &&
-    typeof extracted["schema"] === "string"
-  ) {
-    applySchemaToTable(extracted, isCodeMode);
+  if (extracted["schema"] === null || extracted["schema"] === undefined) {
     Reflect.deleteProperty(extracted, "schema");
   } else if (
-    extracted["schema"] === undefined &&
-    Object.hasOwn(extracted, "schema")
+    typeof extracted["table"] === "string" &&
+    extracted["table"].trim() !== "" &&
+    typeof extracted["schema"] === "string" &&
+    extracted["schema"].trim() !== ""
   ) {
+    applySchemaToTable(extracted, isCodeMode);
     Reflect.deleteProperty(extracted, "schema");
   }
 

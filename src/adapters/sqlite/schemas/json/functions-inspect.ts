@@ -1,6 +1,8 @@
 import { WhereConditionSchema } from "../where.js";
 import { z } from "zod";
 import { coerceAnalyzeSampleSize } from "./admin-collection-coercers.js";
+import { hasDisallowedDirectJsonContainerInputs } from "./array-append-preprocess.js";
+import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { sharedJsonTableAndColumnRegistrationFields } from "./core.js";
 import {
   JSON_EXTRACT_ALIAS_GROUPS,
@@ -22,6 +24,11 @@ export const extractPathFieldSchema = z.preprocess(
   z.string().optional(),
 );
 
+export const extractConditionsRegFieldSchema = z.preprocess(
+  coerceOptionalExtractConditions,
+  z.union([z.array(WhereConditionSchema), z.string()]).optional(),
+);
+
 export const extractConditionsFieldSchema = z.preprocess(
   coerceOptionalExtractConditions,
   z
@@ -30,9 +37,19 @@ export const extractConditionsFieldSchema = z.preprocess(
     .optional(),
 );
 
+export const extractLimitRegFieldSchema = z.preprocess(
+  coerceAnalyzeSampleSize,
+  z.number().optional(),
+);
+
 export const extractLimitFieldSchema = z.preprocess(
   coerceAnalyzeSampleSize,
   z.number().int().min(1).max(10000).optional(),
+);
+
+export const extractOffsetRegFieldSchema = z.preprocess(
+  coerceAnalyzeSampleSize,
+  z.number().optional(),
 );
 
 export const extractOffsetFieldSchema = z.preprocess(
@@ -90,13 +107,13 @@ export function buildJsonReadPathFields(
 }
 
 export const sharedJsonReadFilterAndPageFields = {
-  conditions: extractConditionsFieldSchema.describe(
+  conditions: extractConditionsRegFieldSchema.describe(
     "Optional WHERE conditions",
   ),
-  condition: extractConditionsFieldSchema.describe(
+  condition: extractConditionsRegFieldSchema.describe(
     "Alias for conditions: Optional WHERE conditions",
   ),
-  filter: extractConditionsFieldSchema.describe(
+  filter: extractConditionsRegFieldSchema.describe(
     "Alias for conditions: Optional WHERE conditions",
   ),
   whereClause: extractPathFieldSchema.describe(
@@ -108,37 +125,37 @@ export const sharedJsonReadFilterAndPageFields = {
   where_clause: extractPathFieldSchema.describe(
     "Alias for whereClause: Optional SQL WHERE clause filter",
   ),
-  limit: extractLimitFieldSchema.describe(
+  limit: extractLimitRegFieldSchema.describe(
     "Maximum rows to return (1-10000, default: 100)",
   ),
-  maxResults: extractLimitFieldSchema.describe(
+  maxResults: extractLimitRegFieldSchema.describe(
     "Alias for limit: Maximum rows to return (1-10000)",
   ),
-  max_results: extractLimitFieldSchema.describe(
+  max_results: extractLimitRegFieldSchema.describe(
     "Alias for limit: Maximum rows to return (1-10000)",
   ),
-  maxRows: extractLimitFieldSchema.describe(
+  maxRows: extractLimitRegFieldSchema.describe(
     "Alias for limit: Maximum rows to return (1-10000)",
   ),
-  max_rows: extractLimitFieldSchema.describe(
+  max_rows: extractLimitRegFieldSchema.describe(
     "Alias for limit: Maximum rows to return (1-10000)",
   ),
-  topK: extractLimitFieldSchema.describe(
+  topK: extractLimitRegFieldSchema.describe(
     "Alias for limit: Maximum rows to return (1-10000)",
   ),
-  top_k: extractLimitFieldSchema.describe(
+  top_k: extractLimitRegFieldSchema.describe(
     "Alias for limit: Maximum rows to return (1-10000)",
   ),
-  offset: extractOffsetFieldSchema.describe(
+  offset: extractOffsetRegFieldSchema.describe(
     "Number of rows to skip (default: 0)",
   ),
-  skip: extractOffsetFieldSchema.describe(
+  skip: extractOffsetRegFieldSchema.describe(
     "Alias for offset: Number of rows to skip",
   ),
-  pageOffset: extractOffsetFieldSchema.describe(
+  pageOffset: extractOffsetRegFieldSchema.describe(
     "Alias for offset: Number of rows to skip",
   ),
-  page_offset: extractOffsetFieldSchema.describe(
+  page_offset: extractOffsetRegFieldSchema.describe(
     "Alias for offset: Number of rows to skip",
   ),
 };
@@ -162,6 +179,12 @@ export const JsonExtractPostPreprocessSchema = z
       .refine((t) => t.trim().length > 0, {
         message: "Table name cannot be empty",
       }),
+    schema: z
+      .string()
+      .refine((s) => s.trim().length > 0, {
+        message: "Schema name cannot be empty",
+      })
+      .optional(),
     column: z
       .string({ message: "Column name is required" })
       .min(1, "Column name is required")
@@ -244,7 +267,12 @@ export const JSON_KEYS_ALIAS_GROUPS = JSON_EXTRACT_ALIAS_GROUPS;
 export const preprocessJsonKeysInput = (
   rawVal: unknown,
   isCodeMode = false,
-): unknown => preprocessJsonInspectInput(rawVal, isCodeMode);
+): unknown => {
+  if (!isCodeMode && hasDisallowedDirectJsonContainerInputs(rawVal)) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  return preprocessJsonInspectInput(rawVal, isCodeMode);
+};
 
 /**
  * [BOUNDARY] Pure `.strict()` MCP registration schema for `sqlite_json_keys`.

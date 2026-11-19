@@ -45,6 +45,86 @@ export const JSON_ARRAY_APPEND_VALUE_ALIASES = [
   "element",
 ] as const;
 
+const DIRECT_JSON_SCALAR_KEYS = new Set<string>([
+  "table",
+  "tableName",
+  "table_name",
+  "name",
+  "tbl",
+  "collection",
+  "collectionName",
+  "collection_name",
+  "schema",
+  "database",
+  "db",
+  "alias",
+  "column",
+  "columnName",
+  "column_name",
+  "col",
+  "field",
+  "jsonColumn",
+  "json_column",
+  "dataColumn",
+  "data_column",
+  "path",
+  "jsonPath",
+  "json_path",
+  "targetPath",
+  "target_path",
+  "objectPath",
+  "object_path",
+  "arrayPath",
+  "array_path",
+  "selectPath",
+  "select_path",
+  "selectPaths",
+  "select_paths",
+  "paths",
+  "expr",
+  "expression",
+  "whereClause",
+  "where_clause",
+]);
+
+const DIRECT_JSON_CONDITION_KEYS = new Set<string>([
+  "conditions",
+  "condition",
+  "filter",
+  "where",
+]);
+
+/**
+ * [BOUNDARY] Reject Code-Mode-only `Array`/`Set`/`Map` container shorthands
+ * on scalar string or filter fields during Direct MCP calls.
+ */
+export const hasDisallowedDirectJsonContainerInputs = (
+  rawVal: unknown,
+): boolean => {
+  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+    return false;
+  }
+  for (const [k, v] of Object.entries(rawVal)) {
+    if (v === undefined || v === null) {
+      continue;
+    }
+    if (DIRECT_JSON_SCALAR_KEYS.has(k)) {
+      if (Array.isArray(v) || isSetLike(v) || isMapLike(v)) {
+        return true;
+      }
+    } else if (DIRECT_JSON_CONDITION_KEYS.has(k)) {
+      if (
+        isSetLike(v) ||
+        isMapLike(v) ||
+        (Array.isArray(v) && v.some(isMapLike))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
 const isCleanWrappedSingleElement = (val: unknown): boolean => {
   if (val === null || typeof val !== "object") {
     return true;
@@ -224,6 +304,21 @@ export const preprocessJsonArrayAppendInput = (
   const extracted = extractCleanTopLevelRecord(rawVal);
   if (typeof extracted === "symbol") {
     return INVALID_JSON_CORE_INPUT;
+  }
+  if (!isCodeMode) {
+    if (hasDisallowedDirectJsonContainerInputs(extracted)) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    for (const rawWhereKey of ["whereClause", "where_clause"] as const) {
+      const rawWhere = extracted[rawWhereKey];
+      if (
+        rawWhere !== undefined &&
+        rawWhere !== null &&
+        typeof rawWhere !== "string"
+      ) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+    }
   }
 
   moveAliasesIntoCanonical(

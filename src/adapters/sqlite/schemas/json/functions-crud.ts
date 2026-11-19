@@ -82,6 +82,11 @@ const optionalSetRemoveRegWhere = z.preprocess(
   z.string().optional(),
 );
 
+const optionalSetRemoveRegExpectedVersion = z.preprocess(
+  coerceOptionalExpectedVersion,
+  z.number().optional(),
+);
+
 const optionalSetRemoveExpectedVersion = z.preprocess(
   coerceOptionalExpectedVersion,
   z
@@ -146,13 +151,13 @@ const sharedMutationWhereAndVersionRegistrationFields = {
   ),
   where_clause: optionalSetRemoveRegWhere.describe("Alias for whereClause"),
   where: z.unknown().optional().describe("Alias for whereClause or conditions"),
-  expectedVersion: optionalSetRemoveExpectedVersion.describe(
+  expectedVersion: optionalSetRemoveRegExpectedVersion.describe(
     "Expected version for optimistic concurrency control",
   ),
-  expected_version: optionalSetRemoveExpectedVersion.describe(
+  expected_version: optionalSetRemoveRegExpectedVersion.describe(
     "Alias for expectedVersion",
   ),
-  version: optionalSetRemoveExpectedVersion.describe(
+  version: optionalSetRemoveRegExpectedVersion.describe(
     "Alias for expectedVersion",
   ),
 };
@@ -170,7 +175,13 @@ const sharedMutationPostPreprocessFields = {
       message: "Table name cannot be empty",
     })
     .describe("Table name"),
-  schema: z.string().optional().describe("Optional database schema"),
+  schema: z
+    .string()
+    .refine((s) => s.trim().length > 0, {
+      message: "Schema name cannot be empty",
+    })
+    .optional()
+    .describe("Optional database schema"),
   column: z
     .string({
       error: (issue) =>
