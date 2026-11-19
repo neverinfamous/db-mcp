@@ -16,6 +16,46 @@ function getBadgeColor(percentage: number): string {
   return "red";
 }
 
+type CommitRunner =
+  | { readonly kind: "tsx"; readonly cli: string; readonly script: string }
+  | { readonly kind: "bun"; readonly script: string };
+
+/**
+ * Resolve commit wrapper path-neutrally across local `scripts/commit.ts`,
+ * local `.agents/scripts/commit.ts`, or sibling `.agents/scripts/commit.ts`.
+ */
+function resolveCommitRunner(rootDir: string): CommitRunner | null {
+  const localScriptsCommit = path.join(rootDir, "scripts", "commit.ts");
+  const tsxCli = path.join(rootDir, "node_modules", "tsx", "dist", "cli.mjs");
+  if (fs.existsSync(localScriptsCommit) && fs.existsSync(tsxCli)) {
+    return { kind: "tsx", cli: tsxCli, script: localScriptsCommit };
+  }
+
+  const localAgentsCommit = path.join(rootDir, ".agents", "scripts", "commit.ts");
+  if (fs.existsSync(localAgentsCommit)) {
+    return { kind: "bun", script: localAgentsCommit };
+  }
+
+  const parentDir = path.dirname(rootDir);
+  try {
+    const siblings = fs
+      .readdirSync(parentDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    for (const sibling of siblings) {
+      const candidate = path.join(parentDir, sibling, ".agents", "scripts", "commit.ts");
+      if (fs.existsSync(candidate)) {
+        return { kind: "bun", script: candidate };
+      }
+    }
+  } catch {
+    // Ignore unreadable parent directory and fall back to standard git commit
+  }
+
+  return null;
+}
+
 function updateBadges() {
   const summaryPath = path.join(ROOT_DIR, ".test-output/coverage/coverage-summary.json");
   const playwrightPath = path.join(ROOT_DIR, ".test-output/playwright-results.json");
@@ -137,7 +177,6 @@ function updateBadges() {
   }
 
   if (!process.env.GITHUB_ACTIONS) {
-    const commitScript = path.join(ROOT_DIR, ".agents", "scripts", "commit.ts");
     const dirtyFiles = filesToUpdate.filter((file) => {
       if (updatedFiles.includes(file)) return true;
       try {
@@ -153,8 +192,10 @@ function updateBadges() {
 
     if (dirtyFiles.length > 0) {
       console.log(`\nAuto-committing badge updates for: ${dirtyFiles.join(", ")}`);
-      const args = [
-        commitScript,
+      const runner = resolveCommitRunner(ROOT_DIR);
+      const sharedCommitArgs = [
+        "--cwd",
+        ROOT_DIR,
         "--msg",
         "chore(docs): update test badges",
         "--impact",
@@ -168,7 +209,24 @@ function updateBadges() {
       ];
 
       try {
-        execFileSync("bun", args, { stdio: "inherit", cwd: ROOT_DIR });
+        if (runner?.kind === "tsx") {
+          execFileSync(
+            process.execPath,
+            [runner.cli, runner.script, ...sharedCommitArgs],
+            { stdio: "inherit", cwd: ROOT_DIR },
+          );
+        } else if (runner?.kind === "bun") {
+          execFileSync("bun", [runner.script, ...sharedCommitArgs], {
+            stdio: "inherit",
+            cwd: ROOT_DIR,
+          });
+        } else {
+          execFileSync(
+            "git",
+            ["commit", "-m", "chore(docs): update test badges", "--", ...dirtyFiles],
+            { stdio: "inherit", cwd: ROOT_DIR },
+          );
+        }
         console.log("Successfully auto-committed badge updates.");
       } catch (err: unknown) {
         console.error(
