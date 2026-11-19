@@ -1,6 +1,7 @@
 import {
   WriteQuerySchema,
   WriteQueryValidationSchema,
+  WriteQueryCodeModeValidationSchema,
   WriteQueryOutputSchema,
   type WriteQueryInput,
 } from "../../schemas/core.js";
@@ -27,10 +28,13 @@ export function createWriteQueryTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: WriteQueryOutputSchema,
     requiredScopes: ["write"],
     annotations: write("Write Query"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input: WriteQueryInput;
       try {
-        input = WriteQueryValidationSchema.parse(params);
+        input = isCodeMode
+          ? WriteQueryCodeModeValidationSchema.parse(params)
+          : WriteQueryValidationSchema.parse(params);
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),

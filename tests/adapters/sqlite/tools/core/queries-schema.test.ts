@@ -15,9 +15,17 @@ import {
   preprocessWriteQueryInput,
 } from "../../../../../src/adapters/sqlite/schemas/core/queries-preprocess.js";
 import {
+  preprocessReadQueryDirectInput,
+  preprocessWriteQueryDirectInput,
+} from "../../../../../src/adapters/sqlite/schemas/core/queries-direct-preprocess.js";
+import {
+  ReadQueryCodeModeValidationSchema,
+  ReadQueryDirectPostPreprocessSchema,
   ReadQueryPostPreprocessSchema,
   ReadQuerySchema,
   ReadQueryValidationSchema,
+  WriteQueryCodeModeValidationSchema,
+  WriteQueryDirectPostPreprocessSchema,
   WriteQueryPostPreprocessSchema,
   WriteQuerySchema,
   WriteQueryValidationSchema,
@@ -67,6 +75,8 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
   it("exports pure top-level .strict() ZodObjects with complete JSON Schema properties and zero defaults", () => {
     expect(ReadQuerySchema._zod.def.type).toBe("object");
     expect(WriteQuerySchema._zod.def.type).toBe("object");
+    expect(ReadQueryDirectPostPreprocessSchema._zod.def.type).toBe("object");
+    expect(WriteQueryDirectPostPreprocessSchema._zod.def.type).toBe("object");
     expect(ReadQueryPostPreprocessSchema._zod.def.type).toBe("object");
     expect(WriteQueryPostPreprocessSchema._zod.def.type).toBe("object");
 
@@ -198,7 +208,7 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
     ).toBe(WriteQuerySchema);
   });
 
-  it("normalizes aliases, null fallbacks, precedence, coercions, and remains idempotent", () => {
+  it("validates Direct MCP literally in ReadQueryValidationSchema/WriteQueryValidationSchema while gating Code Mode coercions behind *CodeModeValidationSchema", () => {
     for (const [aliasKey, value] of [
       ["sql", "SELECT 1"],
       ["statement", "SELECT 2"],
@@ -212,7 +222,7 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       expect(ReadQueryValidationSchema.parse(parsed)).toEqual(parsed);
     }
 
-    // Canonical wins when non-blank; blank canonical promotes non-blank alias; empty canonical stays empty when alone
+    // Canonical wins when non-blank; blank canonical is rejected and never overridden by alias
     expect(
       ReadQueryValidationSchema.parse({
         query: "SELECT 1",
@@ -220,12 +230,26 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       }).query,
     ).toBe("SELECT 1");
     expect(
-      ReadQueryValidationSchema.parse({
+      ReadQueryValidationSchema.safeParse({
         query: "",
         sql: "SELECT 9",
-      }).query,
-    ).toBe("SELECT 9");
-    expect(ReadQueryValidationSchema.parse({ query: "" }).query).toBe("");
+      }).success,
+    ).toBe(false);
+    expect(
+      ReadQueryValidationSchema.safeParse({
+        query: "   ",
+        sql: "SELECT 9",
+      }).success,
+    ).toBe(false);
+    expect(ReadQueryValidationSchema.safeParse({ query: "" }).success).toBe(
+      false,
+    );
+    expect(
+      WriteQueryValidationSchema.safeParse({
+        query: "",
+        sql: "INSERT INTO t VALUES (1)",
+      }).success,
+    ).toBe(false);
 
     // Missing query produces message containing "required"
     const missingRead = ReadQueryValidationSchema.safeParse({});
@@ -242,8 +266,89 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
         .success,
     ).toBe(false);
 
-    // Null fallbacks + coercions across all ReadQuery aliases
-    const complexRead = ReadQueryValidationSchema.parse({
+    // Null fallbacks + literal values across Direct MCP ReadQuery and WriteQuery aliases
+    const complexDirectRead = ReadQueryValidationSchema.parse({
+      query: "SELECT ? AS a, ? AS b, ? AS c",
+      params: null,
+      parameters: [1, Buffer.from("ab"), new Date("2025-01-01T00:00:00Z")],
+      limit: null,
+      max_rows: 15,
+      stream: true,
+      chunkSize: null,
+      chunk_size: 4,
+      cursor: null,
+    });
+    expect(complexDirectRead).toEqual({
+      query: "SELECT ? AS a, ? AS b, ? AS c",
+      params: [1, Buffer.from("ab"), new Date("2025-01-01T00:00:00Z")],
+      limit: 15,
+      stream: true,
+      chunkSize: 4,
+    });
+    expect(ReadQuerySchema.parse(complexDirectRead)).toEqual(complexDirectRead);
+    expect(ReadQueryValidationSchema.parse(complexDirectRead)).toEqual(
+      complexDirectRead,
+    );
+
+    const directWrite = WriteQueryValidationSchema.parse({
+      sql_query: "UPDATE t SET v = :v WHERE id = :id AND _version = :ver",
+      query_params: { v: "ok", id: 1, ver: 2 },
+      expected_version: 3,
+    });
+    expect(directWrite).toEqual({
+      query: "UPDATE t SET v = :v WHERE id = :id AND _version = :ver",
+      params: { v: "ok", id: 1, ver: 2 },
+      expectedVersion: 3,
+    });
+    expect(WriteQuerySchema.parse(directWrite)).toEqual(directWrite);
+
+    // Direct MCP rejects Code Mode scalar/JSON/container coercions
+    for (const cmOnlyRead of [
+      new Map([["query", "SELECT 1"]]),
+      { query: "SELECT ?", params: "[1, 2]" },
+      { query: "SELECT ?", params: "" },
+      { query: "SELECT ?", args: new Set(["a", "b"]) },
+      { query: "SELECT :a", query_params: new Map([["a", 1]]) },
+      { query: "SELECT ?", values: new Int32Array([7, 8]) },
+      { query: "SELECT 1", max_rows: "15" },
+      { query: "SELECT 1", limit: "" },
+      { query: "SELECT 1", maxResults: 10n },
+      { query: "SELECT 1", stream: "yes" },
+      { query: "SELECT 1", stream: 1 },
+      { query: "SELECT 1", stream: 0n },
+      { query: "SELECT 1", stream: "" },
+      { query: "SELECT 1", chunk_size: "4" },
+      { query: "SELECT 1", chunkSize: "" },
+    ]) {
+      expect(
+        ReadQueryValidationSchema.safeParse(cmOnlyRead).success,
+        `Direct ReadQueryValidationSchema unexpectedly accepted ${String(cmOnlyRead)}`,
+      ).toBe(false);
+    }
+
+    for (const cmOnlyWrite of [
+      new Map([["query", "INSERT INTO t VALUES (1)"]]),
+      { query: "INSERT INTO t VALUES (?)", parameters: "[1]" },
+      { query: "UPDATE t SET x = 1 WHERE _version = 1", expectedVersion: "1" },
+      { query: "UPDATE t SET x = 1 WHERE _version = 1", expected_version: "'3'" },
+      { query: "UPDATE t SET x = 1 WHERE _version = 1", version: 1n },
+      { query: "UPDATE t SET x = 1 WHERE _version = 1", expectedVersion: "" },
+    ]) {
+      expect(
+        WriteQueryValidationSchema.safeParse(cmOnlyWrite).success,
+        `Direct WriteQueryValidationSchema unexpectedly accepted ${String(cmOnlyWrite)}`,
+      ).toBe(false);
+    }
+
+    // Code Mode schemas preserve blank-canonical fallback, Set/Map/Int32Array, JSON string params, and scalar coercions
+    expect(
+      ReadQueryCodeModeValidationSchema.parse({
+        query: "",
+        sql: "SELECT 9",
+      }).query,
+    ).toBe("SELECT 9");
+
+    const complexCodeModeRead = ReadQueryCodeModeValidationSchema.parse({
       query: "SELECT ? AS a, ? AS b",
       params: null,
       parameters: "[1, 2]",
@@ -254,14 +359,7 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       chunk_size: "4",
       cursor: null,
     });
-    expect(complexRead).toEqual({
-      query: "SELECT ? AS a, ? AS b",
-      params: [1, 2],
-      limit: 15,
-      stream: true,
-      chunkSize: 4,
-    });
-    expect(ReadQuerySchema.parse(complexRead)).toEqual({
+    expect(complexCodeModeRead).toEqual({
       query: "SELECT ? AS a, ? AS b",
       params: [1, 2],
       limit: 15,
@@ -269,9 +367,8 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       chunkSize: 4,
     });
 
-    // Set, Map, Int32Array bind params and quoted/BigInt scalar coercions
     expect(
-      ReadQueryValidationSchema.parse({
+      ReadQueryCodeModeValidationSchema.parse({
         query: "SELECT ?",
         args: new Set(["a", "b"]),
         maxResults: 10n,
@@ -284,7 +381,7 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       stream: false,
     });
     expect(
-      WriteQueryValidationSchema.parse({
+      WriteQueryCodeModeValidationSchema.parse({
         sql_query: "UPDATE t SET v = :v WHERE id = :id AND _version = :ver",
         query_params: new Map<string, unknown>([
           ["v", "ok"],
@@ -299,71 +396,164 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       expectedVersion: 3,
     });
     expect(
-      ReadQueryValidationSchema.parse({
+      ReadQueryCodeModeValidationSchema.parse({
         query: "SELECT ?",
         values: new Int32Array([7, 8]),
       }).params,
     ).toEqual([7, 8]);
   });
 
-  it("rejects non-plain objects, dirty containers, unsafe keys, hex/out-of-range numbers, and unknown keys", () => {
+  it("rejects non-plain objects, dirty containers, unsafe keys, cyclic objects, hex/out-of-range numbers, and unknown keys", () => {
+    expect(preprocessReadQueryDirectInput(new Date())).toBe(
+      INVALID_CORE_QUERY_INPUT,
+    );
+    expect(preprocessWriteQueryDirectInput(/sql/i)).toBe(
+      INVALID_CORE_QUERY_INPUT,
+    );
     expect(preprocessReadQueryInput(new Date())).toBe(INVALID_CORE_QUERY_INPUT);
     expect(preprocessWriteQueryInput(/sql/i)).toBe(INVALID_CORE_QUERY_INPUT);
 
     class CustomQuery {
       query = "SELECT 1";
     }
-    expect(
-      ReadQueryValidationSchema.safeParse(new CustomQuery()).success,
-    ).toBe(false);
-    expect(
-      ReadQueryValidationSchema.safeParse(new Set(["SELECT 1"])).success,
-    ).toBe(false);
-    expect(
-      ReadQueryValidationSchema.safeParse(["SELECT 1"]).success,
-    ).toBe(false);
-    expect(ReadQueryValidationSchema.safeParse(null).success).toBe(false);
+    const cyclicTop: Record<string, unknown> = { query: "SELECT 1" };
+    cyclicTop["self"] = cyclicTop;
+    const cyclicParamObj: Record<string, unknown> = { a: 1 };
+    cyclicParamObj["self"] = cyclicParamObj;
+    const cyclicParamArr: unknown[] = [];
+    cyclicParamArr.push(cyclicParamArr);
 
-    // Dirty Map / Symbol key / own __proto__ at top level
-    const dirtyMap = Object.assign(new Map([["query", "SELECT 1"]]), {
-      extra: 1,
-    });
-    expect(ReadQueryValidationSchema.safeParse(dirtyMap).success).toBe(false);
     const symObj = { query: "SELECT 1", [Symbol("secret")]: 1 };
-    expect(ReadQueryValidationSchema.safeParse(symObj).success).toBe(false);
     const protoObj = Object.defineProperty(
       { query: "SELECT 1" },
       "__proto__",
       { value: {}, enumerable: true },
     );
-    expect(ReadQueryValidationSchema.safeParse(protoObj).success).toBe(false);
-
-    // Unsafe/dirty containers inside bind params
+    const nonEnumProtoObj = Object.defineProperty(
+      { query: "SELECT 1" },
+      "__proto__",
+      { value: {}, enumerable: false },
+    );
+    const ctorObj = { query: "SELECT 1", constructor: 1 };
+    const prototypeObj = { query: "SELECT 1", prototype: 1 };
     const dirtyArr = Object.assign([1], { extra: "nope" });
-    expect(
-      ReadQueryValidationSchema.safeParse({
-        query: "SELECT ?",
-        params: dirtyArr,
-      }).success,
-    ).toBe(false);
-    expect(
-      ReadQueryValidationSchema.safeParse({
-        query: "SELECT ?",
-        params: new Date(),
-      }).success,
-    ).toBe(false);
-    expect(
-      ReadQueryValidationSchema.safeParse({
-        query: "SELECT ?",
-        params: Buffer.from("abc"),
-      }).success,
-    ).toBe(false);
-    expect(
-      ReadQueryValidationSchema.safeParse({
-        query: "SELECT ?",
-        params: '{"__proto__": 1}',
-      }).success,
-    ).toBe(false);
+    const dirtyBuf = Object.assign(Buffer.from("abc"), { extra: 1 });
+    const dirtyDate = Object.assign(new Date("2025-01-01T00:00:00Z"), {
+      extra: 1,
+    });
+
+    for (const badTop of [
+      undefined,
+      null,
+      "SELECT 1",
+      42,
+      true,
+      new Date(),
+      /sql/i,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Map([["query", "SELECT 1"]]),
+      new Set(["SELECT 1"]),
+      ["SELECT 1"],
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      Buffer.from("abc"),
+      new DataView(new ArrayBuffer(4)),
+      new ArrayBuffer(4),
+      new CustomQuery(),
+      symObj,
+      protoObj,
+      nonEnumProtoObj,
+      ctorObj,
+      prototypeObj,
+      cyclicTop,
+    ]) {
+      expect(ReadQueryValidationSchema.safeParse(badTop).success).toBe(false);
+      expect(WriteQueryValidationSchema.safeParse(badTop).success).toBe(false);
+    }
+
+    for (const badReg of [
+      undefined,
+      null,
+      "SELECT 1",
+      42,
+      true,
+      ["SELECT 1"],
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      Buffer.from("abc"),
+      ctorObj,
+      prototypeObj,
+      cyclicTop,
+      { query: "SELECT 1", unknownField: true },
+      { query: "SELECT ?", params: "[1]" },
+      { query: "SELECT ?", params: new Set([1]) },
+    ]) {
+      expect(ReadQuerySchema.safeParse(badReg).success).toBe(false);
+      expect(WriteQuerySchema.safeParse(badReg).success).toBe(false);
+    }
+    expect(ReadQuerySchema.safeParse({ query: "SELECT 1", limit: "15" }).success).toBe(false);
+    expect(ReadQuerySchema.safeParse({ query: "SELECT 1", stream: "yes" }).success).toBe(false);
+    expect(WriteQuerySchema.safeParse({ query: "UPDATE t SET x=1", expectedVersion: "1" }).success).toBe(false);
+
+    // Dirty Map / Symbol key / own __proto__/constructor/prototype / cycles also rejected in Code Mode
+    const dirtyMap = Object.assign(new Map([["query", "SELECT 1"]]), {
+      extra: 1,
+    });
+    for (const badCodeMode of [
+      dirtyMap,
+      symObj,
+      protoObj,
+      nonEnumProtoObj,
+      ctorObj,
+      prototypeObj,
+      cyclicTop,
+      new Map([["__proto__", 1]]),
+      new Map([["constructor", 1]]),
+      { query: "SELECT ?", params: dirtyArr },
+      { query: "SELECT ?", params: [cyclicParamObj] },
+      { query: "SELECT ?", params: cyclicParamArr },
+      { query: "SELECT ?", params: '{"__proto__": 1}' },
+    ]) {
+      expect(
+        ReadQueryCodeModeValidationSchema.safeParse(badCodeMode).success,
+      ).toBe(false);
+    }
+
+    // Unsafe/dirty containers inside Direct MCP bind params
+    for (const badDirectParams of [
+      dirtyArr,
+      new Date(),
+      Buffer.from("abc"),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new Error("err"),
+      new URL("https://example.com"),
+      /re/,
+      [new CustomQuery()],
+      [new Set([1])],
+      [new Map([["a", 1]])],
+      [new Error("err")],
+      [new URL("https://example.com")],
+      [/re/],
+      [new Int32Array([1])],
+      [dirtyBuf],
+      [dirtyDate],
+      [new Date("invalid-date")],
+      [cyclicParamObj],
+      cyclicParamArr,
+      [{ [Symbol("nested")]: 1 }],
+      [{ constructor: 1 }],
+      [{ prototype: 1 }],
+      JSON.parse('{"__proto__": 1}'),
+    ]) {
+      expect(
+        ReadQueryValidationSchema.safeParse({
+          query: "SELECT ?",
+          params: badDirectParams,
+        }).success,
+      ).toBe(false);
+    }
 
     // Bounds, hex/octal/binary, and unknown keys
     for (const badRead of [
@@ -385,6 +575,7 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       {},
       { query: "INSERT INTO t VALUES (1)", unknownField: true },
       { query: "UPDATE t SET x = 1", expectedVersion: 0 },
+      { query: "UPDATE t SET x = 1", expectedVersion: -0 },
       { query: "UPDATE t SET x = 1", expectedVersion: 1.5 },
       { query: "UPDATE t SET x = 1", expectedVersion: "0x10" },
       {
@@ -586,14 +777,14 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
       expect(streamRes["rows"]).toBeUndefined();
       expect(progressEvents.length).toBe(3);
 
-      // 3. Write happy paths + OCC versioning via MCP
+      // 3. Write happy paths + OCC versioning via MCP (strict literal inputs in Direct MCP)
       const insRes = extractMcpJsonRecord(
         await client.callTool({
           name: "sqlite_write_query",
           arguments: {
             query:
               "INSERT INTO items (name, price, tag) VALUES (?, ?, ?) RETURNING id, name",
-            parameters: JSON.stringify(["'; DROP TABLE items;--", 9.99, "sec"]),
+            parameters: ["'; DROP TABLE items;--", 9.99, "sec"],
           },
         }),
       );
@@ -628,13 +819,41 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
             statement:
               "UPDATE items SET price = ?, _version = _version + 1 WHERE id = ? AND _version = ? RETURNING id, _version",
             args: [12.5, 1, 1],
-            expected_version: "1",
+            expected_version: 1,
           },
         }),
       );
       expect(okOcc["success"]).toBe(true);
       expect(okOcc["rowsAffected"]).toBe(1);
       expect(okOcc["rows"]).toEqual([{ id: 1, _version: 2 }]);
+
+      // Direct MCP rejects Code Mode string/JSON coercions and blank canonical overrides cleanly
+      for (const [toolName, args] of [
+        ["sqlite_read_query", { query: "SELECT 1", limit: "5" }],
+        ["sqlite_read_query", { query: "SELECT 1", stream: "yes" }],
+        ["sqlite_read_query", { query: "SELECT ?", params: "[1]" }],
+        ["sqlite_read_query", { query: "", sql: "SELECT 1" }],
+        [
+          "sqlite_write_query",
+          {
+            query: "UPDATE items SET price = 12.5 WHERE id = ? AND _version = ?",
+            params: [1, 2],
+            expected_version: "2",
+          },
+        ],
+        [
+          "sqlite_write_query",
+          { query: "INSERT INTO items (name, price) VALUES (?, ?)", parameters: '["x", 1]' },
+        ],
+      ] as const) {
+        const res = extractMcpJsonRecord(
+          await client.callTool({ name: toolName, arguments: args }),
+        );
+        expect(res["success"], `${toolName} ${JSON.stringify(args)}`).toBe(false);
+        expect(res["code"], `${toolName} ${JSON.stringify(args)}`).toBe(
+          "VALIDATION_ERROR",
+        );
+      }
 
       // 4. Structured error paths (strict rejection + domain errors, never raw -32602)
       const unknownRead = extractMcpJsonRecord(
@@ -749,7 +968,7 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
     },
   );
 
-  it("supports Code Mode sqlite.core.readQuery and writeQuery aliases and rejects invalid keys", async () => {
+  it("supports Code Mode sqlite.core.readQuery and writeQuery aliases and coercions and rejects dirty/invalid inputs", async () => {
     const adapter = createTestAdapter();
     await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
     cleanups.push(async () => {
@@ -757,7 +976,7 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
     });
 
     await adapter.executeWriteQuery(
-      "CREATE TABLE cm_items (id INTEGER PRIMARY KEY, val TEXT)",
+      "CREATE TABLE cm_items (id INTEGER PRIMARY KEY, val TEXT, _version INTEGER DEFAULT 1)",
     );
 
     const api = createSqliteApi(adapter.getToolDefinitions());
@@ -773,9 +992,21 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
     expect(ins?.["success"]).toBe(true);
     expect(ins?.["rowsAffected"]).toBe(1);
 
-    const byQ = await coreApi["readQuery"]?.({ q: "SELECT id, val FROM cm_items" });
+    const cmCoercedWrite = await coreApi["writeQuery"]?.({
+      query:
+        "UPDATE cm_items SET val = ?, _version = _version + 1 WHERE id = ? AND _version = ?",
+      parameters: JSON.stringify(["world", 1, 1]),
+      expected_version: "1",
+    });
+    expect(cmCoercedWrite?.["success"]).toBe(true);
+    expect(cmCoercedWrite?.["rowsAffected"]).toBe(1);
+
+    const byQ = await coreApi["readQuery"]?.({
+      q: "SELECT id, val FROM cm_items",
+      max_rows: "1",
+    });
     expect(byQ?.["success"]).toBe(true);
-    expect(byQ?.["rows"]).toEqual([{ id: 1, val: "hello" }]);
+    expect(byQ?.["rows"]).toEqual([{ id: 1, val: "world" }]);
 
     const posRead = await coreApi["readQuery"]?.(
       "SELECT id FROM cm_items WHERE id = :limit",
@@ -790,5 +1021,48 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
     });
     expect(badObj?.["success"]).toBe(false);
     expect(badObj?.["code"]).toBe("VALIDATION_ERROR");
+
+    // Direct handler calls (non-Code Mode) reject null, undefined, and non-plain objects with structured VALIDATION_ERROR
+    const readTool = getCoreTools(adapter).find(
+      (t) => t.name === "sqlite_read_query",
+    );
+    const writeTool = getCoreTools(adapter).find(
+      (t) => t.name === "sqlite_write_query",
+    );
+    expect(readTool).toBeDefined();
+    expect(writeTool).toBeDefined();
+    const directCtx = { timestamp: new Date(), requestId: "req-direct" };
+    for (const badRaw of [
+      null,
+      undefined,
+      new Date(),
+      /sql/,
+      new Error("err"),
+      new URL("https://example.com"),
+      new Map([["query", "SELECT 1"]]),
+      new Set(["SELECT 1"]),
+      ["SELECT 1"],
+      new Int32Array([1]),
+      { query: "SELECT 1", constructor: 1 },
+      { query: "", sql: "SELECT 1" },
+    ]) {
+      const rRes = (await readTool?.handler(badRaw, directCtx)) as Record<
+        string,
+        unknown
+      >;
+      expect(rRes["success"]).toBe(false);
+      expect(rRes["code"]).toBe("VALIDATION_ERROR");
+      expect(rRes["category"]).toBe("validation");
+      expect(rRes["recoverable"]).toBe(false);
+
+      const wRes = (await writeTool?.handler(badRaw, directCtx)) as Record<
+        string,
+        unknown
+      >;
+      expect(wRes["success"]).toBe(false);
+      expect(wRes["code"]).toBe("VALIDATION_ERROR");
+      expect(wRes["category"]).toBe("validation");
+      expect(wRes["recoverable"]).toBe(false);
+    }
   });
 });

@@ -1,22 +1,29 @@
 /**
- * Core Query Input Preprocessing, Coercion & Alias Normalization
+ * Core Query Code Mode Input Preprocessing, Coercion & Alias Normalization
  *
- * Isolates non-plain-object guards, container checks, null/blank field
- * normalization, and alias resolution so exported MCP registration schemas
- * (`ReadQuerySchema`, `WriteQuerySchema`) remain pure `.strict()` `ZodObject`
- * definitions while handler validation schemas enforce full strictness.
+ * Cycle-free Code Mode preprocessors (no imports from `tools/` or `codemode/`).
+ * Handles flexible container unwrapping (`Map`/`Set`/non-byte `TypedArray`),
+ * JSON string parameter parsing, scalar coercions, and alias resolution while
+ * rejecting dirty containers, cycles, Symbol keys, and prototype-pollution keys.
  */
 
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import {
+  CORE_CHUNK_SIZE_ALIAS_KEYS,
+  CORE_EXPECTED_VERSION_ALIAS_KEYS,
+  CORE_LIMIT_ALIAS_KEYS,
+  CORE_PARAMS_ALIAS_KEYS,
+  CORE_QUERY_ALIAS_KEYS,
+  FORBIDDEN_CORE_OWN_KEYS,
+  INVALID_CORE_QUERY_INPUT,
+  hasForbiddenCoreOwnKeys,
+} from "./queries-direct-preprocess.js";
 
-/** Sentinel emitted when top-level or container input contains disallowed non-plain objects or dirty keys. */
-export const INVALID_CORE_QUERY_INPUT = Symbol.for(
-  "db-mcp.invalid-core-query-input",
-);
+export { INVALID_CORE_QUERY_INPUT };
 
 const isSetValue = (val: unknown): val is object & Iterable<unknown> =>
   val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
@@ -90,19 +97,90 @@ export const coerceBoolean = (val: unknown): unknown => {
   return val;
 };
 
-/** Copy own enumerable properties of a plain record while rejecting Symbol or `__proto__` keys. */
+/** Check for cyclic references, Symbol keys, or forbidden prototype-pollution own keys. */
+const hasUnsafeCodeModeGraph = (
+  val: unknown,
+  seen: WeakSet<object>,
+): boolean => {
+  if (typeof val === "symbol" || typeof val === "function") {
+    return true;
+  }
+  if (typeof val !== "object" || val === null) {
+    return false;
+  }
+  if (seen.has(val)) {
+    return true;
+  }
+  if (hasForbiddenCoreOwnKeys(val)) {
+    return true;
+  }
+  if (isSetValue(val)) {
+    if (hasExtraContainerProperties(val, false)) {
+      return true;
+    }
+    seen.add(val);
+    for (const item of val) {
+      if (hasUnsafeCodeModeGraph(item, seen)) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  if (isMapValue(val)) {
+    if (hasExtraContainerProperties(val, false)) {
+      return true;
+    }
+    seen.add(val);
+    for (const [k, v] of val) {
+      if (
+        typeof k === "symbol" ||
+        (typeof k === "object" && k !== null) ||
+        FORBIDDEN_CORE_OWN_KEYS.has(String(k)) ||
+        hasUnsafeCodeModeGraph(v, seen)
+      ) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  if (Array.isArray(val)) {
+    if (hasExtraContainerProperties(val, true)) {
+      return true;
+    }
+    seen.add(val);
+    const dirty = val.some((item) => hasUnsafeCodeModeGraph(item, seen));
+    seen.delete(val);
+    return dirty;
+  }
+  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
+    return false;
+  }
+  seen.add(val);
+  const dirty = Object.entries(val).some(
+    ([k, child]) =>
+      FORBIDDEN_CORE_OWN_KEYS.has(k) || hasUnsafeCodeModeGraph(child, seen),
+  );
+  seen.delete(val);
+  return dirty;
+};
+
+/** Copy own enumerable properties of a plain record while rejecting Symbol, forbidden, or cyclic keys. */
 const copySafePlainRecord = (
   obj: Record<string, unknown>,
 ): Record<string, unknown> | symbol => {
   if (
-    Object.getOwnPropertySymbols(obj).length > 0 ||
-    Object.hasOwn(obj, "__proto__")
+    hasForbiddenCoreOwnKeys(obj) ||
+    hasUnsafeCodeModeGraph(obj, new WeakSet())
   ) {
     return INVALID_CORE_QUERY_INPUT;
   }
   const copy: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
-    if (k === "__proto__") {
+    if (FORBIDDEN_CORE_OWN_KEYS.has(k)) {
       return INVALID_CORE_QUERY_INPUT;
     }
     Object.defineProperty(copy, k, {
@@ -115,24 +193,27 @@ const copySafePlainRecord = (
   return copy;
 };
 
-/** Extract a safe plain record from a Map while rejecting dirty properties or unsafe keys. */
+/** Extract a safe plain record from a Map while rejecting dirty properties, cycles, or unsafe keys. */
 const extractSafeMapRecord = (
   mapVal: object & Iterable<[unknown, unknown]>,
 ): Record<string, unknown> | symbol => {
-  if (hasExtraContainerProperties(mapVal, false)) {
+  if (
+    hasExtraContainerProperties(mapVal, false) ||
+    hasForbiddenCoreOwnKeys(mapVal)
+  ) {
     return INVALID_CORE_QUERY_INPUT;
   }
+  const seen = new WeakSet([mapVal]);
   const copy: Record<string, unknown> = {};
   for (const [k, v] of mapVal) {
-    if (
-      typeof k === "symbol" ||
-      (typeof k === "object" && k !== null) ||
-      k === "__proto__"
-    ) {
+    if (typeof k === "symbol" || (typeof k === "object" && k !== null)) {
       return INVALID_CORE_QUERY_INPUT;
     }
     const keyStr = String(k);
-    if (keyStr === "__proto__") {
+    if (
+      FORBIDDEN_CORE_OWN_KEYS.has(keyStr) ||
+      hasUnsafeCodeModeGraph(v, seen)
+    ) {
       return INVALID_CORE_QUERY_INPUT;
     }
     Object.defineProperty(copy, keyStr, {
@@ -152,7 +233,11 @@ const extractSafeMapRecord = (
 export const coerceBindParams = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (isSetValue(val)) {
-    if (hasExtraContainerProperties(val, false)) {
+    if (
+      hasExtraContainerProperties(val, false) ||
+      hasForbiddenCoreOwnKeys(val) ||
+      hasUnsafeCodeModeGraph(val, new WeakSet())
+    ) {
       return INVALID_CORE_QUERY_INPUT;
     }
     return Array.from(val);
@@ -161,7 +246,11 @@ export const coerceBindParams = (val: unknown): unknown => {
     return extractSafeMapRecord(val);
   }
   if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
+    if (
+      hasExtraContainerProperties(val, true) ||
+      hasForbiddenCoreOwnKeys(val) ||
+      hasUnsafeCodeModeGraph(val, new WeakSet())
+    ) {
       return INVALID_CORE_QUERY_INPUT;
     }
     return val;
@@ -172,7 +261,10 @@ export const coerceBindParams = (val: unknown): unknown => {
       !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
       !(val instanceof Uint8Array)
     ) {
-      if (hasExtraContainerProperties(val, true)) {
+      if (
+        hasExtraContainerProperties(val, true) ||
+        hasForbiddenCoreOwnKeys(val)
+      ) {
         return INVALID_CORE_QUERY_INPUT;
       }
       return Array.from(val as unknown as ArrayLike<unknown>);
@@ -184,8 +276,8 @@ export const coerceBindParams = (val: unknown): unknown => {
       return INVALID_CORE_QUERY_INPUT;
     }
     if (
-      Object.getOwnPropertySymbols(val).length > 0 ||
-      Object.hasOwn(val, "__proto__")
+      hasForbiddenCoreOwnKeys(val) ||
+      hasUnsafeCodeModeGraph(val, new WeakSet())
     ) {
       return INVALID_CORE_QUERY_INPUT;
     }
@@ -200,10 +292,15 @@ export const coerceBindParams = (val: unknown): unknown => {
       try {
         const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed)) {
-          return parsed;
+          return hasUnsafeCodeModeGraph(parsed, new WeakSet())
+            ? INVALID_CORE_QUERY_INPUT
+            : parsed;
         }
         if (isRecord(parsed)) {
-          if (Object.hasOwn(parsed, "__proto__")) {
+          if (
+            hasForbiddenCoreOwnKeys(parsed) ||
+            hasUnsafeCodeModeGraph(parsed, new WeakSet())
+          ) {
             return INVALID_CORE_QUERY_INPUT;
           }
           return parsed;
@@ -216,34 +313,7 @@ export const coerceBindParams = (val: unknown): unknown => {
   return val;
 };
 
-const QUERY_ALIAS_KEYS = [
-  "sql",
-  "statement",
-  "q",
-  "sqlQuery",
-  "sql_query",
-] as const;
-
-const PARAMS_ALIAS_KEYS = [
-  "parameters",
-  "values",
-  "args",
-  "queryParams",
-  "query_params",
-] as const;
-
-const LIMIT_ALIAS_KEYS = [
-  "maxRows",
-  "max_rows",
-  "maxResults",
-  "max_results",
-] as const;
-
-const CHUNK_SIZE_ALIAS_KEYS = ["chunk_size"] as const;
-
-const EXPECTED_VERSION_ALIAS_KEYS = ["version", "expected_version"] as const;
-
-/** Extract a safe plain object record at tool input boundary, rejecting non-plain types. */
+/** Extract a safe plain object record at Code Mode input boundary, rejecting non-plain types. */
 export const extractSafeCoreQueryRecord = (rawVal: unknown): unknown => {
   if (rawVal === undefined) {
     return {};
@@ -273,7 +343,7 @@ const resolveQueryAliases = (target: Record<string, unknown>): void => {
     let hasDefinedAlias = false;
     let firstNonBlankAlias: string | undefined;
 
-    for (const alias of QUERY_ALIAS_KEYS) {
+    for (const alias of CORE_QUERY_ALIAS_KEYS) {
       const val = target[alias];
       if (val !== undefined && val !== null) {
         if (!hasDefinedAlias) {
@@ -297,7 +367,7 @@ const resolveQueryAliases = (target: Record<string, unknown>): void => {
     }
   } else if (typeof current === "string" && current.trim().length === 0) {
     // Preserve explicit empty `query` unless a non-blank query alias was also supplied.
-    for (const alias of QUERY_ALIAS_KEYS) {
+    for (const alias of CORE_QUERY_ALIAS_KEYS) {
       const val = target[alias];
       if (typeof val === "string" && val.trim().length > 0) {
         target["query"] = val;
@@ -306,7 +376,7 @@ const resolveQueryAliases = (target: Record<string, unknown>): void => {
     }
   }
 
-  for (const alias of QUERY_ALIAS_KEYS) {
+  for (const alias of CORE_QUERY_ALIAS_KEYS) {
     Reflect.deleteProperty(target, alias);
   }
 };
@@ -333,7 +403,7 @@ const resolveOptionalAliasGroup = (
   }
 };
 
-/** Preprocess handler input for `sqlite_read_query`. */
+/** Preprocess Code Mode handler input for `sqlite_read_query`. */
 export const preprocessReadQueryInput = (rawVal: unknown): unknown => {
   const safe = extractSafeCoreQueryRecord(rawVal);
   if (!isRecord(safe)) {
@@ -341,9 +411,9 @@ export const preprocessReadQueryInput = (rawVal: unknown): unknown => {
   }
 
   resolveQueryAliases(safe);
-  resolveOptionalAliasGroup(safe, "params", PARAMS_ALIAS_KEYS);
-  resolveOptionalAliasGroup(safe, "limit", LIMIT_ALIAS_KEYS);
-  resolveOptionalAliasGroup(safe, "chunkSize", CHUNK_SIZE_ALIAS_KEYS);
+  resolveOptionalAliasGroup(safe, "params", CORE_PARAMS_ALIAS_KEYS);
+  resolveOptionalAliasGroup(safe, "limit", CORE_LIMIT_ALIAS_KEYS);
+  resolveOptionalAliasGroup(safe, "chunkSize", CORE_CHUNK_SIZE_ALIAS_KEYS);
 
   for (const optKey of ["cursor", "stream"] as const) {
     if (safe[optKey] === null || safe[optKey] === undefined) {
@@ -354,7 +424,7 @@ export const preprocessReadQueryInput = (rawVal: unknown): unknown => {
   return safe;
 };
 
-/** Preprocess handler input for `sqlite_write_query`. */
+/** Preprocess Code Mode handler input for `sqlite_write_query`. */
 export const preprocessWriteQueryInput = (rawVal: unknown): unknown => {
   const safe = extractSafeCoreQueryRecord(rawVal);
   if (!isRecord(safe)) {
@@ -362,11 +432,11 @@ export const preprocessWriteQueryInput = (rawVal: unknown): unknown => {
   }
 
   resolveQueryAliases(safe);
-  resolveOptionalAliasGroup(safe, "params", PARAMS_ALIAS_KEYS);
+  resolveOptionalAliasGroup(safe, "params", CORE_PARAMS_ALIAS_KEYS);
   resolveOptionalAliasGroup(
     safe,
     "expectedVersion",
-    EXPECTED_VERSION_ALIAS_KEYS,
+    CORE_EXPECTED_VERSION_ALIAS_KEYS,
   );
 
   return safe;

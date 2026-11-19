@@ -1,6 +1,7 @@
 import {
   ReadQuerySchema,
   ReadQueryValidationSchema,
+  ReadQueryCodeModeValidationSchema,
   ReadQueryOutputSchema,
   type ReadQueryInput,
 } from "../../schemas/core.js";
@@ -32,10 +33,13 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: ReadQueryOutputSchema,
     requiredScopes: ["read"],
     annotations: { ...readOnly("Read Query"), idempotentHint: true },
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input: ReadQueryInput;
       try {
-        input = ReadQueryValidationSchema.parse(params);
+        input = isCodeMode
+          ? ReadQueryCodeModeValidationSchema.parse(params)
+          : ReadQueryValidationSchema.parse(params);
       } catch (error: unknown) {
         return {
           ...formatHandlerError(error),
@@ -355,8 +359,8 @@ export function createReadQueryTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Handle streaming if requested and a progressToken is available
         // Note: Code Mode explicitly degrades gracefully to full buffering.
-        if (input.stream && !_context.isCodeMode) {
-          const progressCtx = buildProgressContext(_context);
+        if (input.stream && !isCodeMode) {
+          const progressCtx = buildProgressContext(context);
           if (progressCtx) {
             const chunksEmitted = await streamResultRows(
               progressCtx,
