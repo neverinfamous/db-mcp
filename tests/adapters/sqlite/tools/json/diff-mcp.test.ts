@@ -469,6 +469,49 @@ describe("Dual-schema MCP registration contract (sqlite_json_diff)", () => {
       }).success,
     ).toBe(false);
 
+    // Combining SQL `conditions` + `whereClause` preserves both clauses & strips leading WHERE
+    expect(
+      JsonDiffValidationSchema.parse({
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+        conditions: "WHERE id > 1",
+        whereClause: "WHERE id < 4",
+      }).whereClause,
+    ).toBe("(id < 4) AND (id > 1)");
+
+    // Blank `whereClause` or blank `conditions` is never masked by combining
+    expect(
+      JsonDiffValidationSchema.safeParse({
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+        conditions: "id > 1",
+        whereClause: "   ",
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonDiffValidationSchema.safeParse({
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+        conditions: "   ",
+        whereClause: "id < 4",
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonDiffValidationSchema.safeParse({
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+        offset: Number.MAX_SAFE_INTEGER + 1,
+      }).success,
+    ).toBe(false);
+
     // Code Mode (isCodeMode = true) unwraps Maps, tuples, [schema, table], Map/Set conditions, and swaps main/temp idempotently
     const unwrappedMap = unwrapCleanJsonTupleOrMap(
       new Map<string, unknown>([
@@ -816,6 +859,51 @@ describe.each<BackendKind>(["native", "wasm"])(
           diffs: [{ rowid: 1, path1Value: "x", path2Value: "y", identical: false }],
         });
 
+        // Combined SQL string `filter` + `where` preserves both conditions instead of overwriting
+        const combinedSqlRes = extractToolPayload(
+          await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              filter: "WHERE id > 1",
+              where: "WHERE id < 4",
+            },
+          }),
+        );
+        expect(combinedSqlRes).toMatchObject({
+          success: true,
+          rowCount: 2,
+          diffs: [
+            { rowid: 2, identical: false },
+            { rowid: 3, identical: true },
+          ],
+        });
+
+        // Safe integer MAX_SAFE_INTEGER offset succeeds cleanly for both onlyDifferences modes
+        for (const onlyDiffFlag of [false, true]) {
+          const maxOffsetRes = extractToolPayload(
+            await mcp.client.callTool({
+              name: "sqlite_json_diff",
+              arguments: {
+                table: "diff_docs",
+                column: "doc",
+                path1: "$.before",
+                path2: "$.after",
+                offset: Number.MAX_SAFE_INTEGER,
+                onlyDifferences: onlyDiffFlag,
+              },
+            }),
+          );
+          expect(maxOffsetRes).toMatchObject({
+            success: true,
+            rowCount: 0,
+            diffs: [],
+          });
+        }
+
         // 3. Structured domain & validation errors over MCP (must NOT leak raw SDK -32602 frames)
         const negativeCases: {
           label: string;
@@ -1009,6 +1097,53 @@ describe.each<BackendKind>(["native", "wasm"])(
             },
             code: "TABLE_NOT_FOUND",
           },
+          {
+            label: "unsafe whereClause not masked by SQL conditions",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              conditions: "id > 1",
+              whereClause: "1=1; DROP TABLE diff_docs",
+            },
+            code: "UNSAFE_WHERE_CLAUSE",
+          },
+          {
+            label: "blank whereClause not masked by SQL conditions",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              conditions: "id > 1",
+              whereClause: "   ",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "unbalanced parens across conditions + whereClause",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              conditions: "id < 4)",
+              whereClause: "(id > 1",
+            },
+            code: "UNSAFE_WHERE_CLAUSE",
+          },
+          {
+            label: "offset exceeding MAX_SAFE_INTEGER",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              offset: Number.MAX_SAFE_INTEGER + 1,
+            },
+            code: "VALIDATION_ERROR",
+          },
         ];
 
         for (const tc of negativeCases) {
@@ -1080,6 +1215,14 @@ describe.each<BackendKind>(["native", "wasm"])(
           await api.json.diff("diff_docs.doc", "$.before", "$.after", true),
         );
         expect(cmDottedCol["rowCount"]).toBe(2);
+
+        const cmCombinedWhere = expectRecord(
+          await api.json.diff("diff_docs", "doc", "$.before", "$.after", {
+            conditions: "id > 1",
+            whereClause: "id < 4",
+          }),
+        );
+        expect(cmCombinedWhere["rowCount"]).toBe(2);
 
         // 6. Direct handler vs isCodeMode: true gating for tuples, Maps, dotted table.column, and swapped schemas
         const diffTool = adapter

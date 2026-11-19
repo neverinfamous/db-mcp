@@ -37,6 +37,11 @@ export function validateJsonDiffPath(path: string, paramName: string): void {
   }
 }
 
+/** Private sentinel preventing JSON objects containing `__mcp_raw_num__` from matching raw numeric tokens. */
+class RawNumericToken {
+  constructor(public readonly canonical: string) {}
+}
+
 export function parseNumericTokenForDiff(
   rawSource: string,
   numVal: unknown,
@@ -137,7 +142,7 @@ export function parseNumericTokenForDiff(
     ) {
       return {
         parsed: trimmed,
-        compareVal: { __mcp_raw_num__: canonicalSci },
+        compareVal: new RawNumericToken(canonicalSci),
         isCustom: true,
       };
     }
@@ -149,7 +154,7 @@ export function parseNumericTokenForDiff(
       .replace(/e\+/, "e");
     return {
       parsed: trimmed,
-      compareVal: { __mcp_raw_num__: canonical },
+      compareVal: new RawNumericToken(canonical),
       isCustom: true,
     };
   }
@@ -205,6 +210,17 @@ export function isDeepEqual(a: unknown, b: unknown): boolean {
     }
     if (typeof currA === "number" && typeof currB === "bigint") {
       if (Number.isInteger(currA) && BigInt(currA) === currB) continue;
+      return false;
+    }
+
+    if (currA instanceof RawNumericToken || currB instanceof RawNumericToken) {
+      if (
+        currA instanceof RawNumericToken &&
+        currB instanceof RawNumericToken &&
+        currA.canonical === currB.canonical
+      ) {
+        continue;
+      }
       return false;
     }
 

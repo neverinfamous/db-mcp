@@ -482,7 +482,8 @@ describe("createJsonDiffTool", () => {
       (103, '{"p1": 9007199254740992, "p2": 9007199254740992.5}'),
       (104, '{"p1": 1e400, "p2": 1e309}'),
       (105, '{"p1": 1e400, "p2": 1.0e+400}'),
-      (106, '{"p1": {"n": 9007199254740992}, "p2": {"n": 9007199254740993.0}}');
+      (106, '{"p1": {"n": 9007199254740992}, "p2": {"n": 9007199254740993.0}}'),
+      (107, '{"p1": {"n": {"__mcp_raw_num__": "1e400"}}, "p2": {"n": 1e400}}');
     `);
 
     const tool = createJsonDiffTool(adapter as unknown as SqliteAdapter);
@@ -492,13 +493,13 @@ describe("createJsonDiffTool", () => {
         column: "data",
         path1: "$.p1",
         path2: "$.p2",
-        whereClause: "id >= 101 AND id <= 106",
+        whereClause: "id >= 101 AND id <= 107",
       },
       context,
     )) as Record<string, unknown>;
     expect(res.success).toBe(true);
     const diffs = res.diffs as Array<Record<string, unknown>>;
-    expect(diffs).toHaveLength(6);
+    expect(diffs).toHaveLength(7);
 
     // 101: 9007199254740992 vs 9007199254740993.0 -> not identical
     expect(diffs[0]?.identical).toBe(false);
@@ -523,21 +524,24 @@ describe("createJsonDiffTool", () => {
     // 106: nested object {"n": 9007199254740992} vs {"n": 9007199254740993.0} -> not identical
     expect(diffs[5]?.identical).toBe(false);
 
-    // Verify onlyDifferences: true includes rows 101, 103, 104, 106 and excludes 102, 105
+    // 107: user object containing {"__mcp_raw_num__": "1e400"} vs overflowing float 1e400 -> not identical
+    expect(diffs[6]?.identical).toBe(false);
+
+    // Verify onlyDifferences: true includes rows 101, 103, 104, 106, 107 and excludes 102, 105
     const diffOnlyRes = (await tool.handler(
       {
         table: "test_json",
         column: "data",
         path1: "$.p1",
         path2: "$.p2",
-        whereClause: "id >= 101 AND id <= 106",
+        whereClause: "id >= 101 AND id <= 107",
         onlyDifferences: true,
       },
       context,
     )) as Record<string, unknown>;
     expect(diffOnlyRes.success).toBe(true);
     const diffOnlyRows = diffOnlyRes.diffs as Array<Record<string, unknown>>;
-    expect(diffOnlyRows.map((d) => d.rowid)).toEqual([101, 103, 104, 106]);
+    expect(diffOnlyRows.map((d) => d.rowid)).toEqual([101, 103, 104, 106, 107]);
   });
 
   it("should support scientific notation integers/decimals >= 2^53, Set paths, 2-arg schema-first calls, BigInt limit/offset, and numeric/BigInt onlyDifferences", async () => {

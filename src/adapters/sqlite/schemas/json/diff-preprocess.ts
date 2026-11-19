@@ -6,7 +6,10 @@
  * Code Mode gating, and condition polymorphism normalization for `sqlite_json_diff`.
  */
 
-import { resolveConditionsPolymorphism } from "../../../../utils/conditions-polymorphism.js";
+import {
+  mergeConditionStringIntoWhereClause,
+  resolveConditionsPolymorphism,
+} from "../../../../utils/conditions-polymorphism.js";
 import { isArrayBuffer, isRecord } from "../../../../utils/type-guards.js";
 import { applySchemaToTable } from "../core/upsert-and-batch-coercion.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
@@ -283,17 +286,9 @@ function applyDirectConditionStringPolymorphism(
 ): Record<string, unknown> {
   const target: Record<string, unknown> = { ...safe };
   if (typeof target["conditions"] === "string") {
-    try {
-      const parsed: unknown = JSON.parse(target["conditions"]);
-      if (!Array.isArray(parsed) && !isRecord(parsed)) {
-        defineProp(target, "whereClause", target["conditions"]);
-        Reflect.deleteProperty(target, "conditions");
-      }
-    } catch {
-      defineProp(target, "whereClause", target["conditions"]);
-      Reflect.deleteProperty(target, "conditions");
-    }
+    mergeConditionStringIntoWhereClause(target);
   } else if (
+    target["conditions"] === undefined &&
     target["whereClause"] !== undefined &&
     (Array.isArray(target["whereClause"]) || isRecord(target["whereClause"]))
   ) {

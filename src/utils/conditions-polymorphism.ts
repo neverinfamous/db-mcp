@@ -7,6 +7,67 @@
 
 import { Buffer } from "node:buffer";
 import { isRecord } from "./type-guards.js";
+import { hasBalancedParentheses } from "./where-clause-patterns.js";
+
+const stripLeadingWhere = (clause: string): string =>
+  /^\s*where(?:\s+\S|\s*\()/i.test(clause)
+    ? clause.replace(/^\s*where(?:\s+|(?=\())/i, "")
+    : clause;
+
+/**
+ * [INTENT] If `target.conditions` is a raw SQL WHERE string (not JSON array/object),
+ * move or safely combine it with any existing `target.whereClause` without silently
+ * dropping unsafe, blank, or unbalanced clauses.
+ */
+export function mergeConditionStringIntoWhereClause(
+  target: Record<string, unknown>,
+): void {
+  const rawCond = target["conditions"];
+  if (typeof rawCond !== "string") {
+    return;
+  }
+  try {
+    const parsed: unknown = JSON.parse(rawCond);
+    if (Array.isArray(parsed) || isRecord(parsed)) {
+      return;
+    }
+  } catch {
+    // Plain SQL expression string flows into whereClause.
+  }
+
+  const existingWhere = target["whereClause"];
+  if (rawCond.trim().length === 0) {
+    if (existingWhere === undefined || existingWhere === null) {
+      target["whereClause"] = rawCond;
+      Reflect.deleteProperty(target, "conditions");
+    }
+    return;
+  }
+
+  if (existingWhere === undefined || existingWhere === null) {
+    target["whereClause"] = rawCond;
+    Reflect.deleteProperty(target, "conditions");
+    return;
+  }
+
+  if (typeof existingWhere === "string" && existingWhere.trim().length > 0) {
+    const left = stripLeadingWhere(existingWhere);
+    const right = stripLeadingWhere(rawCond);
+    if (!hasBalancedParentheses(left)) {
+      Reflect.deleteProperty(target, "conditions");
+    } else if (!hasBalancedParentheses(right)) {
+      target["whereClause"] = rawCond;
+      Reflect.deleteProperty(target, "conditions");
+    } else {
+      target["whereClause"] = `(${left}) AND (${right})`;
+      Reflect.deleteProperty(target, "conditions");
+    }
+    return;
+  }
+
+  // Preserve non-empty/invalid existing `whereClause` (e.g. blank string) for Zod validation.
+  Reflect.deleteProperty(target, "conditions");
+}
 
 const TRAILING_COLUMN_OPTIONS_KEYS = new Set([
   "table",
@@ -182,17 +243,9 @@ export function resolveConditionsPolymorphism(params: unknown): unknown {
     delete target["conditions"];
   }
   if (typeof target["conditions"] === "string") {
-    try {
-      const parsed = JSON.parse(target["conditions"]) as unknown;
-      if (!Array.isArray(parsed) && !isRecord(parsed)) {
-        target["whereClause"] = target["conditions"];
-        delete target["conditions"];
-      }
-    } catch {
-      target["whereClause"] = target["conditions"];
-      delete target["conditions"];
-    }
+    mergeConditionStringIntoWhereClause(target);
   } else if (
+    target["conditions"] === undefined &&
     target["whereClause"] !== undefined &&
     (Array.isArray(target["whereClause"]) || isRecord(target["whereClause"]))
   ) {
@@ -278,25 +331,17 @@ export function applyConditionPolymorphism(
     target["conditions"] !== undefined &&
     typeof target["conditions"] === "string"
   ) {
-    try {
-      const parsed = JSON.parse(target["conditions"]) as unknown;
-      if (!Array.isArray(parsed) && !isRecord(parsed)) {
-        target["whereClause"] = target["conditions"];
-        delete target["conditions"];
-      }
-    } catch {
-      target["whereClause"] = target["conditions"];
-      delete target["conditions"];
-    }
+    mergeConditionStringIntoWhereClause(target);
   } else if (target["whereClause"] !== undefined) {
     if (
-      Array.isArray(target["whereClause"]) ||
-      isRecord(target["whereClause"]) ||
-      target["whereClause"] instanceof Set ||
-      target["whereClause"] instanceof Map ||
-      Object.prototype.toString.call(target["whereClause"]) ===
-        "[object Set]" ||
-      Object.prototype.toString.call(target["whereClause"]) === "[object Map]"
+      target["conditions"] === undefined &&
+      (Array.isArray(target["whereClause"]) ||
+        isRecord(target["whereClause"]) ||
+        target["whereClause"] instanceof Set ||
+        target["whereClause"] instanceof Map ||
+        Object.prototype.toString.call(target["whereClause"]) ===
+          "[object Set]" ||
+        Object.prototype.toString.call(target["whereClause"]) === "[object Map]")
     ) {
       target["conditions"] = target["whereClause"];
       delete target["whereClause"];
