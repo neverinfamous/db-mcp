@@ -24,15 +24,16 @@ import {
   VirtualTableInfoValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/virtual.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import {
+  createSqliteAdapter,
+  type SqliteAdapter,
+} from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import type { RequestContext } from "../../../../../src/types/index.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
-import {
-  createTestAdapter,
-  type TestAdapter,
-} from "../../../../utils/test-adapter.js";
 
 class CustomBox {
   tableName = "test_articles_fts";
@@ -58,7 +59,7 @@ function parseMcpText(result: unknown): Record<string, unknown> {
 }
 
 async function createMcpPair(
-  adapter: NativeSqliteAdapter | TestAdapter,
+  adapter: NativeSqliteAdapter | SqliteAdapter,
   name: string,
 ): Promise<{
   mcpServer: McpServer;
@@ -348,6 +349,9 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
       { table_name: "fts_v" },
       { virtual_table: "fts_v" },
       { tableName: "", table: "fts_v" },
+      { tableName: "   ", table: "fts_v" },
+      { tableName: "fts_v", schema: "", db: "main" },
+      { tableName: "fts_v", schema: "   ", db: "main" },
       { tableName: "fts_v", database: "" },
       { tableName: ["fts_v"] },
       { tableName: "fts_v", schema: new Set(["main"]) },
@@ -378,6 +382,42 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
       );
     }
 
+    const nonEnumProto = makeOwnProtoObject({ tableName: "fts_v" });
+    const hiddenProto = { tableName: "fts_v" };
+    Object.defineProperty(hiddenProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenCtor = { tableName: "fts_v" };
+    Object.defineProperty(hiddenCtor, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenPrototype = { tableName: "fts_v" };
+    Object.defineProperty(hiddenPrototype, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenSymbol = { tableName: "fts_v" };
+    Object.defineProperty(hiddenSymbol, Symbol("hidden"), {
+      value: "polluted",
+      enumerable: false,
+    });
+    const cyclicObj: Record<string, unknown> = { tableName: "fts_v" };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArray: unknown[] = [];
+    cyclicArray.push(cyclicArray);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("tableName", cyclicMap);
+
     const sharedBadInputs: unknown[] = [
       undefined,
       null,
@@ -390,19 +430,39 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
       { tableName: "fts_v", schema: "a".repeat(101) },
       { tableName: { nested: "fts_v" } },
       { tableName: "fts_v", schema: { nested: "main" } },
+      { tableName: new Uint8Array([1, 2, 3]) },
+      { tableName: "fts_v", schema: new Uint8Array([1, 2]) },
       { tableName: "fts_v", unknownParam: true },
       ["main", "fts_v", "extra"],
       [new Date()],
+      [hiddenCtor],
+      new Set([hiddenPrototype]),
       new Date(),
       /fts_v/,
       new Error("boom"),
       new URL("https://example.com"),
+      new Uint8Array([1, 2, 3]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(8),
       new CustomBox(),
+      Object.create({ tableName: "fts_v" }),
       makeDirtyArray(["fts_v"]),
       makeDirtySet(["fts_v"]),
       makeDirtyMap([["tableName", "fts_v"]]),
       { [Symbol("evil")]: "fts_v" },
-      makeOwnProtoObject({ tableName: "fts_v" }),
+      hiddenSymbol,
+      nonEnumProto,
+      hiddenProto,
+      { tableName: "fts_v", constructor: "polluted" },
+      { tableName: "fts_v", prototype: "polluted" },
+      hiddenCtor,
+      hiddenPrototype,
+      cyclicObj,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
+      { tableName: cyclicObj },
+      { tableName: "fts_v", schema: cyclicSet },
     ];
 
     for (const bad of sharedBadInputs) {
@@ -448,12 +508,13 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
 describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WASM/Code Mode parity", () => {
   let tempDir: string | undefined;
   let nativeAdapter: NativeSqliteAdapter | undefined;
-  let wasmAdapter: TestAdapter | undefined;
+  let wasmAdapter: SqliteAdapter | undefined;
   let nativeMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
   let wasmMcp: Awaited<ReturnType<typeof createMcpPair>> | undefined;
 
   async function seedVtables(
-    adapter: NativeSqliteAdapter | TestAdapter,
+    adapter: NativeSqliteAdapter | SqliteAdapter,
+    ftsModule: "fts5" | "fts4",
   ): Promise<void> {
     await adapter.executeWriteQuery(
       "CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, body TEXT)",
@@ -461,8 +522,12 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
     await adapter.executeWriteQuery(
       "CREATE VIEW v_articles AS SELECT id, title FROM articles",
     );
+    const ftsArgs =
+      ftsModule === "fts5"
+        ? "title, body, content='articles', content_rowid='id'"
+        : "title, body, content='articles'";
     await adapter.executeWriteQuery(
-      "CREATE VIRTUAL TABLE test_articles_fts USING fts5(title, body, content='articles', content_rowid='id')",
+      `CREATE VIRTUAL TABLE test_articles_fts USING ${ftsModule}(${ftsArgs})`,
     );
     await adapter.executeWriteQuery(
       "CREATE TRIGGER test_articles_fts_ai AFTER INSERT ON articles BEGIN INSERT INTO test_articles_fts(rowid, title, body) VALUES (new.id, new.title, new.body); END",
@@ -474,13 +539,13 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
       "CREATE TRIGGER test_articles_fts_ad AFTER DELETE ON articles BEGIN DELETE FROM test_articles_fts WHERE rowid = old.id; END",
     );
     await adapter.executeWriteQuery(
-      'CREATE VIRTUAL TABLE "weird "" fts name" USING fts5(note)',
+      `CREATE VIRTUAL TABLE "weird "" fts name" USING ${ftsModule}(note)`,
     );
     await adapter.executeWriteQuery(
-      'CREATE VIRTUAL TABLE "dot.vt" USING fts5(payload)',
+      `CREATE VIRTUAL TABLE "dot.vt" USING ${ftsModule}(payload)`,
     );
     await adapter.executeWriteQuery(
-      "CREATE VIRTUAL TABLE cm_drop_vt USING fts5(note)",
+      `CREATE VIRTUAL TABLE cm_drop_vt USING ${ftsModule}(note)`,
     );
   }
 
@@ -491,15 +556,15 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
     const currentNative = new NativeSqliteAdapter();
     nativeAdapter = currentNative;
     await currentNative.connect({ type: "sqlite", filePath: mainDbPath });
-    await seedVtables(currentNative);
+    await seedVtables(currentNative, "fts5");
 
-    const currentWasm = createTestAdapter();
+    const currentWasm = createSqliteAdapter();
     wasmAdapter = currentWasm;
     await currentWasm.connect({
       type: "sqlite",
       connectionString: ":memory:",
     });
-    await seedVtables(currentWasm);
+    await seedVtables(currentWasm, "fts4");
 
     nativeMcp = await createMcpPair(currentNative, "native-admin-part8");
     wasmMcp = await createMcpPair(currentWasm, "wasm-admin-part8");
@@ -566,11 +631,19 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
   });
 
   it("executes sqlite_virtual_table_info happy paths, aliases, quoted/dotted names, and structured errors across Native & WASM", async () => {
-    for (const pair of [nativeMcp, wasmMcp]) {
-      if (!pair) {
-        throw new Error("Expected initialized MCP pair");
-      }
+    const backends: Array<{
+      pair: NonNullable<typeof nativeMcp>;
+      expectedModule: "fts5" | "fts4";
+    }> = [];
+    if (!nativeMcp || !wasmMcp) {
+      throw new Error("Expected initialized MCP pairs");
+    }
+    backends.push(
+      { pair: nativeMcp, expectedModule: "fts5" },
+      { pair: wasmMcp, expectedModule: "fts4" },
+    );
 
+    for (const { pair, expectedModule } of backends) {
       const infoMain = parseMcpText(
         await pair.client.callTool({
           name: "sqlite_virtual_table_info",
@@ -578,7 +651,7 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
         }),
       );
       expect(infoMain["success"]).toBe(true);
-      expect(infoMain["module"]).toBe("fts5");
+      expect(infoMain["module"]).toBe(expectedModule);
       expect(infoMain["moduleAvailable"]).toBe(true);
       expect(Array.isArray(infoMain["columns"])).toBe(true);
 
@@ -602,7 +675,7 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
         }),
       );
       expect(infoWeird["success"]).toBe(true);
-      expect(infoWeird["module"]).toBe("fts5");
+      expect(infoWeird["module"]).toBe(expectedModule);
 
       const infoDotted = parseMcpText(
         await pair.client.callTool({
@@ -666,6 +739,28 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
       );
       expect(infoBlank["success"]).toBe(false);
       expect(infoBlank["code"]).toBe("VALIDATION_ERROR");
+
+      const infoBlankCanonicalTable = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_virtual_table_info",
+          arguments: { tableName: "", table: "test_articles_fts" },
+        }),
+      );
+      expect(infoBlankCanonicalTable["success"]).toBe(false);
+      expect(infoBlankCanonicalTable["code"]).toBe("VALIDATION_ERROR");
+
+      const infoBlankCanonicalSchema = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_virtual_table_info",
+          arguments: {
+            tableName: "test_articles_fts",
+            schema: "",
+            db: "main",
+          },
+        }),
+      );
+      expect(infoBlankCanonicalSchema["success"]).toBe(false);
+      expect(infoBlankCanonicalSchema["code"]).toBe("VALIDATION_ERROR");
 
       const infoBadIdent = parseMcpText(
         await pair.client.callTool({
@@ -740,7 +835,7 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
   it("executes sqlite_drop_virtual_table happy paths, FTS5 trigger cleanup, ifExists/ignoreMissing, and errors across Native & WASM", async () => {
     const backends: Array<{
       pair: NonNullable<typeof nativeMcp>;
-      adapter: NativeSqliteAdapter | TestAdapter;
+      adapter: NativeSqliteAdapter | SqliteAdapter;
     }> = [];
     if (!nativeMcp || !wasmMcp || !nativeAdapter || !wasmAdapter) {
       throw new Error("Expected initialized adapters and MCP pairs");
@@ -804,6 +899,33 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
       );
       expect(blankBool["success"]).toBe(false);
       expect(blankBool["code"]).toBe("VALIDATION_ERROR");
+
+      const blankCanonTableDrop = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_drop_virtual_table",
+          arguments: {
+            tableName: "",
+            table: "missing_vt_drop",
+            ifExists: true,
+          },
+        }),
+      );
+      expect(blankCanonTableDrop["success"]).toBe(false);
+      expect(blankCanonTableDrop["code"]).toBe("VALIDATION_ERROR");
+
+      const blankCanonSchemaDrop = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_drop_virtual_table",
+          arguments: {
+            tableName: "missing_vt_drop",
+            schema: "",
+            db: "main",
+            ifExists: true,
+          },
+        }),
+      );
+      expect(blankCanonSchemaDrop["success"]).toBe(false);
+      expect(blankCanonSchemaDrop["code"]).toBe("VALIDATION_ERROR");
 
       const badIdent = parseMcpText(
         await pair.client.callTool({
@@ -930,5 +1052,128 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
     >;
     expect(cmDrop["success"]).toBe(true);
     expect(cmDrop["message"]).toBe("Dropped virtual table 'cm_drop_vt'");
+  });
+
+  it("handles unavailable fts5 module gracefully in real WASM and enforces handler hygiene parity across Native & WASM", async () => {
+    if (tempDir === undefined || nativeAdapter === undefined || wasmAdapter === undefined) {
+      throw new Error("Expected initialized adapters and tempDir");
+    }
+
+    // Real WASM opening a native-created DB with an FTS5 table reports moduleAvailable: false
+    const fts5DbPath = path.join(tempDir, "native-fts5-for-wasm.db");
+    const writerNative = new NativeSqliteAdapter();
+    await writerNative.connect({ type: "sqlite", filePath: fts5DbPath });
+    await writerNative.executeWriteQuery(
+      "CREATE VIRTUAL TABLE native_only_fts USING fts5(body)",
+    );
+    await writerNative.disconnect();
+
+    const wasmFileAdapter = createSqliteAdapter();
+    await wasmFileAdapter.connect({ type: "sqlite", filePath: fts5DbPath });
+    const wasmFileMcp = await createMcpPair(wasmFileAdapter, "wasm-fts5-file");
+    try {
+      const wasmUnavailableInfo = parseMcpText(
+        await wasmFileMcp.client.callTool({
+          name: "sqlite_virtual_table_info",
+          arguments: { tableName: "native_only_fts" },
+        }),
+      );
+      expect(wasmUnavailableInfo["success"]).toBe(true);
+      expect(wasmUnavailableInfo["module"]).toBe("fts5");
+      expect(wasmUnavailableInfo["moduleAvailable"]).toBe(false);
+      expect(String(wasmUnavailableInfo["note"])).toContain("not available");
+
+      const wasmUnavailableDrop = parseMcpText(
+        await wasmFileMcp.client.callTool({
+          name: "sqlite_drop_virtual_table",
+          arguments: { tableName: "native_only_fts" },
+        }),
+      );
+      expect(wasmUnavailableDrop["success"]).toBe(false);
+      expect(wasmUnavailableDrop["code"]).toBe("DB_QUERY_FAILED");
+    } finally {
+      await wasmFileMcp.close();
+      await wasmFileAdapter.disconnect();
+    }
+
+    // Direct handler input-hygiene parity across Native & real WASM (Direct + Code Mode)
+    const directCtx: RequestContext = {
+      timestamp: new Date(),
+      requestId: "vt-hygiene-direct",
+    };
+    const cmCtx: RequestContext = {
+      timestamp: new Date(),
+      requestId: "vt-hygiene-cm",
+      isCodeMode: true,
+    };
+
+    const hiddenCtor = { tableName: "test_articles_fts" };
+    Object.defineProperty(hiddenCtor, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenProto = { tableName: "test_articles_fts" };
+    Object.defineProperty(hiddenProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const cyclicObj: Record<string, unknown> = { tableName: "test_articles_fts" };
+    cyclicObj["self"] = cyclicObj;
+
+    const badPayloads: unknown[] = [
+      undefined,
+      null,
+      new Date(),
+      /vt/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2, 3]),
+      { [Symbol("evil")]: "test_articles_fts" },
+      makeOwnProtoObject({ tableName: "test_articles_fts" }),
+      hiddenProto,
+      hiddenCtor,
+      cyclicObj,
+    ];
+    const directOnlyBadPayloads: unknown[] = [
+      { tableName: "", table: "test_articles_fts" },
+      { tableName: "test_articles_fts", schema: "", db: "main" },
+    ];
+
+    for (const adapter of [nativeAdapter, wasmAdapter]) {
+      const tools = adapter.getToolDefinitions();
+      const infoTool = tools.find((t) => t.name === "sqlite_virtual_table_info");
+      const dropTool = tools.find((t) => t.name === "sqlite_drop_virtual_table");
+      expect(infoTool).toBeDefined();
+      expect(dropTool).toBeDefined();
+
+      for (const tool of [infoTool, dropTool]) {
+        for (const payload of badPayloads) {
+          for (const ctx of [directCtx, cmCtx]) {
+            const res = (await tool?.handler(payload, ctx)) as Record<
+              string,
+              unknown
+            >;
+            expect(res["success"]).toBe(false);
+            expect(res["code"]).toBe("VALIDATION_ERROR");
+            expect(res["category"]).toBe("validation");
+            expect(res["recoverable"]).toBe(false);
+          }
+        }
+        for (const payload of directOnlyBadPayloads) {
+          const res = (await tool?.handler(payload, directCtx)) as Record<
+            string,
+            unknown
+          >;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["category"]).toBe("validation");
+          expect(res["recoverable"]).toBe(false);
+        }
+      }
+    }
   });
 });

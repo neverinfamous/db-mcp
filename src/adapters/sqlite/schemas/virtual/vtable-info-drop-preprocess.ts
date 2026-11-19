@@ -14,6 +14,7 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
+import { hasDirtyAdminValue } from "../admin/admin-input-guards.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,
@@ -316,12 +317,16 @@ const normalizeVtableRecord = (
   optionalKeys: readonly string[],
   aliasMap: Record<string, string>,
   unrecognizedAliases: readonly string[],
+  allowBigInt: boolean,
 ): unknown => {
   if (rawVal === undefined) {
     return {};
   }
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
+  }
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true, allowBigInt)) {
+    return INVALID_ADMIN_INPUT;
   }
   const candidate = unwrapContainer(rawVal);
   if (!isRecord(candidate)) {
@@ -363,6 +368,7 @@ export const preprocessVirtualTableInfoInput = (rawVal: unknown): unknown =>
     VTABLE_INFO_OPTIONAL_KEYS,
     VTABLE_INFO_ALIAS_MAP,
     VTABLE_INFO_SNAKE_ALIASES,
+    false,
   );
 
 /** Normalize container/positional args, blank/null fields, and aliases for `sqlite_drop_virtual_table`. */
@@ -373,4 +379,5 @@ export const preprocessDropVirtualTableInput = (rawVal: unknown): unknown =>
     VTABLE_DROP_OPTIONAL_KEYS,
     VTABLE_DROP_ALIAS_MAP,
     VTABLE_DROP_SNAKE_ALIASES,
+    true,
   );
