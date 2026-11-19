@@ -28,6 +28,7 @@ import {
   isMapValue,
   isSetValue,
   isUnknownArray,
+  unwrapAdminScalarItem,
 } from "../../schemas/admin/backup-analyze-preprocess.js";
 import { extractSafeAdminRecord } from "../../schemas/admin/reindex-wal-preprocess.js";
 import {
@@ -164,6 +165,25 @@ export function createWalTool(adapter: SqliteAdapter): ToolDefinition {
                       Reflect.deleteProperty(clone, "checkpoint_mode");
                     } else {
                       Reflect.deleteProperty(clone, "mode");
+                    }
+                    // Also clear blank/nullish sibling mode keys so
+                    // WalCodeModeValidationSchema defaults checkpointMode cleanly.
+                    for (const modeKey of [
+                      "checkpointMode",
+                      "checkpoint_mode",
+                      "mode",
+                    ]) {
+                      if (modeKey in clone) {
+                        const unwrapped = unwrapAdminScalarItem(clone[modeKey]);
+                        if (
+                          unwrapped === null ||
+                          unwrapped === undefined ||
+                          (typeof unwrapped === "string" &&
+                            unwrapped.trim() === "")
+                        ) {
+                          Reflect.deleteProperty(clone, modeKey);
+                        }
+                      }
                     }
                     Object.defineProperty(clone, "schema", {
                       value: matchedDb,

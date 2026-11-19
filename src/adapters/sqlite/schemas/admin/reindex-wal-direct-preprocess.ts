@@ -9,20 +9,9 @@
 
 import { z } from "zod";
 import {
-  isPlainZeroArgObject,
-  isRecord,
-} from "../../../../utils/type-guards.js";
-import {
   analyzeDirectSchemaField,
-  omitNullishDocumentedKeys,
   preprocessDirectPlainAliasRecord,
-  resolveDocumentedAliasesMoved,
-  stripBlankAliasesWhenCanonicalPopulated,
 } from "./backup-analyze-direct-preprocess.js";
-import {
-  copySafePlainRecord,
-  INVALID_ADMIN_INPUT,
-} from "./backup-analyze-preprocess.js";
 
 const REINDEX_DIRECT_TARGET_ALIAS_MAP: Record<string, string> = {
   table: "target",
@@ -105,41 +94,29 @@ const WAL_DIRECT_KEYS = [
   "mode",
 ] as const;
 
+const WAL_DIRECT_GROUPS = [
+  { canonicalKey: "schema", aliasKeys: WAL_DIRECT_SCH_ALIASES },
+  { canonicalKey: "action", aliasKeys: ["operation"] },
+  { canonicalKey: "checkpointMode", aliasKeys: ["mode"] },
+] as const;
+
 /**
  * Direct MCP preprocessor for `sqlite_wal`:
  * Accepts clean plain objects only, rejects `undefined`/`null`/containers/
- * non-plain objects/Symbols/`__proto__`, undocumented `snake_case` keys,
- * and blank canonical overrides, and resolves documented aliases literally
- * without quote stripping or case folding.
+ * non-plain objects/Symbols/`__proto__`/`constructor`/`prototype`/cycles,
+ * undocumented `snake_case` keys, and blank canonical overrides, and resolves
+ * documented aliases literally without quote stripping or case folding.
  */
 export function preprocessWalDirectInput(rawVal: unknown): unknown {
-  if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
+  if (rawVal === undefined) {
     return rawVal;
   }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const safeObj = copySafePlainRecord(rawVal);
-  if (typeof safeObj === "symbol") {
-    return safeObj;
-  }
-  const cleaned = omitNullishDocumentedKeys(safeObj, WAL_DIRECT_KEYS);
-  stripBlankAliasesWhenCanonicalPopulated(
-    cleaned,
-    "schema",
-    WAL_DIRECT_SCH_ALIASES,
+  return preprocessDirectPlainAliasRecord(
+    rawVal,
+    WAL_DIRECT_KEYS,
+    WAL_DIRECT_ALIAS_MAP,
+    WAL_DIRECT_GROUPS,
   );
-  stripBlankAliasesWhenCanonicalPopulated(cleaned, "action", ["operation"]);
-  stripBlankAliasesWhenCanonicalPopulated(cleaned, "checkpointMode", ["mode"]);
-  const resolved = resolveDocumentedAliasesMoved(cleaned, WAL_DIRECT_ALIAS_MAP);
-  stripBlankAliasesWhenCanonicalPopulated(
-    resolved,
-    "schema",
-    WAL_DIRECT_SCH_ALIASES,
-  );
-  stripBlankAliasesWhenCanonicalPopulated(resolved, "action", ["operation"]);
-  stripBlankAliasesWhenCanonicalPopulated(resolved, "checkpointMode", ["mode"]);
-  return resolved;
 }
 
 export { analyzeDirectSchemaField as walDirectSchemaField };

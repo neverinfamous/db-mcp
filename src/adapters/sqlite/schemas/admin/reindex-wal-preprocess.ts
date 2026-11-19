@@ -12,6 +12,10 @@ import {
 } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
+} from "./admin-input-guards.js";
+import {
   ADMIN_SCH_KEYS,
   ADMIN_TBL_KEYS,
   copySafePlainRecord,
@@ -80,8 +84,8 @@ const toSafePlainRecord = (
 ): Record<string, unknown> | undefined => {
   if (
     !isPlainZeroArgObject(val) ||
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.prototype.hasOwnProperty.call(val, "__proto__")
+    hasForbiddenAdminOwnKeys(val) ||
+    hasDirtyAdminValue(val, new WeakSet(), true)
   ) {
     return undefined;
   }
@@ -94,11 +98,15 @@ export const extractSafeAdminRecord = (
   val: unknown,
 ): Record<string, unknown> | typeof INVALID_ADMIN_INPUT => {
   if (isMapValue(val)) {
-    if (hasExtraContainerProperties(val, false)) {
+    if (
+      hasExtraContainerProperties(val, false) ||
+      hasForbiddenAdminOwnKeys(val) ||
+      hasDirtyAdminValue(val, new WeakSet(), true)
+    ) {
       return INVALID_ADMIN_INPUT;
     }
     for (const [k] of val) {
-      if (typeof k !== "string" || k === "__proto__") {
+      if (typeof k !== "string") {
         return INVALID_ADMIN_INPUT;
       }
     }
@@ -273,6 +281,9 @@ const unwrapReindexContainer = (
 };
 
 export const preprocessReindexInput = (rawVal: unknown): unknown => {
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const extracted = unwrapReindexContainer(rawVal);
   if (extracted === INVALID_ADMIN_INPUT) {
     return INVALID_ADMIN_INPUT;
@@ -392,6 +403,9 @@ const unwrapWalContainer = (
 };
 
 export const preprocessWalInput = (rawVal: unknown): unknown => {
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const extracted = unwrapWalContainer(rawVal);
   if (extracted === INVALID_ADMIN_INPUT) {
     return INVALID_ADMIN_INPUT;

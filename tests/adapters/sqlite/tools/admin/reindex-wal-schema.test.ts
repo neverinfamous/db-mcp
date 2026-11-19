@@ -303,6 +303,56 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
     const dirtyMap = Object.assign(new Map([["target", "orders"]]), {
       extra: 1,
     });
+    const nonEnumProto = { target: "orders" };
+    Object.defineProperty(nonEnumProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtor = { target: "orders" };
+    Object.defineProperty(nonEnumCtor, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototype = { target: "orders" };
+    Object.defineProperty(nonEnumPrototype, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorArray = ["orders"];
+    Object.defineProperty(nonEnumCtorArray, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorSet = new Set(["orders"]);
+    Object.defineProperty(nonEnumCtorSet, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorMap = new Map([["target", "orders"]]);
+    Object.defineProperty(nonEnumCtorMap, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const cyclicObj: Record<string, unknown> = { target: "orders" };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArray: unknown[] = [];
+    cyclicArray.push(cyclicArray);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("target", cyclicMap);
 
     const invalidInputs: unknown[] = [
       null,
@@ -315,24 +365,44 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       /regex/,
       new Error("err"),
       new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(8),
       new CustomBox(),
       Object.create({ target: "orders" }),
       { target: "orders", [Symbol("s")]: 1 },
       { [Symbol("s")]: 1 },
       withOwnProto,
       jsonProto,
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      { target: "orders", constructor: "polluted" },
+      { target: "orders", prototype: "polluted" },
+      cyclicObj,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
       dirtyArray,
       dirtySet,
       dirtyMap,
+      nonEnumCtorArray,
+      nonEnumCtorSet,
+      nonEnumCtorMap,
       new Map([[123 as unknown as string, "orders"]]),
       new Map([["__proto__", {}]]),
+      new Map([["constructor", "polluted"]]),
       ["a", "b", "c"],
       new Set(["a", "b", "c"]),
       [new Date()],
       ["orders", new Date()],
       ["orders", nestedJsonProto],
+      ["orders", nonEnumCtor],
+      ["orders", 1n],
       [{ target: "orders" }, "main"],
       { target: "" },
+      { target: 1n },
+      { target: new Uint8Array([1]) },
       { target: Object.assign(["orders"], { extra: 1 }) },
       { target: { nested: 1 } },
       { schema: new Date() },
@@ -393,6 +463,8 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
     for (const cmOnlyWal of [
       { action: "  STATUS  " },
       { action: '"status"' },
+      { action: "", operation: "status" },
+      { action: "checkpoint", checkpointMode: "", mode: "FULL" },
       { operation: "checkpoint", mode: "full", db: "main" },
       { action: "checkpoint", checkpoint_mode: "PASSIVE" },
       { action: "status", schema: "", db: "main" },
@@ -410,6 +482,29 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
     ]) {
       expect(WalValidationSchema.safeParse(cmOnlyWal).success).toBe(false);
     }
+
+    expect(
+      WalCodeModeValidationSchema.parse({
+        action: "",
+        operation: "status",
+        schema: " ",
+        db: "main",
+      }),
+    ).toEqual({
+      action: "status",
+      checkpointMode: "PASSIVE",
+      schema: "main",
+    });
+    expect(
+      WalCodeModeValidationSchema.parse({
+        action: "checkpoint",
+        checkpointMode: "",
+        mode: "FULL",
+      }),
+    ).toEqual({
+      action: "checkpoint",
+      checkpointMode: "FULL",
+    });
 
     expect(WalCodeModeValidationSchema.parse({ action: "  STATUS  " })).toEqual({
       action: "status",
@@ -499,6 +594,56 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
     const dirtyMap = Object.assign(new Map([["action", "status"]]), {
       extra: 1,
     });
+    const nonEnumProto = { action: "status" };
+    Object.defineProperty(nonEnumProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtor = { action: "status" };
+    Object.defineProperty(nonEnumCtor, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototype = { action: "status" };
+    Object.defineProperty(nonEnumPrototype, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorArray = ["status"];
+    Object.defineProperty(nonEnumCtorArray, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorSet = new Set(["status"]);
+    Object.defineProperty(nonEnumCtorSet, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorMap = new Map([["action", "status"]]);
+    Object.defineProperty(nonEnumCtorMap, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const cyclicObj: Record<string, unknown> = { action: "status" };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArray: unknown[] = [];
+    cyclicArray.push(cyclicArray);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("action", cyclicMap);
 
     const invalidInputs: unknown[] = [
       undefined,
@@ -510,34 +655,54 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       "status",
       123,
       true,
+      1n,
       Symbol("s"),
       new Date(),
       /regex/,
       new Error("err"),
       new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(8),
       new CustomBox(),
       Object.create({ action: "status" }),
       { action: "status", [Symbol("s")]: 1 },
       { [Symbol("s")]: 1 },
       withOwnProto,
       jsonProto,
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      { action: "status", constructor: "polluted" },
+      { action: "status", prototype: "polluted" },
+      cyclicObj,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
       dirtyArray,
       dirtySet,
       dirtyMap,
+      nonEnumCtorArray,
+      nonEnumCtorSet,
+      nonEnumCtorMap,
       new Map([[123 as unknown as string, "status"]]),
       new Map([["__proto__", {}]]),
+      new Map([["constructor", "polluted"]]),
       ["status", "main", "PASSIVE", "extra"],
       new Set(["checkpoint", "FULL", "main", "extra"]),
       ["status", "main", "PASSIVE"],
       ["checkpoint", { schema: "main" }, "PASSIVE"],
       [new Date()],
       ["status", new Date()],
+      ["status", nonEnumCtor],
+      ["status", 1n],
       ["checkpoint", "FULL", new Date()],
       ["checkpoint", "FULL", nestedJsonProto],
       [{ action: "status" }, "main"],
       { action: null },
       { action: "invalid" },
       { action: { nested: 1 } },
+      { action: new Uint8Array([1]) },
       { action: Object.assign(["status"], { extra: 1 }) },
       { action: "checkpoint", checkpointMode: "INVALID" },
       {
@@ -545,6 +710,7 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
         checkpointMode: Object.assign(["FULL"], { extra: 1 }),
       },
       { action: "status", schema: "" },
+      { action: "status", schema: 1n },
       { action: "status", unknownParam: true },
     ];
 
@@ -1046,7 +1212,7 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
       recoverable: false,
     });
 
-    // Code Mode retains positional mode -> attached DB fallback
+    // Code Mode retains positional mode -> attached DB fallback (even with blank canonical checkpointMode)
     const attResult = await walTool.handler(
       { action: "checkpoint", mode: "mem_aux" },
       cmCtx,
@@ -1056,6 +1222,80 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
       code: "VALIDATION_ERROR",
       error: expect.stringMatching(/mem_aux.*memory/i),
     });
+    const attBlankCanonResult = await walTool.handler(
+      { action: "checkpoint", checkpointMode: "", mode: "mem_aux" },
+      cmCtx,
+    );
+    expect(attBlankCanonResult).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+      error: expect.stringMatching(/mem_aux.*memory/i),
+    });
+
+    // Non-enumerable constructor/prototype and cycles must fail cleanly in both modes
+    const nonEnumCtorWal = { action: "status" };
+    Object.defineProperty(nonEnumCtorWal, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const cyclicWal: Record<string, unknown> = { action: "status" };
+    cyclicWal["self"] = cyclicWal;
+    for (const badHandlerInput of [
+      nonEnumCtorWal,
+      cyclicWal,
+      new Uint8Array([1, 2]),
+      null,
+    ]) {
+      expect(await walTool.handler(badHandlerInput, ctx)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+      expect(await walTool.handler(badHandlerInput, cmCtx)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+    }
+
+    const reindexTool = tools.find((t) => t.name === "sqlite_reindex");
+    expect(reindexTool).toBeDefined();
+    if (reindexTool) {
+      const nonEnumCtorReindex = { target: "test_orders" };
+      Object.defineProperty(nonEnumCtorReindex, "constructor", {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+      const cyclicReindex: Record<string, unknown> = { target: "test_orders" };
+      cyclicReindex["self"] = cyclicReindex;
+      for (const badReindexInput of [
+        nonEnumCtorReindex,
+        cyclicReindex,
+        new Uint8Array([1, 2]),
+        null,
+      ]) {
+        expect(await reindexTool.handler(badReindexInput, ctx)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+        expect(await reindexTool.handler(badReindexInput, cmCtx)).toMatchObject(
+          {
+            success: false,
+            code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
+          },
+        );
+      }
+    }
 
     // Dirty Map must not pass via Object.fromEntries stripping
     const dirtyMap = Object.assign(
