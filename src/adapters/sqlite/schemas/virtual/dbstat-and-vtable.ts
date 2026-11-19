@@ -29,6 +29,7 @@ import {
   listVtableDirectPatternField,
   listVtableDirectSchemaField,
   preprocessListVirtualTablesDirectInput,
+  rejectBlankVtablePatternOverride,
 } from "./vtable-list-direct-preprocess.js";
 
 export const DbStatSchema = z
@@ -262,7 +263,8 @@ export const ListVirtualTablesDirectPostPreprocessSchema = z
     db: listVtableDirectSchemaField.optional().describe("Alias for schema"),
     alias: listVtableDirectSchemaField.optional().describe("Alias for schema"),
   })
-  .strict();
+  .strict()
+  .superRefine(rejectBlankVtablePatternOverride);
 
 /** Direct MCP handler validation schema for `sqlite_list_virtual_tables`. */
 export const ListVirtualTablesValidationSchema = z.preprocess(

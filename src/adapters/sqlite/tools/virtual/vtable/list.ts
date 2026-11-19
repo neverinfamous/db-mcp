@@ -102,6 +102,7 @@ export function createListVirtualTablesTool(
         const collectFromDatabases = async (
           dbsToSearch: string[],
           patternFilter: string | undefined,
+          allowImplicitTemp = false,
         ): Promise<
           {
             schema: string;
@@ -132,6 +133,7 @@ export function createListVirtualTablesTool(
               : undefined;
 
           const effectiveDbs =
+            allowImplicitTemp &&
             parsedPatternSchemaClean?.toLowerCase() === "temp" &&
             !dbsToSearch.some((d) => d.toLowerCase() === "temp")
               ? [...dbsToSearch, "temp"]
@@ -263,10 +265,15 @@ export function createListVirtualTablesTool(
                   !effectivePattern.includes("%") &&
                   !effectivePattern.includes("*")) ||
                   (!input.schema.includes("\x00") &&
-                    (await collectFromDatabases(databases, input.schema))
+                    (await collectFromDatabases(databases, input.schema, true))
                       .length > 0 &&
-                    (await collectFromDatabases(databases, effectivePattern))
-                      .length === 0));
+                    (
+                      await collectFromDatabases(
+                        databases,
+                        effectivePattern,
+                        true,
+                      )
+                    ).length === 0));
               const schemaCandidateToValidate =
                 isSwappedPatternInSchema && effectivePattern !== undefined
                   ? effectivePattern
@@ -292,6 +299,7 @@ export function createListVirtualTablesTool(
         let virtualTables = await collectFromDatabases(
           targetDatabases,
           effectivePattern,
+          normalizedSchema === undefined,
         );
 
         if (

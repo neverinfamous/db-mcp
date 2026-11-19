@@ -26,6 +26,7 @@ import {
   ListVirtualTablesValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/virtual.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
@@ -60,7 +61,7 @@ function parseMcpText(result: unknown): Record<string, unknown> {
 }
 
 async function createMcpPair(
-  adapter: NativeSqliteAdapter | TestAdapter,
+  adapter: NativeSqliteAdapter | SqliteAdapter | TestAdapter,
   name: string,
 ): Promise<{
   mcpServer: McpServer;
@@ -320,13 +321,29 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       makeDirtyArray(["main"]),
       makeDirtySet(["main"]),
       makeDirtyMap([["schema", "main"]]),
+      new Uint8Array([1, 2, 3]),
       { [Symbol("evil")]: "main" },
       makeOwnProtoObject({ schema: "main" }),
+      Object.defineProperty({ schema: "main" }, "constructor", {
+        value: "evil",
+        enumerable: true,
+      }),
+      Object.defineProperty({ schema: "main" }, "prototype", {
+        value: "evil",
+        enumerable: true,
+      }),
     ];
     for (const bad of badInputs) {
       expect(VacuumValidationSchema.safeParse(bad).success).toBe(false);
       expect(VacuumCodeModeValidationSchema.safeParse(bad).success).toBe(false);
     }
+
+    const cyclicVac: Record<string, unknown> = { schema: "main" };
+    cyclicVac["self"] = cyclicVac;
+    expect(VacuumValidationSchema.safeParse(cyclicVac).success).toBe(false);
+    expect(VacuumCodeModeValidationSchema.safeParse(cyclicVac).success).toBe(
+      false,
+    );
   });
 
   it("validates Direct MCP literally and preserves Code Mode aliases/containers in ListVirtualTables schemas", () => {
@@ -435,12 +452,22 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       { pattern: ["test_%"] },
       { schema: new Set(["main"]) },
       { pattern: "test_%", database: "" },
+      { pattern: "", filter: "test_%" },
+      { pattern: "   ", filter: "test_%" },
+      { filter: "", like: "test_%" },
     ];
     for (const cmOnly of codeModeOnlyInputs) {
       expect(ListVirtualTablesValidationSchema.safeParse(cmOnly).success).toBe(
         false,
       );
     }
+
+    expect(
+      ListVirtualTablesCodeModeValidationSchema.parse({
+        pattern: "",
+        filter: "test_%",
+      }),
+    ).toEqual({ pattern: "test_%" });
 
     const badInputs: unknown[] = [
       null,
@@ -467,8 +494,17 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       makeDirtyArray(["test_%"]),
       makeDirtySet(["test_%"]),
       makeDirtyMap([["pattern", "test_%"]]),
+      new Uint8Array([1, 2, 3]),
       { [Symbol("evil")]: "test_%" },
       makeOwnProtoObject({ pattern: "test_%" }),
+      Object.defineProperty({ pattern: "test_%" }, "constructor", {
+        value: "evil",
+        enumerable: true,
+      }),
+      Object.defineProperty({ pattern: "test_%" }, "prototype", {
+        value: "evil",
+        enumerable: true,
+      }),
     ];
     for (const bad of badInputs) {
       expect(ListVirtualTablesValidationSchema.safeParse(bad).success).toBe(
@@ -478,6 +514,15 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
         ListVirtualTablesCodeModeValidationSchema.safeParse(bad).success,
       ).toBe(false);
     }
+
+    const cyclicVt: Record<string, unknown> = { pattern: "test_%" };
+    cyclicVt["self"] = cyclicVt;
+    expect(ListVirtualTablesValidationSchema.safeParse(cyclicVt).success).toBe(
+      false,
+    );
+    expect(
+      ListVirtualTablesCodeModeValidationSchema.safeParse(cyclicVt).success,
+    ).toBe(false);
   });
 });
 
@@ -845,6 +890,8 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
         { table_name: "test_%" },
         { pattern: ["test_%"] },
         { pattern: "test_%", database: "" },
+        { pattern: "", filter: "test_%" },
+        { pattern: "   ", filter: "test_%" },
       ]) {
         const res = parseMcpText(
           await pair.client.callTool({
@@ -857,7 +904,7 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
       }
     }
 
-    if (!nativeMcp) {
+    if (!nativeMcp || !nativeAdapter) {
       throw new Error("Expected native MCP pair");
     }
     const auxNative = parseMcpText(
@@ -868,6 +915,130 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
     );
     expect(auxNative["success"]).toBe(true);
     expect(auxNative["count"]).toBe(1);
+
+    // Explicit schema filter must NOT leak temp virtual tables when pattern uses 'temp.*'
+    await nativeAdapter.executeWriteQuery(
+      "CREATE VIRTUAL TABLE temp.temp_leak_rtree USING rtree(id, minX, maxX)",
+    );
+    try {
+      const scopedMainWithTempPattern = parseMcpText(
+        await nativeMcp.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { schema: "main", pattern: "temp.temp_leak_%" },
+        }),
+      );
+      expect(scopedMainWithTempPattern["success"]).toBe(true);
+      expect(scopedMainWithTempPattern["count"]).toBe(0);
+
+      const scopedAuxWithTempPattern = parseMcpText(
+        await nativeMcp.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { schema: "aux_db", pattern: "temp.temp_leak_%" },
+        }),
+      );
+      expect(scopedAuxWithTempPattern["success"]).toBe(true);
+      expect(scopedAuxWithTempPattern["count"]).toBe(0);
+
+      const unscopedTempPattern = parseMcpText(
+        await nativeMcp.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { pattern: "temp.temp_leak_%" },
+        }),
+      );
+      expect(unscopedTempPattern["success"]).toBe(true);
+      expect(unscopedTempPattern["count"]).toBe(1);
+    } finally {
+      await nativeAdapter.executeWriteQuery(
+        "DROP TABLE IF EXISTS temp.temp_leak_rtree",
+      );
+    }
+  });
+
+  it("maintains real WASM SqliteAdapter MCP parity for sqlite_vacuum and sqlite_list_virtual_tables", async () => {
+    const realWasm = new SqliteAdapter();
+    await realWasm.connect({ type: "sqlite", connectionString: ":memory:" });
+    const pair = await createMcpPair(realWasm, "real-wasm-admin-part7");
+    try {
+      const attachRes = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_attach_database",
+          arguments: { filepath: ":memory:", alias: "wasm_aux" },
+        }),
+      );
+      expect(attachRes["success"]).toBe(true);
+
+      const vacMain = parseMcpText(
+        await pair.client.callTool({ name: "sqlite_vacuum", arguments: {} }),
+      );
+      expect(vacMain["success"]).toBe(true);
+      expect(vacMain["message"]).toBe("Database vacuumed and analyzed");
+
+      const vacAux = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { schema: "wasm_aux", analyze: false },
+        }),
+      );
+      expect(vacAux["success"]).toBe(true);
+      expect(vacAux["message"]).toBe("Database vacuumed");
+
+      const vacTemp = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { schema: "temp" },
+        }),
+      );
+      expect(vacTemp["success"]).toBe(false);
+      expect(vacTemp["code"]).toBe("VALIDATION_ERROR");
+
+      const vacMissing = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { schema: "missing_wasm_db" },
+        }),
+      );
+      expect(vacMissing["success"]).toBe(false);
+      expect(vacMissing["code"]).toBe("DATABASE_NOT_FOUND");
+
+      const vtAll = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: {},
+        }),
+      );
+      expect(vtAll["success"]).toBe(true);
+      expect(vtAll["count"]).toBe(0);
+
+      const vtAux = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { schema: "wasm_aux" },
+        }),
+      );
+      expect(vtAux["success"]).toBe(true);
+      expect(vtAux["count"]).toBe(0);
+
+      const vtMissing = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { schema: "missing_wasm_db" },
+        }),
+      );
+      expect(vtMissing["success"]).toBe(false);
+      expect(vtMissing["code"]).toBe("DATABASE_NOT_FOUND");
+
+      const vtBlankOverride = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: { pattern: "", filter: "test_%" },
+        }),
+      );
+      expect(vtBlankOverride["success"]).toBe(false);
+      expect(vtBlankOverride["code"]).toBe("VALIDATION_ERROR");
+    } finally {
+      await pair.close();
+      await realWasm.disconnect().catch(() => undefined);
+    }
   });
 
   it("maintains Code Mode sqlite.admin parity for vacuum and listVirtualTables", async () => {
@@ -875,6 +1046,10 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
       throw new Error("Expected initialized nativeAdapter");
     }
     const api = createSqliteApi(nativeAdapter.getToolDefinitions());
+    const adminApi = api.admin as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
     const vacRes = (await api.admin.vacuum("main", false)) as Record<
       string,
       unknown
@@ -928,6 +1103,14 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
     })) as Record<string, unknown>;
     expect(vtOuterQuoted["success"]).toBe(true);
     expect(vtOuterQuoted["count"]).toBe(1);
+
+    const vtBlankPatternOverride = (await Reflect.apply(
+      adminApi["listVirtualTables"] as (...args: unknown[]) => Promise<unknown>,
+      adminApi,
+      [{ pattern: "", filter: "test_%" }],
+    )) as Record<string, unknown>;
+    expect(vtBlankPatternOverride["success"]).toBe(true);
+    expect(vtBlankPatternOverride["count"]).toBe(1);
 
     const vtSnake = (await api.admin.listVirtualTables({
       table_name: ["test_%"],

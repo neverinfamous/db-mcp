@@ -37,12 +37,33 @@ const LIST_VTABLE_DIRECT_ALIAS_MAP: Record<string, string> = {
   ...LIST_VTABLE_DIRECT_SCH_ALIAS_MAP,
 };
 
-const LIST_VTABLE_DIRECT_PATTERN_ALIASES = Object.keys(
+export const LIST_VTABLE_DIRECT_PATTERN_ALIASES = Object.keys(
   LIST_VTABLE_DIRECT_PATTERN_ALIAS_MAP,
 );
 const LIST_VTABLE_DIRECT_SCH_ALIASES = Object.keys(
   LIST_VTABLE_DIRECT_SCH_ALIAS_MAP,
 );
+
+/** Reject blank canonical `pattern` overrides when a pattern alias is also provided. */
+export function rejectBlankVtablePatternOverride(
+  data: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void {
+  const pat = data["pattern"];
+  if (typeof pat !== "string" || pat.trim() !== "") {
+    return;
+  }
+  const hasAlias = LIST_VTABLE_DIRECT_PATTERN_ALIASES.some(
+    (aliasKey) => data[aliasKey] !== undefined,
+  );
+  if (hasAlias) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["pattern"],
+      message: "Pattern cannot be empty when a pattern alias is provided",
+    });
+  }
+}
 
 const LIST_VTABLE_DIRECT_KEYS = [
   "pattern",

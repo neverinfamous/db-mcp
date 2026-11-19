@@ -154,14 +154,15 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
             ? "Database vacuumed and analyzed"
             : "Database vacuumed",
           durationMs: duration,
-          sizeChange:
-            before !== undefined && after !== undefined && saved !== undefined
-              ? {
+          ...(before !== undefined && after !== undefined && saved !== undefined
+            ? {
+                sizeChange: {
                   before,
                   after,
                   saved,
-                }
-              : undefined,
+                },
+              }
+            : {}),
         };
       } catch (error: unknown) {
         if (
