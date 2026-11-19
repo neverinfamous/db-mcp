@@ -276,6 +276,14 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
     expect(Object.is(canonicalDirect.limit, 0)).toBe(true);
     expect(Object.is(canonicalDirect.offset, 0)).toBe(true);
 
+    // Direct MCP preserves literal comma-containing column names inside arrays (no CSV splitting inside array elements)
+    const directArrayLiteralComma = FtsSearchValidationSchema.parse({
+      table: "big_fts",
+      query: "SQLite",
+      columns: ["col,comma", "col.dot"],
+    });
+    expect(directArrayLiteralComma.columns).toEqual(["col,comma", "col.dot"]);
+
     // Direct MCP rejects Code Mode coercions, containers, tuples, and omitted-table derivation
     for (const nonDirect of [
       ["test_articles_fts", "SQLite"],

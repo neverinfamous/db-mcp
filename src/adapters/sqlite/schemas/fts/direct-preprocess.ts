@@ -170,16 +170,7 @@ export function normalizeDirectNegZero(val: unknown): unknown {
 
 export function normalizeDirectFtsColumnsInput(rawColumns: unknown): unknown {
   if (Array.isArray(rawColumns)) {
-    if (!rawColumns.every((item) => typeof item === "string")) {
-      return rawColumns;
-    }
-    return rawColumns.flatMap((item) => {
-      if (item.includes(",")) {
-        const parts = splitTopLevelCommaList(item).filter((s) => s.length > 0);
-        if (parts.length > 1) return parts;
-      }
-      return [item];
-    });
+    return rawColumns;
   }
 
   if (typeof rawColumns === "string") {

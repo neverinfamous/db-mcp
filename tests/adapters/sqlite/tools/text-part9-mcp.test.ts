@@ -142,6 +142,10 @@ describe("Part 9 FTS Search & Rebuild MCP End-to-End", () => {
       CREATE VIRTUAL TABLE aux_db.aux_ext_col_fts USING fts5(title, body, content='aux_ext_col_src', content_rowid='id');
       INSERT INTO aux_db.aux_ext_col_fts(aux_ext_col_fts) VALUES ('rebuild');
       ALTER TABLE aux_db.aux_ext_col_src DROP COLUMN body;
+
+      CREATE VIRTUAL TABLE comma_col_fts USING fts5("col,comma", "col.dot");
+      INSERT INTO comma_col_fts ("col,comma", "col.dot") VALUES
+        ('Comma literal token', 'Dotted literal token');
     `);
 
     const server = new McpServer({
@@ -716,6 +720,34 @@ describe("Part 9 FTS Search & Rebuild MCP End-to-End", () => {
       )) as Record<string, unknown>;
       expect(cmOmittedTable["success"]).toBe(true);
       expect(cmOmittedTable["rowCount"]).toBeGreaterThan(0);
+
+      // Direct MCP preserves literal comma-containing column names in array `columns`
+      const directCommaColArr = await callMcpTool("sqlite_fts_search", {
+        table: "comma_col_fts",
+        query: "Comma",
+        columns: ["col,comma"],
+        includeFacets: true,
+      });
+      expect(directCommaColArr.isError).toBe(false);
+      expect(directCommaColArr.payload["success"]).toBe(true);
+      expect(directCommaColArr.payload["rowCount"]).toBe(1);
+      expect(directCommaColArr.payload["facets"]).toEqual({ "col,comma": 1 });
+
+      // Direct MCP does not CSV-split inside array elements; Code Mode retains CSV array-element splitting
+      const directCsvArrayNoCoerce = await callMcpTool("sqlite_fts_search", {
+        table: "articles_fts",
+        query: "SQLite",
+        columns: ["title, body"],
+      });
+      expect(directCsvArrayNoCoerce.payload["success"]).toBe(false);
+      expect(directCsvArrayNoCoerce.payload["code"]).toBe("COLUMN_NOT_FOUND");
+
+      const cmCsvArrayCoerce = (await searchHandler(
+        { table: "articles_fts", query: "SQLite", columns: ["title, body"] },
+        cmCtx,
+      )) as Record<string, unknown>;
+      expect(cmCsvArrayCoerce["success"]).toBe(true);
+      expect(cmCsvArrayCoerce["rowCount"]).toBeGreaterThan(0);
     });
   });
 });
