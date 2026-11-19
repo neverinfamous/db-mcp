@@ -13,6 +13,10 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import {
+  hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
+} from "./admin-input-guards.js";
+import {
   omitNullishDocumentedKeys,
   resolveDocumentedAliasesMoved,
   stripBlankAliasesWhenCanonicalPopulated,
@@ -84,7 +88,12 @@ function preprocessDirectPathRecord(
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), false)
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   const safeObj = copySafePlainRecord(rawVal);
@@ -100,8 +109,9 @@ function preprocessDirectPathRecord(
 
 /**
  * Direct MCP preprocessor for `sqlite_restore`:
- * Accepts clean plain objects only, rejects containers/non-plain objects/Symbols/`__proto__`
- * and undocumented `snake_case` keys, and resolves documented aliases literally.
+ * Accepts clean plain objects only, rejects containers/non-plain objects/Symbols/
+ * `__proto__`/`constructor`/`prototype`/cycles and undocumented `snake_case` keys,
+ * and resolves documented aliases literally.
  */
 export function preprocessRestoreDirectInput(rawVal: unknown): unknown {
   return preprocessDirectPathRecord(
@@ -115,8 +125,9 @@ export function preprocessRestoreDirectInput(rawVal: unknown): unknown {
 
 /**
  * Direct MCP preprocessor for `sqlite_verify_backup`:
- * Accepts clean plain objects only, rejects containers/non-plain objects/Symbols/`__proto__`
- * and undocumented `snake_case` keys, and resolves documented aliases literally.
+ * Accepts clean plain objects only, rejects containers/non-plain objects/Symbols/
+ * `__proto__`/`constructor`/`prototype`/cycles and undocumented `snake_case` keys,
+ * and resolves documented aliases literally.
  */
 export function preprocessVerifyBackupDirectInput(rawVal: unknown): unknown {
   return preprocessDirectPathRecord(

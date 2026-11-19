@@ -29,6 +29,7 @@ import {
   VerifyBackupSchema,
   VerifyBackupValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
@@ -67,7 +68,7 @@ function extractJsonRecord(
 }
 
 async function createConnectedMcp(
-  adapter: NativeSqliteAdapter,
+  adapter: NativeSqliteAdapter | SqliteAdapter,
   allowedIoRoots?: string[],
 ): Promise<{
   server: McpServer;
@@ -247,7 +248,7 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
     }
   });
 
-  it("preserves aliases, idempotent registration->validation roundtrips, gates Code Mode heuristics, and rejects blank/non-plain/dirty inputs", () => {
+  it("preserves aliases, idempotent registration->validation roundtrips, gates Code Mode heuristics, and rejects blank/non-plain/dirty inputs", async () => {
     expect(
       RestoreValidationSchema.parse(
         RestoreSchema.parse({
@@ -469,6 +470,205 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
     ).toBe(false);
     expect(
       VerifyBackupCodeModeValidationSchema.safeParse(dirtyMap).success,
+    ).toBe(false);
+
+    // Non-enumerable __proto__/constructor/prototype, dirty primitives, and WeakSet cycles
+    // must be rejected cleanly across both Direct MCP and Code Mode schemas & handlers
+    class CustomPathBox {
+      sourcePath = "/tmp/bak.db";
+    }
+    const nonEnumProtoRestore = { sourcePath: "/tmp/bak.db" };
+    Object.defineProperty(nonEnumProtoRestore, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorRestore = { sourcePath: "/tmp/bak.db" };
+    Object.defineProperty(nonEnumCtorRestore, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototypeRestore = { sourcePath: "/tmp/bak.db" };
+    Object.defineProperty(nonEnumPrototypeRestore, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorVerify = { backupPath: "/tmp/bak.db" };
+    Object.defineProperty(nonEnumCtorVerify, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototypeVerify = { backupPath: "/tmp/bak.db" };
+    Object.defineProperty(nonEnumPrototypeVerify, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorArray = ["/tmp/bak.db"];
+    Object.defineProperty(nonEnumCtorArray, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorSet = new Set(["/tmp/bak.db"]);
+    Object.defineProperty(nonEnumCtorSet, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorMap = new Map([["sourcePath", "/tmp/bak.db"]]);
+    Object.defineProperty(nonEnumCtorMap, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+
+    const cyclicRestoreObj: Record<string, unknown> = {
+      sourcePath: "/tmp/bak.db",
+    };
+    cyclicRestoreObj["self"] = cyclicRestoreObj;
+    const cyclicVerifyObj: Record<string, unknown> = {
+      backupPath: "/tmp/bak.db",
+    };
+    cyclicVerifyObj["self"] = cyclicVerifyObj;
+    const cyclicArray: unknown[] = [];
+    cyclicArray.push(cyclicArray);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("sourcePath", cyclicMap);
+
+    const dirtyCommonPayloads: unknown[] = [
+      null,
+      undefined,
+      42,
+      Symbol("bad"),
+      () => "/tmp/bak.db",
+      1n,
+      new Date(),
+      /bak/,
+      new Error("err"),
+      new URL("file:///tmp/bak.db"),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(8),
+      new CustomPathBox(),
+      Object.create({ sourcePath: "/tmp/bak.db", backupPath: "/tmp/bak.db" }),
+      nonEnumCtorArray,
+      nonEnumCtorSet,
+      nonEnumCtorMap,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
+      new Map([["__proto__", "/tmp/bak.db"]]),
+      new Map([["constructor", "/tmp/bak.db"]]),
+      new Map([["prototype", "/tmp/bak.db"]]),
+      { [Symbol("sym")]: "/tmp/bak.db" },
+      JSON.parse('{"__proto__":{"polluted":true}}'),
+    ];
+
+    const dirtyRestoreInputs: unknown[] = [
+      ...dirtyCommonPayloads,
+      { sourcePath: "/tmp/bak.db", constructor: "polluted" },
+      { sourcePath: "/tmp/bak.db", prototype: "polluted" },
+      nonEnumProtoRestore,
+      nonEnumCtorRestore,
+      nonEnumPrototypeRestore,
+      cyclicRestoreObj,
+      { sourcePath: cyclicArray },
+      { sourcePath: cyclicSet },
+      { sourcePath: Symbol("bad") },
+      { sourcePath: () => "/tmp/bak.db" },
+      { sourcePath: 42n },
+      { sourcePath: new Int32Array([1]) },
+      { sourcePath: "/tmp/bak.db", allowTriggers: Symbol("bad") },
+      { sourcePath: "/tmp/bak.db", allowTriggers: () => true },
+      { sourcePath: "/tmp/bak.db", allowTriggers: cyclicArray },
+    ];
+
+    const dirtyVerifyInputs: unknown[] = [
+      ...dirtyCommonPayloads,
+      { backupPath: "/tmp/bak.db", constructor: "polluted" },
+      { backupPath: "/tmp/bak.db", prototype: "polluted" },
+      nonEnumCtorVerify,
+      nonEnumPrototypeVerify,
+      cyclicVerifyObj,
+      { backupPath: cyclicArray },
+      { backupPath: cyclicSet },
+      { backupPath: Symbol("bad") },
+      { backupPath: () => "/tmp/bak.db" },
+      { backupPath: 42n },
+      { backupPath: new Int32Array([1]) },
+    ];
+
+    const toolMap = new Map(
+      adapter.getToolDefinitions().map((t) => [t.name, t.handler]),
+    );
+    const restoreHandler = toolMap.get("sqlite_restore");
+    const verifyHandler = toolMap.get("sqlite_verify_backup");
+    expect(restoreHandler).toBeDefined();
+    expect(verifyHandler).toBeDefined();
+    const directCtx = { timestamp: new Date(), requestId: "dirty-guard-test" };
+
+    for (const bad of dirtyRestoreInputs) {
+      expect(RestoreValidationSchema.safeParse(bad).success).toBe(false);
+      expect(RestoreCodeModeValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+      if (restoreHandler) {
+        const res = (await restoreHandler(bad, directCtx)) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+        expect(res["recoverable"]).toBe(false);
+        expect(res["sourcePath"]).toBe("");
+      }
+    }
+
+    for (const bad of dirtyVerifyInputs) {
+      expect(VerifyBackupValidationSchema.safeParse(bad).success).toBe(false);
+      expect(VerifyBackupCodeModeValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+      if (verifyHandler) {
+        const res = (await verifyHandler(bad, directCtx)) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+        expect(res["recoverable"]).toBe(false);
+        expect(res["backupPath"]).toBe("");
+      }
+    }
+
+    // Code Mode retains 1n/0n BigInt boolean coercions for allowTriggers while Direct rejects 1n
+    expect(
+      RestoreCodeModeValidationSchema.parse({
+        sourcePath: "/tmp/bak.db",
+        allowTriggers: 1n,
+      }),
+    ).toEqual({ sourcePath: "/tmp/bak.db", allowTriggers: true });
+    expect(
+      RestoreValidationSchema.safeParse({
+        sourcePath: "/tmp/bak.db",
+        allowTriggers: 1n,
+      }).success,
     ).toBe(false);
   });
 
@@ -974,6 +1174,137 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
       }
     } finally {
       await targetAdapter.disconnect();
+    }
+  });
+
+  it("maintains Native/WASM MCP InMemoryTransport and Code Mode parity for sqlite_verify_backup and sqlite_restore", async () => {
+    const wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    const mcp = await createConnectedMcp(wasmAdapter);
+    try {
+      const listed = await mcp.client.listTools();
+      const restoreTool = listed.tools.find((t) => t.name === "sqlite_restore");
+      const verifyTool = listed.tools.find(
+        (t) => t.name === "sqlite_verify_backup",
+      );
+      expect(restoreTool?.inputSchema.additionalProperties).toBe(false);
+      expect(verifyTool?.inputSchema.additionalProperties).toBe(false);
+
+      // Valid Direct MCP payloads return structured WASM limitation fallback
+      for (const args of [
+        { backupPath: validBackupPath },
+        { sourcePath: validBackupPath },
+        { backupPath: null, outputPath: `  ${validBackupPath}  ` },
+      ]) {
+        const res = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_verify_backup",
+            arguments: args,
+          }),
+        );
+        expect(VerifyBackupOutputSchema.safeParse(res).success).toBe(true);
+        expect(res).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+          wasmLimitation: true,
+          backupPath: validBackupPath,
+        });
+      }
+
+      for (const args of [
+        { sourcePath: validBackupPath },
+        { backupPath: validBackupPath, allowTriggers: true },
+        { sourcePath: null, from: `  ${validBackupPath}  `, allowTriggers: null },
+      ]) {
+        const res = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_restore",
+            arguments: args,
+          }),
+        );
+        expect(RestoreOutputSchema.safeParse(res).success).toBe(true);
+        expect(res).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+          wasmLimitation: true,
+          sourcePath: validBackupPath,
+        });
+      }
+
+      // Invalid / Code-Mode-gated Direct MCP inputs fail with structured VALIDATION_ERROR (no -32602 leaks)
+      for (const badVerify of [
+        {},
+        { backupPath: "" },
+        { backupPath: "", outputPath: validBackupPath },
+        { backup_path: validBackupPath },
+        { backupPath: validBackupPath, extraParam: true },
+      ]) {
+        const res = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_verify_backup",
+            arguments: badVerify,
+          }),
+        );
+        expect(VerifyBackupOutputSchema.safeParse(res).success).toBe(true);
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+        expect(res["wasmLimitation"]).toBeUndefined();
+      }
+
+      for (const badRestore of [
+        {},
+        { sourcePath: "" },
+        { sourcePath: "", backupPath: validBackupPath },
+        { source_path: validBackupPath },
+        { sourcePath: validBackupPath, allowTriggers: "true" },
+        { sourcePath: validBackupPath, allow_triggers: true },
+        { sourcePath: validBackupPath, extraKey: true },
+      ]) {
+        const res = extractJsonRecord(
+          await mcp.client.callTool({
+            name: "sqlite_restore",
+            arguments: badRestore,
+          }),
+        );
+        expect(RestoreOutputSchema.safeParse(res).success).toBe(true);
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+        expect(res["wasmLimitation"]).toBeUndefined();
+      }
+
+      // WASM Code Mode bindings maintain wasmLimitation parity
+      const wasmApi = createSqliteApi(wasmAdapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-wasm-cm-restore-verify",
+        scopes: ["read", "write", "admin"],
+      }).createSandboxBindings() as {
+        admin: {
+          verifyBackup: (...args: unknown[]) => Promise<Record<string, unknown>>;
+          restore: (...args: unknown[]) => Promise<Record<string, unknown>>;
+        };
+      };
+      expect(await wasmApi.admin.verifyBackup(validBackupPath)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        wasmLimitation: true,
+        backupPath: validBackupPath,
+      });
+      expect(await wasmApi.admin.restore(validBackupPath, true)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        wasmLimitation: true,
+        sourcePath: validBackupPath,
+      });
+    } finally {
+      clearToolScopes();
+      await mcp.close().catch(() => undefined);
+      await wasmAdapter.disconnect().catch(() => undefined);
     }
   });
 });
