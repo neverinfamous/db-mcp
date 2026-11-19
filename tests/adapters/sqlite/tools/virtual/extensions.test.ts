@@ -464,7 +464,7 @@ describe("createSeriesTableTool", () => {
 
     const rtNullRes = (await rtreeTool.handler(
       {
-        table_name: "null_opt_rt",
+        tableName: "null_opt_rt",
         dimensions: null,
         idColumn: null,
         schema: null,
@@ -474,9 +474,39 @@ describe("createSeriesTableTool", () => {
     expect(rtNullRes.success).toBe(true);
     expect(rtNullRes.columns).toEqual(["id", "minX", "maxX", "minY", "maxY"]);
 
+    const rtDirectSnakeErr = (await rtreeTool.handler(
+      {
+        table_name: "null_opt_rt_snake",
+        dimensions: null,
+        idColumn: null,
+        schema: null,
+      },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(rtDirectSnakeErr.success).toBe(false);
+    expect(rtDirectSnakeErr.code).toBe("VALIDATION_ERROR");
+
+    const rtCodeModeNullRes = (await rtreeTool.handler(
+      {
+        table_name: "null_opt_rt_cm",
+        dimensions: null,
+        idColumn: null,
+        schema: null,
+      },
+      { ...ctx, isCodeMode: true },
+    )) as { success: boolean; columns?: string[] };
+    expect(rtCodeModeNullRes.success).toBe(true);
+    expect(rtCodeModeNullRes.columns).toEqual([
+      "id",
+      "minX",
+      "maxX",
+      "minY",
+      "maxY",
+    ]);
+
     const serNullRes = (await seriesTool.handler(
       {
-        table_name: "null_opt_ser",
+        tableName: "null_opt_ser",
         start: 1,
         stop: 5,
         step: null,
@@ -486,6 +516,30 @@ describe("createSeriesTableTool", () => {
       ctx,
     )) as { success: boolean };
     expect(serNullRes.success).toBe(true);
+
+    const serDirectSnakeErr = (await seriesTool.handler(
+      {
+        table_name: "null_opt_ser_snake",
+        start: 1,
+        stop: 5,
+      },
+      ctx,
+    )) as { success: boolean; code?: string };
+    expect(serDirectSnakeErr.success).toBe(false);
+    expect(serDirectSnakeErr.code).toBe("VALIDATION_ERROR");
+
+    const serCodeModeNullRes = (await seriesTool.handler(
+      {
+        table_name: "null_opt_ser_cm",
+        start: 1,
+        stop: 5,
+        step: null,
+        columnName: null,
+        schema: null,
+      },
+      { ...ctx, isCodeMode: true },
+    )) as { success: boolean };
+    expect(serCodeModeNullRes.success).toBe(true);
   });
 
   it("should qualify INSERT, DROP, and SELECT COUNT(*) with main to prevent temp table shadowing", async () => {
@@ -562,18 +616,30 @@ describe("createSeriesTableTool", () => {
     const rtreeTool = createRtreeTableTool(adapter);
     const seriesTool = createSeriesTableTool(adapter);
 
-    // Outer-quoted "temp.test_rt_oq"
-    const oqRes = (await rtreeTool.handler(
+    const codeModeCtx = { ...ctx, isCodeMode: true };
+
+    // Direct MCP treats outer-quoted "temp.test_rt_oq" literally without splitting
+    const directOqLiteralRes = (await rtreeTool.handler(
       { tableName: '"temp.test_rt_oq"' },
       ctx,
+    )) as { success: boolean; sql?: string };
+    expect(directOqLiteralRes.success).toBe(true);
+    expect(directOqLiteralRes.sql).toBe(
+      'CREATE VIRTUAL TABLE "temp.test_rt_oq" USING rtree("id", minX, maxX, minY, maxY)',
+    );
+
+    // Code Mode outer-quoted "temp.test_rt_oq" splits schema and rejects conflicting explicit schema
+    const oqRes = (await rtreeTool.handler(
+      { tableName: '"temp.test_rt_oq"' },
+      codeModeCtx,
     )) as { success: boolean; sql?: string };
     expect(oqRes.success).toBe(true);
     expect(oqRes.sql).toContain('"temp"."test_rt_oq"');
 
-    // Conflicting schema with outer-quoted "temp.test_rt_oq"
+    // Conflicting schema with outer-quoted "temp.test_rt_oq" (Code Mode)
     const conflictRes = (await rtreeTool.handler(
       { tableName: '"temp.test_rt_oq"', schema: "main" },
-      ctx,
+      codeModeCtx,
     )) as { success: boolean; code?: string };
     expect(conflictRes.success).toBe(false);
     expect(conflictRes.code).toBe("VALIDATION_ERROR");
@@ -585,8 +651,6 @@ describe("createSeriesTableTool", () => {
     )) as { success: boolean; code?: string };
     expect(badDotSchema.success).toBe(false);
     expect(badDotSchema.code).toBe("INVALID_IDENTIFIER");
-
-    const codeModeCtx = { ...ctx, isCodeMode: true };
 
     // Direct MCP calls must validate literal parameters deterministically without swapping
     const directTempMissingDb = (await rtreeTool.handler(
@@ -722,10 +786,18 @@ describe("createSeriesTableTool", () => {
       'CREATE TABLE "ext_mem"."s_tbl5" ("value" INTEGER PRIMARY KEY) STRICT',
     );
 
-    // Redundant 2-part and 3-part column prefix stripping & omitted tableName derivation
-    const prefColRes = (await rtreeTool.handler(
+    // Direct MCP requires explicit tableName (no dotted idColumn derivation); Code Mode derives omitted tableName
+    const directOmittedTableErr = (await rtreeTool.handler(
       { idColumn: '"temp"."derived_rt"."spatial_id"' },
       ctx,
+    )) as { success: boolean; code?: string };
+    expect(directOmittedTableErr.success).toBe(false);
+    expect(directOmittedTableErr.code).toBe("VALIDATION_ERROR");
+
+    // Redundant 2-part and 3-part column prefix stripping & omitted tableName derivation (Code Mode)
+    const prefColRes = (await rtreeTool.handler(
+      { idColumn: '"temp"."derived_rt"."spatial_id"' },
+      codeModeCtx,
     )) as { success: boolean; sql?: string; columns?: string[] };
     expect(prefColRes.success).toBe(true);
     expect(prefColRes.sql).toContain('"temp"."derived_rt"');

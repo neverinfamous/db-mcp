@@ -801,11 +801,11 @@ describe("Virtual Table Tools", () => {
         "../../../../src/codemode/normalization/index.js"
       );
       const {
-        CreateRtreeTableValidationSchema,
-        CreateSeriesTableValidationSchema,
+        CreateRtreeTableCodeModeValidationSchema,
+        CreateSeriesTableCodeModeValidationSchema,
       } = await import("../../../../src/adapters/sqlite/schemas/virtual.js");
 
-      const rtParsed = CreateRtreeTableValidationSchema.parse(
+      const rtParsed = CreateRtreeTableCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["tableName", "_rt_map_test"],
           ["schema", "temp"],
@@ -820,7 +820,7 @@ describe("Virtual Table Tools", () => {
       expect(rtParsed.dimensions).toBe(3);
       expect(rtParsed.idColumn).toBe("custom_id");
 
-      const serParsed = CreateSeriesTableValidationSchema.parse(
+      const serParsed = CreateSeriesTableCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["tableName", "_ser_map_test"],
           ["schema", "temp"],

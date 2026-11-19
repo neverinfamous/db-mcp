@@ -7,6 +7,7 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
+import { hasDirtyAdminValue } from "../admin/admin-input-guards.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,
@@ -385,6 +386,14 @@ const deleteUndefinedKeys = (
 
 /** Preprocess handler input for `sqlite_create_rtree_table`: reject non-plain objects, resolve aliases, and derive dotted targets. */
 export function preprocessCreateRtreeInput(rawVal: unknown): unknown {
+  if (
+    rawVal !== null &&
+    rawVal !== undefined &&
+    typeof rawVal === "object" &&
+    hasDirtyAdminValue(rawVal, new WeakSet(), true, true)
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
   const unwrapped = unwrapRtreeOrSeriesCollectionInput(rawVal, "rtree");
   const safeObj = preparePlainAdminObject(unwrapped);
   if (!isRecord(safeObj)) {
@@ -410,6 +419,14 @@ export function preprocessCreateRtreeInput(rawVal: unknown): unknown {
 
 /** Preprocess handler input for `sqlite_create_series_table`: reject non-plain objects, resolve aliases, and derive dotted targets. */
 export function preprocessCreateSeriesInput(rawVal: unknown): unknown {
+  if (
+    rawVal !== null &&
+    rawVal !== undefined &&
+    typeof rawVal === "object" &&
+    hasDirtyAdminValue(rawVal, new WeakSet(), true, true)
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
   const unwrapped = unwrapRtreeOrSeriesCollectionInput(rawVal, "series");
   const safeObj = preparePlainAdminObject(unwrapped);
   if (!isRecord(safeObj)) {

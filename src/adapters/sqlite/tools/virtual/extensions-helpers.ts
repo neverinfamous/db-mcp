@@ -144,8 +144,15 @@ export async function resolveTargetTableName(
   quoteSingleIdentifier(rawUnquotedTable);
   quoteIdentifier(rawName);
 
+  // [INVARIANT] Only apply positional/swapped (tableName, schema), outer-quoted splitting,
+  // and attached-DB column-slot heuristics in Code Mode so direct MCP calls validate literally.
+  const isCodeMode = options?.isCodeMode === true;
   const isTargetQuoted = isOuterQuoted(rawName);
-  const hasQuotedQualifiedFallback = isTargetQuoted && parsedRaw.schema === undefined && rawUnquotedTable.includes(".");
+  const hasQuotedQualifiedFallback =
+    isCodeMode &&
+    isTargetQuoted &&
+    parsedRaw.schema === undefined &&
+    rawUnquotedTable.includes(".");
   const parsedUnquotedRaw = hasQuotedQualifiedFallback ? parseTableReference(rawUnquotedTable) : undefined;
   const parsedUnquoted =
     parsedUnquotedRaw?.schema !== undefined
@@ -159,6 +166,9 @@ export async function resolveTargetTableName(
     isQuotedSchema = isOuterQuoted(rawSchema);
     if (!isQuotedSchema && (rawSchema.startsWith(".") || rawSchema.endsWith("."))) {
       throw new InvalidIdentifierError(input.schema, "Schema name cannot start or end with a dot");
+    }
+    if (!isCodeMode && !isQuotedSchema && rawSchema.includes(".")) {
+      throw new InvalidIdentifierError(input.schema, "Schema name cannot contain unquoted dots");
     }
     requestedSchema = unquoteIdentifier(rawSchema).trim();
     if (requestedSchema === "") {
@@ -200,9 +210,6 @@ export async function resolveTargetTableName(
   let displayTable = input.tableName;
   let shiftedIdColumn: string | undefined;
   let shiftedColumnName: string | undefined;
-  // [INVARIANT] Only apply positional/swapped (tableName, schema) and attached-DB column-slot heuristics
-  // in Code Mode so direct MCP calls validate literal parameter bindings deterministically.
-  const isCodeMode = options?.isCodeMode === true;
 
   if (requestedSchema !== undefined) {
     const currentSchema = requestedSchema;

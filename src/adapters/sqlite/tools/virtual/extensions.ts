@@ -17,8 +17,10 @@ import {
 } from "../../../../utils/errors/index.js";
 import { isModuleAvailable } from "./analysis.js";
 import {
+  CreateRtreeTableCodeModeValidationSchema,
   CreateRtreeTableSchema,
   CreateRtreeTableValidationSchema,
+  CreateSeriesTableCodeModeValidationSchema,
   CreateSeriesTableSchema,
   CreateSeriesTableValidationSchema,
   CreateRtreeTableOutputSchema,
@@ -42,8 +44,13 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["write"],
     annotations: idempotent("Create R-Tree Table"),
     handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
-        const input = CreateRtreeTableValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/quote/snake_case/coercion/swapping/
+        // outer-quoted splitting/dotted-column derivation heuristics behind context.isCodeMode === true.
+        const input = isCodeMode
+          ? CreateRtreeTableCodeModeValidationSchema.parse(params)
+          : CreateRtreeTableValidationSchema.parse(params);
 
         // Pre-validate basic column syntax before schema lookup
         validateSingleColumnIdentifier(input.idColumn);
@@ -57,7 +64,7 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
         } = await resolveTargetTableName(adapter, input, {
           rawParams: params,
           isRtree: true,
-          isCodeMode: context.isCodeMode === true,
+          isCodeMode,
         });
 
         // Validate and sanitize identifiers with resolved table context
@@ -136,8 +143,13 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["write"],
     annotations: idempotent("Create Series Table"),
     handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
-        const input = CreateSeriesTableValidationSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container/quote/snake_case/coercion/swapping/
+        // outer-quoted splitting/dotted-column derivation heuristics behind context.isCodeMode === true.
+        const input = isCodeMode
+          ? CreateSeriesTableCodeModeValidationSchema.parse(params)
+          : CreateSeriesTableValidationSchema.parse(params);
 
         // Pre-validate basic column syntax before schema lookup
         validateSingleColumnIdentifier(input.columnName);
@@ -152,7 +164,7 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
         } = await resolveTargetTableName(adapter, input, {
           rawParams: params,
           isRtree: false,
-          isCodeMode: context.isCodeMode === true,
+          isCodeMode,
         });
 
         // Validate and quote identifiers with resolved table context

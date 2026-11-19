@@ -17,13 +17,21 @@ import { z } from "zod";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import {
+  CreateRtreeTableCodeModeValidationSchema,
+  CreateRtreeTableDirectPostPreprocessSchema,
   CreateRtreeTableSchema,
   CreateRtreeTablePostPreprocessSchema,
   CreateRtreeTableValidationSchema,
+  CreateSeriesTableCodeModeValidationSchema,
+  CreateSeriesTableDirectPostPreprocessSchema,
   CreateSeriesTableSchema,
   CreateSeriesTablePostPreprocessSchema,
   CreateSeriesTableValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/virtual.js";
+import {
+  createRtreeTableTool,
+  createSeriesTableTool,
+} from "../../../../../src/adapters/sqlite/tools/virtual/extensions.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
@@ -108,8 +116,14 @@ class CustomBox {
 describe("Admin Part 10 Dual-Schema Registration Contract", () => {
   it("exports pure top-level strict ZodObjects with complete JSON Schema properties and descriptions", () => {
     expect(CreateRtreeTableSchema).toBeInstanceOf(z.ZodObject);
+    expect(CreateRtreeTableDirectPostPreprocessSchema).toBeInstanceOf(
+      z.ZodObject,
+    );
     expect(CreateRtreeTablePostPreprocessSchema).toBeInstanceOf(z.ZodObject);
     expect(CreateSeriesTableSchema).toBeInstanceOf(z.ZodObject);
+    expect(CreateSeriesTableDirectPostPreprocessSchema).toBeInstanceOf(
+      z.ZodObject,
+    );
     expect(CreateSeriesTablePostPreprocessSchema).toBeInstanceOf(z.ZodObject);
 
     const rtreeJson = z.toJSONSchema(CreateRtreeTableSchema, { io: "input" });
@@ -274,42 +288,209 @@ describe("Admin Part 10 Dual-Schema Registration Contract", () => {
       CreateRtreeTableSchema.safeParse({ tableName: "rt", bogus: 1 }).success,
     ).toBe(false);
     expect(
+      CreateRtreeTableSchema.safeParse({ tableName: "rt", dimensions: "3" })
+        .success,
+    ).toBe(false);
+    expect(
+      CreateRtreeTableSchema.safeParse({ tableName: "rt", dims: 2n }).success,
+    ).toBe(false);
+    expect(
+      CreateRtreeTableSchema.safeParse({ tableName: "rt", dimensions: [2] })
+        .success,
+    ).toBe(false);
+    expect(
+      CreateRtreeTableSchema.safeParse({ table_name: "rt" }).success,
+    ).toBe(false);
+    expect(
       CreateSeriesTableSchema.safeParse({ tableName: "s", start: 1, stop: 2, bogus: 1 })
         .success,
     ).toBe(false);
+    expect(
+      CreateSeriesTableSchema.safeParse({
+        tableName: "s",
+        start: "1",
+        stop: 2,
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateSeriesTableSchema.safeParse({
+        tableName: "s",
+        start: 1,
+        stop: 2n,
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateSeriesTableSchema.safeParse({
+        tableName: "s",
+        start: [1],
+        stop: 2,
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateSeriesTableSchema.safeParse({
+        table_name: "s",
+        start: 1,
+        stop: 2,
+      }).success,
+    ).toBe(false);
   });
 
-  it("supports Map/Set/Array/dotted/snake_case inputs and rejects poisoned or invalid inputs in ValidationSchemas", () => {
-    // Two-phase pre-parse -> ValidationSchema idempotency
+  it("validates Direct MCP literally and preserves Code Mode containers/coercions/guards", () => {
+    // Direct MCP two-phase pre-parse -> ValidationSchema idempotency
     const preRt = CreateRtreeTableSchema.parse({
       table: "rt_two_phase",
-      dims: "4",
+      dims: 4,
       pk: "box_id",
       database: null,
     });
     const valRt = CreateRtreeTableValidationSchema.parse(preRt);
-    expect(valRt.tableName).toBe("rt_two_phase");
-    expect(valRt.dimensions).toBe(4);
-    expect(valRt.idColumn).toBe("box_id");
-    expect(valRt.schema).toBeUndefined();
+    expect(valRt).toEqual({
+      tableName: "rt_two_phase",
+      dimensions: 4,
+      idColumn: "box_id",
+    });
+    expect(
+      CreateRtreeTableValidationSchema.parse({
+        tableName: "rt_blank_alias",
+        tbl: "",
+        idColumn: "pk_col",
+        col: "   ",
+      }),
+    ).toEqual({
+      tableName: "rt_blank_alias",
+      dimensions: 2,
+      idColumn: "pk_col",
+    });
 
     const preSer = CreateSeriesTableSchema.parse({
       table: "ser_two_phase",
-      from: "-2",
-      to: "4",
-      increment: "2",
+      from: -2,
+      to: 4,
+      increment: 2,
       col: "n",
+      step: null,
     });
     const valSer = CreateSeriesTableValidationSchema.parse(preSer);
-    expect(valSer.tableName).toBe("ser_two_phase");
-    expect(valSer.start).toBe(-2);
-    expect(valSer.stop).toBe(4);
-    expect(valSer.step).toBe(2);
-    expect(valSer.columnName).toBe("n");
-
-    // Positional arrays & Set + { tableName: Map } + dotted col derivation + -0 / bigint
+    expect(valSer).toEqual({
+      tableName: "ser_two_phase",
+      start: -2,
+      stop: 4,
+      step: 2,
+      columnName: "n",
+    });
     expect(
-      CreateRtreeTableValidationSchema.parse(["pos_rt", 3, "oid", "temp"]),
+      CreateSeriesTableValidationSchema.parse({
+        tableName: "ser_neg_zero",
+        start: -0,
+        stop: -0,
+        columnName: "seq",
+        col: "",
+      }),
+    ).toEqual({
+      tableName: "ser_neg_zero",
+      start: 0,
+      stop: 0,
+      step: 1,
+      columnName: "seq",
+    });
+
+    // Direct MCP rejects Code-Mode-only containers, snake_case, string/BigInt coercions,
+    // blank canonical overrides, and omitted-table dotted derivation
+    const rtreeCodeModeOnly: unknown[] = [
+      ["pos_rt", 3, "oid", "temp"],
+      new Set(["set_rt", 1n]),
+      new Map<string, unknown>([["tableName", "map_rt"]]),
+      { tableName: ["rt"] },
+      { tableName: new Map([["table_name", "map_wrap_rt"]]) },
+      { table_name: "rt_snake" },
+      { tableName: "rt", id_column: "pk" },
+      { tableName: "rt", dimensions: "3" },
+      { tableName: "rt", dims: 2n },
+      { tableName: "rt", dimensions: new Set([3]) },
+      { tableName: "", table: "rt" },
+      { tableName: "   ", table: "rt" },
+      { tableName: "rt", schema: "", db: "temp" },
+      { tableName: "rt", schema: "   ", db: "temp" },
+      { tableName: "rt", db: "" },
+      { tableName: "rt", idColumn: "", id: "pk" },
+      { tableName: "rt", idColumn: "   ", id: "pk" },
+      { tableName: "rt", col: "" },
+      { idColumn: '"temp"."derived_rt"."spatial_id"' },
+    ];
+    for (const cmOnly of rtreeCodeModeOnly) {
+      expect(
+        CreateRtreeTableValidationSchema.safeParse(cmOnly).success,
+        `expected Direct MCP rejection for ${String(cmOnly)}`,
+      ).toBe(false);
+    }
+
+    const seriesCodeModeOnly: unknown[] = [
+      ["pos_ser", 1, 5],
+      new Set(["set_ser", 1, 5]),
+      new Map<string, unknown>([
+        ["tableName", "map_ser"],
+        ["start", 1],
+        ["stop", 5],
+      ]),
+      { table_name: "ser_snake", start: 1, stop: 5 },
+      { tableName: "ser", start: 1, stop: 5, step_size: 1 },
+      { tableName: "ser", start: 1, stop: 5, column_name: "n" },
+      { tableName: "ser", start: "1", stop: 5 },
+      { tableName: "ser", start: 1, stop: "5" },
+      { tableName: "ser", start: 1, stop: 5, step: "2" },
+      { tableName: "ser", start: 1n, stop: 5 },
+      { tableName: "ser", start: [1], stop: 5 },
+      { tableName: "ser", start: 1, stop: 5, step: 2, increment: "" },
+      { tableName: "", table: "ser", start: 1, stop: 5 },
+      { tableName: "   ", table: "ser", start: 1, stop: 5 },
+      { tableName: "ser", start: 1, stop: 5, schema: "", db: "temp" },
+      { tableName: "ser", start: 1, stop: 5, db: "" },
+      { tableName: "ser", start: 1, stop: 5, columnName: "", col: "n" },
+      { tableName: "ser", start: 1, stop: 5, col: "" },
+      { col: "temp.derived_ser.seq_num", start: 1, stop: 3 },
+    ];
+    for (const cmOnly of seriesCodeModeOnly) {
+      expect(
+        CreateSeriesTableValidationSchema.safeParse(cmOnly).success,
+        `expected Direct MCP rejection for ${String(cmOnly)}`,
+      ).toBe(false);
+    }
+
+    // Code Mode retains positional arrays, Set/Map, string/BigInt coercions, snake_case, & dotted col derivation
+    expect(
+      CreateRtreeTableCodeModeValidationSchema.parse({
+        table_name: "rt_cm_snake",
+        dims: "4",
+        id_column: "box_id",
+        database: null,
+      }),
+    ).toMatchObject({
+      tableName: "rt_cm_snake",
+      dimensions: 4,
+      idColumn: "box_id",
+    });
+    expect(
+      CreateSeriesTableCodeModeValidationSchema.parse({
+        table_name: "ser_cm_snake",
+        from: "-2",
+        to: "4",
+        increment: "2",
+        col: "n",
+      }),
+    ).toMatchObject({
+      tableName: "ser_cm_snake",
+      start: -2,
+      stop: 4,
+      step: 2,
+      columnName: "n",
+    });
+    expect(
+      CreateRtreeTableCodeModeValidationSchema.parse([
+        "pos_rt",
+        3,
+        "oid",
+        "temp",
+      ]),
     ).toMatchObject({
       tableName: "pos_rt",
       dimensions: 3,
@@ -317,14 +498,14 @@ describe("Admin Part 10 Dual-Schema Registration Contract", () => {
       schema: "temp",
     });
     expect(
-      CreateRtreeTableValidationSchema.parse(new Set(["set_rt", 1n])),
+      CreateRtreeTableCodeModeValidationSchema.parse(new Set(["set_rt", 1n])),
     ).toMatchObject({
       tableName: "set_rt",
       dimensions: 1,
       idColumn: "id",
     });
     expect(
-      CreateRtreeTableValidationSchema.parse({
+      CreateRtreeTableCodeModeValidationSchema.parse({
         tableName: new Map<string, unknown>([
           ["table_name", "map_wrap_rt"],
           ["id_column", "rec_id"],
@@ -336,7 +517,7 @@ describe("Admin Part 10 Dual-Schema Registration Contract", () => {
       dimensions: 2,
     });
     expect(
-      CreateSeriesTableValidationSchema.parse({
+      CreateSeriesTableCodeModeValidationSchema.parse({
         col: "temp.derived_ser.seq_num",
         from: -0,
         to: 3,
@@ -350,7 +531,7 @@ describe("Admin Part 10 Dual-Schema Registration Contract", () => {
       step: 1,
     });
     expect(
-      CreateSeriesTableValidationSchema.parse({
+      CreateSeriesTableCodeModeValidationSchema.parse({
         schema: "temp",
         col: '"temp"."derived_ser"."seq_num"',
         start: 1,
@@ -362,7 +543,7 @@ describe("Admin Part 10 Dual-Schema Registration Contract", () => {
       columnName: "seq_num",
     });
     expect(
-      CreateSeriesTableValidationSchema.parse({
+      CreateSeriesTableCodeModeValidationSchema.parse({
         schema: "main",
         col: '"temp"."derived_ser"."seq_num"',
         start: 1,
@@ -374,28 +555,120 @@ describe("Admin Part 10 Dual-Schema Registration Contract", () => {
       columnName: "seq_num",
     });
 
-    // Hardened rejections across both ValidationSchemas
+    // Hardened hostile rejections across both Direct MCP and Code Mode ValidationSchemas
     const symKey: Record<string | symbol, unknown> = {
       tableName: "rt",
       dimensions: 2,
     };
     symKey[Symbol("bad")] = 1;
 
+    const hiddenSymbolRt = { tableName: "rt", dimensions: 2 };
+    Object.defineProperty(hiddenSymbolRt, Symbol("hidden"), {
+      value: 1,
+      enumerable: false,
+    });
+    const hiddenProtoRt = { tableName: "rt", dimensions: 2 };
+    Object.defineProperty(hiddenProtoRt, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenCtorRt = { tableName: "rt", dimensions: 2 };
+    Object.defineProperty(hiddenCtorRt, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const hiddenPrototypeRt = { tableName: "rt", dimensions: 2 };
+    Object.defineProperty(hiddenPrototypeRt, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const dirtyCtorArray = Object.defineProperty(["rt", 2], "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const dirtyProtoSet = Object.defineProperty(
+      new Set(["rt", 2]),
+      "prototype",
+      {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      },
+    );
+    const dirtyCtorMap = Object.defineProperty(
+      new Map([["tableName", "rt"]]),
+      "constructor",
+      {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      },
+    );
+    const cyclicObj: Record<string, unknown> = {
+      tableName: "rt",
+      start: 1,
+      stop: 3,
+    };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArr: unknown[] = ["rt"];
+    cyclicArr.push(cyclicArr);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("tableName", cyclicMap);
+    const inheritedObj = Object.create({
+      tableName: "rt",
+      start: 1,
+      stop: 3,
+    }) as unknown;
+
     const rtreeInvalidInputs: unknown[] = [
       undefined,
       null,
       "rt_tbl",
       123,
+      true,
       new Date(),
+      /rtree/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(8),
       new CustomBox(),
+      inheritedObj,
       symKey,
+      hiddenSymbolRt,
       makeOwnProtoObject({ tableName: "rt", dimensions: 2 }),
+      hiddenProtoRt,
+      { tableName: "rt", constructor: "bad" },
+      { tableName: "rt", prototype: "bad" },
+      hiddenCtorRt,
+      hiddenPrototypeRt,
+      cyclicObj,
+      cyclicArr,
+      cyclicSet,
+      cyclicMap,
       makeDirtyArray(["rt", 2]),
+      dirtyCtorArray,
       makeDirtySet(["rt", 2]),
+      dirtyProtoSet,
       makeDirtyMap([["tableName", "rt"]]),
+      dirtyCtorMap,
       ["rt", 2, "id", "temp", "excess"],
       { tableName: makeDirtyArray(["rt"]) },
       { tableName: { nested: "rt" } },
+      { tableName: () => "rt" },
       { tableName: "rt", dimensions: makeDirtySet([2]) },
       { tableName: "rt", dimensions: 0 },
       { tableName: "rt", dimensions: 6 },
@@ -405,11 +678,16 @@ describe("Admin Part 10 Dual-Schema Registration Contract", () => {
       { tableName: "   " },
       { tableName: "rt", schema: "   " },
       { tableName: "rt", idColumn: "" },
+      { tableName: "rt", unknownParam: true },
     ];
     for (const bad of rtreeInvalidInputs) {
       expect(
         CreateRtreeTableValidationSchema.safeParse(bad).success,
-        `expected rtree rejection for ${String(bad)}`,
+        `expected direct rtree rejection for ${String(bad)}`,
+      ).toBe(false);
+      expect(
+        CreateRtreeTableCodeModeValidationSchema.safeParse(bad).success,
+        `expected codemode rtree rejection for ${String(bad)}`,
       ).toBe(false);
     }
 
@@ -417,16 +695,39 @@ describe("Admin Part 10 Dual-Schema Registration Contract", () => {
       undefined,
       null,
       "ser_tbl",
+      123,
+      true,
       new Date(),
+      /series/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(8),
       new CustomBox(),
+      inheritedObj,
+      symKey,
+      hiddenSymbolRt,
       makeOwnProtoObject({ tableName: "ser", start: 1, stop: 3 }),
+      hiddenProtoRt,
+      { tableName: "ser", start: 1, stop: 3, constructor: "bad" },
+      { tableName: "ser", start: 1, stop: 3, prototype: "bad" },
+      hiddenCtorRt,
+      hiddenPrototypeRt,
+      cyclicObj,
+      cyclicArr,
+      cyclicSet,
+      cyclicMap,
       makeDirtyArray(["ser", 1, 3]),
+      dirtyCtorArray,
       makeDirtySet(["ser", 1, 3]),
+      dirtyProtoSet,
       makeDirtyMap([
         ["tableName", "ser"],
         ["start", 1],
         ["stop", 3],
       ]),
+      dirtyCtorMap,
       ["ser", 1, 3, 1, "v", "temp", "excess"],
       { tableName: "ser", start: 1, stop: 3, step: 0 },
       { tableName: "ser", start: 1, stop: 3, step: "0" },
@@ -435,11 +736,16 @@ describe("Admin Part 10 Dual-Schema Registration Contract", () => {
       { tableName: "ser", start: 1, stop: 3, columnName: "   " },
       { tableName: "ser", start: 1, stop: 3, schema: "   " },
       { tableName: "   ", start: 1, stop: 3 },
+      { tableName: "ser", start: 1, stop: 3, unknownParam: true },
     ];
     for (const bad of seriesInvalidInputs) {
       expect(
         CreateSeriesTableValidationSchema.safeParse(bad).success,
-        `expected series rejection for ${String(bad)}`,
+        `expected direct series rejection for ${String(bad)}`,
+      ).toBe(false);
+      expect(
+        CreateSeriesTableCodeModeValidationSchema.safeParse(bad).success,
+        `expected codemode series rejection for ${String(bad)}`,
       ).toBe(false);
     }
   });
@@ -1013,6 +1319,83 @@ describe("Admin Part 10 McpServer + InMemoryTransport (Native & WASM)", () => {
       await callToolJson(nativeClient, "sqlite_detach_database", {
         alias: "aux_part10",
       });
+    }
+
+    // Direct MCP wire gating: reject string coercions, snake_case, blank canonical overrides,
+    // omitted tableName, and outer-quoted schema.table splitting across Native & WASM
+    const directWireRejects: Array<[string, Record<string, unknown>]> = [
+      ["sqlite_create_rtree_table", { tableName: "rt_str", dimensions: "3" }],
+      ["sqlite_create_rtree_table", { table_name: "rt_snake" }],
+      ["sqlite_create_rtree_table", { tableName: "", table: "rt_blank" }],
+      [
+        "sqlite_create_rtree_table",
+        { tableName: "rt_blank_id", idColumn: "", id: "pk" },
+      ],
+      [
+        "sqlite_create_rtree_table",
+        { tableName: "rt_blank_sch", schema: "", db: "temp" },
+      ],
+      ["sqlite_create_rtree_table", { tableName: ["rt_arr"] }],
+      [
+        "sqlite_create_rtree_table",
+        { idColumn: '"temp"."derived_rt"."spatial_id"' },
+      ],
+      [
+        "sqlite_create_series_table",
+        { tableName: "ser_str", start: "1", stop: 3 },
+      ],
+      [
+        "sqlite_create_series_table",
+        { table_name: "ser_snake", start: 1, stop: 3 },
+      ],
+      [
+        "sqlite_create_series_table",
+        { tableName: "", table: "ser_blank", start: 1, stop: 3 },
+      ],
+      [
+        "sqlite_create_series_table",
+        { tableName: "ser_blank_col", start: 1, stop: 3, columnName: "", col: "n" },
+      ],
+      [
+        "sqlite_create_series_table",
+        { col: "temp.derived_ser.seq_num", start: 1, stop: 3 },
+      ],
+    ];
+    for (const client of [nativeClient, wasmClient]) {
+      for (const [toolName, args] of directWireRejects) {
+        const res = await callToolJson(client, toolName, args);
+        expect(res.data["success"]).toBe(false);
+        expect(res.data["code"]).toBe("VALIDATION_ERROR");
+        expect(res.data["category"]).toBe("validation");
+      }
+    }
+
+    // Direct MCP treats outer-quoted "temp.lit_oq_rt" literally instead of splitting
+    const directLiteralOq = await callToolJson(
+      nativeClient,
+      "sqlite_create_rtree_table",
+      { tableName: '"temp.lit_oq_rt"' },
+    );
+    expect(directLiteralOq.data["success"]).toBe(true);
+    expect(directLiteralOq.data["sql"]).toBe(
+      'CREATE VIRTUAL TABLE "temp.lit_oq_rt" USING rtree("id", minX, maxX, minY, maxY)',
+    );
+
+    // Direct handler hygiene: null and undefined without _params ?? {} fallback
+    const rtTool = createRtreeTableTool(nativeAdapter);
+    const serTool = createSeriesTableTool(nativeAdapter);
+    const directCtx = { timestamp: new Date(), requestId: "part10-hygiene" };
+    for (const badRoot of [null, undefined, new Date(), new CustomBox()]) {
+      for (const tool of [rtTool, serTool]) {
+        const res = (await tool.handler(badRoot, directCtx)) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+        expect(res["recoverable"]).toBe(false);
+      }
     }
   });
 });
