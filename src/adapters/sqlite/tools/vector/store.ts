@@ -8,6 +8,7 @@ import {
   resolveVectorTableTarget,
   resolveVectorColumn,
   verifyVectorColumnsExist,
+  resolveVectorDatabaseNotFound,
 } from "./table-resolution.js";
 import {
   normalizeVectorStoreId,
@@ -20,9 +21,8 @@ import type {
 } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
 import { unquoteIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import { ValidationError } from "../../../../utils/errors/index.js";
 import { normalizeBindValue } from "../core/bind-values.js";
-import { databaseNotFoundError } from "../schema/system-filters.js";
 import {
   extractExplicitVectorSchema,
   unwrapVectorTupleOrMapParams,
@@ -74,7 +74,11 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
         }
 
         // Validate and quote identifiers (supports literal dotted tables and quoted/qualified columns)
-        const initialTable = await resolveVectorTableTarget(adapter, input.table);
+        const initialTable = await resolveVectorTableTarget(
+          adapter,
+          input.table,
+          isCodeMode,
+        );
         const initialIdCol = await resolveVectorColumn(
           adapter,
           initialTable,
@@ -266,32 +270,11 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
           dimensions: input.vector.length,
         };
       } catch (error: unknown) {
-        const formatted = formatHandlerError(error);
-        if (
-          explicitSchema !== undefined &&
-          formatted.code === "TABLE_NOT_FOUND"
-        ) {
-          const targetSchema = explicitSchema;
-          let dbNames = ["main", "temp"];
-          try {
-            const dbsResult = await adapter.executeReadQuery(
-              "PRAGMA database_list",
-            );
-            dbNames = (dbsResult.rows ?? [])
-              .map((r) => (typeof r["name"] === "string" ? r["name"] : ""))
-              .filter(Boolean);
-          } catch {
-            // Keep default main/temp
-          }
-          if (
-            !dbNames.some(
-              (n) => n.toLowerCase() === targetSchema.toLowerCase(),
-            )
-          ) {
-            return formatHandlerError(databaseNotFoundError(targetSchema));
-          }
-        }
-        return formatted;
+        return await resolveVectorDatabaseNotFound(
+          adapter,
+          explicitSchema,
+          error,
+        );
       }
     },
   };

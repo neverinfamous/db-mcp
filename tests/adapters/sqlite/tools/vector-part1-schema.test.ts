@@ -619,6 +619,24 @@ describe("Vector Part 1 Dual Schema, Strict Validation & Domain Audit", () => {
     expect(directSwappedCols.parsed["success"]).toBe(false);
     expect(directSwappedCols.parsed["code"]).toBe("DATATYPE_MISMATCH");
 
+    // Direct MCP: table='strict_vecs.main' must NOT swap schema and table
+    const directDottedSwappedStore = await callMcp("sqlite_vector_store", {
+      table: "strict_vecs.main",
+      id: 1,
+      vector: [1, 2, 3],
+    });
+    expect(directDottedSwappedStore.parsed["success"]).toBe(false);
+    expect(directDottedSwappedStore.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
+    // Direct MCP: JSON object string passed inside table must NOT expand
+    const directJsonInTableStore = await callMcp("sqlite_vector_store", {
+      table: '{"table":"strict_vecs"}',
+      id: 1,
+      vector: [1, 2, 3],
+    });
+    expect(directJsonInTableStore.parsed["success"]).toBe(false);
+    expect(directJsonInTableStore.parsed["code"]).toBe("TABLE_NOT_FOUND");
+
     // Direct MCP: table='main', idColumn='strict_vecs' must NOT resolve as schema.table
     const directSwappedTarget = await callMcp("sqlite_vector_store", {
       table: "main",
@@ -647,6 +665,17 @@ describe("Vector Part 1 Dual Schema, Strict Validation & Domain Audit", () => {
     })) as Record<string, unknown>;
     expect(cmSwappedCreate["success"]).toBe(true);
     expect(cmSwappedCreate["sql"]).toContain('"temp"."cm_swapped_temp_vecs"');
+
+    const cmDottedSwappedStore = (await api.vector.store({
+      table: "strict_vecs.main",
+      id: 4,
+      vector: [0.2, 0.3, 0.4],
+    })) as Record<string, unknown>;
+    expect(cmDottedSwappedStore).toEqual({
+      success: true,
+      id: 4,
+      dimensions: 3,
+    });
 
     const cmSwappedCols = (await api.vector.store({
       table: "strict_vecs",
