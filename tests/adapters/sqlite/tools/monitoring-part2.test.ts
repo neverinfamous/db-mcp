@@ -8,15 +8,25 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   MemoryUsageSchema,
+  MemoryUsageValidationSchema,
+  MemoryUsageCodeModeValidationSchema,
   DatabaseStatsSchema,
+  DatabaseStatsValidationSchema,
+  DatabaseStatsCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/monitoring.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+
+type BackendKind = "native" | "wasm";
 
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
@@ -44,9 +54,50 @@ function extractToolPayload(
   return {};
 }
 
+function collectSchemaKeys(node: unknown, targetKey: string): unknown[] {
+  const matches: unknown[] = [];
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      matches.push(...collectSchemaKeys(item, targetKey));
+    }
+    return matches;
+  }
+  if (isRecord(node)) {
+    for (const [k, v] of Object.entries(node)) {
+      if (k === targetKey) {
+        matches.push(v);
+      }
+      matches.push(...collectSchemaKeys(v, targetKey));
+    }
+  }
+  return matches;
+}
+
+async function createBackendAdapter(
+  backend: BackendKind,
+): Promise<{ adapter: SqliteAdapterType; cleanup: () => Promise<void> }> {
+  const adapter =
+    backend === "native"
+      ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+      : new SqliteAdapter();
+  await adapter.connect({
+    type: "sqlite",
+    connectionString: ":memory:",
+  });
+  return {
+    adapter,
+    cleanup: async () => {
+      if (adapter.isConnected()) {
+        await adapter.disconnect();
+      }
+    },
+  };
+}
+
 describe("Monitoring Tools Part 2 (Memory Usage & Database Stats)", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -56,23 +107,36 @@ describe("Monitoring Tools Part 2 (Memory Usage & Database Stats)", () => {
     });
 
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = {
       timestamp: new Date(),
       requestId: "test-req-part2",
     };
+    const codeModeContext = {
+      timestamp: new Date(),
+      requestId: "test-req-part2-codemode",
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext),
+      );
     }
   });
 
   afterEach(async () => {
     clearToolScopes();
-    await adapter.disconnect();
+    if (adapter.isConnected()) {
+      await adapter.disconnect();
+    }
   });
 
-  it("should expose MCP JSON Schema properties and additionalProperties: false in tools/list", async () => {
+  it("should preserve Dual-Schema invariants and registration->validation idempotency", () => {
+    expect(MemoryUsageSchema).toBeInstanceOf(z.ZodObject);
+    expect(DatabaseStatsSchema).toBeInstanceOf(z.ZodObject);
     expect(MemoryUsageSchema._zod.def.type).toBe("object");
     expect(DatabaseStatsSchema._zod.def.type).toBe("object");
 
@@ -82,10 +146,11 @@ describe("Monitoring Tools Part 2 (Memory Usage & Database Stats)", () => {
     expect(memoryUsageJsonSchema.type).toBe("object");
     expect(memoryUsageJsonSchema.required).toBeUndefined();
     expect(memoryUsageJsonSchema.additionalProperties).toBe(false);
+    expect(collectSchemaKeys(memoryUsageJsonSchema, "default")).toEqual([]);
     expect(
       memoryUsageJsonSchema.properties !== undefined &&
-        "database" in memoryUsageJsonSchema.properties,
-    ).toBe(true);
+        Object.keys(memoryUsageJsonSchema.properties),
+    ).toEqual(["database"]);
 
     const databaseStatsJsonSchema = z.toJSONSchema(DatabaseStatsSchema, {
       io: "input",
@@ -93,182 +158,336 @@ describe("Monitoring Tools Part 2 (Memory Usage & Database Stats)", () => {
     expect(databaseStatsJsonSchema.type).toBe("object");
     expect(databaseStatsJsonSchema.required).toBeUndefined();
     expect(databaseStatsJsonSchema.additionalProperties).toBe(false);
+    expect(collectSchemaKeys(databaseStatsJsonSchema, "default")).toEqual([]);
     expect(
       databaseStatsJsonSchema.properties !== undefined &&
-        "database" in databaseStatsJsonSchema.properties,
-    ).toBe(true);
-
-    const mcpServer = new McpServer({ name: "test", version: "1.0.0" });
-    applyErrorPatch(mcpServer);
-    adapter.registerTools(mcpServer, {
-      raw: "monitoring,-codemode",
-      rules: [{ type: "exclude", target: "codemode", isGroup: true }],
-      enabledGroups: new Set(["monitoring"]),
-      excludedTools: new Set(),
-      includedTools: new Set(),
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "test-client", version: "1.0.0" });
-    await mcpServer.connect(serverTransport);
-    await client.connect(clientTransport);
-
-    try {
-      const listed = await client.listTools();
-      const memTool = listed.tools.find(
-        (t) => t.name === "sqlite_memory_usage",
-      );
-      const statsTool = listed.tools.find(
-        (t) => t.name === "sqlite_database_stats",
-      );
-
-      expect(memTool?.inputSchema.additionalProperties).toBe(false);
-      expect(statsTool?.inputSchema.additionalProperties).toBe(false);
-
-      const memProps = memTool?.inputSchema.properties;
-      expect(memProps).toBeDefined();
-      expect(memProps !== undefined && "database" in memProps).toBe(true);
-
-      const statsProps = statsTool?.inputSchema.properties;
-      expect(statsProps).toBeDefined();
-      expect(statsProps !== undefined && "database" in statsProps).toBe(true);
-
-      const mcpMemRes = await client.callTool({
-        name: "sqlite_memory_usage",
-        arguments: { database: "  temp  " },
-      });
-      expect(mcpMemRes.isError).toBeUndefined();
-      expect(extractToolPayload(mcpMemRes)).toMatchObject({
-        success: true,
-        pageCount: 0,
-      });
-
-      const mcpMemExtraErr = await client.callTool({
-        name: "sqlite_memory_usage",
-        arguments: { extra: true },
-      });
-      expect(mcpMemExtraErr.isError).toBe(true);
-      expect(extractToolPayload(mcpMemExtraErr)).toMatchObject({
-        success: false,
-        code: "VALIDATION_ERROR",
-        category: "validation",
-      });
-
-      const mcpMemEmptyErr = await client.callTool({
-        name: "sqlite_memory_usage",
-        arguments: { database: "" },
-      });
-      expect(mcpMemEmptyErr.isError).toBe(true);
-      expect(extractToolPayload(mcpMemEmptyErr)).toMatchObject({
-        success: false,
-        code: "VALIDATION_ERROR",
-        category: "validation",
-      });
-
-      const mcpMemTooLongErr = await client.callTool({
-        name: "sqlite_memory_usage",
-        arguments: { database: "a".repeat(101) },
-      });
-      expect(mcpMemTooLongErr.isError).toBe(true);
-      expect(extractToolPayload(mcpMemTooLongErr)).toMatchObject({
-        success: false,
-        code: "VALIDATION_ERROR",
-        category: "validation",
-      });
-
-      const mcpMemNotFound = await client.callTool({
-        name: "sqlite_memory_usage",
-        arguments: { database: "nonexistent_db" },
-      });
-      expect(extractToolPayload(mcpMemNotFound)).toMatchObject({
-        success: false,
-        code: "DATABASE_NOT_FOUND",
-        category: "resource",
-      });
-
-      const mcpMemInvalidIdent = await client.callTool({
-        name: "sqlite_memory_usage",
-        arguments: { database: "main.sub" },
-      });
-      expect(extractToolPayload(mcpMemInvalidIdent)).toMatchObject({
-        success: false,
-        code: "INVALID_IDENTIFIER",
-        category: "validation",
-      });
-
-      const mcpStatsRes = await client.callTool({
-        name: "sqlite_database_stats",
-        arguments: { database: "  temp  " },
-      });
-      expect(mcpStatsRes.isError).toBeUndefined();
-      expect(extractToolPayload(mcpStatsRes)).toMatchObject({
-        success: true,
-        stats: {
-          dbSizeBytes: 0,
-          journalMode: "delete",
-        },
-      });
-
-      const mcpStatsExtraErr = await client.callTool({
-        name: "sqlite_database_stats",
-        arguments: { extra: true },
-      });
-      expect(mcpStatsExtraErr.isError).toBe(true);
-      expect(extractToolPayload(mcpStatsExtraErr)).toMatchObject({
-        success: false,
-        code: "VALIDATION_ERROR",
-        category: "validation",
-      });
-
-      const mcpStatsEmptyErr = await client.callTool({
-        name: "sqlite_database_stats",
-        arguments: { database: "   " },
-      });
-      expect(mcpStatsEmptyErr.isError).toBe(true);
-      expect(extractToolPayload(mcpStatsEmptyErr)).toMatchObject({
-        success: false,
-        code: "VALIDATION_ERROR",
-        category: "validation",
-      });
-
-      const mcpStatsNotFound = await client.callTool({
-        name: "sqlite_database_stats",
-        arguments: { database: "a".repeat(100) },
-      });
-      expect(extractToolPayload(mcpStatsNotFound)).toMatchObject({
-        success: false,
-        code: "DATABASE_NOT_FOUND",
-        category: "resource",
-      });
-
-      const mcpStatsInvalidIdent = await client.callTool({
-        name: "sqlite_database_stats",
-        arguments: { database: "main\x00" },
-      });
-      expect(extractToolPayload(mcpStatsInvalidIdent)).toMatchObject({
-        success: false,
-        code: "INVALID_IDENTIFIER",
-        category: "validation",
-      });
-    } finally {
-      await client.close();
-      await mcpServer.close();
-    }
+        Object.keys(databaseStatsJsonSchema.properties),
+    ).toEqual(["database"]);
 
     const preParsedMem = MemoryUsageSchema.parse({ database: "  main  " });
-    const memAfterPreParse = (await tools.get("sqlite_memory_usage")?.(
-      preParsedMem,
-    )) as Record<string, unknown>;
-    expect(memAfterPreParse["success"]).toBe(true);
-    expect("message" in memAfterPreParse).toBe(false);
+    expect(preParsedMem).toEqual({ database: "main" });
+    expect(MemoryUsageValidationSchema.parse(preParsedMem)).toEqual({
+      database: "main",
+    });
+    expect(MemoryUsageValidationSchema.parse(undefined)).toEqual({});
+    expect(
+      MemoryUsageCodeModeValidationSchema.parse({ schema: "main" }),
+    ).toEqual({ database: "main" });
 
     const preParsedStats = DatabaseStatsSchema.parse({ database: "  main  " });
-    const statsAfterPreParse = (await tools.get("sqlite_database_stats")?.(
-      preParsedStats,
-    )) as Record<string, unknown>;
-    expect(statsAfterPreParse["success"]).toBe(true);
-    expect("message" in statsAfterPreParse).toBe(false);
+    expect(preParsedStats).toEqual({ database: "main" });
+    expect(DatabaseStatsValidationSchema.parse(preParsedStats)).toEqual({
+      database: "main",
+    });
+    expect(DatabaseStatsValidationSchema.parse(undefined)).toEqual({});
+    expect(
+      DatabaseStatsCodeModeValidationSchema.parse({ schema: "main" }),
+    ).toEqual({ database: "main" });
   });
+
+  it("should gate null/Map/Set/Array/alias heuristics behind isCodeMode and reject dirty containers", async () => {
+    const dirtyArr = Object.assign([{ database: "main" }], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["main"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["database", "main"]]), {
+      extra: 1,
+    });
+    const protoObj = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+    const symObj: Record<string | symbol, unknown> = { [Symbol("secret")]: 1 };
+
+    const invalidDirectVariants: unknown[] = [
+      null,
+      123,
+      true,
+      "main",
+      [],
+      new Set(),
+      new Map([["database", "main"]]),
+      [{ database: "main" }],
+      new Set([{ database: "main" }]),
+      { database: null },
+      { database: 123 },
+      { database: ["main"] },
+      { database: { schema: "main" } },
+      { database: Symbol("x") },
+      { schema: "main" },
+      { alias: "main" },
+      { db: "main" },
+      { name: "main" },
+      { target: "main" },
+      { databaseName: "main" },
+      { database_name: "main" },
+      { dbName: "main" },
+      { db_name: "main" },
+      { schemaName: "main" },
+      { schema_name: "main" },
+      { unknownKey: "main" },
+      Object.create({ database: "main" }),
+      new Date(),
+      new Error("boom"),
+      new URL("https://example.com"),
+      symObj,
+      protoObj,
+      dirtyArr,
+      dirtySet,
+      dirtyMap,
+    ];
+
+    for (const toolName of [
+      "sqlite_memory_usage",
+      "sqlite_database_stats",
+    ] as const) {
+      for (const invalidDirect of invalidDirectVariants) {
+        const res = (await tools.get(toolName)?.(invalidDirect)) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"], `${toolName}: ${String(invalidDirect)}`).toBe(
+          false,
+        );
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+      }
+
+      for (const validCodeMode of [
+        undefined,
+        null,
+        {},
+        { schema: "main" },
+        new Map([["db", "temp"]]),
+        ["main"],
+        new Set(["temp"]),
+        [{ database: "" }, { schema: "temp" }],
+        [null, "main"],
+        { database: "", schema: "main" },
+      ]) {
+        const res = (await codeModeTools.get(toolName)?.(
+          validCodeMode,
+        )) as Record<string, unknown>;
+        expect(res["success"], `${toolName} cm: ${String(validCodeMode)}`).toBe(
+          true,
+        );
+      }
+
+      for (const invalidCodeMode of [
+        123,
+        true,
+        [123, 456],
+        ["main", 123],
+        { database: [123, 456] },
+        { unknownKey: "main" },
+        dirtyArr,
+        dirtySet,
+        dirtyMap,
+        Object.create({ database: "main" }),
+        new Date(),
+        new Error("boom"),
+        new URL("https://example.com"),
+        symObj,
+        protoObj,
+        new Map([["__proto__", "main"]]),
+      ]) {
+        const res = (await codeModeTools.get(toolName)?.(
+          invalidCodeMode,
+        )) as Record<string, unknown>;
+        expect(
+          res["success"],
+          `${toolName} cm invalid: ${String(invalidCodeMode)}`,
+        ).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["category"]).toBe("validation");
+      }
+    }
+
+    const api = createSqliteApi(adapter.getToolDefinitions());
+    const bindings = api.createSandboxBindings();
+    const mon = bindings["monitoring"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    const memApiRes = (await mon["memoryUsage"]?.("temp")) as {
+      success: boolean;
+      pageSize?: number;
+    };
+    expect(memApiRes.success).toBe(true);
+    expect(memApiRes.pageSize).toBeGreaterThan(0);
+
+    const memAliasRes = (await mon["memUsage"]?.("main")) as {
+      success: boolean;
+      pageSize?: number;
+    };
+    expect(memAliasRes.success).toBe(true);
+    expect(memAliasRes.pageSize).toBeGreaterThan(0);
+
+    const statsApiRes = (await mon["databaseStats"]?.("temp")) as {
+      success: boolean;
+      stats?: { version: string };
+    };
+    expect(statsApiRes.success).toBe(true);
+    expect(typeof statsApiRes.stats?.version).toBe("string");
+
+    const statsAliasRes = (await mon["dbStats"]?.("main")) as {
+      success: boolean;
+      stats?: { version: string };
+    };
+    expect(statsAliasRes.success).toBe(true);
+    expect(typeof statsAliasRes.stats?.version).toBe("string");
+  });
+
+  it("should return DB_NOT_CONNECTED when disconnected", async () => {
+    await adapter.disconnect();
+
+    const memDisconnected = (await tools.get("sqlite_memory_usage")?.(
+      {},
+    )) as Record<string, unknown>;
+    expect(memDisconnected["success"]).toBe(false);
+    expect(memDisconnected["code"]).toBe("DB_NOT_CONNECTED");
+    expect(memDisconnected["category"]).toBe("connection");
+
+    const statsDisconnected = (await tools.get("sqlite_database_stats")?.(
+      {},
+    )) as Record<string, unknown>;
+    expect(statsDisconnected["success"]).toBe(false);
+    expect(statsDisconnected["code"]).toBe("DB_NOT_CONNECTED");
+    expect(statsDisconnected["category"]).toBe("connection");
+  });
+
+  describe.each<BackendKind>(["native", "wasm"])(
+    "E2E McpServer + InMemoryTransport (%s)",
+    (backend) => {
+      it("should expose MCP JSON Schema and handle happy paths, boundary cases, and structured errors", async () => {
+        const { adapter: backendAdapter, cleanup } =
+          await createBackendAdapter(backend);
+        const mcpServer = new McpServer({
+          name: `test-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(mcpServer);
+        backendAdapter.registerTools(mcpServer, {
+          raw: "monitoring,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["monitoring"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+        const [clientTransport, serverTransport] =
+          InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "test-client", version: "1.0.0" });
+        await mcpServer.connect(serverTransport);
+        await client.connect(clientTransport);
+
+        try {
+          const listed = await client.listTools();
+          const memTool = listed.tools.find(
+            (t) => t.name === "sqlite_memory_usage",
+          );
+          const statsTool = listed.tools.find(
+            (t) => t.name === "sqlite_database_stats",
+          );
+
+          expect(memTool?.inputSchema.additionalProperties).toBe(false);
+          expect(statsTool?.inputSchema.additionalProperties).toBe(false);
+
+          const memProps = memTool?.inputSchema.properties;
+          expect(memProps).toBeDefined();
+          expect(memProps !== undefined ? Object.keys(memProps) : []).toEqual([
+            "database",
+          ]);
+
+          const statsProps = statsTool?.inputSchema.properties;
+          expect(statsProps).toBeDefined();
+          expect(
+            statsProps !== undefined ? Object.keys(statsProps) : [],
+          ).toEqual(["database"]);
+
+          for (const validArgs of [
+            {},
+            { database: "main" },
+            { database: "  temp  " },
+            { database: '"main"' },
+            { database: "[main]" },
+            { database: "MAIN" },
+          ]) {
+            const mcpMemRes = await client.callTool({
+              name: "sqlite_memory_usage",
+              arguments: validArgs,
+            });
+            expect(mcpMemRes.isError).toBeUndefined();
+            const memPayload = extractToolPayload(mcpMemRes);
+            expect(memPayload["success"]).toBe(true);
+            expect(typeof memPayload["pageSize"]).toBe("number");
+
+            const mcpStatsRes = await client.callTool({
+              name: "sqlite_database_stats",
+              arguments: validArgs,
+            });
+            expect(mcpStatsRes.isError).toBeUndefined();
+            const statsPayload = extractToolPayload(mcpStatsRes);
+            expect(statsPayload["success"]).toBe(true);
+            expect(isRecord(statsPayload["stats"])).toBe(true);
+          }
+
+          for (const toolName of [
+            "sqlite_memory_usage",
+            "sqlite_database_stats",
+          ] as const) {
+            for (const invalidArgs of [
+              { extra: true },
+              { schema: "main" },
+              { database: null },
+              { database: 123 },
+              { database: "" },
+              { database: "   " },
+              { database: "a".repeat(101) },
+            ]) {
+              const errRes = await client.callTool({
+                name: toolName,
+                arguments: invalidArgs,
+              });
+              expect(errRes.isError).toBe(true);
+              expect(extractToolPayload(errRes)).toMatchObject({
+                success: false,
+                code: "VALIDATION_ERROR",
+                category: "validation",
+              });
+            }
+
+            for (const missingDb of ["nonexistent_db", "a".repeat(100)]) {
+              const notFoundRes = await client.callTool({
+                name: toolName,
+                arguments: { database: missingDb },
+              });
+              expect(extractToolPayload(notFoundRes)).toMatchObject({
+                success: false,
+                code: "DATABASE_NOT_FOUND",
+                category: "resource",
+                details: {
+                  resourceType: "database",
+                  resourceName: missingDb,
+                },
+              });
+            }
+
+            for (const badIdent of ["main.sub", '""', "main\x00"]) {
+              const invalidIdentRes = await client.callTool({
+                name: toolName,
+                arguments: { database: badIdent },
+              });
+              expect(extractToolPayload(invalidIdentRes)).toMatchObject({
+                success: false,
+                code: "INVALID_IDENTIFIER",
+                category: "validation",
+              });
+            }
+          }
+        } finally {
+          await client.close();
+          await mcpServer.close();
+          await cleanup();
+        }
+      });
+    },
+  );
 
   it("should accurately compute file-backed vs memory-backed memory usage and database stats across attached databases", async () => {
     const tmpDir = await fs.promises.mkdtemp(

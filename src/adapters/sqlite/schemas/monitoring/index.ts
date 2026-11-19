@@ -7,8 +7,10 @@ export {
   WalSizeCodeModeValidationSchema,
   MemoryUsageSchema,
   MemoryUsageValidationSchema,
+  MemoryUsageCodeModeValidationSchema,
   DatabaseStatsSchema,
   DatabaseStatsValidationSchema,
+  DatabaseStatsCodeModeValidationSchema,
   type ActiveLocksInput,
   type ActiveLocksValidationInput,
   type ActiveLocksCodeModeValidationInput,
@@ -17,7 +19,9 @@ export {
   type WalSizeCodeModeValidationInput,
   type MemoryUsageInput,
   type MemoryUsageValidationInput,
+  type MemoryUsageCodeModeValidationInput,
   type DatabaseStatsInput,
   type DatabaseStatsValidationInput,
+  type DatabaseStatsCodeModeValidationInput,
 } from "./database-metrics.js";
 export * from "./compile-options-and-outputs.js";

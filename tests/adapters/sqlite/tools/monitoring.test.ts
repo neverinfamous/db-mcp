@@ -264,7 +264,7 @@ describe("Monitoring Tools", () => {
   });
 
   describe("sqlite_memory_usage", () => {
-    it("should return memory usage for main and temp with trimmed/quoted names and parameter aliases", async () => {
+    it("should return memory usage for main and temp with literal Direct MCP inputs and Code Mode aliases/containers", async () => {
       const mainRes = (await tools.get("sqlite_memory_usage")?.({})) as {
         success: boolean;
         estimatedMemoryBytes?: number;
@@ -279,16 +279,17 @@ describe("Monitoring Tools", () => {
       expect(typeof mainRes.pageSize).toBe("number");
 
       for (const variant of [
-        { database: "  main  " }, { database: '"main"' }, { database: "'main'" },
-        { database: "[main]" }, { database: "`main`" }, { database: "MAIN" },
-        { schema: "main" }, { alias: "main" }, { db: "main" }, { name: "main" },
-        { target: "main" }, { databaseName: "main" }, { database_name: "main" },
-        { dbName: "main" }, { db_name: "main" }, { schemaName: "main" },
-        { schema_name: "main" }, { database: ["main"] }, { database: ["", "temp"] },
-        { schema: new Set(["temp"]) }, { database: new Set(["", "temp"]) },
-        { database: { schema: "temp" } }, { database: new Map([["db", "temp"]]), alias: null },
-        { database: [{ schema: "temp" }], alias: null },
-        { database: '"temp"' }, { schema: "TEMP" },
+        {},
+        undefined,
+        { database: "main" },
+        { database: "  main  " },
+        { database: '"main"' },
+        { database: "'main'" },
+        { database: "[main]" },
+        { database: "`main`" },
+        { database: "MAIN" },
+        { database: '"temp"' },
+        { database: "TEMP" },
       ]) {
         const res = (await tools.get("sqlite_memory_usage")?.(variant)) as {
           success: boolean;
@@ -297,6 +298,50 @@ describe("Monitoring Tools", () => {
         expect(res.success).toBe(true);
         expect(res.pageSize).toBeGreaterThan(0);
       }
+
+      for (const variant of [
+        null, new Map([["database", "main"]]), ["main"], new Set(["main"]),
+        [], new Set(), [{ schema: "main" }], new Set([{ database: "main" }]),
+        { schema: "main" }, { alias: "main" }, { db: "main" }, { name: "main" },
+        { target: "main" }, { databaseName: "main" }, { database_name: "main" },
+        { dbName: "main" }, { db_name: "main" }, { schemaName: "main" },
+        { schema_name: "main" }, { database: ["main"] }, { database: ["", "temp"] },
+        { schema: new Set(["temp"]) }, { database: new Set(["", "temp"]) },
+        { database: { schema: "temp" } }, { database: new Map([["db", "temp"]]), alias: null },
+        { database: [{ schema: "temp" }], alias: null },
+        { schema: "TEMP" },
+      ]) {
+        const res = (await codeModeTools.get("sqlite_memory_usage")?.(
+          variant,
+        )) as {
+          success: boolean;
+          pageSize?: number;
+        };
+        expect(res.success).toBe(true);
+        expect(res.pageSize).toBeGreaterThan(0);
+      }
+
+      const directAliasRejected = (await tools.get("sqlite_memory_usage")?.({
+        schema: "main",
+      })) as {
+        success: boolean;
+        code?: string;
+        category?: string;
+      };
+      expect(directAliasRejected.success).toBe(false);
+      expect(directAliasRejected.code).toBe("VALIDATION_ERROR");
+      expect(directAliasRejected.category).toBe("validation");
+
+      const wrongAliasType = (await codeModeTools.get("sqlite_memory_usage")?.({
+        schema: 123,
+      })) as {
+        success: boolean;
+        error?: string;
+        code?: string;
+      };
+      expect(wrongAliasType.success).toBe(false);
+      expect(wrongAliasType.code).toBe("VALIDATION_ERROR");
+      expect(wrongAliasType.error).not.toContain("schema:");
     });
 
     it("should reject empty, quoted-empty, null-byte, and dot-bounded identifiers with validation errors", async () => {
@@ -348,11 +393,18 @@ describe("Monitoring Tools", () => {
   });
 
   describe("sqlite_database_stats", () => {
-    it("should return database stats for main and temp with trimmed/quoted names and parameter aliases", async () => {
+    it("should return database stats for main and temp with literal Direct MCP inputs and Code Mode aliases/containers", async () => {
       for (const variant of [
-        {}, { database: "  main  " }, { database: '"main"' }, { database: "'main'" },
-        { database: "[main]" }, { database: "`main`" }, { schema: "main" },
-        { alias: "main" }, { db: "main" }, { name: "main" }, { database: '"temp"' },
+        {},
+        undefined,
+        { database: "main" },
+        { database: "  main  " },
+        { database: '"main"' },
+        { database: "'main'" },
+        { database: "[main]" },
+        { database: "`main`" },
+        { database: '"temp"' },
+        { database: "TEMP" },
       ]) {
         const res = (await tools.get("sqlite_database_stats")?.(variant)) as {
           success: boolean;
@@ -364,6 +416,46 @@ describe("Monitoring Tools", () => {
         expect(typeof res.stats?.journalMode).toBe("string");
         expect(Array.isArray(res.stats?.compileOptions)).toBe(true);
       }
+
+      for (const variant of [
+        null, new Map([["database", "main"]]), ["main"], new Set(["main"]),
+        [], new Set(), [{ schema: "main" }], new Set([{ database: "main" }]),
+        { schema: "main" }, { alias: "main" }, { db: "main" }, { name: "main" },
+        { target: "main" }, { databaseName: "main" }, { database_name: "main" },
+        { dbName: "main" }, { db_name: "main" }, { schemaName: "main" },
+        { schema_name: "main" }, { schema: "TEMP" },
+      ]) {
+        const res = (await codeModeTools.get("sqlite_database_stats")?.(
+          variant,
+        )) as {
+          success: boolean;
+          stats?: { version: string; dbSizeBytes: number; journalMode: string; compileOptions: string[] };
+        };
+        expect(res.success).toBe(true);
+        expect(typeof res.stats?.version).toBe("string");
+      }
+
+      const directAliasRejected = (await tools.get("sqlite_database_stats")?.({
+        schema: "main",
+      })) as {
+        success: boolean;
+        code?: string;
+        category?: string;
+      };
+      expect(directAliasRejected.success).toBe(false);
+      expect(directAliasRejected.code).toBe("VALIDATION_ERROR");
+      expect(directAliasRejected.category).toBe("validation");
+
+      const wrongAliasType = (await codeModeTools.get("sqlite_database_stats")?.({
+        schema: 123,
+      })) as {
+        success: boolean;
+        error?: string;
+        code?: string;
+      };
+      expect(wrongAliasType.success).toBe(false);
+      expect(wrongAliasType.code).toBe("VALIDATION_ERROR");
+      expect(wrongAliasType.error).not.toContain("schema:");
     });
 
     it("should reject invalid identifiers and return DATABASE_NOT_FOUND for unattached databases", async () => {
@@ -377,7 +469,7 @@ describe("Monitoring Tools", () => {
       expect(emptyQuoted.code).toBe("INVALID_IDENTIFIER");
 
       const notFound = (await tools.get("sqlite_database_stats")?.({
-        schema: "missing_db",
+        database: "missing_db",
       })) as {
         success: boolean;
         code?: string;
@@ -386,6 +478,19 @@ describe("Monitoring Tools", () => {
       expect(notFound.success).toBe(false);
       expect(notFound.code).toBe("DATABASE_NOT_FOUND");
       expect(notFound.details?.resourceName).toBe("missing_db");
+
+      const codeModeAliasNotFound = (await codeModeTools.get(
+        "sqlite_database_stats",
+      )?.({
+        schema: "missing_db",
+      })) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(codeModeAliasNotFound.success).toBe(false);
+      expect(codeModeAliasNotFound.code).toBe("DATABASE_NOT_FOUND");
+      expect(codeModeAliasNotFound.details?.resourceName).toBe("missing_db");
     });
 
     it("should support Code Mode positional arguments and method aliases", async () => {

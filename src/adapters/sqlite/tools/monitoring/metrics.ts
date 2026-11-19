@@ -17,9 +17,11 @@ import {
   WalSizeOutputSchema,
   MemoryUsageSchema,
   MemoryUsageValidationSchema,
+  MemoryUsageCodeModeValidationSchema,
   MemoryUsageOutputSchema,
   DatabaseStatsSchema,
   DatabaseStatsValidationSchema,
+  DatabaseStatsCodeModeValidationSchema,
   DatabaseStatsOutputSchema,
 } from "../../schemas/monitoring.js";
 import * as fs from "node:fs";
@@ -218,6 +220,31 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
   };
 }
 
+function extractSinglePragmaNumber(
+  rows: Record<string, unknown>[] | undefined,
+  key: string,
+): number {
+  const row = rows?.[0];
+  const raw = row?.[key] ?? (row ? Object.values(row)[0] : 0);
+  return Number(raw) || 0;
+}
+
+async function queryDatabasePageMetrics(
+  adapter: SqliteAdapter,
+  quotedDbName: string,
+): Promise<{ pageCount: number; pageSize: number }> {
+  const pageCountResult = await adapter.executeReadQuery(
+    `PRAGMA ${quotedDbName}.page_count`,
+  );
+  const pageSizeResult = await adapter.executeReadQuery(
+    `PRAGMA ${quotedDbName}.page_size`,
+  );
+  return {
+    pageCount: extractSinglePragmaNumber(pageCountResult.rows, "page_count"),
+    pageSize: extractSinglePragmaNumber(pageSizeResult.rows, "page_size"),
+  };
+}
+
 /**
  * Check estimated memory usage
  */
@@ -232,34 +259,29 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Memory Usage"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const parsed = MemoryUsageValidationSchema.parse(_params ?? {});
+        const isCodeMode = _context.isCodeMode === true;
+        // [INVARIANT]: Gate Map/Set/Array/alias/null coercions behind
+        // context.isCodeMode === true so direct MCP calls validate literal inputs deterministically.
+        const parsed = isCodeMode
+          ? MemoryUsageCodeModeValidationSchema.parse(_params)
+          : MemoryUsageValidationSchema.parse(_params);
         const resolvedDb = await resolveMonitoringDatabase(
           adapter,
           parsed.database,
         );
         const quotedDbName = quoteSingleIdentifier(resolvedDb.name);
 
-        const pageCountResult = await adapter.executeReadQuery(
-          `PRAGMA ${quotedDbName}.page_count`,
-        );
-        const pageSizeResult = await adapter.executeReadQuery(
-          `PRAGMA ${quotedDbName}.page_size`,
+        const { pageCount, pageSize } = await queryDatabasePageMetrics(
+          adapter,
+          quotedDbName,
         );
         const cacheSizeResult = await adapter.executeReadQuery(
           `PRAGMA ${quotedDbName}.cache_size`,
         );
-
-        const pageCountRow = pageCountResult.rows?.[0];
-        const pageCountRaw = pageCountRow?.["page_count"] ?? (pageCountRow ? Object.values(pageCountRow)[0] : 0);
-        const pageCount = Number(pageCountRaw) || 0;
-
-        const pageSizeRow = pageSizeResult.rows?.[0];
-        const pageSizeRaw = pageSizeRow?.["page_size"] ?? (pageSizeRow ? Object.values(pageSizeRow)[0] : 0);
-        const pageSize = Number(pageSizeRaw) || 0;
-
-        const cacheSizeRow = cacheSizeResult.rows?.[0];
-        const cacheSizeRaw = cacheSizeRow?.["cache_size"] ?? (cacheSizeRow ? Object.values(cacheSizeRow)[0] : 0);
-        const cacheSize = Number(cacheSizeRaw) || 0;
+        const cacheSize = extractSinglePragmaNumber(
+          cacheSizeResult.rows,
+          "cache_size",
+        );
 
         // If cache_size is negative, it represents kilobytes.
         // If positive, it represents pages.
@@ -322,7 +344,12 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
     annotations: readOnly("Database Stats"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const parsed = DatabaseStatsValidationSchema.parse(_params ?? {});
+        const isCodeMode = _context.isCodeMode === true;
+        // [INVARIANT]: Gate Map/Set/Array/alias/null coercions behind
+        // context.isCodeMode === true so direct MCP calls validate literal inputs deterministically.
+        const parsed = isCodeMode
+          ? DatabaseStatsCodeModeValidationSchema.parse(_params)
+          : DatabaseStatsValidationSchema.parse(_params);
         const resolvedDb = await resolveMonitoringDatabase(
           adapter,
           parsed.database,
@@ -331,18 +358,10 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
 
         let dbSizeBytes = 0;
         try {
-          const pageCountResult = await adapter.executeReadQuery(
-            `PRAGMA ${quotedDbName}.page_count`,
+          const { pageCount, pageSize } = await queryDatabasePageMetrics(
+            adapter,
+            quotedDbName,
           );
-          const pageSizeResult = await adapter.executeReadQuery(
-            `PRAGMA ${quotedDbName}.page_size`,
-          );
-          const pageCountRow = pageCountResult.rows?.[0];
-          const pageCountRaw = pageCountRow?.["page_count"] ?? (pageCountRow ? Object.values(pageCountRow)[0] : 0);
-          const pageCount = Number(pageCountRaw) || 0;
-          const pageSizeRow = pageSizeResult.rows?.[0];
-          const pageSizeRaw = pageSizeRow?.["page_size"] ?? (pageSizeRow ? Object.values(pageSizeRow)[0] : 0);
-          const pageSize = Number(pageSizeRaw) || 0;
           dbSizeBytes = pageCount * pageSize;
         } catch {
           // Ignore

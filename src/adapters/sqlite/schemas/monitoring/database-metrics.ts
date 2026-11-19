@@ -137,10 +137,7 @@ const unwrapSingleMonitoringDbValue = (val: unknown): unknown => {
   return val;
 };
 
-const unwrapMonitoringCollectionInput = (
-  rawVal: unknown,
-  strictListItems = false,
-): unknown => {
+const unwrapMonitoringCollectionInput = (rawVal: unknown): unknown => {
   if (rawVal === undefined || rawVal === null) return {};
   if (isMapInstance(rawVal)) {
     return extractCleanMonitoringMapObject(rawVal);
@@ -166,8 +163,7 @@ const unwrapMonitoringCollectionInput = (
           if (
             k !== "__proto__" &&
             v !== undefined &&
-            (!strictListItems ||
-              merged[k] === undefined ||
+            (merged[k] === undefined ||
               merged[k] === null ||
               isBlankMonitoringDbString(merged[k]))
           ) {
@@ -181,7 +177,7 @@ const unwrapMonitoringCollectionInput = (
         ) {
           defineSafeMonitoringProp(merged, "database", unwrappedItem);
         }
-      } else if (strictListItems) {
+      } else {
         return INVALID_MONITORING_INPUT;
       }
     }
@@ -197,7 +193,6 @@ const unwrapMonitoringCollectionInput = (
       if (isMapInstance(inner)) {
         return unwrapMonitoringCollectionInput(
           extractCleanMonitoringMapObject(inner),
-          strictListItems,
         );
       }
       if (
@@ -206,28 +201,23 @@ const unwrapMonitoringCollectionInput = (
           (MONITORING_DB_KEYS as readonly string[]).includes(k),
         )
       ) {
-        return unwrapMonitoringCollectionInput(inner, strictListItems);
+        return unwrapMonitoringCollectionInput(inner);
       }
       const innerList = toMonitoringList(inner);
       if (innerList !== undefined) {
-        return unwrapMonitoringCollectionInput(innerList, strictListItems);
+        return unwrapMonitoringCollectionInput(innerList);
       }
     }
   }
   return rawVal;
 };
 
-const preprocessMonitoringDatabaseParams = (
-  val: unknown,
-  strictMode = false,
-): unknown => {
-  if (strictMode) {
-    if (val === undefined || val === null) return {};
-    if (hasDeepDirtyMonitoringValue(val)) {
-      return INVALID_MONITORING_INPUT;
-    }
+const preprocessMonitoringDatabaseParams = (val: unknown): unknown => {
+  if (val === undefined || val === null) return {};
+  if (hasDeepDirtyMonitoringValue(val)) {
+    return INVALID_MONITORING_INPUT;
   }
-  const raw = unwrapMonitoringCollectionInput(val, strictMode);
+  const raw = unwrapMonitoringCollectionInput(val);
   if (!isRecord(raw)) return raw;
   const copy = copyCleanMonitoringObject(raw);
   for (const k of MONITORING_DB_KEYS) {
@@ -280,15 +270,17 @@ const monitoringDatabaseObjectSchema = z
   })
   .strict();
 
+const monitoringDatabaseInputField = monitoringDatabaseField
+  .optional()
+  .describe(
+    "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'.",
+  );
+
 // [INVARIANT]: Keep top-level schemas as z.object(...) without trailing .default({}) or z.preprocess()
 // so McpServer.normalizeObjectSchema() emits full JSON Schema properties in tools/list.
 export const WalSizeSchema = z
   .object({
-    database: monitoringDatabaseField
-      .optional()
-      .describe(
-        "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'.",
-      ),
+    database: monitoringDatabaseInputField,
   })
   .strict();
 
@@ -298,37 +290,39 @@ export const WalSizeValidationSchema = z.preprocess(
 );
 
 export const WalSizeCodeModeValidationSchema = z.preprocess(
-  (val) => preprocessMonitoringDatabaseParams(val, true),
+  (val) => preprocessMonitoringDatabaseParams(val),
   monitoringDatabaseObjectSchema,
 );
 
 export const MemoryUsageSchema = z
   .object({
-    database: monitoringDatabaseField
-      .optional()
-      .describe(
-        "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'.",
-      ),
+    database: monitoringDatabaseInputField,
   })
   .strict();
 
 export const MemoryUsageValidationSchema = z.preprocess(
-  (val) => preprocessMonitoringDatabaseParams(val, false),
+  (val) => preprocessDirectMonitoringObject(val),
+  MemoryUsageSchema,
+);
+
+export const MemoryUsageCodeModeValidationSchema = z.preprocess(
+  (val) => preprocessMonitoringDatabaseParams(val),
   monitoringDatabaseObjectSchema,
 );
 
 export const DatabaseStatsSchema = z
   .object({
-    database: monitoringDatabaseField
-      .optional()
-      .describe(
-        "Optional database name to check (e.g., 'main', 'temp', or an attached database). Defaults to 'main'.",
-      ),
+    database: monitoringDatabaseInputField,
   })
   .strict();
 
 export const DatabaseStatsValidationSchema = z.preprocess(
-  (val) => preprocessMonitoringDatabaseParams(val, false),
+  (val) => preprocessDirectMonitoringObject(val),
+  DatabaseStatsSchema,
+);
+
+export const DatabaseStatsCodeModeValidationSchema = z.preprocess(
+  (val) => preprocessMonitoringDatabaseParams(val),
   monitoringDatabaseObjectSchema,
 );
 
@@ -348,7 +342,13 @@ export type MemoryUsageInput = z.infer<typeof MemoryUsageSchema>;
 export type MemoryUsageValidationInput = z.infer<
   typeof MemoryUsageValidationSchema
 >;
+export type MemoryUsageCodeModeValidationInput = z.infer<
+  typeof MemoryUsageCodeModeValidationSchema
+>;
 export type DatabaseStatsInput = z.infer<typeof DatabaseStatsSchema>;
 export type DatabaseStatsValidationInput = z.infer<
   typeof DatabaseStatsValidationSchema
+>;
+export type DatabaseStatsCodeModeValidationInput = z.infer<
+  typeof DatabaseStatsCodeModeValidationSchema
 >;
