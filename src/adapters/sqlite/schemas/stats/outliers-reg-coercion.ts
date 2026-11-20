@@ -124,23 +124,18 @@ export const REGRESSION_ALIAS_MAP: Readonly<Record<string, string>> = {
 };
 
 export const coerceOutlierMethodStrict = (rawVal: unknown): unknown => {
-  if (hasDeepDirtyStatsValue(rawVal, true)) return INVALID_STATS_INPUT;
   const unwrapped = unwrapSingleStatsValue(rawVal);
-  if (hasDeepDirtyStatsValue(unwrapped, true)) return INVALID_STATS_INPUT;
   return coerceOutlierMethod(unwrapped);
 };
 
 export const coerceRegressionDegree = (rawVal: unknown): unknown => {
-  if (hasDeepDirtyStatsValue(rawVal, true)) return INVALID_STATS_INPUT;
   const unwrapped = unwrapSingleStatsValue(rawVal);
-  if (hasDeepDirtyStatsValue(unwrapped, true)) return INVALID_STATS_INPUT;
   const coerced = coerceDegree(unwrapped);
   return typeof coerced === "number" ? coerced : coerceStatsNumber(coerced);
 };
 
 export const coerceRegressionColumnsField = (rawCols: unknown): unknown => {
   if (rawCols === undefined || rawCols === null) return undefined;
-  if (hasDeepDirtyStatsValue(rawCols, true)) return INVALID_STATS_INPUT;
   const parsed = parseCorrelationColumnsList(rawCols);
   return parsed ?? rawCols;
 };

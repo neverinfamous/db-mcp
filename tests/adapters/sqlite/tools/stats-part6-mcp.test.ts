@@ -661,11 +661,17 @@ describe("Stats Tools Part 6 (Outliers & Regression MCP Transport)", () => {
   });
 
   it("should gate Code Mode heuristics behind context.isCodeMode === true and reject dirty inputs in both modes", async () => {
-    // 1. Direct MCP rejects argument swapping, dotted-table splitting, snake_case, containers, and scalar/enum coercions
+    // 1. Direct MCP rejects argument swapping, dotted-table splitting, snake_case, containers, blank canonical overrides, and scalar/enum coercions
     for (const [args, expectedCode] of [
       [{ table: "main.sales.x" }, "VALIDATION_ERROR"],
       [{ table: "sales.x" }, "VALIDATION_ERROR"],
       [{ schema: "main", table: "sales.x" }, "VALIDATION_ERROR"],
+      [{ table: "   ", tableName: "sales", column: "x" }, "VALIDATION_ERROR"],
+      [{ table: "sales", column: "   ", col: "x" }, "VALIDATION_ERROR"],
+      [
+        { table: "sales", column: "x", schema: "   ", db: "main" },
+        "INVALID_IDENTIFIER",
+      ],
       [{ table: "sales.main", column: "x" }, "TABLE_NOT_FOUND"],
       [{ table: '"sales"."main"', column: "x" }, "TABLE_NOT_FOUND"],
       [{ table: "main", column: "sales.x" }, "TABLE_NOT_FOUND"],
@@ -685,6 +691,36 @@ describe("Stats Tools Part 6 (Outliers & Regression MCP Transport)", () => {
     for (const [args, expectedCode] of [
       [{ table: "sales.x", yColumn: "y_lin" }, "VALIDATION_ERROR"],
       [{ table: "sales.x", xColumn: "y_lin" }, "VALIDATION_ERROR"],
+      [
+        { table: "   ", tableName: "sales", xColumn: "x", yColumn: "y_lin" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { table: "sales", xColumn: "   ", col1: "x", yColumn: "y_lin" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { table: "sales", xColumn: "x", yColumn: "   ", col2: "y_lin" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { table: "sales", xColumn: "   ", columns: ["x", "y_lin"] },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { table: "sales", yColumn: "   ", columns: ["x", "y_lin"] },
+        "VALIDATION_ERROR",
+      ],
+      [
+        {
+          table: "sales",
+          xColumn: "x",
+          yColumn: "y_lin",
+          schema: "   ",
+          db: "main",
+        },
+        "INVALID_IDENTIFIER",
+      ],
       [
         { table: "sales.main", xColumn: "x", yColumn: "y_lin" },
         "TABLE_NOT_FOUND",
@@ -794,16 +830,19 @@ describe("Stats Tools Part 6 (Outliers & Regression MCP Transport)", () => {
         const directRes = (await directFn?.(dirtyInput)) as {
           success: boolean;
           code?: string;
+          error?: string;
         };
         expect(directRes.success).toBe(false);
         expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(String(directRes.error ?? "")).not.toContain("received symbol");
 
         const cmRes = (await def?.handler(dirtyInput, {
           scopes: ["read", "write", "admin"],
           isCodeMode: true,
-        } as never)) as { success: boolean; code?: string };
+        } as never)) as { success: boolean; code?: string; error?: string };
         expect(cmRes.success).toBe(false);
         expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(String(cmRes.error ?? "")).not.toContain("received symbol");
       }
     }
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(

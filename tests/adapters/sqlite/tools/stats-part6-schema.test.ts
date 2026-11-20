@@ -257,11 +257,39 @@ describe("Stats Tools Part 6 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", column: "price", limit: 10n },
       { table: ["sales"], column: "price" },
       { table_name: "sales", target_column: "price" },
+      { table: "sales", column: "price", conditions: new Map([["id", 1]]) },
+      {
+        table: "sales",
+        column: "price",
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      },
     ]) {
       expect(OutlierSchema.safeParse(strictOutlierRejected).success).toBe(
         false,
       );
     }
+
+    for (const blankOverrideOutlier of [
+      { table: "   ", tableName: "sales", column: "price" },
+      { table: "sales", column: "   ", col: "price" },
+      {
+        table: "sales",
+        column: "price",
+        conditions: new Map([["id", 1]]),
+      },
+    ]) {
+      expect(
+        OutlierValidationSchema.safeParse(blankOverrideOutlier).success,
+      ).toBe(false);
+    }
+    expect(
+      OutlierValidationSchema.parse({
+        table: "sales",
+        column: "price",
+        schema: "   ",
+        db: "main",
+      }).schema,
+    ).toBe("   ");
 
     for (const codeModeOnlyReg of [
       { table: "sales.quantity", yColumn: "price" },
@@ -311,9 +339,71 @@ describe("Stats Tools Part 6 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", columns: new Set(["quantity", "price"]) },
       { table: ["sales"], xColumn: "quantity", yColumn: "price" },
       { table_name: "sales", x_column: "quantity", y_column: "price" },
+      {
+        table: "sales",
+        xColumn: "quantity",
+        yColumn: "price",
+        conditions: new Map([["id", 1]]),
+      },
+      {
+        table: "sales",
+        xColumn: "quantity",
+        yColumn: "price",
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      },
     ]) {
       expect(RegressionSchema.safeParse(strictRegRejected).success).toBe(false);
     }
+
+    for (const blankOverrideReg of [
+      {
+        table: "   ",
+        tableName: "sales",
+        xColumn: "quantity",
+        yColumn: "price",
+      },
+      {
+        table: "sales",
+        xColumn: "   ",
+        col1: "quantity",
+        yColumn: "price",
+      },
+      {
+        table: "sales",
+        xColumn: "quantity",
+        yColumn: "   ",
+        col2: "price",
+      },
+      {
+        table: "sales",
+        xColumn: "   ",
+        columns: ["quantity", "price"],
+      },
+      {
+        table: "sales",
+        yColumn: "   ",
+        columns: ["quantity", "price"],
+      },
+      {
+        table: "sales",
+        xColumn: "quantity",
+        yColumn: "price",
+        conditions: new Map([["id", 1]]),
+      },
+    ]) {
+      expect(
+        RegressionValidationSchema.safeParse(blankOverrideReg).success,
+      ).toBe(false);
+    }
+    expect(
+      RegressionValidationSchema.parse({
+        table: "sales",
+        xColumn: "quantity",
+        yColumn: "price",
+        schema: "   ",
+        db: "main",
+      }).schema,
+    ).toBe("   ");
 
     // Code Mode retains snake_case, Map/Set/tuples, and scalar/enum coercions
     expect(
@@ -430,6 +520,31 @@ describe("Stats Tools Part 6 (Dual Schema & Preprocess Contract)", () => {
       ]),
       { extra: true },
     );
+    const sparseConds: unknown[] = [];
+    sparseConds[1] = { column: "id", operator: "=", value: 1 };
+    const sparseCols: unknown[] = [];
+    sparseCols[1] = "price";
+    const cyclicObj: Record<string, unknown> = {
+      table: "sales",
+      column: "price",
+      xColumn: "quantity",
+      yColumn: "price",
+    };
+    cyclicObj["conditions"] = cyclicObj;
+    const ctorObj = {
+      table: "sales",
+      column: "price",
+      xColumn: "quantity",
+      yColumn: "price",
+      constructor: "polluted",
+    };
+    const prototypeObj = {
+      table: "sales",
+      column: "price",
+      xColumn: "quantity",
+      yColumn: "price",
+      prototype: "polluted",
+    };
 
     const sharedBadObjects = [
       new Date(),
@@ -444,8 +559,18 @@ describe("Stats Tools Part 6 (Dual Schema & Preprocess Contract)", () => {
       dirtyArr,
       dirtySet,
       dirtyMap,
+      {
+        table: "sales",
+        column: "price",
+        xColumn: "quantity",
+        yColumn: "price",
+        conditions: sparseConds,
+      },
+      cyclicObj,
       symKeyObj,
       ownProtoObj,
+      ctorObj,
+      prototypeObj,
     ];
 
     for (const badOutlier of [
@@ -466,14 +591,24 @@ describe("Stats Tools Part 6 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", column: "price", threshold: new Date() },
       ...sharedBadObjects,
     ]) {
+      const directRes = OutlierValidationSchema.safeParse(badOutlier);
       expect(
-        OutlierValidationSchema.safeParse(badOutlier).success,
+        directRes.success,
         `Expected OutlierValidationSchema to reject ${String(badOutlier)}`,
       ).toBe(false);
+      if (!directRes.success) {
+        const msg = directRes.error.issues.map((i) => i.message).join("; ");
+        expect(msg).not.toContain("received symbol");
+      }
+      const cmRes = OutlierCodeModeValidationSchema.safeParse(badOutlier);
       expect(
-        OutlierCodeModeValidationSchema.safeParse(badOutlier).success,
+        cmRes.success,
         `Expected OutlierCodeModeValidationSchema to reject ${String(badOutlier)}`,
       ).toBe(false);
+      if (!cmRes.success) {
+        const msg = cmRes.error.issues.map((i) => i.message).join("; ");
+        expect(msg).not.toContain("received symbol");
+      }
     }
 
     expect(
@@ -492,6 +627,7 @@ describe("Stats Tools Part 6 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", columns: [] },
       { table: "sales", columns: ["only_one"] },
       { table: "sales", columns: ["a", "b", "c", "d"] },
+      { table: "sales", columns: sparseCols },
       { table: "sales", xColumn: "quantity", yColumn: "price", degree: 0 },
       { table: "sales", xColumn: "quantity", yColumn: "price", degree: 4 },
       { table: "sales", xColumn: "quantity", yColumn: "price", degree: 1.5 },
@@ -511,15 +647,43 @@ describe("Stats Tools Part 6 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", columns: new Date() },
       ...sharedBadObjects,
     ]) {
+      const directRes = RegressionValidationSchema.safeParse(badReg);
       expect(
-        RegressionValidationSchema.safeParse(badReg).success,
+        directRes.success,
         `Expected RegressionValidationSchema to reject ${String(badReg)}`,
       ).toBe(false);
+      if (!directRes.success) {
+        const msg = directRes.error.issues.map((i) => i.message).join("; ");
+        expect(msg).not.toContain("received symbol");
+      }
+      const cmRes = RegressionCodeModeValidationSchema.safeParse(badReg);
       expect(
-        RegressionCodeModeValidationSchema.safeParse(badReg).success,
+        cmRes.success,
         `Expected RegressionCodeModeValidationSchema to reject ${String(badReg)}`,
       ).toBe(false);
+      if (!cmRes.success) {
+        const msg = cmRes.error.issues.map((i) => i.message).join("; ");
+        expect(msg).not.toContain("received symbol");
+      }
     }
+
+    // Shared (non-cyclic) DAG condition references remain valid
+    const sharedCond = { column: "id", operator: "=", value: 1 };
+    expect(
+      OutlierValidationSchema.safeParse({
+        table: "sales",
+        column: "price",
+        conditions: [sharedCond, sharedCond],
+      }).success,
+    ).toBe(true);
+    expect(
+      RegressionValidationSchema.safeParse({
+        table: "sales",
+        xColumn: "quantity",
+        yColumn: "price",
+        conditions: [sharedCond, sharedCond],
+      }).success,
+    ).toBe(true);
 
     expect(
       RegressionSchema.safeParse({

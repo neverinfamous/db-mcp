@@ -22,7 +22,7 @@ import { extractDirectOutlierDottedContext } from "../../../schemas/stats/outlie
 import {
   OutlierCodeModeValidationSchema,
   OutlierValidationSchema,
-  preprocessOutlierDirectParams,
+  preprocessOutlierDirectBase,
   type OutlierInput,
 } from "../../../schemas/stats.js";
 
@@ -166,8 +166,8 @@ export async function resolveOutlierInputAndTarget(
     hasExplicitMaxOutliers = prepared.hasExplicitMaxOutliers;
     input = OutlierCodeModeValidationSchema.parse(rec);
   } else {
-    const directPre = preprocessOutlierDirectParams(params);
-    let candidateParams: unknown = directPre;
+    const directPre = preprocessOutlierDirectBase(params);
+    let candidateParams: unknown = params;
     if (isRecord(directPre)) {
       hasExplicitLimit =
         directPre["limit"] !== undefined && directPre["limit"] !== null;

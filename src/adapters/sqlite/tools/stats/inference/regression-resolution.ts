@@ -26,7 +26,7 @@ import {
 import {
   RegressionCodeModeValidationSchema,
   RegressionValidationSchema,
-  preprocessRegressionDirectParams,
+  preprocessRegressionDirectBase,
   type RegressionInput,
 } from "../../../schemas/stats.js";
 
@@ -58,8 +58,8 @@ export async function resolveRegressionInputAndColumns(
     unsplitTableCandidate = prepared.unsplitTableCandidate;
     input = RegressionCodeModeValidationSchema.parse(rec);
   } else {
-    const directPre = preprocessRegressionDirectParams(params);
-    let candidateParams: unknown = directPre;
+    const directPre = preprocessRegressionDirectBase(params);
+    let candidateParams: unknown = params;
     if (isRecord(directPre) && Array.isArray(directPre["columns"])) {
       if (
         directPre["columns"].length !== 2 &&

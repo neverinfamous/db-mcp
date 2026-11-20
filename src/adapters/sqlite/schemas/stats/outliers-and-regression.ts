@@ -17,8 +17,14 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import {
   CodeModeOptString,
@@ -31,7 +37,9 @@ import {
   statsTableAliasFields,
 } from "./topn-and-distinct.js";
 import {
+  preprocessOutlierDirectBase,
   preprocessOutlierDirectParams,
+  preprocessRegressionDirectBase,
   preprocessRegressionDirectParams,
 } from "./outliers-reg-direct-preprocess.js";
 import {
@@ -48,11 +56,13 @@ import {
 export {
   preprocessOutlierCodeModeInput,
   preprocessOutlierCodeModePreSplit,
+  preprocessOutlierDirectBase,
   preprocessOutlierDirectParams,
   preprocessOutlierCodeModeInput as preprocessOutlierInput,
   preprocessOutlierCodeModePreSplit as preprocessOutlierPreSplit,
   preprocessRegressionCodeModeInput,
   preprocessRegressionCodeModePreSplit,
+  preprocessRegressionDirectBase,
   preprocessRegressionDirectParams,
   preprocessRegressionCodeModeInput as preprocessRegressionInput,
   preprocessRegressionCodeModePreSplit as preprocessRegressionPreSplit,
@@ -232,40 +242,47 @@ export const OutlierSchema = z
     top: DirectMaxOutliersOptionalSchema.describe("Alias for maxOutliers"),
     count: DirectMaxOutliersOptionalSchema.describe("Alias for maxOutliers"),
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
+export const OutlierDirectPostPreprocessSchema = OutlierSchema.extend({
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Numeric column to analyze"),
+  method: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.enum(["iqr", "zscore"]).optional().default("iqr"),
+    )
+    .describe("Outlier detection method: 'iqr' or 'zscore' (default: 'iqr')"),
+  limit: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.number().int().min(1).max(1000).optional().default(100),
+    )
+    .describe(
+      "Maximum number of outlier records to retrieve from the database (1-1000, default: 100)",
+    ),
+  maxOutliers: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.number().int().min(1).max(500).optional().default(50),
+    )
+    .describe(
+      "Maximum number of outliers to return (1-500, default: 50). Reduces payload size for large datasets.",
+    ),
+}).strict();
+
 /** Direct MCP handler validation schema for `sqlite_stats_outliers`. */
-export const OutlierValidationSchema = z.preprocess(
+export const OutlierValidationSchema = buildValidatedPreprocessSchema(
   preprocessOutlierDirectParams,
-  OutlierSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z.string().trim().min(1).describe("Numeric column to analyze"),
-    method: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.enum(["iqr", "zscore"]).optional().default("iqr"),
-      )
-      .describe(
-        "Outlier detection method: 'iqr' or 'zscore' (default: 'iqr')",
-      ),
-    limit: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.number().int().min(1).max(1000).optional().default(100),
-      )
-      .describe(
-        "Maximum number of outlier records to retrieve from the database (1-1000, default: 100)",
-      ),
-    maxOutliers: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.number().int().min(1).max(500).optional().default(50),
-      )
-      .describe(
-        "Maximum number of outliers to return (1-500, default: 50). Reduces payload size for large datasets.",
-      ),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  OutlierDirectPostPreprocessSchema,
 );
 
 export const OutlierCodeModePostPreprocessSchema = OutlierSchema.extend({
@@ -311,12 +328,16 @@ export const OutlierCodeModePostPreprocessSchema = OutlierSchema.extend({
   n: MaxOutliersOptionalSchema.describe("Alias for maxOutliers"),
   top: MaxOutliersOptionalSchema.describe("Alias for maxOutliers"),
   count: MaxOutliersOptionalSchema.describe("Alias for maxOutliers"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
 /** Code Mode handler validation schema for `sqlite_stats_outliers`. */
-export const OutlierCodeModeValidationSchema = z.preprocess(
+export const OutlierCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessOutlierCodeModeInput,
+  INVALID_STATS_INPUT,
   OutlierCodeModePostPreprocessSchema,
 );
 
@@ -339,37 +360,46 @@ export const RegressionSchema = z
     polynomialDegree: DirectDegreeOptionalSchema.describe("Alias for degree"),
     type: DirectDegreeOptionalSchema.describe("Alias for degree"),
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
+export const RegressionDirectPostPreprocessSchema = RegressionSchema.extend({
+  table: z.string().trim().min(1).describe("Table name"),
+  xColumn: z.string().trim().min(1).describe("Independent variable column"),
+  yColumn: z.string().trim().min(1).describe("Dependent variable column"),
+  columns: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.array(z.string().trim().min(1)).length(2).optional(),
+    )
+    .describe("Two-column tuple shorthand [xColumn, yColumn]"),
+  cols: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.array(z.string().trim().min(1)).length(2).optional(),
+    )
+    .describe("Alias for columns"),
+  degree: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.number().int().min(1).max(3).optional().default(1),
+    )
+    .describe(
+      "Polynomial degree (1=linear, 2=quadratic, 3=cubic, default: 1)",
+    ),
+}).strict();
+
 /** Direct MCP handler validation schema for `sqlite_stats_regression`. */
-export const RegressionValidationSchema = z.preprocess(
+export const RegressionValidationSchema = buildValidatedPreprocessSchema(
   preprocessRegressionDirectParams,
-  RegressionSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    xColumn: z.string().trim().min(1).describe("Independent variable column"),
-    yColumn: z.string().trim().min(1).describe("Dependent variable column"),
-    columns: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.array(z.string().trim().min(1)).length(2).optional(),
-      )
-      .describe("Two-column tuple shorthand [xColumn, yColumn]"),
-    cols: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.array(z.string().trim().min(1)).length(2).optional(),
-      )
-      .describe("Alias for columns"),
-    degree: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.number().int().min(1).max(3).optional().default(1),
-      )
-      .describe(
-        "Polynomial degree (1=linear, 2=quadratic, 3=cubic, default: 1)",
-      ),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  RegressionDirectPostPreprocessSchema,
 );
 
 export const RegressionCodeModePostPreprocessSchema = RegressionSchema.extend({
@@ -409,14 +439,19 @@ export const RegressionCodeModePostPreprocessSchema = RegressionSchema.extend({
   polyDegree: DegreeOptionalSchema.describe("Alias for degree"),
   polynomialDegree: DegreeOptionalSchema.describe("Alias for degree"),
   type: DegreeOptionalSchema.describe("Alias for degree"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
 /** Code Mode handler validation schema for `sqlite_stats_regression`. */
-export const RegressionCodeModeValidationSchema = z.preprocess(
-  preprocessRegressionCodeModeInput,
-  RegressionCodeModePostPreprocessSchema,
-);
+export const RegressionCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessRegressionCodeModeInput,
+    INVALID_STATS_INPUT,
+    RegressionCodeModePostPreprocessSchema,
+  );
 
 export const RegressionPostPreprocessSchema =
   RegressionCodeModePostPreprocessSchema;

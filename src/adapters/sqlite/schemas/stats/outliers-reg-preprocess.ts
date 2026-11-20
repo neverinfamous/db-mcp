@@ -131,9 +131,10 @@ export function preprocessOutlierCodeModePreSplit(raw: unknown): unknown {
   for (const key of Object.keys(preObj)) {
     if (!OUTLIER_NON_SCALAR_KEYS.has(key)) {
       const unwrappedField = unwrapSingleStatsValue(preObj[key]);
-      preObj[key] = hasDeepDirtyStatsValue(unwrappedField, true)
-        ? INVALID_STATS_INPUT
-        : unwrappedField;
+      if (hasDeepDirtyStatsValue(unwrappedField, true)) {
+        return INVALID_STATS_INPUT;
+      }
+      preObj[key] = unwrappedField;
     }
   }
 
@@ -195,9 +196,10 @@ export function preprocessRegressionCodeModePreSplit(raw: unknown): unknown {
   for (const key of Object.keys(preObj)) {
     if (!REGRESSION_NON_SCALAR_KEYS.has(key)) {
       const unwrappedField = unwrapSingleStatsValue(preObj[key]);
-      preObj[key] = hasDeepDirtyStatsValue(unwrappedField, true)
-        ? INVALID_STATS_INPUT
-        : unwrappedField;
+      if (hasDeepDirtyStatsValue(unwrappedField, true)) {
+        return INVALID_STATS_INPUT;
+      }
+      preObj[key] = unwrappedField;
     }
   }
 
@@ -206,16 +208,17 @@ export function preprocessRegressionCodeModePreSplit(raw: unknown): unknown {
     if (colsVal === null || colsVal === undefined) {
       Reflect.deleteProperty(preObj, "cols");
     } else if (preObj["columns"] === undefined || preObj["columns"] === null) {
-      preObj["columns"] = hasDeepDirtyStatsValue(colsVal, true)
-        ? INVALID_STATS_INPUT
-        : colsVal;
+      if (hasDeepDirtyStatsValue(colsVal, true)) {
+        return INVALID_STATS_INPUT;
+      }
+      preObj["columns"] = colsVal;
       Reflect.deleteProperty(preObj, "cols");
     }
   }
   if (preObj["columns"] === null) {
     Reflect.deleteProperty(preObj, "columns");
   } else if (hasDeepDirtyStatsValue(preObj["columns"], true)) {
-    preObj["columns"] = INVALID_STATS_INPUT;
+    return INVALID_STATS_INPUT;
   }
 
   const moved = resolveAliasesMoved(preObj, REGRESSION_ALIAS_MAP);
@@ -255,9 +258,7 @@ export function preprocessRegressionCodeModeInput(raw: unknown): unknown {
       obj["xColumn"] = parsedCols[1];
       obj["yColumn"] = parsedCols[2];
       Reflect.deleteProperty(obj, "columns");
-    } else if (!hasXCol || !hasYCol) {
-      obj["columns"] = INVALID_STATS_INPUT;
-    } else {
+    } else if (hasXCol && hasYCol) {
       Reflect.deleteProperty(obj, "columns");
     }
   }

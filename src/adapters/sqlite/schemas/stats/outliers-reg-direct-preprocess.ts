@@ -18,7 +18,7 @@ import {
   copySafeOwnStatsProps,
   hasDeepDirtyStatsValue,
   normalizeWherePolymorphism,
-  resolveDirectAliases,
+  resolveDirectAliasesNoBlankOverride,
   splitDottedRef,
   stripBlankGroup,
 } from "./basic-count-direct-preprocess.js";
@@ -331,8 +331,13 @@ export function extractDirectRegressionDottedContext(raw: unknown): {
   };
 }
 
-/** Direct MCP preprocessor for `sqlite_stats_outliers`. */
-export function preprocessOutlierDirectParams(raw: unknown): unknown {
+/**
+ * Normalize clean Direct MCP `sqlite_stats_outliers` inputs (dirty-input
+ * guards, null deletion, blank-alias stripping, alias mapping without blank
+ * canonical overrides, and WHERE polymorphism) without prematurely splitting
+ * dotted `column` strings at the last dot.
+ */
+export function preprocessOutlierDirectBase(raw: unknown): unknown {
   if (
     !isPlainZeroArgObject(raw) ||
     !isRecord(raw) ||
@@ -348,9 +353,18 @@ export function preprocessOutlierDirectParams(raw: unknown): unknown {
     }
   }
   stripBlankOutlierAliases(obj);
-  resolveDirectAliases(obj, OUTLIER_DIRECT_ALIAS_MAP);
+  resolveDirectAliasesNoBlankOverride(obj, OUTLIER_DIRECT_ALIAS_MAP);
   stripBlankOutlierAliases(obj);
   normalizeWherePolymorphism(obj);
+  return obj;
+}
+
+/** Direct MCP preprocessor for `sqlite_stats_outliers`. */
+export function preprocessOutlierDirectParams(raw: unknown): unknown {
+  const obj = preprocessOutlierDirectBase(raw);
+  if (!isRecord(obj)) {
+    return obj;
+  }
 
   // Derive table from qualified `table.column` only when `table` was genuinely omitted
   if (obj["table"] === undefined && typeof obj["column"] === "string") {
@@ -366,8 +380,13 @@ export function preprocessOutlierDirectParams(raw: unknown): unknown {
   return obj;
 }
 
-/** Direct MCP preprocessor for `sqlite_stats_regression`. */
-export function preprocessRegressionDirectParams(raw: unknown): unknown {
+/**
+ * Normalize clean Direct MCP `sqlite_stats_regression` inputs (dirty-input
+ * guards, null deletion, blank-alias stripping, alias mapping without blank
+ * canonical overrides, 2-column tuple unpacking, and WHERE polymorphism)
+ * without prematurely splitting dotted `xColumn`/`yColumn` strings at the last dot.
+ */
+export function preprocessRegressionDirectBase(raw: unknown): unknown {
   if (
     !isPlainZeroArgObject(raw) ||
     !isRecord(raw) ||
@@ -383,7 +402,7 @@ export function preprocessRegressionDirectParams(raw: unknown): unknown {
     }
   }
   stripBlankRegressionAliases(obj);
-  resolveDirectAliases(obj, REGRESSION_DIRECT_ALIAS_MAP);
+  resolveDirectAliasesNoBlankOverride(obj, REGRESSION_DIRECT_ALIAS_MAP);
   stripBlankRegressionAliases(obj);
   normalizeWherePolymorphism(obj);
 
@@ -393,13 +412,23 @@ export function preprocessRegressionDirectParams(raw: unknown): unknown {
     rawCols.length === 2 &&
     rawCols.every((c) => typeof c === "string" && !isBlankDirectString(c))
   ) {
-    if (obj["xColumn"] === undefined || isBlankDirectString(obj["xColumn"])) {
+    if (obj["xColumn"] === undefined) {
       obj["xColumn"] = rawCols[0];
     }
-    if (obj["yColumn"] === undefined || isBlankDirectString(obj["yColumn"])) {
+    if (obj["yColumn"] === undefined) {
       obj["yColumn"] = rawCols[1];
     }
     Reflect.deleteProperty(obj, "columns");
+  }
+
+  return obj;
+}
+
+/** Direct MCP preprocessor for `sqlite_stats_regression`. */
+export function preprocessRegressionDirectParams(raw: unknown): unknown {
+  const obj = preprocessRegressionDirectBase(raw);
+  if (!isRecord(obj)) {
+    return obj;
   }
 
   // Derive table from qualified `table.column` only when `table` was genuinely omitted
