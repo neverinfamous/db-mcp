@@ -308,6 +308,7 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
         expect(emptyIdx["code"]).toBe("VALIDATION_ERROR");
         expect(emptyIdx["category"]).toBe("validation");
         expect(emptyIdx["recoverable"]).toBe(false);
+        expect(JSON.stringify(emptyIdx)).not.toMatch(/received symbol/i);
 
         const emptyTx = parseMcpTextJson(
           await client.callTool({
@@ -319,6 +320,31 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
         expect(emptyTx["code"]).toBe("VALIDATION_ERROR");
         expect(emptyTx["category"]).toBe("validation");
         expect(emptyTx["recoverable"]).toBe(false);
+        expect(JSON.stringify(emptyTx)).not.toMatch(/received symbol/i);
+
+        const missingGeomTx = parseMcpTextJson(
+          await client.callTool({
+            name: "sqlite_spatialite_transform",
+            arguments: { operation: "centroid" },
+          }),
+        );
+        expect(missingGeomTx["success"]).toBe(false);
+        expect(missingGeomTx["code"]).toBe("VALIDATION_ERROR");
+        expect(JSON.stringify(missingGeomTx)).not.toMatch(/received symbol/i);
+
+        const stringDistTx = parseMcpTextJson(
+          await client.callTool({
+            name: "sqlite_spatialite_transform",
+            arguments: {
+              operation: "buffer",
+              geometry1: "POINT(0 0)",
+              distance: "1",
+            },
+          }),
+        );
+        expect(stringDistTx["success"]).toBe(false);
+        expect(stringDistTx["code"]).toBe("VALIDATION_ERROR");
+        expect(JSON.stringify(stringDistTx)).not.toMatch(/received symbol/i);
 
         const badSrid = parseMcpTextJson(
           await client.callTool({
@@ -444,6 +470,7 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
         expect(idxRes["success"], "index accepted bad payload").toBe(false);
         expect(idxRes["code"]).toBe("VALIDATION_ERROR");
         expect(idxRes["recoverable"]).toBe(false);
+        expect(JSON.stringify(idxRes)).not.toMatch(/received symbol/i);
 
         const txRes = (await txFn(bad, createMockContext())) as Record<
           string,
@@ -452,6 +479,57 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
         expect(txRes["success"], "transform accepted bad payload").toBe(false);
         expect(txRes["code"]).toBe("VALIDATION_ERROR");
         expect(txRes["recoverable"]).toBe(false);
+        expect(JSON.stringify(txRes)).not.toMatch(/received symbol/i);
+      }
+
+      for (const badNullishOrNonFinite of [
+        null,
+        { operation: "buffer", geometry1: "POINT(0 0)", distance: Number.NaN },
+        {
+          operation: "buffer",
+          geometry1: "POINT(0 0)",
+          distance: 1,
+          radius: Number.POSITIVE_INFINITY,
+        },
+        {
+          operation: "buffer",
+          geometry1: "POINT(0 0)",
+          distance: 1,
+          radius: Number.NaN,
+        },
+        {
+          operation: "centroid",
+          geometry1: "POINT(0 0)",
+          geometry2: "   ",
+        },
+        { operation: "buffer", geometry1: "POINT(0 0)", distance: "1" },
+      ]) {
+        const txDirectRes = (await txFn(
+          badNullishOrNonFinite,
+          createMockContext(),
+        )) as Record<string, unknown>;
+        expect(txDirectRes["success"]).toBe(false);
+        expect(txDirectRes["code"]).toBe("VALIDATION_ERROR");
+        expect(txDirectRes["recoverable"]).toBe(false);
+        expect(JSON.stringify(txDirectRes)).not.toMatch(/received symbol/i);
+      }
+
+      for (const badCodeMode of [null, new Date(), new Error("err")]) {
+        const cmIdxErr = (await idxFn(badCodeMode, {
+          ...createMockContext(),
+          isCodeMode: true,
+        })) as Record<string, unknown>;
+        expect(cmIdxErr["success"]).toBe(false);
+        expect(cmIdxErr["code"]).toBe("VALIDATION_ERROR");
+        expect(JSON.stringify(cmIdxErr)).not.toMatch(/received symbol/i);
+
+        const cmTxErr = (await txFn(badCodeMode, {
+          ...createMockContext(),
+          isCodeMode: true,
+        })) as Record<string, unknown>;
+        expect(cmTxErr["success"]).toBe(false);
+        expect(cmTxErr["code"]).toBe("VALIDATION_ERROR");
+        expect(JSON.stringify(cmTxErr)).not.toMatch(/received symbol/i);
       }
 
       const circularGeo: Record<string, unknown> = {
@@ -762,6 +840,7 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
           expect(gatedTxRes["success"]).toBe(false);
           expect(gatedTxRes["code"]).toBe("VALIDATION_ERROR");
           expect(gatedTxRes["category"]).toBe("validation");
+          expect(JSON.stringify(gatedTxRes)).not.toMatch(/received symbol/i);
         }
 
         // Existing literal dotted table must return VALIDATION_ERROR rather than splitting into table='dot' TABLE_NOT_FOUND

@@ -16,7 +16,6 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import {
-  coerceDirectSpatialNumber,
   extractSafeDirectSpatialRecord,
   FORBIDDEN_SPATIAL_OWN_KEYS,
   INVALID_SPATIAL_DIRECT_INPUT,
@@ -193,11 +192,49 @@ export function hasUnsafeOrDirtyDirectValue(
 }
 
 /**
+ * Predicate verifying Direct MCP geometry input is a string or a clean plain
+ * serializable GeoJSON object without unsafe/dirty nested values.
+ */
+export function isValidDirectGeometryInput(val: unknown): boolean {
+  if (typeof val === "string") {
+    return true;
+  }
+  if (
+    isPlainZeroArgObject(val) &&
+    !hasUnsafeOrDirtyDirectValue(val, new WeakSet())
+  ) {
+    try {
+      JSON.stringify(val);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Direct MCP numeric preprocessor that converts `null` -> `undefined` and `-0` -> `0`
+ * while passing invalid types through untouched so Zod reports real type names
+ * instead of internal sentinel symbols.
+ */
+export const directSpatialOptionalNumber = (val: unknown): unknown => {
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  return val;
+};
+
+/**
  * Direct MCP geometry coercer: accepts WKT/EWKT/GeoJSON strings or clean plain
- * GeoJSON objects only; rejects containers, non-plain objects, and BigInts.
+ * GeoJSON objects only; passes `undefined` and invalid non-object/dirty values
+ * through to Zod so error messages report real received types without symbol leaks.
  */
 export function coerceDirectGeometryData(val: unknown): unknown {
-  if (typeof val === "string") {
+  if (val === undefined || typeof val === "string") {
     return val;
   }
   if (
@@ -207,22 +244,19 @@ export function coerceDirectGeometryData(val: unknown): unknown {
     try {
       return JSON.stringify(val);
     } catch {
-      return INVALID_SPATIAL_DIRECT_INPUT;
+      return val;
     }
   }
-  return INVALID_SPATIAL_DIRECT_INPUT;
+  return val;
 }
 
 /**
  * Direct MCP optional geometry coercer: treats `null` / `undefined` as `undefined`,
- * rejects empty/whitespace-only strings and non-string/non-GeoJSON-object inputs.
+ * forwarding other values for string/blank/GeoJSON validation.
  */
 export function coerceDirectOptionalGeometryData(val: unknown): unknown {
   if (val === null || val === undefined) {
     return undefined;
-  }
-  if (typeof val === "string" && val.trim() === "") {
-    return INVALID_SPATIAL_DIRECT_INPUT;
   }
   return coerceDirectGeometryData(val);
 }
@@ -277,14 +311,15 @@ export function preprocessGeometryTransformDirectInput(rawVal: unknown): unknown
   }
   for (const key of TRANSFORM_GEOM_KEYS) {
     if (Object.prototype.hasOwnProperty.call(clean, key)) {
-      if (coerceDirectGeometryData(clean[key]) === INVALID_SPATIAL_DIRECT_INPUT) {
+      if (!isValidDirectGeometryInput(clean[key])) {
         return INVALID_SPATIAL_DIRECT_INPUT;
       }
     }
   }
   for (const key of TRANSFORM_NUMBER_KEYS) {
     if (Object.prototype.hasOwnProperty.call(clean, key)) {
-      if (coerceDirectSpatialNumber(clean[key]) === INVALID_SPATIAL_DIRECT_INPUT) {
+      const numVal = clean[key];
+      if (typeof numVal !== "number" || !Number.isFinite(numVal)) {
         return INVALID_SPATIAL_DIRECT_INPUT;
       }
     }

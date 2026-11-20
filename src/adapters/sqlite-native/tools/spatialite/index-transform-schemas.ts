@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { INVALID_CORE_QUERY_INPUT } from "../../../sqlite/schemas/core/queries-preprocess.js";
 import {
   coerceGeometryData,
   coerceNumber,
@@ -6,12 +7,13 @@ import {
   coerceSingleString,
 } from "./schema-coercers.js";
 import {
-  coerceDirectSpatialNumber,
+  INVALID_SPATIAL_DIRECT_INPUT,
   directSpatialNullToUndefined,
 } from "./query-analysis-direct-preprocess.js";
 import {
   coerceDirectGeometryData,
   coerceDirectOptionalGeometryData,
+  directSpatialOptionalNumber,
   preprocessGeometryTransformDirectInput,
   preprocessSpatialIndexDirectInput,
 } from "./index-transform-direct-preprocess.js";
@@ -44,12 +46,44 @@ const optGeom = (
     .describe(desc);
 
 const OptionalDirectNumber = z.preprocess(
-  coerceDirectSpatialNumber,
+  directSpatialOptionalNumber,
   z.number().optional(),
 );
 
 const optNum = (desc: string): z.ZodType<number | undefined> =>
   OptionalDirectNumber.describe(desc);
+
+function buildValidatedPreprocessSchema<TSchema extends z.ZodType>(
+  preprocessFn: (raw: unknown) => unknown,
+  invalidSentinel: symbol,
+  postSchema: TSchema,
+): z.ZodType<z.output<TSchema>> {
+  return z
+    .unknown()
+    .transform((raw, ctx): z.output<TSchema> => {
+      const preprocessed = preprocessFn(raw);
+      if (preprocessed === invalidSentinel) {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Invalid parameters: expected a plain object with valid parameter values",
+        });
+        return z.NEVER;
+      }
+      const parsed = postSchema.safeParse(preprocessed);
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) {
+          ctx.addIssue({
+            code: "custom",
+            path: issue.path,
+            message: issue.message,
+          });
+        }
+        return z.NEVER;
+      }
+      return parsed.data;
+    });
+}
 
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_spatialite_index`.
@@ -105,8 +139,9 @@ const SpatialIndexDirectPostSchema = z
   })
   .strict();
 
-export const SpatialIndexValidationSchema = z.preprocess(
+export const SpatialIndexValidationSchema = buildValidatedPreprocessSchema(
   preprocessSpatialIndexDirectInput,
+  INVALID_SPATIAL_DIRECT_INPUT,
   SpatialIndexDirectPostSchema,
 );
 
@@ -119,10 +154,12 @@ const SpatialIndexCodeModePostSchema = z
   })
   .strict();
 
-export const SpatialIndexCodeModeValidationSchema = z.preprocess(
-  preprocessSpatialIndexInput,
-  SpatialIndexCodeModePostSchema,
-);
+export const SpatialIndexCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessSpatialIndexInput,
+    INVALID_CORE_QUERY_INPUT,
+    SpatialIndexCodeModePostSchema,
+  );
 
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_spatialite_transform`.
@@ -199,21 +236,26 @@ const GeometryTransformDirectPostSchema = z
       z
         .string()
         .max(50000, "WKT geometry exceeds maximum length of 50,000 characters")
+        .refine((val) => val.trim().length > 0, {
+          message: "Geometry cannot be empty or whitespace-only",
+        })
         .optional(),
     ),
     distance: OptionalDirectNumber,
     srid: z.preprocess(
-      coerceDirectSpatialNumber,
+      directSpatialOptionalNumber,
       z.number().int().min(-1).max(9999999).optional(),
     ),
     simplifyTolerance: OptionalDirectNumber,
   })
   .strict();
 
-export const GeometryTransformValidationSchema = z.preprocess(
-  preprocessGeometryTransformDirectInput,
-  GeometryTransformDirectPostSchema,
-);
+export const GeometryTransformValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessGeometryTransformDirectInput,
+    INVALID_SPATIAL_DIRECT_INPUT,
+    GeometryTransformDirectPostSchema,
+  );
 
 const GeometryTransformCodeModePostSchema = z
   .object({
@@ -240,7 +282,9 @@ const GeometryTransformCodeModePostSchema = z
   })
   .strict();
 
-export const GeometryTransformCodeModeValidationSchema = z.preprocess(
-  preprocessGeometryTransformInput,
-  GeometryTransformCodeModePostSchema,
-);
+export const GeometryTransformCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessGeometryTransformInput,
+    INVALID_CORE_QUERY_INPUT,
+    GeometryTransformCodeModePostSchema,
+  );
