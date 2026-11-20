@@ -1,7 +1,13 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { preprocessGraphCodeModeContainer } from "./dependencies-preprocess.js";
 import {
+  INVALID_GRAPH_DIRECT_INPUT,
+  preprocessGraphCodeModeContainer,
+} from "./dependencies-preprocess.js";
+import {
+  INVALID_MIGRATION_RISKS_DIRECT_INPUT,
+  INVALID_STORAGE_DIRECT_INPUT,
   directRisksStorageNullToUndefined,
   preprocessMigrationRisksDirectInput,
   preprocessStorageAnalysisDirectInput,
@@ -153,8 +159,9 @@ export const StorageAnalysisDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_storage_analysis`. */
-export const StorageAnalysisValidationSchema = z.preprocess(
+export const StorageAnalysisValidationSchema = buildValidatedPreprocessSchema(
   preprocessStorageAnalysisDirectInput,
+  INVALID_STORAGE_DIRECT_INPUT,
   StorageAnalysisDirectPostPreprocessSchema,
 );
 
@@ -176,10 +183,12 @@ export const StorageAnalysisPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_storage_analysis`. */
-export const StorageAnalysisCodeModeValidationSchema = z.preprocess(
-  preprocessGraphCodeModeContainer,
-  StorageAnalysisPostPreprocessSchema,
-);
+export const StorageAnalysisCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessGraphCodeModeContainer,
+    INVALID_GRAPH_DIRECT_INPUT,
+    StorageAnalysisPostPreprocessSchema,
+  );
 
 export type StorageAnalysisInput = z.infer<typeof StorageAnalysisSchema>;
 
@@ -297,6 +306,27 @@ const ensureNonEmptyMigrationStatements = (
   }
 };
 
+const ensureNonEmptyDirectMigrationStatements = (
+  data: {
+    statements?: string[] | undefined;
+    statement?: string | string[] | undefined;
+    sql?: string | string[] | undefined;
+  },
+  ctx: z.RefinementCtx,
+): void => {
+  if (
+    data.statements === undefined &&
+    data.statement === undefined &&
+    data.sql === undefined
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["statements"],
+      message: "statements array cannot be empty",
+    });
+  }
+};
+
 // [INVARIANT] Dual-schema MCP registration: keep top-level .strict() ZodObjects
 // without top-level z.preprocess, field-level .default(...), .superRefine(), or Code Mode
 // coercers so McpServer.normalizeObjectSchema() emits full JSON Schema properties in
@@ -376,11 +406,12 @@ export const MigrationRisksDirectPostPreprocessSchema = z
       ),
   })
   .strict()
-  .superRefine(ensureNonEmptyMigrationStatements);
+  .superRefine(ensureNonEmptyDirectMigrationStatements);
 
 /** Direct MCP handler-side validation schema for `sqlite_migration_risks`. */
-export const MigrationRisksValidationSchema = z.preprocess(
+export const MigrationRisksValidationSchema = buildValidatedPreprocessSchema(
   preprocessMigrationRisksDirectInput,
+  INVALID_MIGRATION_RISKS_DIRECT_INPUT,
   MigrationRisksDirectPostPreprocessSchema,
 );
 
@@ -403,9 +434,11 @@ export const MigrationRisksPostPreprocessSchema = z
   .superRefine(ensureNonEmptyMigrationStatements);
 
 /** Code Mode handler-side validation schema for `sqlite_migration_risks`. */
-export const MigrationRisksCodeModeValidationSchema = z.preprocess(
-  preprocessGraphCodeModeContainer,
-  MigrationRisksPostPreprocessSchema,
-);
+export const MigrationRisksCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessGraphCodeModeContainer,
+    INVALID_GRAPH_DIRECT_INPUT,
+    MigrationRisksPostPreprocessSchema,
+  );
 
 export type MigrationRisksInput = z.infer<typeof MigrationRisksSchema>;

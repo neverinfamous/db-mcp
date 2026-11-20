@@ -87,7 +87,11 @@ const preprocessDirectObjectInput = (
       return invalidSentinel;
     }
     if (typeof v === "object" && v !== null) {
-      if (!Array.isArray(v) || hasExtraContainerProperties(v, true)) {
+      if (
+        !Array.isArray(v) ||
+        hasExtraContainerProperties(v, true) ||
+        hasForbiddenOwnKeys(v)
+      ) {
         return invalidSentinel;
       }
       for (const item of v) {

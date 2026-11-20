@@ -208,6 +208,8 @@ describe("Introspection Part 4 MCP Contract (Migration Risks & Storage Analysis)
       { sql: "   " },
       { statements: [], sql: "VACUUM" },
       { statements: null, statement: "   ", sql: "DROP TABLE departments" },
+      { statements: ["VACUUM"], statement: "" },
+      { statements: ["VACUUM"], sql: "   " },
       { ddl: ["VACUUM"] },
       { query: "VACUUM" },
       { queries: ["VACUUM"] },
@@ -217,7 +219,33 @@ describe("Introspection Part 4 MCP Contract (Migration Risks & Storage Analysis)
       const err = await callMcp("sqlite_migration_risks", badRisksArgs);
       expect(err["success"]).toBe(false);
       expect(err["code"]).toBe("VALIDATION_ERROR");
+      expect(String(err["error"] ?? "")).not.toMatch(/received symbol/i);
     }
+
+    const emptyArrErr = await callMcp("sqlite_migration_risks", {
+      statements: [],
+    });
+    expect(emptyArrErr["success"]).toBe(false);
+    expect(emptyArrErr["error"]).toBe(
+      "statements: statements array cannot be empty",
+    );
+
+    // Detects DEFAULT(...) without whitespace and adjacent single-quoted ALTER TABLE identifiers
+    const alterEdgeRes = await callMcp("sqlite_migration_risks", {
+      statements: [
+        "ALTER TABLE employees ADD COLUMN created_at TEXT DEFAULT(datetime('now'))",
+        "ALTER TABLE'employees'DROP COLUMN name",
+        "ALTER TABLE employees ADD COLUMN'req_col'TEXT NOT NULL",
+        "ALTER TABLE employees RENAME'name'TO'full_name'",
+      ],
+    });
+    expect(alterEdgeRes["success"]).toBe(true);
+    const alterEdgeSummary = isRecord(alterEdgeRes["summary"])
+      ? alterEdgeRes["summary"]
+      : {};
+    expect(alterEdgeSummary["totalStatements"]).toBe(4);
+    expect(alterEdgeSummary["totalRisks"]).toBe(4);
+    expect(alterEdgeSummary["highestRisk"]).toBe("high");
 
     // In Direct MCP, JSON-array strings in `sql` are treated as literal SQL (1 invalid-syntax statement), not split into array
     const literalSqlJson = await callMcp("sqlite_migration_risks", {
@@ -291,6 +319,25 @@ describe("Introspection Part 4 MCP Contract (Migration Risks & Storage Analysis)
       value: { polluted: true },
       enumerable: true,
     });
+    const ctorObj: Record<string, unknown> = { statements: ["VACUUM"] };
+    Object.defineProperty(ctorObj, "constructor", {
+      value: "dirty",
+      enumerable: false,
+    });
+    const prototypeObj: Record<string, unknown> = { statements: ["VACUUM"] };
+    Object.defineProperty(prototypeObj, "prototype", {
+      value: "dirty",
+      enumerable: false,
+    });
+    const cyclicObj: Record<string, unknown> = { statements: ["VACUUM"] };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArr: unknown[] = ["VACUUM"];
+    cyclicArr.push(cyclicArr);
+    const dirtyArr = ["VACUUM"];
+    Object.defineProperty(dirtyArr, "constructor", {
+      value: "dirty",
+      enumerable: false,
+    });
 
     for (const dirtyInput of [
       null,
@@ -299,38 +346,52 @@ describe("Introspection Part 4 MCP Contract (Migration Risks & Storage Analysis)
       new Set(["VACUUM"]),
       new Map([["statements", ["VACUUM"]]]),
       new Date(),
+      new RegExp("a"),
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2, 3]),
+      new WeakSet(),
       { statements: new Set(["VACUUM"]) },
       { statements: ["VACUUM"], extra: 1n },
+      { statements: cyclicArr },
+      { statements: dirtyArr },
+      cyclicObj,
       symObj,
       protoObj,
+      ctorObj,
+      prototypeObj,
     ]) {
       const risksErr = (await directTools.get("sqlite_migration_risks")?.(
         dirtyInput,
       )) as Record<string, unknown>;
       expect(risksErr["success"]).toBe(false);
       expect(risksErr["code"]).toBe("VALIDATION_ERROR");
+      expect(String(risksErr["error"] ?? "")).not.toMatch(/received symbol/i);
 
       const storageErr = (await directTools.get("sqlite_storage_analysis")?.(
         dirtyInput,
       )) as Record<string, unknown>;
       expect(storageErr["success"]).toBe(false);
       expect(storageErr["code"]).toBe("VALIDATION_ERROR");
+      expect(String(storageErr["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     const dirtyMap = new Map<string, unknown>([["statements", ["VACUUM"]]]);
     Object.defineProperty(dirtyMap, "extra", { value: 1, enumerable: true });
-    for (const badCmInput of [new Date(), dirtyMap]) {
+    for (const badCmInput of [new Date(), new URL("https://example.com"), dirtyMap]) {
       const cmRisksErr = (await codeModeTools.get("sqlite_migration_risks")?.(
         badCmInput,
       )) as Record<string, unknown>;
       expect(cmRisksErr["success"]).toBe(false);
       expect(cmRisksErr["code"]).toBe("VALIDATION_ERROR");
+      expect(String(cmRisksErr["error"] ?? "")).not.toMatch(/received symbol/i);
 
       const cmStorageErr = (await codeModeTools.get("sqlite_storage_analysis")?.(
         badCmInput,
       )) as Record<string, unknown>;
       expect(cmStorageErr["success"]).toBe(false);
       expect(cmStorageErr["code"]).toBe("VALIDATION_ERROR");
+      expect(String(cmStorageErr["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     const cmMapRes = (await codeModeTools.get("sqlite_migration_risks")?.(
@@ -430,13 +491,16 @@ describe("Introspection Part 4 MCP Contract (WASM SqliteAdapter)", () => {
           statements: [
             "DROP TABLE departments",
             "ALTER TABLE employees ADD COLUMN email TEXT NOT NULL",
+            "ALTER TABLE employees ADD COLUMN created_at TEXT DEFAULT(datetime('now'))",
+            "ALTER TABLE'employees'DROP COLUMN name",
           ],
         },
       }),
     );
     expect(risksRes["success"]).toBe(true);
     const summary = isRecord(risksRes["summary"]) ? risksRes["summary"] : {};
-    expect(summary["totalStatements"]).toBe(2);
+    expect(summary["totalStatements"]).toBe(4);
+    expect(summary["totalRisks"]).toBe(4);
     expect(summary["highestRisk"]).toBe("critical");
     const risks = Array.isArray(risksRes["risks"])
       ? (risksRes["risks"] as Array<Record<string, unknown>>)
