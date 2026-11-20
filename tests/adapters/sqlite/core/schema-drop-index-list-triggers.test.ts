@@ -399,7 +399,7 @@ describe("dropIndex and listTriggers advanced edge cases", () => {
     );
     expect(dropFromSet.success).toBe(true);
 
-    const dropTargetAlias = await call("sqlite_drop_trigger", {
+    const dropTargetAlias = await callCodeMode("sqlite_drop_trigger", {
       target: "tr_from_tuple",
       triggerName: "",
     });

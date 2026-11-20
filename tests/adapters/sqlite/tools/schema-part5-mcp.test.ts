@@ -983,6 +983,282 @@ describe("Schema Tools Part 5 (Create Trigger & Drop Trigger MCP Contract)", () 
       undefined,
     );
   });
+
+  it("rejects cycles, sparse arrays, own constructor/prototype keys, spoofed containers, NaN/BigInt, and blank canonical overrides without symbol leaks", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER tr_blank_guard AFTER INSERT ON orders BEGIN SELECT 1; END",
+    );
+
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["self"] = cyclicObj;
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("name", cyclicMap);
+    const sparseArr = new Array<unknown>(2);
+    const nonEnumCtor: Record<string, unknown> = {
+      name: "tr_blank_guard",
+      table: "orders",
+      event: "INSERT",
+      body: "SELECT 1;",
+    };
+    Object.defineProperty(nonEnumCtor, "constructor", { value: "bad" });
+    const nonEnumProto: Record<string, unknown> = {
+      name: "tr_blank_guard",
+      table: "orders",
+      event: "INSERT",
+      body: "SELECT 1;",
+    };
+    Object.defineProperty(nonEnumProto, "prototype", { value: "bad" });
+    const spoofedMap = Object.create({
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["name", "tr_blank_guard"];
+      },
+    }) as unknown;
+    const spoofedSet = Object.create({
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield "tr_blank_guard";
+      },
+    }) as unknown;
+
+    const createDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_create_trigger");
+    const dropDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_drop_trigger");
+
+    for (const badInput of [
+      null,
+      undefined,
+      new Date(),
+      /regex/,
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(4),
+      cyclicArr,
+      cyclicObj,
+      cyclicSet,
+      cyclicMap,
+      sparseArr,
+      nonEnumCtor,
+      nonEnumProto,
+      spoofedMap,
+      spoofedSet,
+      { name: Number.NaN, table: "orders", event: "INSERT", body: "SELECT 1;" },
+      {
+        name: Number.POSITIVE_INFINITY,
+        table: "orders",
+        event: "INSERT",
+        body: "SELECT 1;",
+      },
+      { name: 1n, table: "orders", event: "INSERT", body: "SELECT 1;" },
+      {
+        name: { nested: Number.NaN },
+        table: "orders",
+        event: "INSERT",
+        body: "SELECT 1;",
+      },
+      { name: Number.NaN },
+      { name: Number.POSITIVE_INFINITY },
+      { name: 1n },
+      { name: { nested: Number.NaN } },
+    ]) {
+      for (const toolName of ["sqlite_create_trigger", "sqlite_drop_trigger"]) {
+        const directRes = (await directTools.get(toolName)?.(badInput)) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+
+      for (const schema of [
+        CreateTriggerValidationSchema,
+        DropTriggerValidationSchema,
+        CreateTriggerCodeModeValidationSchema,
+        DropTriggerCodeModeValidationSchema,
+      ]) {
+        const parsed = schema.safeParse(badInput);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(
+            parsed.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+
+      for (const def of [createDef, dropDef]) {
+        const cmRes = (await def?.handler(badInput, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string; error?: string };
+        expect(cmRes.success).toBe(false);
+        expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(cmRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Direct MCP rejects BigInt booleans without symbol leaks while Code Mode coerces BigInt booleans
+    const directBigIntCreate = (await directTools.get("sqlite_create_trigger")?.({
+      name: "trg_bigint_direct",
+      table: "orders",
+      event: "INSERT",
+      body: "SELECT 1;",
+      temporary: 1n,
+    })) as { success: boolean; code?: string; error?: string };
+    expect(directBigIntCreate.success).toBe(false);
+    expect(directBigIntCreate.code).toBe("VALIDATION_ERROR");
+    expect(directBigIntCreate.error ?? "").not.toMatch(/received symbol/i);
+
+    const directBigIntDrop = (await directTools.get("sqlite_drop_trigger")?.({
+      name: "tr_blank_guard",
+      ifExists: 1n,
+    })) as { success: boolean; code?: string; error?: string };
+    expect(directBigIntDrop.success).toBe(false);
+    expect(directBigIntDrop.code).toBe("VALIDATION_ERROR");
+    expect(directBigIntDrop.error ?? "").not.toMatch(/received symbol/i);
+
+    const cmBigIntCreate = (await createDef?.handler(
+      {
+        name: "trg_bigint_cm",
+        table: "orders",
+        event: "INSERT",
+        body: "SELECT 1;",
+        temporary: 1n,
+        ifNotExists: 1n,
+        forEachRow: 1n,
+      },
+      { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+    )) as { success: boolean };
+    expect(cmBigIntCreate.success).toBe(true);
+
+    const cmBigIntDrop = (await dropDef?.handler(
+      { name: "trg_bigint_cm", schema: "temp", ifExists: 1n },
+      { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+    )) as { success: boolean };
+    expect(cmBigIntDrop.success).toBe(true);
+
+    // Blank canonical and blank alias overrides must be rejected in Direct MCP without overwriting
+    const blankCreateOverrides: Record<string, unknown>[] = [
+      { name: "", triggerName: "trg_blank_1", table: "orders", event: "INSERT", body: "SELECT 1;" },
+      { name: "   ", trigger: "trg_blank_2", table: "orders", event: "INSERT", body: "SELECT 1;" },
+      { name: '""', triggerName: "trg_blank_3", table: "orders", event: "INSERT", body: "SELECT 1;" },
+      { trigger: "", triggerName: "trg_blank_4", table: "orders", event: "INSERT", body: "SELECT 1;" },
+      { triggerName: "", trigger: "trg_blank_5", table: "orders", event: "INSERT", body: "SELECT 1;" },
+      { name: "trg_blank_6", table: "", tableName: "orders", event: "INSERT", body: "SELECT 1;" },
+      { name: "trg_blank_7", table: "   ", tableName: "orders", event: "INSERT", body: "SELECT 1;" },
+      { name: "trg_blank_8", table: '""', tableName: "orders", event: "INSERT", body: "SELECT 1;" },
+      { name: "trg_blank_9", tbl: "", tableName: "orders", event: "INSERT", body: "SELECT 1;" },
+      { name: "trg_blank_10", table: "orders", event: "UPDATE", columns: [], updateColumns: ["status"], body: "SELECT 1;" },
+      { name: "trg_blank_11", table: "orders", event: "UPDATE", cols: [], column: ["status"], body: "SELECT 1;" },
+      { name: "trg_blank_12", table: "orders", event: "UPDATE", cols: ["status"], column: [], body: "SELECT 1;" },
+      { name: "trg_blank_13", table: "orders", event: "UPDATE", columns: [""], cols: ["status"], body: "SELECT 1;" },
+      { name: "trg_blank_14", table: "orders", event: "UPDATE", columns: ['""'], body: "SELECT 1;" },
+      { name: "trg_blank_15", table: "orders", event: "INSERT", schema: "", database: "main", body: "SELECT 1;" },
+      { name: "trg_blank_16", table: "orders", event: "INSERT", schema: '""', database: "main", body: "SELECT 1;" },
+      { name: "trg_blank_17", table: "orders", event: "INSERT", db: "", database: "main", body: "SELECT 1;" },
+      { name: "trg_blank_18", table: "orders", event: "INSERT", body: "", action: "SELECT 1;" },
+      { name: "trg_blank_19", table: "orders", event: "INSERT", body: "   ", sql: "SELECT 1;" },
+      { name: "trg_blank_20", table: "orders", event: "INSERT", action: "", statement: "SELECT 1;" },
+      { name: "trg_blank_21", table: "orders", event: "INSERT", body: "SELECT 1;", whenClause: "", when: "NEW.qty > 0" },
+      { name: "trg_blank_22", table: "orders", event: "INSERT", body: "SELECT 1;", whenClause: "   ", when: "NEW.qty > 0" },
+      { name: "trg_blank_23", table: "orders", event: "INSERT", body: "SELECT 1;", when: "", whereClause: "NEW.qty > 0" },
+      { name: "trg_blank_24", table: "orders", event: "INSERT", body: "SELECT 1;", whenClause: "" },
+    ];
+    for (const blankArgs of blankCreateOverrides) {
+      const mcpRes = await callMcp("sqlite_create_trigger", blankArgs);
+      expect(mcpRes["success"], `create_trigger ${JSON.stringify(blankArgs)}`).toBe(false);
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+
+      const directRes = (await directTools.get("sqlite_create_trigger")?.(
+        blankArgs,
+      )) as { success: boolean; code?: string };
+      expect(directRes.success).toBe(false);
+      expect(directRes.code).toBe("VALIDATION_ERROR");
+
+      expect(
+        CreateTriggerValidationSchema.safeParse(blankArgs).success,
+        `CreateTriggerValidationSchema ${JSON.stringify(blankArgs)}`,
+      ).toBe(false);
+    }
+
+    const blankDropOverrides: Record<string, unknown>[] = [
+      { name: "" },
+      { name: "   " },
+      { name: '""' },
+      { name: "", triggerName: "tr_blank_guard", ifExists: true },
+      { name: "   ", trigger: "tr_blank_guard", ifExists: true },
+      { name: '""', target: "tr_blank_guard", ifExists: true },
+      { trigger: "", target: "tr_blank_guard", ifExists: true },
+      { triggerName: "", trigger: "tr_blank_guard", ifExists: true },
+      { triggerName: "", target: "tr_blank_guard", ifExists: true },
+      { name: "tr_blank_guard", schema: "", ifExists: true },
+      { name: "tr_blank_guard", schema: "   ", ifExists: true },
+      { name: "tr_blank_guard", schema: '""', ifExists: true },
+      { name: "tr_blank_guard", schema: "", database: "main", ifExists: true },
+      { name: "tr_blank_guard", schema: "   ", database: "main", ifExists: true },
+      { name: "tr_blank_guard", schema: '""', database: "main", ifExists: true },
+      { name: "tr_blank_guard", db: "", database: "main", ifExists: true },
+      { name: "tr_blank_guard", alias: "", db: "main", ifExists: true },
+    ];
+    for (const blankArgs of blankDropOverrides) {
+      const mcpRes = await callMcp("sqlite_drop_trigger", blankArgs);
+      expect(mcpRes["success"], `drop_trigger ${JSON.stringify(blankArgs)}`).toBe(false);
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+
+      const directRes = (await directTools.get("sqlite_drop_trigger")?.(
+        blankArgs,
+      )) as { success: boolean; code?: string };
+      expect(directRes.success).toBe(false);
+      expect(directRes.code).toBe("VALIDATION_ERROR");
+
+      expect(
+        DropTriggerValidationSchema.safeParse(blankArgs).success,
+        `DropTriggerValidationSchema ${JSON.stringify(blankArgs)}`,
+      ).toBe(false);
+    }
+
+    // Confirm no blank-override trigger was created, tr_blank_guard was never dropped, and valid canonical + blank alias still passes
+    const existingTriggers = await adapter.executeReadQuery(
+      "SELECT name FROM sqlite_master WHERE type='trigger'",
+    );
+    const existingNames = (existingTriggers.rows ?? []).map((r) =>
+      String(r["name"]),
+    );
+    expect(existingNames.some((n) => n.startsWith("trg_blank_"))).toBe(false);
+    expect(existingNames).toContain("tr_blank_guard");
+
+    const validBlankAliasCreate = await callMcp("sqlite_create_trigger", {
+      name: "trg_valid_blank_alias",
+      triggerName: "",
+      table: "orders",
+      tableName: "",
+      event: "UPDATE",
+      columns: ["status"],
+      cols: [],
+      schema: "main",
+      database: "",
+      whenClause: "NEW.qty > 0",
+      when: "",
+      body: "SELECT 1;",
+      action: "",
+    });
+    expect(validBlankAliasCreate["success"]).toBe(true);
+
+    const validBlankAliasDrop = await callMcp("sqlite_drop_trigger", {
+      name: "trg_valid_blank_alias",
+      triggerName: "",
+      schema: "main",
+      database: "",
+    });
+    expect(validBlankAliasDrop["success"]).toBe(true);
+  });
 });
 
 describe.each<BackendKind>(["native", "wasm"])(

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   buildValidatedPreprocessSchema,
+  isBlankIdentifierValue,
   rejectBlankStringChecks,
   type SchemaBlankStringCheck,
 } from "../../../../utils/zod-helpers.js";
@@ -10,7 +11,8 @@ import {
   nullToUndefined,
 } from "./tables-preprocess.js";
 import {
-  INVALID_LIST_TRIGGERS_INPUT,
+  INVALID_CREATE_TRIGGER_INPUT,
+  INVALID_DROP_TRIGGER_INPUT,
   preprocessCreateTriggerDirectParams,
   preprocessDropTriggerDirectParams,
   preprocessListTriggersDirectParams,
@@ -25,6 +27,8 @@ import {
   splitTopLevelCommaColumns,
 } from "./triggers-preprocess.js";
 
+export * from "./triggers-list.js";
+
 export {
   preprocessCreateTriggerDirectParams,
   preprocessCreateTriggerInput,
@@ -34,139 +38,6 @@ export {
   preprocessListTriggersInput,
   splitTopLevelCommaColumns,
 };
-
-// =============================================================================
-// List Triggers Schema
-// =============================================================================
-
-// [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
-// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
-// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
-export const ListTriggersSchema = z
-  .object({
-    table: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Filter triggers by associated table or view name"),
-    tableName: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for table"),
-    name: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for table"),
-    tbl: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for table"),
-    schema: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe(
-        "Filter triggers by database schema (e.g., 'main', 'temp', or attached database)",
-      ),
-    database: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for schema"),
-    db: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for schema"),
-    alias: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for schema"),
-    excludeSystemTriggers: z
-      .preprocess(nullToUndefined, z.boolean().optional())
-      .describe(
-        "Exclude SpatiaLite and internal MCP system triggers (default: true)",
-      ),
-    excludeSystem: z
-      .preprocess(nullToUndefined, z.boolean().optional())
-      .describe("Alias for excludeSystemTriggers"),
-    includeSystemTriggers: z
-      .preprocess(nullToUndefined, z.boolean().optional())
-      .describe(
-        "Include SpatiaLite and internal MCP system triggers (inverted alias for excludeSystemTriggers)",
-      ),
-    includeSystem: z
-      .preprocess(nullToUndefined, z.boolean().optional())
-      .describe("Inverted alias for excludeSystemTriggers"),
-  })
-  .strict();
-
-const LIST_TRIGGERS_STRING_CHECKS: readonly SchemaBlankStringCheck[] = [
-  {
-    keys: ["table", "tableName", "name", "tbl"],
-    message: "Table name cannot be empty",
-  },
-  {
-    keys: ["schema", "database", "db", "alias"],
-    message: "Schema name cannot be empty",
-  },
-];
-
-function rejectBlankListTriggersIdentifiers(
-  data: Record<string, unknown>,
-  ctx: z.RefinementCtx,
-): void {
-  rejectBlankStringChecks(data, ctx, LIST_TRIGGERS_STRING_CHECKS);
-}
-
-/** Strict Direct MCP post-preprocessing schema for `sqlite_list_triggers`. */
-export const ListTriggersDirectPostPreprocessSchema = ListTriggersSchema.extend(
-  {
-    excludeSystemTriggers: z
-      .preprocess(nullToUndefined, z.boolean().optional().default(true))
-      .describe("Exclude SpatiaLite and internal MCP system triggers"),
-  },
-)
-  .strict()
-  .superRefine(rejectBlankListTriggersIdentifiers);
-
-/** Direct MCP handler validation schema for `sqlite_list_triggers`. */
-export const ListTriggersValidationSchema = buildValidatedPreprocessSchema(
-  preprocessListTriggersDirectParams,
-  INVALID_LIST_TRIGGERS_INPUT,
-  ListTriggersDirectPostPreprocessSchema,
-);
-
-/** Canonical Code Mode post-preprocessing schema for `sqlite_list_triggers`. */
-export const ListTriggersCodeModePostPreprocessSchema =
-  ListTriggersSchema.extend({
-    excludeSystemTriggers: z
-      .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
-      .describe("Exclude SpatiaLite and internal MCP system triggers"),
-    excludeSystem: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Alias for excludeSystemTriggers"),
-    includeSystemTriggers: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe(
-        "Include SpatiaLite and internal MCP system triggers (inverted alias for excludeSystemTriggers)",
-      ),
-    includeSystem: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Inverted alias for excludeSystemTriggers"),
-  }).strict();
-
-/** Code Mode handler validation schema for `sqlite_list_triggers`. */
-export const ListTriggersCodeModeValidationSchema =
-  buildValidatedPreprocessSchema(
-    preprocessListTriggersInput,
-    INVALID_LIST_TRIGGERS_INPUT,
-    ListTriggersCodeModePostPreprocessSchema,
-  );
-
-const TriggerEntrySchema = z.object({
-  name: z.string(),
-  table: z.string(),
-  event: z.string().describe("INSERT, UPDATE, or DELETE"),
-  timing: z.string().describe("BEFORE, AFTER, or INSTEAD OF"),
-  sql: z.string(),
-});
-
-export const ListTriggersOutputSchema = z
-  .object({
-    success: z.boolean(),
-    count: z.number().optional(),
-    triggers: z.array(TriggerEntrySchema).optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
 
 // =============================================================================
 // CREATE / DROP TRIGGER Schemas
@@ -289,12 +160,76 @@ export const CreateTriggerSchema = z
   })
   .strict();
 
-/** Direct MCP handler validation schema for `sqlite_create_trigger`. */
-export const CreateTriggerValidationSchema = z.preprocess(
-  preprocessCreateTriggerDirectParams,
+const CREATE_TRIGGER_STRING_CHECKS: readonly SchemaBlankStringCheck[] = [
+  {
+    keys: ["name", "triggerName", "trigger"],
+    message: "Invalid trigger name: Trigger name cannot be empty",
+  },
+  {
+    keys: ["table", "tableName", "tbl"],
+    message: "Invalid table name: Table name cannot be empty",
+  },
+  {
+    keys: ["schema", "database", "db", "alias"],
+    message: "Schema name cannot be empty",
+  },
+  {
+    keys: ["body", "action", "sql", "statement", "statements"],
+    message: "Trigger body cannot be empty",
+  },
+  {
+    keys: ["whenClause", "when", "where", "whereClause", "condition"],
+    message: "WHEN clause cannot be empty",
+  },
+];
+
+const CREATE_TRIGGER_COLUMN_KEYS = [
+  "columns",
+  "updateColumns",
+  "cols",
+  "column",
+  "col",
+] as const;
+
+function rejectBlankCreateTriggerIdentifiers(
+  data: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void {
+  rejectBlankStringChecks(data, ctx, CREATE_TRIGGER_STRING_CHECKS);
+  for (const k of CREATE_TRIGGER_COLUMN_KEYS) {
+    const val = data[k];
+    if (!Array.isArray(val)) continue;
+    if (val.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: [k],
+        message: "At least one column is required when columns are specified",
+      });
+      continue;
+    }
+    for (let i = 0; i < val.length; i++) {
+      if (isBlankIdentifierValue(val[i])) {
+        ctx.addIssue({
+          code: "custom",
+          path: [k, i],
+          message: "Trigger column name cannot be empty",
+        });
+      }
+    }
+  }
+}
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_create_trigger`. */
+export const CreateTriggerDirectPostPreprocessSchema =
   CreateTriggerSchema.extend({
-    name: z.string().describe("Trigger name"),
-    table: z.string().describe("Table or view the trigger is attached to"),
+    name: z
+      .string()
+      .min(1, "Invalid trigger name: Trigger name cannot be empty")
+      .describe("Trigger name"),
+    table: z
+      .string()
+      .min(1, "Invalid table name: Table name cannot be empty")
+      .describe("Table or view the trigger is attached to"),
     timing: z
       .preprocess(
         nullToUndefined,
@@ -306,6 +241,7 @@ export const CreateTriggerValidationSchema = z.preprocess(
       .describe("DML event that activates the trigger"),
     body: z
       .string()
+      .min(1, "Trigger body cannot be empty")
       .describe(
         "SQL statements to execute (e.g., \"INSERT INTO log(msg) VALUES ('row changed');\")",
       ),
@@ -320,15 +256,28 @@ export const CreateTriggerValidationSchema = z.preprocess(
     temporary: z
       .preprocess(nullToUndefined, z.boolean().optional().default(false))
       .describe("Create a temporary trigger (TEMP)"),
-  }).strict(),
+  })
+    .strict()
+    .superRefine(rejectBlankCreateTriggerIdentifiers);
+
+/** Direct MCP handler validation schema for `sqlite_create_trigger`. */
+export const CreateTriggerValidationSchema = buildValidatedPreprocessSchema(
+  preprocessCreateTriggerDirectParams,
+  INVALID_CREATE_TRIGGER_INPUT,
+  CreateTriggerDirectPostPreprocessSchema,
 );
 
-/** Code Mode handler validation schema for `sqlite_create_trigger`. */
-export const CreateTriggerCodeModeValidationSchema = z.preprocess(
-  preprocessCreateTriggerInput,
+/** Canonical Code Mode post-preprocessing schema for `sqlite_create_trigger`. */
+export const CreateTriggerCodeModePostPreprocessSchema =
   CreateTriggerSchema.extend({
-    name: z.string().describe("Trigger name"),
-    table: z.string().describe("Table or view the trigger is attached to"),
+    name: z
+      .string()
+      .min(1, "Invalid trigger name: Trigger name cannot be empty")
+      .describe("Trigger name"),
+    table: z
+      .string()
+      .min(1, "Invalid table name: Table name cannot be empty")
+      .describe("Table or view the trigger is attached to"),
     timing: z
       .preprocess(
         normalizeNullTriggerTiming,
@@ -340,6 +289,7 @@ export const CreateTriggerCodeModeValidationSchema = z.preprocess(
       .describe("DML event that activates the trigger"),
     body: z
       .string()
+      .min(1, "Trigger body cannot be empty")
       .describe(
         "SQL statements to execute (e.g., \"INSERT INTO log(msg) VALUES ('row changed');\")",
       ),
@@ -374,8 +324,15 @@ export const CreateTriggerCodeModeValidationSchema = z.preprocess(
     temp: z
       .preprocess(coerceNullBoolean, z.boolean().optional())
       .describe("Alias for temporary"),
-  }).strict(),
-);
+  }).strict();
+
+/** Code Mode handler validation schema for `sqlite_create_trigger`. */
+export const CreateTriggerCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessCreateTriggerInput,
+    INVALID_CREATE_TRIGGER_INPUT,
+    CreateTriggerCodeModePostPreprocessSchema,
+  );
 
 export const CreateTriggerOutputSchema = z
   .object({
@@ -425,29 +382,63 @@ export const DropTriggerSchema = z
   })
   .strict();
 
+const DROP_TRIGGER_STRING_CHECKS: readonly SchemaBlankStringCheck[] = [
+  {
+    keys: ["name", "triggerName", "trigger", "target"],
+    message: "Invalid trigger name: Trigger name cannot be empty",
+  },
+  {
+    keys: ["schema", "database", "db", "alias"],
+    message: "Schema name cannot be empty",
+  },
+];
+
+function rejectBlankDropTriggerIdentifiers(
+  data: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void {
+  rejectBlankStringChecks(data, ctx, DROP_TRIGGER_STRING_CHECKS);
+}
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_drop_trigger`. */
+export const DropTriggerDirectPostPreprocessSchema = DropTriggerSchema.extend({
+  name: z
+    .string()
+    .min(1, "Invalid trigger name: Trigger name cannot be empty")
+    .describe("Trigger name to drop"),
+  ifExists: z
+    .preprocess(nullToUndefined, z.boolean().optional().default(false))
+    .describe("Add IF EXISTS clause"),
+})
+  .strict()
+  .superRefine(rejectBlankDropTriggerIdentifiers);
+
 /** Direct MCP handler validation schema for `sqlite_drop_trigger`. */
-export const DropTriggerValidationSchema = z.preprocess(
+export const DropTriggerValidationSchema = buildValidatedPreprocessSchema(
   preprocessDropTriggerDirectParams,
-  DropTriggerSchema.extend({
-    name: z.string().describe("Trigger name to drop"),
-    ifExists: z
-      .preprocess(nullToUndefined, z.boolean().optional().default(false))
-      .describe("Add IF EXISTS clause"),
-  }).strict(),
+  INVALID_DROP_TRIGGER_INPUT,
+  DropTriggerDirectPostPreprocessSchema,
 );
 
+/** Canonical Code Mode post-preprocessing schema for `sqlite_drop_trigger`. */
+export const DropTriggerCodeModePostPreprocessSchema = DropTriggerSchema.extend({
+  name: z
+    .string()
+    .min(1, "Invalid trigger name: Trigger name cannot be empty")
+    .describe("Trigger name to drop"),
+  ifExists: z
+    .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
+    .describe("Add IF EXISTS clause"),
+  ignoreMissing: z
+    .preprocess(coerceNullBoolean, z.boolean().optional())
+    .describe("Alias for ifExists"),
+}).strict();
+
 /** Code Mode handler validation schema for `sqlite_drop_trigger`. */
-export const DropTriggerCodeModeValidationSchema = z.preprocess(
+export const DropTriggerCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessDropTriggerInput,
-  DropTriggerSchema.extend({
-    name: z.string().describe("Trigger name to drop"),
-    ifExists: z
-      .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
-      .describe("Add IF EXISTS clause"),
-    ignoreMissing: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Alias for ifExists"),
-  }).strict(),
+  INVALID_DROP_TRIGGER_INPUT,
+  DropTriggerCodeModePostPreprocessSchema,
 );
 
 export const DropTriggerOutputSchema = z
@@ -457,7 +448,6 @@ export const DropTriggerOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export type ListTriggersInput = z.infer<typeof ListTriggersValidationSchema>;
 export type CreateTriggerInput = z.infer<typeof CreateTriggerValidationSchema>;
 export type DropTriggerInput = z.infer<typeof DropTriggerValidationSchema>;
 

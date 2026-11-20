@@ -1,4 +1,3 @@
-import { resolveAliasesMoved } from "../../types.js";
 import {
   isPlainZeroArgObject,
   isRecord,
@@ -171,13 +170,15 @@ const stripBlankCreateTriggerAliases = (
 /**
  * Direct MCP preprocessor for `sqlite_create_trigger`:
  * Accepts clean plain objects only, rejects containers, non-plain prototypes,
- * Symbols, own `__proto__`, and undocumented snake_case aliases, and resolves
- * documented registration aliases literally without string/CSV/Set/boolean coercions.
+ * Symbols, own `__proto__`/`constructor`/`prototype` keys, cycles, sparse arrays,
+ * non-finite/BigInt numbers, and undocumented snake_case aliases, and resolves
+ * documented registration aliases literally without blank overrides or string/CSV/Set/boolean coercions.
  */
 export function preprocessCreateTriggerDirectParams(val: unknown): unknown {
   if (
     !isPlainZeroArgObject(val) ||
     !isRecord(val) ||
+    hasForbiddenSchemaOwnKeys(val) ||
     hasDeepDirtySchemaValue(val, false)
   ) {
     return INVALID_CREATE_TRIGGER_INPUT;
@@ -185,22 +186,16 @@ export function preprocessCreateTriggerDirectParams(val: unknown): unknown {
   const clean = copySafeOwnProps(val);
   stripNullFields(clean, CREATE_TRIGGER_DIRECT_NULLABLE_FIELDS);
   stripBlankCreateTriggerAliases(clean);
-  const resolved = resolveAliasesMoved(clean, CREATE_TRIGGER_DIRECT_ALIAS_MAP);
-  if (!isRecord(resolved)) {
-    return INVALID_CREATE_TRIGGER_INPUT;
-  }
-  const rec = copySafeOwnProps(resolved);
-  stripBlankCreateTriggerAliases(rec);
-  const rawCols = rec["columns"];
+  const rawCols = clean["columns"];
   if (Array.isArray(rawCols) && rawCols.length > 0) {
     for (const k of ["updateColumns", "cols", "column", "col"]) {
-      const aliasVal = rec[k];
+      const aliasVal = clean[k];
       if (Array.isArray(aliasVal) && aliasVal.length === 0) {
-        Reflect.deleteProperty(rec, k);
+        Reflect.deleteProperty(clean, k);
       }
     }
   }
-  return rec;
+  return resolveDirectAliasesMoved(clean, CREATE_TRIGGER_DIRECT_ALIAS_MAP);
 }
 
 const DROP_TRIGGER_DIRECT_ALIAS_MAP: Record<string, string> = {
@@ -234,13 +229,15 @@ const stripBlankDropTriggerAliases = (rec: Record<string, unknown>): void => {
 /**
  * Direct MCP preprocessor for `sqlite_drop_trigger`:
  * Accepts clean plain objects only, rejects containers, non-plain prototypes,
- * Symbols, own `__proto__`, and undocumented snake_case aliases, and resolves
- * documented registration aliases literally without boolean coercion.
+ * Symbols, own `__proto__`/`constructor`/`prototype` keys, cycles, sparse arrays,
+ * non-finite/BigInt numbers, and undocumented snake_case aliases, and resolves
+ * documented registration aliases literally without blank overrides or boolean coercion.
  */
 export function preprocessDropTriggerDirectParams(val: unknown): unknown {
   if (
     !isPlainZeroArgObject(val) ||
     !isRecord(val) ||
+    hasForbiddenSchemaOwnKeys(val) ||
     hasDeepDirtySchemaValue(val, false)
   ) {
     return INVALID_DROP_TRIGGER_INPUT;
@@ -248,11 +245,5 @@ export function preprocessDropTriggerDirectParams(val: unknown): unknown {
   const clean = copySafeOwnProps(val);
   stripNullFields(clean, DROP_TRIGGER_DIRECT_NULLABLE_FIELDS);
   stripBlankDropTriggerAliases(clean);
-  const resolved = resolveAliasesMoved(clean, DROP_TRIGGER_DIRECT_ALIAS_MAP);
-  if (!isRecord(resolved)) {
-    return INVALID_DROP_TRIGGER_INPUT;
-  }
-  const rec = copySafeOwnProps(resolved);
-  stripBlankDropTriggerAliases(rec);
-  return rec;
+  return resolveDirectAliasesMoved(clean, DROP_TRIGGER_DIRECT_ALIAS_MAP);
 }
