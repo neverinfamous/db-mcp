@@ -1,17 +1,31 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { coerceOptionalExpectedVersion } from "../core/upsert-and-batch-coercion.js";
-import { sharedJsonTableAndColumnRegistrationFields } from "./core.js";
 import {
+  optionalDirectJsonConditions,
+  optionalDirectJsonExpectedVersion,
+  optionalDirectJsonString,
+  sharedDirectJsonTableAndColumnRegistrationFields,
+  sharedJsonTableAndColumnRegistrationFields,
+} from "./core.js";
+import {
+  coerceDirectJsonConditionsReg,
+  directJsonNullToUndefined,
+} from "./core-direct-guards.js";
+import {
+  INVALID_JSON_CORE_INPUT,
   coerceOptionalJsonRegistrationConditions,
   coerceOptionalJsonRegistrationString,
 } from "./core-preprocess.js";
 import { coerceNullableWhereString } from "./select-query-preprocess.js";
 import {
-  coerceRemovePathsRegistration,
+  preprocessJsonRemoveDirectInput,
+  preprocessJsonSetDirectInput,
+} from "./set-remove-direct-preprocess.js";
+import {
   coerceRemovePathsValidation,
-  coerceSetsValidation,
   preprocessJsonRemoveInput,
   preprocessJsonSetInput,
 } from "./set-remove-preprocess.js";
@@ -87,17 +101,19 @@ const optionalSetRemoveRegExpectedVersion = z.preprocess(
   z.number().optional(),
 );
 
+const directExpectedVersionSchema = z
+  .number()
+  .int({ message: "Must be an integer" })
+  .min(1, { message: "expectedVersion must be at least 1" })
+  .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
+    message:
+      "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+  })
+  .optional();
+
 const optionalSetRemoveExpectedVersion = z.preprocess(
   coerceOptionalExpectedVersion,
-  z
-    .number()
-    .int({ message: "Must be an integer" })
-    .min(1, { message: "expectedVersion must be at least 1" })
-    .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
-      message:
-        "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
-    })
-    .optional(),
+  directExpectedVersionSchema,
 );
 
 const SetItemRegistrationSchema = z
@@ -118,51 +134,85 @@ const SetItemValidationSchema = z
     path: ["value"],
   });
 
-const optionalSetRegSets = z.preprocess(
-  coerceSetsValidation,
+const optionalDirectSetRegSets = z.preprocess(
+  directJsonNullToUndefined,
   z.array(SetItemRegistrationSchema).optional(),
 );
 
-const optionalRemoveRegPaths = z.preprocess(
-  coerceRemovePathsRegistration,
+const optionalDirectRemoveRegPaths = z.preprocess(
+  directJsonNullToUndefined,
   z.union([z.array(z.string()), z.string()]).optional(),
 );
 
-const sharedMutationPathRegistrationFields = {
-  path: optionalSetRemoveRegString.describe("JSON path (e.g., '$.key')"),
-  jsonPath: optionalSetRemoveRegString.describe("Alias for path"),
-  json_path: optionalSetRemoveRegString.describe("Alias for path"),
-  targetPath: optionalSetRemoveRegString.describe("Alias for path"),
-  target_path: optionalSetRemoveRegString.describe("Alias for path"),
-  objectPath: optionalSetRemoveRegString.describe("Alias for path"),
-  object_path: optionalSetRemoveRegString.describe("Alias for path"),
-  arrayPath: optionalSetRemoveRegString.describe("Alias for path"),
-  array_path: optionalSetRemoveRegString.describe("Alias for path"),
-};
+type MutationPathKey =
+  | "path" | "jsonPath" | "json_path" | "targetPath" | "target_path"
+  | "objectPath" | "object_path" | "arrayPath" | "array_path";
 
-const sharedMutationWhereAndVersionRegistrationFields = {
-  conditions: optionalSetRemoveRegConditions.describe(
-    "Optional WHERE conditions",
-  ),
+const buildMutationPathRegistrationFields = <T extends z.ZodType>(
+  pathField: T,
+): Record<MutationPathKey, T> => ({
+  path: pathField.describe("JSON path (e.g., '$.key')"),
+  jsonPath: pathField.describe("Alias for path"),
+  json_path: pathField.describe("Alias for path"),
+  targetPath: pathField.describe("Alias for path"),
+  target_path: pathField.describe("Alias for path"),
+  objectPath: pathField.describe("Alias for path"),
+  object_path: pathField.describe("Alias for path"),
+  arrayPath: pathField.describe("Alias for path"),
+  array_path: pathField.describe("Alias for path"),
+});
+
+interface MutationWhereVersionRegFields<
+  TCond extends z.ZodType,
+  TWhere extends z.ZodType,
+  TVer extends z.ZodType,
+> {
+  conditions: TCond; condition: z.ZodOptional<z.ZodUnknown>; filter: z.ZodOptional<z.ZodUnknown>;
+  whereClause: TWhere; where_clause: TWhere; where: z.ZodOptional<z.ZodUnknown>;
+  expectedVersion: TVer; expected_version: TVer; version: TVer;
+}
+
+const buildMutationWhereVersionRegistrationFields = <
+  TCond extends z.ZodType,
+  TWhere extends z.ZodType,
+  TVer extends z.ZodType,
+>(
+  condField: TCond,
+  whereField: TWhere,
+  verField: TVer,
+): MutationWhereVersionRegFields<TCond, TWhere, TVer> => ({
+  conditions: condField.describe("Optional WHERE conditions"),
   condition: z.unknown().optional().describe("Alias for conditions"),
   filter: z.unknown().optional().describe("Alias for conditions"),
-  whereClause: optionalSetRemoveRegWhere.describe(
-    "Deprecated: Use conditions instead",
-  ),
-  where_clause: optionalSetRemoveRegWhere.describe("Alias for whereClause"),
+  whereClause: whereField.describe("Deprecated: Use conditions instead"),
+  where_clause: whereField.describe("Alias for whereClause"),
   where: z.unknown().optional().describe("Alias for whereClause or conditions"),
-  expectedVersion: optionalSetRemoveRegExpectedVersion.describe(
-    "Expected version for optimistic concurrency control",
-  ),
-  expected_version: optionalSetRemoveRegExpectedVersion.describe(
-    "Alias for expectedVersion",
-  ),
-  version: optionalSetRemoveRegExpectedVersion.describe(
-    "Alias for expectedVersion",
-  ),
-};
+  expectedVersion: verField.describe("Expected version for optimistic concurrency control"),
+  expected_version: verField.describe("Alias for expectedVersion"),
+  version: verField.describe("Alias for expectedVersion"),
+});
 
-const sharedMutationPostPreprocessFields = {
+const sharedDirectMutationPathRegistrationFields =
+  buildMutationPathRegistrationFields(optionalDirectJsonString);
+
+const sharedDirectMutationWhereAndVersionRegistrationFields =
+  buildMutationWhereVersionRegistrationFields(
+    optionalDirectJsonConditions,
+    optionalDirectJsonString,
+    optionalDirectJsonExpectedVersion,
+  );
+
+const sharedMutationPathRegistrationFields =
+  buildMutationPathRegistrationFields(optionalSetRemoveRegString);
+
+const sharedMutationWhereAndVersionRegistrationFields =
+  buildMutationWhereVersionRegistrationFields(
+    optionalSetRemoveRegConditions,
+    optionalSetRemoveRegWhere,
+    optionalSetRemoveRegExpectedVersion,
+  );
+
+const sharedMutationBaseFields = {
   table: z
     .string({
       error: (issue) =>
@@ -194,6 +244,33 @@ const sharedMutationPostPreprocessFields = {
       message: "Column name cannot be empty",
     })
     .describe("JSON column name"),
+  whereClause: z
+    .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+};
+
+const sharedMutationDirectPostPreprocessFields = {
+  ...sharedMutationBaseFields,
+  conditions: z
+    .preprocess(
+      coerceDirectJsonConditionsReg,
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
+    )
+    .describe("Optional WHERE conditions"),
+  expectedVersion: directExpectedVersionSchema.describe(
+    "Expected version for optimistic concurrency control",
+  ),
+};
+
+const sharedMutationPostPreprocessFields = {
+  ...sharedMutationBaseFields,
   conditions: z
     .preprocess(
       normalizeConditions,
@@ -203,13 +280,6 @@ const sharedMutationPostPreprocessFields = {
         .optional(),
     )
     .describe("Optional WHERE conditions"),
-  whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
-    .optional()
-    .describe("Deprecated: Use conditions instead"),
   expectedVersion: optionalSetRemoveExpectedVersion.describe(
     "Expected version for optimistic concurrency control",
   ),
@@ -222,57 +292,74 @@ const sharedMutationPostPreprocessFields = {
  */
 export const JsonSetSchema = z
   .object({
-    ...sharedJsonTableAndColumnRegistrationFields,
-    ...sharedMutationPathRegistrationFields,
-    path: optionalSetRemoveRegString.describe("JSON path (use 'sets' for multiple)"),
+    ...sharedDirectJsonTableAndColumnRegistrationFields,
+    ...sharedDirectMutationPathRegistrationFields,
+    path: optionalDirectJsonString.describe("JSON path (use 'sets' for multiple)"),
     value: z.unknown().optional().describe("Value to set"),
     newValue: z.unknown().optional().describe("Alias for value"),
     new_value: z.unknown().optional().describe("Alias for value"),
     data: z.unknown().optional().describe("Alias for value"),
-    sets: optionalSetRegSets.describe("Multiple path/value pairs to set"),
-    set: optionalSetRegSets.describe("Alias for sets"),
-    updates: optionalSetRegSets.describe("Alias for sets"),
-    entries: optionalSetRegSets.describe("Alias for sets"),
-    ...sharedMutationWhereAndVersionRegistrationFields,
+    sets: optionalDirectSetRegSets.describe("Multiple path/value pairs to set"),
+    set: optionalDirectSetRegSets.describe("Alias for sets"),
+    updates: optionalDirectSetRegSets.describe("Alias for sets"),
+    entries: optionalDirectSetRegSets.describe("Alias for sets"),
+    ...sharedDirectMutationWhereAndVersionRegistrationFields,
   })
   .strict();
 
-/** Post-preprocess handler validation schema for `sqlite_json_set`. */
-export const JsonSetPostPreprocessSchema = z
-  .object({
-    ...sharedMutationPostPreprocessFields,
-    path: z
-      .string()
-      .optional()
-      .describe("JSON path (use 'sets' for multiple)"),
-    value: z.unknown().optional().describe("Value to set"),
-    sets: z
-      .array(SetItemValidationSchema)
-      .min(1, "sets array cannot be empty when provided")
-      .max(200, "sets array cannot exceed 200 entries")
-      .optional()
-      .describe("Multiple path/value pairs to set"),
-  })
-  .strict()
-  .refine(
-    (data) => {
-      if (data.path !== undefined && data.value === undefined) return false;
-      if (data.value !== undefined && data.path === undefined) return false;
-      return (
-        (data.path !== undefined && data.value !== undefined) ||
-        (data.sets !== undefined && data.sets.length > 0)
-      );
-    },
-    {
-      message:
-        "Must provide either path/value or a non-empty sets array, and both path and value are required when either is given",
-      path: ["sets"],
-    },
-  );
+const sharedJsonSetPostFields = {
+  path: z.string().optional().describe("JSON path (use 'sets' for multiple)"),
+  value: z.unknown().optional().describe("Value to set"),
+  sets: z
+    .array(SetItemValidationSchema)
+    .min(1, "sets array cannot be empty when provided")
+    .max(200, "sets array cannot exceed 200 entries")
+    .optional()
+    .describe("Multiple path/value pairs to set"),
+};
 
-/** Full Dual-Schema validation entrypoint for `sqlite_json_set` handler. */
-export const JsonSetValidationSchema = z.preprocess(
-  (val) => preprocessJsonSetInput(val, false),
+const hasValidJsonSetTarget = (data: {
+  path?: string | undefined;
+  value?: unknown;
+  sets?: readonly unknown[] | undefined;
+}): boolean => {
+  if (data.path !== undefined && data.value === undefined) return false;
+  if (data.value !== undefined && data.path === undefined) return false;
+  return (
+    (data.path !== undefined && data.value !== undefined) ||
+    (data.sets !== undefined && data.sets.length > 0)
+  );
+};
+
+const jsonSetTargetError = {
+  message:
+    "Must provide either path/value or a non-empty sets array, and both path and value are required when either is given",
+  path: ["sets"],
+};
+
+/** Direct MCP post-preprocess validation schema for `sqlite_json_set`. */
+export const JsonSetDirectPostPreprocessSchema = z
+  .object({ ...sharedMutationDirectPostPreprocessFields, ...sharedJsonSetPostFields })
+  .strict()
+  .refine(hasValidJsonSetTarget, jsonSetTargetError);
+
+/** Code Mode post-preprocess handler validation schema for `sqlite_json_set`. */
+export const JsonSetPostPreprocessSchema = z
+  .object({ ...sharedMutationPostPreprocessFields, ...sharedJsonSetPostFields })
+  .strict()
+  .refine(hasValidJsonSetTarget, jsonSetTargetError);
+
+/** Direct MCP Dual-Schema validation entrypoint for `sqlite_json_set` handler. */
+export const JsonSetValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonSetDirectInput,
+  INVALID_JSON_CORE_INPUT,
+  JsonSetDirectPostPreprocessSchema,
+);
+
+/** Code Mode validation entrypoint for `sqlite_json_set` handler. */
+export const JsonSetCodeModeValidationSchema = buildValidatedPreprocessSchema(
+  (val) => preprocessJsonSetInput(val, true),
+  INVALID_JSON_CORE_INPUT,
   JsonSetPostPreprocessSchema,
 );
 
@@ -283,52 +370,70 @@ export const JsonSetValidationSchema = z.preprocess(
  */
 export const JsonRemoveSchema = z
   .object({
-    ...sharedJsonTableAndColumnRegistrationFields,
-    ...sharedMutationPathRegistrationFields,
-    path: optionalSetRemoveRegString.describe(
+    ...sharedDirectJsonTableAndColumnRegistrationFields,
+    ...sharedDirectMutationPathRegistrationFields,
+    path: optionalDirectJsonString.describe(
       "JSON path to remove (use 'paths' for multiple)",
     ),
-    paths: optionalRemoveRegPaths.describe("Multiple JSON paths to remove"),
-    jsonPaths: optionalRemoveRegPaths.describe("Alias for paths"),
-    json_paths: optionalRemoveRegPaths.describe("Alias for paths"),
-    keys: optionalRemoveRegPaths.describe("Alias for paths"),
-    ...sharedMutationWhereAndVersionRegistrationFields,
+    paths: optionalDirectRemoveRegPaths.describe("Multiple JSON paths to remove"),
+    jsonPaths: optionalDirectRemoveRegPaths.describe("Alias for paths"),
+    json_paths: optionalDirectRemoveRegPaths.describe("Alias for paths"),
+    keys: optionalDirectRemoveRegPaths.describe("Alias for paths"),
+    ...sharedDirectMutationWhereAndVersionRegistrationFields,
   })
   .strict();
 
-/** Post-preprocess handler validation schema for `sqlite_json_remove`. */
+const removePathsPostField = z
+  .array(z.string())
+  .min(1, "paths array cannot be empty when provided")
+  .max(200, "paths array cannot exceed 200 entries")
+  .optional();
+
+const hasValidJsonRemoveTarget = (data: {
+  path?: string | undefined;
+  paths?: readonly string[] | undefined;
+}): boolean =>
+  data.path !== undefined ||
+  (data.paths !== undefined && data.paths.length > 0);
+
+const jsonRemoveTargetError = {
+  message: "Must provide either path or a non-empty paths array",
+  path: ["paths"],
+};
+
+/** Direct MCP post-preprocess validation schema for `sqlite_json_remove`. */
+export const JsonRemoveDirectPostPreprocessSchema = z
+  .object({
+    ...sharedMutationDirectPostPreprocessFields,
+    path: z.string().optional().describe("JSON path to remove (use 'paths' for multiple)"),
+    paths: removePathsPostField.describe("Multiple JSON paths to remove"),
+  })
+  .strict()
+  .refine(hasValidJsonRemoveTarget, jsonRemoveTargetError);
+
+/** Code Mode post-preprocess handler validation schema for `sqlite_json_remove`. */
 export const JsonRemovePostPreprocessSchema = z
   .object({
     ...sharedMutationPostPreprocessFields,
-    path: z
-      .string()
-      .optional()
-      .describe("JSON path to remove (use 'paths' for multiple)"),
+    path: z.string().optional().describe("JSON path to remove (use 'paths' for multiple)"),
     paths: z
-      .preprocess(
-        coerceRemovePathsValidation,
-        z
-          .array(z.string())
-          .min(1, "paths array cannot be empty when provided")
-          .max(200, "paths array cannot exceed 200 entries")
-          .optional(),
-      )
+      .preprocess(coerceRemovePathsValidation, removePathsPostField)
       .describe("Multiple JSON paths to remove"),
   })
   .strict()
-  .refine(
-    (data) =>
-      data.path !== undefined ||
-      (data.paths !== undefined && data.paths.length > 0),
-    {
-      message: "Must provide either path or a non-empty paths array",
-      path: ["paths"],
-    },
-  );
+  .refine(hasValidJsonRemoveTarget, jsonRemoveTargetError);
 
-/** Full Dual-Schema validation entrypoint for `sqlite_json_remove` handler. */
-export const JsonRemoveValidationSchema = z.preprocess(
-  (val) => preprocessJsonRemoveInput(val, false),
+/** Direct MCP Dual-Schema validation entrypoint for `sqlite_json_remove` handler. */
+export const JsonRemoveValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonRemoveDirectInput,
+  INVALID_JSON_CORE_INPUT,
+  JsonRemoveDirectPostPreprocessSchema,
+);
+
+/** Code Mode validation entrypoint for `sqlite_json_remove` handler. */
+export const JsonRemoveCodeModeValidationSchema = buildValidatedPreprocessSchema(
+  (val) => preprocessJsonRemoveInput(val, true),
+  INVALID_JSON_CORE_INPUT,
   JsonRemovePostPreprocessSchema,
 );
 

@@ -6,8 +6,8 @@
 
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
+  JsonRemoveCodeModeValidationSchema,
   JsonRemoveOutputSchema,
-  JsonRemovePostPreprocessSchema,
   JsonRemoveSchema,
   JsonRemoveValidationSchema,
   preprocessJsonRemoveInput,
@@ -58,30 +58,30 @@ export function createJsonRemoveTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        const pre = preprocessJsonRemoveInput(params, isCodeMode);
-        if (typeof pre === "symbol") {
-          input = JsonRemoveValidationSchema.parse(pre);
-        } else if (isCodeMode) {
-          let aliasedParams = await resolveAttachedSchemaPositionalShift(
-            adapter,
-            resolveConditionsPolymorphism(pre),
-            "path",
-          );
-          aliasedParams = await resolveDottedTableColumnParam(
-            adapter,
-            aliasedParams,
-            "paths",
-          );
-          aliasedParams = unwrapSingleStringFields(aliasedParams, [
-            "table",
-            "column",
-          ]);
-          aliasedParams = resolveConditionsPolymorphism(aliasedParams);
-          input = JsonRemovePostPreprocessSchema.parse(
-            preprocessJsonRemoveInput(aliasedParams, true),
-          );
+        if (isCodeMode) {
+          const pre = preprocessJsonRemoveInput(params, true);
+          if (typeof pre === "symbol") {
+            input = JsonRemoveCodeModeValidationSchema.parse(pre);
+          } else {
+            let aliasedParams = await resolveAttachedSchemaPositionalShift(
+              adapter,
+              resolveConditionsPolymorphism(pre),
+              "path",
+            );
+            aliasedParams = await resolveDottedTableColumnParam(
+              adapter,
+              aliasedParams,
+              "paths",
+            );
+            aliasedParams = unwrapSingleStringFields(aliasedParams, [
+              "table",
+              "column",
+            ]);
+            aliasedParams = resolveConditionsPolymorphism(aliasedParams);
+            input = JsonRemoveCodeModeValidationSchema.parse(aliasedParams);
+          }
         } else {
-          input = JsonRemovePostPreprocessSchema.parse(pre);
+          input = JsonRemoveValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

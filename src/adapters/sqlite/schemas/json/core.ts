@@ -1,6 +1,7 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
+import { splitTopLevelCommaPaths } from "../../../../utils/validate-json-path.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   INVALID_JSON_CORE_INPUT,
@@ -96,7 +97,7 @@ export const sharedJsonTableAndColumnRegistrationFields = {
   data_column: optionalJsonRegString.describe("Alias for column"),
 };
 
-const optionalDirectJsonString = z.preprocess(
+export const optionalDirectJsonString = z.preprocess(
   directJsonNullToUndefined,
   z.string().optional(),
 );
@@ -111,12 +112,12 @@ const optionalDirectOtherColumns = z.preprocess(
     .optional(),
 );
 
-const optionalDirectJsonExpectedVersion = z.preprocess(
+export const optionalDirectJsonExpectedVersion = z.preprocess(
   directJsonNumberReg,
   z.number().optional(),
 );
 
-const optionalDirectJsonConditions = z.preprocess(
+export const optionalDirectJsonConditions = z.preprocess(
   coerceDirectJsonConditionsReg,
   z.union([z.array(WhereConditionSchema), z.string()]).optional(),
 );
@@ -357,37 +358,7 @@ export const JsonUpdateCodeModeValidationSchema =
     JsonUpdatePostPreprocessSchema,
   );
 
-export function splitTopLevelCommaPaths(input: string): string[] {
-  const parts: string[] = [];
-  let current = "";
-  let inQuote: '"' | "'" | null = null;
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i];
-    if (inQuote !== null) {
-      if (ch === "\\" && i + 1 < input.length) {
-        current += ch + (input[i + 1] ?? "");
-        i++;
-        continue;
-      }
-      if (ch === inQuote) {
-        inQuote = null;
-      }
-      current += ch ?? "";
-    } else {
-      if (ch === '"' || ch === "'") {
-        inQuote = ch;
-        current += ch;
-      } else if (ch === ",") {
-        parts.push(current.trim());
-        current = "";
-      } else {
-        current += ch ?? "";
-      }
-    }
-  }
-  parts.push(current.trim());
-  return parts;
-}
+export { splitTopLevelCommaPaths };
 
 export type JsonInsertInput = z.infer<typeof JsonInsertPostPreprocessSchema>;
 

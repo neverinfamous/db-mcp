@@ -375,3 +375,39 @@ export function validateSafeExpression(expr: string, param = "expression"): void
     );
   }
 }
+
+/**
+ * Split a comma-separated list of JSON paths (or expressions) at top-level commas,
+ * preserving commas inside single- or double-quoted key segments.
+ */
+export function splitTopLevelCommaPaths(input: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inQuote: '"' | "'" | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (inQuote !== null) {
+      if (ch === "\\" && i + 1 < input.length) {
+        current += ch + (input[i + 1] ?? "");
+        i++;
+        continue;
+      }
+      if (ch === inQuote) {
+        inQuote = null;
+      }
+      current += ch ?? "";
+    } else {
+      if (ch === '"' || ch === "'") {
+        inQuote = ch;
+        current += ch;
+      } else if (ch === ",") {
+        parts.push(current.trim());
+        current = "";
+      } else {
+        current += ch ?? "";
+      }
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+}

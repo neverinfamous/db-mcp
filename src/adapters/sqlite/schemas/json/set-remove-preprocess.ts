@@ -14,6 +14,7 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
+import { hasForbiddenCoreOwnKeys } from "../core/queries-direct-preprocess.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
   applySchemaToTable,
@@ -21,6 +22,10 @@ import {
   copySafePlainRecord,
   extractSafeMapRecord,
 } from "../core/upsert-and-batch-coercion.js";
+import {
+  hasSparseArrayDeep,
+  stripLeadingWhereSql,
+} from "./core-direct-guards.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import {
   coerceJsonPathsRegistration,
@@ -43,32 +48,18 @@ import {
 
 /** JSON path aliases mapped into canonical `path` for `sqlite_json_set` and `sqlite_json_remove`. */
 export const JSON_SET_PATH_ALIASES = [
-  "jsonPath",
-  "json_path",
-  "targetPath",
-  "target_path",
-  "objectPath",
-  "object_path",
-  "arrayPath",
-  "array_path",
+  "jsonPath", "json_path", "targetPath", "target_path",
+  "objectPath", "object_path", "arrayPath", "array_path",
 ] as const;
 
 /** Value aliases mapped into canonical `value` for `sqlite_json_set` (preserving JSON `null`). */
-export const JSON_SET_VALUE_ALIASES = [
-  "newValue",
-  "new_value",
-  "data",
-] as const;
+export const JSON_SET_VALUE_ALIASES = ["newValue", "new_value", "data"] as const;
 
 /** Multi-update array/map aliases mapped into canonical `sets` for `sqlite_json_set`. */
 export const JSON_SET_SETS_ALIASES = ["set", "updates", "entries"] as const;
 
 /** Multi-path aliases mapped into canonical `paths` for `sqlite_json_remove`. */
-export const JSON_REMOVE_PATHS_ALIASES = [
-  "jsonPaths",
-  "json_paths",
-  "keys",
-] as const;
+export const JSON_REMOVE_PATHS_ALIASES = ["jsonPaths", "json_paths", "keys"] as const;
 
 const SET_ENTRY_ALLOWED_KEYS = new Set([
   "path",
@@ -80,22 +71,13 @@ const SET_ENTRY_ALLOWED_KEYS = new Set([
 export const trimDollarString = (val: unknown): unknown =>
   typeof val === "string" && val.trim().startsWith("$") ? val.trim() : val;
 
-const hasSparseHole = (arr: readonly unknown[]): boolean => {
-  for (let i = 0; i < arr.length; i += 1) {
-    if (!Object.hasOwn(arr, i)) {
-      return true;
-    }
-  }
-  return false;
-};
-
 export const isDirtySequence = (val: unknown): boolean => {
   if (Array.isArray(val)) {
     const items: readonly unknown[] = val;
     return (
       hasExtraContainerProperties(items, true) ||
       Object.getOwnPropertySymbols(items).length > 0 ||
-      hasSparseHole(items)
+      hasSparseArrayDeep(items)
     );
   }
   if (isSetLike(val)) {
@@ -135,6 +117,9 @@ export const normalizeSetEntry = (item: unknown): unknown => {
   }
   if (!isPlainZeroArgObject(item) || !isRecord(item)) {
     return item;
+  }
+  if (hasForbiddenCoreOwnKeys(item)) {
+    return INVALID_JSON_CORE_INPUT;
   }
   const safe = copySafePlainRecord(item);
   if (typeof safe === "symbol") {
@@ -208,6 +193,9 @@ const coerceSetsInternal = (val: unknown, depth: number): unknown => {
   }
 
   if (isPlainZeroArgObject(val) && isRecord(val)) {
+    if (hasForbiddenCoreOwnKeys(val)) {
+      return INVALID_JSON_CORE_INPUT;
+    }
     const safeObj = copySafePlainRecord(val);
     if (typeof safeObj === "symbol") {
       return INVALID_JSON_CORE_INPUT;
@@ -328,6 +316,9 @@ export const normalizeSharedSetRemoveFields = (
     }
   }
   applyConditionPolymorphism(extracted);
+  if (typeof extracted["whereClause"] === "string") {
+    extracted["whereClause"] = stripLeadingWhereSql(extracted["whereClause"]);
+  }
 
   if (Object.hasOwn(extracted, "expectedVersion")) {
     const rawVersion = extracted["expectedVersion"];
@@ -424,6 +415,19 @@ const applyOptionalFieldCoercion = (
   return true;
 };
 
+const extractCleanSetRemoveTopLevel = (
+  rawVal: unknown,
+): Record<string, unknown> | symbol => {
+  if (
+    typeof rawVal === "object" &&
+    rawVal !== null &&
+    hasForbiddenCoreOwnKeys(rawVal)
+  ) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  return extractCleanTopLevelRecord(rawVal);
+};
+
 /**
  * [BOUNDARY] Idempotent preprocessor for `sqlite_json_set`.
  * Preserves `value: null`, normalizes documented aliases, converts `sets`
@@ -433,7 +437,7 @@ export const preprocessJsonSetInput = (
   rawVal: unknown,
   isCodeMode = false,
 ): unknown => {
-  const extracted = extractCleanTopLevelRecord(rawVal);
+  const extracted = extractCleanSetRemoveTopLevel(rawVal);
   if (typeof extracted === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -463,7 +467,7 @@ export const preprocessJsonRemoveInput = (
   rawVal: unknown,
   isCodeMode = false,
 ): unknown => {
-  const extracted = extractCleanTopLevelRecord(rawVal);
+  const extracted = extractCleanSetRemoveTopLevel(rawVal);
   if (typeof extracted === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }

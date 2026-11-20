@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import {
@@ -16,6 +17,7 @@ import {
 describe("JSON Operations Tools - Mutations", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     setJsonbSupported(true);
@@ -43,15 +45,24 @@ describe("JSON Operations Tools - Mutations", () => {
 
     // Get tools as a map for easy access
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await adapter.disconnect();
   });
 
@@ -282,8 +293,17 @@ describe("JSON Operations Tools - Mutations", () => {
     });
 
     it("should support parameter aliases, sets object/map coercion, and reject empty conditions/whereClause", async () => {
-      // $-keyed map for sets + aliases
-      const mapRes = (await tools.get("sqlite_json_set")?.({
+      // Direct MCP rejects $-keyed object coercion for sets; Code Mode accepts it
+      const directMapErr = (await tools.get("sqlite_json_set")?.({
+        tableName: "json_docs",
+        col: "data",
+        updates: { "$.a": 10, "$.b": 20 },
+        where: { id: 1 },
+      })) as { success: boolean; code: string };
+      expect(directMapErr.success).toBe(false);
+      expect(directMapErr.code).toBe("VALIDATION_ERROR");
+
+      const mapRes = (await codeModeTools.get("sqlite_json_set")?.({
         tableName: "json_docs",
         col: "data",
         updates: { "$.a": 10, "$.b": 20 },

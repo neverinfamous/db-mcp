@@ -13,13 +13,19 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   INVALID_JSON_CORE_INPUT,
+  JsonRemoveCodeModeValidationSchema,
+  JsonRemoveDirectPostPreprocessSchema,
   JsonRemovePostPreprocessSchema,
   JsonRemoveSchema,
   JsonRemoveValidationSchema,
+  JsonSetCodeModeValidationSchema,
+  JsonSetDirectPostPreprocessSchema,
   JsonSetPostPreprocessSchema,
   JsonSetSchema,
   JsonSetValidationSchema,
+  preprocessJsonRemoveDirectInput,
   preprocessJsonRemoveInput,
+  preprocessJsonSetDirectInput,
   preprocessJsonSetInput,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
 import {
@@ -330,7 +336,7 @@ describe("Dual-schema MCP registration contracts (set & remove)", () => {
     ).toBe(true);
   });
 
-  it("preprocessors are idempotent, preserve value:null & _rawConditionMap, normalize aliases, and reject dirty containers", () => {
+  it("preprocessors separate Direct MCP vs Code Mode, preserve value:null & _rawConditionMap, enforce canonical precedence, and reject dirty inputs without symbol leaks", () => {
     const setRaw = {
       tableName: ["docs"],
       database: new Set(["main"]),
@@ -340,7 +346,9 @@ describe("Dual-schema MCP registration contracts (set & remove)", () => {
       filter: [{ column: "id", operator: "=", value: 1 }],
       expected_version: "2",
     };
-    const setOnce = preprocessJsonSetInput(setRaw);
+    // Direct MCP rejects Code Mode containers and string expectedVersion
+    expect(JsonSetValidationSchema.safeParse(setRaw).success).toBe(false);
+    const setOnce = preprocessJsonSetInput(setRaw, true);
     expect(setOnce).not.toBe(INVALID_JSON_CORE_INPUT);
     expect(setOnce).toEqual({
       table: "main.docs",
@@ -350,8 +358,34 @@ describe("Dual-schema MCP registration contracts (set & remove)", () => {
       conditions: [{ column: "id", operator: "=", value: 1 }],
       expectedVersion: 2,
     });
-    expect(preprocessJsonSetInput(setOnce)).toEqual(setOnce);
+    expect(preprocessJsonSetInput(setOnce, true)).toEqual(setOnce);
     expect(JsonSetPostPreprocessSchema.safeParse(setOnce).success).toBe(true);
+    expect(JsonSetCodeModeValidationSchema.parse(setRaw)).toEqual(setOnce);
+
+    // Direct MCP literal normalization & idempotence
+    const directSetRaw = {
+      tableName: "docs",
+      database: "main",
+      col: "doc",
+      json_path: "  $.title  ",
+      newValue: null,
+      filter: [{ column: "id", operator: "=", value: 1 }],
+      expected_version: 2,
+      sets: [{ path: "  $.extra  ", value: { ok: true } }],
+    };
+    const directSetOnce = preprocessJsonSetDirectInput(directSetRaw);
+    expect(directSetOnce).toEqual({
+      table: "main.docs",
+      column: "doc",
+      path: "$.title",
+      value: null,
+      conditions: [{ column: "id", operator: "=", value: 1 }],
+      expectedVersion: 2,
+      sets: [{ path: "$.extra", value: { ok: true } }],
+    });
+    expect(preprocessJsonSetDirectInput(directSetOnce)).toEqual(directSetOnce);
+    expect(JsonSetDirectPostPreprocessSchema.safeParse(directSetOnce).success).toBe(true);
+    expect(JsonSetValidationSchema.parse(directSetRaw)).toEqual(directSetOnce);
 
     // Non-enumerable _rawConditionMap survives preprocessing
     const condArr = [{ column: "id", operator: "=", value: 1 }];
@@ -373,14 +407,17 @@ describe("Dual-schema MCP registration contracts (set & remove)", () => {
       ).toEqual({ id: 1 });
     }
 
-    // Remove preprocessor handles CSV / JSON-string / Set / array path
-    const remOnce = preprocessJsonRemoveInput({
+    // Remove Code Mode preprocessor handles CSV / JSON-string / Set / array path and BigInt version;
+    // Direct MCP rejects Set/BigInt while allowing documented CSV string `paths`
+    const remRaw = {
       tbl: "docs",
       field: "doc",
       path: new Set(["  $.a  ", "$.b"]),
       where: "id > 0",
       version: 3n,
-    });
+    };
+    expect(JsonRemoveValidationSchema.safeParse(remRaw).success).toBe(false);
+    const remOnce = preprocessJsonRemoveInput(remRaw, true);
     expect(remOnce).toEqual({
       table: "docs",
       column: "doc",
@@ -388,14 +425,87 @@ describe("Dual-schema MCP registration contracts (set & remove)", () => {
       whereClause: "id > 0",
       expectedVersion: 3,
     });
-    expect(preprocessJsonRemoveInput(remOnce)).toEqual(remOnce);
+    expect(preprocessJsonRemoveInput(remOnce, true)).toEqual(remOnce);
     expect(JsonRemovePostPreprocessSchema.safeParse(remOnce).success).toBe(
       true,
     );
+    expect(JsonRemoveCodeModeValidationSchema.parse(remRaw)).toEqual(remOnce);
 
-    // Direct MCP (isCodeMode = false) preserves literal schema/table; Code Mode (true) allows main/temp swap
+    const directRemRaw = {
+      tbl: "docs",
+      field: "doc",
+      paths: "  $.a  , $.b",
+      where: "WHERE id > 0",
+      version: 3,
+    };
+    const directRemOnce = preprocessJsonRemoveDirectInput(directRemRaw);
+    expect(directRemOnce).toEqual({
+      table: "docs",
+      column: "doc",
+      paths: ["$.a", "$.b"],
+      whereClause: "id > 0",
+      expectedVersion: 3,
+    });
+    expect(preprocessJsonRemoveDirectInput(directRemOnce)).toEqual(directRemOnce);
+    expect(JsonRemoveValidationSchema.parse(directRemRaw)).toEqual(directRemOnce);
+
+    // SQL predicate strings in `conditions` merge cleanly with `whereClause`; bare WHERE and blanks fail
     expect(
-      preprocessJsonSetInput({
+      JsonSetValidationSchema.parse({
+        table: "docs",
+        column: "doc",
+        path: "$.a",
+        value: 1,
+        conditions: "WHERE id > 1",
+        whereClause: "WHERE id < 5",
+      }).whereClause,
+    ).toBe("(id < 5) AND (id > 1)");
+    for (const badFilter of [
+      { table: "docs", column: "doc", path: "$.a", value: 1, whereClause: "WHERE" },
+      { table: "docs", column: "doc", path: "$.a", value: 1, conditions: "WHERE" },
+      { table: "docs", column: "doc", path: "$.a", value: 1, conditions: "id > 1", whereClause: "   " },
+      { table: "docs", column: "doc", path: "$.a", value: 1, conditions: "   ", whereClause: "id < 5" },
+      { table: "docs", column: "doc", path: "$.a", value: 1, whereClause: "   ", where: "id = 1" },
+    ]) {
+      expect(JsonSetValidationSchema.safeParse(badFilter).success).toBe(false);
+    }
+
+    // Blank canonical overrides never fall back to aliases in Direct MCP
+    for (const blankOverride of [
+      { table: "   ", tableName: "docs", column: "doc", path: "$.a", value: 1 },
+      { table: "docs", schema: "   ", db: "main", column: "doc", path: "$.a", value: 1 },
+      { table: "docs", column: "   ", col: "doc", path: "$.a", value: 1 },
+      { table: "docs", column: "doc", path: "$.a", value: 1, conditions: [], filter: { id: 1 } },
+      { table: "docs", column: "doc", sets: [], updates: [{ path: "$.a", value: 1 }] },
+    ]) {
+      expect(JsonSetValidationSchema.safeParse(blankOverride).success).toBe(false);
+    }
+    expect(
+      preprocessJsonSetDirectInput({
+        table: "docs",
+        column: "doc",
+        path: "   ",
+        jsonPath: "$.a",
+        value: 1,
+      }),
+    ).toEqual({
+      table: "docs",
+      column: "doc",
+      path: "   ",
+      value: 1,
+    });
+    expect(
+      JsonRemoveValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        paths: [],
+        keys: ["$.a"],
+      }).success,
+    ).toBe(false);
+
+    // Direct MCP preserves literal schema/table; Code Mode allows main/temp swap
+    expect(
+      preprocessJsonSetDirectInput({
         schema: "docs",
         table: "main",
         column: "doc",
@@ -426,7 +536,7 @@ describe("Dual-schema MCP registration contracts (set & remove)", () => {
       value: 1,
     });
     expect(
-      preprocessJsonRemoveInput({
+      preprocessJsonRemoveDirectInput({
         schema: "docs",
         table: "main",
         column: "doc",
@@ -453,7 +563,7 @@ describe("Dual-schema MCP registration contracts (set & remove)", () => {
       path: "$.a",
     });
 
-    // Dirty containers, own __proto__, Symbols, and non-plain top-level values rejected
+    // Non-plain prototypes, dirty containers, own __proto__/constructor/prototype, Symbols, and WeakSet cycles rejected without symbol leaks
     const sym = Symbol("extra");
     const dirtyArr = Object.assign(["docs"], { extra: 1 });
     const dirtySet = Object.assign(new Set(["$.a"]), { extra: 1 });
@@ -462,36 +572,125 @@ describe("Dual-schema MCP registration contracts (set & remove)", () => {
     const protoEntry = JSON.parse(
       '{"__proto__":{"polluted":true},"path":"$.a","value":1}',
     ) as unknown;
+    const nonEnumProto = Object.defineProperty(
+      { table: "docs", column: "doc", path: "$.a", value: 1 },
+      "__proto__",
+      { value: {}, enumerable: false },
+    );
+    const nonEnumCtor = Object.defineProperty(
+      { table: "docs", column: "doc", path: "$.a", value: 1 },
+      "constructor",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumPrototype = Object.defineProperty(
+      { table: "docs", column: "doc", path: "$.a", value: 1 },
+      "prototype",
+      { value: 1, enumerable: false },
+    );
+    class CustomInput {
+      table = "docs";
+      column = "doc";
+      path = "$.a";
+      value = 1;
+    }
+    const cyclicTop: Record<string, unknown> = {
+      table: "docs",
+      column: "doc",
+      path: "$.a",
+      value: 1,
+    };
+    cyclicTop["extra"] = cyclicTop;
+    const cyclicVal: Record<string, unknown> = { a: 1 };
+    cyclicVal["self"] = cyclicVal;
+    const cyclicCond: Record<string, unknown> = { id: 1 };
+    cyclicCond["self"] = cyclicCond;
+    const cyclicSetItem: Record<string, unknown> = { path: "$.a" };
+    cyclicSetItem["value"] = cyclicSetItem;
 
     for (const bad of [
       null,
+      undefined,
       [],
       "docs",
       new Date(),
       /rx/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new WeakSet(),
+      new Uint8Array([1]),
+      new Int32Array([1]),
+      new CustomInput(),
+      Object.create({ table: "docs", column: "doc", path: "$.a", value: 1 }),
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      cyclicTop,
       { [sym]: 1 },
+      { table: "docs", column: "doc", path: "$.a", value: 1, constructor: 1 },
+      { table: "docs", column: "doc", path: "$.a", value: 1, prototype: 1 },
       protoObj,
       { table: dirtyArr, column: "doc", path: "$.a", value: 1 },
+      { table: ["docs"], column: "doc", path: "$.a", value: 1 },
+      { table: "docs", column: new Set(["doc"]), path: "$.a", value: 1 },
+      { table: "docs", column: "doc", path: ["$.a"], value: 1 },
+      { table: "docs", column: "doc", path: "$.a", value: new Date() },
+      { table: "docs", column: "doc", path: "$.a", value: new URL("https://example.com") },
+      { table: "docs", column: "doc", path: "$.a", value: new Int32Array([1]) },
+      { table: "docs", column: "doc", path: "$.a", value: { constructor: 1 } },
+      { table: "docs", column: "doc", path: "$.a", value: cyclicVal },
       { table: "docs", column: "doc", sets: dirtyMap },
+      { table: "docs", column: "doc", sets: { "$.a": 1 } },
+      { table: "docs", column: "doc", sets: '[{"path":"$.a","value":1}]' },
+      { table: "docs", column: "doc", sets: new Set([{ path: "$.a", value: 1 }]) },
       { table: "docs", column: "doc", sets: [protoEntry] },
+      { table: "docs", column: "doc", sets: [{ path: "$.a", value: { prototype: 1 } }] },
+      { table: "docs", column: "doc", sets: [{ path: "$.a", value: new Date() }] },
+      { table: "docs", column: "doc", sets: [cyclicSetItem] },
       { table: "docs", column: "doc", sets: new Array(2) },
       { table: "docs", column: "doc", path: new Date(), value: 1 },
       { table: "docs", column: "doc", conditions: new Date(), path: "$.a", value: 1 },
+      { table: "docs", column: "doc", conditions: new Set([{ column: "id", operator: "=", value: 1 }]), path: "$.a", value: 1 },
+      { table: "docs", column: "doc", conditions: new Map([["id", 1]]), path: "$.a", value: 1 },
+      { table: "docs", column: "doc", conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }], path: "$.a", value: 1 },
+      { table: "docs", column: "doc", conditions: cyclicCond, path: "$.a", value: 1 },
     ]) {
-      expect(preprocessJsonSetInput(bad)).toBe(INVALID_JSON_CORE_INPUT);
-      expect(JsonSetValidationSchema.safeParse(bad).success).toBe(false);
+      const res = JsonSetValidationSchema.safeParse(bad);
+      expect(res.success, `Expected JsonSetValidationSchema rejection for ${String(bad)}`).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
     }
 
     for (const badRem of [
       null,
+      undefined,
       [],
       new Date(),
+      /rx/,
+      new URL("https://example.com"),
+      new WeakSet(),
+      new CustomInput(),
+      Object.create({ table: "docs", column: "doc", path: "$.a" }),
+      { table: "docs", column: "doc", path: "$.a", [sym]: 1 },
+      { table: "docs", column: "doc", path: "$.a", constructor: 1 },
+      { table: "docs", column: "doc", path: "$.a", prototype: 1 },
       protoObj,
       { table: "docs", column: "doc", paths: dirtySet },
+      { table: "docs", column: "doc", paths: new Set(["$.a"]) },
+      { table: "docs", column: "doc", paths: new Array(2) },
       { table: "docs", column: "doc", path: dirtyArr },
+      { table: "docs", column: "doc", path: ["$.a"] },
+      { table: "docs", column: "doc", path: "$.a", conditions: cyclicCond },
     ]) {
-      expect(preprocessJsonRemoveInput(badRem)).toBe(INVALID_JSON_CORE_INPUT);
-      expect(JsonRemoveValidationSchema.safeParse(badRem).success).toBe(false);
+      const res = JsonRemoveValidationSchema.safeParse(badRem);
+      expect(res.success, `Expected JsonRemoveValidationSchema rejection for ${String(badRem)}`).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
     }
 
     // sets item validation and expectedVersion edge rejections
@@ -516,7 +715,9 @@ describe("Dual-schema MCP registration contracts (set & remove)", () => {
       1.5,
       "",
       "   ",
+      "1",
       "0x10",
+      1n,
       true,
       {},
       Number.MAX_SAFE_INTEGER,
@@ -662,7 +863,11 @@ describe.each(["native", "wasm"] as const)(
             arguments: {
               table: "docs",
               column: "doc",
-              sets: { "$.f": false, "$.z": 0, "$.e": "" },
+              sets: [
+                { path: "$.f", value: false },
+                { path: "$.z", value: 0 },
+                { path: "$.e", value: "" },
+              ],
               conditions: [{ column: "id", operator: "=", value: 1 }],
             },
           }),
@@ -801,7 +1006,7 @@ describe.each(["native", "wasm"] as const)(
               column: "doc",
               path: "$.status",
               value: "live",
-              expected_version: "1",
+              expected_version: 1,
               conditions: [{ column: "id", operator: "=", value: 1 }],
             },
           }),
@@ -1173,6 +1378,15 @@ describe.each(["native", "wasm"] as const)(
             },
             code: "INVALID_JSON_PATH",
           },
+          {
+            tool: "sqlite_json_remove" as const,
+            args: {
+              table: "docs",
+              column: "doc",
+              paths: '["$.a"]',
+            },
+            code: "INVALID_JSON_PATH",
+          },
         ]) {
           const res = parseToolResponse(
             await pair.client.callTool({
@@ -1184,7 +1398,252 @@ describe.each(["native", "wasm"] as const)(
           expect(res["code"]).toBe(guardCase.code);
         }
 
-        // 5. Code Mode parity (positional, dotted, swapped schema, attached DB, & payload preservation)
+        // Direct MCP rejects Code Mode containers, $-map sets, string expectedVersion, dirty condition values, & bare WHERE without symbol leaks
+        for (const badWireCall of [
+          {
+            name: "sqlite_json_set" as const,
+            arguments: {
+              table: "docs",
+              column: "doc",
+              sets: { "$.f": false },
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+          },
+          {
+            name: "sqlite_json_set" as const,
+            arguments: {
+              table: "docs",
+              column: "doc",
+              sets: '[{"path":"$.a","value":1}]',
+            },
+          },
+          {
+            name: "sqlite_json_set" as const,
+            arguments: {
+              table: "docs",
+              column: "doc",
+              sets: [{ path: "$.a", value: { constructor: 1 } }],
+            },
+          },
+          {
+            name: "sqlite_json_set" as const,
+            arguments: {
+              table: ["docs"],
+              column: "doc",
+              path: "$.a",
+              value: 1,
+            },
+          },
+          {
+            name: "sqlite_json_set" as const,
+            arguments: {
+              table: "docs",
+              column: "doc",
+              path: ["$.a"],
+              value: 1,
+            },
+          },
+          {
+            name: "sqlite_json_set" as const,
+            arguments: {
+              table: "ver_docs",
+              column: "doc",
+              path: "$.status",
+              value: "live",
+              expected_version: "1",
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+          },
+          {
+            name: "sqlite_json_set" as const,
+            arguments: {
+              table: "docs",
+              column: "doc",
+              path: "$.a",
+              value: 1,
+              conditions: [
+                { column: "id", operator: "=", value: { constructor: 1 } },
+              ],
+            },
+          },
+          {
+            name: "sqlite_json_set" as const,
+            arguments: {
+              table: "docs",
+              column: "doc",
+              path: "$.a",
+              value: 1,
+              whereClause: "WHERE",
+            },
+          },
+          {
+            name: "sqlite_json_remove" as const,
+            arguments: {
+              table: "docs",
+              column: "doc",
+              paths: "",
+            },
+          },
+          {
+            name: "sqlite_json_remove" as const,
+            arguments: {
+              table: "docs",
+              column: "doc",
+              path: "$.a",
+              whereClause: "WHERE",
+            },
+          },
+        ]) {
+          const res = parseToolResponse(await pair.client.callTool(badWireCall));
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+        }
+
+        // Direct handler parity checks for non-plain prototypes, cycles, dirty keys, & blank canonical overrides
+        const directSetTool = adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_json_set");
+        const directRemoveTool = adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_json_remove");
+        if (directSetTool === undefined || directRemoveTool === undefined) {
+          throw new Error("Expected json set/remove tool definitions");
+        }
+        const cyclicPayload: Record<string, unknown> = { a: 1 };
+        cyclicPayload["self"] = cyclicPayload;
+        const hiddenCtorPayload: Record<string, unknown> = { ok: 1 };
+        Object.defineProperty(hiddenCtorPayload, "constructor", {
+          value: 1,
+          enumerable: false,
+        });
+        const hiddenProtoRemove: Record<string, unknown> = {
+          table: "docs",
+          column: "doc",
+          path: "$.a",
+        };
+        Object.defineProperty(hiddenProtoRemove, "prototype", {
+          value: 1,
+          enumerable: false,
+        });
+
+        for (const badDirectHandlerCall of [
+          () =>
+            directSetTool.handler(null, {
+              timestamp: new Date(),
+              requestId: "null-set",
+              scopes: ["write"],
+            }),
+          () =>
+            directSetTool.handler(
+              { table: "docs", column: "doc", path: "$.a", value: new Date() },
+              {
+                timestamp: new Date(),
+                requestId: "date-set",
+                scopes: ["write"],
+              },
+            ),
+          () =>
+            directSetTool.handler(
+              {
+                table: "docs",
+                column: "doc",
+                path: "$.a",
+                value: new URL("https://example.com"),
+              },
+              {
+                timestamp: new Date(),
+                requestId: "url-set",
+                scopes: ["write"],
+              },
+            ),
+          () =>
+            directSetTool.handler(
+              {
+                table: "docs",
+                column: "doc",
+                sets: [{ path: "$.a", value: new WeakSet() }],
+              },
+              {
+                timestamp: new Date(),
+                requestId: "weakset-set",
+                scopes: ["write"],
+              },
+            ),
+          () =>
+            directSetTool.handler(
+              {
+                table: "docs",
+                column: "doc",
+                path: "$.a",
+                value: cyclicPayload,
+              },
+              {
+                timestamp: new Date(),
+                requestId: "cycle-set",
+                scopes: ["write"],
+              },
+            ),
+          () =>
+            directSetTool.handler(
+              {
+                table: "docs",
+                column: "doc",
+                path: "$.a",
+                value: hiddenCtorPayload,
+              },
+              {
+                timestamp: new Date(),
+                requestId: "hidden-ctor-set",
+                scopes: ["write"],
+              },
+            ),
+          () =>
+            directSetTool.handler(
+              {
+                table: "docs",
+                column: "doc",
+                path: "   ",
+                jsonPath: "$.a",
+                value: 1,
+              },
+              {
+                timestamp: new Date(),
+                requestId: "blank-path-set",
+                scopes: ["write"],
+              },
+            ),
+          () =>
+            directRemoveTool.handler(hiddenProtoRemove, {
+              timestamp: new Date(),
+              requestId: "hidden-proto-rem",
+              scopes: ["write"],
+            }),
+          () =>
+            directRemoveTool.handler(
+              {
+                table: "docs",
+                column: "doc",
+                paths: [""],
+              },
+              {
+                timestamp: new Date(),
+                requestId: "blank-paths-rem",
+                scopes: ["write"],
+              },
+            ),
+        ]) {
+          const handlerRes = (await badDirectHandlerCall()) as Record<
+            string,
+            unknown
+          >;
+          expect(handlerRes["success"]).toBe(false);
+          expect(String(handlerRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+
+        // 5. Code Mode parity (positional, dotted, swapped schema, attached DB, containers, & payload preservation)
         const api = createSqliteApi(adapter.getToolDefinitions());
         const cmSet = (await api.json.set(
           "docs",
@@ -1194,6 +1653,50 @@ describe.each(["native", "wasm"] as const)(
           { id: 1 },
         )) as Record<string, unknown>;
         expect(cmSet).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmMapSet = (await api.json.set({
+          table: "docs",
+          column: "doc",
+          sets: { "$.cm_map": true },
+          conditions: { id: 1 },
+        })) as Record<string, unknown>;
+        expect(cmMapSet).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmSetContainer = (await api.json.set({
+          table: "docs",
+          column: "doc",
+          sets: new Set([{ path: "$.cm_set", value: "ok" }]),
+          conditions: { id: 1 },
+        })) as Record<string, unknown>;
+        expect(cmSetContainer).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmMapContainer = (await api.json.set({
+          table: "docs",
+          column: "doc",
+          sets: new Map([["$.cm_kv", 123]]),
+          conditions: { id: 1 },
+        })) as Record<string, unknown>;
+        expect(cmMapContainer).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmOccSet = (await api.json.set({
+          table: "ver_docs",
+          column: "doc",
+          path: "$.cm_ver",
+          value: "str-ok",
+          expected_version: "3",
+          conditions: { id: 1 },
+        })) as Record<string, unknown>;
+        expect(cmOccSet).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmOccBigIntSet = (await api.json.set({
+          table: "ver_docs",
+          column: "doc",
+          path: "$.cm_ver2",
+          value: "bigint-ok",
+          version: 4n,
+          conditions: { id: 1 },
+        })) as Record<string, unknown>;
+        expect(cmOccBigIntSet).toMatchObject({ success: true, rowsAffected: 1 });
 
         const cmDotSet = (await api.json.set({
           table: "docs.doc",
@@ -1230,6 +1733,14 @@ describe.each(["native", "wasm"] as const)(
           { id: 1 },
         )) as Record<string, unknown>;
         expect(cmDel).toMatchObject({ success: true, rowsAffected: 1 });
+
+        const cmJsonStrRem = (await api.json.remove({
+          table: "docs",
+          column: "doc",
+          paths: '["$.cm_map", "$.cm_set", "$.cm_kv"]',
+          conditions: { id: 1 },
+        })) as Record<string, unknown>;
+        expect(cmJsonStrRem).toMatchObject({ success: true, rowsAffected: 1 });
 
         const cmSwappedRem = (await api.json.remove(
           "docs",

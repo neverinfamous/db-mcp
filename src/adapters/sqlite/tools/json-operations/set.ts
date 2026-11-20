@@ -6,8 +6,8 @@
 
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
+  JsonSetCodeModeValidationSchema,
   JsonSetOutputSchema,
-  JsonSetPostPreprocessSchema,
   JsonSetSchema,
   JsonSetValidationSchema,
   preprocessJsonSetInput,
@@ -152,31 +152,31 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input;
       try {
-        const pre = preprocessJsonSetInput(params, isCodeMode);
-        if (typeof pre === "symbol") {
-          input = JsonSetValidationSchema.parse(pre);
-        } else if (isCodeMode) {
-          let aliasedParams = await resolveAttachedSchemaPositionalShift(
-            adapter,
-            resolveConditionsPolymorphism(pre),
-            "path",
-          );
-          aliasedParams = await resolveDottedTableColumnParam(
-            adapter,
-            aliasedParams,
-            "sets",
-          );
-          aliasedParams = unwrapSingleStringFields(aliasedParams, [
-            "table",
-            "column",
-          ]);
-          aliasedParams = coercePathFieldToSets(aliasedParams);
-          aliasedParams = resolveConditionsPolymorphism(aliasedParams);
-          input = JsonSetPostPreprocessSchema.parse(
-            preprocessJsonSetInput(aliasedParams, true),
-          );
+        if (isCodeMode) {
+          const pre = preprocessJsonSetInput(params, true);
+          if (typeof pre === "symbol") {
+            input = JsonSetCodeModeValidationSchema.parse(pre);
+          } else {
+            let aliasedParams = await resolveAttachedSchemaPositionalShift(
+              adapter,
+              resolveConditionsPolymorphism(pre),
+              "path",
+            );
+            aliasedParams = await resolveDottedTableColumnParam(
+              adapter,
+              aliasedParams,
+              "sets",
+            );
+            aliasedParams = unwrapSingleStringFields(aliasedParams, [
+              "table",
+              "column",
+            ]);
+            aliasedParams = coercePathFieldToSets(aliasedParams);
+            aliasedParams = resolveConditionsPolymorphism(aliasedParams);
+            input = JsonSetCodeModeValidationSchema.parse(aliasedParams);
+          }
         } else {
-          input = JsonSetPostPreprocessSchema.parse(pre);
+          input = JsonSetValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
