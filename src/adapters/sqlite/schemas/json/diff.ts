@@ -12,49 +12,44 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
-  coerceOptionalJsonRegistrationConditions,
-  coerceOptionalJsonRegistrationString,
-} from "./core-preprocess.js";
-import { coerceNullableWhereString } from "./select-query-preprocess.js";
+  coerceDirectJsonConditionsReg,
+  directJsonNullToUndefined,
+  directJsonNumberReg,
+} from "./core-direct-guards.js";
+import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
+import { OptionalDirectJsonWhereReg } from "./jsonb-storage.js";
+import { coerceDiffBoolean, coerceDiffInteger } from "./diff-aliases.js";
 import {
-  coerceDiffOptionalRegBoolean,
-  coerceDiffOptionalRegNumber,
-} from "./diff-aliases.js";
-import {
-  coerceDiffPathsReg,
+  preprocessJsonDiffDirectInput,
   preprocessJsonDiffInput,
 } from "./diff-preprocess.js";
 
 const regStringField = z.preprocess(
-  coerceOptionalJsonRegistrationString,
+  directJsonNullToUndefined,
   z.string().optional(),
 );
 
 const regPathsField = z.preprocess(
-  coerceDiffPathsReg,
+  directJsonNullToUndefined,
   z.union([z.array(z.string()), z.string()]).optional(),
 );
 
 const regConditionsField = z.preprocess(
-  coerceOptionalJsonRegistrationConditions,
+  coerceDirectJsonConditionsReg,
   z.union([z.array(WhereConditionSchema), z.string()]).optional(),
 );
 
-const regWhereField = z.preprocess(
-  coerceNullableWhereString,
-  z.string().optional(),
-);
-
 const regNumberField = z.preprocess(
-  coerceDiffOptionalRegNumber,
+  directJsonNumberReg,
   z.number().optional(),
 );
 
 const regBooleanField = z.preprocess(
-  coerceDiffOptionalRegBoolean,
+  directJsonNullToUndefined,
   z.boolean().optional(),
 );
 
@@ -207,11 +202,11 @@ export const JsonDiffSchema = z
     filter: regConditionsField.describe(
       "Alias for conditions: Optional WHERE filter",
     ),
-    whereClause: regWhereField.describe("Deprecated: Use conditions instead"),
-    where: regWhereField.describe(
+    whereClause: regStringField.describe("Deprecated: Use conditions instead"),
+    where: OptionalDirectJsonWhereReg.describe(
       "Alias for whereClause: Raw SQL WHERE clause",
     ),
-    where_clause: regWhereField.describe(
+    where_clause: regStringField.describe(
       "Alias for whereClause: Raw SQL WHERE clause",
     ),
     limit: regNumberField.describe(
@@ -264,43 +259,119 @@ export const JsonDiffSchema = z
   })
   .strict();
 
+const sharedDiffPostBaseFields = {
+  table: z
+    .string({
+      error: (issue) =>
+        issue.input === undefined
+          ? "Table name is required"
+          : "Table name must be a string",
+    })
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  schema: z
+    .string()
+    .refine((s) => s.trim().length > 0, {
+      message: "Schema name cannot be empty",
+    })
+    .optional()
+    .describe("Optional schema/database name"),
+  column: z
+    .string({
+      error: (issue) =>
+        issue.input === undefined
+          ? "Column name is required"
+          : "Column name must be a string",
+    })
+    .min(1, "Column name is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "Column name cannot be empty",
+    })
+    .describe("JSON column name"),
+  path1: z
+    .string({
+      error: (issue) =>
+        issue.input === undefined
+          ? "First JSON path (path1) is required"
+          : "path1 must be a string",
+    })
+    .transform((v) => (v.trim().startsWith("$") ? v.trim() : v))
+    .describe("First JSON path to compare (e.g., $.before)"),
+  path2: z
+    .string({
+      error: (issue) =>
+        issue.input === undefined
+          ? "Second JSON path (path2) is required"
+          : "path2 must be a string",
+    })
+    .transform((v) => (v.trim().startsWith("$") ? v.trim() : v))
+    .describe("Second JSON path to compare (e.g., $.after)"),
+  paths: z
+    .array(z.string())
+    .length(2, "paths must contain exactly 2 JSON paths")
+    .optional()
+    .describe("Pair of JSON paths to compare"),
+  whereClause: z
+    .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+};
+
+/** Direct MCP post-preprocess contract for `sqlite_json_diff`. */
+export const JsonDiffDirectPostPreprocessSchema = z
+  .object({
+    ...sharedDiffPostBaseFields,
+    conditions: z
+      .preprocess(
+        coerceDirectJsonConditionsReg,
+        z
+          .array(WhereConditionSchema)
+          .min(1, "conditions cannot be empty when provided")
+          .optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    limit: z
+      .preprocess(
+        directJsonNumberReg,
+        z
+          .number({ error: () => "limit must be an integer" })
+          .int("limit must be an integer")
+          .min(1, "limit must be at least 1")
+          .optional()
+          .default(50),
+      )
+      .describe("Maximum rows to compare (default: 50, max: 100)"),
+    offset: z
+      .preprocess(
+        directJsonNumberReg,
+        z
+          .number({ error: () => "offset must be an integer" })
+          .int("offset must be an integer")
+          .min(0, "offset must be at least 0")
+          .max(Number.MAX_SAFE_INTEGER, "offset must be a safe integer")
+          .optional()
+          .default(0),
+      )
+      .describe("Number of matching rows to skip (default: 0)"),
+    onlyDifferences: z
+      .preprocess(
+        directJsonNullToUndefined,
+        z.boolean().optional().default(false),
+      )
+      .describe("Only return rows where the values differ"),
+  })
+  .strict();
+
+/** Code Mode post-preprocess contract for `sqlite_json_diff`. */
 export const JsonDiffPostPreprocessSchema = z
   .object({
-    table: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    schema: z
-      .string()
-      .min(1, "Schema name cannot be empty")
-      .refine((s) => s.trim().length > 0, {
-        message: "Schema name cannot be empty",
-      })
-      .optional()
-      .describe("Optional schema/database name"),
-    column: z
-      .string()
-      .min(1, "Column name is required")
-      .refine((c) => c.trim().length > 0, {
-        message: "Column name cannot be empty",
-      })
-      .describe("JSON column name"),
-    path1: z
-      .string()
-      .transform((v) => (v.trim().startsWith("$") ? v.trim() : v))
-      .describe("First JSON path to compare (e.g., $.before)"),
-    path2: z
-      .string()
-      .transform((v) => (v.trim().startsWith("$") ? v.trim() : v))
-      .describe("Second JSON path to compare (e.g., $.after)"),
-    paths: z
-      .array(z.string())
-      .length(2, "paths must contain exactly 2 JSON paths")
-      .optional()
-      .describe("Pair of JSON paths to compare"),
+    ...sharedDiffPostBaseFields,
     conditions: z
       .preprocess(
         normalizeConditions,
@@ -310,38 +381,46 @@ export const JsonDiffPostPreprocessSchema = z
           .optional(),
       )
       .describe("Optional WHERE conditions"),
-    whereClause: z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
     limit: z
-      .number()
-      .int("limit must be an integer")
-      .min(1, "limit must be at least 1")
-      .optional()
-      .default(50)
+      .preprocess(
+        coerceDiffInteger,
+        z
+          .number()
+          .int("limit must be an integer")
+          .min(1, "limit must be at least 1")
+          .optional()
+          .default(50),
+      )
       .describe("Maximum rows to compare (default: 50, max: 100)"),
     offset: z
-      .number()
-      .int("offset must be an integer")
-      .min(0, "offset must be at least 0")
-      .max(Number.MAX_SAFE_INTEGER, "offset must be a safe integer")
-      .optional()
-      .default(0)
+      .preprocess(
+        coerceDiffInteger,
+        z
+          .number()
+          .int("offset must be an integer")
+          .min(0, "offset must be at least 0")
+          .max(Number.MAX_SAFE_INTEGER, "offset must be a safe integer")
+          .optional()
+          .default(0),
+      )
       .describe("Number of matching rows to skip (default: 0)"),
     onlyDifferences: z
-      .boolean()
-      .optional()
-      .default(false)
+      .preprocess(coerceDiffBoolean, z.boolean().optional().default(false))
       .describe("Only return rows where the values differ"),
   })
   .strict();
 
-export const JsonDiffValidationSchema = z.preprocess(
-  (val) => preprocessJsonDiffInput(val, false),
+/** Direct MCP handler-side validation schema for `sqlite_json_diff`. */
+export const JsonDiffValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonDiffDirectInput,
+  INVALID_JSON_CORE_INPUT,
+  JsonDiffDirectPostPreprocessSchema,
+);
+
+/** Code Mode handler-side validation schema for `sqlite_json_diff`. */
+export const JsonDiffCodeModeValidationSchema = buildValidatedPreprocessSchema(
+  (val) => preprocessJsonDiffInput(val, true),
+  INVALID_JSON_CORE_INPUT,
   JsonDiffPostPreprocessSchema,
 );
 
@@ -353,4 +432,4 @@ export const JsonDiffOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export type JsonDiffInput = z.infer<typeof JsonDiffPostPreprocessSchema>;
+export type JsonDiffInput = z.infer<typeof JsonDiffDirectPostPreprocessSchema>;

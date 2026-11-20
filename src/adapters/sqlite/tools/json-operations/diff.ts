@@ -27,15 +27,16 @@ import {
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
 import {
+  INVALID_JSON_CORE_INPUT,
   JsonDiffSchema,
-  JsonDiffPostPreprocessSchema,
   JsonDiffValidationSchema,
+  JsonDiffCodeModeValidationSchema,
   JsonDiffOutputSchema,
   prepareJsonDiffForShift,
-  preprocessJsonDiffInput,
   unwrapCleanJsonTupleOrMap,
   type JsonDiffInput,
 } from "../../schemas/json.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import {
   validateJsonDiffPath,
   isDeepEqual,
@@ -71,34 +72,37 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
       try {
         let input: JsonDiffInput;
         if (isCodeMode) {
-          const unwrapped = unwrapCleanJsonTupleOrMap(
-            params,
-            "diff",
-            unwrapJsonTupleOrMapParams,
-          );
-          if (typeof unwrapped === "symbol") {
-            input = JsonDiffValidationSchema.parse(unwrapped);
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonDiffCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
           } else {
-            const pre = prepareJsonDiffForShift(unwrapped, true);
-            if (typeof pre === "symbol") {
-              input = JsonDiffValidationSchema.parse(pre);
+            const unwrapped = unwrapCleanJsonTupleOrMap(
+              params,
+              "diff",
+              unwrapJsonTupleOrMapParams,
+            );
+            if (typeof unwrapped === "symbol") {
+              input = JsonDiffCodeModeValidationSchema.parse(unwrapped);
             } else {
-              const aliasedParams = await resolveDottedTableColumnParam(
-                adapter,
-                pre,
-              );
-              input = JsonDiffPostPreprocessSchema.parse(
-                preprocessJsonDiffInput(aliasedParams, true),
-              );
+              const pre = prepareJsonDiffForShift(unwrapped, true);
+              if (typeof pre === "symbol") {
+                input = JsonDiffCodeModeValidationSchema.parse(pre);
+              } else {
+                const aliasedParams = await resolveDottedTableColumnParam(
+                  adapter,
+                  pre,
+                );
+                input = JsonDiffCodeModeValidationSchema.parse(aliasedParams);
+              }
             }
           }
         } else {
-          const pre = preprocessJsonDiffInput(params, false);
-          if (typeof pre === "symbol") {
-            input = JsonDiffValidationSchema.parse(pre);
-          } else {
-            input = JsonDiffPostPreprocessSchema.parse(pre);
-          }
+          input = JsonDiffValidationSchema.parse(params);
         }
 
         const effectiveLimit = Math.min(input.limit, MAX_LIMIT);

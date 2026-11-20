@@ -19,8 +19,10 @@ import type { SqliteAdapter as SqliteAdapterType } from "../../../../../src/adap
 import type { RequestContext } from "../../../../../src/types/index.js";
 import {
   JsonDiffSchema,
+  JsonDiffDirectPostPreprocessSchema,
   JsonDiffPostPreprocessSchema,
   JsonDiffValidationSchema,
+  JsonDiffCodeModeValidationSchema,
   JSON_DIFF_TABLE_ALIASES,
   JSON_DIFF_SCHEMA_ALIASES,
   JSON_DIFF_COLUMN_ALIASES,
@@ -33,6 +35,7 @@ import {
   JSON_DIFF_OFFSET_ALIASES,
   JSON_DIFF_ONLY_DIFF_ALIASES,
   prepareJsonDiffForShift,
+  preprocessJsonDiffDirectInput,
   preprocessJsonDiffInput,
   unwrapCleanJsonTupleOrMap,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
@@ -286,6 +289,9 @@ afterEach(() => {
 describe("Dual-schema MCP registration contract (sqlite_json_diff)", () => {
   it("JsonDiffSchema emits pure strict JSON Schema with zero defaults, zero nulls, descriptions, and all aliases", () => {
     expect(JsonDiffSchema instanceof z.ZodObject).toBe(true);
+    expect(JsonDiffDirectPostPreprocessSchema instanceof z.ZodObject).toBe(
+      true,
+    );
     expect(JsonDiffPostPreprocessSchema instanceof z.ZodObject).toBe(true);
 
     for (const jsonSchema of [
@@ -349,24 +355,46 @@ describe("Dual-schema MCP registration contract (sqlite_json_diff)", () => {
         unknownFlag: true,
       }).success,
     ).toBe(false);
+
+    // Direct MCP registration schema keeps Code Mode coercions gated and never leaks "received symbol"
+    for (const badRegInput of [
+      { table: ["diff_docs"], column: "doc", path1: "$.a", path2: "$.b" },
+      { table: "diff_docs", column: "doc", path1: "$.a", path2: "$.b", limit: "10" },
+      { table: "diff_docs", column: "doc", path1: "$.a", path2: "$.b", limit: true },
+      { table: "diff_docs", column: "doc", path1: "$.a", path2: "$.b", offset: "2" },
+      { table: "diff_docs", column: "doc", path1: "$.a", path2: "$.b", onlyDifferences: "true" },
+      { table: "diff_docs", column: "doc", path1: "$.a", path2: "$.b", onlyDifferences: 1 },
+      { table: "diff_docs", column: "doc", path1: "$.a", path2: "$.b", paths: new Set(["$.a", "$.b"]) },
+      { table: "diff_docs", column: "doc", path1: "$.a", path2: "$.b", conditions: new Date() },
+      { table: "diff_docs", column: "doc", path1: "$.a", path2: "$.b", where: new Date() },
+    ]) {
+      const regRes = JsonDiffSchema.safeParse(badRegInput);
+      expect(regRes.success, JSON.stringify(badRegInput)).toBe(false);
+      if (!regRes.success) {
+        expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+    }
   });
 
-  it("preprocessJsonDiffInput is idempotent and enforces alias promotion, paths splitting, coercion, and dirty/proto rejection", () => {
-    const rawAliasInput = {
+  it("preprocessJsonDiffInput is idempotent and enforces Direct MCP vs Code Mode parity, blank overrides, WHERE stripping, and dirty/proto rejection", () => {
+    const directAliasInput = {
       tbl: "diff_docs",
       database: "aux_diff",
       col: "doc",
       paths: "$.before, $.after",
       filter: { category: "diff" },
       where: null,
-      maxRows: "10",
-      skip: 2n,
-      diffOnly: "yes",
+      maxRows: 10,
+      skip: 2,
+      diffOnly: true,
     };
 
-    const once = preprocessJsonDiffInput(rawAliasInput);
-    const twice = preprocessJsonDiffInput(once);
+    const once = preprocessJsonDiffDirectInput(directAliasInput);
+    const twice = preprocessJsonDiffDirectInput(once);
     expect(twice).toEqual(once);
+    expect(preprocessJsonDiffInput(directAliasInput)).toEqual(once);
     expect(once).toEqual({
       table: "aux_diff.diff_docs",
       column: "doc",
@@ -378,7 +406,7 @@ describe("Dual-schema MCP registration contract (sqlite_json_diff)", () => {
       onlyDifferences: true,
     });
 
-    const parsed = JsonDiffValidationSchema.parse(rawAliasInput);
+    const parsed = JsonDiffValidationSchema.parse(directAliasInput);
     expect(parsed.conditions).toEqual([
       { column: "category", operator: "=", value: "diff" },
     ]);
@@ -388,21 +416,111 @@ describe("Dual-schema MCP registration contract (sqlite_json_diff)", () => {
     expect(parsed.path1).toBe("$.before");
     expect(parsed.path2).toBe("$.after");
 
-    // Clean Set paths & scalar coercions remain accepted in direct validation
-    expect(
-      JsonDiffValidationSchema.parse({
-        table: "diff_docs",
+    // Code Mode relaxed inputs succeed in Code Mode validation and stay rejected in Direct MCP
+    const cmRelaxedInputs: readonly Record<string, unknown>[] = [
+      {
+        tbl: "diff_docs",
+        database: "aux_diff",
+        col: "doc",
+        paths: "$.before, $.after",
+        filter: { category: "diff" },
+        maxRows: "10",
+        skip: 2n,
+        diffOnly: "yes",
+      },
+      {
+        table: ["diff_docs"],
         column: "doc",
         paths: new Set(["  $.before  ", "  $.after  "]),
         only_differences: 1n,
+      },
+      {
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+        onlyDifferences: 1,
+      },
+    ];
+    for (const cmRaw of cmRelaxedInputs) {
+      const cmPre = preprocessJsonDiffInput(cmRaw, true);
+      expect(preprocessJsonDiffInput(cmPre, true)).toEqual(cmPre);
+      expect(JsonDiffCodeModeValidationSchema.safeParse(cmRaw).success).toBe(
+        true,
+      );
+      expect(JsonDiffValidationSchema.safeParse(cmRaw).success).toBe(false);
+    }
+
+    // Blank canonical overrides are never masked by aliases; null canonical allows alias fallback
+    expect(
+      preprocessJsonDiffDirectInput({
+        schema: "",
+        db: "main",
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
       }),
     ).toMatchObject({
+      schema: "",
       table: "diff_docs",
+    });
+    expect(
+      preprocessJsonDiffDirectInput({
+        schema: null,
+        db: "main",
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+      }),
+    ).toEqual({
+      table: "main.diff_docs",
       column: "doc",
       path1: "$.before",
       path2: "$.after",
-      onlyDifferences: true,
     });
+    for (const blankOverride of [
+      {
+        schema: "",
+        db: "main",
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+      },
+      {
+        table: "",
+        tbl: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+      },
+      {
+        table: "diff_docs",
+        column: "",
+        col: "doc",
+        path1: "$.before",
+        path2: "$.after",
+      },
+      {
+        table: "diff_docs",
+        column: "doc",
+        path1: "$.before",
+        path2: "$.after",
+        whereClause: "",
+        where: "id > 0",
+      },
+    ]) {
+      expect(
+        JsonDiffValidationSchema.safeParse(blankOverride).success,
+        JSON.stringify(blankOverride),
+      ).toBe(false);
+      expect(
+        JsonDiffCodeModeValidationSchema.safeParse(blankOverride).success,
+        `cm ${JSON.stringify(blankOverride)}`,
+      ).toBe(false);
+    }
 
     // Direct MCP (isCodeMode = false) rejects tuples, Maps, [schema, table], Map/Set conditions,
     // and preserves literal schema/table without swapping main/temp.
@@ -597,7 +715,7 @@ describe("Dual-schema MCP registration contract (sqlite_json_diff)", () => {
       ).toBe(false);
     }
 
-    // Dirty container, non-plain prototype, own Symbol, and own __proto__ guards
+    // Dirty container, non-plain prototype, own Symbol, cycle, sparse array, and own __proto__/constructor/prototype guards
     const dirtyArr = Object.assign(["$.a", "$.b"], { extraProp: 1 });
     const symObj: Record<string | symbol, unknown> = {
       table: "t",
@@ -609,22 +727,111 @@ describe("Dual-schema MCP registration contract (sqlite_json_diff)", () => {
     const protoObj = JSON.parse(
       '{"table":"t","column":"c","path1":"$.a","path2":"$.b","__proto__":{"polluted":true}}',
     ) as unknown;
+    const cyclicTop: Record<string, unknown> = {
+      table: "t",
+      column: "c",
+      path1: "$.a",
+      path2: "$.b",
+    };
+    cyclicTop["self"] = cyclicTop;
+    const cyclicCond: Record<string, unknown> = { a: 1 };
+    cyclicCond["self"] = cyclicCond;
+    const nonEnumProto = Object.defineProperty(
+      { table: "t", column: "c", path1: "$.a", path2: "$.b" },
+      "__proto__",
+      { value: {}, enumerable: false },
+    );
+    const nonEnumCtor = Object.defineProperty(
+      { table: "t", column: "c", path1: "$.a", path2: "$.b" },
+      "constructor",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumPrototype = Object.defineProperty(
+      { table: "t", column: "c", path1: "$.a", path2: "$.b" },
+      "prototype",
+      { value: 1, enumerable: false },
+    );
 
     for (const dirtyInput of [
       new Date(),
       /abc/,
       new Uint8Array([1, 2]),
       { table: "t", column: "c", paths: dirtyArr },
+      { table: "t", column: "c", paths: new Array(2) },
+      { table: "t", column: "c", paths: '[{"constructor":1},"$.b"]' },
       symObj,
       protoObj,
+      cyclicTop,
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      { table: "t", column: "c", path1: "$.a", path2: "$.b", constructor: 1 },
+      { table: "t", column: "c", path1: "$.a", path2: "$.b", prototype: 1 },
+      {
+        table: "t",
+        column: "c",
+        path1: "$.a",
+        path2: "$.b",
+        conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
+      },
+      {
+        table: "t",
+        column: "c",
+        path1: "$.a",
+        path2: "$.b",
+        conditions: [{ column: "id", operator: "=", value: { prototype: 1 } }],
+      },
+      {
+        table: "t",
+        column: "c",
+        path1: "$.a",
+        path2: "$.b",
+        conditions: [{ column: "id", operator: "=", value: cyclicCond }],
+      },
+      {
+        table: "t",
+        column: "c",
+        path1: "$.a",
+        path2: "$.b",
+        conditions: [{ column: "created_at", operator: ">", value: new Date("invalid") }],
+      },
+      {
+        table: "t",
+        column: "c",
+        path1: "$.a",
+        path2: "$.b",
+        conditions: [{ column: "id", operator: "=", value: new Int32Array([1]) }],
+      },
       { table: "t", column: "c", path1: "$.a", path2: "$.b", extraKey: 1 },
     ]) {
       const pre = prepareJsonDiffForShift(dirtyInput);
-      const res = JsonDiffValidationSchema.safeParse(pre);
+      const res = JsonDiffValidationSchema.safeParse(dirtyInput);
       expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+      const cmRes = JsonDiffCodeModeValidationSchema.safeParse(dirtyInput);
+      expect(cmRes.success).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
       if (dirtyInput !== null && typeof dirtyInput === "object" && !("extraKey" in dirtyInput)) {
         expect(pre).toBe(INVALID_JSON_CORE_INPUT);
       }
+    }
+
+    // Bare WHERE rejects cleanly with VALIDATION_ERROR in both Direct and Code Mode
+    for (const bareWhere of [
+      { table: "diff_docs", column: "doc", path1: "$.a", path2: "$.b", whereClause: "WHERE" },
+      { table: "diff_docs", column: "doc", path1: "$.a", path2: "$.b", conditions: "WHERE" },
+      { table: "diff_docs", column: "doc", path1: "$.a", path2: "$.b", where: "WHERE" },
+    ]) {
+      expect(JsonDiffValidationSchema.safeParse(bareWhere).success).toBe(false);
+      expect(JsonDiffCodeModeValidationSchema.safeParse(bareWhere).success).toBe(false);
     }
 
     // Allows Date bind values legitimately inside conditions
@@ -709,8 +916,8 @@ describe.each<BackendKind>(["native", "wasm"])(
               tbl: "diff_docs",
               col: "doc",
               paths: ["$.before", "$.after"],
-              diffOnly: "true",
-              maxRows: "1000",
+              diffOnly: true,
+              maxRows: 1000,
             },
           }),
         );
@@ -749,7 +956,7 @@ describe.each<BackendKind>(["native", "wasm"])(
               table: "diff_jsonb_docs",
               column: "doc",
               paths: "$.before, $.after",
-              only_differences: 1,
+              only_differences: true,
             },
           }),
         );
@@ -1144,6 +1351,51 @@ describe.each<BackendKind>(["native", "wasm"])(
             },
             code: "VALIDATION_ERROR",
           },
+          {
+            label: "bare WHERE in whereClause",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              whereClause: "WHERE",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "bare WHERE in conditions",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              conditions: "WHERE",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "forbidden constructor key in condition value",
+            args: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            label: "blank canonical schema not masked by db alias",
+            args: {
+              schema: "",
+              db: "main",
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+            },
+            code: "VALIDATION_ERROR",
+          },
         ];
 
         for (const tc of negativeCases) {
@@ -1155,10 +1407,67 @@ describe.each<BackendKind>(["native", "wasm"])(
           const payload = extractToolPayload(callRes);
           expect(payload["success"], `${tc.label} success`).toBe(false);
           expect(payload["code"], `${tc.label} code`).toBe(tc.code);
+          expect(String(payload["error"] ?? "")).not.toMatch(/received symbol/i);
           expect(typeof payload["recoverable"], `${tc.label} recoverable`).toBe(
             "boolean",
           );
         }
+
+        // Direct MCP registration rejects Code Mode string/array/numeric-bool coercions cleanly
+        for (const regReject of [
+          {
+            table: ["diff_docs"],
+            column: "doc",
+            path1: "$.before",
+            path2: "$.after",
+          },
+          {
+            table: "diff_docs",
+            column: "doc",
+            path1: "$.before",
+            path2: "$.after",
+            limit: "10",
+          },
+          {
+            table: "diff_docs",
+            column: "doc",
+            path1: "$.before",
+            path2: "$.after",
+            onlyDifferences: "true",
+          },
+          {
+            table: "diff_docs",
+            column: "doc",
+            path1: "$.before",
+            path2: "$.after",
+            onlyDifferences: 1,
+          },
+        ]) {
+          const regCallRes = await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: regReject,
+          });
+          expect(regCallRes.isError).toBe(true);
+        }
+
+        // where object polymorphism works on Direct MCP
+        const whereObjRes = extractToolPayload(
+          await mcp.client.callTool({
+            name: "sqlite_json_diff",
+            arguments: {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              where: { id: 2 },
+            },
+          }),
+        );
+        expect(whereObjRes).toMatchObject({
+          success: true,
+          rowCount: 1,
+          diffs: [{ rowid: 2, identical: false }],
+        });
 
         // 4. Genuine unknown key still rejected by MCP .strict() registration
         const unknownKeyRes = await mcp.client.callTool({
@@ -1295,6 +1604,62 @@ describe.each<BackendKind>(["native", "wasm"])(
               await diffTool.handler(gatedCase, cmCtx),
               `code mode accept: ${JSON.stringify(gatedCase)}`,
             ).toMatchObject({ success: true });
+          }
+
+          // Code Mode pre-unwrap forbidden own-key check & strict scalar coercion gating
+          for (const cmScalarGated of [
+            {
+              table: ["diff_docs"],
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              limit: "2",
+              onlyDifferences: "true",
+            },
+            {
+              table: "diff_docs",
+              column: "doc",
+              paths: new Set(["$.before", "$.after"]),
+              onlyDifferences: 1n,
+              offset: 0n,
+            },
+          ]) {
+            const directRes = (await diffTool.handler(
+              cmScalarGated,
+              directCtx,
+            )) as Record<string, unknown>;
+            expect(directRes["success"]).toBe(false);
+            expect(directRes["code"]).toBe("VALIDATION_ERROR");
+            expect(
+              await diffTool.handler(cmScalarGated, cmCtx),
+            ).toMatchObject({ success: true });
+          }
+
+          const forbiddenTuple = Object.assign(
+            ["diff_docs", "doc", "$.before", "$.after"],
+            { constructor: 1 },
+          );
+          for (const badForbidden of [
+            { constructor: 1 },
+            { prototype: 1 },
+            {
+              table: "diff_docs",
+              column: "doc",
+              path1: "$.before",
+              path2: "$.after",
+              constructor: 1,
+            },
+            forbiddenTuple,
+          ]) {
+            for (const ctxMode of [directCtx, cmCtx]) {
+              const res = (await diffTool.handler(
+                badForbidden,
+                ctxMode,
+              )) as Record<string, unknown>;
+              expect(res["success"]).toBe(false);
+              expect(res["code"]).toBe("VALIDATION_ERROR");
+              expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+            }
           }
         }
       } finally {

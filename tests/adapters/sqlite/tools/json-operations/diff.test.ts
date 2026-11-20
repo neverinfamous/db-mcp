@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import { createJsonDiffTool } from "../../../../../src/adapters/sqlite/tools/json-operations/diff.js";
 import {
@@ -37,6 +38,7 @@ describe("createJsonDiffTool", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await adapter.disconnect();
   });
 
@@ -557,7 +559,7 @@ describe("createJsonDiffTool", () => {
     `);
 
     const tool = createJsonDiffTool(adapter as unknown as SqliteAdapter);
-    const sciRes = (await tool.handler(
+    const directSetReject = (await tool.handler(
       {
         table: '"main.test_json"',
         column: "data",
@@ -566,6 +568,19 @@ describe("createJsonDiffTool", () => {
         onlyDifferences: 0,
       },
       context,
+    )) as Record<string, unknown>;
+    expect(directSetReject.success).toBe(false);
+    expect(directSetReject.code).toBe("VALIDATION_ERROR");
+
+    const sciRes = (await tool.handler(
+      {
+        table: '"main.test_json"',
+        column: "data",
+        paths: new Set(["  $.p1  ", "  $.p2  "]),
+        whereClause: "id >= 201 AND id <= 204",
+        onlyDifferences: 0,
+      },
+      { ...context, isCodeMode: true },
     )) as Record<string, unknown>;
     expect(sciRes.success).toBe(true);
     const sciDiffs = sciRes.diffs as Array<Record<string, unknown>>;

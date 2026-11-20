@@ -82,8 +82,10 @@ export {
 
 export {
   JsonDiffSchema,
+  JsonDiffDirectPostPreprocessSchema,
   JsonDiffPostPreprocessSchema,
   JsonDiffValidationSchema,
+  JsonDiffCodeModeValidationSchema,
   JsonDiffOutputSchema,
   type JsonDiffInput,
 } from "./diff.js";
@@ -103,6 +105,7 @@ export {
 } from "./diff-aliases.js";
 export {
   prepareJsonDiffForShift,
+  preprocessJsonDiffDirectInput,
   preprocessJsonDiffInput,
 } from "./diff-preprocess.js";
 
