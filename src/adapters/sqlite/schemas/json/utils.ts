@@ -1,18 +1,31 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { sharedJsonTableAndColumnRegistrationFields } from "./core.js";
+import {
+  coerceDirectJsonConditionsReg,
+  directJsonNullToUndefined,
+  directJsonNumberReg,
+} from "./core-direct-guards.js";
+import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
+import {
+  optionalDirectJsonConditions,
+  optionalDirectJsonExpectedVersion,
+  optionalDirectJsonString,
+  sharedDirectJsonTableAndColumnRegistrationFields,
+} from "./core.js";
 import { coerceJsonbExpectedVersion } from "./jsonb-storage-preprocess.js";
 import {
-  OptionalJsonbConditionsReg,
-  OptionalJsonbExpectedVersionReg,
-  OptionalJsonbWhereReg,
+  OptionalDirectJsonWhereReg,
+  expectedVersionPostNumberSchema,
+  sharedJsonbConvertPostBaseFields,
 } from "./jsonb-storage.js";
 import {
   JSON_NORMALIZE_ALIAS_GROUPS,
   JSON_NORMALIZE_FORMAT_ALIASES,
   coerceNormalizeOutputFormat,
   prepareJsonNormalizeForShift,
+  preprocessJsonNormalizeColumnDirectInput,
   preprocessJsonNormalizeColumnInput,
 } from "./normalize-security-preprocess.js";
 
@@ -135,11 +148,12 @@ export {
   JSON_NORMALIZE_FORMAT_ALIASES,
   coerceNormalizeOutputFormat,
   prepareJsonNormalizeForShift,
+  preprocessJsonNormalizeColumnDirectInput,
   preprocessJsonNormalizeColumnInput,
 };
 
-const OptionalNormalizeOutputFormatReg = z.preprocess(
-  coerceNormalizeOutputFormat,
+const OptionalDirectNormalizeOutputFormatReg = z.preprocess(
+  directJsonNullToUndefined,
   z.enum(["preserve", "text", "jsonb"]).optional(),
 );
 
@@ -150,78 +164,92 @@ const OptionalNormalizeOutputFormatReg = z.preprocess(
  */
 export const JsonNormalizeColumnSchema = z
   .object({
-    ...sharedJsonTableAndColumnRegistrationFields,
-    outputFormat: OptionalNormalizeOutputFormatReg.describe(
+    ...sharedDirectJsonTableAndColumnRegistrationFields,
+    outputFormat: OptionalDirectNormalizeOutputFormatReg.describe(
       "Output format: 'preserve' original format (default), 'text', or 'jsonb'",
     ),
-    output_format: OptionalNormalizeOutputFormatReg.describe(
+    output_format: OptionalDirectNormalizeOutputFormatReg.describe(
       "Alias for outputFormat",
     ),
-    targetFormat: OptionalNormalizeOutputFormatReg.describe(
+    targetFormat: OptionalDirectNormalizeOutputFormatReg.describe(
       "Alias for outputFormat",
     ),
-    target_format: OptionalNormalizeOutputFormatReg.describe(
+    target_format: OptionalDirectNormalizeOutputFormatReg.describe(
       "Alias for outputFormat",
     ),
-    format: OptionalNormalizeOutputFormatReg.describe("Alias for outputFormat"),
-    mode: OptionalNormalizeOutputFormatReg.describe("Alias for outputFormat"),
-    conditions: OptionalJsonbConditionsReg.describe(
+    format: OptionalDirectNormalizeOutputFormatReg.describe(
+      "Alias for outputFormat",
+    ),
+    mode: OptionalDirectNormalizeOutputFormatReg.describe(
+      "Alias for outputFormat",
+    ),
+    conditions: optionalDirectJsonConditions.describe(
       "Optional WHERE conditions (condition objects or equality map)",
     ),
-    condition: OptionalJsonbConditionsReg.describe("Alias for conditions"),
-    filter: OptionalJsonbConditionsReg.describe("Alias for conditions"),
-    whereClause: OptionalJsonbWhereReg.describe(
+    condition: optionalDirectJsonConditions.describe("Alias for conditions"),
+    filter: optionalDirectJsonConditions.describe("Alias for conditions"),
+    whereClause: optionalDirectJsonString.describe(
       "Optional SQL WHERE clause (deprecated; prefer conditions)",
     ),
-    where: OptionalJsonbWhereReg.describe("Alias for whereClause"),
-    where_clause: OptionalJsonbWhereReg.describe("Alias for whereClause"),
-    expectedVersion: OptionalJsonbExpectedVersionReg.describe(
+    where: OptionalDirectJsonWhereReg.describe(
+      "Alias for whereClause or conditions",
+    ),
+    where_clause: optionalDirectJsonString.describe("Alias for whereClause"),
+    expectedVersion: optionalDirectJsonExpectedVersion.describe(
       "Expected version for optimistic concurrency control",
     ),
-    expected_version: OptionalJsonbExpectedVersionReg.describe(
+    expected_version: optionalDirectJsonExpectedVersion.describe(
       "Alias for expectedVersion",
     ),
-    version: OptionalJsonbExpectedVersionReg.describe(
+    version: optionalDirectJsonExpectedVersion.describe(
       "Alias for expectedVersion",
     ),
   })
   .strict();
 
-/** Canonical strict post-preprocess contract for `sqlite_json_normalize_column`. */
+const sharedJsonNormalizePostBaseFields = {
+  ...sharedJsonbConvertPostBaseFields,
+  column: sharedJsonbConvertPostBaseFields.column.describe(
+    "JSON column to normalize",
+  ),
+};
+
+const outputFormatPostEnumSchema = z
+  .enum(["preserve", "text", "jsonb"])
+  .optional()
+  .default("preserve")
+  .describe(
+    "Output format: 'preserve' original format (default), 'text', or 'jsonb'",
+  );
+
+/** Direct MCP post-preprocess contract for `sqlite_json_normalize_column`. */
+export const JsonNormalizeColumnDirectPostPreprocessSchema = z
+  .object({
+    ...sharedJsonNormalizePostBaseFields,
+    outputFormat: z.preprocess(
+      directJsonNullToUndefined,
+      outputFormatPostEnumSchema,
+    ),
+    conditions: z
+      .preprocess(
+        coerceDirectJsonConditionsReg,
+        z
+          .array(WhereConditionSchema)
+          .min(1, "conditions cannot be empty when provided")
+          .optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    expectedVersion: z
+      .preprocess(directJsonNumberReg, expectedVersionPostNumberSchema)
+      .describe("Expected version for optimistic concurrency control"),
+  })
+  .strict();
+
+/** Code Mode post-preprocess contract for `sqlite_json_normalize_column`. */
 export const JsonNormalizeColumnPostPreprocessSchema = z
   .object({
-    table: z
-      .string({
-        error: (issue) =>
-          issue.input === undefined
-            ? "Table name is required"
-            : "Table name must be a string",
-      })
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    schema: z.string().optional().describe("Optional database schema"),
-    column: z
-      .string({
-        error: (issue) =>
-          issue.input === undefined
-            ? "Column name is required"
-            : "Column name must be a string",
-      })
-      .min(1, "Column name is required")
-      .refine((c) => c.trim().length > 0, {
-        message: "Column name cannot be empty",
-      })
-      .describe("JSON column to normalize"),
-    outputFormat: z
-      .enum(["preserve", "text", "jsonb"])
-      .optional()
-      .default("preserve")
-      .describe(
-        "Output format: 'preserve' original format (default), 'text', or 'jsonb'",
-      ),
+    ...sharedJsonNormalizePostBaseFields,
+    outputFormat: outputFormatPostEnumSchema,
     conditions: z
       .preprocess(
         normalizeConditions,
@@ -231,37 +259,28 @@ export const JsonNormalizeColumnPostPreprocessSchema = z
           .optional(),
       )
       .describe("Optional WHERE conditions"),
-    whereClause: z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
     expectedVersion: z
-      .preprocess(
-        coerceJsonbExpectedVersion,
-        z
-          .number({ error: () => "Must be an integer" })
-          .int({ message: "Must be an integer" })
-          .min(1, { message: "expectedVersion must be at least 1" })
-          .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
-            message:
-              "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
-          })
-          .optional(),
-      )
+      .preprocess(coerceJsonbExpectedVersion, expectedVersionPostNumberSchema)
       .describe("Expected version for optimistic concurrency control"),
   })
   .strict();
 
-/** Handler-side validation schema for `sqlite_json_normalize_column`. */
-export const JsonNormalizeColumnValidationSchema = z.preprocess(
-  (val) => preprocessJsonNormalizeColumnInput(val, false),
-  JsonNormalizeColumnPostPreprocessSchema,
+/** Direct MCP handler-side validation schema for `sqlite_json_normalize_column`. */
+export const JsonNormalizeColumnValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonNormalizeColumnDirectInput,
+  INVALID_JSON_CORE_INPUT,
+  JsonNormalizeColumnDirectPostPreprocessSchema,
 );
 
+/** Code Mode handler-side validation schema for `sqlite_json_normalize_column`. */
+export const JsonNormalizeColumnCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessJsonNormalizeColumnInput(val, true),
+    INVALID_JSON_CORE_INPUT,
+    JsonNormalizeColumnPostPreprocessSchema,
+  );
+
 export type JsonNormalizeColumnInput = z.infer<
-  typeof JsonNormalizeColumnPostPreprocessSchema
+  typeof JsonNormalizeColumnDirectPostPreprocessSchema
 >;
 

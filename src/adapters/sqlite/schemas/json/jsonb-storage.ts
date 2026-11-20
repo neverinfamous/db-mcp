@@ -55,12 +55,12 @@ const coerceDirectJsonWhereReg = (val: unknown): unknown =>
       ? val
       : coerceDirectJsonConditionsReg(val);
 
-const OptionalDirectJsonWhereReg = z.preprocess(
+export const OptionalDirectJsonWhereReg = z.preprocess(
   coerceDirectJsonWhereReg,
   z.union([z.string(), z.array(WhereConditionSchema)]).optional(),
 );
 
-const OptionalDirectStorageSampleSizeReg = z.preprocess(
+export const OptionalDirectStorageSampleSizeReg = z.preprocess(
   directJsonNumberReg,
   z.number().optional(),
 );
@@ -97,7 +97,7 @@ export const JsonbConvertSchema = z
   })
   .strict();
 
-const sharedJsonbConvertPostBaseFields = {
+export const sharedJsonbConvertPostBaseFields = {
   table: z
     .string({
       error: (issue) =>
@@ -139,7 +139,7 @@ const sharedJsonbConvertPostBaseFields = {
     .describe("Deprecated: Use conditions instead"),
 };
 
-const expectedVersionPostNumberSchema = z
+export const expectedVersionPostNumberSchema = z
   .number({
     error: () => "expectedVersion must be an integer",
   })
@@ -264,7 +264,7 @@ const sharedJsonStorageInfoPostBaseFields = {
   whereClause: sharedJsonbConvertPostBaseFields.whereClause,
 };
 
-const sampleSizePostNumberSchema = z
+export const sampleSizePostNumberSchema = z
   .number({ error: () => "sampleSize must be an integer" })
   .int("sampleSize must be an integer")
   .min(1, "sampleSize must be at least 1")

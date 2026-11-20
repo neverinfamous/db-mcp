@@ -20,13 +20,20 @@ import {
   JSONB_WHERE_ALIASES,
   JSON_NORMALIZE_FORMAT_ALIASES,
   JSON_STORAGE_SAMPLE_SIZE_ALIASES,
+  JsonNormalizeColumnCodeModeValidationSchema,
+  JsonNormalizeColumnDirectPostPreprocessSchema,
   JsonNormalizeColumnPostPreprocessSchema,
   JsonNormalizeColumnSchema,
   JsonNormalizeColumnValidationSchema,
+  JsonSecurityScanCodeModeValidationSchema,
+  JsonSecurityScanDirectPostPreprocessSchema,
   JsonSecurityScanPostPreprocessSchema,
   JsonSecurityScanSchema,
   JsonSecurityScanValidationSchema,
+  prepareJsonNormalizeForShift,
+  preprocessJsonNormalizeColumnDirectInput,
   preprocessJsonNormalizeColumnInput,
+  preprocessJsonSecurityScanDirectInput,
   preprocessJsonSecurityScanInput,
   unwrapCleanJsonTupleOrMap,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
@@ -226,6 +233,41 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
       ).toBe(false);
     }
 
+    for (const badRegNorm of [
+      { table: "docs", column: "doc", expectedVersion: true },
+      { table: "docs", column: "doc", expectedVersion: "2" },
+      { table: "docs", column: "doc", outputFormat: true },
+      { table: "docs", column: "doc", outputFormat: ["text"] },
+      { table: "docs", column: "doc", outputFormat: ' "TEXT" ' },
+      { table: "docs", column: "doc", outputFormat: "" },
+      { table: "docs", column: "doc", conditions: new Date() },
+      { table: "docs", column: "doc", where: new Date() },
+      { table: ["docs"], column: "doc" },
+    ]) {
+      const regRes = JsonNormalizeColumnSchema.safeParse(badRegNorm);
+      expect(regRes.success, JSON.stringify(badRegNorm)).toBe(false);
+      if (!regRes.success) {
+        expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+    }
+    for (const badRegScan of [
+      { table: "docs", column: "doc", sampleSize: true },
+      { table: "docs", column: "doc", sampleSize: "25" },
+      { table: "docs", column: "doc", conditions: new Date() },
+      { table: "docs", column: "doc", where: new Date() },
+      { table: ["docs"], column: "doc" },
+    ]) {
+      const regRes = JsonSecurityScanSchema.safeParse(badRegScan);
+      expect(regRes.success, JSON.stringify(badRegScan)).toBe(false);
+      if (!regRes.success) {
+        expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+    }
+
     const normProps = z.toJSONSchema(JsonNormalizeColumnSchema, { io: "input" })[
       "properties"
     ];
@@ -277,7 +319,40 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
       configurable: true,
     });
 
-    const normSamples: readonly unknown[] = [
+    // Direct MCP strict samples (no array/Set/Map/string-number/quote coercions)
+    const directNormSamples: readonly unknown[] = [
+      {
+        table_name: "docs",
+        db: "main",
+        column_name: "data",
+        format: "text",
+        condition: condArr,
+        expected_version: 2,
+      },
+      {
+        collectionName: "docs",
+        jsonColumn: "data",
+        target_format: null,
+        expectedVersion: null,
+        where: { status: "active" },
+      },
+    ];
+
+    for (const raw of directNormSamples) {
+      const once = preprocessJsonNormalizeColumnDirectInput(raw);
+      const twice = preprocessJsonNormalizeColumnDirectInput(once);
+      expect(once).not.toBe(INVALID_JSON_CORE_INPUT);
+      expect(twice).toEqual(once);
+      expect(
+        JsonNormalizeColumnDirectPostPreprocessSchema.safeParse(once).success,
+      ).toBe(true);
+      expect(JsonNormalizeColumnValidationSchema.safeParse(raw).success).toBe(
+        true,
+      );
+    }
+
+    // Code Mode relaxed samples (arrays, Sets, BigInts, string numbers, quoted format)
+    const cmNormSamples: readonly unknown[] = [
       {
         table_name: "docs",
         db: "main",
@@ -293,31 +368,32 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
         filter: { status: "active" },
         version: "3",
       },
-      {
-        collectionName: "docs",
-        jsonColumn: "data",
-        target_format: "",
-      },
     ];
 
-    for (const raw of normSamples) {
-      const once = preprocessJsonNormalizeColumnInput(raw);
-      const twice = preprocessJsonNormalizeColumnInput(once);
+    for (const raw of cmNormSamples) {
+      const once = preprocessJsonNormalizeColumnInput(raw, true);
+      const twice = preprocessJsonNormalizeColumnInput(once, true);
       expect(once).not.toBe(INVALID_JSON_CORE_INPUT);
       expect(twice).toEqual(once);
       expect(JsonNormalizeColumnPostPreprocessSchema.safeParse(once).success).toBe(
         true,
       );
+      expect(
+        JsonNormalizeColumnCodeModeValidationSchema.safeParse(raw).success,
+      ).toBe(true);
       expect(JsonNormalizeColumnValidationSchema.safeParse(raw).success).toBe(
-        true,
+        false,
       );
     }
 
-    const withRawNorm = preprocessJsonNormalizeColumnInput({
-      table: "docs",
-      column: "data",
-      conditions: condArr,
-    });
+    const withRawNorm = preprocessJsonNormalizeColumnInput(
+      {
+        table: "docs",
+        column: "data",
+        conditions: condArr,
+      },
+      true,
+    );
     expect(isRecord(withRawNorm)).toBe(true);
     if (isRecord(withRawNorm) && Array.isArray(withRawNorm["conditions"])) {
       expect(Reflect.get(withRawNorm["conditions"], "_rawConditionMap")).toEqual(
@@ -329,11 +405,40 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
       JsonNormalizeColumnValidationSchema.parse({
         table: "docs",
         column: "data",
-        format: "",
+        format: null,
       }).outputFormat,
     ).toBe("preserve");
 
-    const secSamples: readonly unknown[] = [
+    const directSecSamples: readonly unknown[] = [
+      {
+        tbl: "docs",
+        alias: "main",
+        field: "data",
+        max_results: 25,
+        condition: condArr,
+      },
+      {
+        table: "docs",
+        column: "data",
+        limit: 10,
+        where_clause: "WHERE id > 0",
+      },
+    ];
+
+    for (const raw of directSecSamples) {
+      const once = preprocessJsonSecurityScanDirectInput(raw);
+      const twice = preprocessJsonSecurityScanDirectInput(once);
+      expect(once).not.toBe(INVALID_JSON_CORE_INPUT);
+      expect(twice).toEqual(once);
+      expect(
+        JsonSecurityScanDirectPostPreprocessSchema.safeParse(once).success,
+      ).toBe(true);
+      expect(JsonSecurityScanValidationSchema.safeParse(raw).success).toBe(
+        true,
+      );
+    }
+
+    const cmSecSamples: readonly unknown[] = [
       {
         tbl: "docs",
         alias: "main",
@@ -349,16 +454,19 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
       },
     ];
 
-    for (const raw of secSamples) {
-      const once = preprocessJsonSecurityScanInput(raw);
-      const twice = preprocessJsonSecurityScanInput(once);
+    for (const raw of cmSecSamples) {
+      const once = preprocessJsonSecurityScanInput(raw, true);
+      const twice = preprocessJsonSecurityScanInput(once, true);
       expect(once).not.toBe(INVALID_JSON_CORE_INPUT);
       expect(twice).toEqual(once);
       expect(JsonSecurityScanPostPreprocessSchema.safeParse(once).success).toBe(
         true,
       );
+      expect(
+        JsonSecurityScanCodeModeValidationSchema.safeParse(raw).success,
+      ).toBe(true);
       expect(JsonSecurityScanValidationSchema.safeParse(raw).success).toBe(
-        true,
+        false,
       );
     }
 
@@ -503,23 +611,80 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
       '{"table":"docs","column":"data","__proto__":{"polluted":true}}',
     ) as unknown;
 
+    const nonEnumProto = Object.defineProperty(
+      { table: "docs", column: "data" },
+      "__proto__",
+      { value: {}, enumerable: false },
+    );
+    const nonEnumCtor = Object.defineProperty(
+      { table: "docs", column: "data" },
+      "constructor",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumPrototype = Object.defineProperty(
+      { table: "docs", column: "data" },
+      "prototype",
+      { value: 1, enumerable: false },
+    );
+    const cyclicTop: Record<string, unknown> = { table: "docs", column: "data" };
+    cyclicTop["self"] = cyclicTop;
+    const cyclicCondVal: Record<string, unknown> = { a: 1 };
+    cyclicCondVal["self"] = cyclicCondVal;
+
     const badShared: readonly unknown[] = [
       {},
       { table: "   ", column: "data" },
+      { table: "   ", tableName: "docs", column: "data" },
+      { table: "docs", schema: "", column: "data" },
+      { table: "docs", schema: "   ", db: "main", column: "data" },
       { table: "docs", column: "   " },
+      { table: "docs", column: "   ", col: "data" },
       { table: "docs", column: "data", targetPath: "$.a" },
       { table: "docs", column: "data", conditions: [] },
+      { table: "docs", column: "data", conditions: [], filter: { id: 1 } },
       { table: "docs", column: "data", whereClause: "   " },
+      { table: "docs", column: "data", whereClause: "   ", where: "id = 1" },
+      { table: "docs", column: "data", whereClause: "WHERE" },
+      { table: "docs", column: "data", conditions: "WHERE" },
+      { table: "docs", column: "data", conditions: "WHERE", whereClause: "id > 0" },
       { table: "docs", column: "data", conditions: new Date() },
+      { table: "docs", column: "data", constructor: 1 },
+      { table: "docs", column: "data", prototype: 1 },
+      { table: "docs", column: "data", conditions: new Array(2) },
+      { table: "docs", column: "data", conditions: '{"__proto__":{"bad":1}}' },
+      {
+        table: "docs",
+        column: "data",
+        conditions: [{ column: "id", operator: "=", value: cyclicCondVal }],
+      },
+      { table: "docs", column: "data", where: { id: cyclicCondVal } },
+      {
+        table: "docs",
+        column: "data",
+        conditions: [{ column: "id", operator: "=", value: new Date("invalid") }],
+      },
+      {
+        table: "docs",
+        column: "data",
+        conditions: [{ column: "id", operator: "=", value: new Int32Array([1]) }],
+      },
       new Date(),
       /docs/,
       new Uint8Array([1, 2]),
       new CustomBox(),
+      Object.assign(Object.create({ inherited: 1 }), {
+        table: "docs",
+        column: "data",
+      }),
       dirtyArr,
       dirtySet,
       dirtyMap,
       symObj,
       protoObj,
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      cyclicTop,
       "docs",
       123,
     ];
@@ -527,15 +692,29 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
     for (const bad of [
       ...badShared,
       { table: "docs", column: "data", outputFormat: "xml" },
+      { table: "docs", column: "data", outputFormat: "" },
+      { table: "docs", column: "data", outputFormat: "", format: "text" },
+      { table: "docs", column: "data", outputFormat: true },
       { table: "docs", column: "data", outputFormat: 123 },
       { table: "docs", column: "data", outputFormat: [] },
       { table: "docs", column: "data", expectedVersion: 0 },
       { table: "docs", column: "data", expectedVersion: 1.5 },
       { table: "docs", column: "data", expectedVersion: "0x10" },
+      { table: "docs", column: "data", expectedVersion: "", version: 2 },
+      { table: "docs", column: "data", expectedVersion: true },
+      { table: "docs", column: "data", expectedVersion: Number.MAX_SAFE_INTEGER },
     ]) {
-      expect(
-        JsonNormalizeColumnValidationSchema.safeParse(bad).success,
-      ).toBe(false);
+      for (const res of [
+        JsonNormalizeColumnValidationSchema.safeParse(bad),
+        JsonNormalizeColumnCodeModeValidationSchema.safeParse(bad),
+      ]) {
+        expect(res.success, String(bad)).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
     }
 
     for (const bad of [
@@ -544,13 +723,71 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
       { table: "docs", column: "data", sampleSize: 10001 },
       { table: "docs", column: "data", sampleSize: 1.5 },
       { table: "docs", column: "data", sampleSize: "0xff" },
+      { table: "docs", column: "data", sampleSize: "", max_rows: 10 },
       { table: "docs", column: "data", sampleSize: true },
       { table: "docs", column: "data", sampleSize: [] },
     ]) {
-      expect(JsonSecurityScanValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
+      for (const res of [
+        JsonSecurityScanValidationSchema.safeParse(bad),
+        JsonSecurityScanCodeModeValidationSchema.safeParse(bad),
+      ]) {
+        expect(res.success, String(bad)).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
     }
+
+    // Direct-only rejections (Code Mode coercions gated on isCodeMode === true)
+    for (const directOnlyBadNorm of [
+      { table: "docs", column: "data", expectedVersion: "2" },
+      { table: "docs", column: "data", expectedVersion: 2n },
+      { table: "docs", column: "data", outputFormat: ' "TEXT" ' },
+      { table: "docs", column: "data", outputFormat: ["text"] },
+      { table: "docs", column: "data", outputFormat: new Set(["text"]) },
+    ]) {
+      expect(
+        JsonNormalizeColumnValidationSchema.safeParse(directOnlyBadNorm).success,
+      ).toBe(false);
+      expect(
+        JsonNormalizeColumnCodeModeValidationSchema.safeParse(directOnlyBadNorm)
+          .success,
+      ).toBe(true);
+    }
+    for (const directOnlyBadScan of [
+      { table: "docs", column: "data", sampleSize: "25" },
+      { table: "docs", column: "data", sampleSize: 25n },
+    ]) {
+      expect(
+        JsonSecurityScanValidationSchema.safeParse(directOnlyBadScan).success,
+      ).toBe(false);
+      expect(
+        JsonSecurityScanCodeModeValidationSchema.safeParse(directOnlyBadScan)
+          .success,
+      ).toBe(true);
+    }
+
+    // Leading WHERE SQL normalization across Direct and Code Mode
+    expect(
+      JsonNormalizeColumnValidationSchema.parse({
+        table: "docs",
+        column: "data",
+        whereClause: "WHERE id > 1",
+      }).whereClause,
+    ).toBe("id > 1");
+    expect(
+      JsonSecurityScanValidationSchema.parse({
+        table: "docs",
+        column: "data",
+        conditions: "WHERE id > 1",
+        whereClause: "WHERE id < 5",
+      }).whereClause,
+    ).toBe("(id < 5) AND (id > 1)");
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
   });
 
   for (const backend of ["native", "wasm"] as const) {
@@ -688,7 +925,7 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
             table: "p12_docs",
             column: "doc",
             filter: { id: 3 },
-            max_results: "1",
+            max_results: 1,
           },
         }),
       );
@@ -785,7 +1022,7 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
             table_name: "p12_docs",
             col: "doc",
             condition: [{ column: "id", operator: "=", value: 1 }],
-            format: ' "TEXT" ',
+            format: "text",
           },
         }),
       );
@@ -1124,6 +1361,82 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
           args: { table: ["auxdb", "ext_docs"], column: "payload" },
           expectedCode: "VALIDATION_ERROR",
         },
+        // Direct MCP input hygiene, blank schema/canonical overrides, leading/bare WHERE, and zero symbol leaks
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs", schema: "", column: "doc" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs", schema: "   ", column: "doc" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs", column: "doc", sampleSize: "1" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs", column: "doc", sampleSize: true },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs", column: "doc", whereClause: "WHERE" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_security_scan",
+          args: { table: "p12_docs", column: "doc", conditions: "WHERE" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", schema: "", column: "doc" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", schema: "   ", column: "doc" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", column: "doc", expectedVersion: "1" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", column: "doc", expectedVersion: true },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", column: "doc", outputFormat: ' "TEXT" ' },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", column: "doc", outputFormat: ["text"] },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", column: "doc", outputFormat: true },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", column: "doc", whereClause: "WHERE" },
+          expectedCode: "VALIDATION_ERROR",
+        },
+        {
+          name: "sqlite_json_normalize_column",
+          args: { table: "p12_docs", column: "doc", conditions: "WHERE" },
+          expectedCode: "VALIDATION_ERROR",
+        },
       ];
 
       // STRICT BLOB preserve-affinity normalization & STRICT ANY normalization over MCP wire
@@ -1158,8 +1471,11 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
             arguments: tc.args,
           }),
         );
-        expect(res["success"]).toBe(false);
-        expect(res["code"]).toBe(tc.expectedCode);
+        expect(res["success"], JSON.stringify(tc)).toBe(false);
+        expect(res["code"], JSON.stringify(tc)).toBe(tc.expectedCode);
+        expect(String(res["error"] ?? ""), JSON.stringify(tc)).not.toMatch(
+          /received symbol/i,
+        );
       }
 
       // Unknown keys rejected by .strict()
@@ -1268,6 +1584,8 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
           },
           { schema: "p12_docs", table: "main", column: "doc" },
           { table: "auxdb", column: "ext_docs", sampleSize: "payload" },
+          { table: "p12_docs", column: "doc", sampleSize: "2" },
+          { table: ["p12_docs"], column: new Set(["doc"]), sampleSize: 2n },
         ]) {
           expect(await scanTool.handler(directScanFail, directCtx)).toMatchObject({
             success: false,
@@ -1296,6 +1614,19 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
             conditions: { id: 3 },
           },
           { table: "auxdb", column: "ext_docs", outputFormat: "payload" },
+          {
+            table: "p12_docs",
+            column: "doc",
+            outputFormat: ' "TEXT" ',
+            conditions: { id: 3 },
+          },
+          {
+            table: ["p12_occ"],
+            column: new Set(["doc"]),
+            outputFormat: new Set(["text"]),
+            conditions: { id: 2 },
+            expectedVersion: "2",
+          },
         ]) {
           expect(await normTool.handler(directNormFail, directCtx)).toMatchObject({
             success: false,
@@ -1304,6 +1635,21 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
             success: true,
           });
         }
+
+        const protoCmArr = Object.assign(["p12_docs", "doc"], {
+          constructor: 1,
+        });
+        expect(
+          prepareJsonNormalizeForShift({ table: "p12_docs", column: "doc" }, true),
+        ).toEqual({ table: "p12_docs", column: "doc" });
+        expect(await normTool.handler(protoCmArr, cmCtx)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+        expect(await scanTool.handler(protoCmArr, cmCtx)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
       }
     });
   }

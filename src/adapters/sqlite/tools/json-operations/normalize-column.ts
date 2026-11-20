@@ -7,15 +7,16 @@
 
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
+  INVALID_JSON_CORE_INPUT,
+  JsonNormalizeColumnCodeModeValidationSchema,
   JsonNormalizeColumnOutputSchema,
-  JsonNormalizeColumnPostPreprocessSchema,
   JsonNormalizeColumnSchema,
   JsonNormalizeColumnValidationSchema,
   prepareJsonNormalizeForShift,
-  preprocessJsonNormalizeColumnInput,
   unwrapCleanJsonTupleOrMap,
   type JsonNormalizeColumnInput,
 } from "../../schemas/json.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -73,40 +74,44 @@ export function createJsonNormalizeColumnTool(
       let input: JsonNormalizeColumnInput;
       try {
         if (isCodeMode) {
-          const unwrapped = unwrapCleanJsonTupleOrMap(
-            params,
-            "normalizeColumn",
-            unwrapJsonTupleOrMapParams,
-          );
-          if (typeof unwrapped === "symbol") {
-            input = JsonNormalizeColumnValidationSchema.parse(unwrapped);
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonNormalizeColumnCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
           } else {
-            const pre = prepareJsonNormalizeForShift(unwrapped, true);
-            if (typeof pre === "symbol") {
-              input = JsonNormalizeColumnValidationSchema.parse(pre);
+            const unwrapped = unwrapCleanJsonTupleOrMap(
+              params,
+              "normalizeColumn",
+              unwrapJsonTupleOrMapParams,
+            );
+            if (typeof unwrapped === "symbol") {
+              input = JsonNormalizeColumnCodeModeValidationSchema.parse(unwrapped);
             } else {
-              const shifted = await resolveAttachedSchemaPositionalShift(
-                adapter,
-                pre,
-                "outputFormat",
-              );
-              const dotted = await resolveDottedTableColumnParam(
-                adapter,
-                shifted,
-                "outputFormat",
-              );
-              input = JsonNormalizeColumnPostPreprocessSchema.parse(
-                preprocessJsonNormalizeColumnInput(dotted, true),
-              );
+              const pre = prepareJsonNormalizeForShift(unwrapped, true);
+              if (typeof pre === "symbol") {
+                input = JsonNormalizeColumnCodeModeValidationSchema.parse(pre);
+              } else {
+                const shifted = await resolveAttachedSchemaPositionalShift(
+                  adapter,
+                  pre,
+                  "outputFormat",
+                );
+                const dotted = await resolveDottedTableColumnParam(
+                  adapter,
+                  shifted,
+                  "outputFormat",
+                );
+                input =
+                  JsonNormalizeColumnCodeModeValidationSchema.parse(dotted);
+              }
             }
           }
         } else {
-          const pre = preprocessJsonNormalizeColumnInput(params, false);
-          if (typeof pre === "symbol") {
-            input = JsonNormalizeColumnValidationSchema.parse(pre);
-          } else {
-            input = JsonNormalizeColumnPostPreprocessSchema.parse(pre);
-          }
+          input = JsonNormalizeColumnValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

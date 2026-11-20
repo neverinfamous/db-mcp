@@ -146,13 +146,32 @@ const normalizeDirectJsonbFilters = (safe: Record<string, unknown>): boolean => 
   return true;
 };
 
-const prepareDirectJsonbOrStorageBase = (
+/** Options configuring Direct MCP preprocessing for JSON filter/storage/transform tools. */
+export interface DirectJsonFilterPreprocessOptions {
+  readonly nullableKeys: ReadonlySet<string>;
+  readonly canonicalKeys: ReadonlySet<string>;
+  readonly scalarKeys: readonly string[];
+  readonly numericKey: "expectedVersion" | "sampleSize";
+  readonly numericAliases: readonly string[];
+  readonly extraAliasGroups?: readonly {
+    readonly canonical: string;
+    readonly aliases: readonly string[];
+  }[];
+}
+
+/** Shared Direct MCP preprocessor for JSONB storage, normalize, and security-scan tools. */
+export const prepareDirectJsonFilterInput = (
   rawVal: unknown,
-  nullableKeys: ReadonlySet<string>,
-  canonicalKeys: ReadonlySet<string>,
-  numericKey: "expectedVersion" | "sampleSize",
-  numericAliases: readonly string[],
+  options: DirectJsonFilterPreprocessOptions,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT => {
+  const {
+    nullableKeys,
+    canonicalKeys,
+    scalarKeys,
+    numericKey,
+    numericAliases,
+    extraAliasGroups,
+  } = options;
   const safe = extractTopLevelDirectRecord(rawVal, nullableKeys);
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
@@ -162,8 +181,12 @@ const prepareDirectJsonbOrStorageBase = (
   promoteAliasGroupCanonicalWins(safe, "schema", JSONB_SCHEMA_ALIASES);
   promoteAliasGroupCanonicalWins(safe, "column", JSONB_COLUMN_ALIASES);
   promoteAliasGroupCanonicalWins(safe, numericKey, numericAliases);
+  if (extraAliasGroups !== undefined) {
+    for (const group of extraAliasGroups) {
+      promoteAliasGroupCanonicalWins(safe, group.canonical, group.aliases);
+    }
+  }
 
-  const scalarKeys = ["table", "schema", "column", "whereClause"] as const;
   for (const sk of scalarKeys) {
     if (Array.isArray(safe[sk])) {
       return INVALID_JSON_CORE_INPUT;
@@ -204,22 +227,22 @@ const prepareDirectJsonbOrStorageBase = (
 
 /** Direct MCP preprocessor for `sqlite_jsonb_convert`. */
 export const preprocessJsonbConvertDirectInput = (rawVal: unknown): unknown =>
-  prepareDirectJsonbOrStorageBase(
-    rawVal,
-    JSONB_CONVERT_NULLABLE_KEYS,
-    JSONB_CONVERT_CANONICAL_KEYS,
-    "expectedVersion",
-    JSONB_CONVERT_VERSION_ALIASES,
-  );
+  prepareDirectJsonFilterInput(rawVal, {
+    nullableKeys: JSONB_CONVERT_NULLABLE_KEYS,
+    canonicalKeys: JSONB_CONVERT_CANONICAL_KEYS,
+    scalarKeys: ["table", "schema", "column", "whereClause"],
+    numericKey: "expectedVersion",
+    numericAliases: JSONB_CONVERT_VERSION_ALIASES,
+  });
 
 /** Direct MCP preprocessor for `sqlite_json_storage_info`. */
 export const preprocessJsonStorageInfoDirectInput = (
   rawVal: unknown,
 ): unknown =>
-  prepareDirectJsonbOrStorageBase(
-    rawVal,
-    JSON_STORAGE_INFO_NULLABLE_KEYS,
-    JSON_STORAGE_INFO_CANONICAL_KEYS,
-    "sampleSize",
-    JSON_STORAGE_SAMPLE_SIZE_ALIASES,
-  );
+  prepareDirectJsonFilterInput(rawVal, {
+    nullableKeys: JSON_STORAGE_INFO_NULLABLE_KEYS,
+    canonicalKeys: JSON_STORAGE_INFO_CANONICAL_KEYS,
+    scalarKeys: ["table", "schema", "column", "whereClause"],
+    numericKey: "sampleSize",
+    numericAliases: JSON_STORAGE_SAMPLE_SIZE_ALIASES,
+  });

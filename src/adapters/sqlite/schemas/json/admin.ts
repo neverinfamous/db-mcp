@@ -3,16 +3,26 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { coerceAnalyzeSampleSize } from "./admin-collection-coercers.js";
-import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
-import { sharedJsonTableAndColumnRegistrationFields } from "./core.js";
 import {
-  OptionalJsonbConditionsReg,
-  OptionalJsonbWhereReg,
-  OptionalStorageSampleSizeReg,
+  coerceDirectJsonConditionsReg,
+  directJsonNumberReg,
+} from "./core-direct-guards.js";
+import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
+import {
+  optionalDirectJsonConditions,
+  optionalDirectJsonString,
+  sharedDirectJsonTableAndColumnRegistrationFields,
+} from "./core.js";
+import {
+  OptionalDirectJsonWhereReg,
+  OptionalDirectStorageSampleSizeReg,
+  sampleSizePostNumberSchema,
+  sharedJsonbConvertPostBaseFields,
 } from "./jsonb-storage.js";
 import {
   JSON_SECURITY_SCAN_ALIAS_GROUPS,
   prepareJsonSecurityScanForShift,
+  preprocessJsonSecurityScanDirectInput,
   preprocessJsonSecurityScanInput,
 } from "./normalize-security-preprocess.js";
 import { preprocessValidateJsonDirectInput } from "./validate-extract-direct-preprocess.js";
@@ -210,6 +220,7 @@ export const ValidateJsonCodeModeValidationSchema =
 export {
   JSON_SECURITY_SCAN_ALIAS_GROUPS,
   prepareJsonSecurityScanForShift,
+  preprocessJsonSecurityScanDirectInput,
   preprocessJsonSecurityScanInput,
 };
 
@@ -220,71 +231,74 @@ export {
  */
 export const JsonSecurityScanSchema = z
   .object({
-    ...sharedJsonTableAndColumnRegistrationFields,
-    sampleSize: OptionalStorageSampleSizeReg.describe(
+    ...sharedDirectJsonTableAndColumnRegistrationFields,
+    sampleSize: OptionalDirectStorageSampleSizeReg.describe(
       "Number of rows to sample (default: 100, min: 1, max: 10000)",
     ),
-    sample: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
-    sample_size: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
-    limit: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
-    maxRows: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
-    max_rows: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
-    maxResults: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
-    max_results: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
-    topK: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
-    top_k: OptionalStorageSampleSizeReg.describe("Alias for sampleSize"),
-    conditions: OptionalJsonbConditionsReg.describe(
+    sample: OptionalDirectStorageSampleSizeReg.describe("Alias for sampleSize"),
+    sample_size: OptionalDirectStorageSampleSizeReg.describe(
+      "Alias for sampleSize",
+    ),
+    limit: OptionalDirectStorageSampleSizeReg.describe("Alias for sampleSize"),
+    maxRows: OptionalDirectStorageSampleSizeReg.describe("Alias for sampleSize"),
+    max_rows: OptionalDirectStorageSampleSizeReg.describe(
+      "Alias for sampleSize",
+    ),
+    maxResults: OptionalDirectStorageSampleSizeReg.describe(
+      "Alias for sampleSize",
+    ),
+    max_results: OptionalDirectStorageSampleSizeReg.describe(
+      "Alias for sampleSize",
+    ),
+    topK: OptionalDirectStorageSampleSizeReg.describe("Alias for sampleSize"),
+    top_k: OptionalDirectStorageSampleSizeReg.describe("Alias for sampleSize"),
+    conditions: optionalDirectJsonConditions.describe(
       "Optional WHERE conditions (condition objects or equality map)",
     ),
-    condition: OptionalJsonbConditionsReg.describe("Alias for conditions"),
-    filter: OptionalJsonbConditionsReg.describe("Alias for conditions"),
-    whereClause: OptionalJsonbWhereReg.describe(
+    condition: optionalDirectJsonConditions.describe("Alias for conditions"),
+    filter: optionalDirectJsonConditions.describe("Alias for conditions"),
+    whereClause: optionalDirectJsonString.describe(
       "Optional SQL WHERE clause (deprecated; prefer conditions)",
     ),
-    where: OptionalJsonbWhereReg.describe("Alias for whereClause"),
-    where_clause: OptionalJsonbWhereReg.describe("Alias for whereClause"),
+    where: OptionalDirectJsonWhereReg.describe(
+      "Alias for whereClause or conditions",
+    ),
+    where_clause: optionalDirectJsonString.describe("Alias for whereClause"),
   })
   .strict();
 
-/** Canonical strict post-preprocess contract for `sqlite_json_security_scan`. */
+const sharedJsonSecurityScanPostBaseFields = {
+  ...sharedJsonbConvertPostBaseFields,
+  column: sharedJsonbConvertPostBaseFields.column.describe(
+    "JSON column to scan for security issues",
+  ),
+};
+
+/** Direct MCP post-preprocess validation schema for `sqlite_json_security_scan`. */
+export const JsonSecurityScanDirectPostPreprocessSchema = z
+  .object({
+    ...sharedJsonSecurityScanPostBaseFields,
+    sampleSize: z
+      .preprocess(directJsonNumberReg, sampleSizePostNumberSchema)
+      .describe("Number of rows to sample"),
+    conditions: z
+      .preprocess(
+        coerceDirectJsonConditionsReg,
+        z
+          .array(WhereConditionSchema)
+          .min(1, "conditions cannot be empty when provided")
+          .optional(),
+      )
+      .describe("Optional WHERE conditions"),
+  })
+  .strict();
+
+/** Code Mode post-preprocess validation schema for `sqlite_json_security_scan`. */
 export const JsonSecurityScanPostPreprocessSchema = z
   .object({
-    table: z
-      .string({
-        error: (issue) =>
-          issue.input === undefined
-            ? "Table name is required"
-            : "Table name must be a string",
-      })
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    schema: z.string().optional().describe("Optional database schema"),
-    column: z
-      .string({
-        error: (issue) =>
-          issue.input === undefined
-            ? "Column name is required"
-            : "Column name must be a string",
-      })
-      .min(1, "Column name is required")
-      .refine((c) => c.trim().length > 0, {
-        message: "Column name cannot be empty",
-      })
-      .describe("JSON column to scan for security issues"),
+    ...sharedJsonSecurityScanPostBaseFields,
     sampleSize: z
-      .preprocess(
-        coerceAnalyzeSampleSize,
-        z
-          .number({ error: () => "sampleSize must be an integer" })
-          .int("sampleSize must be an integer")
-          .min(1, "sampleSize must be at least 1")
-          .max(10000, "sampleSize must be at most 10000")
-          .optional()
-          .default(100),
-      )
+      .preprocess(coerceAnalyzeSampleSize, sampleSizePostNumberSchema)
       .describe("Number of rows to sample"),
     conditions: z
       .preprocess(
@@ -295,28 +309,30 @@ export const JsonSecurityScanPostPreprocessSchema = z
           .optional(),
       )
       .describe("Optional WHERE conditions"),
-    whereClause: z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
   })
   .strict();
 
-/** Handler-side validation schema for `sqlite_json_security_scan`. */
-export const JsonSecurityScanValidationSchema = z.preprocess(
-  (val) => preprocessJsonSecurityScanInput(val, false),
-  JsonSecurityScanPostPreprocessSchema,
+/** Direct MCP handler-side validation schema for `sqlite_json_security_scan`. */
+export const JsonSecurityScanValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonSecurityScanDirectInput,
+  INVALID_JSON_CORE_INPUT,
+  JsonSecurityScanDirectPostPreprocessSchema,
 );
+
+/** Code Mode handler-side validation schema for `sqlite_json_security_scan`. */
+export const JsonSecurityScanCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessJsonSecurityScanInput(val, true),
+    INVALID_JSON_CORE_INPUT,
+    JsonSecurityScanPostPreprocessSchema,
+  );
 
 // JsonValidatePathInput is re-exported above from ./validate-merge.js
 
 export type ValidateJsonInput = z.infer<typeof ValidateJsonValidationSchema>;
 
 export type JsonSecurityScanInput = z.infer<
-  typeof JsonSecurityScanPostPreprocessSchema
+  typeof JsonSecurityScanDirectPostPreprocessSchema
 >;
 
 export {

@@ -24,15 +24,17 @@ import {
   prepareJsonbOrStorageRecord,
 } from "./jsonb-storage-preprocess.js";
 import { unwrapSingleStringContainer } from "./validate-merge-preprocess.js";
+import {
+  JSON_NORMALIZE_FORMAT_ALIASES,
+  preprocessJsonNormalizeColumnDirectInput,
+  preprocessJsonSecurityScanDirectInput,
+} from "./normalize-security-direct-preprocess.js";
 
-/** Documented aliases mapped into canonical `outputFormat` for `sqlite_json_normalize_column`. */
-export const JSON_NORMALIZE_FORMAT_ALIASES = [
-  "output_format",
-  "targetFormat",
-  "target_format",
-  "format",
-  "mode",
-] as const;
+export {
+  JSON_NORMALIZE_FORMAT_ALIASES,
+  preprocessJsonNormalizeColumnDirectInput,
+  preprocessJsonSecurityScanDirectInput,
+};
 
 /** Complete alias group list for `sqlite_json_normalize_column`. */
 export const JSON_NORMALIZE_ALIAS_GROUPS: readonly AliasGroup[] = [
@@ -76,7 +78,7 @@ export const coerceNormalizeOutputFormat = (val: unknown): unknown => {
     .replace(/^(['"`])(.*)\1$/, "$2")
     .trim()
     .toLowerCase();
-  return cleaned === "" ? undefined : cleaned;
+  return cleaned;
 };
 
 /**
@@ -138,11 +140,14 @@ export const preprocessJsonNormalizeColumnInput = (
   rawVal: unknown,
   isCodeMode = false,
 ): unknown => {
-  const safe = prepareJsonNormalizeForShift(rawVal, isCodeMode);
+  if (!isCodeMode) {
+    return preprocessJsonNormalizeColumnDirectInput(rawVal);
+  }
+  const safe = prepareJsonNormalizeForShift(rawVal, true);
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
-  const finalized = finalizePostShiftFilterAndContainers(safe, isCodeMode);
+  const finalized = finalizePostShiftFilterAndContainers(safe, true);
   if (typeof finalized === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -181,11 +186,14 @@ export const preprocessJsonSecurityScanInput = (
   rawVal: unknown,
   isCodeMode = false,
 ): unknown => {
-  const safe = prepareJsonSecurityScanForShift(rawVal, isCodeMode);
+  if (!isCodeMode) {
+    return preprocessJsonSecurityScanDirectInput(rawVal);
+  }
+  const safe = prepareJsonSecurityScanForShift(rawVal, true);
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
-  const finalized = finalizePostShiftFilterAndContainers(safe, isCodeMode);
+  const finalized = finalizePostShiftFilterAndContainers(safe, true);
   if (typeof finalized === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }

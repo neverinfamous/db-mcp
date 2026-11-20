@@ -4,7 +4,8 @@
  * Tests: sqlite_json_security_scan
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import { createJsonSecurityScanTool } from "../../../../../src/adapters/sqlite/tools/json-operations/security.js";
 
@@ -32,6 +33,7 @@ function createMockAdapter() {
 
 describe("createJsonSecurityScanTool", () => {
   beforeEach(() => vi.clearAllMocks());
+  afterEach(() => clearToolScopes());
 
   it("should return low risk for clean data", async () => {
     const adapter = createMockAdapter();
@@ -530,12 +532,22 @@ describe("createJsonSecurityScanTool", () => {
     expect(simpleTblInvalidSampleRes.success).toBe(false);
     expect(simpleTblInvalidSampleRes.code).toBe("VALIDATION_ERROR");
 
-    const literalPrefixedRes = (await tool.handler(
+    const directArrFail = (await tool.handler(
       {
         table: ["dot.scan_tbl"],
         field: ["my_doc"],
       },
       ctx,
+    )) as any;
+    expect(directArrFail.success).toBe(false);
+    expect(directArrFail.code).toBe("VALIDATION_ERROR");
+
+    const literalPrefixedRes = (await tool.handler(
+      {
+        table: ["dot.scan_tbl"],
+        field: ["my_doc"],
+      },
+      { ...ctx, isCodeMode: true },
     )) as any;
     expect(literalPrefixedRes.success).toBe(true);
     expect(literalPrefixedRes.scannedRows).toBe(1);

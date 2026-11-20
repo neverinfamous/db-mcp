@@ -1,15 +1,16 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 
 import {
+  INVALID_JSON_CORE_INPUT,
+  JsonSecurityScanCodeModeValidationSchema,
   JsonSecurityScanOutputSchema,
-  JsonSecurityScanPostPreprocessSchema,
   JsonSecurityScanSchema,
   JsonSecurityScanValidationSchema,
   prepareJsonSecurityScanForShift,
-  preprocessJsonSecurityScanInput,
   unwrapCleanJsonTupleOrMap,
   type JsonSecurityScanInput,
 } from "../../schemas/json.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 /**
  * JSON Security Scan Tool
  *
@@ -108,40 +109,43 @@ export function createJsonSecurityScanTool(
 
       try {
         if (isCodeMode) {
-          const unwrapped = unwrapCleanJsonTupleOrMap(
-            params,
-            "securityScan",
-            unwrapJsonTupleOrMapParams,
-          );
-          if (typeof unwrapped === "symbol") {
-            input = JsonSecurityScanValidationSchema.parse(unwrapped);
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonSecurityScanCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
           } else {
-            const pre = prepareJsonSecurityScanForShift(unwrapped, true);
-            if (typeof pre === "symbol") {
-              input = JsonSecurityScanValidationSchema.parse(pre);
+            const unwrapped = unwrapCleanJsonTupleOrMap(
+              params,
+              "securityScan",
+              unwrapJsonTupleOrMapParams,
+            );
+            if (typeof unwrapped === "symbol") {
+              input = JsonSecurityScanCodeModeValidationSchema.parse(unwrapped);
             } else {
-              const shifted = await resolveAttachedSchemaPositionalShift(
-                adapter,
-                pre,
-                "sampleSize",
-              );
-              const dotted = await resolveDottedTableColumnParam(
-                adapter,
-                shifted,
-                "sampleSize",
-              );
-              input = JsonSecurityScanPostPreprocessSchema.parse(
-                preprocessJsonSecurityScanInput(dotted, true),
-              );
+              const pre = prepareJsonSecurityScanForShift(unwrapped, true);
+              if (typeof pre === "symbol") {
+                input = JsonSecurityScanCodeModeValidationSchema.parse(pre);
+              } else {
+                const shifted = await resolveAttachedSchemaPositionalShift(
+                  adapter,
+                  pre,
+                  "sampleSize",
+                );
+                const dotted = await resolveDottedTableColumnParam(
+                  adapter,
+                  shifted,
+                  "sampleSize",
+                );
+                input = JsonSecurityScanCodeModeValidationSchema.parse(dotted);
+              }
             }
           }
         } else {
-          const pre = preprocessJsonSecurityScanInput(params, false);
-          if (typeof pre === "symbol") {
-            input = JsonSecurityScanValidationSchema.parse(pre);
-          } else {
-            input = JsonSecurityScanPostPreprocessSchema.parse(pre);
-          }
+          input = JsonSecurityScanValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

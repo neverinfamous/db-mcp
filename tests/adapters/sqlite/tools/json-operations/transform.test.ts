@@ -4,7 +4,8 @@
  * Tests: json_pretty, jsonb_convert, json_storage_info, json_normalize_column
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import {
   createJsonPrettyTool,
@@ -204,6 +205,7 @@ describe("createJsonStorageInfoTool", () => {
 
 describe("createJsonNormalizeColumnTool", () => {
   beforeEach(() => vi.clearAllMocks());
+  afterEach(() => clearToolScopes());
 
   it("should normalize JSON column rows", async () => {
     const adapter = createMockAdapter();
@@ -555,7 +557,7 @@ describe("createJsonNormalizeColumnTool", () => {
     adapter.executeWriteQuery.mockResolvedValue({ rowsAffected: 1 });
 
     const tool = createJsonNormalizeColumnTool(adapter);
-    const result = (await tool.handler(
+    const directBigintErr = (await tool.handler(
       {
         table: "strict_blob_tbl",
         column: "data",
@@ -563,6 +565,18 @@ describe("createJsonNormalizeColumnTool", () => {
         expectedVersion: 1n,
       },
       ctx,
+    )) as Record<string, unknown>;
+    expect(directBigintErr["success"]).toBe(false);
+    expect(directBigintErr["code"]).toBe("VALIDATION_ERROR");
+
+    const result = (await tool.handler(
+      {
+        table: "strict_blob_tbl",
+        column: "data",
+        outputFormat: null,
+        expectedVersion: 1n,
+      },
+      { ...ctx, isCodeMode: true },
     )) as Record<string, unknown>;
     expect(result["success"]).toBe(true);
     expect(result["outputFormat"]).toBe("preserve");
