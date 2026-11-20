@@ -140,22 +140,24 @@ export async function resolveTopNDistinctInputAndTarget<
     return res;
   }
 
-  const directPre = config.directPreprocess(params);
-  let candidateParams: unknown = directPre;
+  let candidateParams: unknown = params;
   const { hasTable, schemaHint, dottedCol } = config.extractDirectDotted(params);
-  if (!hasTable && dottedCol !== undefined && isRecord(directPre)) {
-    const split = await resolveDottedWithOptionalSchema(
-      adapter,
-      dottedCol,
-      schemaHint,
-      false,
-    );
-    if (split !== null) {
-      candidateParams = {
-        ...directPre,
-        table: split.table,
-        column: split.column,
-      };
+  if (!hasTable && dottedCol !== undefined) {
+    const directPre = config.directPreprocess(params);
+    if (isRecord(directPre)) {
+      const split = await resolveDottedWithOptionalSchema(
+        adapter,
+        dottedCol,
+        schemaHint,
+        false,
+      );
+      if (split !== null) {
+        candidateParams = {
+          ...directPre,
+          table: split.table,
+          column: split.column,
+        };
+      }
     }
   }
 

@@ -17,9 +17,15 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
-import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+  hasDeepDirtyStatsValue,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
 import {
   statsNullToUndefined,
   unwrapSingleStatsValue,
@@ -80,8 +86,18 @@ const DirectOrderDirEnum = z.preprocess(
   statsDirectNullToUndefined,
   z.enum(["asc", "desc"]).optional(),
 );
+const coerceDirectSelectColsRegistration = (v: unknown): unknown => {
+  if (v === null || v === undefined) {
+    return undefined;
+  }
+  if (hasDeepDirtyStatsValue(v, false)) {
+    return INVALID_STATS_INPUT;
+  }
+  return v;
+};
+
 export const DirectSelectColsArray = z.preprocess(
-  statsDirectNullToUndefined,
+  coerceDirectSelectColsRegistration,
   z.array(z.string().trim().min(1)).min(1).max(100).optional(),
 );
 
@@ -201,28 +217,37 @@ export const TopNSchema = z
     columnNames: DirectSelectColsArray.describe("Alias for selectColumns"),
     selectColumn: DirectSelectColsArray.describe("Alias for selectColumns"),
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
+export const TopNDirectPostPreprocessSchema = TopNSchema.extend({
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Column to rank"),
+  n: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.number().int().min(1).max(1000).optional().default(10),
+    )
+    .describe("Number of top values (1-1000, default: 10)"),
+  orderDirection: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.enum(["asc", "desc"]).optional().default("desc"),
+    )
+    .describe("Order direction: 'asc' or 'desc' (default: 'desc')"),
+}).strict();
+
 /** Direct MCP handler validation schema for `sqlite_stats_top_n`. */
-export const TopNValidationSchema = z.preprocess(
+export const TopNValidationSchema = buildValidatedPreprocessSchema(
   preprocessTopNDirectParams,
-  TopNSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z.string().trim().min(1).describe("Column to rank"),
-    n: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.number().int().min(1).max(1000).optional().default(10),
-      )
-      .describe("Number of top values (1-1000, default: 10)"),
-    orderDirection: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.enum(["asc", "desc"]).optional().default("desc"),
-      )
-      .describe("Order direction: 'asc' or 'desc' (default: 'desc')"),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  TopNDirectPostPreprocessSchema,
 );
 
 export const TopNPostPreprocessSchema = TopNSchema.extend({
@@ -269,12 +294,16 @@ export const TopNPostPreprocessSchema = TopNSchema.extend({
   fields: SelectColsOptionalSchema.describe("Alias for selectColumns"),
   columnNames: SelectColsOptionalSchema.describe("Alias for selectColumns"),
   selectColumn: SelectColsOptionalSchema.describe("Alias for selectColumns"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
 /** Code Mode handler validation schema for `sqlite_stats_top_n`. */
-export const TopNCodeModeValidationSchema = z.preprocess(
+export const TopNCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessTopNCodeModeInput,
+  INVALID_STATS_INPUT,
   TopNPostPreprocessSchema,
 );
 
@@ -293,24 +322,33 @@ export const DistinctValuesSchema = z
     maxResults: DirectLimitInt.describe("Alias for limit"),
     maxRows: DirectLimitInt.describe("Alias for limit"),
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
+export const DistinctDirectPostPreprocessSchema = DistinctValuesSchema.extend({
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Column to get distinct values"),
+  limit: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.number().int().min(1).max(1000).optional().default(100),
+    )
+    .describe(
+      "Maximum number of distinct values to return (1-1000, default: 100)",
+    ),
+}).strict();
+
 /** Direct MCP handler validation schema for `sqlite_stats_distinct`. */
-export const DistinctValuesValidationSchema = z.preprocess(
+export const DistinctValuesValidationSchema = buildValidatedPreprocessSchema(
   preprocessDistinctDirectParams,
-  DistinctValuesSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z.string().trim().min(1).describe("Column to get distinct values"),
-    limit: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.number().int().min(1).max(1000).optional().default(100),
-      )
-      .describe(
-        "Maximum number of distinct values to return (1-1000, default: 100)",
-      ),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  DistinctDirectPostPreprocessSchema,
 );
 
 export const DistinctPostPreprocessSchema = DistinctValuesSchema.extend({
@@ -336,14 +374,19 @@ export const DistinctPostPreprocessSchema = DistinctValuesSchema.extend({
   max: LimitIntOptionalSchema.describe("Alias for limit"),
   maxResults: LimitIntOptionalSchema.describe("Alias for limit"),
   maxRows: LimitIntOptionalSchema.describe("Alias for limit"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
 /** Code Mode handler validation schema for `sqlite_stats_distinct`. */
-export const DistinctValuesCodeModeValidationSchema = z.preprocess(
-  preprocessDistinctCodeModeInput,
-  DistinctPostPreprocessSchema,
-);
+export const DistinctValuesCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessDistinctCodeModeInput,
+    INVALID_STATS_INPUT,
+    DistinctPostPreprocessSchema,
+  );
 
 export type TopNInput = z.infer<typeof TopNValidationSchema>;
 export type DistinctValuesInput = z.infer<typeof DistinctValuesValidationSchema>;

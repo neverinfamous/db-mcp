@@ -18,7 +18,7 @@ import {
   copySafeOwnStatsProps,
   hasDeepDirtyStatsValue,
   normalizeWherePolymorphism,
-  resolveDirectAliases,
+  resolveDirectAliasesNoBlankOverride,
   splitDottedRef,
   stripBlankGroup,
 } from "./basic-count-direct-preprocess.js";
@@ -231,7 +231,7 @@ function preprocessSingleColDirect(
     }
   }
   stripBlankSingleColAliases(obj);
-  resolveDirectAliases(obj, aliasMap);
+  resolveDirectAliasesNoBlankOverride(obj, aliasMap);
   stripBlankSingleColAliases(obj);
   normalizeWherePolymorphism(obj);
 

@@ -53,6 +53,12 @@ function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
     node["type"] === "null",
     `Schema node at ${path} must not allow null type`,
   ).toBe(false);
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Schema node at ${path} must not include null type`,
+    ).toBe(false);
+  }
   for (const [key, value] of Object.entries(node)) {
     assertNoDefaultOrNullSchema(value, `${path}.${key}`);
   }
@@ -645,6 +651,26 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
         "VALIDATION_ERROR",
       ],
       [
+        "sqlite_stats_top_n",
+        { table: "   ", tableName: "products", column: "price" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_top_n",
+        { table: "products", column: "   ", col: "price" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_top_n",
+        { table: '""', tableName: "products", column: "price" },
+        "INVALID_IDENTIFIER",
+      ],
+      [
+        "sqlite_stats_top_n",
+        { table: "products", column: "price", schema: "   ", db: "main" },
+        "INVALID_IDENTIFIER",
+      ],
+      [
         "sqlite_stats_distinct",
         { table: "products.category" },
         "VALIDATION_ERROR",
@@ -663,6 +689,26 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
         "sqlite_stats_distinct",
         { table_name: "products", column_name: "category" },
         "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_distinct",
+        { table: "   ", tableName: "products", column: "category" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_distinct",
+        { table: "products", column: "   ", col: "category" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_distinct",
+        { table: '""', tableName: "products", column: "category" },
+        "INVALID_IDENTIFIER",
+      ],
+      [
+        "sqlite_stats_distinct",
+        { table: "products", column: "category", schema: "   ", db: "main" },
+        "INVALID_IDENTIFIER",
       ],
     ] as const) {
       const mcpRes = await callMcp(toolName, payload);
@@ -705,8 +751,23 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
     expect(isRecord(cmDistSnake) && cmDistSnake["success"]).toBe(true);
     expect(isRecord(cmDistSnake) ? cmDistSnake["distinctCount"] : 0).toBe(4);
 
-    // Dirty containers, Symbols, and own __proto__ are rejected in BOTH Direct and Code Mode
+    // Dirty containers, Symbols, cycles, sparse arrays, and own __proto__/constructor/prototype are rejected in BOTH Direct and Code Mode
     const dirtyArr = Object.assign(["id"], { extra: true });
+    const dirtySet = Object.assign(new Set(["products"]), { extra: true });
+    const dirtyMap = Object.assign(
+      new Map([
+        ["table", "products"],
+        ["column", "price"],
+      ]),
+      { extra: true },
+    );
+    const sparseConds: unknown[] = [];
+    sparseConds[1] = { column: "id", operator: "=", value: 1 };
+    const cyclicPayload: Record<string, unknown> = {
+      table: "products",
+      column: "price",
+    };
+    cyclicPayload["conditions"] = cyclicPayload;
     const ownProto: Record<string, unknown> = {
       table: "products",
       column: "price",
@@ -716,23 +777,69 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
       enumerable: true,
       configurable: true,
     });
+    const ctorPayload = {
+      table: "products",
+      column: "price",
+      constructor: "polluted",
+    };
+    const prototypePayload = {
+      table: "products",
+      column: "price",
+      prototype: "polluted",
+    };
     const symPayload = { table: "products", column: "price", [Symbol("k")]: 1 };
 
-    for (const dirty of [
-      new Date(),
-      { table: "products", column: "price", selectColumns: dirtyArr },
-      ownProto,
-      symPayload,
-    ]) {
-      const directErr = await directTools.get("sqlite_stats_top_n")?.(dirty);
-      const cmErr = await cmTools.get("sqlite_stats_top_n")?.(dirty);
-      expect(isRecord(directErr) && directErr["success"]).toBe(false);
-      expect(isRecord(directErr) ? directErr["code"] : "").toBe(
-        "VALIDATION_ERROR",
-      );
-      expect(isRecord(cmErr) && cmErr["success"]).toBe(false);
-      expect(isRecord(cmErr) ? cmErr["code"] : "").toBe("VALIDATION_ERROR");
+    for (const toolName of [
+      "sqlite_stats_top_n",
+      "sqlite_stats_distinct",
+    ] as const) {
+      for (const dirty of [
+        new Date(),
+        Object.create({ table: "products", column: "price" }),
+        new Error("boom"),
+        new URL("https://example.com"),
+        dirtySet,
+        dirtyMap,
+        { table: "products", column: "price", conditions: sparseConds },
+        cyclicPayload,
+        ownProto,
+        ctorPayload,
+        prototypePayload,
+        symPayload,
+      ]) {
+        const directErr = await directTools.get(toolName)?.(dirty);
+        const cmErr = await cmTools.get(toolName)?.(dirty);
+        expect(isRecord(directErr) && directErr["success"]).toBe(false);
+        expect(isRecord(directErr) ? directErr["code"] : "").toBe(
+          "VALIDATION_ERROR",
+        );
+        expect(
+          isRecord(directErr) ? String(directErr["error"] ?? "") : "",
+        ).not.toContain("received symbol");
+        expect(isRecord(cmErr) && cmErr["success"]).toBe(false);
+        expect(isRecord(cmErr) ? cmErr["code"] : "").toBe("VALIDATION_ERROR");
+        expect(
+          isRecord(cmErr) ? String(cmErr["error"] ?? "") : "",
+        ).not.toContain("received symbol");
+      }
     }
+
+    const dirtySelectCols = {
+      table: "products",
+      column: "price",
+      selectColumns: dirtyArr,
+    };
+    const directSelErr = await directTools.get("sqlite_stats_top_n")?.(
+      dirtySelectCols,
+    );
+    const cmSelErr = await cmTools.get("sqlite_stats_top_n")?.(dirtySelectCols);
+    expect(isRecord(directSelErr) ? directSelErr["code"] : "").toBe(
+      "VALIDATION_ERROR",
+    );
+    expect(isRecord(cmSelErr) ? cmSelErr["code"] : "").toBe("VALIDATION_ERROR");
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
   });
 });
 

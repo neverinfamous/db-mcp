@@ -42,6 +42,12 @@ function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
     node["type"] === "null",
     `Schema node at ${path} must not allow null type`,
   ).toBe(false);
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Schema node at ${path} must not include null type`,
+    ).toBe(false);
+  }
   for (const [key, value] of Object.entries(node)) {
     assertNoDefaultOrNullSchema(value, `${path}.${key}`);
   }
@@ -308,6 +314,57 @@ describe("Stats Tools Part 4 (Dual Schema & Preprocess Contract)", () => {
       limit: 15,
       whereClause: "price > 0",
     });
+
+    // Blank canonical fields are not overridden by aliases in Direct MCP
+    for (const blankOverrideTopN of [
+      { table: "   ", tableName: "sales", column: "price" },
+      { table: "sales", column: "   ", col: "price" },
+      { table: "sales", column: "price", orderDirection: "   ", direction: "asc" },
+    ]) {
+      expect(TopNValidationSchema.safeParse(blankOverrideTopN).success).toBe(
+        false,
+      );
+    }
+    for (const blankOverrideDistinct of [
+      { table: "   ", tableName: "sales", column: "category" },
+      { table: "sales", column: "   ", col: "category" },
+    ]) {
+      expect(
+        DistinctValuesValidationSchema.safeParse(blankOverrideDistinct).success,
+      ).toBe(false);
+    }
+    expect(
+      TopNValidationSchema.parse({
+        table: "sales",
+        column: "price",
+        schema: "   ",
+        db: "main",
+      }).schema,
+    ).toBe("   ");
+    expect(
+      DistinctValuesValidationSchema.parse({
+        table: "sales",
+        column: "category",
+        schema: "   ",
+        db: "main",
+      }).schema,
+    ).toBe("   ");
+
+    // Registration schemas reject Map/Set conditions directly
+    expect(
+      TopNSchema.safeParse({
+        table: "sales",
+        column: "price",
+        conditions: new Map([["id", 1]]),
+      }).success,
+    ).toBe(false);
+    expect(
+      DistinctValuesSchema.safeParse({
+        table: "sales",
+        column: "category",
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      }).success,
+    ).toBe(false);
   });
 
   it("should reject boundary violations, unknown keys, dirty containers, prototype keys, Symbols, and non-plain JS objects in both modes", () => {
@@ -326,6 +383,7 @@ describe("Stats Tools Part 4 (Dual Schema & Preprocess Contract)", () => {
       column = "price";
     }
     const dirtyArr = Object.assign(["id"], { extra: true });
+    const dirtySet = Object.assign(new Set(["sales", "price"]), { extra: true });
     const dirtyMap = Object.assign(
       new Map<string, unknown>([
         ["table", "sales"],
@@ -333,6 +391,25 @@ describe("Stats Tools Part 4 (Dual Schema & Preprocess Contract)", () => {
       ]),
       { extra: true },
     );
+    const sparseCols: unknown[] = [];
+    sparseCols[1] = "id";
+    const sparseConds: unknown[] = [];
+    sparseConds[1] = { column: "id", operator: "=", value: 1 };
+    const cyclicObj: Record<string, unknown> = {
+      table: "sales",
+      column: "price",
+    };
+    cyclicObj["conditions"] = cyclicObj;
+    const ctorObj = {
+      table: "sales",
+      column: "price",
+      constructor: "polluted",
+    };
+    const prototypeObj = {
+      table: "sales",
+      column: "price",
+      prototype: "polluted",
+    };
 
     for (const badTopN of [
       {},
@@ -358,20 +435,39 @@ describe("Stats Tools Part 4 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", column: "price", selectColumns: [new Date()] },
       symKeyObj,
       ownProtoObj,
+      ctorObj,
+      prototypeObj,
+      cyclicObj,
       new CustomBox(),
+      Object.create({ table: "sales", column: "price" }),
+      new Error("boom"),
+      new URL("https://example.com"),
       { table: "sales", column: "price", selectColumns: dirtyArr },
+      { table: "sales", column: "price", selectColumns: sparseCols },
+      { table: "sales", column: "price", conditions: sparseConds },
+      dirtySet,
       dirtyMap,
       [Symbol("bad")],
     ]) {
       const label = Array.isArray(badTopN) ? "[array]" : String(badTopN);
+      const directRes = TopNValidationSchema.safeParse(badTopN);
       expect(
-        TopNValidationSchema.safeParse(badTopN).success,
+        directRes.success,
         `Expected TopNValidationSchema to reject ${label}`,
       ).toBe(false);
+      if (!directRes.success) {
+        const msg = directRes.error.issues.map((i) => i.message).join("; ");
+        expect(msg).not.toContain("received symbol");
+      }
+      const cmRes = TopNCodeModeValidationSchema.safeParse(badTopN);
       expect(
-        TopNCodeModeValidationSchema.safeParse(badTopN).success,
+        cmRes.success,
         `Expected TopNCodeModeValidationSchema to reject ${label}`,
       ).toBe(false);
+      if (!cmRes.success) {
+        const msg = cmRes.error.issues.map((i) => i.message).join("; ");
+        expect(msg).not.toContain("received symbol");
+      }
     }
 
     expect(
@@ -379,6 +475,20 @@ describe("Stats Tools Part 4 (Dual Schema & Preprocess Contract)", () => {
         table: "sales",
         column: "price",
         unexpectedKey: 1,
+      }).success,
+    ).toBe(false);
+    expect(
+      TopNSchema.safeParse({
+        table: "sales",
+        column: "price",
+        selectColumns: dirtyArr,
+      }).success,
+    ).toBe(false);
+    expect(
+      TopNSchema.safeParse({
+        table: "sales",
+        column: "price",
+        selectColumns: sparseCols,
       }).success,
     ).toBe(false);
 
@@ -414,19 +524,38 @@ describe("Stats Tools Part 4 (Dual Schema & Preprocess Contract)", () => {
       [new Date()],
       { table: "sales", column: "category", conditions: new Date() },
       { table: "sales", column: "category", filter: new Uint8Array([1]) },
+      { table: "sales", column: "category", conditions: sparseConds },
       distinctSym,
       distinctProto,
+      ctorObj,
+      prototypeObj,
+      cyclicObj,
       new CustomBox(),
+      Object.create({ table: "sales", column: "category" }),
+      new Error("boom"),
+      new URL("https://example.com"),
+      dirtySet,
       dirtyMap,
     ]) {
+      const directRes = DistinctValuesValidationSchema.safeParse(badDistinct);
       expect(
-        DistinctValuesValidationSchema.safeParse(badDistinct).success,
+        directRes.success,
         `Expected DistinctValuesValidationSchema to reject ${String(badDistinct)}`,
       ).toBe(false);
+      if (!directRes.success) {
+        const msg = directRes.error.issues.map((i) => i.message).join("; ");
+        expect(msg).not.toContain("received symbol");
+      }
+      const cmRes =
+        DistinctValuesCodeModeValidationSchema.safeParse(badDistinct);
       expect(
-        DistinctValuesCodeModeValidationSchema.safeParse(badDistinct).success,
+        cmRes.success,
         `Expected DistinctValuesCodeModeValidationSchema to reject ${String(badDistinct)}`,
       ).toBe(false);
+      if (!cmRes.success) {
+        const msg = cmRes.error.issues.map((i) => i.message).join("; ");
+        expect(msg).not.toContain("received symbol");
+      }
     }
 
     expect(
@@ -436,5 +565,25 @@ describe("Stats Tools Part 4 (Dual Schema & Preprocess Contract)", () => {
         unexpectedKey: 1,
       }).success,
     ).toBe(false);
+
+    // Shared (non-cyclic) DAG condition references remain valid
+    const sharedCond = { column: "id", operator: "=", value: 1 };
+    expect(
+      TopNValidationSchema.safeParse({
+        table: "sales",
+        column: "price",
+        conditions: [sharedCond, sharedCond],
+      }).success,
+    ).toBe(true);
+    expect(
+      DistinctValuesValidationSchema.safeParse({
+        table: "sales",
+        column: "category",
+        conditions: [sharedCond, sharedCond],
+      }).success,
+    ).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
   });
 });
