@@ -65,11 +65,35 @@ export const isNonPlainObject = (val: unknown): boolean =>
   val instanceof ArrayBuffer ||
   Object.prototype.toString.call(val) === "[object ArrayBuffer]";
 
-export const isSetLike = (v: unknown): v is Iterable<unknown> =>
-  v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
+export const isSetLike = (v: unknown): v is Iterable<unknown> => {
+  if (v instanceof Set) {
+    return true;
+  }
+  if (typeof v !== "object" || v === null) {
+    return false;
+  }
+  try {
+    Set.prototype.values.call(v);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
-export const isMapLike = (v: unknown): v is Map<unknown, unknown> =>
-  v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
+export const isMapLike = (v: unknown): v is Map<unknown, unknown> => {
+  if (v instanceof Map) {
+    return true;
+  }
+  if (typeof v !== "object" || v === null) {
+    return false;
+  }
+  try {
+    Map.prototype.entries.call(v);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export const mapToRecord = (
   m: Map<unknown, unknown>,

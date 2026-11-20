@@ -1,5 +1,9 @@
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import {
   coerceBoolean,
   isMapLike,
   isNonPlainObject,
@@ -7,6 +11,11 @@ import {
   mapToRecord,
   stripNullFields,
 } from "./tables-preprocess.js";
+
+export const INVALID_COLUMN_INPUT = Symbol.for(
+  "db-mcp.invalid-column-input",
+);
+export const INVALID_FK_INPUT = Symbol.for("db-mcp.invalid-fk-input");
 
 const COLUMN_ALIAS_MAP: Record<string, string> = {
   col: "name",
@@ -46,8 +55,11 @@ const FK_ALIAS_MAP: Record<string, string> = {
 };
 
 export const preprocessCreateColumn = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-column-input");
+  if (
+    isNonPlainObject(val) ||
+    (!isMapLike(val) && (!isPlainZeroArgObject(val) || !isRecord(val)))
+  ) {
+    return INVALID_COLUMN_INPUT;
   }
   const normalizedVal = isMapLike(val) ? mapToRecord(val) : val;
   const resolved = resolveAliasesMoved(normalizedVal, COLUMN_ALIAS_MAP);
@@ -130,8 +142,11 @@ export const normalizeFkAction = (val: unknown): unknown => {
 };
 
 export const preprocessCreateForeignKey = (val: unknown): unknown => {
-  if (isNonPlainObject(val)) {
-    return Symbol.for("db-mcp.invalid-fk-input");
+  if (
+    isNonPlainObject(val) ||
+    (!isMapLike(val) && (!isPlainZeroArgObject(val) || !isRecord(val)))
+  ) {
+    return INVALID_FK_INPUT;
   }
   const normalizedVal = isMapLike(val) ? mapToRecord(val) : val;
   if (
@@ -139,7 +154,7 @@ export const preprocessCreateForeignKey = (val: unknown): unknown => {
     normalizedVal !== null &&
     !Array.isArray(normalizedVal)
   ) {
-    const rawRec = normalizedVal as Record<string, unknown>;
+    const rawRec = normalizedVal;
     if (
       rawRec["targetTable"] === undefined &&
       rawRec["referencesTable"] === undefined &&

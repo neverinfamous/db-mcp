@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   isPlainZeroArgObject,
@@ -261,60 +262,106 @@ export const ListTablesSchema = z
   })
   .strict();
 
+const LIST_TABLES_SEARCH_ALIASES = [
+  "pattern",
+  "filter",
+  "like",
+  "query",
+  "name",
+  "table",
+  "tableName",
+  "tbl",
+] as const;
+
+function isBlankSearchVal(val: unknown): boolean {
+  if (typeof val !== "string") {
+    return false;
+  }
+  const trimmed = val.trim();
+  return trimmed === "" || trimmed === '""' || trimmed === "''";
+}
+
+function rejectBlankListTablesSearchOverride(
+  data: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void {
+  if (!isBlankSearchVal(data["search"])) {
+    return;
+  }
+  if (LIST_TABLES_SEARCH_ALIASES.some((k) => data[k] !== undefined)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["search"],
+      message: "Search cannot be empty when a search alias is provided",
+    });
+  }
+}
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_list_tables`. */
+export const ListTablesDirectPostPreprocessSchema = ListTablesSchema.extend({
+  excludeSystemTables: z
+    .preprocess(nullToUndefined, z.boolean().optional().default(true))
+    .describe(
+      "Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)",
+    ),
+  limit: z
+    .preprocess(
+      nullToUndefined,
+      z.number().int().min(1).max(1000).optional().default(100),
+    )
+    .describe("Maximum number of tables to return"),
+  offset: z
+    .preprocess(nullToUndefined, z.number().int().min(0).optional().default(0))
+    .describe("Offset for pagination"),
+})
+  .strict()
+  .superRefine(rejectBlankListTablesSearchOverride);
+
 /** Direct MCP handler validation schema for `sqlite_list_tables`. */
-export const ListTablesValidationSchema = z.preprocess(
+export const ListTablesValidationSchema = buildValidatedPreprocessSchema(
   preprocessListTablesDirectParams,
-  ListTablesSchema.extend({
-    excludeSystemTables: z
-      .preprocess(nullToUndefined, z.boolean().optional().default(true))
-      .describe(
-        "Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)",
-      ),
-    limit: z
-      .preprocess(
-        nullToUndefined,
-        z.number().int().min(1).max(1000).optional().default(100),
-      )
-      .describe("Maximum number of tables to return"),
-    offset: z
-      .preprocess(nullToUndefined, z.number().int().min(0).optional().default(0))
-      .describe("Offset for pagination"),
-  }).strict(),
+  INVALID_LIST_TABLES_INPUT,
+  ListTablesDirectPostPreprocessSchema,
 );
 
+/** Canonical Code Mode post-preprocessing schema for `sqlite_list_tables`. */
+export const ListTablesCodeModePostPreprocessSchema = ListTablesSchema.extend({
+  excludeSystemTables: z
+    .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
+    .describe(
+      "Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)",
+    ),
+  excludeSystem: z
+    .preprocess(coerceNullBoolean, z.boolean().optional())
+    .describe("Alias for excludeSystemTables"),
+  includeSystemTables: z
+    .preprocess(coerceNullBoolean, z.boolean().optional())
+    .describe(
+      "Include SpatiaLite system tables (inverted alias for excludeSystemTables)",
+    ),
+  includeSystem: z
+    .preprocess(coerceNullBoolean, z.boolean().optional())
+    .describe("Inverted alias for excludeSystemTables"),
+  limit: z
+    .preprocess(
+      coerceNullDecimalNumber,
+      z.number().int().min(1).max(1000).optional().default(100),
+    )
+    .describe("Maximum number of tables to return"),
+  offset: z
+    .preprocess(
+      coerceNullDecimalNumber,
+      z.number().int().min(0).optional().default(0),
+    )
+    .describe("Offset for pagination"),
+}).strict();
+
 /** Code Mode handler validation schema for `sqlite_list_tables`. */
-export const ListTablesCodeModeValidationSchema = z.preprocess(
-  preprocessListTablesInput,
-  ListTablesSchema.extend({
-    excludeSystemTables: z
-      .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
-      .describe(
-        "Exclude SpatiaLite system tables (geometry_columns, spatial_ref_sys, etc.)",
-      ),
-    excludeSystem: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Alias for excludeSystemTables"),
-    includeSystemTables: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe(
-        "Include SpatiaLite system tables (inverted alias for excludeSystemTables)",
-      ),
-    includeSystem: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Inverted alias for excludeSystemTables"),
-    limit: z
-      .preprocess(
-        coerceNullDecimalNumber,
-        z.number().int().min(1).max(1000).optional().default(100),
-      )
-      .describe("Maximum number of tables to return"),
-    offset: z
-      .preprocess(
-        coerceNullDecimalNumber,
-        z.number().int().min(0).optional().default(0),
-      )
-      .describe("Offset for pagination"),
-  }).strict(),
-);
+export const ListTablesCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessListTablesInput,
+    INVALID_LIST_TABLES_INPUT,
+    ListTablesCodeModePostPreprocessSchema,
+  );
 
 export type ListTablesInput = z.infer<typeof ListTablesValidationSchema>;

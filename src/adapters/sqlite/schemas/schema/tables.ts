@@ -1,7 +1,9 @@
 export {
   CreateTableOutputSchema,
   CreateTableSchema,
+  CreateTableDirectPostPreprocessSchema,
   CreateTableValidationSchema,
+  CreateTableCodeModePostPreprocessSchema,
   CreateTableCodeModeValidationSchema,
   type CreateTableInput,
 } from "./tables-create.js";
@@ -16,7 +18,9 @@ export {
   DropTableValidationSchema,
   DropTableCodeModeValidationSchema,
   ListTablesSchema,
+  ListTablesDirectPostPreprocessSchema,
   ListTablesValidationSchema,
+  ListTablesCodeModePostPreprocessSchema,
   ListTablesCodeModeValidationSchema,
   unwrapDescribeTableParams,
   unwrapDropTableParams,

@@ -31,7 +31,9 @@ import {
 import {
   ListTablesOutputSchema,
   ListTablesSchema,
+  ListTablesDirectPostPreprocessSchema,
   ListTablesValidationSchema,
+  ListTablesCodeModePostPreprocessSchema,
   ListTablesCodeModeValidationSchema,
   coerceDecimalNumber,
   coerceNullDecimalNumber,
@@ -42,7 +44,9 @@ import {
 export {
   ListTablesOutputSchema,
   ListTablesSchema,
+  ListTablesDirectPostPreprocessSchema,
   ListTablesValidationSchema,
+  ListTablesCodeModePostPreprocessSchema,
   ListTablesCodeModeValidationSchema,
   coerceDecimalNumber,
   coerceNullDecimalNumber,

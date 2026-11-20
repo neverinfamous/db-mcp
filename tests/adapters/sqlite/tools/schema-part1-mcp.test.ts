@@ -18,9 +18,15 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   CreateTableSchema,
+  CreateTableDirectPostPreprocessSchema,
   CreateTableValidationSchema,
+  CreateTableCodeModePostPreprocessSchema,
+  CreateTableCodeModeValidationSchema,
   ListTablesSchema,
+  ListTablesDirectPostPreprocessSchema,
   ListTablesValidationSchema,
+  ListTablesCodeModePostPreprocessSchema,
+  ListTablesCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
 import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
@@ -153,7 +159,13 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
 
   it("should expose full MCP JSON Schema properties, nested item descriptions, and additionalProperties: false", async () => {
     expect(CreateTableSchema._zod.def.type).toBe("object");
+    expect(CreateTableDirectPostPreprocessSchema._zod.def.type).toBe("object");
+    expect(CreateTableCodeModePostPreprocessSchema._zod.def.type).toBe(
+      "object",
+    );
     expect(ListTablesSchema._zod.def.type).toBe("object");
+    expect(ListTablesDirectPostPreprocessSchema._zod.def.type).toBe("object");
+    expect(ListTablesCodeModePostPreprocessSchema._zod.def.type).toBe("object");
 
     const createJsonSchema = z.toJSONSchema(CreateTableSchema, { io: "input" });
     assertNoDefaultOrNullSchema(createJsonSchema);
@@ -812,9 +824,11 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
         const res = (await directTools.get(toolName)?.(badObj)) as {
           success: boolean;
           code?: string;
+          error?: string;
         };
         expect(res.success).toBe(false);
         expect(res.code).toBe("VALIDATION_ERROR");
+        expect(res.error ?? "").not.toMatch(/received symbol/i);
       }
     }
 
@@ -822,9 +836,10 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
       const res = (await directTools.get("sqlite_create_table")?.({
         table: "bad_def_obj",
         columns: [{ name: "id", type: "INTEGER", defaultValue: badDef }],
-      })) as { success: boolean; code?: string };
+      })) as { success: boolean; code?: string; error?: string };
       expect(res.success).toBe(false);
       expect(res.code).toBe("VALIDATION_ERROR");
+      expect(res.error ?? "").not.toMatch(/received symbol/i);
     }
 
     // Code Mode retains full flexibility while still blocking dirty/proto inputs
@@ -857,19 +872,226 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
       const r1 = (await createDef?.handler(dirtyCm, {
         scopes: ["read", "write", "admin"],
         isCodeMode: true,
-      } as never)) as { success: boolean; code?: string };
+      } as never)) as { success: boolean; code?: string; error?: string };
       expect(r1.success).toBe(false);
       expect(r1.code).toBe("VALIDATION_ERROR");
+      expect(r1.error ?? "").not.toMatch(/received symbol/i);
       const r2 = (await listDef?.handler(dirtyCm, {
         scopes: ["read", "write", "admin"],
         isCodeMode: true,
-      } as never)) as { success: boolean; code?: string };
+      } as never)) as { success: boolean; code?: string; error?: string };
       expect(r2.success).toBe(false);
       expect(r2.code).toBe("VALIDATION_ERROR");
+      expect(r2.error ?? "").not.toMatch(/received symbol/i);
     }
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
       undefined,
     );
+  });
+
+  it("rejects cycles, sparse arrays, own constructor/prototype keys, spoofed containers, NaN, and blank canonical overrides without symbol leaks", async () => {
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["self"] = cyclicObj;
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("search", cyclicMap);
+    const sparseArr = new Array<unknown>(2);
+    const nonEnumCtor: Record<string, unknown> = { limit: 2 };
+    Object.defineProperty(nonEnumCtor, "constructor", { value: "bad" });
+    const nonEnumProto: Record<string, unknown> = { limit: 2 };
+    Object.defineProperty(nonEnumProto, "prototype", { value: "bad" });
+    const spoofedMap = Object.create({
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["search", "parent_%"];
+      },
+    }) as unknown;
+    const spoofedSet = Object.create({
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield "main";
+      },
+    }) as unknown;
+
+    for (const badInput of [
+      cyclicArr,
+      cyclicObj,
+      cyclicSet,
+      cyclicMap,
+      sparseArr,
+      nonEnumCtor,
+      nonEnumProto,
+      spoofedMap,
+      spoofedSet,
+      { limit: Number.NaN },
+      { limit: Number.POSITIVE_INFINITY },
+      { limit: 2n },
+      { search: { nested: Number.NaN } },
+    ]) {
+      const listDirect = (await directTools.get("sqlite_list_tables")?.(
+        badInput,
+      )) as { success: boolean; code?: string; error?: string };
+      expect(listDirect.success).toBe(false);
+      expect(listDirect.code).toBe("VALIDATION_ERROR");
+      expect(listDirect.error ?? "").not.toMatch(/received symbol/i);
+
+      const listCm = ListTablesCodeModeValidationSchema.safeParse(badInput);
+      if (!listCm.success) {
+        expect(
+          listCm.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Code Mode specifically must reject cyclic, sparse, spoofed, and non-plain column/FK inputs cleanly
+    const listDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_list_tables");
+    const createDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_create_table");
+    for (const badCmOnly of [
+      cyclicArr,
+      cyclicObj,
+      cyclicSet,
+      cyclicMap,
+      sparseArr,
+      nonEnumCtor,
+      nonEnumProto,
+      spoofedMap,
+      spoofedSet,
+      { limit: Number.NaN },
+    ]) {
+      const cmListRes = (await listDef?.handler(badCmOnly, {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never)) as { success: boolean; code?: string; error?: string };
+      expect(cmListRes.success).toBe(false);
+      expect(cmListRes.code).toBe("VALIDATION_ERROR");
+      expect(cmListRes.error ?? "").not.toMatch(/received symbol/i);
+
+      const cmCreateRes = (await createDef?.handler(badCmOnly, {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never)) as { success: boolean; code?: string; error?: string };
+      expect(cmCreateRes.success).toBe(false);
+      expect(cmCreateRes.code).toBe("VALIDATION_ERROR");
+      expect(cmCreateRes.error ?? "").not.toMatch(/received symbol/i);
+    }
+
+    const badColCm = CreateTableCodeModeValidationSchema.safeParse({
+      table: "cm_bad_col",
+      columns: [new Date()],
+    });
+    expect(badColCm.success).toBe(false);
+    if (!badColCm.success) {
+      expect(
+        badColCm.error.issues.map((i) => i.message).join("; "),
+      ).not.toMatch(/received symbol/i);
+    }
+
+    const badFkCm = CreateTableCodeModeValidationSchema.safeParse({
+      table: "cm_bad_fk",
+      columns: [{ name: "id", type: "INTEGER" }],
+      foreignKeys: [new Date()],
+    });
+    expect(badFkCm.success).toBe(false);
+    if (!badFkCm.success) {
+      expect(
+        badFkCm.error.issues.map((i) => i.message).join("; "),
+      ).not.toMatch(/received symbol/i);
+    }
+
+    // Shared non-cyclic DAG object in defaultValue must still pass
+    const sharedDefault = { ok: true };
+    const dagCreate = (await directTools.get("sqlite_create_table")?.({
+      table: "dag_default_tbl",
+      columns: [
+        { name: "a", type: "TEXT", defaultValue: sharedDefault },
+        { name: "b", type: "TEXT", defaultValue: sharedDefault },
+      ],
+    })) as { success: boolean };
+    expect(dagCreate.success).toBe(true);
+
+    // Nested NaN in defaultValue must be rejected cleanly
+    const nanNested = (await directTools.get("sqlite_create_table")?.({
+      table: "bad_nested_nan",
+      columns: [
+        { name: "a", type: "TEXT", defaultValue: { nested: Number.NaN } },
+      ],
+    })) as { success: boolean; code?: string; error?: string };
+    expect(nanNested.success).toBe(false);
+    expect(nanNested.code).toBe("VALIDATION_ERROR");
+    expect(nanNested.error ?? "").not.toMatch(/received symbol/i);
+
+    // Blank canonical overrides must be rejected in Direct MCP (both wire and direct handler)
+    for (const blankCreate of [
+      {
+        table: "",
+        tableName: "blank_canon_create",
+        columns: [{ name: "id", type: "INTEGER" }],
+      },
+      {
+        table: '""',
+        tableName: "blank_quoted_canon_create",
+        columns: [{ name: "id", type: "INTEGER" }],
+      },
+      {
+        table: "blank_schema_canon_create",
+        schema: "",
+        database: "temp",
+        columns: [{ name: "id", type: "INTEGER" }],
+      },
+      {
+        table: "blank_quoted_schema_canon_create",
+        schema: '""',
+        database: "temp",
+        columns: [{ name: "id", type: "INTEGER" }],
+      },
+    ]) {
+      const mcpRes = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_create_table",
+          arguments: blankCreate,
+        }),
+      );
+      expect(mcpRes["success"], JSON.stringify(blankCreate)).toBe(false);
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+
+      const directRes = (await directTools.get("sqlite_create_table")?.(
+        blankCreate,
+      )) as { success: boolean; code?: string };
+      expect(directRes.success).toBe(false);
+      expect(directRes.code).toBe("VALIDATION_ERROR");
+    }
+
+    for (const blankList of [
+      { schema: "", database: "temp" },
+      { schema: '""', database: "temp" },
+      { search: "", pattern: "parent_%" },
+      { search: '""', filter: "parent_%" },
+      { pattern: "", like: "parent_%" },
+    ]) {
+      const mcpRes = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_list_tables",
+          arguments: blankList,
+        }),
+      );
+      expect(mcpRes["success"], JSON.stringify(blankList)).toBe(false);
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+
+      const directRes = (await directTools.get("sqlite_list_tables")?.(
+        blankList,
+      )) as { success: boolean; code?: string };
+      expect(directRes.success).toBe(false);
+      expect(directRes.code).toBe("VALIDATION_ERROR");
+    }
+    expect(CreateTableValidationSchema.safeParse(null).success).toBe(false);
+    expect(ListTablesValidationSchema.safeParse(null).success).toBe(false);
   });
 });
 

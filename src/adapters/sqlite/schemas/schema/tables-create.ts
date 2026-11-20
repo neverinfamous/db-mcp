@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
   coerceBoolean,
@@ -9,8 +10,13 @@ import {
   unwrapCreateTableParams,
   preprocessCreateTableInput,
 } from "./tables-preprocess.js";
-import { preprocessCreateTableDirectParams } from "./tables-direct-preprocess.js";
 import {
+  INVALID_CREATE_TABLE_INPUT,
+  preprocessCreateTableDirectParams,
+} from "./tables-direct-preprocess.js";
+import {
+  INVALID_COLUMN_INPUT,
+  INVALID_FK_INPUT,
   coerceCheckConstraintsField,
   coerceColumnsField,
   coerceForeignKeysField,
@@ -118,8 +124,9 @@ const CreateTableColumnDirectSchema = z
   })
   .strict();
 
-const CreateTableColumnCodeModeSchema = z.preprocess(
+const CreateTableColumnCodeModeSchema = buildValidatedPreprocessSchema(
   preprocessCreateColumn,
+  INVALID_COLUMN_INPUT,
   z
     .object({
       ...CreateTableColumnRegBaseShape,
@@ -141,6 +148,7 @@ const CreateTableColumnCodeModeSchema = z.preprocess(
         .describe("Add a column-level UNIQUE constraint (default: false)"),
     })
     .strict(),
+  "Invalid column definition: expected a plain object",
 );
 
 const FkActionEnum = z.enum([
@@ -167,8 +175,9 @@ const CreateTableForeignKeyRegSchema = z
   })
   .strict();
 
-const CreateTableForeignKeyCodeModeSchema = z.preprocess(
+const CreateTableForeignKeyCodeModeSchema = buildValidatedPreprocessSchema(
   preprocessCreateForeignKey,
+  INVALID_FK_INPUT,
   z
     .object({
       column: z.string().min(1).describe("Local column name"),
@@ -184,6 +193,7 @@ const CreateTableForeignKeyCodeModeSchema = z.preprocess(
         .describe("Referential action on parent key UPDATE"),
     })
     .strict(),
+  "Invalid foreign key definition: expected a plain object",
 );
 
 const validatePkExclusivity = (data: {
@@ -284,9 +294,8 @@ export const CreateTableSchema = CreateTableBaseObjectSchema.refine(
   PK_EXCLUSIVITY_ERROR,
 );
 
-/** Direct MCP handler validation schema for `sqlite_create_table`. */
-export const CreateTableValidationSchema = z.preprocess(
-  preprocessCreateTableDirectParams,
+/** Strict Direct MCP post-preprocessing schema for `sqlite_create_table`. */
+export const CreateTableDirectPostPreprocessSchema =
   CreateTableBaseObjectSchema.extend({
     table: z
       .string()
@@ -313,12 +322,17 @@ export const CreateTableValidationSchema = z.preprocess(
       .describe("Create a WITHOUT ROWID table"),
   })
     .strict()
-    .refine(validatePkExclusivity, PK_EXCLUSIVITY_ERROR),
+    .refine(validatePkExclusivity, PK_EXCLUSIVITY_ERROR);
+
+/** Direct MCP handler validation schema for `sqlite_create_table`. */
+export const CreateTableValidationSchema = buildValidatedPreprocessSchema(
+  preprocessCreateTableDirectParams,
+  INVALID_CREATE_TABLE_INPUT,
+  CreateTableDirectPostPreprocessSchema,
 );
 
-/** Code Mode handler validation schema for `sqlite_create_table`. */
-export const CreateTableCodeModeValidationSchema = z.preprocess(
-  preprocessCreateTableInput,
+/** Canonical Code Mode post-preprocessing schema for `sqlite_create_table`. */
+export const CreateTableCodeModePostPreprocessSchema =
   CreateTableBaseObjectSchema.extend({
     table: z
       .string()
@@ -372,7 +386,14 @@ export const CreateTableCodeModeValidationSchema = z.preprocess(
       .describe("Create a WITHOUT ROWID table"),
   })
     .strict()
-    .refine(validatePkExclusivity, PK_EXCLUSIVITY_ERROR),
-);
+    .refine(validatePkExclusivity, PK_EXCLUSIVITY_ERROR);
+
+/** Code Mode handler validation schema for `sqlite_create_table`. */
+export const CreateTableCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessCreateTableInput,
+    INVALID_CREATE_TABLE_INPUT,
+    CreateTableCodeModePostPreprocessSchema,
+  );
 
 export type CreateTableInput = z.infer<typeof CreateTableValidationSchema>;
