@@ -684,4 +684,66 @@ describe("Text Part 1 — Strict Boundaries & Non-Plain Object Rejections", () =
       }).success,
     ).toBe(true);
   });
+
+  it("never leaks 'received symbol' on sentinel rejections and rejects cycles, sparse arrays, and own constructor/prototype keys", () => {
+    const schemas = [
+      RegexExtractValidationSchema,
+      RegexMatchValidationSchema,
+      RegexExtractCodeModeValidationSchema,
+      RegexMatchCodeModeValidationSchema,
+    ] as const;
+
+    const cyclic: Record<string, unknown> = {
+      table: "test_users",
+      column: "email",
+      pattern: "a",
+    };
+    cyclic["conditions"] = cyclic;
+
+    const sparseConditions: unknown[] = [];
+    sparseConditions[1] = { column: "id", operator: "=", value: 1 };
+
+    const ownConstructor = Object.defineProperty(
+      { table: "test_users", column: "email", pattern: "a" },
+      "constructor",
+      { value: {}, enumerable: true, configurable: true },
+    );
+    const ownPrototype = Object.defineProperty(
+      { table: "test_users", column: "email", pattern: "a" },
+      "prototype",
+      { value: {}, enumerable: true, configurable: true },
+    );
+
+    for (const schema of schemas) {
+      for (const dirty of [
+        new Date(),
+        cyclic,
+        {
+          table: "test_users",
+          column: "email",
+          pattern: "a",
+          conditions: sparseConditions,
+        },
+        ownConstructor,
+        ownPrototype,
+      ]) {
+        const res = schema.safeParse(dirty);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toMatch(/received symbol/i);
+        }
+      }
+
+      // Shared acyclic references remain valid
+      const sharedCond = { column: "id", operator: "=", value: 1 };
+      const sharedRes = schema.safeParse({
+        table: "test_users",
+        column: "email",
+        pattern: "a",
+        conditions: [sharedCond, sharedCond],
+      });
+      expect(sharedRes.success).toBe(true);
+    }
+  });
 });

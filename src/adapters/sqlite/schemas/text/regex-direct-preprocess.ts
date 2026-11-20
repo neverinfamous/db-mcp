@@ -17,6 +17,10 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import {
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasForbiddenCoreOwnKeys,
+} from "../core/queries-direct-preprocess.js";
 import { normalizeConditions } from "../where.js";
 
 /** [INVARIANT] Sentinel returned when non-plain JS objects or dirty inputs appear. */
@@ -31,94 +35,95 @@ const isSetInstance = (val: unknown): val is Iterable<unknown> =>
 const isMapInstance = (val: unknown): val is Map<unknown, unknown> =>
   val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
 
-const hasOwnProto = (val: object): boolean =>
-  Object.hasOwn(val, "__proto__") ||
-  Object.getOwnPropertyNames(val).includes("__proto__");
-
 function isInvalidMapKey(key: unknown): boolean {
   return (
     typeof key === "symbol" ||
     typeof key === "function" ||
     (typeof key === "object" && key !== null) ||
-    key === "__proto__"
+    FORBIDDEN_CORE_OWN_KEYS.has(String(key))
   );
 }
 
 /**
- * Recursively reject Symbols, functions, own `__proto__`, non-plain objects
- * (`Date`, `RegExp`, TypedArrays, `ArrayBuffer`, `Error`, `URL`, etc.),
- * dirty arrays, and `Set`/`Map` containers when `allowContainers` is false.
+ * Recursively reject Symbols, functions, own `__proto__`/`constructor`/`prototype`,
+ * cycles (`WeakSet`), sparse arrays, non-plain objects (`Date`, `RegExp`, TypedArrays,
+ * `ArrayBuffer`, `Error`, `URL`, etc.), dirty arrays, and `Set`/`Map` containers
+ * when `allowContainers` is false.
  */
 export function hasDeepDirtyRegexValue(
   val: unknown,
   allowContainers: boolean,
-  seen = new Set<unknown>(),
+  seen = new WeakSet(),
 ): boolean {
-  if (val === null || val === undefined) {
-    return false;
-  }
-  if (typeof val === "symbol" || typeof val === "function") {
-    return true;
-  }
-  if (typeof val !== "object") {
-    return false;
-  }
-  if (seen.has(val)) {
-    return false;
-  }
-  seen.add(val);
-  if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
-    return true;
-  }
+  if (val === null || val === undefined) return false;
+  if (typeof val === "symbol" || typeof val === "function") return true;
+  if (typeof val !== "object") return false;
+  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) return true;
   if (Array.isArray(val)) {
-    return (
-      hasExtraContainerProperties(val, true) ||
-      val.some((item) => hasDeepDirtyRegexValue(item, allowContainers, seen))
-    );
+    if (hasExtraContainerProperties(val, true)) return true;
+    seen.add(val);
+    try {
+      for (let i = 0; i < val.length; i++) {
+        if (!Object.hasOwn(val, String(i)) || hasDeepDirtyRegexValue(val[i], allowContainers, seen)) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      seen.delete(val);
+    }
   }
   if (isSetInstance(val)) {
-    if (!allowContainers || hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    for (const item of val) {
-      if (hasDeepDirtyRegexValue(item, allowContainers, seen)) {
-        return true;
+    if (!allowContainers || hasExtraContainerProperties(val, false)) return true;
+    seen.add(val);
+    try {
+      for (const item of val) {
+        if (hasDeepDirtyRegexValue(item, allowContainers, seen)) return true;
       }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (isMapInstance(val)) {
-    if (!allowContainers || hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    for (const entry of val) {
-      if (!Array.isArray(entry) || entry.length !== 2) {
-        return true;
+    if (!allowContainers || hasExtraContainerProperties(val, false)) return true;
+    seen.add(val);
+    try {
+      for (const entry of val) {
+        if (
+          !Array.isArray(entry) ||
+          entry.length !== 2 ||
+          isInvalidMapKey(entry[0]) ||
+          hasDeepDirtyRegexValue(entry[1], allowContainers, seen)
+        ) {
+          return true;
+        }
       }
-      if (
-        isInvalidMapKey(entry[0]) ||
-        hasDeepDirtyRegexValue(entry[1], allowContainers, seen)
-      ) {
-        return true;
-      }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
-    return Object.values(val).some((child) =>
-      hasDeepDirtyRegexValue(child, allowContainers, seen),
-    );
+    seen.add(val);
+    try {
+      return Object.values(val).some((child) =>
+        hasDeepDirtyRegexValue(child, allowContainers, seen),
+      );
+    } finally {
+      seen.delete(val);
+    }
   }
   return true;
 }
 
-/** Copy enumerable own properties onto a fresh plain object, skipping `__proto__`. */
+/** Copy enumerable own properties onto a fresh plain object, skipping forbidden keys. */
 export function copySafeOwnRegexProps(
   source: Record<string, unknown>,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(source)) {
-    if (k !== "__proto__") {
+    if (!FORBIDDEN_CORE_OWN_KEYS.has(k)) {
       Object.defineProperty(out, k, {
         value: v,
         enumerable: true,

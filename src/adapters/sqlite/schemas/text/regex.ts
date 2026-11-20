@@ -1,8 +1,10 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
+  INVALID_REGEX_INPUT,
   extractDirectRegexDottedContext,
   preprocessRegexDirectParams,
   regexDirectNullToUndefined,
@@ -396,25 +398,31 @@ export const RegexMatchPostPreprocessSchema = z
   })
   .strict();
 
-export const RegexExtractValidationSchema = z.preprocess(
+export const RegexExtractValidationSchema = buildValidatedPreprocessSchema(
   (raw) => preprocessRegexDirectParams(raw, "regexExtract"),
+  INVALID_REGEX_INPUT,
   RegexExtractDirectPostPreprocessSchema,
 );
 
-export const RegexMatchValidationSchema = z.preprocess(
+export const RegexMatchValidationSchema = buildValidatedPreprocessSchema(
   (raw) => preprocessRegexDirectParams(raw, "regexMatch"),
+  INVALID_REGEX_INPUT,
   RegexMatchDirectPostPreprocessSchema,
 );
 
-export const RegexExtractCodeModeValidationSchema = z.preprocess(
-  (raw) => preprocessRegexToolInput(raw, "regexExtract"),
-  RegexExtractPostPreprocessSchema,
-);
+export const RegexExtractCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (raw) => preprocessRegexToolInput(raw, "regexExtract"),
+    INVALID_REGEX_INPUT,
+    RegexExtractPostPreprocessSchema,
+  );
 
-export const RegexMatchCodeModeValidationSchema = z.preprocess(
-  (raw) => preprocessRegexToolInput(raw, "regexMatch"),
-  RegexMatchPostPreprocessSchema,
-);
+export const RegexMatchCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (raw) => preprocessRegexToolInput(raw, "regexMatch"),
+    INVALID_REGEX_INPUT,
+    RegexMatchPostPreprocessSchema,
+  );
 
 export type RegexExtractInput = z.infer<typeof RegexExtractPostPreprocessSchema>;
 export type RegexMatchInput = z.infer<typeof RegexMatchPostPreprocessSchema>;

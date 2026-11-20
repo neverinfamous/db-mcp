@@ -11,27 +11,18 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import {
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasForbiddenCoreOwnKeys,
+} from "../core/queries-direct-preprocess.js";
 import { isNonPlainObject } from "../schema/tables-preprocess.js";
 import { copySafeOwnRegexProps } from "./regex-direct-preprocess.js";
 
-const PATTERN_REGEXP_KEYS = new Set([
-  "pattern",
-  "regex",
-  "regexp",
-  "expr",
-  "expression",
-]);
+const PATTERN_REGEXP_KEYS = new Set(["pattern", "regex", "regexp", "expr", "expression"]);
 
 const HAS_COLUMN_OPT_KEYS = [
-  "column",
-  "columnName",
-  "column_name",
-  "col",
-  "field",
-  "columns",
-  "columnNames",
-  "cols",
-  "fields",
+  "column", "columnName", "column_name", "col", "field",
+  "columns", "columnNames", "cols", "fields",
 ] as const;
 
 export const isSetInstance = (val: unknown): val is Set<unknown> =>
@@ -50,81 +41,86 @@ export const isRegExpValue = (val: unknown): val is RegExp =>
     "flags" in val &&
     typeof val.flags === "string");
 
-const hasOwnProto = (val: object): boolean =>
-  Object.hasOwn(val, "__proto__") ||
-  Object.getOwnPropertyNames(val).includes("__proto__");
-
 export function hasDirtyCodeModeValue(
   val: unknown,
   allowRegExp = false,
-  seen = new Set<unknown>(),
+  seen = new WeakSet(),
   allowTupleTailRegExp = false,
 ): boolean {
   if (val === null || val === undefined) return false;
   if (typeof val === "symbol" || typeof val === "function") return true;
   if (typeof val !== "object") return false;
-  if (seen.has(val)) return false;
-  seen.add(val);
-  if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
-    return true;
-  }
-  if (allowRegExp && isRegExpValue(val)) {
-    return false;
-  }
-  if (isNonPlainObject(val)) {
-    return true;
-  }
+  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) return true;
+  if (allowRegExp && isRegExpValue(val)) return false;
+  if (isNonPlainObject(val)) return true;
   if (Array.isArray(val)) {
     if (hasExtraContainerProperties(val, true)) return true;
-    return val.some((item, idx) =>
-      hasDirtyCodeModeValue(
-        item,
-        allowRegExp || (allowTupleTailRegExp && idx >= 1 && isRegExpValue(item)),
-        seen,
-        false,
-      ),
-    );
+    seen.add(val);
+    try {
+      for (let i = 0; i < val.length; i++) {
+        if (
+          !Object.hasOwn(val, String(i)) ||
+          hasDirtyCodeModeValue(
+            val[i],
+            allowRegExp || (allowTupleTailRegExp && i >= 1 && isRegExpValue(val[i])),
+            seen,
+            false,
+          )
+        ) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      seen.delete(val);
+    }
   }
   if (isSetInstance(val)) {
     if (hasExtraContainerProperties(val, false)) return true;
-    let idx = 0;
-    for (const item of val) {
-      if (
-        hasDirtyCodeModeValue(
-          item,
-          allowRegExp || (allowTupleTailRegExp && idx >= 1 && isRegExpValue(item)),
-          seen,
-          false,
-        )
-      ) {
-        return true;
+    seen.add(val);
+    try {
+      let idx = 0;
+      for (const item of val) {
+        if (hasDirtyCodeModeValue(item, allowRegExp || (allowTupleTailRegExp && idx >= 1 && isRegExpValue(item)), seen, false)) {
+          return true;
+        }
+        idx++;
       }
-      idx++;
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (isMapInstance(val)) {
     if (hasExtraContainerProperties(val, false)) return true;
-    for (const [k, v] of val.entries()) {
-      if (
-        typeof k === "symbol" ||
-        typeof k === "function" ||
-        (typeof k === "object" && k !== null) ||
-        k === "__proto__" ||
-        hasDirtyCodeModeValue(v, PATTERN_REGEXP_KEYS.has(String(k)), seen, false)
-      ) {
-        return true;
+    seen.add(val);
+    try {
+      for (const [k, v] of val.entries()) {
+        if (
+          typeof k === "symbol" ||
+          typeof k === "function" ||
+          (typeof k === "object" && k !== null) ||
+          FORBIDDEN_CORE_OWN_KEYS.has(String(k)) ||
+          hasDirtyCodeModeValue(v, PATTERN_REGEXP_KEYS.has(String(k)), seen, false)
+        ) {
+          return true;
+        }
       }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
-    for (const [k, v] of Object.entries(val)) {
-      if (hasDirtyCodeModeValue(v, PATTERN_REGEXP_KEYS.has(k), seen, false)) {
-        return true;
+    seen.add(val);
+    try {
+      for (const [k, v] of Object.entries(val)) {
+        if (hasDirtyCodeModeValue(v, PATTERN_REGEXP_KEYS.has(k), seen, false)) return true;
       }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   return true;
 }

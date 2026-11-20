@@ -397,7 +397,7 @@ export function preprocessRegexToolInput(
     hasDirtyCodeModeValue(
       params,
       false,
-      new Set<unknown>(),
+      new WeakSet(),
       Array.isArray(params) || isSetInstance(params),
     )
   ) {
