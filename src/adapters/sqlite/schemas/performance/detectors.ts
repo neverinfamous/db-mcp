@@ -17,6 +17,8 @@ import {
   preprocessDetectAnomaliesCodeModeInput,
 } from "./anomaly-codemode-preprocess.js";
 import {
+  INVALID_RISK_CODE_MODE_INPUT,
+  INVALID_RISK_DIRECT_INPUT,
   preprocessDetectRiskDirectInput,
   unwrapRiskDetectorInput,
 } from "./detectors-preprocess.js";
@@ -140,30 +142,35 @@ export const DetectSchemaRisksDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_detect_schema_risks`. */
-export const DetectSchemaRisksValidationSchema = z.preprocess(
+export const DetectSchemaRisksValidationSchema = buildValidatedPreprocessSchema(
   preprocessDetectRiskDirectInput,
+  INVALID_RISK_DIRECT_INPUT,
   DetectSchemaRisksDirectPostPreprocessSchema,
 );
 
+/** Canonical Code Mode post-preprocessing schema for `sqlite_detect_schema_risks`. */
+export const DetectSchemaRisksCodeModePostPreprocessSchema = z
+  .object({
+    limit: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(500).optional().default(50),
+      )
+      .describe("Maximum tables to analyze (default: 50)"),
+    ...riskCodeModeBoolFields,
+    includeZeroRisk: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .describe("Include tables with 0 risk score (default: false)"),
+  })
+  .strict();
+
 /** Code Mode handler-side validation schema for `sqlite_detect_schema_risks`. */
-export const DetectSchemaRisksCodeModeValidationSchema = z.preprocess(
-  unwrapRiskDetectorInput,
-  z
-    .object({
-      limit: z
-        .preprocess(
-          coerceNumber,
-          z.number().int().min(1).max(500).optional().default(50),
-        )
-        .describe("Maximum tables to analyze (default: 50)"),
-      ...riskCodeModeBoolFields,
-      includeZeroRisk: z
-        .preprocess(coerceBoolean, z.boolean().optional().default(false))
-        .describe("Include tables with 0 risk score (default: false)"),
-    })
-    .strict()
-    .default(() => ({ limit: 50, includeZeroRisk: false })),
-);
+export const DetectSchemaRisksCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    unwrapRiskDetectorInput,
+    INVALID_RISK_CODE_MODE_INPUT,
+    DetectSchemaRisksCodeModePostPreprocessSchema,
+  );
 export type DetectSchemaRisksInput = z.infer<
   typeof DetectSchemaRisksValidationSchema
 >;
@@ -330,30 +337,35 @@ export const DetectBloatDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_detect_bloat_risk`. */
-export const DetectBloatValidationSchema = z.preprocess(
+export const DetectBloatValidationSchema = buildValidatedPreprocessSchema(
   preprocessDetectRiskDirectInput,
+  INVALID_RISK_DIRECT_INPUT,
   DetectBloatDirectPostPreprocessSchema,
 );
 
+/** Canonical Code Mode post-preprocessing schema for `sqlite_detect_bloat_risk`. */
+export const DetectBloatCodeModePostPreprocessSchema = z
+  .object({
+    limit: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(500).optional().default(25),
+      )
+      .describe("Maximum tables to analyze (default: 25)"),
+    ...riskCodeModeBoolFields,
+    includeZeroRisk: z
+      .preprocess(coerceBoolean, z.boolean().optional().default(false))
+      .describe("Include tables with 0 risk score (default: false)"),
+  })
+  .strict();
+
 /** Code Mode handler-side validation schema for `sqlite_detect_bloat_risk`. */
-export const DetectBloatCodeModeValidationSchema = z.preprocess(
-  unwrapRiskDetectorInput,
-  z
-    .object({
-      limit: z
-        .preprocess(
-          coerceNumber,
-          z.number().int().min(1).max(500).optional().default(25),
-        )
-        .describe("Maximum tables to analyze (default: 25)"),
-      ...riskCodeModeBoolFields,
-      includeZeroRisk: z
-        .preprocess(coerceBoolean, z.boolean().optional().default(false))
-        .describe("Include tables with 0 risk score (default: false)"),
-    })
-    .strict()
-    .default(() => ({ limit: 25, includeZeroRisk: false })),
-);
+export const DetectBloatCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    unwrapRiskDetectorInput,
+    INVALID_RISK_CODE_MODE_INPUT,
+    DetectBloatCodeModePostPreprocessSchema,
+  );
 export type DetectBloatInput = z.infer<typeof DetectBloatValidationSchema>;
 
 // =============================================================================

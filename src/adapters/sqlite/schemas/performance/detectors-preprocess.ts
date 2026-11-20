@@ -60,21 +60,31 @@ const defineCleanProperty = (
   });
 };
 
-const isIterableObject = (val: unknown): val is object & Iterable<unknown> =>
-  typeof val === "object" && val !== null && Symbol.iterator in val;
+const isSetLike = (val: unknown): val is object & Iterable<unknown> => {
+  if (val instanceof Set) return true;
+  if (typeof val !== "object" || val === null) return false;
+  try {
+    Set.prototype.values.call(val);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
-const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
-  val instanceof Set ||
-  (isIterableObject(val) &&
-    Object.prototype.toString.call(val) === "[object Set]");
+const isMapLike = (val: unknown): val is object & Iterable<unknown> => {
+  if (val instanceof Map) return true;
+  if (typeof val !== "object" || val === null) return false;
+  try {
+    Map.prototype.entries.call(val);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
-const isMapLike = (val: unknown): val is object & Iterable<unknown> =>
-  val instanceof Map ||
-  (isIterableObject(val) &&
-    Object.prototype.toString.call(val) === "[object Map]");
-
-const hasDeepDirtyDirectValue = (
+const hasDeepDirtyRiskValue = (
   val: unknown,
+  allowCodeModeContainers: boolean,
   seen: WeakSet<object> = new WeakSet(),
 ): boolean => {
   if (val === null || val === undefined) {
@@ -84,7 +94,7 @@ const hasDeepDirtyDirectValue = (
     return (
       typeof val === "symbol" ||
       typeof val === "function" ||
-      typeof val === "bigint" ||
+      (!allowCodeModeContainers && typeof val === "bigint") ||
       (typeof val === "number" && !Number.isFinite(val))
     );
   }
@@ -96,15 +106,62 @@ const hasDeepDirtyDirectValue = (
       return true;
     }
     seen.add(val);
-    const dirty = val.some((item) => hasDeepDirtyDirectValue(item, seen));
+    for (let i = 0; i < val.length; i++) {
+      if (
+        !Object.hasOwn(val, String(i)) ||
+        hasDeepDirtyRiskValue(val[i], allowCodeModeContainers, seen)
+      ) {
+        seen.delete(val);
+        return true;
+      }
+    }
     seen.delete(val);
-    return dirty;
+    return false;
+  }
+  if (allowCodeModeContainers && isSetLike(val)) {
+    if (hasExtraContainerProperties(val, false)) {
+      return true;
+    }
+    seen.add(val);
+    for (const item of val) {
+      if (hasDeepDirtyRiskValue(item, true, seen)) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  if (allowCodeModeContainers && isMapLike(val)) {
+    if (hasExtraContainerProperties(val, false)) {
+      return true;
+    }
+    seen.add(val);
+    for (const entry of val) {
+      if (!Array.isArray(entry) || entry.length !== 2) {
+        seen.delete(val);
+        return true;
+      }
+      const k: unknown = entry[0];
+      const v: unknown = entry[1];
+      if (
+        typeof k !== "string" ||
+        FORBIDDEN_RISK_OWN_KEYS.has(k) ||
+        hasDeepDirtyRiskValue(v, true, seen)
+      ) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
     seen.add(val);
     const dirty = Object.entries(val).some(
       ([k, v]) =>
-        FORBIDDEN_RISK_OWN_KEYS.has(k) || hasDeepDirtyDirectValue(v, seen),
+        FORBIDDEN_RISK_OWN_KEYS.has(k) ||
+        hasDeepDirtyRiskValue(v, allowCodeModeContainers, seen),
     );
     seen.delete(val);
     return dirty;
@@ -115,8 +172,8 @@ const hasDeepDirtyDirectValue = (
 /**
  * Direct MCP preprocessor for `sqlite_detect_bloat_risk` and `sqlite_detect_schema_risks`.
  * Rejects non-plain objects, containers, Symbols, own `__proto__`/`constructor`/`prototype`,
- * BigInt, functions, and non-finite numbers, while omitting `null` on documented optional
- * fields and resolving documented aliases only when canonical keys are `undefined`.
+ * BigInt, functions, sparse arrays, cycles, and non-finite numbers, while omitting `null` on
+ * documented optional fields and resolving documented aliases only when canonical keys are `undefined`.
  */
 export const preprocessDetectRiskDirectInput = (rawVal: unknown): unknown => {
   if (rawVal === undefined) {
@@ -125,32 +182,14 @@ export const preprocessDetectRiskDirectInput = (rawVal: unknown): unknown => {
   if (
     !isPlainZeroArgObject(rawVal) ||
     !isRecord(rawVal) ||
-    hasForbiddenRiskOwnKeys(rawVal)
+    hasDeepDirtyRiskValue(rawVal, false)
   ) {
     return INVALID_RISK_DIRECT_INPUT;
   }
   const clean: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rawVal)) {
-    if (
-      FORBIDDEN_RISK_OWN_KEYS.has(k) ||
-      typeof v === "symbol" ||
-      typeof v === "function" ||
-      typeof v === "bigint"
-    ) {
-      return INVALID_RISK_DIRECT_INPUT;
-    }
-    if (DIRECT_RISK_DOC_KEYS.has(k)) {
-      if (v === null || v === undefined) {
-        continue;
-      }
-      if (typeof v === "number" && !Number.isFinite(v)) {
-        return INVALID_RISK_DIRECT_INPUT;
-      }
-      defineCleanProperty(clean, k, v);
+    if (DIRECT_RISK_DOC_KEYS.has(k) && (v === null || v === undefined)) {
       continue;
-    }
-    if (typeof v === "object" && v !== null && hasDeepDirtyDirectValue(v)) {
-      return INVALID_RISK_DIRECT_INPUT;
     }
     defineCleanProperty(clean, k, v);
   }
@@ -168,78 +207,6 @@ export const preprocessDetectRiskDirectInput = (rawVal: unknown): unknown => {
     defineCleanProperty(clean, "includeZeroRisk", clean["includeZero"]);
   }
   return clean;
-};
-
-const hasDeepDirtyCodeModeValue = (
-  val: unknown,
-  seen: WeakSet<object> = new WeakSet(),
-): boolean => {
-  if (val === null || val === undefined) {
-    return false;
-  }
-  if (typeof val !== "object") {
-    return typeof val === "symbol" || typeof val === "function";
-  }
-  if (seen.has(val) || hasForbiddenRiskOwnKeys(val)) {
-    return true;
-  }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    const dirty = val.some((item) => hasDeepDirtyCodeModeValue(item, seen));
-    seen.delete(val);
-    return dirty;
-  }
-  if (isSetLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const item of val) {
-      if (hasDeepDirtyCodeModeValue(item, seen)) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
-  }
-  if (isMapLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const entry of val) {
-      if (!Array.isArray(entry) || entry.length !== 2) {
-        seen.delete(val);
-        return true;
-      }
-      const k: unknown = entry[0];
-      const v: unknown = entry[1];
-      if (
-        typeof k !== "string" ||
-        FORBIDDEN_RISK_OWN_KEYS.has(k) ||
-        hasDeepDirtyCodeModeValue(v, seen)
-      ) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
-  }
-  if (isPlainZeroArgObject(val) && isRecord(val)) {
-    seen.add(val);
-    const dirty = Object.entries(val).some(
-      ([k, v]) =>
-        FORBIDDEN_RISK_OWN_KEYS.has(k) || hasDeepDirtyCodeModeValue(v, seen),
-    );
-    seen.delete(val);
-    return dirty;
-  }
-  return true;
 };
 
 const extractCleanMapRecord = (mapVal: object & Iterable<unknown>): Record<string, unknown> => {
@@ -400,7 +367,7 @@ const unwrapRiskDetectorInternal = (
         ) {
           try {
             const parsed: unknown = JSON.parse(trimmedLimit);
-            if (hasDeepDirtyCodeModeValue(parsed)) {
+            if (hasDeepDirtyRiskValue(parsed, true)) {
               return INVALID_RISK_CODE_MODE_INPUT;
             }
             if (
@@ -422,14 +389,16 @@ const unwrapRiskDetectorInternal = (
         if (FORBIDDEN_RISK_OWN_KEYS.has(camelKey)) {
           return INVALID_RISK_CODE_MODE_INPUT;
         }
-        if (out[camelKey] === undefined || k === camelKey) {
+        if (!Object.hasOwn(out, camelKey) || k === camelKey) {
           defineCleanProperty(out, camelKey, v);
         }
       }
       const isEmptyVal = (v: unknown): boolean =>
         v === undefined ||
         v === null ||
-        (typeof v === "string" && unquoteRiskStr(v) === "");
+        (typeof v === "string" && unquoteRiskStr(v) === "") ||
+        (Array.isArray(v) && v.length === 0) ||
+        (isSetLike(v) && Array.from(v).length === 0);
       if (isEmptyVal(out["limit"])) {
         const fallbackLimit = [
           out["maxTables"],
@@ -458,7 +427,7 @@ const unwrapRiskDetectorInternal = (
     ) {
       try {
         const parsed: unknown = JSON.parse(trimmed);
-        if (hasDeepDirtyCodeModeValue(parsed)) {
+        if (hasDeepDirtyRiskValue(parsed, true)) {
           return INVALID_RISK_CODE_MODE_INPUT;
         }
         if (
@@ -479,10 +448,11 @@ const unwrapRiskDetectorInternal = (
 /**
  * Code Mode preprocessor for `sqlite_detect_bloat_risk` and `sqlite_detect_schema_risks`.
  * Rejects cycles, non-plain prototypes, Symbol keys, own `__proto__`/`constructor`/`prototype`,
- * and dirty containers while unwrapping `Map`, `Set`, `Array`, JSON strings, and `snake_case` aliases.
+ * sparse arrays, non-finite numbers, and dirty/spoofed containers while unwrapping `Map`, `Set`,
+ * `Array`, JSON strings, and `snake_case` aliases.
  */
 export const unwrapRiskDetectorInput = (val: unknown): unknown => {
-  if (hasDeepDirtyCodeModeValue(val)) {
+  if (hasDeepDirtyRiskValue(val, true)) {
     return INVALID_RISK_CODE_MODE_INPUT;
   }
   return unwrapRiskDetectorInternal(val, new WeakSet());

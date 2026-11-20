@@ -18,10 +18,12 @@ import {
   DetectBloatSchema,
   DetectBloatDirectPostPreprocessSchema,
   DetectBloatValidationSchema,
+  DetectBloatCodeModePostPreprocessSchema,
   DetectBloatCodeModeValidationSchema,
   DetectSchemaRisksSchema,
   DetectSchemaRisksDirectPostPreprocessSchema,
   DetectSchemaRisksValidationSchema,
+  DetectSchemaRisksCodeModePostPreprocessSchema,
   DetectSchemaRisksCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/performance.js";
 import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
@@ -478,6 +480,11 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
         expect(isRecord(directNonPlain) && directNonPlain["code"]).toBe(
           "VALIDATION_ERROR",
         );
+        expect(
+          String(
+            isRecord(directNonPlain) ? (directNonPlain["error"] ?? "") : "",
+          ),
+        ).not.toMatch(/received symbol/i);
       }
 
       const undefRes = await directTools.get(toolName)?.(undefined);
@@ -487,7 +494,13 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
 
   it("exposes zero defaults and zero null types on JSON Schemas and gates empty-string alias fallbacks behind Code Mode", async () => {
     expect(DetectBloatDirectPostPreprocessSchema._zod.def.type).toBe("object");
+    expect(DetectBloatCodeModePostPreprocessSchema._zod.def.type).toBe(
+      "object",
+    );
     expect(DetectSchemaRisksDirectPostPreprocessSchema._zod.def.type).toBe(
+      "object",
+    );
+    expect(DetectSchemaRisksCodeModePostPreprocessSchema._zod.def.type).toBe(
       "object",
     );
 
@@ -615,6 +628,25 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
     const fakeMapTag: Record<PropertyKey, unknown> = {
       [Symbol.toStringTag]: "Map",
     };
+    const spoofedMap = Object.create({
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["limit", 2];
+      },
+    }) as unknown;
+    const spoofedSet = Object.create({
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield 2;
+      },
+    }) as unknown;
+    const sparseArr = new Array<unknown>(2);
+    const rootSelfLimit: Record<string, unknown> = {};
+    rootSelfLimit["limit"] = rootSelfLimit;
+    const nonEnumCtor: Record<string, unknown> = { limit: 2 };
+    Object.defineProperty(nonEnumCtor, "constructor", { value: "bad" });
+    const nonEnumProto: Record<string, unknown> = { limit: 2 };
+    Object.defineProperty(nonEnumProto, "prototype", { value: "bad" });
 
     for (const toolName of [
       "sqlite_detect_bloat_risk",
@@ -672,7 +704,7 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
         expect(extractToolPayload(boundRes)["success"]).toBe(true);
       }
 
-      // Direct handler rejects non-plain objects, containers, Symbols, __proto__, BigInt, NaN, and cycles
+      // Direct handler rejects non-plain objects, containers, Symbols, __proto__, BigInt, NaN, sparse arrays, and cycles without leaking "received symbol"
       for (const badDirectInput of [
         null,
         "true",
@@ -690,14 +722,24 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
         { limit: Number.POSITIVE_INFINITY },
         { limit: Symbol("x") },
         { limit: () => 2 },
+        { limit: new Date() },
+        { limit: cyclicObj },
+        { limit: sparseArr },
+        { limit: { [Symbol("x")]: 1 } },
+        { limit: [], maxTables: 2 },
+        { limit: new Set(), maxTables: 2 },
         { unknownKey: dirtyArr },
         { unknownKey: cyclicArr },
+        rootSelfLimit,
         symObj,
         protoObj,
         ctorObj,
+        nonEnumCtor,
+        nonEnumProto,
         dirtyArr,
         dirtySet,
         dirtyMap,
+        sparseArr,
         cyclicArr,
         cyclicObj,
       ]) {
@@ -707,9 +749,12 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
         );
         expect(isRecord(res) && res["code"]).toBe("VALIDATION_ERROR");
         expect(isRecord(res) && res["category"]).toBe("validation");
+        expect(
+          String(isRecord(res) ? (res["error"] ?? "") : ""),
+        ).not.toMatch(/received symbol/i);
       }
 
-      // Code Mode rejects cycles, dirty containers, prototype pollution, Symbols, and non-plain objects cleanly
+      // Code Mode rejects cycles, dirty/spoofed containers, sparse arrays, prototype pollution, Symbols, non-finite numbers, and non-plain objects without leaking "received symbol"
       for (const badCodeModeInput of [
         new Date(),
         /abc/,
@@ -717,17 +762,25 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
         new Error("boom"),
         new URL("https://example.com"),
         Object.create({ limit: 5 }),
+        { limit: Number.NaN },
+        { limit: Number.POSITIVE_INFINITY },
+        { to_string: 1 },
         symObj,
         protoObj,
         ctorObj,
+        nonEnumCtor,
+        nonEnumProto,
         dirtyArr,
         dirtySet,
         dirtyMap,
+        sparseArr,
         cyclicArr,
         cyclicObj,
         cyclicSet,
         cyclicMap,
         fakeMapTag,
+        spoofedMap,
+        spoofedSet,
         new Map<string, unknown>([["__proto__", 2]]),
         new Map<unknown, unknown>([[Symbol("k"), 2]]),
         new Map<unknown, unknown>([[{ nested: 1 }, 2]]),
@@ -740,6 +793,9 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
         );
         expect(isRecord(res) && res["code"]).toBe("VALIDATION_ERROR");
         expect(isRecord(res) && res["category"]).toBe("validation");
+        expect(
+          String(isRecord(res) ? (res["error"] ?? "") : ""),
+        ).not.toMatch(/received symbol/i);
       }
 
       // Code Mode accepts valid positional/container/snake_case/blank-override inputs
@@ -756,6 +812,8 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
         ]),
         '{"max_results": 2, "include_zero_risk": "on", "exclude_system_tables": "off"}',
         { limit: '{"maxResults": 2}' },
+        { limit: [], maxTables: 2 },
+        { limit: new Set(), maxTables: 2 },
         { limit: 2n, includeZeroRisk: 1n },
       ]) {
         const res = await codeModeTools.get(toolName)?.(validCmInput);
