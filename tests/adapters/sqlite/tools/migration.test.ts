@@ -391,6 +391,27 @@ describe("Migration Tools", () => {
         enumerable: true,
       });
 
+      const nonEnumCtorObj: Record<string, unknown> = {
+        version: "1.0.4-ctor",
+        sql: "CREATE TABLE t_ctor (id INT);",
+      };
+      Object.defineProperty(nonEnumCtorObj, "constructor", {
+        value: { polluted: true },
+        enumerable: false,
+      });
+      const inheritedRecord = Object.assign(
+        Object.create({ inherited: true }) as Record<string, unknown>,
+        {
+          version: "1.0.4-inh",
+          sql: "CREATE TABLE t_inh (id INT);",
+        },
+      );
+      const cyclicRecord: Record<string, unknown> = {
+        version: "1.0.4-cyc",
+        sql: "CREATE TABLE t_cyc (id INT);",
+      };
+      cyclicRecord["extra"] = cyclicRecord;
+
       for (const badDirectInput of [
         { version: "1.0.5", upSql: "CREATE TABLE t_a (id INT);" },
         { version: "1.0.5", query: "CREATE TABLE t_b (id INT);" },
@@ -411,6 +432,7 @@ describe("Migration Tools", () => {
           appliedAt: new Date("2024-06-15T12:00:00Z"),
         },
         new Date(),
+        new WeakSet(),
         new Set(["1.0.5"]),
         new Map<string, unknown>([
           ["version", "1.0.5"],
@@ -421,12 +443,16 @@ describe("Migration Tools", () => {
         undefined,
         symObj,
         protoObj,
+        nonEnumCtorObj,
+        inheritedRecord,
+        cyclicRecord,
       ]) {
         const directErr = (await tools.get("sqlite_migration_record")?.(
           badDirectInput,
-        )) as { success: boolean; code: string };
+        )) as { success: boolean; code: string; error: string };
         expect(directErr.success).toBe(false);
         expect(directErr.code).toBe("VALIDATION_ERROR");
+        expect(directErr.error).not.toContain("received symbol");
       }
 
       // Direct MCP sqlite_migration_init rejects non-plain objects, containers, symbols, and __proto__
@@ -435,21 +461,104 @@ describe("Migration Tools", () => {
         value: { polluted: true },
         enumerable: true,
       });
+      const initNonEnumProto: Record<string, unknown> = {};
+      Object.defineProperty(initNonEnumProto, "prototype", {
+        value: {},
+        enumerable: false,
+      });
+      const initInherited = Object.create({ inherited: true }) as Record<
+        string,
+        unknown
+      >;
+      const initCyclic: Record<string, unknown> = {};
+      initCyclic["self"] = initCyclic;
+
       for (const badInitInput of [
         new Date(),
+        new WeakSet(),
         new Set(),
         new Map(),
         [],
         "init",
         { [Symbol("dirty")]: true },
         initProtoObj,
+        initNonEnumProto,
+        initInherited,
+        initCyclic,
       ]) {
         const initErr = (await tools.get("sqlite_migration_init")?.(
           badInitInput,
-        )) as { success: boolean; code: string };
+        )) as { success: boolean; code: string; error: string };
         expect(initErr.success).toBe(false);
         expect(initErr.code).toBe("VALIDATION_ERROR");
+        expect(initErr.error).not.toContain("received symbol");
       }
+
+      // Code Mode rejects dirty Set/Map containers (incl. non-enumerable own keys), spoofed Date, and blank canonical overrides without leaking "received symbol"
+      const dirtyProtoSet = new Set([
+        { version: "1.0.8", sql: "CREATE TABLE t_dirty_set (id INT);" },
+      ]);
+      Object.defineProperty(dirtyProtoSet, "__proto__", {
+        value: {},
+        enumerable: false,
+      });
+      const dirtyCtorMap = new Map<string, unknown>([
+        ["version", "1.0.8"],
+        ["sql", "CREATE TABLE t_dirty_map (id INT);"],
+      ]);
+      Object.defineProperty(dirtyCtorMap, "constructor", {
+        value: {},
+        enumerable: false,
+      });
+      const spoofedDate = {
+        [Symbol.toStringTag]: "Date",
+        getTime: () => 0,
+      };
+      for (const badCmRecord of [
+        dirtyProtoSet,
+        dirtyCtorMap,
+        new WeakSet(),
+        new Set([new WeakSet()]),
+        {
+          version: "1.0.8",
+          sql: "CREATE TABLE t_spoof_date (id INT);",
+          appliedAt: spoofedDate,
+        },
+        {
+          version: "1.0.8",
+          sql: "",
+          upSql: "CREATE TABLE t_blank_sql (id INT);",
+        },
+      ]) {
+        const cmErr = (await codeModeTools.get("sqlite_migration_record")?.(
+          badCmRecord,
+        )) as { success: boolean; code: string; error: string };
+        expect(cmErr.success).toBe(false);
+        expect(cmErr.code).toBe("VALIDATION_ERROR");
+        expect(cmErr.error).not.toContain("received symbol");
+      }
+
+      const dirtyInitSet = new Set();
+      Object.defineProperty(dirtyInitSet, "__proto__", {
+        value: {},
+        enumerable: false,
+      });
+      const cmInitErr = (await codeModeTools.get("sqlite_migration_init")?.(
+        dirtyInitSet,
+      )) as { success: boolean; code: string; error: string };
+      expect(cmInitErr.success).toBe(false);
+      expect(cmInitErr.code).toBe("VALIDATION_ERROR");
+      expect(cmInitErr.error).not.toContain("received symbol");
+
+      // Blank canonical sourceSystem overrides origin alias in Code Mode
+      const cmBlankSrc = (await codeModeTools.get("sqlite_migration_record")?.({
+        version: "1.0.8-blank-src",
+        sql: "CREATE TABLE t_blank_src (id INT);",
+        sourceSystem: "",
+        origin: "prisma",
+      })) as { success: boolean; record: { sourceSystem: string } };
+      expect(cmBlankSrc.success).toBe(true);
+      expect(cmBlankSrc.record.sourceSystem).toBe("manual");
 
       // Direct vs Code Mode schemas and Code Mode Map/positional API parity
       expect(MigrationInitValidationSchema.parse(undefined)).toEqual({});

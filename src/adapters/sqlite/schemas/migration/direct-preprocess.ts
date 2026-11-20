@@ -105,7 +105,10 @@ const mapToCleanRecord = (
   mapVal: object & Iterable<[unknown, unknown]>,
   invalidSentinel: symbol,
 ): unknown => {
-  if (hasExtraContainerProperties(mapVal, false)) {
+  if (
+    hasExtraContainerProperties(mapVal, false) ||
+    hasForbiddenMigrationOwnKeys(mapVal)
+  ) {
     return invalidSentinel;
   }
   const clean: Record<string, unknown> = {};
@@ -197,7 +200,10 @@ const unwrapMigrationCodeModeContainerImpl = (
     return allowOptionalEmpty ? {} : INVALID_MIGRATION_CODE_MODE_INPUT;
   }
   if (isSetLike(rawVal)) {
-    if (hasExtraContainerProperties(rawVal, false)) {
+    if (
+      hasExtraContainerProperties(rawVal, false) ||
+      hasForbiddenMigrationOwnKeys(rawVal)
+    ) {
       return INVALID_MIGRATION_CODE_MODE_INPUT;
     }
     const items = Array.from(rawVal);

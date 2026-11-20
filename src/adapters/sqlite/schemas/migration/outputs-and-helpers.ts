@@ -1,6 +1,9 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
+  INVALID_MIGRATION_CODE_MODE_INPUT,
+  INVALID_MIGRATION_INIT_DIRECT_INPUT,
   preprocessMigrationInitCodeModeInput,
   preprocessMigrationInitDirectInput,
   preprocessMigrationStatusCodeModeInput,
@@ -169,16 +172,19 @@ export const MigrationInitSchema = z.object({}).strict();
 export type MigrationInitInput = z.infer<typeof MigrationInitSchema>;
 
 /** Direct MCP handler-side validation schema for `sqlite_migration_init`. */
-export const MigrationInitValidationSchema = z.preprocess(
+export const MigrationInitValidationSchema = buildValidatedPreprocessSchema(
   preprocessMigrationInitDirectInput,
+  INVALID_MIGRATION_INIT_DIRECT_INPUT,
   MigrationInitSchema,
 );
 
 /** Code Mode handler-side validation schema for `sqlite_migration_init`. */
-export const MigrationInitCodeModeValidationSchema = z.preprocess(
-  preprocessMigrationInitCodeModeInput,
-  MigrationInitSchema,
-);
+export const MigrationInitCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessMigrationInitCodeModeInput,
+    INVALID_MIGRATION_CODE_MODE_INPUT,
+    MigrationInitSchema,
+  );
 
 export const MigrationStatusSchema = z.object({}).strict();
 export type MigrationStatusInput = z.infer<typeof MigrationStatusSchema>;

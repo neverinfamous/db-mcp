@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   coerceBoolean,
   coerceNumber,
@@ -7,6 +8,7 @@ import {
 import {
   FORBIDDEN_MIGRATION_OWN_KEYS,
   INVALID_MIGRATION_CODE_MODE_INPUT,
+  INVALID_MIGRATION_RECORD_DIRECT_INPUT,
   defineCleanMigrationProperty,
   directMigrationNullToUndefined,
   hasForbiddenMigrationOwnKeys,
@@ -121,6 +123,7 @@ export function normalizeMigrationRecordInput(val: unknown): unknown {
   } else if (
     typeof rawAppliedAt === "object" &&
     rawAppliedAt !== null &&
+    !hasForbiddenMigrationOwnKeys(rawAppliedAt) &&
     Object.prototype.toString.call(rawAppliedAt) === "[object Date]"
   ) {
     const getTimeFn: unknown = Reflect.get(rawAppliedAt, "getTime");
@@ -216,17 +219,20 @@ const MigrationRecordRefinedSchema = MigrationRecordSchema.superRefine(
 );
 
 /** Direct MCP handler-side validation schema for `sqlite_migration_record`. */
-export const MigrationRecordValidationSchema = z.preprocess(
+export const MigrationRecordValidationSchema = buildValidatedPreprocessSchema(
   preprocessMigrationRecordDirectInput,
+  INVALID_MIGRATION_RECORD_DIRECT_INPUT,
   MigrationRecordRefinedSchema,
 );
 
 /** Code Mode handler-side validation schema for `sqlite_migration_record`. */
-export const MigrationRecordCodeModeValidationSchema = z.preprocess(
-  (val: unknown) =>
-    normalizeMigrationRecordInput(unwrapMigrationCodeModeContainer(val)),
-  MigrationRecordRefinedSchema,
-);
+export const MigrationRecordCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val: unknown) =>
+      normalizeMigrationRecordInput(unwrapMigrationCodeModeContainer(val)),
+    INVALID_MIGRATION_CODE_MODE_INPUT,
+    MigrationRecordRefinedSchema,
+  );
 
 export const MigrationApplySchema = MigrationRecordSchema;
 
