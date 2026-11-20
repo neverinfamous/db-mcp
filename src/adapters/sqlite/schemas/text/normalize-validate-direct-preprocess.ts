@@ -106,22 +106,6 @@ const VALIDATE_DIRECT_ALIAS_MAP: Readonly<Record<string, string>> = {
   max_invalid: "maxInvalid",
 };
 
-const NORMALIZE_EMPTY_STRING_FALLBACK_KEYS = new Set([
-  "table",
-  "column",
-  "schema",
-  "mode",
-]);
-
-const VALIDATE_EMPTY_STRING_FALLBACK_KEYS = new Set([
-  "table",
-  "column",
-  "schema",
-  "pattern",
-  "customPattern",
-  "customFlags",
-]);
-
 const NORMALIZE_DIRECT_OPTIONAL_KEYS = [
   "schema",
   "conditions",
@@ -144,7 +128,6 @@ const VALIDATE_DIRECT_OPTIONAL_KEYS = [
 function resolveNormalizeValidateDirectAliases(
   obj: Record<string, unknown>,
   aliasMap: Readonly<Record<string, string>>,
-  emptyStringFallbackKeys: ReadonlySet<string>,
 ): void {
   for (const [aliasKey, canonicalKey] of Object.entries(aliasMap)) {
     if (!(aliasKey in obj)) continue;
@@ -158,15 +141,11 @@ function resolveNormalizeValidateDirectAliases(
       aliasVal = aliasVal[0];
     }
     const canonVal = obj[canonicalKey];
-    const isCanonMissing =
-      canonVal === undefined ||
-      canonVal === null ||
-      (emptyStringFallbackKeys.has(canonicalKey) &&
-        typeof canonVal === "string" &&
-        canonVal.trim() === "" &&
-        typeof aliasVal === "string" &&
-        aliasVal.trim() !== "");
-    if (isCanonMissing && aliasVal !== undefined && aliasVal !== null) {
+    if (
+      (canonVal === undefined || canonVal === null) &&
+      aliasVal !== undefined &&
+      aliasVal !== null
+    ) {
       obj[canonicalKey] = aliasVal;
     }
     Reflect.deleteProperty(obj, aliasKey);
@@ -176,7 +155,6 @@ function resolveNormalizeValidateDirectAliases(
 function finalizeDirectNormalizeValidateRecord(
   raw: unknown,
   aliasMap: Readonly<Record<string, string>>,
-  emptyStringFallbackKeys: ReadonlySet<string>,
   optionalNullableKeys: readonly string[],
   requiredKeys: readonly string[],
   numericNegZeroKeys: readonly string[],
@@ -190,7 +168,7 @@ function finalizeDirectNormalizeValidateRecord(
   }
 
   const obj = copySafeOwnRegexProps(raw);
-  resolveNormalizeValidateDirectAliases(obj, aliasMap, emptyStringFallbackKeys);
+  resolveNormalizeValidateDirectAliases(obj, aliasMap);
   normalizeDirectWherePolymorphism(obj);
 
   if (obj["table"] === undefined && typeof obj["column"] === "string") {
@@ -249,7 +227,6 @@ export function preprocessNormalizeDirectParams(raw: unknown): unknown {
   return finalizeDirectNormalizeValidateRecord(
     raw,
     NORMALIZE_DIRECT_ALIAS_MAP,
-    NORMALIZE_EMPTY_STRING_FALLBACK_KEYS,
     NORMALIZE_DIRECT_OPTIONAL_KEYS,
     ["table", "column", "mode"],
     ["limit", "offset"],
@@ -263,7 +240,6 @@ export function preprocessValidateDirectParams(raw: unknown): unknown {
   const out = finalizeDirectNormalizeValidateRecord(
     raw,
     VALIDATE_DIRECT_ALIAS_MAP,
-    VALIDATE_EMPTY_STRING_FALLBACK_KEYS,
     VALIDATE_DIRECT_OPTIONAL_KEYS,
     ["table", "column", "pattern"],
     ["limit", "offset", "maxInvalid"],
@@ -273,8 +249,7 @@ export function preprocessValidateDirectParams(raw: unknown): unknown {
   }
 
   if (
-    (out["pattern"] === undefined ||
-      (typeof out["pattern"] === "string" && out["pattern"].trim() === "")) &&
+    out["pattern"] === undefined &&
     typeof out["customPattern"] === "string" &&
     out["customPattern"] !== ""
   ) {

@@ -483,13 +483,15 @@ export const TextNormalizePostPreprocessSchema = z
   })
   .strict();
 
-export const TextNormalizeValidationSchema = z.preprocess(
+export const TextNormalizeValidationSchema = buildValidatedPreprocessSchema(
   preprocessNormalizeDirectParams,
+  INVALID_NORMALIZE_VALIDATE_INPUT,
   TextNormalizeDirectPostPreprocessSchema,
 );
 
-export const TextNormalizeCodeModeValidationSchema = z.preprocess(
+export const TextNormalizeCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessNormalizeToolInput,
+  INVALID_NORMALIZE_VALIDATE_INPUT,
   TextNormalizePostPreprocessSchema,
 );
 

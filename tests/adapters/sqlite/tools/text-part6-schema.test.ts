@@ -472,19 +472,67 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
       limit: 10,
     });
 
-    const nullEmptyFallback = TextValidateValidationSchema.parse({
+    const nullFallback = TextValidateValidationSchema.parse({
       table: "users",
       column: "email",
       pattern: null,
       customPattern: "^[a-z]+@",
-      customFlags: "",
+      customFlags: null,
       flags: "i",
       maxInvalid: null,
       maxInvalidRows: 5,
     });
-    expect(nullEmptyFallback.pattern).toBe("custom");
-    expect(nullEmptyFallback.customFlags).toBe("i");
-    expect(nullEmptyFallback.maxInvalid).toBe(5);
+    expect(nullFallback.pattern).toBe("custom");
+    expect(nullFallback.customFlags).toBe("i");
+    expect(nullFallback.maxInvalid).toBe(5);
+
+    // Direct MCP must NOT fall back to aliases when canonical field is explicit blank string
+    const blankCanonicalFlags = TextValidateValidationSchema.parse({
+      table: "users",
+      column: "email",
+      pattern: "custom",
+      customPattern: "^[a-z]+@",
+      customFlags: "",
+      flags: "i",
+    });
+    expect(blankCanonicalFlags.customFlags).toBe("");
+
+    const blankCanonicalPattern = TextValidateValidationSchema.parse({
+      table: "users",
+      column: "email",
+      pattern: "   ",
+      type: "email",
+      customPattern: "^[a-z]+@",
+    });
+    expect(blankCanonicalPattern.pattern).toBe("   ");
+
+    expect(
+      TextNormalizeValidationSchema.safeParse({
+        table: "",
+        tableName: "products",
+        column: "title",
+        mode: "nfc",
+      }).success,
+    ).toBe(false);
+    expect(
+      TextNormalizeValidationSchema.safeParse({
+        table: "products",
+        column: "   ",
+        col: "title",
+        mode: "nfc",
+      }).success,
+    ).toBe(false);
+    const blankCanonicalNorm = TextNormalizeValidationSchema.parse({
+      table: "products",
+      column: "title",
+      schema: "",
+      db: "main",
+      mode: "",
+      form: "nfc",
+    });
+    expect(blankCanonicalNorm.table).toBe("products");
+    expect(blankCanonicalNorm.schema).toBe("");
+    expect(blankCanonicalNorm.mode).toBe("");
 
     expect(() =>
       TextValidateValidationSchema.parse({
@@ -683,9 +731,10 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
       const badNormDate = (await normHandler?.(
         { table: "s_users", column: "email", mode: new Date() },
         ctx,
-      )) as { success: boolean; code?: string };
+      )) as { success: boolean; code?: string; error?: string };
       expect(badNormDate.success).toBe(false);
       expect(badNormDate.code).toBe("VALIDATION_ERROR");
+      expect(badNormDate.error).not.toMatch(/received symbol/i);
 
       const badValDate = (await valHandler?.(
         {
@@ -695,9 +744,75 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
           conditions: [{ column: "id", operator: "=", value: new ArrayBuffer(2) }],
         },
         ctx,
-      )) as { success: boolean; code?: string };
+      )) as { success: boolean; code?: string; error?: string };
       expect(badValDate.success).toBe(false);
       expect(badValDate.code).toBe("VALIDATION_ERROR");
+      expect(badValDate.error).not.toMatch(/received symbol/i);
+
+      // Sentinel symbol never leaks in Direct or Code Mode validation schemas
+      for (const schema of [
+        TextNormalizeValidationSchema,
+        TextNormalizeCodeModeValidationSchema,
+        TextValidateValidationSchema,
+        TextValidateCodeModeValidationSchema,
+      ]) {
+        const res = schema.safeParse(new Date());
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toMatch(/received symbol/i);
+        }
+      }
+
+      // Code Mode preprocessors reject cycles, sparse arrays, and forbidden own keys
+      const cyclicNorm: Record<string, unknown> = {
+        table: "s_users",
+        column: "email",
+        mode: "nfc",
+      };
+      cyclicNorm["self"] = cyclicNorm;
+      expect(preprocessNormalizeToolInput(cyclicNorm)).toBe(
+        INVALID_NORMALIZE_VALIDATE_INPUT,
+      );
+      expect(preprocessValidateToolInput(cyclicNorm)).toBe(
+        INVALID_NORMALIZE_VALIDATE_INPUT,
+      );
+
+      const sparseArr: unknown[] = [];
+      sparseArr[2] = "email";
+      expect(
+        preprocessNormalizeToolInput({
+          table: "s_users",
+          column: sparseArr,
+          mode: "nfc",
+        }),
+      ).toBe(INVALID_NORMALIZE_VALIDATE_INPUT);
+      expect(
+        preprocessValidateToolInput({
+          table: "s_users",
+          column: sparseArr,
+          pattern: "email",
+        }),
+      ).toBe(INVALID_NORMALIZE_VALIDATE_INPUT);
+
+      const ownConstructorObj = Object.defineProperty(
+        { table: "s_users", column: "email", mode: "nfc" },
+        "constructor",
+        { value: "evil", enumerable: true },
+      );
+      expect(preprocessNormalizeToolInput(ownConstructorObj)).toBe(
+        INVALID_NORMALIZE_VALIDATE_INPUT,
+      );
+      expect(
+        preprocessValidateToolInput(
+          new Map<unknown, unknown>([
+            ["table", "s_users"],
+            ["column", "email"],
+            ["pattern", "email"],
+            ["prototype", "evil"],
+          ]),
+        ),
+      ).toBe(INVALID_NORMALIZE_VALIDATE_INPUT);
 
       const badValFlags = (await valHandler?.(
         {

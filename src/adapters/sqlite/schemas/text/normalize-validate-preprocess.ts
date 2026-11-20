@@ -15,6 +15,10 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import {
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasForbiddenCoreOwnKeys,
+} from "../core/queries-direct-preprocess.js";
 import { isNonPlainObject } from "../schema/tables-preprocess.js";
 import {
   applyNormalizeValidateTableShift,
@@ -93,15 +97,11 @@ const VALIDATE_OPTIONAL_KEYS = [
   "schema", "customPattern", "customFlags", "conditions", "whereClause", "limit", "offset", "maxInvalid",
 ] as const;
 
-const hasOwnProto = (val: object): boolean =>
-  Object.hasOwn(val, "__proto__") ||
-  Object.getOwnPropertyNames(val).includes("__proto__");
-
 function hasDisallowedObjectValue(
   val: unknown,
   allowRegExp = false,
   allowTupleTailRegExp = false,
-  seen = new Set<unknown>(),
+  seen = new WeakSet(),
 ): boolean {
   if (val === null || val === undefined) {
     return false;
@@ -112,11 +112,7 @@ function hasDisallowedObjectValue(
   if (typeof val !== "object") {
     return false;
   }
-  if (seen.has(val)) {
-    return false;
-  }
-  seen.add(val);
-  if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
+  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) {
     return true;
   }
   if (isRegExpValue(val)) {
@@ -125,48 +121,92 @@ function hasDisallowedObjectValue(
   if (isNonPlainObject(val)) {
     return true;
   }
-  if (Array.isArray(val) || isSetInstance(val)) {
-    const isArr = Array.isArray(val);
-    if (hasExtraContainerProperties(val, isArr)) return true;
-    const items = isArr ? val : Array.from(val);
-    return items.some((item, idx) =>
-      hasDisallowedObjectValue(
-        item,
-        allowRegExp || (allowTupleTailRegExp && idx >= 1 && isRegExpValue(item)),
-        false,
-        seen,
-      ),
-    );
+  if (Array.isArray(val)) {
+    if (hasExtraContainerProperties(val, true)) return true;
+    seen.add(val);
+    try {
+      for (let i = 0; i < val.length; i++) {
+        if (
+          !Object.hasOwn(val, String(i)) ||
+          hasDisallowedObjectValue(
+            val[i],
+            allowRegExp ||
+              (allowTupleTailRegExp && i >= 1 && isRegExpValue(val[i])),
+            false,
+            seen,
+          )
+        ) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      seen.delete(val);
+    }
+  }
+  if (isSetInstance(val)) {
+    if (hasExtraContainerProperties(val, false)) return true;
+    seen.add(val);
+    try {
+      let idx = 0;
+      for (const item of val) {
+        if (
+          hasDisallowedObjectValue(
+            item,
+            allowRegExp ||
+              (allowTupleTailRegExp && idx >= 1 && isRegExpValue(item)),
+            false,
+            seen,
+          )
+        ) {
+          return true;
+        }
+        idx++;
+      }
+      return false;
+    } finally {
+      seen.delete(val);
+    }
   }
   if (isMapInstance(val)) {
     if (hasExtraContainerProperties(val, false)) return true;
-    for (const [k, v] of val.entries()) {
-      if (
-        typeof k === "symbol" ||
-        typeof k === "function" ||
-        (typeof k === "object" && k !== null) ||
-        k === "__proto__" ||
-        hasDisallowedObjectValue(
-          v,
-          allowRegExp && VALIDATE_REGEX_SLOT_KEYS.has(String(k)),
-          false,
-          seen,
-        )
-      ) {
-        return true;
+    seen.add(val);
+    try {
+      for (const [k, v] of val.entries()) {
+        if (
+          typeof k === "symbol" ||
+          typeof k === "function" ||
+          (typeof k === "object" && k !== null) ||
+          FORBIDDEN_CORE_OWN_KEYS.has(String(k)) ||
+          hasDisallowedObjectValue(
+            v,
+            allowRegExp && VALIDATE_REGEX_SLOT_KEYS.has(String(k)),
+            false,
+            seen,
+          )
+        ) {
+          return true;
+        }
       }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
-    return Object.entries(val).some(([key, entryVal]) =>
-      hasDisallowedObjectValue(
-        entryVal,
-        allowRegExp && VALIDATE_REGEX_SLOT_KEYS.has(key),
-        false,
-        seen,
-      ),
-    );
+    seen.add(val);
+    try {
+      return Object.entries(val).some(([key, entryVal]) =>
+        hasDisallowedObjectValue(
+          entryVal,
+          allowRegExp && VALIDATE_REGEX_SLOT_KEYS.has(key),
+          false,
+          seen,
+        ),
+      );
+    } finally {
+      seen.delete(val);
+    }
   }
   return true;
 }

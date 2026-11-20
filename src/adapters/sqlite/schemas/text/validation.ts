@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
@@ -8,6 +9,7 @@ import {
 } from "./formatting-split-concat.js";
 import { buildTransformColumnPostField } from "./formatting-transforms.js";
 import {
+  INVALID_NORMALIZE_VALIDATE_INPUT,
   coerceDirectNormalizeValidateConditionsGuard,
   preprocessValidateDirectParams,
 } from "./normalize-validate-direct-preprocess.js";
@@ -278,14 +280,17 @@ export const TextValidatePostPreprocessSchema = z
   })
   .strict();
 
-export const TextValidateValidationSchema = z.preprocess(
+export const TextValidateValidationSchema = buildValidatedPreprocessSchema(
   preprocessValidateDirectParams,
+  INVALID_NORMALIZE_VALIDATE_INPUT,
   TextValidateDirectPostPreprocessSchema,
 );
 
-export const TextValidateCodeModeValidationSchema = z.preprocess(
-  preprocessValidateToolInput,
-  TextValidatePostPreprocessSchema,
-);
+export const TextValidateCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessValidateToolInput,
+    INVALID_NORMALIZE_VALIDATE_INPUT,
+    TextValidatePostPreprocessSchema,
+  );
 
 export type TextValidateInput = z.infer<typeof TextValidatePostPreprocessSchema>;
