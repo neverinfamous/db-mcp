@@ -203,12 +203,15 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales.price" },
       { table_name: "sales", column_name: "price" },
       { table: ["sales"], column: "price" },
+      { table: "   ", tableName: "sales", column: "price" },
+      { table: "sales", column: "   ", col: "price" },
       new Map<string, unknown>([
         ["tableName", "sales"],
         ["valueColumn", "price"],
       ]),
       new Set(["sales", "price"]),
       { table: "sales", column: "price", conditions: new Map([["id", 1]]) },
+      { table: "sales", column: "price", conditions: new Set([{ column: "id", operator: "=", value: 1 }]) },
     ]) {
       expect(BasicStatsValidationSchema.safeParse(badDirectBasic).success).toBe(
         false,
@@ -220,13 +223,48 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", column: 1 },
       { table: "sales", column: "category", distinct: 1 },
       { table: "sales", column: "category", distinct: "yes" },
+      { table: "   ", tableName: "sales", column: "category" },
+      { table: "sales", column: "   ", col: "category" },
       new Set(["sales", "category"]),
       { table: "sales", where: new Set(["id = 1"]) },
+      { table: "sales", conditions: new Map([["id", 1]]) },
     ]) {
       expect(StatsCountValidationSchema.safeParse(badDirectCount).success).toBe(
         false,
       );
     }
+
+    // Blank canonical schema is preserved (not overridden by db/database alias)
+    expect(
+      BasicStatsValidationSchema.parse({
+        table: "sales",
+        column: "price",
+        schema: "   ",
+        db: "main",
+      }).schema,
+    ).toBe("   ");
+    expect(
+      StatsCountValidationSchema.parse({
+        table: "sales",
+        schema: "   ",
+        db: "main",
+      }).schema,
+    ).toBe("   ");
+
+    // Registration schemas also reject Map/Set conditions directly
+    expect(
+      BasicStatsSchema.safeParse({
+        table: "sales",
+        column: "price",
+        conditions: new Map([["id", 1]]),
+      }).success,
+    ).toBe(false);
+    expect(
+      StatsCountSchema.safeParse({
+        table: "sales",
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      }).success,
+    ).toBe(false);
 
     // Code Mode schemas retain snake_case, dotted table splitting, Map/Set/tuples, and scalar coercions
     expect(
@@ -292,10 +330,17 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
     });
   });
 
-  it("should reject non-plain JS objects, dirty containers, Symbols, and own __proto__ in both Direct and Code Mode", () => {
+  it("should reject non-plain JS objects, dirty containers, Symbols, cycles, own __proto__/constructor/prototype without leaking symbol errors", () => {
     const dirtyArr = Object.assign(["sales", "price"], { extra: 1 });
     const dirtySet = Object.assign(new Set(["sales", "price"]), { extra: 1 });
     const dirtyMap = Object.assign(new Map([["table", "sales"]]), { extra: 1 });
+    const sparseArr: unknown[] = [];
+    sparseArr[1] = { column: "id", operator: "=", value: 1 };
+    const cyclicObj: Record<string, unknown> = {
+      table: "sales",
+      column: "price",
+    };
+    cyclicObj["conditions"] = cyclicObj;
     const symObj: Record<string | symbol, unknown> = {
       table: "sales",
       column: "price",
@@ -304,6 +349,16 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
     const protoObj = JSON.parse(
       '{"table":"sales","column":"price","__proto__":{"polluted":true}}',
     ) as unknown;
+    const ctorObj = {
+      table: "sales",
+      column: "price",
+      constructor: "polluted",
+    };
+    const prototypeObj = {
+      table: "sales",
+      column: "price",
+      prototype: "polluted",
+    };
 
     for (const badInput of [
       new Date(),
@@ -317,24 +372,39 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
       dirtyArr,
       dirtySet,
       dirtyMap,
+      { table: "sales", column: "price", conditions: sparseArr },
+      cyclicObj,
       symObj,
       protoObj,
+      ctorObj,
+      prototypeObj,
       { table: "sales", column: "price", conditions: new Date() },
       { table: "sales", where: new RegExp("x") },
     ]) {
-      expect(BasicStatsValidationSchema.safeParse(badInput).success).toBe(
-        false,
-      );
-      expect(
-        BasicStatsCodeModeValidationSchema.safeParse(badInput).success,
-      ).toBe(false);
-      expect(StatsCountValidationSchema.safeParse(badInput).success).toBe(
-        false,
-      );
-      expect(
-        StatsCountCodeModeValidationSchema.safeParse(badInput).success,
-      ).toBe(false);
+      for (const schema of [
+        BasicStatsValidationSchema,
+        BasicStatsCodeModeValidationSchema,
+        StatsCountValidationSchema,
+        StatsCountCodeModeValidationSchema,
+      ]) {
+        const res = schema.safeParse(badInput);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toContain("received symbol");
+        }
+      }
     }
+
+    // Shared (non-cyclic) DAG condition references remain valid
+    const sharedCond = { column: "id", operator: "=", value: 1 };
+    expect(
+      BasicStatsValidationSchema.safeParse({
+        table: "sales",
+        column: "price",
+        conditions: [sharedCond, sharedCond],
+      }).success,
+    ).toBe(true);
 
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
       undefined,

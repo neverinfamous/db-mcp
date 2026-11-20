@@ -16,9 +16,12 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
   preprocessBasicStatsDirectParams,
   preprocessStatsCountDirectParams,
   preprocessStatsDirectBase,
@@ -120,7 +123,10 @@ const statsColumnAliasFields = {
 
 const statsWhereFields = {
   conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .preprocess(
+      coerceDirectStatsRegistrationConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   condition: z.unknown().optional().describe("Alias for conditions"),
   filter: z.unknown().optional().describe("Alias for conditions"),
@@ -147,27 +153,37 @@ export const BasicStatsSchema = z
   })
   .strict();
 
+export const BasicStatsDirectPostPreprocessSchema = BasicStatsSchema.extend({
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Numeric column for statistics"),
+}).strict();
+
 /** Direct MCP handler validation schema for `sqlite_stats_basic`. */
-export const BasicStatsValidationSchema = z.preprocess(
+export const BasicStatsValidationSchema = buildValidatedPreprocessSchema(
   preprocessBasicStatsDirectParams,
-  BasicStatsSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z.string().trim().min(1).describe("Numeric column for statistics"),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  BasicStatsDirectPostPreprocessSchema,
 );
 
+export const BasicStatsCodeModePostPreprocessSchema = BasicStatsSchema.extend({
+  table: z
+    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .describe("Table name"),
+  column: z
+    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .describe("Numeric column for statistics"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
+}).strict();
+
 /** Code Mode handler validation schema for `sqlite_stats_basic`. */
-export const BasicStatsCodeModeValidationSchema = z.preprocess(
-  preprocessBasicStatsCodeModeInput,
-  BasicStatsSchema.extend({
-    table: z
-      .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
-      .describe("Table name"),
-    column: z
-      .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
-      .describe("Numeric column for statistics"),
-  }).strict(),
-);
+export const BasicStatsCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessBasicStatsCodeModeInput,
+    INVALID_STATS_INPUT,
+    BasicStatsCodeModePostPreprocessSchema,
+  );
 
 export const StatsCountSchema = z
   .object({
@@ -183,44 +199,54 @@ export const StatsCountSchema = z
   })
   .strict();
 
+export const StatsCountDirectPostPreprocessSchema = StatsCountSchema.extend({
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe("Column to count (default: *)"),
+  distinct: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.boolean().optional().default(false),
+    )
+    .describe("Whether to count only distinct values (default: false)"),
+}).strict();
+
 /** Direct MCP handler validation schema for `sqlite_stats_count`. */
-export const StatsCountValidationSchema = z.preprocess(
+export const StatsCountValidationSchema = buildValidatedPreprocessSchema(
   preprocessStatsCountDirectParams,
-  StatsCountSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z
-      .string()
-      .trim()
-      .min(1)
-      .optional()
-      .describe("Column to count (default: *)"),
-    distinct: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.boolean().optional().default(false),
-      )
-      .describe("Whether to count only distinct values (default: false)"),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  StatsCountDirectPostPreprocessSchema,
 );
 
+export const StatsCountCodeModePostPreprocessSchema = StatsCountSchema.extend({
+  table: z
+    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .describe("Table name"),
+  column: z
+    .preprocess(coerceCountColumn, z.string().trim().min(1).optional())
+    .describe("Column to count (default: *)"),
+  distinct: z
+    .preprocess(
+      coerceStatsBoolean,
+      z.boolean().optional().default(false),
+    )
+    .describe("Whether to count only distinct values (default: false)"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
+}).strict();
+
 /** Code Mode handler validation schema for `sqlite_stats_count`. */
-export const StatsCountCodeModeValidationSchema = z.preprocess(
-  preprocessStatsCountCodeModeInput,
-  StatsCountSchema.extend({
-    table: z
-      .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
-      .describe("Table name"),
-    column: z
-      .preprocess(coerceCountColumn, z.string().trim().min(1).optional())
-      .describe("Column to count (default: *)"),
-    distinct: z
-      .preprocess(
-        coerceStatsBoolean,
-        z.boolean().optional().default(false),
-      )
-      .describe("Whether to count only distinct values (default: false)"),
-  }).strict(),
-);
+export const StatsCountCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessStatsCountCodeModeInput,
+    INVALID_STATS_INPUT,
+    StatsCountCodeModePostPreprocessSchema,
+  );
 
 export type BasicStatsInput = z.infer<typeof BasicStatsValidationSchema>;
 export type StatsCountInput = z.infer<typeof StatsCountValidationSchema>;

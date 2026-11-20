@@ -13,40 +13,58 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { normalizeConditions } from "../where.js";
+import {
+  hasDirtyConditionPayload,
+  isMapLike,
+  isSetLike,
+} from "../core/condition-dirty-guards.js";
+import {
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasForbiddenCoreOwnKeys,
+} from "../core/queries-direct-preprocess.js";
 
 export const INVALID_STATS_INPUT = Symbol.for("db-mcp.invalid-stats-input");
 
 export const statsDirectNullToUndefined = (v: unknown): unknown =>
   v === null ? undefined : v;
 
-const isSetLike = (v: unknown): v is Iterable<unknown> =>
-  v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
-
-const isMapLike = (v: unknown): v is Map<unknown, unknown> =>
-  v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
-
-const hasOwnProto = (val: object): boolean =>
-  Object.hasOwn(val, "__proto__") ||
-  Object.getOwnPropertyNames(val).includes("__proto__");
+/**
+ * Direct registration preprocessor for `conditions` rejecting Sets, Maps,
+ * dirty objects, cycles, and non-plain payloads while preserving clean
+ * condition arrays, objects, and JSON strings.
+ */
+export const coerceDirectStatsRegistrationConditions = (
+  val: unknown,
+): unknown => {
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (hasDirtyConditionPayload(val, new WeakSet(), false)) {
+    return INVALID_STATS_INPUT;
+  }
+  return normalizeConditions(val);
+};
 
 function isInvalidMapKey(key: unknown): boolean {
   return (
     typeof key === "symbol" ||
     typeof key === "function" ||
     (typeof key === "object" && key !== null) ||
-    key === "__proto__"
+    FORBIDDEN_CORE_OWN_KEYS.has(String(key))
   );
 }
 
 /**
- * Recursively reject Symbols, functions, own `__proto__`, non-plain objects
- * (`Date`, `RegExp`, `TypedArray`, `ArrayBuffer`, `Error`, `URL`, etc.),
- * dirty arrays/containers, and `Set`/`Map` containers when `allowContainers` is false.
+ * Recursively reject Symbols, functions, own `__proto__`/`constructor`/`prototype`,
+ * cycles (`WeakSet`), sparse arrays, non-plain objects (`Date`, `RegExp`, `TypedArray`,
+ * `ArrayBuffer`, `Error`, `URL`, etc.), dirty arrays/containers, and `Set`/`Map`
+ * containers when `allowContainers` is false.
  */
 export function hasDeepDirtyStatsValue(
   val: unknown,
   allowContainers: boolean,
-  seen = new Set<unknown>(),
+  seen = new WeakSet(),
 ): boolean {
   if (val === null || val === undefined) {
     return false;
@@ -57,62 +75,92 @@ export function hasDeepDirtyStatsValue(
   if (typeof val !== "object") {
     return false;
   }
-  if (seen.has(val)) {
-    return false;
-  }
-  seen.add(val);
-  if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
+  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) {
     return true;
   }
   if (Array.isArray(val)) {
-    return (
-      hasExtraContainerProperties(val, true) ||
-      val.some((item) => hasDeepDirtyStatsValue(item, allowContainers, seen))
-    );
+    if (hasExtraContainerProperties(val, true)) {
+      return true;
+    }
+    seen.add(val);
+    try {
+      for (let i = 0; i < val.length; i++) {
+        if (
+          !Object.hasOwn(val, String(i)) ||
+          hasDeepDirtyStatsValue(val[i], allowContainers, seen)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      seen.delete(val);
+    }
   }
   if (isSetLike(val)) {
     if (!allowContainers || hasExtraContainerProperties(val, false)) {
       return true;
     }
-    for (const item of val) {
-      if (hasDeepDirtyStatsValue(item, allowContainers, seen)) {
-        return true;
+    seen.add(val);
+    try {
+      for (const item of val) {
+        if (hasDeepDirtyStatsValue(item, allowContainers, seen)) {
+          return true;
+        }
       }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (isMapLike(val)) {
     if (!allowContainers || hasExtraContainerProperties(val, false)) {
       return true;
     }
-    for (const entry of val) {
-      if (!Array.isArray(entry) || entry.length !== 2) {
-        return true;
+    seen.add(val);
+    try {
+      for (const entry of val) {
+        if (!Array.isArray(entry) || entry.length !== 2) {
+          return true;
+        }
+        if (
+          isInvalidMapKey(entry[0]) ||
+          hasDeepDirtyStatsValue(entry[1], allowContainers, seen)
+        ) {
+          return true;
+        }
       }
-      if (
-        isInvalidMapKey(entry[0]) ||
-        hasDeepDirtyStatsValue(entry[1], allowContainers, seen)
-      ) {
-        return true;
-      }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
-    return Object.values(val).some((child) =>
-      hasDeepDirtyStatsValue(child, allowContainers, seen),
-    );
+    seen.add(val);
+    try {
+      for (const [k, child] of Object.entries(val)) {
+        if (
+          FORBIDDEN_CORE_OWN_KEYS.has(k) ||
+          hasDeepDirtyStatsValue(child, allowContainers, seen)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      seen.delete(val);
+    }
   }
   return true;
 }
 
-/** Copy enumerable own properties onto a fresh plain object, skipping `__proto__`. */
+/** Copy enumerable own properties onto a fresh plain object, skipping forbidden own keys. */
 export function copySafeOwnStatsProps(
   source: Record<string, unknown>,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(source)) {
-    if (k !== "__proto__") {
+    if (!FORBIDDEN_CORE_OWN_KEYS.has(k)) {
       Object.defineProperty(out, k, {
         value: v,
         enumerable: true,
@@ -253,6 +301,27 @@ export function resolveDirectAliases(
   }
 }
 
+export function resolveDirectAliasesNoBlankOverride(
+  rec: Record<string, unknown>,
+  aliasMap: Readonly<Record<string, string>>,
+): void {
+  for (const [aliasKey, canonicalKey] of Object.entries(aliasMap)) {
+    if (!(aliasKey in rec)) continue;
+    const aliasVal = rec[aliasKey];
+    if (aliasVal === undefined || aliasVal === null) {
+      Reflect.deleteProperty(rec, aliasKey);
+      continue;
+    }
+    const canonVal = rec[canonicalKey];
+    if (canonVal === undefined || canonVal === null) {
+      rec[canonicalKey] = aliasVal;
+      Reflect.deleteProperty(rec, aliasKey);
+    } else if (Object.is(aliasVal, canonVal)) {
+      Reflect.deleteProperty(rec, aliasKey);
+    }
+  }
+}
+
 /** Normalize `condition`/`filter`/`where`/`whereClause`/`conditions` polymorphism. */
 export function normalizeWherePolymorphism(obj: Record<string, unknown>): void {
   for (const condAlias of ["condition", "filter"] as const) {
@@ -333,7 +402,7 @@ export function preprocessStatsDirectBase(raw: unknown): unknown {
     }
   }
   stripBlankStatsAliases(obj);
-  resolveDirectAliases(obj, DIRECT_STATS_ALIAS_MAP);
+  resolveDirectAliasesNoBlankOverride(obj, DIRECT_STATS_ALIAS_MAP);
   stripBlankStatsAliases(obj);
   normalizeWherePolymorphism(obj);
   return obj;

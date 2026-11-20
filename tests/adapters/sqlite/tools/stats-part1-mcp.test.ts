@@ -581,6 +581,10 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
       [{ schema: "sales", column: "main.price" }, "DATABASE_NOT_FOUND"],
       [{ table_name: "sales", column_name: "price" }, "VALIDATION_ERROR"],
       [{ table: ["sales"], column: "price" }, "VALIDATION_ERROR"],
+      [{ table: "   ", tableName: "sales", column: "price" }, "VALIDATION_ERROR"],
+      [{ table: "sales", column: "   ", col: "price" }, "VALIDATION_ERROR"],
+      [{ table: '""', tableName: "sales", column: "price" }, "INVALID_IDENTIFIER"],
+      [{ table: "sales", column: "price", schema: "   ", db: "main" }, "INVALID_IDENTIFIER"],
     ] as const) {
       const res = await callMcp("sqlite_stats_basic", args);
       expect(res["success"], JSON.stringify(args)).toBe(false);
@@ -600,6 +604,11 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
       [{ table: "sales", column: "category", distinct: "yes" }, "VALIDATION_ERROR"],
       [{ table: "sales", column: "category", distinct: 1 }, "VALIDATION_ERROR"],
       [{ table: ["sales"] }, "VALIDATION_ERROR"],
+      [{ table: "   ", tableName: "sales" }, "VALIDATION_ERROR"],
+      [{ table: "sales", column: "   ", col: "category" }, "VALIDATION_ERROR"],
+      [{ table: '""', tableName: "sales" }, "INVALID_IDENTIFIER"],
+      [{ table: "sales", column: '""', col: "category" }, "INVALID_IDENTIFIER"],
+      [{ table: "sales", schema: "   ", db: "main" }, "INVALID_IDENTIFIER"],
     ] as const) {
       const res = await callMcp("sqlite_stats_count", args);
       expect(res["success"], JSON.stringify(args)).toBe(false);
@@ -635,6 +644,20 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
     const protoCount = JSON.parse(
       '{"table":"sales","__proto__":{"polluted":true}}',
     ) as unknown;
+    const ctorBasic = {
+      table: "sales",
+      column: "price",
+      constructor: "polluted",
+    };
+    const prototypeCount = {
+      table: "sales",
+      prototype: "polluted",
+    };
+    const cyclicBasic: Record<string, unknown> = {
+      table: "sales",
+      column: "price",
+    };
+    cyclicBasic["conditions"] = cyclicBasic;
 
     const basicDef = adapter
       .getToolDefinitions()
@@ -657,20 +680,26 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
         dirtyMap,
         symObj,
         protoInput,
+        ctorBasic,
+        prototypeCount,
+        cyclicBasic,
       ]) {
         const directRes = (await directFn?.(dirtyInput)) as {
           success: boolean;
           code?: string;
+          error?: string;
         };
         expect(directRes.success).toBe(false);
         expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toContain("received symbol");
 
         const cmRes = (await def?.handler(dirtyInput, {
           scopes: ["read", "write", "admin"],
           isCodeMode: true,
-        } as never)) as { success: boolean; code?: string };
+        } as never)) as { success: boolean; code?: string; error?: string };
         expect(cmRes.success).toBe(false);
         expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(cmRes.error ?? "").not.toContain("received symbol");
       }
     }
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(

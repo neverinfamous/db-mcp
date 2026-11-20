@@ -36,12 +36,16 @@ import {
 
 export {
   BasicStatsSchema,
+  BasicStatsDirectPostPreprocessSchema,
   BasicStatsValidationSchema,
+  BasicStatsCodeModePostPreprocessSchema,
   BasicStatsCodeModeValidationSchema,
   StatsBasicOutputSchema,
   StatsCountOutputSchema,
   StatsCountSchema,
+  StatsCountDirectPostPreprocessSchema,
   StatsCountValidationSchema,
+  StatsCountCodeModePostPreprocessSchema,
   StatsCountCodeModeValidationSchema,
   preprocessBasicStatsDirectParams,
   preprocessStatsCountDirectParams,
