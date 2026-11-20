@@ -740,5 +740,98 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         }),
       ).toBe(INVALID_FUZZY_PHONETIC_INPUT);
     });
+
+    it("emits human-readable errors without leaking 'received symbol' on sentinel rejections and rejects blank canonical overrides in Direct MCP", () => {
+      const cyclic: Record<string, unknown> = {
+        table: "products",
+        column: "name",
+        search: "laptop",
+      };
+      cyclic["where"] = cyclic;
+
+      const sparse: unknown[] = [];
+      sparse[2] = "name";
+
+      const protoObj = Object.defineProperty(
+        { table: "products", column: "name", search: "laptop" },
+        "__proto__",
+        { value: { polluted: true }, enumerable: true, configurable: true },
+      );
+
+      const dirtyDirectPayloads: unknown[] = [
+        new Date(),
+        { table: "products", column: "name", search: "laptop", where: new Set(["a"]) },
+        { table: "products", column: "name", search: "laptop", filter: new Map([["a", 1]]) },
+        { table: "products", column: "name", search: Symbol("s") },
+        { table: "products", columns: sparse, search: "laptop" },
+        cyclic,
+        protoObj,
+      ];
+
+      for (const payload of dirtyDirectPayloads) {
+        for (const schema of [
+          FuzzyMatchValidationSchema,
+          PhoneticMatchValidationSchema,
+        ]) {
+          const parsed = schema.safeParse(payload);
+          expect(parsed.success).toBe(false);
+          if (!parsed.success) {
+            const msg = parsed.error.issues.map((i) => i.message).join("; ");
+            expect(msg).not.toMatch(/received symbol/i);
+          }
+        }
+      }
+
+      for (const payload of [new Date(), { table: "products", column: "name", search: "laptop", where: /abc/ }]) {
+        for (const schema of [
+          FuzzyMatchCodeModeValidationSchema,
+          PhoneticMatchCodeModeValidationSchema,
+        ]) {
+          const parsed = schema.safeParse(payload);
+          expect(parsed.success).toBe(false);
+          if (!parsed.success) {
+            const msg = parsed.error.issues.map((i) => i.message).join("; ");
+            expect(msg).not.toMatch(/received symbol/i);
+          }
+        }
+      }
+
+      // Blank canonical fields must NOT fall back to aliases in Direct MCP
+      expect(
+        FuzzyMatchValidationSchema.safeParse({
+          table: "",
+          tableName: "products",
+          column: "name",
+          search: "laptop",
+        }).success,
+      ).toBe(false);
+      expect(
+        FuzzyMatchValidationSchema.safeParse({
+          table: "products",
+          column: "   ",
+          col: "name",
+          search: "laptop",
+        }).success,
+      ).toBe(false);
+
+      const phoneticBlankAlgo = PhoneticMatchValidationSchema.parse({
+        table: "products",
+        column: "name",
+        search: "laptop",
+        algorithm: "   ",
+        algo: "metaphone",
+      });
+      expect(phoneticBlankAlgo.algorithm).toBe("   ");
+
+      const fuzzyBlankSchema = FuzzyMatchValidationSchema.parse({
+        table: "products",
+        column: "name",
+        search: "laptop",
+        schema: "   ",
+        db: "main",
+      });
+      expect(fuzzyBlankSchema.schema).toBe("   ");
+      expect(fuzzyBlankSchema.table).toBe("products");
+    });
   });
 });

@@ -105,13 +105,6 @@ const PHONETIC_DIRECT_ALIAS_MAP: Readonly<Record<string, string>> = {
   full_row: "includeRowData",
 };
 
-const EMPTY_STRING_FALLBACK_KEYS = new Set([
-  "table",
-  "column",
-  "schema",
-  "algorithm",
-]);
-
 const FUZZY_DIRECT_OPTIONAL_KEYS = [
   "schema",
   "conditions",
@@ -148,14 +141,7 @@ function resolveSearchDirectAliases(
       aliasVal = aliasVal[0];
     }
     const canonVal = obj[canonicalKey];
-    const isCanonMissing =
-      canonVal === undefined ||
-      canonVal === null ||
-      (EMPTY_STRING_FALLBACK_KEYS.has(canonicalKey) &&
-        typeof canonVal === "string" &&
-        canonVal.trim() === "" &&
-        typeof aliasVal === "string" &&
-        aliasVal.trim() !== "");
+    const isCanonMissing = canonVal === undefined || canonVal === null;
     if (isCanonMissing && aliasVal !== undefined && aliasVal !== null) {
       obj[canonicalKey] = aliasVal;
     }

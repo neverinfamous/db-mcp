@@ -4,13 +4,14 @@
  * Implements the Dual-Schema pattern:
  * - `*Schema` (pure strict ZodObject, all fields optional, no defaults) for MCP SDK
  *   `tools/list` JSON Schema export and pre-handler validation.
- * - `*ValidationSchema` (`z.preprocess(..., *DirectPostPreprocessSchema)`) for
+ * - `*ValidationSchema` (`buildValidatedPreprocessSchema(..., *DirectPostPreprocessSchema)`) for
  *   Direct MCP handler validation without Code Mode coercions or heuristics.
- * - `*CodeModeValidationSchema` (`z.preprocess(..., *PostPreprocessSchema)`) for
+ * - `*CodeModeValidationSchema` (`buildValidatedPreprocessSchema(..., *PostPreprocessSchema)`) for
  *   Code Mode handler validation after alias normalization and defaults.
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
   INVALID_FUZZY_PHONETIC_INPUT,
@@ -342,28 +343,34 @@ export const PhoneticMatchPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_fuzzy_match`. */
-export const FuzzyMatchValidationSchema = z.preprocess(
+export const FuzzyMatchValidationSchema = buildValidatedPreprocessSchema(
   preprocessFuzzyDirectParams,
+  INVALID_FUZZY_PHONETIC_INPUT,
   FuzzyMatchDirectPostPreprocessSchema,
 );
 
 /** Direct MCP handler validation schema for `sqlite_phonetic_match`. */
-export const PhoneticMatchValidationSchema = z.preprocess(
+export const PhoneticMatchValidationSchema = buildValidatedPreprocessSchema(
   preprocessPhoneticDirectParams,
+  INVALID_FUZZY_PHONETIC_INPUT,
   PhoneticMatchDirectPostPreprocessSchema,
 );
 
 /** Code Mode handler validation schema for `sqlite_fuzzy_match`. */
-export const FuzzyMatchCodeModeValidationSchema = z.preprocess(
-  preprocessFuzzyToolInput,
-  FuzzyMatchPostPreprocessSchema,
-);
+export const FuzzyMatchCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessFuzzyToolInput,
+    INVALID_FUZZY_PHONETIC_INPUT,
+    FuzzyMatchPostPreprocessSchema,
+  );
 
 /** Code Mode handler validation schema for `sqlite_phonetic_match`. */
-export const PhoneticMatchCodeModeValidationSchema = z.preprocess(
-  preprocessPhoneticToolInput,
-  PhoneticMatchPostPreprocessSchema,
-);
+export const PhoneticMatchCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessPhoneticToolInput,
+    INVALID_FUZZY_PHONETIC_INPUT,
+    PhoneticMatchPostPreprocessSchema,
+  );
 
 export type FuzzyMatchInput = z.infer<typeof FuzzyMatchPostPreprocessSchema>;
 export type PhoneticMatchInput = z.infer<
