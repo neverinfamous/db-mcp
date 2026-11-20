@@ -144,25 +144,32 @@ const isMapLike = (val: unknown): boolean =>
   val !== null &&
   (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]");
 
-const hasOwnProto = (val: object): boolean =>
-  Object.hasOwn(val, "__proto__") ||
-  Object.getOwnPropertyNames(val).includes("__proto__");
-
 const hasForbiddenOwnKeys = (val: object): boolean =>
   Object.getOwnPropertySymbols(val).length > 0 ||
   Object.getOwnPropertyNames(val).some((key) =>
     FORBIDDEN_SPATIAL_OWN_KEYS.has(key),
   );
 
-const isBindableSpecialObject = (val: object): boolean =>
-  val instanceof Date ||
-  Object.prototype.toString.call(val) === "[object Date]" ||
-  ArrayBuffer.isView(val) ||
+const isDateValue = (val: unknown): val is Date =>
+  typeof val === "object" &&
+  val !== null &&
+  (val instanceof Date ||
+    Object.prototype.toString.call(val) === "[object Date]");
+
+const isUint8ArrayOrBuffer = (val: object): boolean =>
+  Buffer.isBuffer(val) ||
+  val instanceof Uint8Array ||
+  Object.prototype.toString.call(val) === "[object Uint8Array]";
+
+const isDataViewOrArrayBuffer = (val: object): boolean =>
+  val instanceof DataView ||
+  Object.prototype.toString.call(val) === "[object DataView]" ||
   isArrayBuffer(val);
 
 const hasDirtySpatialBindValue = (
   val: unknown,
   seen: WeakSet<object>,
+  allowBindableObject: boolean,
 ): boolean => {
   if (val === null || val === undefined) {
     return false;
@@ -170,27 +177,40 @@ const hasDirtySpatialBindValue = (
   if (typeof val === "symbol" || typeof val === "function") {
     return true;
   }
+  if (typeof val === "bigint") {
+    return !allowBindableObject;
+  }
+  if (typeof val === "number") {
+    return !Number.isFinite(val);
+  }
   if (typeof val !== "object") {
     return false;
   }
   if (seen.has(val)) {
     return true;
   }
-  if (isSetLike(val) || isMapLike(val)) {
+  if (isSetLike(val) || isMapLike(val) || hasForbiddenOwnKeys(val)) {
     return true;
   }
-  if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
-    return true;
-  }
-  if (isBindableSpecialObject(val)) {
-    return false;
+  if (allowBindableObject) {
+    if (isDateValue(val)) {
+      return Object.keys(val).length > 0 || Number.isNaN(val.getTime());
+    }
+    if (isUint8ArrayOrBuffer(val)) {
+      return hasExtraContainerProperties(val, true);
+    }
+    if (isDataViewOrArrayBuffer(val)) {
+      return hasExtraContainerProperties(val, false);
+    }
   }
   if (Array.isArray(val)) {
     if (hasExtraContainerProperties(val, true)) {
       return true;
     }
     seen.add(val);
-    const dirty = val.some((item) => hasDirtySpatialBindValue(item, seen));
+    const dirty = val.some((item) =>
+      hasDirtySpatialBindValue(item, seen, false),
+    );
     seen.delete(val);
     return dirty;
   }
@@ -199,7 +219,9 @@ const hasDirtySpatialBindValue = (
   }
   seen.add(val);
   const dirty = Object.entries(val).some(
-    ([k, child]) => k === "__proto__" || hasDirtySpatialBindValue(child, seen),
+    ([k, child]) =>
+      FORBIDDEN_SPATIAL_OWN_KEYS.has(k) ||
+      hasDirtySpatialBindValue(child, seen, false),
   );
   seen.delete(val);
   return dirty;
@@ -223,30 +245,34 @@ export const coerceDirectSpatialNumber = (val: unknown): unknown => {
 /**
  * Direct preprocessor for SQL bind parameters (`null` -> `undefined`, accepts clean arrays or
  * plain zero-arg records with SQLite bindable leaf values; rejects JSON strings, `Set`, `Map`,
- * `TypedArray`, top-level `Date`/`Buffer`/classes, extra array props, Symbols, and `__proto__`).
+ * non-byte `TypedArray`, top-level `Date`/`Buffer`/classes, dirty containers, cycles, non-finite
+ * numbers, Symbols, and `__proto__`/`constructor`/`prototype`).
  */
 export const coerceDirectSpatialParams = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
   }
   if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
+    if (hasExtraContainerProperties(val, true) || hasForbiddenOwnKeys(val)) {
       return INVALID_SPATIAL_DIRECT_INPUT;
     }
     const seen = new WeakSet([val]);
-    if (val.some((item) => hasDirtySpatialBindValue(item, seen))) {
+    if (val.some((item) => hasDirtySpatialBindValue(item, seen, true))) {
       return INVALID_SPATIAL_DIRECT_INPUT;
     }
     return val;
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
-    if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
+    if (hasForbiddenOwnKeys(val)) {
       return INVALID_SPATIAL_DIRECT_INPUT;
     }
     const seen = new WeakSet([val]);
     const copy: Record<string, unknown> = {};
     for (const [k, child] of Object.entries(val)) {
-      if (k === "__proto__" || hasDirtySpatialBindValue(child, seen)) {
+      if (
+        FORBIDDEN_SPATIAL_OWN_KEYS.has(k) ||
+        hasDirtySpatialBindValue(child, seen, true)
+      ) {
         return INVALID_SPATIAL_DIRECT_INPUT;
       }
       Object.defineProperty(copy, k, {

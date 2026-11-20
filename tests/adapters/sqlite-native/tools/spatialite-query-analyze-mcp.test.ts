@@ -415,22 +415,60 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
         }).success,
       ).toBe(false);
 
-      // Direct MCP accepts SQLite bindable Buffer/Date inside clean params array,
-      // while rejecting nested Set/Map/class/string/BigInt/boolean-string coercions.
+      // Direct MCP accepts SQLite bindable Buffer/Date/Uint8Array/BigInt inside top-level params,
+      // while rejecting nested Set/Map/class/TypedArray/dirty binary/invalid Date/forbidden-key/string coercions.
       expect(
         SpatialQueryValidationSchema.safeParse({
           query: "SELECT ?, ?",
           params: [Buffer.from("ab"), new Date("2025-01-01T00:00:00Z")],
         }).success,
       ).toBe(true);
+      expect(
+        SpatialQueryValidationSchema.safeParse({
+          query: "SELECT :blob, :dt, :n",
+          params: {
+            blob: new Uint8Array([1, 2]),
+            dt: new Date("2025-01-01T00:00:00Z"),
+            n: 5n,
+          },
+        }).success,
+      ).toBe(true);
+
+      const nonEnumArrCtor = Object.defineProperty([1], "constructor", {
+        value: 1,
+        enumerable: false,
+      });
+      const dirtyBuf = Object.assign(Buffer.from("ab"), { extra: 1 });
+      const dirtyDate = Object.assign(new Date("2025-01-01T00:00:00Z"), {
+        extra: 1,
+      });
+
       for (const badDirect of [
+        null,
+        undefined,
         new Map([["query", "SELECT 1"]]),
         { query: "SELECT 1", limit: 5n },
         { query: "SELECT 1", limit: "5" },
+        { query: "SELECT 1", limit: -1 },
         { query: "SELECT ?", params: "[1]" },
         { query: "SELECT ?", params: "" },
         { query: "SELECT ?", params: [new Set([1])] },
         { query: "SELECT ?", params: [new CustomQueryParam()] },
+        { query: "SELECT ?", params: [new Int32Array([1, 2])] },
+        { query: "SELECT ?", params: [new Float32Array([1.5])] },
+        { query: "SELECT ?", params: [dirtyBuf] },
+        { query: "SELECT ?", params: [dirtyDate] },
+        { query: "SELECT ?", params: [new Date("invalid-date")] },
+        { query: "SELECT ?", params: [{ d: new Date("2025-01-01T00:00:00Z") }] },
+        { query: "SELECT ?", params: [{ b: 1n }] },
+        { query: "SELECT ?", params: [Number.NaN] },
+        { query: "SELECT ?", params: [Number.POSITIVE_INFINITY] },
+        { query: "SELECT ?", params: nonEnumArrCtor },
+        { query: "SELECT :constructor", params: { constructor: 1 } },
+        { query: "SELECT :prototype", params: { prototype: 1 } },
+        { query: "SELECT ?", params: [{ constructor: 1 }] },
+        { query: "SELECT ?", params: [{ prototype: 1 }] },
+        { query: "SELECT ?", params: [{ [Symbol("nested")]: 1 }] },
         { query: "", sql: "SELECT 1" },
       ]) {
         const res = (await queryFn(badDirect, createMockContext())) as Record<
@@ -443,12 +481,15 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
       }
 
       for (const badDirectAnalyze of [
+        null,
+        undefined,
         new Map([
           ["analysisType", "spatial_extent"],
           ["sourceTable", "pts"],
         ]),
         { analysisType: "spatial_extent", sourceTable: "pts", limit: 5n },
         { analysisType: "spatial_extent", sourceTable: "pts", limit: "5" },
+        { analysisType: "spatial_extent", sourceTable: "pts", limit: -1 },
         {
           analysisType: "nearest_neighbor",
           sourceTable: "pts",
@@ -825,6 +866,9 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
           { query: "SELECT 1", params: "" },
           { query: "", sql: "SELECT 1" },
           { query: "SELECT 1", badKey: null },
+          { query: "SELECT :constructor", params: { constructor: 1 } },
+          { query: "SELECT :prototype", params: { prototype: 1 } },
+          { query: "SELECT ?", params: [{ constructor: 1 }] },
         ]) {
           const gatedRes = parseMcpTextJson(
             await client.callTool({
@@ -834,6 +878,30 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
           );
           expect(gatedRes["success"]).toBe(false);
           expect(gatedRes["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        // Negative integer limits reach handler validation and return recoverable: false
+        for (const negLimitCall of [
+          {
+            name: "sqlite_spatialite_query",
+            arguments: { query: "SELECT 1", limit: -1 },
+          },
+          {
+            name: "sqlite_spatialite_analyze",
+            arguments: {
+              analysisType: "spatial_extent",
+              sourceTable: "mcp_pts",
+              limit: -1,
+            },
+          },
+        ]) {
+          const rawNeg = await client.callTool(negLimitCall);
+          expect(rawNeg.isError).not.toBe(true);
+          const negJson = parseMcpTextJson(rawNeg);
+          expect(negJson["success"]).toBe(false);
+          expect(negJson["code"]).toBe("VALIDATION_ERROR");
+          expect(negJson["category"]).toBe("validation");
+          expect(negJson["recoverable"]).toBe(false);
         }
 
         // Domain errors over McpServer

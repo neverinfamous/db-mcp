@@ -46,6 +46,11 @@ const DirectSpatialLimitNumber = z
     message: "limit must be a safe integer",
   });
 
+const OptionalDirectSpatialRegistrationLimit = z.preprocess(
+  coerceDirectSpatialNumber,
+  z.number().int().optional(),
+);
+
 const OptionalDirectSpatialLimit = z.preprocess(
   coerceDirectSpatialNumber,
   DirectSpatialLimitNumber.optional(),
@@ -104,11 +109,17 @@ export const SpatialQuerySchema = z
     args: OptionalDirectSpatialParams.describe("Alias for params"),
     queryParams: OptionalDirectSpatialParams.describe("Alias for params"),
     query_params: OptionalDirectSpatialParams.describe("Alias for params"),
-    limit: OptionalDirectSpatialLimit.describe("Maximum rows to return (default: 100)"),
-    maxRows: OptionalDirectSpatialLimit.describe("Alias for limit"),
-    max_rows: OptionalDirectSpatialLimit.describe("Alias for limit"),
-    maxResults: OptionalDirectSpatialLimit.describe("Alias for limit"),
-    max_results: OptionalDirectSpatialLimit.describe("Alias for limit"),
+    limit: OptionalDirectSpatialRegistrationLimit.describe(
+      "Maximum rows to return (default: 100)",
+    ),
+    maxRows: OptionalDirectSpatialRegistrationLimit.describe("Alias for limit"),
+    max_rows: OptionalDirectSpatialRegistrationLimit.describe("Alias for limit"),
+    maxResults: OptionalDirectSpatialRegistrationLimit.describe(
+      "Alias for limit",
+    ),
+    max_results: OptionalDirectSpatialRegistrationLimit.describe(
+      "Alias for limit",
+    ),
   })
   .strict();
 
@@ -209,11 +220,17 @@ export const SpatialAnalysisSchema = z
     target_column: OptionalDirectSpatialString.describe("Alias for targetGeometryColumn"),
     target_col: OptionalDirectSpatialString.describe("Alias for targetGeometryColumn"),
     target_geom: OptionalDirectSpatialString.describe("Alias for targetGeometryColumn"),
-    limit: OptionalDirectSpatialLimit.describe("Limit results (default: 100)"),
-    maxRows: OptionalDirectSpatialLimit.describe("Alias for limit"),
-    max_rows: OptionalDirectSpatialLimit.describe("Alias for limit"),
-    maxResults: OptionalDirectSpatialLimit.describe("Alias for limit"),
-    max_results: OptionalDirectSpatialLimit.describe("Alias for limit"),
+    limit: OptionalDirectSpatialRegistrationLimit.describe(
+      "Limit results (default: 100)",
+    ),
+    maxRows: OptionalDirectSpatialRegistrationLimit.describe("Alias for limit"),
+    max_rows: OptionalDirectSpatialRegistrationLimit.describe("Alias for limit"),
+    maxResults: OptionalDirectSpatialRegistrationLimit.describe(
+      "Alias for limit",
+    ),
+    max_results: OptionalDirectSpatialRegistrationLimit.describe(
+      "Alias for limit",
+    ),
     excludeSelf: OptionalDirectSpatialBool.describe(
       "For nearest_neighbor and distance_matrix: exclude self-matches when source and target tables are the same (default: true)",
     ),
