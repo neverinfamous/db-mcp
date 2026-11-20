@@ -185,14 +185,64 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
     });
     const dirtyEmptyMap = Object.assign(new Map(), { extra: 1 });
     const protoObj = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+    const ctorObj = JSON.parse('{"constructor":{"polluted":true}}') as unknown;
+    const prototypeObj = JSON.parse(
+      '{"prototype":{"polluted":true}}',
+    ) as unknown;
+    const nonEnumCtor = Object.defineProperty({}, "constructor", {
+      value: { polluted: true },
+    });
+    const nonEnumProto = Object.defineProperty({}, "prototype", { value: 1 });
+    const nonEnumDbCtor = Object.defineProperty(
+      { database: "main" },
+      "constructor",
+      { value: 1 },
+    );
+    const nonEnumArrCtor = Object.defineProperty(["main"], "constructor", {
+      value: 1,
+    });
+    const nonEnumSetProto = Object.defineProperty(
+      new Set(["main"]),
+      "prototype",
+      { value: 1 },
+    );
+    const nonEnumMapCtor = Object.defineProperty(
+      new Map([["database", "main"]]),
+      "constructor",
+      { value: 1 },
+    );
     const symObj: Record<string | symbol, unknown> = { [Symbol("secret")]: 1 };
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<unknown, unknown>();
+    cyclicMap.set("database", cyclicMap);
+    const fakeMapProto: Record<PropertyKey, unknown> = {
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["database", "main"];
+      },
+    };
+    const spoofedMap = Object.create(fakeMapProto) as unknown;
+    const fakeSetProto: Record<PropertyKey, unknown> = {
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield { database: "main" };
+      },
+    };
+    const spoofedSet = Object.create(fakeSetProto) as unknown;
+    const sharedSchema = { schema: "main" };
 
-    // sqlite_active_locks Direct MCP rejects null, containers, non-plain prototypes, Symbols, and __proto__
+    // sqlite_active_locks Direct MCP rejects null, containers, non-plain prototypes, Symbols, cycles, and forbidden own keys without leaking "received symbol"
     for (const invalidDirect of [
       null,
       123,
       true,
       "main",
+      Symbol("top"),
       [],
       new Set(),
       new Map(),
@@ -200,12 +250,20 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
       [null],
       { database: "main" },
       { extra: true },
+      { extra: Symbol("x") },
       Object.create({ extra: 1 }),
       new Date(),
       new Error("boom"),
       new URL("https://example.com"),
+      new WeakSet(),
+      new WeakMap(),
       symObj,
       protoObj,
+      ctorObj,
+      prototypeObj,
+      nonEnumCtor,
+      nonEnumProto,
+      cyclicObj,
       dirtyEmptyArr,
       dirtyEmptySet,
       dirtyEmptyMap,
@@ -213,9 +271,12 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
       const res = (await tools.get("sqlite_active_locks")?.(
         invalidDirect,
       )) as Record<string, unknown>;
-      expect(res["success"], String(invalidDirect)).toBe(false);
+      expect(res["success"], Object.prototype.toString.call(invalidDirect)).toBe(
+        false,
+      );
       expect(res["code"]).toBe("VALIDATION_ERROR");
       expect(res["category"]).toBe("validation");
+      expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     // sqlite_active_locks Code Mode accepts null/Map/Set/Array zero-arg variants while rejecting dirty inputs
@@ -223,6 +284,7 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
       undefined,
       null,
       {},
+      Object.create(null) as unknown,
       new Map(),
       new Set(),
       [],
@@ -241,6 +303,7 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
     for (const invalidCodeMode of [
       "main",
       123,
+      Symbol("top"),
       [{}, {}],
       { database: "main" },
       new Map([["database", "main"]]),
@@ -251,26 +314,45 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
       new Date(),
       new Error("boom"),
       new URL("https://example.com"),
+      new WeakSet(),
+      new WeakMap(),
+      spoofedMap,
+      spoofedSet,
       symObj,
       protoObj,
+      ctorObj,
+      prototypeObj,
+      nonEnumCtor,
+      nonEnumProto,
+      cyclicObj,
+      cyclicArr,
+      cyclicSet,
+      cyclicMap,
       new Map([["__proto__", { polluted: true }]]),
+      new Map([["constructor", { polluted: true }]]),
+      new Map([["prototype", { polluted: true }]]),
       [Object.create({ extra: 1 })],
       [new Date()],
     ]) {
       const res = (await codeModeTools.get("sqlite_active_locks")?.(
         invalidCodeMode,
       )) as Record<string, unknown>;
-      expect(res["success"], String(invalidCodeMode)).toBe(false);
+      expect(
+        res["success"],
+        Object.prototype.toString.call(invalidCodeMode),
+      ).toBe(false);
       expect(res["code"]).toBe("VALIDATION_ERROR");
       expect(res["category"]).toBe("validation");
+      expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
-    // sqlite_wal_size Direct MCP rejects null, containers, aliases, non-plain prototypes, Symbols, and __proto__
+    // sqlite_wal_size Direct MCP rejects null, containers, aliases, non-plain prototypes, Symbols, cycles, blank canonical overrides, and forbidden own keys
     for (const invalidDirect of [
       null,
       123,
       true,
       "main",
+      Symbol("top"),
       [],
       new Set(),
       new Map([["database", "main"]]),
@@ -278,9 +360,16 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
       new Set([{ database: "main" }]),
       { database: null },
       { database: 123 },
+      { database: "" },
+      { database: "   " },
+      { database: "", schema: "main" },
+      { database: "main", schema: "" },
       { database: ["main"] },
       { database: { schema: "main" } },
       { database: Symbol("x") },
+      { database: new WeakSet() },
+      { database: cyclicObj },
+      { extra: Symbol("x") },
       { schema: "main" },
       { alias: "main" },
       { db: "main" },
@@ -297,8 +386,16 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
       new Date(),
       new Error("boom"),
       new URL("https://example.com"),
+      new WeakSet(),
+      new WeakMap(),
       symObj,
       protoObj,
+      ctorObj,
+      prototypeObj,
+      nonEnumCtor,
+      nonEnumProto,
+      nonEnumDbCtor,
+      cyclicObj,
       dirtyArr,
       dirtySet,
       dirtyMap,
@@ -306,9 +403,12 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
       const res = (await tools.get("sqlite_wal_size")?.(
         invalidDirect,
       )) as Record<string, unknown>;
-      expect(res["success"], String(invalidDirect)).toBe(false);
+      expect(res["success"], Object.prototype.toString.call(invalidDirect)).toBe(
+        false,
+      );
       expect(res["code"]).toBe("VALIDATION_ERROR");
       expect(res["category"]).toBe("validation");
+      expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     // sqlite_wal_size Code Mode preserves container/alias/null ergonomics while rejecting dirty/invalid lists
@@ -316,11 +416,15 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
       undefined,
       null,
       {},
+      Object.assign(Object.create(null) as Record<string, unknown>, {
+        database: "main",
+      }),
       { schema: "main" },
       new Map([["db", "temp"]]),
       ["main"],
       new Set(["temp"]),
       [{ database: "" }, { schema: "temp" }],
+      [sharedSchema, sharedSchema],
       [null, "main"],
       { database: "", schema: "main" },
     ]) {
@@ -334,27 +438,57 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
     for (const invalidCodeMode of [
       123,
       true,
+      Symbol("top"),
       [123, 456],
       ["main", 123],
+      { database: "" },
+      { database: "   " },
       { database: [123, 456] },
+      { database: Symbol("x") },
+      { database: new WeakSet() },
       { unknownKey: "main" },
+      [{}, { toString: "main" }],
+      [{ database: "main" }, { valueOf: "x" }],
       dirtyArr,
       dirtySet,
       dirtyMap,
+      nonEnumArrCtor,
+      nonEnumSetProto,
+      nonEnumMapCtor,
       Object.create({ database: "main" }),
       new Date(),
       new Error("boom"),
       new URL("https://example.com"),
+      new WeakSet(),
+      new WeakMap(),
+      spoofedMap,
+      spoofedSet,
       symObj,
       protoObj,
+      ctorObj,
+      prototypeObj,
+      nonEnumCtor,
+      nonEnumProto,
+      nonEnumDbCtor,
+      cyclicObj,
+      cyclicArr,
+      cyclicSet,
+      cyclicMap,
+      { database: cyclicObj },
       new Map([["__proto__", "main"]]),
+      new Map([["constructor", "main"]]),
+      new Map([["prototype", "main"]]),
     ]) {
       const res = (await codeModeTools.get("sqlite_wal_size")?.(
         invalidCodeMode,
       )) as Record<string, unknown>;
-      expect(res["success"], String(invalidCodeMode)).toBe(false);
+      expect(
+        res["success"],
+        Object.prototype.toString.call(invalidCodeMode),
+      ).toBe(false);
       expect(res["code"]).toBe("VALIDATION_ERROR");
       expect(res["category"]).toBe("validation");
+      expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     // Code Mode API bindings sanity check
@@ -555,16 +689,26 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
             locks: [],
           });
 
-          const mcpLocksErr = await client.callTool({
-            name: "sqlite_active_locks",
-            arguments: { extra: true },
-          });
-          expect(mcpLocksErr.isError).toBe(true);
-          expect(extractToolPayload(mcpLocksErr)).toMatchObject({
-            success: false,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-          });
+          for (const invalidLockArgs of [
+            { extra: true },
+            { constructor: true },
+            { prototype: true },
+          ]) {
+            const mcpLocksErr = await client.callTool({
+              name: "sqlite_active_locks",
+              arguments: invalidLockArgs,
+            });
+            expect(mcpLocksErr.isError).toBe(true);
+            const errPayload = extractToolPayload(mcpLocksErr);
+            expect(errPayload).toMatchObject({
+              success: false,
+              code: "VALIDATION_ERROR",
+              category: "validation",
+            });
+            expect(String(errPayload["error"] ?? "")).not.toMatch(
+              /received symbol/i,
+            );
+          }
 
           for (const validArgs of [
             {},
@@ -588,6 +732,8 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
           for (const invalidArgs of [
             { extra: true },
             { schema: "main" },
+            { constructor: "main" },
+            { prototype: "main" },
             { database: null },
             { database: 123 },
             { database: "" },
@@ -599,11 +745,15 @@ describe("Monitoring Tools Part 1 (Active Locks & WAL Size)", () => {
               arguments: invalidArgs,
             });
             expect(mcpWalErr.isError).toBe(true);
-            expect(extractToolPayload(mcpWalErr)).toMatchObject({
+            const errPayload = extractToolPayload(mcpWalErr);
+            expect(errPayload).toMatchObject({
               success: false,
               code: "VALIDATION_ERROR",
               category: "validation",
             });
+            expect(String(errPayload["error"] ?? "")).not.toMatch(
+              /received symbol/i,
+            );
           }
 
           for (const missingDb of ["nonexistent_db", "a".repeat(100)]) {

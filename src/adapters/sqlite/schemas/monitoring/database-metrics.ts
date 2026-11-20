@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  FORBIDDEN_MONITORING_OWN_KEYS,
   INVALID_MONITORING_INPUT,
   copyCleanMonitoringObject,
   defineSafeMonitoringProp,
@@ -43,15 +45,18 @@ const preprocessActiveLocksCodeModeParams = (val: unknown): unknown => {
 // so McpServer.normalizeObjectSchema() preserves properties and additionalProperties: false in tools/list.
 export const ActiveLocksSchema = z.object({}).strict();
 
-export const ActiveLocksValidationSchema = z.preprocess(
+export const ActiveLocksValidationSchema = buildValidatedPreprocessSchema(
   (val) => preprocessDirectMonitoringObject(val),
+  INVALID_MONITORING_INPUT,
   ActiveLocksSchema,
 );
 
-export const ActiveLocksCodeModeValidationSchema = z.preprocess(
-  preprocessActiveLocksCodeModeParams,
-  ActiveLocksSchema,
-);
+export const ActiveLocksCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessActiveLocksCodeModeParams,
+    INVALID_MONITORING_INPUT,
+    ActiveLocksSchema,
+  );
 
 const monitoringDatabaseField = z
   .string()
@@ -90,10 +95,10 @@ const MONITORING_DB_KEYS = [
 
 const unwrapSingleMonitoringDbValue = (val: unknown): unknown => {
   if (isMapInstance(val)) {
-    return unwrapSingleMonitoringDbValue(Object.fromEntries(val));
+    return unwrapSingleMonitoringDbValue(extractCleanMonitoringMapObject(val));
   }
   if (
-    isRecord(val) &&
+    isPlainZeroArgObject(val) &&
     Object.keys(val).every((k) =>
       (MONITORING_DB_KEYS as readonly string[]).includes(k),
     )
@@ -160,20 +165,24 @@ const unwrapMonitoringCollectionInput = (rawVal: unknown): unknown => {
         : item;
       if (isRecord(unwrappedItem)) {
         for (const [k, v] of Object.entries(unwrappedItem)) {
+          const existing = Object.hasOwn(merged, k) ? merged[k] : undefined;
           if (
-            k !== "__proto__" &&
+            !FORBIDDEN_MONITORING_OWN_KEYS.has(k) &&
             v !== undefined &&
-            (merged[k] === undefined ||
-              merged[k] === null ||
-              isBlankMonitoringDbString(merged[k]))
+            (existing === undefined ||
+              existing === null ||
+              isBlankMonitoringDbString(existing))
           ) {
             defineSafeMonitoringProp(merged, k, v);
           }
         }
       } else if (typeof unwrappedItem === "string") {
+        const existingDb = Object.hasOwn(merged, "database")
+          ? merged["database"]
+          : undefined;
         if (
-          merged["database"] === undefined ||
-          isBlankMonitoringDbString(merged["database"])
+          existingDb === undefined ||
+          isBlankMonitoringDbString(existingDb)
         ) {
           defineSafeMonitoringProp(merged, "database", unwrappedItem);
         }
@@ -284,13 +293,15 @@ export const WalSizeSchema = z
   })
   .strict();
 
-export const WalSizeValidationSchema = z.preprocess(
+export const WalSizeValidationSchema = buildValidatedPreprocessSchema(
   (val) => preprocessDirectMonitoringObject(val),
+  INVALID_MONITORING_INPUT,
   WalSizeSchema,
 );
 
-export const WalSizeCodeModeValidationSchema = z.preprocess(
+export const WalSizeCodeModeValidationSchema = buildValidatedPreprocessSchema(
   (val) => preprocessMonitoringDatabaseParams(val),
+  INVALID_MONITORING_INPUT,
   monitoringDatabaseObjectSchema,
 );
 

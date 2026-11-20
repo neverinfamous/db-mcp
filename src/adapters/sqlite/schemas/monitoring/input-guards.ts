@@ -2,6 +2,7 @@ import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
+  isRecord,
 } from "../../../../utils/type-guards.js";
 
 /** Sentinel returned when monitoring preprocessing detects disallowed non-plain objects or dirty containers. */
@@ -9,24 +10,47 @@ export const INVALID_MONITORING_INPUT = Symbol.for(
   "db-mcp.invalid-monitoring-input",
 );
 
+/** Forbidden own property names rejected across Direct MCP and Code Mode monitoring inputs. */
+export const FORBIDDEN_MONITORING_OWN_KEYS = new Set<string>([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
 export const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
 
 export const isMapInstance = (
   val: unknown,
-): val is Iterable<[PropertyKey, unknown]> =>
-  val instanceof Map ||
-  (typeof val === "object" &&
-    val !== null &&
-    Object.prototype.toString.call(val) === "[object Map]" &&
-    Symbol.iterator in val);
+): val is Iterable<[PropertyKey, unknown]> => {
+  if (val instanceof Map) {
+    return true;
+  }
+  if (typeof val !== "object" || val === null) {
+    return false;
+  }
+  try {
+    Map.prototype.entries.call(val);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
-export const isSetInstance = (val: unknown): val is Iterable<unknown> =>
-  val instanceof Set ||
-  (typeof val === "object" &&
-    val !== null &&
-    Object.prototype.toString.call(val) === "[object Set]" &&
-    Symbol.iterator in val);
+export const isSetInstance = (val: unknown): val is Iterable<unknown> => {
+  if (val instanceof Set) {
+    return true;
+  }
+  if (typeof val !== "object" || val === null) {
+    return false;
+  }
+  try {
+    Set.prototype.values.call(val);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export const toMonitoringList = (val: unknown): unknown[] | undefined => {
   if (Array.isArray(val)) {
@@ -60,8 +84,9 @@ export const defineSafeMonitoringProp = (
 
 export const hasDirtyMonitoringObjectMeta = (obj: object): boolean =>
   Object.getOwnPropertySymbols(obj).length > 0 ||
-  Object.hasOwn(obj, "__proto__") ||
-  Object.getOwnPropertyNames(obj).includes("__proto__");
+  Object.getOwnPropertyNames(obj).some((key) =>
+    FORBIDDEN_MONITORING_OWN_KEYS.has(key),
+  );
 
 export const hasDeepDirtyMonitoringValue = (
   val: unknown,
@@ -113,7 +138,7 @@ export const hasDeepDirtyMonitoringValue = (
       const v: unknown = entry[1];
       if (
         typeof k !== "string" ||
-        k === "__proto__" ||
+        FORBIDDEN_MONITORING_OWN_KEYS.has(k) ||
         hasDeepDirtyMonitoringValue(v, seen)
       ) {
         seen.delete(val);
@@ -123,7 +148,7 @@ export const hasDeepDirtyMonitoringValue = (
     seen.delete(val);
     return false;
   }
-  if (isPlainZeroArgObject(val)) {
+  if (isPlainZeroArgObject(val) && isRecord(val)) {
     seen.add(val);
     const dirty = Object.values(val).some((child) =>
       hasDeepDirtyMonitoringValue(child, seen),
@@ -139,7 +164,7 @@ export const extractCleanMonitoringMapObject = (
 ): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
   for (const [k, v] of mapVal) {
-    if (typeof k === "string" && k !== "__proto__") {
+    if (typeof k === "string" && !FORBIDDEN_MONITORING_OWN_KEYS.has(k)) {
       defineSafeMonitoringProp(out, k, v);
     }
   }
@@ -151,7 +176,7 @@ export const copyCleanMonitoringObject = (
 ): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
-    if (k !== "__proto__") {
+    if (!FORBIDDEN_MONITORING_OWN_KEYS.has(k)) {
       defineSafeMonitoringProp(out, k, v);
     }
   }
@@ -160,7 +185,7 @@ export const copyCleanMonitoringObject = (
 
 /**
  * [INTENT] Validate Direct MCP object inputs literally while rejecting `null`,
- * arrays/Sets/Maps, non-plain prototypes, `Symbol` keys, own `__proto__`, and function/symbol values.
+ * arrays/Sets/Maps, non-plain prototypes, `Symbol` keys, own `__proto__`/`constructor`/`prototype`, and function/symbol values.
  */
 export const preprocessDirectMonitoringObject = (
   val: unknown,
@@ -169,7 +194,11 @@ export const preprocessDirectMonitoringObject = (
   if (val === undefined) {
     return {};
   }
-  if (!isPlainZeroArgObject(val) || hasDirtyMonitoringObjectMeta(val)) {
+  if (
+    !isPlainZeroArgObject(val) ||
+    !isRecord(val) ||
+    hasDirtyMonitoringObjectMeta(val)
+  ) {
     return invalidSentinel;
   }
   const clean: Record<string, unknown> = {};
