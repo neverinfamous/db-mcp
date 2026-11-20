@@ -12,9 +12,7 @@ import {
 } from "../basic-count-target.js";
 import { sanitizeOrderByExpr, sanitizePartitionBy } from "./helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import { ValidationError } from "../../../../../utils/errors/index.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
-import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-direct-preprocess.js";
 import {
   extractDirectLagLeadDottedContext,
   preprocessWindowLagLeadDirectParams,
@@ -45,57 +43,57 @@ async function prepareDirectStatsLagLeadCandidate(
   adapter: SqliteAdapter,
   params: unknown,
 ): Promise<WindowLagLeadInput> {
-  const directPre = preprocessWindowLagLeadDirectParams(params);
-  if (directPre === INVALID_STATS_INPUT) {
-    throw new ValidationError(
-      "Invalid windowLagLead parameters: expected plain object with valid values",
-      "VALIDATION_ERROR",
-    );
-  }
-  let candidateParams: unknown = directPre;
+  let candidateParams: unknown = params;
 
   const { hasTable, schemaHint, dottedCol, dottedOrderBy } =
     extractDirectLagLeadDottedContext(params);
 
-  if (!hasTable && isRecord(directPre)) {
-    if (dottedCol !== undefined) {
-      const split = await resolveDottedWithOptionalSchema(
-        adapter,
-        dottedCol.trim(),
-        schemaHint,
-        false,
-      );
-      if (split !== null) {
-        candidateParams = {
-          ...directPre,
-          table: split.table,
-          column: split.column,
-        };
-      }
-    } else if (dottedOrderBy !== undefined && !dottedOrderBy.includes(",")) {
-      const trimmed = dottedOrderBy.trim();
-      const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-      const directOrderStr =
-        typeof directPre["orderBy"] === "string"
-          ? directPre["orderBy"].trim()
-          : "";
-      const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
-      const modSuffix = modMatch?.[1] ?? directModSuffix;
-      const baseRef = modMatch
-        ? trimmed.slice(0, modMatch.index).trim()
-        : trimmed;
-      const split = await resolveDottedWithOptionalSchema(
-        adapter,
-        baseRef,
-        schemaHint,
-        false,
-      );
-      if (split !== null) {
-        candidateParams = {
-          ...directPre,
-          table: split.table,
-          orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
-        };
+  if (
+    !hasTable &&
+    (dottedCol !== undefined ||
+      (dottedOrderBy !== undefined && !dottedOrderBy.includes(",")))
+  ) {
+    const directPre = preprocessWindowLagLeadDirectParams(params);
+    if (isRecord(directPre)) {
+      if (dottedCol !== undefined) {
+        const split = await resolveDottedWithOptionalSchema(
+          adapter,
+          dottedCol.trim(),
+          schemaHint,
+          false,
+        );
+        if (split !== null) {
+          candidateParams = {
+            ...directPre,
+            table: split.table,
+            column: split.column,
+          };
+        }
+      } else if (dottedOrderBy !== undefined && !dottedOrderBy.includes(",")) {
+        const trimmed = dottedOrderBy.trim();
+        const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
+        const directOrderStr =
+          typeof directPre["orderBy"] === "string"
+            ? directPre["orderBy"].trim()
+            : "";
+        const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
+        const modSuffix = modMatch?.[1] ?? directModSuffix;
+        const baseRef = modMatch
+          ? trimmed.slice(0, modMatch.index).trim()
+          : trimmed;
+        const split = await resolveDottedWithOptionalSchema(
+          adapter,
+          baseRef,
+          schemaHint,
+          false,
+        );
+        if (split !== null) {
+          candidateParams = {
+            ...directPre,
+            table: split.table,
+            orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
+          };
+        }
       }
     }
   }

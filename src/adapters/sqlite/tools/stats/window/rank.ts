@@ -143,43 +143,40 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
           }
           input = WindowRankCodeModePostPreprocessSchema.parse(expanded);
         } else {
-          const directPre = preprocessWindowRankDirectParams(params);
-          if (directPre === INVALID_STATS_INPUT) {
-            throw new ValidationError(
-              "Invalid windowRank parameters: expected plain object with valid values",
-              "VALIDATION_ERROR",
-            );
-          }
-          let candidateParams: unknown = directPre;
+          let candidateParams: unknown = params;
           const { hasTable, schemaHint, dottedOrderBy } =
             extractDirectRankDottedContext(params);
 
           if (
             !hasTable &&
             dottedOrderBy !== undefined &&
-            isRecord(directPre) &&
             !dottedOrderBy.includes(",")
           ) {
-            const directOrderStr =
-              typeof directPre["orderBy"] === "string"
-                ? directPre["orderBy"].trim()
-                : "";
-            const directModMatch = ORDER_MODIFIER_RE.exec(directOrderStr);
-            const hasExplicitMod = ORDER_MODIFIER_RE.test(dottedOrderBy.trim());
-            const split = await splitOrderRefWithDb(
-              dottedOrderBy,
-              schemaHint,
-              false,
-            );
-            if (split !== null) {
-              candidateParams = {
-                ...directPre,
-                table: split.table,
-                orderBy:
-                  !hasExplicitMod && directModMatch?.[1] !== undefined
-                    ? `${split.column} ${directModMatch[1]}`
-                    : split.column,
-              };
+            const directPre = preprocessWindowRankDirectParams(params);
+            if (isRecord(directPre)) {
+              const directOrderStr =
+                typeof directPre["orderBy"] === "string"
+                  ? directPre["orderBy"].trim()
+                  : "";
+              const directModMatch = ORDER_MODIFIER_RE.exec(directOrderStr);
+              const hasExplicitMod = ORDER_MODIFIER_RE.test(
+                dottedOrderBy.trim(),
+              );
+              const split = await splitOrderRefWithDb(
+                dottedOrderBy,
+                schemaHint,
+                false,
+              );
+              if (split !== null) {
+                candidateParams = {
+                  ...directPre,
+                  table: split.table,
+                  orderBy:
+                    !hasExplicitMod && directModMatch?.[1] !== undefined
+                      ? `${split.column} ${directModMatch[1]}`
+                      : split.column,
+                };
+              }
             }
           }
           input = WindowRankValidationSchema.parse(candidateParams);

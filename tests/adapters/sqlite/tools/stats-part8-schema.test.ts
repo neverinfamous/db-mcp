@@ -15,8 +15,9 @@
  * - Non-plain JS object (`Date`, `RegExp`, `Uint8Array`, `ArrayBuffer`) rejection without `received symbol` leaks
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { z } from "zod";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   WindowRankSchema,
   WindowRankValidationSchema,
@@ -36,6 +37,10 @@ import {
 import { isRecord } from "../../../../src/utils/type-guards.js";
 
 describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
+  afterEach(() => {
+    clearToolScopes();
+  });
+
   it("should expose full MCP JSON Schema properties, descriptions, additionalProperties: false, and no default clobbering", () => {
     expect(WindowRankSchema._zod.def.type).toBe("object");
     expect(WindowLagLeadSchema._zod.def.type).toBe("object");
@@ -429,6 +434,13 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
         rankType: "invalid_rank",
       }).success,
     ).toBe(false);
+    expect(
+      WindowRankSchema.safeParse({
+        table: "sales",
+        orderBy: "price",
+        conditions: new Set([{ column: "price", operator: ">", value: 10 }]),
+      }).success,
+    ).toBe(false);
 
     for (const badLag of [
       {},
@@ -512,6 +524,14 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
         direction: "invalid_dir",
       }).success,
     ).toBe(false);
+    expect(
+      WindowLagLeadSchema.safeParse({
+        table: "sales",
+        column: "price",
+        orderBy: "id",
+        conditions: new Set([{ column: "price", operator: ">", value: 10 }]),
+      }).success,
+    ).toBe(false);
 
     // Symbol-leak regressions across Direct MCP and Code Mode schemas
     for (const [schemaName, schema, badInput] of [
@@ -563,6 +583,67 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
           column: "price",
           orderBy: "id",
           orderDirection: "SIDEWAYS",
+        },
+      ],
+      [
+        "WindowRankValidationSchema (non-plain Date)",
+        WindowRankValidationSchema,
+        new Date(),
+      ],
+      [
+        "WindowRankCodeModeValidationSchema (dirty Symbol)",
+        WindowRankCodeModeValidationSchema,
+        { table: "sales", orderBy: Symbol("bad") },
+      ],
+      [
+        "WindowLagLeadValidationSchema (non-plain Date)",
+        WindowLagLeadValidationSchema,
+        new Date(),
+      ],
+      [
+        "WindowLagLeadCodeModeValidationSchema (dirty Symbol)",
+        WindowLagLeadCodeModeValidationSchema,
+        { table: "sales", column: Symbol("bad"), orderBy: "id" },
+      ],
+      [
+        "WindowRankValidationSchema (blank canonical table override)",
+        WindowRankValidationSchema,
+        { table: "", tableName: "sales", orderBy: "price" },
+      ],
+      [
+        "WindowRankValidationSchema (blank canonical orderBy override)",
+        WindowRankValidationSchema,
+        { table: "sales", orderBy: "   ", column: "price" },
+      ],
+      [
+        "WindowRankValidationSchema (blank canonical rankType override)",
+        WindowRankValidationSchema,
+        { table: "sales", orderBy: "price", rankType: "", type: "dense_rank" },
+      ],
+      [
+        "WindowLagLeadValidationSchema (blank canonical table override)",
+        WindowLagLeadValidationSchema,
+        { table: "", tableName: "sales", column: "price", orderBy: "id" },
+      ],
+      [
+        "WindowLagLeadValidationSchema (blank canonical column override)",
+        WindowLagLeadValidationSchema,
+        { table: "sales", column: "   ", col: "price", orderBy: "id" },
+      ],
+      [
+        "WindowLagLeadValidationSchema (blank canonical orderBy override)",
+        WindowLagLeadValidationSchema,
+        { table: "sales", column: "price", orderBy: "", sortBy: "id" },
+      ],
+      [
+        "WindowLagLeadValidationSchema (blank canonical direction override)",
+        WindowLagLeadValidationSchema,
+        {
+          table: "sales",
+          column: "price",
+          orderBy: "id",
+          direction: "",
+          operation: "lead",
         },
       ],
     ] as const) {

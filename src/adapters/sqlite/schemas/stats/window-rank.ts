@@ -12,7 +12,13 @@
  */
 
 import { z } from "zod";
-import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import {
   CodeModeOptString,
@@ -131,6 +137,12 @@ export const WindowRankSchema = z
     pageOffset: DirectRowNumberOffsetInt.describe("Alias for offset"),
     skip: DirectRowNumberOffsetInt.describe("Alias for offset"),
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
@@ -167,8 +179,9 @@ export const WindowRankDirectPostPreprocessSchema = WindowRankSchema.extend({
 }).strict();
 
 /** Direct MCP handler validation schema for `sqlite_window_rank` / `sqlite_stats_windowRank`. */
-export const WindowRankValidationSchema = z.preprocess(
+export const WindowRankValidationSchema = buildValidatedPreprocessSchema(
   preprocessWindowRankDirectParams,
+  INVALID_STATS_INPUT,
   WindowRankDirectPostPreprocessSchema,
 );
 
@@ -208,6 +221,9 @@ export const WindowRankCodeModePostPreprocessSchema = WindowRankSchema.extend({
   offset: z
     .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
     .describe("Number of rows to skip"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
@@ -215,9 +231,11 @@ export const WindowRankPostPreprocessSchema =
   WindowRankCodeModePostPreprocessSchema;
 
 /** Code Mode handler validation schema for `sqlite_window_rank` / `sqlite_stats_windowRank`. */
-export const WindowRankCodeModeValidationSchema = z.preprocess(
-  preprocessWindowRankInput,
-  WindowRankCodeModePostPreprocessSchema,
-);
+export const WindowRankCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessWindowRankInput,
+    INVALID_STATS_INPUT,
+    WindowRankCodeModePostPreprocessSchema,
+  );
 
 export type WindowRankInput = z.infer<typeof WindowRankValidationSchema>;

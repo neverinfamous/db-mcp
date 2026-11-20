@@ -10,7 +10,7 @@ import {
   copySafeOwnStatsProps,
   hasDeepDirtyStatsValue,
   normalizeWherePolymorphism,
-  resolveDirectAliases,
+  resolveDirectAliasesNoBlankOverride,
   statsDirectNullToUndefined,
   stripBlankGroup,
 } from "./basic-count-direct-preprocess.js";
@@ -211,7 +211,8 @@ export function extractDirectRankDottedContext(raw: unknown): {
   const pickString = (keys: readonly string[]): string | undefined => {
     for (const k of keys) {
       const v = raw[k];
-      if (typeof v === "string" && v.trim() !== "") return v;
+      if (v === undefined || v === null) continue;
+      return typeof v === "string" && v.trim() !== "" ? v : undefined;
     }
     return undefined;
   };
@@ -243,7 +244,7 @@ export function preprocessWindowRankDirectParams(raw: unknown): unknown {
     }
   }
   stripBlankRankAliases(obj);
-  resolveDirectAliases(obj, WINDOW_RANK_DIRECT_ALIAS_MAP);
+  resolveDirectAliasesNoBlankOverride(obj, WINDOW_RANK_DIRECT_ALIAS_MAP);
   stripBlankRankAliases(obj);
   normalizeWherePolymorphism(obj);
 

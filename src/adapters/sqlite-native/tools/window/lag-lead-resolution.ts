@@ -7,9 +7,7 @@
 
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { asSqliteAdapter } from "../../adapter-capabilities.js";
-import { ValidationError } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { INVALID_STATS_INPUT } from "../../../sqlite/schemas/stats/basic-count-direct-preprocess.js";
 import type { WindowLagLeadInput } from "../../../sqlite/schemas/stats/window-lag-lead.js";
 import {
   extractDirectLagLeadDottedContext,
@@ -49,58 +47,58 @@ async function prepareDirectNativeLagLeadCandidate(
   adapter: NativeSqliteAdapter,
   params: unknown,
 ): Promise<WindowLagLeadInput> {
-  const directPre = preprocessWindowLagLeadDirectParams(params);
-  if (directPre === INVALID_STATS_INPUT) {
-    throw new ValidationError(
-      "Invalid windowLagLead parameters: expected plain object with valid values",
-      "VALIDATION_ERROR",
-    );
-  }
-  let candidateParams: unknown = directPre;
+  let candidateParams: unknown = params;
 
   const { hasTable, schemaHint, dottedCol, dottedOrderBy } =
     extractDirectLagLeadDottedContext(params);
 
-  if (!hasTable && isRecord(directPre)) {
-    const sqliteAdapter = asSqliteAdapter(adapter);
-    if (dottedCol !== undefined) {
-      const split = await resolveDottedWithOptionalSchema(
-        sqliteAdapter,
-        dottedCol.trim(),
-        schemaHint,
-        false,
-      );
-      if (split !== null) {
-        candidateParams = {
-          ...directPre,
-          table: split.table,
-          column: split.column,
-        };
-      }
-    } else if (dottedOrderBy !== undefined && !dottedOrderBy.includes(",")) {
-      const trimmed = dottedOrderBy.trim();
-      const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-      const directOrderStr =
-        typeof directPre["orderBy"] === "string"
-          ? directPre["orderBy"].trim()
-          : "";
-      const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
-      const modSuffix = modMatch?.[1] ?? directModSuffix;
-      const baseRef = modMatch
-        ? trimmed.slice(0, modMatch.index).trim()
-        : trimmed;
-      const split = await resolveDottedWithOptionalSchema(
-        sqliteAdapter,
-        baseRef,
-        schemaHint,
-        false,
-      );
-      if (split !== null) {
-        candidateParams = {
-          ...directPre,
-          table: split.table,
-          orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
-        };
+  if (
+    !hasTable &&
+    (dottedCol !== undefined ||
+      (dottedOrderBy !== undefined && !dottedOrderBy.includes(",")))
+  ) {
+    const directPre = preprocessWindowLagLeadDirectParams(params);
+    if (isRecord(directPre)) {
+      const sqliteAdapter = asSqliteAdapter(adapter);
+      if (dottedCol !== undefined) {
+        const split = await resolveDottedWithOptionalSchema(
+          sqliteAdapter,
+          dottedCol.trim(),
+          schemaHint,
+          false,
+        );
+        if (split !== null) {
+          candidateParams = {
+            ...directPre,
+            table: split.table,
+            column: split.column,
+          };
+        }
+      } else if (dottedOrderBy !== undefined && !dottedOrderBy.includes(",")) {
+        const trimmed = dottedOrderBy.trim();
+        const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
+        const directOrderStr =
+          typeof directPre["orderBy"] === "string"
+            ? directPre["orderBy"].trim()
+            : "";
+        const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
+        const modSuffix = modMatch?.[1] ?? directModSuffix;
+        const baseRef = modMatch
+          ? trimmed.slice(0, modMatch.index).trim()
+          : trimmed;
+        const split = await resolveDottedWithOptionalSchema(
+          sqliteAdapter,
+          baseRef,
+          schemaHint,
+          false,
+        );
+        if (split !== null) {
+          candidateParams = {
+            ...directPre,
+            table: split.table,
+            orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
+          };
+        }
       }
     }
   }

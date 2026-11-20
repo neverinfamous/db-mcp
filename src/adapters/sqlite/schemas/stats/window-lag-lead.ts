@@ -13,7 +13,13 @@
  */
 
 import { z } from "zod";
-import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import { coerceStatsNumber } from "./percentile-corr-coercion.js";
 import { coerceSelectColumns } from "./topn-distinct-coercion.js";
@@ -158,6 +164,12 @@ export const WindowLagLeadSchema = z
     ),
     skip: DirectRowNumberOffsetInt.describe("Alias for pageOffset"),
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
@@ -199,8 +211,9 @@ export const WindowLagLeadDirectPostPreprocessSchema =
   }).strict();
 
 /** Direct MCP handler validation schema for `sqlite_window_lag_lead` / `sqlite_stats_windowLagLead`. */
-export const WindowLagLeadValidationSchema = z.preprocess(
+export const WindowLagLeadValidationSchema = buildValidatedPreprocessSchema(
   preprocessWindowLagLeadDirectParams,
+  INVALID_STATS_INPUT,
   WindowLagLeadDirectPostPreprocessSchema,
 );
 
@@ -255,6 +268,9 @@ export const WindowLagLeadCodeModePostPreprocessSchema =
     pageOffset: z
       .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
       .describe("Number of rows to skip for pagination"),
+    conditions: z
+      .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+      .describe("Optional WHERE conditions"),
     whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
   }).strict();
 
@@ -262,9 +278,11 @@ export const WindowLagLeadPostPreprocessSchema =
   WindowLagLeadCodeModePostPreprocessSchema;
 
 /** Code Mode handler validation schema for `sqlite_window_lag_lead` / `sqlite_stats_windowLagLead`. */
-export const WindowLagLeadCodeModeValidationSchema = z.preprocess(
-  preprocessWindowLagLeadInput,
-  WindowLagLeadCodeModePostPreprocessSchema,
-);
+export const WindowLagLeadCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessWindowLagLeadInput,
+    INVALID_STATS_INPUT,
+    WindowLagLeadCodeModePostPreprocessSchema,
+  );
 
 export type WindowLagLeadInput = z.infer<typeof WindowLagLeadValidationSchema>;

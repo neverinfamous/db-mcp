@@ -11,7 +11,7 @@ import {
   copySafeOwnStatsProps,
   hasDeepDirtyStatsValue,
   normalizeWherePolymorphism,
-  resolveDirectAliases,
+  resolveDirectAliasesNoBlankOverride,
   splitDottedRef,
   statsDirectNullToUndefined,
   stripBlankGroup,
@@ -185,9 +185,6 @@ const LAG_LEAD_DIRECT_NULLABLE_FIELDS = [
   "whereClause",
 ] as const;
 
-const isBlankString = (v: unknown): boolean =>
-  typeof v === "string" && v.trim() === "";
-
 function stripBlankLagLeadAliases(obj: Record<string, unknown>): void {
   stripBlankGroup(obj, "table", ["tableName", "tbl", "name"]);
   stripBlankGroup(obj, "schema", ["database", "db", "alias"]);
@@ -248,7 +245,8 @@ export function extractDirectLagLeadDottedContext(raw: unknown): {
   const pickString = (keys: readonly string[]): string | undefined => {
     for (const k of keys) {
       const v = raw[k];
-      if (typeof v === "string" && v.trim() !== "") return v;
+      if (v === undefined || v === null) continue;
+      return typeof v === "string" && v.trim() !== "" ? v : undefined;
     }
     return undefined;
   };
@@ -296,9 +294,8 @@ export function preprocessWindowLagLeadDirectParams(raw: unknown): unknown {
     WINDOW_DIRECTION_REGEX.test(obj["direction"].trim())
   ) {
     if (
-      (obj["orderDirection"] === undefined ||
-        isBlankString(obj["orderDirection"])) &&
-      (obj["sortOrder"] === undefined || isBlankString(obj["sortOrder"]))
+      obj["orderDirection"] === undefined &&
+      obj["sortOrder"] === undefined
     ) {
       obj["orderDirection"] = obj["direction"].trim();
     }
@@ -309,9 +306,8 @@ export function preprocessWindowLagLeadDirectParams(raw: unknown): unknown {
     WINDOW_DIRECTION_REGEX.test(obj["dir"].trim())
   ) {
     if (
-      (obj["orderDirection"] === undefined ||
-        isBlankString(obj["orderDirection"])) &&
-      (obj["sortOrder"] === undefined || isBlankString(obj["sortOrder"]))
+      obj["orderDirection"] === undefined &&
+      obj["sortOrder"] === undefined
     ) {
       obj["orderDirection"] = obj["dir"].trim();
     }
@@ -319,7 +315,7 @@ export function preprocessWindowLagLeadDirectParams(raw: unknown): unknown {
   }
 
   stripBlankLagLeadAliases(obj);
-  resolveDirectAliases(obj, WINDOW_LAG_LEAD_DIRECT_ALIAS_MAP);
+  resolveDirectAliasesNoBlankOverride(obj, WINDOW_LAG_LEAD_DIRECT_ALIAS_MAP);
   stripBlankLagLeadAliases(obj);
   normalizeWherePolymorphism(obj);
 

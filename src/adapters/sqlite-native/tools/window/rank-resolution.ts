@@ -7,9 +7,7 @@
 
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { asSqliteAdapter } from "../../adapter-capabilities.js";
-import { ValidationError } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { INVALID_STATS_INPUT } from "../../../sqlite/schemas/stats/basic-count-direct-preprocess.js";
 import type { WindowRankInput } from "../../../sqlite/schemas/stats/window-rank.js";
 import {
   extractDirectRankDottedContext,
@@ -47,14 +45,7 @@ async function prepareDirectNativeRankCandidate(
   adapter: NativeSqliteAdapter,
   params: unknown,
 ): Promise<WindowRankInput> {
-  const directPre = preprocessWindowRankDirectParams(params);
-  if (directPre === INVALID_STATS_INPUT) {
-    throw new ValidationError(
-      "Invalid windowRank parameters: expected plain object with valid values",
-      "VALIDATION_ERROR",
-    );
-  }
-  let candidateParams: unknown = directPre;
+  let candidateParams: unknown = params;
 
   const { hasTable, schemaHint, dottedOrderBy } =
     extractDirectRankDottedContext(params);
@@ -62,32 +53,34 @@ async function prepareDirectNativeRankCandidate(
   if (
     !hasTable &&
     dottedOrderBy !== undefined &&
-    isRecord(directPre) &&
     !dottedOrderBy.includes(",")
   ) {
-    const trimmed = dottedOrderBy.trim();
-    const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-    const directOrderStr =
-      typeof directPre["orderBy"] === "string"
-        ? directPre["orderBy"].trim()
-        : "";
-    const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
-    const modSuffix = modMatch?.[1] ?? directModSuffix;
-    const baseRef = modMatch
-      ? trimmed.slice(0, modMatch.index).trim()
-      : trimmed;
-    const split = await resolveDottedWithOptionalSchema(
-      asSqliteAdapter(adapter),
-      baseRef,
-      schemaHint,
-      false,
-    );
-    if (split !== null) {
-      candidateParams = {
-        ...directPre,
-        table: split.table,
-        orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
-      };
+    const directPre = preprocessWindowRankDirectParams(params);
+    if (isRecord(directPre)) {
+      const trimmed = dottedOrderBy.trim();
+      const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
+      const directOrderStr =
+        typeof directPre["orderBy"] === "string"
+          ? directPre["orderBy"].trim()
+          : "";
+      const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
+      const modSuffix = modMatch?.[1] ?? directModSuffix;
+      const baseRef = modMatch
+        ? trimmed.slice(0, modMatch.index).trim()
+        : trimmed;
+      const split = await resolveDottedWithOptionalSchema(
+        asSqliteAdapter(adapter),
+        baseRef,
+        schemaHint,
+        false,
+      );
+      if (split !== null) {
+        candidateParams = {
+          ...directPre,
+          table: split.table,
+          orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
+        };
+      }
     }
   }
 
