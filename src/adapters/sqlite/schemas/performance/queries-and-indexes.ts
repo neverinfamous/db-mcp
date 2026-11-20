@@ -1,6 +1,9 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
+  INVALID_EXPLAIN_CODE_MODE_INPUT,
+  INVALID_EXPLAIN_DIRECT_INPUT,
   coerceExplainCodeModeBindParams,
   coerceExplainCodeModeString,
   preprocessExplainCodeModeInput,
@@ -205,48 +208,51 @@ export const ExplainQueryDirectPostPreprocessSchema = z
   })
   .strict();
 
+const codeModeExplainStringSchema = buildValidatedPreprocessSchema(
+  coerceExplainCodeModeString,
+  INVALID_EXPLAIN_CODE_MODE_INPUT,
+  z.string().optional(),
+);
+
+const codeModeExplainBindParamsSchema = buildValidatedPreprocessSchema(
+  coerceExplainCodeModeBindParams,
+  INVALID_EXPLAIN_CODE_MODE_INPUT,
+  z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional(),
+);
+
 /** Direct MCP handler-side validation schema for `sqlite_explain_query`. */
-export const ExplainQueryValidationSchema = z.preprocess(
+export const ExplainQueryValidationSchema = buildValidatedPreprocessSchema(
   preprocessExplainDirectInput,
+  INVALID_EXPLAIN_DIRECT_INPUT,
   ExplainQueryDirectPostPreprocessSchema,
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_explain_query`. */
 export const ExplainQueryCodeModePostPreprocessSchema = z
   .object({
-    query: z
-      .preprocess(coerceExplainCodeModeString, z.string().optional())
+    query: codeModeExplainStringSchema
+      .optional()
       .describe("The SQL query to explain"),
-    sql: z
-      .preprocess(coerceExplainCodeModeString, z.string().optional())
+    sql: codeModeExplainStringSchema.optional().describe("Alias for query"),
+    statement: codeModeExplainStringSchema
+      .optional()
       .describe("Alias for query"),
-    statement: z
-      .preprocess(coerceExplainCodeModeString, z.string().optional())
-      .describe("Alias for query"),
-    parameters: z
-      .preprocess(
-        coerceExplainCodeModeBindParams,
-        z
-          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-          .optional(),
-      )
+    parameters: codeModeExplainBindParamsSchema
+      .optional()
       .describe("Optional parameters for the query"),
-    params: z
-      .preprocess(
-        coerceExplainCodeModeBindParams,
-        z
-          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-          .optional(),
-      )
+    params: codeModeExplainBindParamsSchema
+      .optional()
       .describe("Alias for parameters"),
   })
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_explain_query`. */
-export const ExplainQueryCodeModeValidationSchema = z.preprocess(
-  preprocessExplainCodeModeInput,
-  ExplainQueryCodeModePostPreprocessSchema,
-);
+export const ExplainQueryCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessExplainCodeModeInput,
+    INVALID_EXPLAIN_CODE_MODE_INPUT,
+    ExplainQueryCodeModePostPreprocessSchema,
+  );
 export type ExplainQueryInput = z.infer<typeof ExplainQueryValidationSchema>;
 
 export const QueryCostSchema = z
@@ -297,45 +303,35 @@ export const QueryCostDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_query_cost`. */
-export const QueryCostValidationSchema = z.preprocess(
+export const QueryCostValidationSchema = buildValidatedPreprocessSchema(
   preprocessExplainDirectInput,
+  INVALID_EXPLAIN_DIRECT_INPUT,
   QueryCostDirectPostPreprocessSchema,
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_query_cost`. */
 export const QueryCostCodeModePostPreprocessSchema = z
   .object({
-    query: z
-      .preprocess(coerceExplainCodeModeString, z.string().optional())
+    query: codeModeExplainStringSchema
+      .optional()
       .describe("The SQL query to estimate cost for"),
-    sql: z
-      .preprocess(coerceExplainCodeModeString, z.string().optional())
+    sql: codeModeExplainStringSchema.optional().describe("Alias for query"),
+    statement: codeModeExplainStringSchema
+      .optional()
       .describe("Alias for query"),
-    statement: z
-      .preprocess(coerceExplainCodeModeString, z.string().optional())
-      .describe("Alias for query"),
-    parameters: z
-      .preprocess(
-        coerceExplainCodeModeBindParams,
-        z
-          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-          .optional(),
-      )
+    parameters: codeModeExplainBindParamsSchema
+      .optional()
       .describe("Optional parameters for the query"),
-    params: z
-      .preprocess(
-        coerceExplainCodeModeBindParams,
-        z
-          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-          .optional(),
-      )
+    params: codeModeExplainBindParamsSchema
+      .optional()
       .describe("Alias for parameters"),
   })
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_query_cost`. */
-export const QueryCostCodeModeValidationSchema = z.preprocess(
+export const QueryCostCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessExplainCodeModeInput,
+  INVALID_EXPLAIN_CODE_MODE_INPUT,
   QueryCostCodeModePostPreprocessSchema,
 );
 export type QueryCostInput = z.infer<typeof QueryCostValidationSchema>;

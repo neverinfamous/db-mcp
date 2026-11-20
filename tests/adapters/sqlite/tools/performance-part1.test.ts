@@ -419,6 +419,39 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
     cyclicArr.push(cyclicArr);
     const cyclicObj: Record<string, unknown> = {};
     cyclicObj["self"] = cyclicObj;
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<unknown, unknown>();
+    cyclicMap.set("parameters", cyclicMap);
+    const rootSelfParams: Record<string, unknown> = { query: "SELECT 1" };
+    rootSelfParams["parameters"] = [rootSelfParams];
+    const nonEnumCtor: Record<string, unknown> = { query: "SELECT 1" };
+    Object.defineProperty(nonEnumCtor, "constructor", { value: "bad" });
+    const nonEnumProto: Record<string, unknown> = { query: "SELECT 1" };
+    Object.defineProperty(nonEnumProto, "prototype", { value: "bad" });
+    const nonEnumArrCtor: unknown[] = [1];
+    Object.defineProperty(nonEnumArrCtor, "constructor", { value: "bad" });
+    const nonEnumSetProto = new Set([1]);
+    Object.defineProperty(nonEnumSetProto, "prototype", { value: "bad" });
+    const nonEnumMapCtor = new Map([["query", "SELECT 1"]]);
+    Object.defineProperty(nonEnumMapCtor, "constructor", { value: "bad" });
+    const dirtyEmptyArr: unknown[] = [];
+    Object.defineProperty(dirtyEmptyArr, "extra", { value: 1, enumerable: true });
+    const sparseArr = new Array<unknown>(2);
+    const spoofedMap = Object.create({
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["query", "SELECT 1"];
+      },
+    }) as unknown;
+    const spoofedSet = Object.create({
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield "SELECT 1";
+      },
+    }) as unknown;
+    const sharedScalarArr = [1];
+    const sharedNamedObj = { id: 1 };
 
     for (const toolName of ["sqlite_explain_query", "sqlite_query_cost"]) {
       // Undocumented aliases and coercions rejected in Direct MCP over wire
@@ -475,9 +508,10 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
       expect(explicitEmptyObj["success"]).toBe(false);
       expect(explicitEmptyObj["code"]).toBe("PARAMETER_MISMATCH");
 
-      // Direct handler rejects non-plain objects, containers, Symbols, __proto__, BigInt, NaN, and cycles
+      // Direct handler rejects non-plain objects, containers, Symbols, __proto__, BigInt, NaN, and cycles without leaking "received symbol"
       for (const dirtyInput of [
         null,
+        Symbol("top"),
         "SELECT 1",
         ["SELECT 1"],
         new Set(["SELECT 1"]),
@@ -487,7 +521,10 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
         new Uint8Array([1]),
         new Error("boom"),
         new URL("https://example.com"),
+        new WeakSet(),
+        new WeakMap(),
         Object.create({ query: "SELECT 1" }),
+        { query: Symbol("x") },
         { query: "SELECT 1", parameters: new Set([1]) },
         { query: "SELECT 1", parameters: new Map([["id", 1]]) },
         { query: "SELECT 1", parameters: new Int32Array([1]) },
@@ -495,11 +532,16 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
         { query: "SELECT 1", parameters: [Number.NaN] },
         { query: "SELECT 1", parameters: [Number.POSITIVE_INFINITY] },
         { query: "SELECT 1", parameters: dirtyArr },
+        { query: "SELECT 1", parameters: nonEnumArrCtor },
+        { query: "SELECT 1", parameters: sparseArr },
         { query: "SELECT 1", parameters: cyclicArr },
         { query: "SELECT 1", parameters: cyclicObj },
+        rootSelfParams,
         symObj,
         protoObj,
         ctorObj,
+        nonEnumCtor,
+        nonEnumProto,
       ]) {
         const res = (await directTools.get(toolName)?.(
           dirtyInput,
@@ -507,38 +549,112 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
         expect(res["success"], `${toolName} direct dirty`).toBe(false);
         expect(res["code"]).toBe("VALIDATION_ERROR");
         expect(res["category"]).toBe("validation");
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
       }
 
-      // Dirty containers rejected in Code Mode too
+      const nullProtoDirect = (await directTools.get(toolName)?.(
+        Object.assign(Object.create(null) as Record<string, unknown>, {
+          query: "SELECT * FROM items WHERE id = ?",
+          parameters: sharedScalarArr,
+        }),
+      )) as Record<string, unknown>;
+      expect(nullProtoDirect["success"]).toBe(true);
+
+      // Dirty containers rejected in Code Mode too without leaking "received symbol"
       const dirtyMap = new Map<string, unknown>([["query", "SELECT 1"]]);
       Object.defineProperty(dirtyMap, "extra", { value: 1, enumerable: true });
       const dirtySet = new Set(["SELECT 1"]);
       Object.defineProperty(dirtySet, "extra", { value: 1, enumerable: true });
       for (const badCmInput of [
+        Symbol("top"),
         new Date(),
+        new WeakSet(),
+        new WeakMap(),
+        Object.create({ query: "SELECT 1" }),
         dirtyMap,
+        spoofedMap,
+        nonEnumMapCtor,
+        { query: spoofedSet },
         { query: dirtySet },
+        { query: nonEnumSetProto },
+        { query: [Symbol("x")] },
+        { query: Symbol("x") },
+        { query: "SELECT 1", parameters: new Date() },
+        { query: "SELECT 1", parameters: new Uint8Array([1]) },
         { query: "SELECT 1", parameters: dirtyArr },
+        { query: "SELECT 1", parameters: nonEnumArrCtor },
         { query: "SELECT 1", parameters: dirtySet },
+        { query: "SELECT 1", parameters: nonEnumSetProto },
+        { query: "SELECT 1", parameters: sparseArr },
+        { query: "SELECT 1", parameters: cyclicArr },
+        { query: "SELECT 1", parameters: cyclicObj },
+        { query: "SELECT 1", parameters: new Set([cyclicObj]) },
+        { query: "SELECT 1", parameters: cyclicSet },
+        { query: "SELECT 1", parameters: cyclicMap },
+        { query: "SELECT 1", parameters: [Symbol("x")] },
+        { query: "SELECT 1", parameters: { a: Symbol("x") } },
+        { query: "SELECT 1", parameters: { a: () => 1 } },
+        { query: "SELECT 1", parameters: [Number.NaN] },
+        { query: "SELECT 1", parameters: [Number.POSITIVE_INFINITY] },
+        { query: "SELECT 1", parameters: new Float64Array([Number.NaN]) },
+        { query: "SELECT 1", parameters: [new Date(Number.NaN)] },
+        { query: "SELECT 1", parameters: [9223372036854775808n] },
+        { query: "SELECT 1", parameters: [new WeakSet()] },
+        { query: "SELECT 1", parameters: '{"nested":{"__proto__":1}}' },
+        {
+          query: "SELECT * FROM items WHERE id = ?",
+          parameters: Object.create({ a: 1 }) as unknown,
+          params: [1],
+        },
+        {
+          query: "SELECT * FROM items WHERE id = ?",
+          parameters: dirtyEmptyArr,
+          params: [1],
+        },
         new Map<string, unknown>([["__proto__", "SELECT 1"]]),
+        new Map<unknown, unknown>([[123, "SELECT 1"]]),
+        rootSelfParams,
         symObj,
         protoObj,
         ctorObj,
+        nonEnumCtor,
+        nonEnumProto,
       ]) {
         const cmErr = (await codeModeTools.get(toolName)?.(
           badCmInput,
         )) as Record<string, unknown>;
         expect(cmErr["success"], `${toolName} cm dirty`).toBe(false);
         expect(cmErr["code"]).toBe("VALIDATION_ERROR");
+        expect(String(cmErr["error"] ?? "")).not.toMatch(/received symbol/i);
       }
 
-      // Code Mode parity: Map, Set, TypedArray, JSON string, aliases, and blank/empty overrides
+      // Code Mode parity: Map, Set, TypedArray, Date, Uint8Array, BigInt, DAG, JSON string, aliases, and blank/empty overrides
       for (const validCmInput of [
+        Object.assign(Object.create(null) as Record<string, unknown>, {
+          query: "SELECT * FROM items WHERE id = ?",
+          parameters: [1],
+        }),
         { q: "SELECT * FROM items WHERE id = ?", values: [1] },
         { sqlQuery: "SELECT * FROM items WHERE id = ?", args: new Set([1]) },
         {
           sql_query: "SELECT * FROM items WHERE id = ?",
           query_params: new Int32Array([1]),
+        },
+        {
+          query: "SELECT * FROM items WHERE category = ?",
+          parameters: [new Date()],
+        },
+        {
+          query: "SELECT * FROM items WHERE category = ?",
+          parameters: [new Uint8Array([1, 2])],
+        },
+        {
+          query: "SELECT * FROM items WHERE id = ?",
+          parameters: [9223372036854775807n],
+        },
+        {
+          query: "SELECT * FROM items WHERE id = ? OR id = ?",
+          parameters: [sharedNamedObj, sharedNamedObj],
         },
         {
           query: '""',

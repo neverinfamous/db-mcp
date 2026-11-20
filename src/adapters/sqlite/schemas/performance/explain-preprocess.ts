@@ -1,9 +1,9 @@
 /**
- * Direct MCP & Code Mode Input Preprocessors for `sqlite_explain_query` and `sqlite_query_cost`
+ * Code Mode Input Preprocessors for `sqlite_explain_query` and `sqlite_query_cost`
  *
- * Cycle-free companion module (imports only `utils/type-guards.js`) so
- * `schemas/performance/queries-and-indexes.ts` avoids circular ESM imports
- * with `tools/` or `codemode/`.
+ * Cycle-free companion module (imports only `utils/type-guards.js` and
+ * `explain-direct-preprocess.js`) so `schemas/performance/queries-and-indexes.ts`
+ * avoids circular ESM imports with `tools/` or `codemode/`.
  */
 
 import {
@@ -11,30 +11,23 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import {
+  FORBIDDEN_EXPLAIN_OWN_KEYS,
+  INVALID_EXPLAIN_DIRECT_INPUT,
+  defineCleanExplainProperty,
+  hasForbiddenExplainOwnKeys,
+  preprocessExplainDirectInput,
+} from "./explain-direct-preprocess.js";
 
-/** Sentinel emitted when Direct MCP preprocessing rejects non-plain objects or dirty values. */
-export const INVALID_EXPLAIN_DIRECT_INPUT = Symbol.for(
-  "db-mcp.invalid-explain-direct-input",
-);
+export { INVALID_EXPLAIN_DIRECT_INPUT, preprocessExplainDirectInput };
 
 /** Sentinel emitted when Code Mode preprocessing rejects non-plain objects or dirty containers. */
 export const INVALID_EXPLAIN_CODE_MODE_INPUT = Symbol.for(
   "db-mcp.invalid-explain-code-mode-input",
 );
 
-const FORBIDDEN_EXPLAIN_OWN_KEYS = new Set<string>([
-  "__proto__",
-  "constructor",
-  "prototype",
-]);
-
-const EXPLAIN_DIRECT_STRING_KEYS = new Set<string>([
-  "query",
-  "sql",
-  "statement",
-]);
-
-const EXPLAIN_DIRECT_PARAM_KEYS = new Set<string>(["parameters", "params"]);
+const MIN_SQLITE_INT64 = -9223372036854775808n;
+const MAX_SQLITE_INT64 = 9223372036854775807n;
 
 const EXPLAIN_CODE_MODE_QUERY_KEYS = [
   "query",
@@ -54,171 +47,197 @@ const EXPLAIN_CODE_MODE_PARAM_KEYS = [
   "query_params",
 ] as const;
 
-const hasForbiddenExplainOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_EXPLAIN_OWN_KEYS.has(key),
-  );
-
-const isDirtyDirectPrimitive = (val: unknown): boolean =>
-  typeof val === "symbol" ||
-  typeof val === "function" ||
-  typeof val === "bigint";
-
-const defineCleanProperty = (
-  target: Record<string, unknown>,
-  key: string,
-  value: unknown,
-): void => {
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-};
-
 const isIterableObject = (val: unknown): val is object & Iterable<unknown> =>
   typeof val === "object" && val !== null && Symbol.iterator in val;
 
-const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
-  val instanceof Set ||
-  (isIterableObject(val) &&
-    Object.prototype.toString.call(val) === "[object Set]");
+const isSetInstance = (val: unknown): val is object & Iterable<unknown> => {
+  if (val instanceof Set) return true;
+  if (typeof val !== "object" || val === null) return false;
+  try {
+    Set.prototype.values.call(val);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
-const isMapLike = (val: unknown): val is object & Iterable<unknown> =>
-  val instanceof Map ||
-  (isIterableObject(val) &&
-    Object.prototype.toString.call(val) === "[object Map]");
+const isMapInstance = (val: unknown): val is object & Iterable<unknown> => {
+  if (val instanceof Map) return true;
+  if (typeof val !== "object" || val === null) return false;
+  try {
+    Map.prototype.entries.call(val);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
-const sanitizeDirectJsonValue = (
+const getValidDateTimestamp = (val: unknown): number | undefined => {
+  if (typeof val !== "object" || val === null) return undefined;
+  try {
+    return Date.prototype.getTime.call(val);
+  } catch {
+    return undefined;
+  }
+};
+
+const isArrayBufferInstance = (val: unknown): boolean => {
+  if (val instanceof ArrayBuffer) return true;
+  if (typeof val !== "object" || val === null) return false;
+  try {
+    const desc = Object.getOwnPropertyDescriptor(
+      ArrayBuffer.prototype,
+      "byteLength",
+    );
+    return typeof desc?.get === "function" && typeof desc.get.call(val) === "number";
+  } catch {
+    return false;
+  }
+};
+
+const isUint8ArrayLike = (val: unknown): boolean =>
+  val instanceof Uint8Array ||
+  (ArrayBuffer.isView(val) &&
+    Object.prototype.toString.call(val) === "[object Uint8Array]");
+
+const isDataViewLike = (val: unknown): boolean =>
+  val instanceof DataView ||
+  (ArrayBuffer.isView(val) &&
+    Object.prototype.toString.call(val) === "[object DataView]");
+
+const isNumericTypedArray = (
+  val: unknown,
+): val is ArrayBufferView & Iterable<unknown> =>
+  ArrayBuffer.isView(val) &&
+  !isDataViewLike(val) &&
+  !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
+  !isUint8ArrayLike(val) &&
+  isIterableObject(val);
+
+const hasDirtyCodeModeValue = (
   val: unknown,
   seen: WeakSet<object>,
-): unknown => {
+): boolean => {
   if (
     val === null ||
     val === undefined ||
     typeof val === "string" ||
     typeof val === "boolean"
   ) {
-    return val;
+    return false;
   }
   if (typeof val === "number") {
-    return Number.isFinite(val) ? val : INVALID_EXPLAIN_DIRECT_INPUT;
+    return !Number.isFinite(val);
   }
-  if (isDirtyDirectPrimitive(val)) {
-    return INVALID_EXPLAIN_DIRECT_INPUT;
+  if (typeof val === "bigint") {
+    return val < MIN_SQLITE_INT64 || val > MAX_SQLITE_INT64;
+  }
+  if (typeof val === "symbol" || typeof val === "function") {
+    return true;
+  }
+  if (typeof val !== "object") {
+    return true;
+  }
+  if (seen.has(val) || hasForbiddenExplainOwnKeys(val)) {
+    return true;
+  }
+
+  const dateTs = getValidDateTimestamp(val);
+  if (dateTs !== undefined) {
+    return Number.isNaN(dateTs) || hasExtraContainerProperties(val, false);
+  }
+  if (isArrayBufferInstance(val) || isDataViewLike(val)) {
+    return hasExtraContainerProperties(val, false);
+  }
+  if (ArrayBuffer.isView(val)) {
+    if (hasExtraContainerProperties(val, true)) {
+      return true;
+    }
+    if (isNumericTypedArray(val)) {
+      for (const item of val) {
+        if (hasDirtyCodeModeValue(item, seen)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
   if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true) || seen.has(val)) {
-      return INVALID_EXPLAIN_DIRECT_INPUT;
+    if (hasExtraContainerProperties(val, true)) {
+      return true;
     }
     seen.add(val);
-    const out: unknown[] = [];
+    for (let i = 0; i < val.length; i++) {
+      if (!Object.hasOwn(val, String(i)) || hasDirtyCodeModeValue(val[i], seen)) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  if (isSetInstance(val)) {
+    if (hasExtraContainerProperties(val, false)) {
+      return true;
+    }
+    seen.add(val);
     for (const item of val) {
-      const sanitized = sanitizeDirectJsonValue(item, seen);
-      if (sanitized === INVALID_EXPLAIN_DIRECT_INPUT) {
+      if (hasDirtyCodeModeValue(item, seen)) {
         seen.delete(val);
-        return INVALID_EXPLAIN_DIRECT_INPUT;
+        return true;
       }
-      out.push(sanitized);
     }
     seen.delete(val);
-    return out;
+    return false;
   }
-  if (typeof val === "object") {
-    if (
-      !isPlainZeroArgObject(val) ||
-      !isRecord(val) ||
-      hasForbiddenExplainOwnKeys(val) ||
-      seen.has(val)
-    ) {
-      return INVALID_EXPLAIN_DIRECT_INPUT;
+  if (isMapInstance(val)) {
+    if (hasExtraContainerProperties(val, false)) {
+      return true;
     }
     seen.add(val);
-    const clean: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val)) {
-      if (FORBIDDEN_EXPLAIN_OWN_KEYS.has(k)) {
+    for (const entry of val) {
+      if (!Array.isArray(entry) || entry.length < 2) {
         seen.delete(val);
-        return INVALID_EXPLAIN_DIRECT_INPUT;
+        return true;
       }
-      const sanitized = sanitizeDirectJsonValue(v, seen);
-      if (sanitized === INVALID_EXPLAIN_DIRECT_INPUT) {
+      const rawKey: unknown = entry[0];
+      const entryVal: unknown = entry[1];
+      if (
+        typeof rawKey !== "string" ||
+        FORBIDDEN_EXPLAIN_OWN_KEYS.has(rawKey) ||
+        hasDirtyCodeModeValue(entryVal, seen)
+      ) {
         seen.delete(val);
-        return INVALID_EXPLAIN_DIRECT_INPUT;
+        return true;
       }
-      defineCleanProperty(clean, k, sanitized);
     }
     seen.delete(val);
-    return clean;
+    return false;
   }
-  return INVALID_EXPLAIN_DIRECT_INPUT;
-};
-
-const sanitizeDirectBindParams = (val: unknown): unknown => {
-  if (isDirtyDirectPrimitive(val)) {
-    return INVALID_EXPLAIN_DIRECT_INPUT;
+  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
+    return true;
   }
-  if (typeof val === "object" && val !== null) {
-    if (!Array.isArray(val) && (!isPlainZeroArgObject(val) || !isRecord(val))) {
-      return INVALID_EXPLAIN_DIRECT_INPUT;
+  seen.add(val);
+  for (const [k, v] of Object.entries(val)) {
+    if (
+      FORBIDDEN_EXPLAIN_OWN_KEYS.has(k) ||
+      hasDirtyCodeModeValue(v, seen)
+    ) {
+      seen.delete(val);
+      return true;
     }
-    return sanitizeDirectJsonValue(val, new WeakSet());
   }
-  return val;
-};
-
-/** Direct MCP preprocessor for `sqlite_explain_query` and `sqlite_query_cost`. */
-export const preprocessExplainDirectInput = (rawVal: unknown): unknown => {
-  if (rawVal === undefined) {
-    return {};
-  }
-  if (
-    !isPlainZeroArgObject(rawVal) ||
-    !isRecord(rawVal) ||
-    hasForbiddenExplainOwnKeys(rawVal)
-  ) {
-    return INVALID_EXPLAIN_DIRECT_INPUT;
-  }
-  const clean: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rawVal)) {
-    if (FORBIDDEN_EXPLAIN_OWN_KEYS.has(k) || isDirtyDirectPrimitive(v)) {
-      return INVALID_EXPLAIN_DIRECT_INPUT;
-    }
-    if (EXPLAIN_DIRECT_STRING_KEYS.has(k)) {
-      if (v === null || v === undefined) {
-        continue;
-      }
-      if (typeof v === "object") {
-        return INVALID_EXPLAIN_DIRECT_INPUT;
-      }
-      defineCleanProperty(clean, k, v);
-      continue;
-    }
-    if (EXPLAIN_DIRECT_PARAM_KEYS.has(k)) {
-      if (v === null || v === undefined) {
-        continue;
-      }
-      const sanitized = sanitizeDirectBindParams(v);
-      if (sanitized === INVALID_EXPLAIN_DIRECT_INPUT) {
-        return INVALID_EXPLAIN_DIRECT_INPUT;
-      }
-      defineCleanProperty(clean, k, sanitized);
-      continue;
-    }
-    const sanitizedUnknown = sanitizeDirectJsonValue(v, new WeakSet());
-    if (sanitizedUnknown === INVALID_EXPLAIN_DIRECT_INPUT) {
-      return INVALID_EXPLAIN_DIRECT_INPUT;
-    }
-    defineCleanProperty(clean, k, sanitizedUnknown);
-  }
-  return clean;
+  seen.delete(val);
+  return false;
 };
 
 const extractCleanCodeModeMapRecord = (
   mapVal: object & Iterable<unknown>,
 ): unknown => {
-  if (hasExtraContainerProperties(mapVal, false)) {
+  if (
+    hasExtraContainerProperties(mapVal, false) ||
+    hasForbiddenExplainOwnKeys(mapVal)
+  ) {
     return INVALID_EXPLAIN_CODE_MODE_INPUT;
   }
   const clean: Record<string, unknown> = {};
@@ -229,20 +248,13 @@ const extractCleanCodeModeMapRecord = (
     const rawKey: unknown = entry[0];
     const val: unknown = entry[1];
     if (
-      typeof rawKey === "symbol" ||
-      (typeof rawKey === "object" && rawKey !== null)
+      typeof rawKey !== "string" ||
+      FORBIDDEN_EXPLAIN_OWN_KEYS.has(rawKey) ||
+      hasDirtyCodeModeValue(val, new WeakSet())
     ) {
       return INVALID_EXPLAIN_CODE_MODE_INPUT;
     }
-    const key = String(rawKey);
-    if (
-      FORBIDDEN_EXPLAIN_OWN_KEYS.has(key) ||
-      typeof val === "symbol" ||
-      typeof val === "function"
-    ) {
-      return INVALID_EXPLAIN_CODE_MODE_INPUT;
-    }
-    defineCleanProperty(clean, key, val);
+    defineCleanExplainProperty(clean, rawKey, val);
   }
   return clean;
 };
@@ -253,21 +265,26 @@ export const coerceExplainCodeModeString = (val: unknown): unknown => {
   if (Array.isArray(val)) {
     if (
       hasExtraContainerProperties(val, true) ||
-      hasForbiddenExplainOwnKeys(val)
+      hasForbiddenExplainOwnKeys(val) ||
+      hasDirtyCodeModeValue(val, new WeakSet())
     ) {
       return INVALID_EXPLAIN_CODE_MODE_INPUT;
     }
     return val.length === 1 && typeof val[0] === "string" ? val[0] : val;
   }
-  if (isSetLike(val)) {
+  if (isSetInstance(val)) {
     if (
       hasExtraContainerProperties(val, false) ||
-      hasForbiddenExplainOwnKeys(val)
+      hasForbiddenExplainOwnKeys(val) ||
+      hasDirtyCodeModeValue(val, new WeakSet())
     ) {
       return INVALID_EXPLAIN_CODE_MODE_INPUT;
     }
     const arr = Array.from(val);
     return arr.length === 1 && typeof arr[0] === "string" ? arr[0] : val;
+  }
+  if (typeof val === "symbol" || typeof val === "function") {
+    return INVALID_EXPLAIN_CODE_MODE_INPUT;
   }
   return val;
 };
@@ -275,37 +292,37 @@ export const coerceExplainCodeModeString = (val: unknown): unknown => {
 /** Code Mode parameter-binding coercer (`Set`, `Map`, TypedArrays, JSON strings, `null` -> `undefined`). */
 export const coerceExplainCodeModeBindParams = (val: unknown): unknown => {
   if (val === null) return undefined;
-  if (isSetLike(val)) {
+  if (typeof val === "symbol" || typeof val === "function") {
+    return INVALID_EXPLAIN_CODE_MODE_INPUT;
+  }
+  if (isSetInstance(val)) {
     if (
       hasExtraContainerProperties(val, false) ||
-      hasForbiddenExplainOwnKeys(val)
+      hasForbiddenExplainOwnKeys(val) ||
+      hasDirtyCodeModeValue(val, new WeakSet())
     ) {
       return INVALID_EXPLAIN_CODE_MODE_INPUT;
     }
     return Array.from(val);
   }
-  if (isMapLike(val)) {
+  if (isMapInstance(val)) {
     return extractCleanCodeModeMapRecord(val);
   }
   if (Array.isArray(val)) {
     if (
       hasExtraContainerProperties(val, true) ||
-      hasForbiddenExplainOwnKeys(val)
+      hasForbiddenExplainOwnKeys(val) ||
+      hasDirtyCodeModeValue(val, new WeakSet())
     ) {
       return INVALID_EXPLAIN_CODE_MODE_INPUT;
     }
     return val;
   }
-  if (
-    ArrayBuffer.isView(val) &&
-    !(val instanceof DataView) &&
-    !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
-    !(val instanceof Uint8Array) &&
-    isIterableObject(val)
-  ) {
+  if (isNumericTypedArray(val)) {
     if (
       hasExtraContainerProperties(val, true) ||
-      hasForbiddenExplainOwnKeys(val)
+      hasForbiddenExplainOwnKeys(val) ||
+      hasDirtyCodeModeValue(val, new WeakSet())
     ) {
       return INVALID_EXPLAIN_CODE_MODE_INPUT;
     }
@@ -315,7 +332,8 @@ export const coerceExplainCodeModeBindParams = (val: unknown): unknown => {
     if (
       !isPlainZeroArgObject(val) ||
       !isRecord(val) ||
-      hasForbiddenExplainOwnKeys(val)
+      hasForbiddenExplainOwnKeys(val) ||
+      hasDirtyCodeModeValue(val, new WeakSet())
     ) {
       return INVALID_EXPLAIN_CODE_MODE_INPUT;
     }
@@ -330,13 +348,14 @@ export const coerceExplainCodeModeBindParams = (val: unknown): unknown => {
       try {
         const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed)) {
-          return parsed;
+          return hasDirtyCodeModeValue(parsed, new WeakSet())
+            ? INVALID_EXPLAIN_CODE_MODE_INPUT
+            : parsed;
         }
         if (isPlainZeroArgObject(parsed) && isRecord(parsed)) {
-          if (hasForbiddenExplainOwnKeys(parsed)) {
-            return INVALID_EXPLAIN_CODE_MODE_INPUT;
-          }
-          return parsed;
+          return hasDirtyCodeModeValue(parsed, new WeakSet())
+            ? INVALID_EXPLAIN_CODE_MODE_INPUT
+            : parsed;
         }
       } catch {
         // Leave as original string so Zod rejects invalid JSON string for parameters
@@ -361,18 +380,14 @@ const isEmptyCodeModeParams = (val: unknown): boolean => {
   if (val === undefined || val === null) return true;
   if (typeof val === "string") return val.trim() === "";
   if (Array.isArray(val)) return val.length === 0;
-  if (isSetLike(val)) return Array.from(val).length === 0;
-  if (isMapLike(val)) return Array.from(val).length === 0;
-  if (
-    ArrayBuffer.isView(val) &&
-    !(val instanceof DataView) &&
-    !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
-    !(val instanceof Uint8Array)
-  ) {
-    return Array.from(val as unknown as ArrayLike<unknown>).length === 0;
+  if (isSetInstance(val)) return Array.from(val).length === 0;
+  if (isMapInstance(val)) return Array.from(val).length === 0;
+  if (isNumericTypedArray(val)) {
+    return Array.from(val).length === 0;
   }
   if (
-    typeof val === "object" &&
+    isPlainZeroArgObject(val) &&
+    isRecord(val) &&
     Object.prototype.toString.call(val) === "[object Object]"
   ) {
     return Object.keys(val).length === 0;
@@ -385,8 +400,15 @@ export const preprocessExplainCodeModeInput = (rawVal: unknown): unknown => {
   if (rawVal === undefined || rawVal === null) {
     return {};
   }
+  if (typeof rawVal !== "object") {
+    return INVALID_EXPLAIN_CODE_MODE_INPUT;
+  }
+  const seen = new WeakSet();
   let rawObj: Record<string, unknown>;
-  if (isMapLike(rawVal)) {
+  if (isMapInstance(rawVal)) {
+    if (hasDirtyCodeModeValue(rawVal, seen)) {
+      return INVALID_EXPLAIN_CODE_MODE_INPUT;
+    }
     const mapped = extractCleanCodeModeMapRecord(rawVal);
     if (!isRecord(mapped)) {
       return mapped;
@@ -396,20 +418,17 @@ export const preprocessExplainCodeModeInput = (rawVal: unknown): unknown => {
     if (
       !isPlainZeroArgObject(rawVal) ||
       !isRecord(rawVal) ||
-      hasForbiddenExplainOwnKeys(rawVal)
+      hasForbiddenExplainOwnKeys(rawVal) ||
+      hasDirtyCodeModeValue(rawVal, seen)
     ) {
       return INVALID_EXPLAIN_CODE_MODE_INPUT;
     }
     rawObj = {};
     for (const [k, v] of Object.entries(rawVal)) {
-      if (
-        FORBIDDEN_EXPLAIN_OWN_KEYS.has(k) ||
-        typeof v === "symbol" ||
-        typeof v === "function"
-      ) {
+      if (FORBIDDEN_EXPLAIN_OWN_KEYS.has(k)) {
         return INVALID_EXPLAIN_CODE_MODE_INPUT;
       }
-      defineCleanProperty(rawObj, k, v);
+      defineCleanExplainProperty(rawObj, k, v);
     }
   }
 
@@ -420,14 +439,14 @@ export const preprocessExplainCodeModeInput = (rawVal: unknown): unknown => {
   ]);
   for (const [k, v] of Object.entries(rawObj)) {
     if (!consumedAliases.has(k)) {
-      defineCleanProperty(clean, k, v);
+      defineCleanExplainProperty(clean, k, v);
     }
   }
 
   let chosenQuery: unknown;
   let hasNonBlankQuery = false;
   for (const qk of EXPLAIN_CODE_MODE_QUERY_KEYS) {
-    if (!(qk in rawObj)) continue;
+    if (!Object.hasOwn(rawObj, qk)) continue;
     const val = rawObj[qk];
     if (val === undefined || val === null) continue;
     if (!isBlankOrQuotedEmptyQuery(val)) {
@@ -438,13 +457,13 @@ export const preprocessExplainCodeModeInput = (rawVal: unknown): unknown => {
     chosenQuery ??= val;
   }
   if (chosenQuery !== undefined || hasNonBlankQuery) {
-    defineCleanProperty(clean, "query", chosenQuery);
+    defineCleanExplainProperty(clean, "query", chosenQuery);
   }
 
   let chosenParams: unknown;
   let hasNonEmptyParams = false;
   for (const pk of EXPLAIN_CODE_MODE_PARAM_KEYS) {
-    if (!(pk in rawObj)) continue;
+    if (!Object.hasOwn(rawObj, pk)) continue;
     const val = rawObj[pk];
     if (val === undefined || val === null) continue;
     if (!isEmptyCodeModeParams(val)) {
@@ -455,7 +474,7 @@ export const preprocessExplainCodeModeInput = (rawVal: unknown): unknown => {
     chosenParams ??= val;
   }
   if (chosenParams !== undefined || hasNonEmptyParams) {
-    defineCleanProperty(clean, "parameters", chosenParams);
+    defineCleanExplainProperty(clean, "parameters", chosenParams);
   }
 
   return clean;
