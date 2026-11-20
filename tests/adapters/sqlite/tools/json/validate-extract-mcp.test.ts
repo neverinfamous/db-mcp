@@ -15,12 +15,16 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   INVALID_JSON_CORE_INPUT,
   JSON_EXTRACT_ALIAS_GROUPS,
+  JsonExtractCodeModeValidationSchema,
   JsonExtractSchema,
   JsonExtractValidationSchema,
   VALIDATE_JSON_ALIAS_GROUPS,
+  ValidateJsonCodeModeValidationSchema,
   ValidateJsonSchema,
   ValidateJsonValidationSchema,
+  preprocessJsonExtractDirectInput,
   preprocessJsonExtractInput,
+  preprocessValidateJsonDirectInput,
   preprocessValidateJsonInput,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
@@ -248,6 +252,25 @@ describe("Dual-Schema Registration Contracts (ValidateJson & JsonExtract)", () =
       preprocessValidateJsonInput(new Map([["doc", "[1,2]"]]), true),
     ).toEqual({ json: "[1,2]" });
 
+    const nonEnumProtoValid = Object.defineProperty(
+      { json: "{}" },
+      "__proto__",
+      { value: {}, enumerable: false },
+    );
+    const nonEnumCtorValid = Object.defineProperty(
+      { json: "{}" },
+      "constructor",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumPrototypeValid = Object.defineProperty(
+      { json: "{}" },
+      "prototype",
+      { value: 1, enumerable: false },
+    );
+    class CustomValidInput {
+      json = "{}";
+    }
+
     for (const invalidInput of [
       null,
       undefined,
@@ -255,17 +278,35 @@ describe("Dual-Schema Registration Contracts (ValidateJson & JsonExtract)", () =
       "raw",
       [],
       new Date(),
+      /rx/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new WeakSet(),
+      new Uint8Array([1]),
+      new Int32Array([1]),
       new Set(["a"]),
+      new Map([["doc", "[1,2]"]]),
       Object.assign(new Map([["json", "{}"]]), { extra: 1 }),
+      new CustomValidInput(),
+      Object.create({ json: "{}" }),
+      nonEnumProtoValid,
+      nonEnumCtorValid,
+      nonEnumPrototypeValid,
       { json: "{}", [Symbol("sym")]: 1 },
+      { json: "{}", constructor: 1 },
+      { json: "{}", prototype: 1 },
       JSON.parse('{"__proto__":{"polluted":1},"json":"{}"}') as unknown,
     ]) {
-      expect(preprocessValidateJsonInput(invalidInput)).toBe(
+      expect(preprocessValidateJsonDirectInput(invalidInput)).toBe(
         INVALID_JSON_CORE_INPUT,
       );
-      expect(ValidateJsonValidationSchema.safeParse(invalidInput).success).toBe(
-        false,
-      );
+      const res = ValidateJsonValidationSchema.safeParse(invalidInput);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
     }
 
     expect(ValidateJsonValidationSchema.safeParse({}).success).toBe(false);
@@ -275,32 +316,115 @@ describe("Dual-Schema Registration Contracts (ValidateJson & JsonExtract)", () =
     expect(ValidateJsonValidationSchema.parse({ json: null })).toEqual({
       json: null,
     });
+    expect(
+      ValidateJsonCodeModeValidationSchema.parse(new Map([["doc", "[1,2]"]])),
+    ).toEqual({
+      json: "[1,2]",
+    });
   });
 
-  it("enforces JsonExtract preprocessor guards, alias resolution, container unwrapping, and numeric bounds", () => {
+  it("enforces JsonExtract Direct MCP hygiene vs Code Mode coercions, alias precedence, and numeric bounds", () => {
     expect(
-      preprocessJsonExtractInput({
+      preprocessJsonExtractDirectInput({
         db: "aux",
         tbl: "docs",
         field: "payload",
-        json_path: '["$.title"]',
-        where: "id = 1",
-        max_rows: "5",
-        page_offset: "2",
+        json_path: "  $.title  ",
+        where: "WHERE id = 1",
+        max_rows: 5,
+        page_offset: 2,
       }),
     ).toEqual({
       table: "aux.docs",
       column: "payload",
       path: "$.title",
       whereClause: "id = 1",
-      limit: "5",
-      offset: "2",
+      limit: 5,
+      offset: 2,
+    });
+
+    // Direct MCP keeps JSON-encoded array strings and string/BigInt numbers uncoerced
+    expect(
+      preprocessJsonExtractDirectInput({
+        table: "docs",
+        column: "doc",
+        json_path: '["$.title"]',
+      }),
+    ).toEqual({
+      table: "docs",
+      column: "doc",
+      path: '["$.title"]',
+    });
+    expect(
+      JsonExtractValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        max_rows: "5",
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonExtractValidationSchema.safeParse({
+        table: ["docs"],
+        column: "doc",
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonExtractValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        path: ["$.title"],
+      }).success,
+    ).toBe(false);
+
+    // SQL predicate strings in `conditions` merge cleanly with `whereClause` while preserving blank errors
+    expect(
+      JsonExtractValidationSchema.parse({
+        table: "docs",
+        column: "doc",
+        conditions: "WHERE id > 1",
+        whereClause: "WHERE id < 5",
+      }).whereClause,
+    ).toBe("(id < 5) AND (id > 1)");
+    for (const badFilter of [
+      { table: "docs", column: "doc", whereClause: "WHERE" },
+      { table: "docs", column: "doc", conditions: "WHERE" },
+      { table: "docs", column: "doc", conditions: "id > 1", whereClause: "   " },
+      { table: "docs", column: "doc", conditions: "   ", whereClause: "id < 5" },
+      { table: "docs", column: "doc", whereClause: "   ", where: "id = 1" },
+    ]) {
+      expect(JsonExtractValidationSchema.safeParse(badFilter).success).toBe(
+        false,
+      );
+    }
+
+    // Blank canonical overrides never fall back to aliases
+    for (const blankOverride of [
+      { table: "   ", tableName: "docs", column: "doc" },
+      { table: "docs", schema: "   ", db: "main", column: "doc" },
+      { table: "docs", column: "   ", col: "doc" },
+      { table: "docs", column: "doc", conditions: [], filter: { id: 1 } },
+    ]) {
+      expect(
+        JsonExtractValidationSchema.safeParse(blankOverride).success,
+      ).toBe(false);
+    }
+    expect(
+      preprocessJsonExtractDirectInput({
+        table: "docs",
+        column: "doc",
+        path: "   ",
+        jsonPath: "$.title",
+      }),
+    ).toEqual({
+      table: "docs",
+      column: "doc",
+      path: "   ",
     });
 
     // Direct MCP (isCodeMode = false) preserves literal schema/table and rejects 2-tuples;
-    // Code Mode (isCodeMode = true) keeps swapped main/temp and [schema, table] tuple unpacking.
+    // Code Mode (isCodeMode = true) keeps swapped main/temp, container unwrapping, and string/BigInt coercions.
     expect(
-      preprocessJsonExtractInput({
+      preprocessJsonExtractDirectInput({
         schema: "docs",
         table: "main",
         column: "doc",
@@ -315,6 +439,27 @@ describe("Dual-Schema Registration Contracts (ValidateJson & JsonExtract)", () =
         column: "doc",
       }).success,
     ).toBe(false);
+    expect(
+      preprocessJsonExtractInput(
+        {
+          db: "aux",
+          tbl: "docs",
+          field: "payload",
+          json_path: '["$.title"]',
+          where: "id = 1",
+          max_rows: "5",
+          page_offset: "2",
+        },
+        true,
+      ),
+    ).toEqual({
+      table: "aux.docs",
+      column: "payload",
+      path: "$.title",
+      whereClause: "id = 1",
+      limit: "5",
+      offset: "2",
+    });
     expect(
       preprocessJsonExtractInput(
         {
@@ -373,16 +518,62 @@ describe("Dual-Schema Registration Contracts (ValidateJson & JsonExtract)", () =
       offset: 0,
     });
 
-    // Dirty containers, Symbols, own __proto__, bad ints, empty whereClause
+    const cyclicCond: Record<string, unknown> = { id: 1 };
+    cyclicCond["self"] = cyclicCond;
+    const cyclicTopExtract: Record<string, unknown> = {
+      table: "docs",
+      column: "doc",
+    };
+    cyclicTopExtract["extra"] = cyclicTopExtract;
+    const sparseArr = new Array(2);
+    const nonEnumCtorExtract = Object.defineProperty(
+      { table: "docs", column: "doc" },
+      "constructor",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumProtoExtract = Object.defineProperty(
+      { table: "docs", column: "doc" },
+      "prototype",
+      { value: 1, enumerable: false },
+    );
+    class CustomExtractInput {
+      table = "docs";
+      column = "doc";
+    }
+
+    // Dirty containers, non-plain prototypes, cycles, Symbols, own __proto__/constructor/prototype, bad ints
     for (const badVal of [
       null,
       undefined,
       [],
       new Date(),
+      /rx/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new WeakSet(),
+      new Uint8Array([1]),
+      new Int32Array([1]),
+      new CustomExtractInput(),
+      Object.create({ table: "docs", column: "doc" }),
+      cyclicTopExtract,
+      nonEnumCtorExtract,
+      nonEnumProtoExtract,
+      { table: "docs", column: "doc", [Symbol("s")]: 1 },
+      { table: "docs", column: "doc", constructor: 1 },
+      { table: "docs", column: "doc", prototype: 1 },
       { table: Object.assign(["docs"], { extra: 1 }), column: "doc" },
-      { table: new Set(["docs"]), column: Object.assign(new Set(["doc"]), { [Symbol("s")]: 1 }) },
+      { table: new Set(["docs"]), column: "doc" },
+      { table: "docs", column: Object.assign(new Set(["doc"]), { [Symbol("s")]: 1 }) },
       { table: "docs", column: "doc", path: Object.assign(["$.a"], { extra: 1 }) },
+      { table: "docs", column: "doc", conditions: sparseArr },
+      { table: "docs", column: "doc", conditions: new Set([{ column: "id", operator: "=", value: 1 }]) },
+      { table: "docs", column: "doc", conditions: new Map([["id", 1]]) },
+      { table: "docs", column: "doc", conditions: [{ column: "id", operator: "=", value: new URL("https://example.com") }] },
+      { table: "docs", column: "doc", conditions: [{ column: "id", operator: "=", value: new Int32Array([1]) }] },
+      { table: "docs", column: "doc", conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }] },
+      { table: "docs", column: "doc", conditions: cyclicCond },
       JSON.parse('{"__proto__":{"polluted":1},"table":"docs","column":"doc"}') as unknown,
+      { table: "docs", column: "doc", limit: "5" },
       { table: "docs", column: "doc", limit: "0x02" },
       { table: "docs", column: "doc", limit: "" },
       { table: "docs", column: "doc", limit: 1.5 },
@@ -391,25 +582,34 @@ describe("Dual-Schema Registration Contracts (ValidateJson & JsonExtract)", () =
       { table: "docs", column: "doc", limit: true },
       { table: "docs", column: "doc", limit: 0 },
       { table: "docs", column: "doc", limit: 10001 },
+      { table: "docs", column: "doc", limit: 5n },
       { table: "docs", column: "doc", limit: 9007199254740999n },
       { table: "docs", column: "doc", offset: -1 },
+      { table: "docs", column: "doc", offset: "2" },
+      { table: "docs", column: "doc", offset: 2n },
       { table: "docs", column: "doc", conditions: [] },
       { table: "docs", column: "doc", whereClause: "   " },
       { table: "docs", column: "doc", extra: 1 },
     ]) {
+      const res = JsonExtractValidationSchema.safeParse(badVal);
       expect(
-        JsonExtractValidationSchema.safeParse(badVal).success,
+        res.success,
         `Expected rejection for ${String(badVal)}`,
       ).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
     }
 
-    // -0 normalizes to 0; shorthand condition normalizes cleanly
+    // -0 normalizes to 0 in Direct MCP; BigInt/string coercions work in Code Mode
     const parsedNegZero = JsonExtractValidationSchema.parse({
       table: "docs",
       column: "doc",
       condition: { id: 1 },
       offset: -0,
-      limit: 5n,
+      limit: 5,
     });
     expect(parsedNegZero.offset).toBe(0);
     expect(Object.is(parsedNegZero.offset, -0)).toBe(false);
@@ -417,6 +617,23 @@ describe("Dual-Schema Registration Contracts (ValidateJson & JsonExtract)", () =
     expect(parsedNegZero.conditions).toEqual([
       { column: "id", operator: "=", value: 1 },
     ]);
+
+    const parsedCodeMode = JsonExtractCodeModeValidationSchema.parse({
+      table: ["docs"],
+      column: new Set(["doc"]),
+      path: '["$.name"]',
+      condition: { id: 1 },
+      offset: -0,
+      limit: 5n,
+    });
+    expect(parsedCodeMode).toEqual({
+      table: "docs",
+      column: "doc",
+      path: "$.name",
+      conditions: [{ column: "id", operator: "=", value: 1 }],
+      offset: 0,
+      limit: 5,
+    });
   });
 });
 
@@ -601,6 +818,25 @@ describe.each(["native", "wasm"] as const)(
             },
             expectedValues: ["9007199254740993"],
           },
+          {
+            args: {
+              table: "docs",
+              column: "doc",
+              conditions: "id = 1",
+              path: "$.name",
+            },
+            expectedValues: ["Alice"],
+          },
+          {
+            args: {
+              table: "docs",
+              column: "doc",
+              conditions: "WHERE id >= 1",
+              whereClause: "WHERE id <= 1",
+              path: "$.name",
+            },
+            expectedValues: ["Alice"],
+          },
         ]) {
           const res = parseToolResult(
             await pair.client.callTool({
@@ -634,6 +870,17 @@ describe.each(["native", "wasm"] as const)(
           { args: { table: "docs", column: "doc", offset: -1 }, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "docs", column: "doc", conditions: [] }, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "docs", column: "doc", whereClause: "   " }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: "doc", whereClause: "WHERE" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: "doc", conditions: "WHERE" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: "doc", conditions: "   " }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "   ", tableName: "docs", column: "doc" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", schema: "   ", db: "main", column: "doc" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: "   ", col: "doc" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: "doc", limit: "5" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: ["docs"], column: "doc" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: '["docs"]', column: "doc", path: "$.name" }, expectedCode: "TABLE_NOT_FOUND" },
+          { args: { table: "docs", column: "doc", path: '["$.name"]' }, expectedCode: "INVALID_JSON_PATH" },
+          { args: { table: "docs", column: "doc", path: "   ", jsonPath: "$.name" }, expectedCode: "INVALID_JSON_PATH" },
           { args: { table: "docs.doc", path: "$.name", limit: 1 }, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "docs.doc", column: "doc", path: "$.name" }, expectedCode: "TABLE_NOT_FOUND" },
           { args: { table: "main", column: "docs", path: "doc" }, expectedCode: "INVALID_JSON_PATH" },
@@ -709,6 +956,76 @@ describe.each(["native", "wasm"] as const)(
           expect(isRecord(codeModeCondCol) ? codeModeCondCol["values"] : undefined).toEqual([
             "Alice",
           ]);
+          const codeModeSqlStr = await extractHandler(
+            {
+              table: "docs",
+              column: "doc",
+              path: "$.name",
+              conditions: "WHERE id = 1",
+            },
+            { ...ctx, isCodeMode: true },
+          );
+          expect(
+            isRecord(codeModeSqlStr) ? codeModeSqlStr["values"] : undefined,
+          ).toEqual(["Alice"]);
+          const expectDirectRejected = (res: unknown): void => {
+            expect(isRecord(res)).toBe(true);
+            if (!isRecord(res)) return;
+            expect(res["success"]).toBe(false);
+            expect(res["code"]).toBe("VALIDATION_ERROR");
+            expect(res["category"]).toBe("validation");
+            expect(res["recoverable"]).toBe(false);
+            expect(String(res["error"])).not.toContain("received symbol");
+          };
+          const cyclicValid: Record<string, unknown> = { json: "{}" };
+          cyclicValid["self"] = cyclicValid;
+          const cyclicExtract: Record<string, unknown> = {
+            table: "docs",
+            column: "doc",
+            whereClause: "id = 1",
+          };
+          cyclicExtract["self"] = cyclicExtract;
+          const nonEnumCtor = Object.defineProperty(
+            { json: "{}" },
+            "constructor",
+            { value: 1 },
+          );
+          const nonEnumProto = Object.defineProperty(
+            { table: "docs", column: "doc" },
+            "prototype",
+            { value: 1 },
+          );
+          class CustomInput {
+            table = "docs";
+            column = "doc";
+          }
+          const badTopLevelInputs: unknown[] = [
+            null,
+            undefined,
+            new Date(),
+            new URL("https://example.com"),
+            new Int32Array([1]),
+            new WeakSet(),
+            new CustomInput(),
+            nonEnumCtor,
+            nonEnumProto,
+            cyclicValid,
+            cyclicExtract,
+          ];
+          for (const badInput of badTopLevelInputs) {
+            expectDirectRejected(await validHandler(badInput, ctx));
+            expectDirectRejected(await extractHandler(badInput, ctx));
+          }
+          expectDirectRejected(
+            await extractHandler(
+              {
+                table: "docs",
+                column: "doc",
+                whereClause: "WHERE",
+              },
+              ctx,
+            ),
+          );
         }
 
         const sqliteApi = createSqliteApi(tools);
@@ -758,6 +1075,15 @@ describe.each(["native", "wasm"] as const)(
         );
         expect(isRecord(cmExtractAttached) ? cmExtractAttached["values"] : undefined).toEqual([
           "aux",
+        ]);
+        const cmExtractSqlCond: unknown = await sqliteApi.json.extract({
+          table: "docs",
+          column: "doc",
+          path: "$.name",
+          conditions: "id = 1",
+        });
+        expect(isRecord(cmExtractSqlCond) ? cmExtractSqlCond["values"] : undefined).toEqual([
+          "Alice",
         ]);
 
         await adapter.executeScript("DETACH DATABASE aux_mem;");

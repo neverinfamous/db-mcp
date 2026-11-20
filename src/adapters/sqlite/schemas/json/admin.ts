@@ -1,7 +1,9 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { coerceAnalyzeSampleSize } from "./admin-collection-coercers.js";
+import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { sharedJsonTableAndColumnRegistrationFields } from "./core.js";
 import {
   OptionalJsonbConditionsReg,
@@ -13,6 +15,7 @@ import {
   prepareJsonSecurityScanForShift,
   preprocessJsonSecurityScanInput,
 } from "./normalize-security-preprocess.js";
+import { preprocessValidateJsonDirectInput } from "./validate-extract-direct-preprocess.js";
 import {
   VALIDATE_JSON_ALIAS_GROUPS,
   preprocessValidateJsonInput,
@@ -152,6 +155,7 @@ export {
 
 export {
   VALIDATE_JSON_ALIAS_GROUPS,
+  preprocessValidateJsonDirectInput,
   preprocessValidateJsonInput,
 };
 
@@ -188,11 +192,20 @@ export const ValidateJsonPostPreprocessSchema = z
   })
   .strict();
 
-/** Handler-side validation schema for `sqlite_json_valid`. */
-export const ValidateJsonValidationSchema = z.preprocess(
-  (val) => preprocessValidateJsonInput(val, false),
+/** Direct MCP handler-side validation schema for `sqlite_json_valid`. */
+export const ValidateJsonValidationSchema = buildValidatedPreprocessSchema(
+  preprocessValidateJsonDirectInput,
+  INVALID_JSON_CORE_INPUT,
   ValidateJsonPostPreprocessSchema,
 );
+
+/** Code Mode handler-side validation schema for `sqlite_json_valid`. */
+export const ValidateJsonCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessValidateJsonInput(val, true),
+    INVALID_JSON_CORE_INPUT,
+    ValidateJsonPostPreprocessSchema,
+  );
 
 export {
   JSON_SECURITY_SCAN_ALIAS_GROUPS,

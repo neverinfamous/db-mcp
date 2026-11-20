@@ -121,7 +121,7 @@ const optionalDirectJsonConditions = z.preprocess(
   z.union([z.array(WhereConditionSchema), z.string()]).optional(),
 );
 
-const sharedDirectJsonTableAndColumnRegistrationFields = {
+export const sharedDirectJsonTableAndColumnRegistrationFields = {
   table: optionalDirectJsonString.describe("Table name"),
   tableName: optionalDirectJsonString.describe("Legacy alias for table"),
   table_name: optionalDirectJsonString.describe("Alias for table"),

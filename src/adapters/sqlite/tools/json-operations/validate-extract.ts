@@ -6,15 +6,17 @@
 
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
+  ValidateJsonCodeModeValidationSchema,
   ValidateJsonSchema,
   ValidateJsonPostPreprocessSchema,
   ValidateJsonValidationSchema,
+  JsonExtractCodeModeValidationSchema,
   JsonExtractSchema,
-  JsonExtractPostPreprocessSchema,
   JsonExtractValidationSchema,
   JsonValidOutputSchema,
   JsonExtractOutputSchema,
   preprocessJsonExtractInput,
+  preprocessValidateJsonDirectInput,
   preprocessValidateJsonInput,
   type JsonExtractInput,
 } from "../../schemas/json.js";
@@ -92,10 +94,12 @@ export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
 
       try {
-        const pre = preprocessValidateJsonInput(
-          isCodeMode ? normalizeSingleJsonInputParam(params) : params,
-          isCodeMode,
-        );
+        const pre = isCodeMode
+          ? preprocessValidateJsonInput(
+              normalizeSingleJsonInputParam(params),
+              true,
+            )
+          : preprocessValidateJsonDirectInput(params);
         if (
           isRecord(pre) &&
           pre["json"] === undefined &&
@@ -111,7 +115,10 @@ export function createValidateJsonTool(adapter: SqliteAdapter): ToolDefinition {
         }
         input =
           typeof pre === "symbol"
-            ? ValidateJsonValidationSchema.parse(pre)
+            ? (isCodeMode
+                ? ValidateJsonCodeModeValidationSchema
+                : ValidateJsonValidationSchema
+              ).parse(pre)
             : ValidateJsonPostPreprocessSchema.parse(pre);
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -203,24 +210,24 @@ export function createJsonExtractTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input: JsonExtractInput;
       try {
-        const pre = preprocessJsonExtractInput(params, isCodeMode);
-        if (typeof pre === "symbol") {
-          input = JsonExtractValidationSchema.parse(pre);
-        } else if (isCodeMode) {
-          let aliasedParams = await resolveAttachedSchemaPositionalShift(
-            adapter,
-            pre,
-            "path",
-          );
-          aliasedParams = await resolveDottedTableColumnParam(
-            adapter,
-            aliasedParams,
-          );
-          input = JsonExtractPostPreprocessSchema.parse(
-            preprocessJsonExtractInput(aliasedParams, true),
-          );
+        if (!isCodeMode) {
+          input = JsonExtractValidationSchema.parse(params);
         } else {
-          input = JsonExtractPostPreprocessSchema.parse(pre);
+          const pre = preprocessJsonExtractInput(params, true);
+          if (typeof pre === "symbol") {
+            input = JsonExtractCodeModeValidationSchema.parse(pre);
+          } else {
+            let aliasedParams = await resolveAttachedSchemaPositionalShift(
+              adapter,
+              pre,
+              "path",
+            );
+            aliasedParams = await resolveDottedTableColumnParam(
+              adapter,
+              aliasedParams,
+            );
+            input = JsonExtractCodeModeValidationSchema.parse(aliasedParams);
+          }
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

@@ -453,9 +453,35 @@ describe("JSON Operations Tools - Core", () => {
         `INSERT INTO json_docs (id, data) VALUES (99, '{"big": 9007199254740993, "negBig": -9007199254740993, "huge": 999999999999999999999, "safe": 9007199254740991}')`,
       );
 
-      const scalarBig = (await tools.get("sqlite_json_extract")?.({
+      const directContainerErr = (await tools.get("sqlite_json_extract")?.({
         table: ["json_docs"],
         field: ["data"],
+        targetPath: "$.big",
+        conditions: { id: 99 },
+      })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(directContainerErr.success).toBe(false);
+      expect(directContainerErr.code).toBe("VALIDATION_ERROR");
+
+      const directBigIntErr = (await tools.get("sqlite_json_extract")?.({
+        table: "json_docs",
+        column: "data",
+        path: "$.huge",
+        conditions: { id: 99 },
+        limit: null,
+        offset: 0n,
+      })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(directBigIntErr.success).toBe(false);
+      expect(directBigIntErr.code).toBe("VALIDATION_ERROR");
+
+      const scalarBig = (await tools.get("sqlite_json_extract")?.({
+        table: "json_docs",
+        field: "data",
         targetPath: "$.big",
         conditions: { id: 99 },
       })) as {
@@ -472,7 +498,7 @@ describe("JSON Operations Tools - Core", () => {
         path: "$.huge",
         conditions: { id: 99 },
         limit: null,
-        offset: 0n,
+        offset: 0,
       })) as {
         success: boolean;
         rowCount: number;
@@ -480,6 +506,19 @@ describe("JSON Operations Tools - Core", () => {
       };
       expect(scalarHuge.success).toBe(true);
       expect(scalarHuge.values).toEqual(["999999999999999999999"]);
+
+      const cmContainerBig = (await codeModeTools.get("sqlite_json_extract")?.({
+        table: ["json_docs"],
+        field: ["data"],
+        targetPath: "$.big",
+        conditions: { id: 99 },
+        offset: 0n,
+      })) as {
+        success: boolean;
+        values: unknown[];
+      };
+      expect(cmContainerBig.success).toBe(true);
+      expect(cmContainerBig.values).toEqual(["9007199254740993"]);
 
       const scalarNegBig = (await tools.get("sqlite_json_extract")?.({
         table: "json_docs",

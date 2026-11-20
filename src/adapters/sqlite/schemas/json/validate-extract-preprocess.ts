@@ -24,7 +24,12 @@ import {
 } from "./admin-collection-coercers.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { coerceJsonConditionsValue } from "./select-query-preprocess.js";
-import { resolveConditionsPolymorphism } from "../../../../utils/conditions-polymorphism.js";
+import {
+  mergeConditionStringIntoWhereClause,
+  resolveConditionsPolymorphism,
+} from "../../../../utils/conditions-polymorphism.js";
+import { hasForbiddenCoreOwnKeys } from "../core/queries-direct-preprocess.js";
+import { stripLeadingWhereSql } from "./core-direct-guards.js";
 
 export const VALIDATE_JSON_ALIAS_GROUPS: readonly AliasGroup[] = [
   {
@@ -125,7 +130,11 @@ export const extractSafeTopLevelRecord = (
       return topMap;
     }
   }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenCoreOwnKeys(rawVal)
+  ) {
     return INVALID_JSON_CORE_INPUT;
   }
   const safe = copySafePlainRecord(rawVal);
@@ -338,6 +347,11 @@ export const preprocessJsonExtractInput = (
       return INVALID_JSON_CORE_INPUT;
     }
     safe["whereClause"] = unwrappedWhere;
+  }
+
+  mergeConditionStringIntoWhereClause(safe);
+  if (typeof safe["whereClause"] === "string") {
+    safe["whereClause"] = stripLeadingWhereSql(safe["whereClause"]);
   }
 
   return safe;

@@ -1,9 +1,19 @@
 import { WhereConditionSchema } from "../where.js";
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { coerceAnalyzeSampleSize } from "./admin-collection-coercers.js";
 import { hasDisallowedDirectJsonContainerInputs } from "./array-append-preprocess.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
-import { sharedJsonTableAndColumnRegistrationFields } from "./core.js";
+import {
+  sharedDirectJsonTableAndColumnRegistrationFields,
+  sharedJsonTableAndColumnRegistrationFields,
+} from "./core.js";
+import {
+  coerceDirectJsonConditionsReg,
+  directJsonNullToUndefined,
+  directJsonNumberReg,
+  preprocessJsonExtractDirectInput,
+} from "./validate-extract-direct-preprocess.js";
 import {
   JSON_EXTRACT_ALIAS_GROUPS,
   coerceNullableStringPreservingBlank,
@@ -15,6 +25,7 @@ import {
 
 export {
   JSON_EXTRACT_ALIAS_GROUPS,
+  preprocessJsonExtractDirectInput,
   preprocessJsonExtractInput,
   preprocessJsonInspectInput,
 };
@@ -57,12 +68,21 @@ export const extractOffsetFieldSchema = z.preprocess(
   z.number().int().min(0).optional(),
 );
 
-/**
- * Pure `.strict()` ZodObject registration schema for `sqlite_json_extract`.
- * Preserves MCP `tools/list` JSON Schema without `.default(...)` or `null`
- * union types, while allowing aliases and dotted `table.column` inputs to
- * reach handler normalization.
- */
+const directExtractStringRegField = z.preprocess(
+  directJsonNullToUndefined,
+  z.string().optional(),
+);
+
+const directExtractNumberRegField = z.preprocess(
+  directJsonNumberReg,
+  z.number().optional(),
+);
+
+const directExtractConditionsRegField = z.preprocess(
+  coerceDirectJsonConditionsReg,
+  z.union([z.array(WhereConditionSchema), z.string()]).optional(),
+);
+
 type JsonReadPathFieldKey =
   | "path"
   | "jsonPath"
@@ -81,93 +101,207 @@ type JsonReadPathFieldKey =
   | "arrayPath"
   | "array_path";
 
+function buildPathFieldsWithSchema<T extends z.ZodType>(
+  pathDescription: string,
+  pathAliasLabel: string,
+  fieldSchema: T,
+): Record<JsonReadPathFieldKey, T> {
+  const aliasDescription = `Alias for path: ${pathAliasLabel}`;
+  return {
+    path: fieldSchema.describe(pathDescription),
+    jsonPath: fieldSchema.describe(aliasDescription),
+    json_path: fieldSchema.describe(aliasDescription),
+    selectPath: fieldSchema.describe(aliasDescription),
+    select_path: fieldSchema.describe(aliasDescription),
+    selectPaths: fieldSchema.describe(aliasDescription),
+    select_paths: fieldSchema.describe(aliasDescription),
+    paths: fieldSchema.describe(aliasDescription),
+    expr: fieldSchema.describe(aliasDescription),
+    expression: fieldSchema.describe(aliasDescription),
+    targetPath: fieldSchema.describe(aliasDescription),
+    target_path: fieldSchema.describe(aliasDescription),
+    objectPath: fieldSchema.describe(aliasDescription),
+    object_path: fieldSchema.describe(aliasDescription),
+    arrayPath: fieldSchema.describe(aliasDescription),
+    array_path: fieldSchema.describe(aliasDescription),
+  };
+}
+
 export function buildJsonReadPathFields(
   pathDescription: string,
   pathAliasLabel: string,
 ): Record<JsonReadPathFieldKey, typeof extractPathFieldSchema> {
-  const aliasDescription = `Alias for path: ${pathAliasLabel}`;
+  return buildPathFieldsWithSchema(
+    pathDescription,
+    pathAliasLabel,
+    extractPathFieldSchema,
+  );
+}
+
+type JsonFilterCondKey = "conditions" | "condition" | "filter";
+type JsonFilterWhereKey = "whereClause" | "where" | "where_clause";
+type JsonFilterLimitKey =
+  | "limit"
+  | "maxResults"
+  | "max_results"
+  | "maxRows"
+  | "max_rows"
+  | "topK"
+  | "top_k";
+type JsonFilterOffsetKey = "offset" | "skip" | "pageOffset" | "page_offset";
+
+type JsonReadFilterAndPageFields<
+  TCond extends z.ZodType,
+  TWhere extends z.ZodType,
+  TLimit extends z.ZodType,
+  TOffset extends z.ZodType,
+> = Record<JsonFilterCondKey, TCond> &
+  Record<JsonFilterWhereKey, TWhere> &
+  Record<JsonFilterLimitKey, TLimit> &
+  Record<JsonFilterOffsetKey, TOffset>;
+
+function buildFilterAndPageFieldsWithSchema<
+  TCond extends z.ZodType,
+  TWhere extends z.ZodType,
+  TLimit extends z.ZodType,
+  TOffset extends z.ZodType,
+>(
+  condField: TCond,
+  whereField: TWhere,
+  limitField: TLimit,
+  offsetField: TOffset,
+): JsonReadFilterAndPageFields<TCond, TWhere, TLimit, TOffset> {
   return {
-    path: extractPathFieldSchema.describe(pathDescription),
-    jsonPath: extractPathFieldSchema.describe(aliasDescription),
-    json_path: extractPathFieldSchema.describe(aliasDescription),
-    selectPath: extractPathFieldSchema.describe(aliasDescription),
-    select_path: extractPathFieldSchema.describe(aliasDescription),
-    selectPaths: extractPathFieldSchema.describe(aliasDescription),
-    select_paths: extractPathFieldSchema.describe(aliasDescription),
-    paths: extractPathFieldSchema.describe(aliasDescription),
-    expr: extractPathFieldSchema.describe(aliasDescription),
-    expression: extractPathFieldSchema.describe(aliasDescription),
-    targetPath: extractPathFieldSchema.describe(aliasDescription),
-    target_path: extractPathFieldSchema.describe(aliasDescription),
-    objectPath: extractPathFieldSchema.describe(aliasDescription),
-    object_path: extractPathFieldSchema.describe(aliasDescription),
-    arrayPath: extractPathFieldSchema.describe(aliasDescription),
-    array_path: extractPathFieldSchema.describe(aliasDescription),
+    conditions: condField.describe("Optional WHERE conditions"),
+    condition: condField.describe(
+      "Alias for conditions: Optional WHERE conditions",
+    ),
+    filter: condField.describe(
+      "Alias for conditions: Optional WHERE conditions",
+    ),
+    whereClause: whereField.describe("Deprecated: Use conditions instead"),
+    where: whereField.describe(
+      "Alias for whereClause: Optional SQL WHERE clause filter",
+    ),
+    where_clause: whereField.describe(
+      "Alias for whereClause: Optional SQL WHERE clause filter",
+    ),
+    limit: limitField.describe("Maximum rows to return (1-10000, default: 100)"),
+    maxResults: limitField.describe(
+      "Alias for limit: Maximum rows to return (1-10000)",
+    ),
+    max_results: limitField.describe(
+      "Alias for limit: Maximum rows to return (1-10000)",
+    ),
+    maxRows: limitField.describe(
+      "Alias for limit: Maximum rows to return (1-10000)",
+    ),
+    max_rows: limitField.describe(
+      "Alias for limit: Maximum rows to return (1-10000)",
+    ),
+    topK: limitField.describe(
+      "Alias for limit: Maximum rows to return (1-10000)",
+    ),
+    top_k: limitField.describe(
+      "Alias for limit: Maximum rows to return (1-10000)",
+    ),
+    offset: offsetField.describe("Number of rows to skip (default: 0)"),
+    skip: offsetField.describe("Alias for offset: Number of rows to skip"),
+    pageOffset: offsetField.describe("Alias for offset: Number of rows to skip"),
+    page_offset: offsetField.describe(
+      "Alias for offset: Number of rows to skip",
+    ),
   };
 }
 
-export const sharedJsonReadFilterAndPageFields = {
-  conditions: extractConditionsRegFieldSchema.describe(
-    "Optional WHERE conditions",
-  ),
-  condition: extractConditionsRegFieldSchema.describe(
-    "Alias for conditions: Optional WHERE conditions",
-  ),
-  filter: extractConditionsRegFieldSchema.describe(
-    "Alias for conditions: Optional WHERE conditions",
-  ),
-  whereClause: extractPathFieldSchema.describe(
-    "Deprecated: Use conditions instead",
-  ),
-  where: extractPathFieldSchema.describe(
-    "Alias for whereClause: Optional SQL WHERE clause filter",
-  ),
-  where_clause: extractPathFieldSchema.describe(
-    "Alias for whereClause: Optional SQL WHERE clause filter",
-  ),
-  limit: extractLimitRegFieldSchema.describe(
-    "Maximum rows to return (1-10000, default: 100)",
-  ),
-  maxResults: extractLimitRegFieldSchema.describe(
-    "Alias for limit: Maximum rows to return (1-10000)",
-  ),
-  max_results: extractLimitRegFieldSchema.describe(
-    "Alias for limit: Maximum rows to return (1-10000)",
-  ),
-  maxRows: extractLimitRegFieldSchema.describe(
-    "Alias for limit: Maximum rows to return (1-10000)",
-  ),
-  max_rows: extractLimitRegFieldSchema.describe(
-    "Alias for limit: Maximum rows to return (1-10000)",
-  ),
-  topK: extractLimitRegFieldSchema.describe(
-    "Alias for limit: Maximum rows to return (1-10000)",
-  ),
-  top_k: extractLimitRegFieldSchema.describe(
-    "Alias for limit: Maximum rows to return (1-10000)",
-  ),
-  offset: extractOffsetRegFieldSchema.describe(
-    "Number of rows to skip (default: 0)",
-  ),
-  skip: extractOffsetRegFieldSchema.describe(
-    "Alias for offset: Number of rows to skip",
-  ),
-  pageOffset: extractOffsetRegFieldSchema.describe(
-    "Alias for offset: Number of rows to skip",
-  ),
-  page_offset: extractOffsetRegFieldSchema.describe(
-    "Alias for offset: Number of rows to skip",
-  ),
-};
+export const sharedJsonReadFilterAndPageFields =
+  buildFilterAndPageFieldsWithSchema(
+    extractConditionsRegFieldSchema,
+    extractPathFieldSchema,
+    extractLimitRegFieldSchema,
+    extractOffsetRegFieldSchema,
+  );
 
+/**
+ * [BOUNDARY] Pure `.strict()` ZodObject registration schema for `sqlite_json_extract`.
+ * Preserves MCP `tools/list` JSON Schema without `.default(...)`, `null` union types,
+ * or Code Mode container/string/BigInt coercions.
+ */
 export const JsonExtractSchema = z
   .object({
-    ...sharedJsonTableAndColumnRegistrationFields,
-    ...buildJsonReadPathFields(
+    ...sharedDirectJsonTableAndColumnRegistrationFields,
+    ...buildPathFieldsWithSchema(
       "JSON path to extract (defaults to $)",
       "JSON path to extract",
+      directExtractStringRegField,
     ),
-    ...sharedJsonReadFilterAndPageFields,
+    ...buildFilterAndPageFieldsWithSchema(
+      directExtractConditionsRegField,
+      directExtractStringRegField,
+      directExtractNumberRegField,
+      directExtractNumberRegField,
+    ),
+  })
+  .strict();
+
+export const JsonExtractDirectPostPreprocessSchema = z
+  .object({
+    table: z
+      .string({
+        error: (issue) =>
+          issue.input === undefined
+            ? "Table name is required"
+            : "Table name must be a string",
+      })
+      .min(1, "Table name is required")
+      .refine((t) => t.trim().length > 0, {
+        message: "Table name cannot be empty",
+      }),
+    schema: z
+      .string()
+      .refine((s) => s.trim().length > 0, {
+        message: "Schema name cannot be empty",
+      })
+      .optional(),
+    column: z
+      .string({
+        error: (issue) =>
+          issue.input === undefined
+            ? "Column name is required"
+            : "Column name must be a string",
+      })
+      .min(1, "Column name is required")
+      .refine((c) => c.trim().length > 0, {
+        message: "Column name cannot be empty",
+      }),
+    path: z.string().optional().transform(normalizeJsonExtractPath),
+    conditions: z.preprocess(
+      coerceDirectJsonConditionsReg,
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
+    ),
+    whereClause: z
+      .string()
+      .refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      })
+      .optional(),
+    limit: z.preprocess(
+      directJsonNumberReg,
+      z.number().int().min(1).max(10000).optional().default(100),
+    ),
+    offset: z.preprocess(
+      directJsonNumberReg,
+      z
+        .number()
+        .int()
+        .min(0)
+        .max(Number.MAX_SAFE_INTEGER)
+        .optional()
+        .default(0),
+    ),
   })
   .strict();
 
@@ -210,11 +344,20 @@ export const JsonExtractPostPreprocessSchema = z
   })
   .strict();
 
-/** Handler-side validation schema for `sqlite_json_extract`. */
-export const JsonExtractValidationSchema = z.preprocess(
-  (val) => preprocessJsonExtractInput(val, false),
-  JsonExtractPostPreprocessSchema,
+/** Direct MCP handler-side validation schema for `sqlite_json_extract`. */
+export const JsonExtractValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonExtractDirectInput,
+  INVALID_JSON_CORE_INPUT,
+  JsonExtractDirectPostPreprocessSchema,
 );
+
+/** Code Mode handler-side validation schema for `sqlite_json_extract`. */
+export const JsonExtractCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessJsonExtractInput(val, true),
+    INVALID_JSON_CORE_INPUT,
+    JsonExtractPostPreprocessSchema,
+  );
 
 export type JsonExtractInput = z.infer<typeof JsonExtractValidationSchema>;
 
