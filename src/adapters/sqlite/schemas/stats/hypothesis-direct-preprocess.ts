@@ -11,7 +11,7 @@ import {
   copySafeOwnStatsProps,
   hasDeepDirtyStatsValue,
   normalizeWherePolymorphism,
-  resolveDirectAliases,
+  resolveDirectAliasesNoBlankOverride,
   splitDottedRef,
   statsDirectNullToUndefined,
   stripBlankGroup,
@@ -270,7 +270,7 @@ export function preprocessHypothesisDirectParams(raw: unknown): unknown {
     }
   }
   stripBlankHypothesisAliases(obj);
-  resolveDirectAliases(obj, HYPOTHESIS_DIRECT_ALIAS_MAP);
+  resolveDirectAliasesNoBlankOverride(obj, HYPOTHESIS_DIRECT_ALIAS_MAP);
   stripBlankHypothesisAliases(obj);
   normalizeWherePolymorphism(obj);
 
@@ -284,21 +284,18 @@ export function preprocessHypothesisDirectParams(raw: unknown): unknown {
     rawCols.every((c) => typeof c === "string" && !isBlankDirectString(c))
   ) {
     if (testType === "ttest_two") {
-      if (obj["column"] === undefined || isBlankDirectString(obj["column"])) {
+      if (obj["column"] === undefined) {
         obj["column"] = rawCols[0];
       }
-      if (obj["column2"] === undefined || isBlankDirectString(obj["column2"])) {
+      if (obj["column2"] === undefined) {
         obj["column2"] = rawCols[1];
       }
       Reflect.deleteProperty(obj, "columns");
     } else if (testType === "chi_square") {
-      if (obj["column"] === undefined || isBlankDirectString(obj["column"])) {
+      if (obj["column"] === undefined) {
         obj["column"] = rawCols[0];
       }
-      if (
-        obj["groupColumn"] === undefined ||
-        isBlankDirectString(obj["groupColumn"])
-      ) {
+      if (obj["groupColumn"] === undefined) {
         obj["groupColumn"] = rawCols[1];
       }
       Reflect.deleteProperty(obj, "columns");
@@ -307,7 +304,7 @@ export function preprocessHypothesisDirectParams(raw: unknown): unknown {
 
   if (
     testType === "chi_square" &&
-    (obj["groupColumn"] === undefined || isBlankDirectString(obj["groupColumn"])) &&
+    obj["groupColumn"] === undefined &&
     typeof obj["column2"] === "string" &&
     !isBlankDirectString(obj["column2"])
   ) {

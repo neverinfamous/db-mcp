@@ -46,8 +46,7 @@ async function prepareDirectNativeRowNumberCandidate(
   adapter: NativeSqliteAdapter,
   params: unknown,
 ): Promise<WindowRowNumberInput> {
-  const directPre = preprocessWindowRowNumberDirectParams(params);
-  let candidateParams: unknown = directPre;
+  let candidateParams: unknown = params;
 
   const { hasTable, schemaHint, dottedOrderBy } =
     extractDirectRowNumberDottedContext(params);
@@ -55,32 +54,34 @@ async function prepareDirectNativeRowNumberCandidate(
   if (
     !hasTable &&
     dottedOrderBy !== undefined &&
-    isRecord(directPre) &&
     !dottedOrderBy.includes(",")
   ) {
-    const trimmed = dottedOrderBy.trim();
-    const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-    const directOrderStr =
-      typeof directPre["orderBy"] === "string"
-        ? directPre["orderBy"].trim()
-        : "";
-    const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
-    const modSuffix = modMatch?.[1] ?? directModSuffix;
-    const baseRef = modMatch
-      ? trimmed.slice(0, modMatch.index).trim()
-      : trimmed;
-    const split = await resolveDottedWithOptionalSchema(
-      asSqliteAdapter(adapter),
-      baseRef,
-      schemaHint,
-      false,
-    );
-    if (split !== null) {
-      candidateParams = {
-        ...directPre,
-        table: split.table,
-        orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
-      };
+    const directPre = preprocessWindowRowNumberDirectParams(params);
+    if (isRecord(directPre)) {
+      const trimmed = dottedOrderBy.trim();
+      const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
+      const directOrderStr =
+        typeof directPre["orderBy"] === "string"
+          ? directPre["orderBy"].trim()
+          : "";
+      const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
+      const modSuffix = modMatch?.[1] ?? directModSuffix;
+      const baseRef = modMatch
+        ? trimmed.slice(0, modMatch.index).trim()
+        : trimmed;
+      const split = await resolveDottedWithOptionalSchema(
+        asSqliteAdapter(adapter),
+        baseRef,
+        schemaHint,
+        false,
+      );
+      if (split !== null) {
+        candidateParams = {
+          ...directPre,
+          table: split.table,
+          orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
+        };
+      }
     }
   }
 

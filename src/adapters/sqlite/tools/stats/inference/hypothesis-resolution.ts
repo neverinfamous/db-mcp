@@ -58,7 +58,7 @@ async function prepareDirectHypothesisCandidate(
   const rawExpectedMeanInput = isRecord(directPre)
     ? directPre["expectedMean"]
     : undefined;
-  let candidateParams: unknown = directPre;
+  let candidateParams: unknown = params;
 
   const { hasTable, schemaHint, dottedCol, dottedCol2, dottedGroupCol } =
     extractDirectHypothesisDottedContext(params);

@@ -139,43 +139,44 @@ export function createWindowRowNumberTool(
           const expanded = preprocessWindowRowNumberInput(rec);
           input = WindowRowNumberCodeModePostPreprocessSchema.parse(expanded);
         } else {
-          const directPre = preprocessWindowRowNumberDirectParams(params);
-          let candidateParams: unknown = directPre;
+          let candidateParams: unknown = params;
           const { hasTable, schemaHint, dottedOrderBy } =
             extractDirectRowNumberDottedContext(params);
 
           if (
             !hasTable &&
             dottedOrderBy !== undefined &&
-            isRecord(directPre) &&
             !dottedOrderBy.includes(",")
           ) {
-            const directOrderStr =
-              typeof directPre["orderBy"] === "string"
-                ? directPre["orderBy"].trim()
-                : "";
-            const directModMatch =
-              /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
-                directOrderStr,
+            const directPre = preprocessWindowRowNumberDirectParams(params);
+            if (isRecord(directPre)) {
+              const directOrderStr =
+                typeof directPre["orderBy"] === "string"
+                  ? directPre["orderBy"].trim()
+                  : "";
+              const directModMatch =
+                /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
+                  directOrderStr,
+                );
+              const hasExplicitMod =
+                /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i.test(
+                  dottedOrderBy.trim(),
+                );
+              const split = await splitOrderRefWithDb(
+                dottedOrderBy,
+                schemaHint,
+                false,
               );
-            const hasExplicitMod =
-              /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i.test(
-                dottedOrderBy.trim(),
-              );
-            const split = await splitOrderRefWithDb(
-              dottedOrderBy,
-              schemaHint,
-              false,
-            );
-            if (split !== null) {
-              candidateParams = {
-                ...directPre,
-                table: split.table,
-                orderBy:
-                  !hasExplicitMod && directModMatch?.[1] !== undefined
-                    ? `${split.column} ${directModMatch[1]}`
-                    : split.column,
-              };
+              if (split !== null) {
+                candidateParams = {
+                  ...directPre,
+                  table: split.table,
+                  orderBy:
+                    !hasExplicitMod && directModMatch?.[1] !== undefined
+                      ? `${split.column} ${directModMatch[1]}`
+                      : split.column,
+                };
+              }
             }
           }
           input = WindowRowNumberValidationSchema.parse(candidateParams);

@@ -13,7 +13,13 @@
  */
 
 import { z } from "zod";
-import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import { coerceStatsNumber } from "./percentile-corr-coercion.js";
 import { coerceSelectColumns } from "./topn-distinct-coercion.js";
@@ -122,6 +128,12 @@ export const WindowRowNumberSchema = z
     pageOffset: DirectRowNumberOffsetInt.describe("Alias for offset"),
     skip: DirectRowNumberOffsetInt.describe("Alias for offset"),
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
@@ -151,8 +163,9 @@ export const WindowRowNumberDirectPostPreprocessSchema =
   }).strict();
 
 /** Direct MCP handler validation schema for `sqlite_window_row_number` / `sqlite_stats_windowRowNumber`. */
-export const WindowRowNumberValidationSchema = z.preprocess(
+export const WindowRowNumberValidationSchema = buildValidatedPreprocessSchema(
   preprocessWindowRowNumberDirectParams,
+  INVALID_STATS_INPUT,
   WindowRowNumberDirectPostPreprocessSchema,
 );
 
@@ -182,16 +195,21 @@ export const WindowRowNumberCodeModePostPreprocessSchema =
     offset: z
       .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
       .describe("Number of rows to skip"),
+    conditions: z
+      .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+      .describe("Optional WHERE conditions"),
   }).strict();
 
 export const WindowRowNumberPostPreprocessSchema =
   WindowRowNumberCodeModePostPreprocessSchema;
 
 /** Code Mode handler validation schema for `sqlite_window_row_number` / `sqlite_stats_windowRowNumber`. */
-export const WindowRowNumberCodeModeValidationSchema = z.preprocess(
-  preprocessWindowRowNumberInput,
-  WindowRowNumberCodeModePostPreprocessSchema,
-);
+export const WindowRowNumberCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessWindowRowNumberInput,
+    INVALID_STATS_INPUT,
+    WindowRowNumberCodeModePostPreprocessSchema,
+  );
 
 export type WindowRowNumberInput = z.infer<
   typeof WindowRowNumberValidationSchema

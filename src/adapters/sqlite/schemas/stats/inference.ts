@@ -3,8 +3,12 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
   statsDirectNullToUndefined,
 } from "./basic-count-direct-preprocess.js";
 import {
@@ -151,6 +155,12 @@ export const HypothesisSchema = z
       "Alias for expectedMean",
     ),
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
@@ -220,8 +230,9 @@ export const HypothesisDirectPostPreprocessSchema = HypothesisSchema.extend({
   }));
 
 /** Direct MCP handler validation schema for `sqlite_stats_hypothesis`. */
-export const HypothesisValidationSchema = z.preprocess(
+export const HypothesisValidationSchema = buildValidatedPreprocessSchema(
   preprocessHypothesisDirectParams,
+  INVALID_STATS_INPUT,
   HypothesisDirectPostPreprocessSchema,
 );
 
@@ -257,6 +268,9 @@ const HypothesisCodeModeBaseSchema = HypothesisSchema.extend({
   expectedMean: z
     .preprocess(coerceHypothesisExpectedMean, z.number().optional())
     .describe("Expected population mean for ttest_one (default: 0)"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
 })
   .strict()
   .superRefine(applyHypothesisColumnValidation)
@@ -272,9 +286,11 @@ export const HypothesisPostPreprocessSchema =
   HypothesisCodeModePostPreprocessSchema;
 
 /** Code Mode handler validation schema for `sqlite_stats_hypothesis`. */
-export const HypothesisCodeModeValidationSchema = z.preprocess(
-  preprocessHypothesisInput,
-  HypothesisCodeModePostPreprocessSchema,
-);
+export const HypothesisCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessHypothesisInput,
+    INVALID_STATS_INPUT,
+    HypothesisCodeModePostPreprocessSchema,
+  );
 
 export type HypothesisInput = z.infer<typeof HypothesisValidationSchema>;

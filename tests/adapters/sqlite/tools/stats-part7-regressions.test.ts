@@ -377,6 +377,24 @@ describe("Stats Part 7 Regressions", () => {
       expect(chiRes["statistic"]).toBe(0);
       expect(chiRes["degreesOfFreedom"]).toBe(2);
       expect(chiRes["pValue"]).toBe(1);
+
+      // Blank canonical fields must not fall back to aliases in Direct MCP
+      const blankHypCol = await callMcp("sqlite_stats_hypothesis", {
+        table: "small_sample",
+        column: "",
+        col: "val",
+        testType: "ttest_one",
+      });
+      expect(blankHypCol["success"]).toBe(false);
+      expect(blankHypCol["code"]).toBe("VALIDATION_ERROR");
+
+      const blankRnOrder = await callMcp("sqlite_window_row_number", {
+        table: "items",
+        orderBy: "   ",
+        column: "price",
+      });
+      expect(blankRnOrder["success"]).toBe(false);
+      expect(blankRnOrder["code"]).toBe("VALIDATION_ERROR");
     });
   });
 });

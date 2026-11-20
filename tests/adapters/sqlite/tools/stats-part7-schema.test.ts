@@ -401,6 +401,36 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
         WindowRowNumberCodeModeValidationSchema,
         { table: "sales", orderBy: "price", direction: "SIDEWAYS" },
       ],
+      [
+        "HypothesisValidationSchema (non-plain Date)",
+        HypothesisValidationSchema,
+        new Date(),
+      ],
+      [
+        "HypothesisCodeModeValidationSchema (dirty Symbol)",
+        HypothesisCodeModeValidationSchema,
+        { table: "sales", column: Symbol("bad"), testType: "ttest_one" },
+      ],
+      [
+        "WindowRowNumberValidationSchema (non-plain Date)",
+        WindowRowNumberValidationSchema,
+        new Date(),
+      ],
+      [
+        "WindowRowNumberCodeModeValidationSchema (dirty Symbol)",
+        WindowRowNumberCodeModeValidationSchema,
+        { table: "sales", orderBy: Symbol("bad") },
+      ],
+      [
+        "HypothesisValidationSchema (blank canonical override)",
+        HypothesisValidationSchema,
+        { table: "sales", column: "", col: "price", testType: "ttest_one" },
+      ],
+      [
+        "WindowRowNumberValidationSchema (blank canonical override)",
+        WindowRowNumberValidationSchema,
+        { table: "sales", orderBy: "   ", column: "price" },
+      ],
     ] as const) {
       const parsed = schema.safeParse(badInput);
       expect(parsed.success, `Expected ${schemaName} to reject`).toBe(false);

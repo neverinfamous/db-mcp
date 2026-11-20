@@ -11,7 +11,7 @@ import {
   copySafeOwnStatsProps,
   hasDeepDirtyStatsValue,
   normalizeWherePolymorphism,
-  resolveDirectAliases,
+  resolveDirectAliasesNoBlankOverride,
   splitDottedRef,
   statsDirectNullToUndefined,
   stripBlankGroup,
@@ -293,7 +293,7 @@ export function preprocessWindowRowNumberDirectParams(raw: unknown): unknown {
     }
   }
   stripBlankRowNumberAliases(obj);
-  resolveDirectAliases(obj, WINDOW_ROW_NUMBER_DIRECT_ALIAS_MAP);
+  resolveDirectAliasesNoBlankOverride(obj, WINDOW_ROW_NUMBER_DIRECT_ALIAS_MAP);
   stripBlankRowNumberAliases(obj);
   normalizeWherePolymorphism(obj);
 
