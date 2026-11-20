@@ -1117,6 +1117,388 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
       undefined,
     );
   });
+
+  it("rejects cycles, sparse arrays, own constructor/prototype keys, spoofed containers, NaN/BigInt, and blank canonical overrides without symbol leaks", async () => {
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["self"] = cyclicObj;
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("table", cyclicMap);
+    const sparseArr = new Array<unknown>(2);
+    const nonEnumCtor: Record<string, unknown> = { table: "orders" };
+    Object.defineProperty(nonEnumCtor, "constructor", { value: "bad" });
+    const nonEnumProto: Record<string, unknown> = { table: "orders" };
+    Object.defineProperty(nonEnumProto, "prototype", { value: "bad" });
+    const spoofedMap = Object.create({
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["table", "orders"];
+      },
+    }) as unknown;
+    const spoofedSet = Object.create({
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield "orders";
+      },
+    }) as unknown;
+
+    const getDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_get_indexes");
+    const createDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_create_index");
+
+    for (const badInput of [
+      null,
+      new Date(),
+      /regex/,
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(4),
+      cyclicArr,
+      cyclicObj,
+      cyclicSet,
+      cyclicMap,
+      sparseArr,
+      nonEnumCtor,
+      nonEnumProto,
+      spoofedMap,
+      spoofedSet,
+      { table: Number.NaN },
+      { table: Number.POSITIVE_INFINITY },
+      { table: 1n },
+      { table: { nested: Number.NaN } },
+      { indexName: "idx_cyc_cols", table: "orders", columns: cyclicArr },
+      { indexName: "idx_sparse_cols", table: "orders", columns: sparseArr },
+    ]) {
+      for (const toolName of ["sqlite_get_indexes", "sqlite_create_index"]) {
+        const directRes = (await directTools.get(toolName)?.(badInput)) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+
+      for (const schema of [
+        GetIndexesValidationSchema,
+        CreateIndexValidationSchema,
+        CreateIndexCodeModeValidationSchema,
+      ]) {
+        const parsed = schema.safeParse(badInput);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(
+            parsed.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+
+      const getCmParsed = GetIndexesCodeModeValidationSchema.safeParse(badInput);
+      if (!getCmParsed.success) {
+        expect(
+          getCmParsed.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
+
+      for (const def of badInput === null ? [createDef] : [getDef, createDef]) {
+        const cmRes = (await def?.handler(badInput, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string; error?: string };
+        expect(cmRes.success).toBe(false);
+        expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(cmRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Direct MCP rejects undefined on createIndex and BigInt booleans without symbol leaks while Code Mode coerces BigInt
+    const undefCreate = CreateIndexValidationSchema.safeParse(undefined);
+    expect(undefCreate.success).toBe(false);
+    if (!undefCreate.success) {
+      expect(
+        undefCreate.error.issues.map((i) => i.message).join("; "),
+      ).not.toMatch(/received symbol/i);
+    }
+
+    const directBigIntGet = (await directTools.get("sqlite_get_indexes")?.({
+      excludeSystemIndexes: 0n,
+    })) as { success: boolean; code?: string; error?: string };
+    expect(directBigIntGet.success).toBe(false);
+    expect(directBigIntGet.code).toBe("VALIDATION_ERROR");
+    expect(directBigIntGet.error ?? "").not.toMatch(/received symbol/i);
+
+    const directBigIntCreate = (await directTools.get("sqlite_create_index")?.({
+      indexName: "idx_bigint_direct",
+      table: "orders",
+      columns: ["status"],
+      unique: 1n,
+    })) as { success: boolean; code?: string; error?: string };
+    expect(directBigIntCreate.success).toBe(false);
+    expect(directBigIntCreate.code).toBe("VALIDATION_ERROR");
+    expect(directBigIntCreate.error ?? "").not.toMatch(/received symbol/i);
+
+    const cmBigIntGet = (await getDef?.handler(
+      { excludeSystemIndexes: 0n },
+      { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+    )) as { success: boolean; indexes?: { name: string }[] };
+    expect(cmBigIntGet.success).toBe(true);
+    expect(cmBigIntGet.indexes?.map((i) => i.name)).toContain(
+      "idx_spatial_ref_sys_auth",
+    );
+
+    const cmBigIntCreate = (await createDef?.handler(
+      {
+        indexName: "idx_bigint_cm",
+        table: "orders",
+        columns: ["score"],
+        unique: 1n,
+        ifNotExists: 1n,
+      },
+      { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+    )) as { success: boolean; sql?: string };
+    expect(cmBigIntCreate.success).toBe(true);
+    expect(cmBigIntCreate.sql).toContain("CREATE UNIQUE INDEX IF NOT EXISTS");
+
+    // Blank canonical and blank alias overrides must be rejected in Direct MCP without overwriting
+    const blankGetOverrides: Record<string, unknown>[] = [
+      { table: "" },
+      { table: "   " },
+      { table: '""' },
+      { table: "", tableName: "orders" },
+      { table: "   ", tableName: "orders" },
+      { table: '""', tableName: "orders" },
+      { name: "", tableName: "orders" },
+      { schema: "" },
+      { schema: "   " },
+      { schema: '""' },
+      { table: "orders", schema: "", database: "main" },
+      { table: "orders", schema: "   ", database: "main" },
+      { table: "orders", schema: '""', database: "main" },
+      { table: "orders", db: "", database: "main" },
+    ];
+    for (const blankArgs of blankGetOverrides) {
+      const mcpRes = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_get_indexes",
+          arguments: blankArgs,
+        }),
+      );
+      expect(mcpRes["success"], `get_indexes ${JSON.stringify(blankArgs)}`).toBe(
+        false,
+      );
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+
+      const directRes = (await directTools.get("sqlite_get_indexes")?.(
+        blankArgs,
+      )) as { success: boolean; code?: string };
+      expect(directRes.success).toBe(false);
+      expect(directRes.code).toBe("VALIDATION_ERROR");
+
+      expect(
+        GetIndexesValidationSchema.safeParse(blankArgs).success,
+        `GetIndexesValidationSchema ${JSON.stringify(blankArgs)}`,
+      ).toBe(false);
+    }
+
+    const blankCreateOverrides: Record<string, unknown>[] = [
+      {
+        indexName: "",
+        name: "idx_blank_1",
+        table: "orders",
+        columns: ["status"],
+      },
+      {
+        indexName: "   ",
+        index: "idx_blank_2",
+        table: "orders",
+        columns: ["status"],
+      },
+      {
+        indexName: '""',
+        name: "idx_blank_3",
+        table: "orders",
+        columns: ["status"],
+      },
+      {
+        index: "",
+        name: "idx_blank_4",
+        table: "orders",
+        columns: ["status"],
+      },
+      {
+        indexName: "idx_blank_5",
+        table: "",
+        tableName: "orders",
+        columns: ["status"],
+      },
+      {
+        indexName: "idx_blank_6",
+        table: "   ",
+        tableName: "orders",
+        columns: ["status"],
+      },
+      {
+        indexName: "idx_blank_7",
+        table: '""',
+        tableName: "orders",
+        columns: ["status"],
+      },
+      {
+        indexName: "idx_blank_8",
+        tbl: "",
+        tableName: "orders",
+        columns: ["status"],
+      },
+      {
+        indexName: "idx_blank_9",
+        table: "orders",
+        columns: [],
+        cols: ["status"],
+      },
+      {
+        indexName: "idx_blank_10",
+        table: "orders",
+        cols: [],
+        column: ["status"],
+      },
+      {
+        indexName: "idx_blank_11",
+        table: "orders",
+        cols: ["status"],
+        column: [],
+      },
+      {
+        indexName: "idx_blank_12",
+        table: "orders",
+        columns: [""],
+        cols: ["status"],
+      },
+      {
+        indexName: "idx_blank_13",
+        table: "orders",
+        columns: ['""'],
+      },
+      {
+        indexName: "idx_blank_14",
+        table: "orders",
+        columns: ["status"],
+        schema: "",
+        database: "main",
+      },
+      {
+        indexName: "idx_blank_15",
+        table: "orders",
+        columns: ["status"],
+        schema: '""',
+        database: "main",
+      },
+      {
+        indexName: "idx_blank_16",
+        table: "orders",
+        columns: ["status"],
+        db: "",
+        database: "main",
+      },
+      {
+        indexName: "idx_blank_17",
+        table: "orders",
+        columns: ["status"],
+        condition: "",
+        where: "score > 0",
+      },
+      {
+        indexName: "idx_blank_18",
+        table: "orders",
+        columns: ["status"],
+        condition: "   ",
+        where: "score > 0",
+      },
+      {
+        indexName: "idx_blank_19",
+        table: "orders",
+        columns: ["status"],
+        where: "",
+        whereClause: "score > 0",
+      },
+      {
+        indexName: "idx_blank_20",
+        table: "orders",
+        columns: ["status"],
+        condition: "",
+      },
+    ];
+    for (const blankArgs of blankCreateOverrides) {
+      const mcpRes = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_create_index",
+          arguments: blankArgs,
+        }),
+      );
+      expect(
+        mcpRes["success"],
+        `create_index ${JSON.stringify(blankArgs)}`,
+      ).toBe(false);
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+
+      const directRes = (await directTools.get("sqlite_create_index")?.(
+        blankArgs,
+      )) as { success: boolean; code?: string };
+      expect(directRes.success).toBe(false);
+      expect(directRes.code).toBe("VALIDATION_ERROR");
+
+      expect(
+        CreateIndexValidationSchema.safeParse(blankArgs).success,
+        `CreateIndexValidationSchema ${JSON.stringify(blankArgs)}`,
+      ).toBe(false);
+    }
+
+    // Confirm none of the blank-override indexes were created, and valid canonical + blank alias still passes
+    const validBlankAliasGet = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_get_indexes",
+        arguments: {
+          table: "orders",
+          tableName: "",
+          schema: "main",
+          database: "",
+        },
+      }),
+    );
+    expect(validBlankAliasGet["success"]).toBe(true);
+    const existingOrderIdxNames = (
+      Array.isArray(validBlankAliasGet["indexes"])
+        ? validBlankAliasGet["indexes"]
+        : []
+    ).map((i) => (isRecord(i) ? String(i["name"]) : ""));
+    expect(
+      existingOrderIdxNames.some((n) => n.startsWith("idx_blank_")),
+    ).toBe(false);
+
+    const validBlankAliasCreate = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_create_index",
+        arguments: {
+          indexName: "idx_valid_blank_alias",
+          name: "",
+          table: "orders",
+          tableName: "",
+          columns: ["status"],
+          cols: [],
+          schema: "main",
+          database: "",
+          condition: "score > 0",
+          where: "",
+        },
+      }),
+    );
+    expect(validBlankAliasCreate["success"]).toBe(true);
+  });
 });
 
 describe.each<BackendKind>(["native", "wasm"])(

@@ -5,6 +5,8 @@ import {
 } from "../../../../utils/type-guards.js";
 import {
   hasDeepDirtySchemaValue,
+  hasForbiddenSchemaOwnKeys,
+  resolveDirectAliasesMoved,
   stripNullFields,
 } from "./tables-direct-preprocess.js";
 import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
@@ -90,13 +92,15 @@ const stripBlankCreateIndexAliases = (rec: Record<string, unknown>): void => {
 /**
  * Direct MCP preprocessor for `sqlite_create_index`:
  * Accepts clean plain objects only, rejects containers, non-plain prototypes,
- * Symbols, own `__proto__`, and undocumented snake_case aliases, and resolves
- * documented registration aliases literally without string/CSV/Set coercions.
+ * Symbols, own `__proto__`/`constructor`/`prototype` keys, cycles, sparse arrays,
+ * non-finite/BigInt numbers, and undocumented snake_case aliases, and resolves
+ * documented registration aliases literally without blank overrides or coercions.
  */
 export function preprocessCreateIndexDirectParams(val: unknown): unknown {
   if (
     !isPlainZeroArgObject(val) ||
     !isRecord(val) ||
+    hasForbiddenSchemaOwnKeys(val) ||
     hasDeepDirtySchemaValue(val, false)
   ) {
     return INVALID_CREATE_INDEX_INPUT;
@@ -104,22 +108,16 @@ export function preprocessCreateIndexDirectParams(val: unknown): unknown {
   const clean = copySafeOwnProps(val);
   stripNullFields(clean, CREATE_INDEX_DIRECT_NULLABLE_FIELDS);
   stripBlankCreateIndexAliases(clean);
-  const resolved = resolveAliasesMoved(clean, CREATE_INDEX_DIRECT_ALIAS_MAP);
-  if (!isRecord(resolved)) {
-    return INVALID_CREATE_INDEX_INPUT;
-  }
-  const rec = copySafeOwnProps(resolved);
-  stripBlankCreateIndexAliases(rec);
-  const rawCols = rec["columns"];
+  const rawCols = clean["columns"];
   if (Array.isArray(rawCols) && rawCols.length > 0) {
     for (const k of ["cols", "column", "col"]) {
-      const aliasVal = rec[k];
+      const aliasVal = clean[k];
       if (Array.isArray(aliasVal) && aliasVal.length === 0) {
-        Reflect.deleteProperty(rec, k);
+        Reflect.deleteProperty(clean, k);
       }
     }
   }
-  return rec;
+  return resolveDirectAliasesMoved(clean, CREATE_INDEX_DIRECT_ALIAS_MAP);
 }
 
 const GET_INDEXES_DIRECT_ALIAS_MAP: Record<string, string> = {
@@ -155,8 +153,9 @@ const stripBlankGetIndexesAliases = (rec: Record<string, unknown>): void => {
 /**
  * Direct MCP preprocessor for `sqlite_get_indexes`:
  * Accepts `undefined` (as `{}`) or clean plain objects only, rejects `null`,
- * containers, non-plain prototypes, Symbols, own `__proto__`, and undocumented
- * snake_case aliases, and resolves documented registration aliases literally.
+ * containers, non-plain prototypes, Symbols, own `__proto__`/`constructor`/`prototype`
+ * keys, cycles, sparse arrays, non-finite/BigInt numbers, and undocumented snake_case
+ * aliases, and resolves documented registration aliases literally without blank overrides.
  */
 export function preprocessGetIndexesDirectParams(val: unknown): unknown {
   if (val === undefined) {
@@ -165,6 +164,7 @@ export function preprocessGetIndexesDirectParams(val: unknown): unknown {
   if (
     !isPlainZeroArgObject(val) ||
     !isRecord(val) ||
+    hasForbiddenSchemaOwnKeys(val) ||
     hasDeepDirtySchemaValue(val, false)
   ) {
     return INVALID_GET_INDEXES_INPUT;
@@ -172,12 +172,7 @@ export function preprocessGetIndexesDirectParams(val: unknown): unknown {
   const clean = copySafeOwnProps(val);
   stripNullFields(clean, GET_INDEXES_DIRECT_NULLABLE_FIELDS);
   stripBlankGetIndexesAliases(clean);
-  const resolved = resolveAliasesMoved(clean, GET_INDEXES_DIRECT_ALIAS_MAP);
-  if (!isRecord(resolved)) {
-    return INVALID_GET_INDEXES_INPUT;
-  }
-  const rec = copySafeOwnProps(resolved);
-  stripBlankGetIndexesAliases(rec);
+  const rec = resolveDirectAliasesMoved(clean, GET_INDEXES_DIRECT_ALIAS_MAP);
 
   const incIndexes = rec["includeSystemIndexes"];
   const incAlias = rec["includeSystem"];
