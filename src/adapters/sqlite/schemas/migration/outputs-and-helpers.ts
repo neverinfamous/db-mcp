@@ -4,6 +4,7 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
   INVALID_MIGRATION_CODE_MODE_INPUT,
   INVALID_MIGRATION_INIT_DIRECT_INPUT,
+  INVALID_MIGRATION_STATUS_DIRECT_INPUT,
   preprocessMigrationInitCodeModeInput,
   preprocessMigrationInitDirectInput,
   preprocessMigrationStatusCodeModeInput,
@@ -190,16 +191,19 @@ export const MigrationStatusSchema = z.object({}).strict();
 export type MigrationStatusInput = z.infer<typeof MigrationStatusSchema>;
 
 /** Direct MCP handler-side validation schema for `sqlite_migration_status`. */
-export const MigrationStatusValidationSchema = z.preprocess(
+export const MigrationStatusValidationSchema = buildValidatedPreprocessSchema(
   preprocessMigrationStatusDirectInput,
+  INVALID_MIGRATION_STATUS_DIRECT_INPUT,
   MigrationStatusSchema,
 );
 
 /** Code Mode handler-side validation schema for `sqlite_migration_status`. */
-export const MigrationStatusCodeModeValidationSchema = z.preprocess(
-  preprocessMigrationStatusCodeModeInput,
-  MigrationStatusSchema,
-);
+export const MigrationStatusCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessMigrationStatusCodeModeInput,
+    INVALID_MIGRATION_CODE_MODE_INPUT,
+    MigrationStatusSchema,
+  );
 
 export function isValidTimestampString(val: string): boolean {
   const trimmed = val.trim();

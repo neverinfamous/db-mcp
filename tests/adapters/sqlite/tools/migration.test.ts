@@ -1051,8 +1051,15 @@ describe("Migration Tools", () => {
         { limit: 5 },
       );
 
+      const ctorHist: Record<string, unknown> = { limit: 5 };
+      Object.defineProperty(ctorHist, "constructor", {
+        value: "evil",
+        enumerable: false,
+      });
+
       for (const badDirectHist of [
         new Date(),
+        new WeakSet(),
         new Set([{ compact: true }]),
         new Map([["limit", 5]]),
         [5],
@@ -1060,7 +1067,9 @@ describe("Migration Tools", () => {
         5,
         symHist,
         protoHist,
+        ctorHist,
         inheritedHist,
+        { limit: new WeakSet() },
         { limit: 5n },
         { offset: 1n },
         { limit: "5" },
@@ -1070,9 +1079,10 @@ describe("Migration Tools", () => {
       ]) {
         const err = (await tools.get("sqlite_migration_history")?.(
           badDirectHist,
-        )) as { success: boolean; code: string };
+        )) as { success: boolean; code: string; error?: string };
         expect(err.success).toBe(false);
         expect(err.code).toBe("VALIDATION_ERROR");
+        expect(err.error ?? "").not.toMatch(/received symbol/i);
       }
 
       const symStatus: Record<PropertyKey, unknown> = {
@@ -1083,6 +1093,11 @@ describe("Migration Tools", () => {
         value: { polluted: true },
         enumerable: true,
       });
+      const ctorStatus: Record<string, unknown> = {};
+      Object.defineProperty(ctorStatus, "prototype", {
+        value: { polluted: true },
+        enumerable: false,
+      });
       const inheritedStatus = Object.create({ inherited: true }) as Record<
         string,
         unknown
@@ -1090,6 +1105,7 @@ describe("Migration Tools", () => {
 
       for (const badDirectStatus of [
         new Date(),
+        new WeakSet(),
         new Set(),
         new Set([1]),
         new Map(),
@@ -1098,17 +1114,20 @@ describe("Migration Tools", () => {
         "status",
         symStatus,
         protoStatus,
+        ctorStatus,
         inheritedStatus,
+        { extra: new WeakSet() },
         { extra: true },
       ]) {
         const err = (await tools.get("sqlite_migration_status")?.(
           badDirectStatus,
-        )) as { success: boolean; code: string };
+        )) as { success: boolean; code: string; error?: string };
         expect(err.success).toBe(false);
         expect(err.code).toBe("VALIDATION_ERROR");
+        expect(err.error ?? "").not.toMatch(/received symbol/i);
       }
 
-      // Code Mode accepts Map/Set containers, aliases, BigInt, string coercions, and rejects dirty containers
+      // Code Mode accepts Map/Set containers, aliases, BigInt, string coercions, and rejects dirty containers without leaking sentinel symbols
       const cmHistMap = (await codeModeTools.get("sqlite_migration_history")?.(
         new Map<string, unknown>([
           ["origin", "agent"],
@@ -1141,24 +1160,66 @@ describe("Migration Tools", () => {
 
       const cmStatusNonEmptySetErr = (await codeModeTools.get(
         "sqlite_migration_status",
-      )?.(new Set(["extra"]))) as { success: boolean; code: string };
+      )?.(new Set(["extra"]))) as {
+        success: boolean;
+        code: string;
+        error?: string;
+      };
       expect(cmStatusNonEmptySetErr.success).toBe(false);
       expect(cmStatusNonEmptySetErr.code).toBe("VALIDATION_ERROR");
+      expect(cmStatusNonEmptySetErr.error ?? "").not.toMatch(/received symbol/i);
 
       const cmStatusNonEmptyMapErr = (await codeModeTools.get(
         "sqlite_migration_status",
-      )?.(new Map([["extra", 1]]))) as { success: boolean; code: string };
+      )?.(new Map([["extra", 1]]))) as {
+        success: boolean;
+        code: string;
+        error?: string;
+      };
       expect(cmStatusNonEmptyMapErr.success).toBe(false);
       expect(cmStatusNonEmptyMapErr.code).toBe("VALIDATION_ERROR");
+      expect(cmStatusNonEmptyMapErr.error ?? "").not.toMatch(/received symbol/i);
 
       const dirtyHistSet = Object.assign(new Set([{ compact: true }]), {
         dirty: true,
       });
-      const dirtyHistErr = (await codeModeTools.get(
-        "sqlite_migration_history",
-      )?.(dirtyHistSet)) as { success: boolean; code: string };
-      expect(dirtyHistErr.success).toBe(false);
-      expect(dirtyHistErr.code).toBe("VALIDATION_ERROR");
+      const dirtyStatusMap = Object.assign(new Map(), { dirty: true });
+      for (const badCmStatus of [
+        new WeakSet(),
+        new Date(),
+        dirtyStatusMap,
+        new Set([new Set()]),
+      ]) {
+        const cmStatusBadErr = (await codeModeTools.get(
+          "sqlite_migration_status",
+        )?.(badCmStatus)) as { success: boolean; code: string; error?: string };
+        expect(cmStatusBadErr.success).toBe(false);
+        expect(cmStatusBadErr.code).toBe("VALIDATION_ERROR");
+        expect(cmStatusBadErr.error ?? "").not.toMatch(/received symbol/i);
+      }
+
+      for (const badCmHist of [
+        dirtyHistSet,
+        new WeakSet(),
+        { limit: "", maxResults: 5 },
+        { offset: "   ", skip: 2 },
+        { status: Symbol("x") },
+      ]) {
+        const cmHistBadErr = (await codeModeTools.get(
+          "sqlite_migration_history",
+        )?.(badCmHist)) as { success: boolean; code: string; error?: string };
+        expect(cmHistBadErr.success).toBe(false);
+        expect(cmHistBadErr.code).toBe("VALIDATION_ERROR");
+        expect(cmHistBadErr.error ?? "").not.toMatch(/received symbol/i);
+      }
+
+      const protoKeyErr = (await codeModeTools.get("sqlite_migration_history")?.({
+        toString: 1,
+      })) as { success: boolean; code: string; error?: string };
+      expect(protoKeyErr.success).toBe(false);
+      expect(protoKeyErr.code).toBe("VALIDATION_ERROR");
+      expect(protoKeyErr.error ?? "").toContain('"toString"');
+      expect(protoKeyErr.error ?? "").not.toContain("function toString");
 
       // Schema exports validate Direct vs Code Mode split cleanly
       expect(() =>

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   coerceBoolean,
   coerceEnumValues,
@@ -7,6 +8,7 @@ import {
 import {
   FORBIDDEN_MIGRATION_OWN_KEYS,
   INVALID_MIGRATION_CODE_MODE_INPUT,
+  INVALID_MIGRATION_HISTORY_DIRECT_INPUT,
   defineCleanMigrationProperty,
   directMigrationNullToUndefined,
   hasForbiddenMigrationOwnKeys,
@@ -29,23 +31,23 @@ const HISTORY_OPTIONAL_KNOWN_KEYS = new Set([
   "compact",
 ]);
 
-const HISTORY_CODE_MODE_ALIAS_MAP: Record<string, string> = {
-  source_system: "sourceSystem",
-  source: "sourceSystem",
-  origin: "sourceSystem",
-  system: "sourceSystem",
-  maxResults: "limit",
-  max_results: "limit",
-  maxRows: "limit",
-  max_rows: "limit",
-  topK: "limit",
-  top_k: "limit",
-  pageSize: "limit",
-  page_size: "limit",
-  pageOffset: "offset",
-  page_offset: "offset",
-  skip: "offset",
-};
+const HISTORY_CODE_MODE_ALIAS_MAP: ReadonlyMap<string, string> = new Map([
+  ["source_system", "sourceSystem"],
+  ["source", "sourceSystem"],
+  ["origin", "sourceSystem"],
+  ["system", "sourceSystem"],
+  ["maxResults", "limit"],
+  ["max_results", "limit"],
+  ["maxRows", "limit"],
+  ["max_rows", "limit"],
+  ["topK", "limit"],
+  ["top_k", "limit"],
+  ["pageSize", "limit"],
+  ["page_size", "limit"],
+  ["pageOffset", "offset"],
+  ["page_offset", "offset"],
+  ["skip", "offset"],
+]);
 
 /** Code Mode normalizer for `sqlite_migration_history` aliases and null optional fields. */
 export function normalizeMigrationHistoryInput(val: unknown): unknown {
@@ -59,7 +61,7 @@ export function normalizeMigrationHistoryInput(val: unknown): unknown {
     if (FORBIDDEN_MIGRATION_OWN_KEYS.has(k)) {
       return INVALID_MIGRATION_CODE_MODE_INPUT;
     }
-    if (!(k in HISTORY_CODE_MODE_ALIAS_MAP)) {
+    if (!HISTORY_CODE_MODE_ALIAS_MAP.has(k)) {
       if (HISTORY_OPTIONAL_KNOWN_KEYS.has(k) && v === null) {
         continue;
       }
@@ -67,7 +69,7 @@ export function normalizeMigrationHistoryInput(val: unknown): unknown {
     }
   }
   for (const [k, v] of Object.entries(val)) {
-    const canonical = HISTORY_CODE_MODE_ALIAS_MAP[k];
+    const canonical = HISTORY_CODE_MODE_ALIAS_MAP.get(k);
     if (canonical !== undefined && out[canonical] === undefined) {
       if (v === null) {
         continue;
@@ -137,8 +139,9 @@ const MigrationHistoryDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_migration_history`. */
-export const MigrationHistoryValidationSchema = z.preprocess(
+export const MigrationHistoryValidationSchema = buildValidatedPreprocessSchema(
   preprocessMigrationHistoryDirectInput,
+  INVALID_MIGRATION_HISTORY_DIRECT_INPUT,
   MigrationHistoryDirectPostPreprocessSchema,
 );
 
@@ -165,13 +168,15 @@ const MigrationHistoryCodeModeBaseSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_migration_history`. */
-export const MigrationHistoryCodeModeValidationSchema = z.preprocess(
-  (val: unknown) =>
-    normalizeMigrationHistoryInput(
-      unwrapMigrationOptionalCodeModeContainer(val),
-    ),
-  MigrationHistoryCodeModeBaseSchema,
-);
+export const MigrationHistoryCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val: unknown) =>
+      normalizeMigrationHistoryInput(
+        unwrapMigrationOptionalCodeModeContainer(val),
+      ),
+    INVALID_MIGRATION_CODE_MODE_INPUT,
+    MigrationHistoryCodeModeBaseSchema,
+  );
 
 export type MigrationHistoryInput = z.infer<typeof MigrationHistorySchema>;
 export type MigrationHistoryValidationInput = z.infer<
