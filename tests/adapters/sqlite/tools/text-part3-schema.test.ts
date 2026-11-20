@@ -325,26 +325,104 @@ describe("Text Part 3 — Replace & Trim JSON Schema & Dual-Schema Contract", ()
     ]) {
       expect(preprocessReplaceDirectParams(bad)).toBe(INVALID_REPLACE_TRIM_INPUT);
       expect(preprocessReplaceToolInput(bad)).toBe(INVALID_REPLACE_TRIM_INPUT);
-      expect(TextReplaceValidationSchema.safeParse(bad).success).toBe(false);
-      expect(TextReplaceCodeModeValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
+      const directRes = TextReplaceValidationSchema.safeParse(bad);
+      expect(directRes.success).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmRes = TextReplaceCodeModeValidationSchema.safeParse(bad);
+      expect(cmRes.success).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
+
+    const cyclic: Record<string, unknown> = {
+      table: "t",
+      column: "c",
+      search: "a",
+      replacement: "b",
+    };
+    cyclic["self"] = cyclic;
+    const sparseArr: unknown[] = [];
+    sparseArr[1] = "username";
+    const ownCtor = Object.defineProperty(
+      { table: "t", column: "c" },
+      "constructor",
+      { value: "evil", enumerable: true, configurable: true },
+    );
 
     for (const badTrim of [
       { table: new Date(), column: "c" },
       { table: "t", column: new Uint8Array([1]) },
       { table: "t", column: "c", characters: /x/ },
+      cyclic,
+      { table: "t", columns: sparseArr },
+      ownCtor,
     ]) {
       expect(preprocessTrimDirectParams(badTrim)).toBe(
         INVALID_REPLACE_TRIM_INPUT,
       );
       expect(preprocessTrimToolInput(badTrim)).toBe(INVALID_REPLACE_TRIM_INPUT);
-      expect(TextTrimValidationSchema.safeParse(badTrim).success).toBe(false);
-      expect(TextTrimCodeModeValidationSchema.safeParse(badTrim).success).toBe(
-        false,
-      );
+      const directRes = TextTrimValidationSchema.safeParse(badTrim);
+      expect(directRes.success).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmRes = TextTrimCodeModeValidationSchema.safeParse(badTrim);
+      expect(cmRes.success).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
+
+    // Direct MCP does not fall back to aliases when canonical field is blank ("" or "   ")
+    expect(
+      TextReplaceValidationSchema.safeParse({
+        table: "",
+        tableName: "test_users",
+        column: "bio",
+        search: "a",
+        replacement: "b",
+      }).success,
+    ).toBe(false);
+    expect(
+      TextReplaceValidationSchema.safeParse({
+        table: "test_users",
+        column: "   ",
+        col: "bio",
+        search: "a",
+        replacement: "b",
+      }).success,
+    ).toBe(false);
+    expect(
+      TextTrimValidationSchema.safeParse({
+        table: "",
+        tableName: "test_users",
+        column: "username",
+      }).success,
+    ).toBe(false);
+    expect(
+      TextTrimValidationSchema.safeParse({
+        table: "test_users",
+        column: "   ",
+        columnName: "username",
+      }).success,
+    ).toBe(false);
+    const blankTrimSchema = TextTrimValidationSchema.parse({
+      table: "test_users",
+      column: "username",
+      schema: "",
+      db: "main",
+    });
+    expect(blankTrimSchema.schema).toBe("");
+    const blankTrimMode = TextTrimValidationSchema.parse({
+      table: "test_users",
+      column: "username",
+      mode: "   ",
+      trimMode: "left",
+    });
+    expect(blankTrimMode.mode).toBe("   ");
 
     // Post-preprocess schemas stay strict against leftover aliases
     expect(

@@ -8,6 +8,7 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
   TextConditionsOptional,
@@ -23,6 +24,7 @@ import {
   DirectRegStringOrArrayOptional,
 } from "./regex.js";
 import {
+  INVALID_REPLACE_TRIM_INPUT,
   preprocessReplaceDirectParams,
   preprocessTrimDirectParams,
 } from "./replace-trim-direct-preprocess.js";
@@ -210,15 +212,18 @@ export const TextReplacePostPreprocessSchema = z
   })
   .strict();
 
-export const TextReplaceValidationSchema = z.preprocess(
+export const TextReplaceValidationSchema = buildValidatedPreprocessSchema(
   preprocessReplaceDirectParams,
+  INVALID_REPLACE_TRIM_INPUT,
   TextReplaceDirectPostPreprocessSchema,
 );
 
-export const TextReplaceCodeModeValidationSchema = z.preprocess(
-  preprocessReplaceToolInput,
-  TextReplacePostPreprocessSchema,
-);
+export const TextReplaceCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessReplaceToolInput,
+    INVALID_REPLACE_TRIM_INPUT,
+    TextReplacePostPreprocessSchema,
+  );
 
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_text_trim`.
@@ -295,13 +300,15 @@ export const TextTrimPostPreprocessSchema = z
   })
   .strict();
 
-export const TextTrimValidationSchema = z.preprocess(
+export const TextTrimValidationSchema = buildValidatedPreprocessSchema(
   preprocessTrimDirectParams,
+  INVALID_REPLACE_TRIM_INPUT,
   TextTrimDirectPostPreprocessSchema,
 );
 
-export const TextTrimCodeModeValidationSchema = z.preprocess(
+export const TextTrimCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessTrimToolInput,
+  INVALID_REPLACE_TRIM_INPUT,
   TextTrimPostPreprocessSchema,
 );
 
