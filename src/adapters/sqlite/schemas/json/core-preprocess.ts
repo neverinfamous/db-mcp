@@ -243,7 +243,7 @@ const moveJsonPayloadAliases = (
   aliases: readonly string[],
 ): void => {
   for (const alias of aliases) {
-    if (!(alias in target)) {
+    if (!Object.prototype.hasOwnProperty.call(target, alias)) {
       continue;
     }
     const aliasVal = target[alias];
@@ -251,14 +251,16 @@ const moveJsonPayloadAliases = (
     if (aliasVal === undefined) {
       continue;
     }
-    const current = target[canonical];
-    if (current === undefined || (current === null && aliasVal !== null)) {
+    if (
+      !Object.prototype.hasOwnProperty.call(target, canonical) ||
+      target[canonical] === undefined
+    ) {
       target[canonical] = aliasVal;
     }
   }
 };
 
-/** Move standard identifier/option aliases where `null` means unset (`undefined`). */
+/** Move standard identifier/option aliases where `null` means unset (`undefined`) and blank canonical strings win. */
 const moveStandardAliasGroups = (
   target: Record<string, unknown>,
   groups: readonly AliasGroup[],
@@ -268,7 +270,7 @@ const moveStandardAliasGroups = (
       Reflect.deleteProperty(target, canonical);
     }
     for (const alias of aliases) {
-      if (!(alias in target)) {
+      if (!Object.prototype.hasOwnProperty.call(target, alias)) {
         continue;
       }
       const aliasVal = target[alias];
@@ -276,13 +278,7 @@ const moveStandardAliasGroups = (
       if (aliasVal === undefined || aliasVal === null) {
         continue;
       }
-      const current = target[canonical];
-      if (
-        current === undefined ||
-        (typeof current === "string" &&
-          current.trim() === "" &&
-          !isUnsetOrBlank(aliasVal))
-      ) {
+      if (target[canonical] === undefined) {
         target[canonical] = aliasVal;
       }
     }
@@ -333,11 +329,11 @@ const normalizeTableSchemaAndColumns = (
     }
   }
 
-  if (typeof safe["schema"] === "string") {
+  if (typeof safe["schema"] === "string" && safe["schema"].trim() !== "") {
     if (typeof safe["table"] === "string" && safe["table"].trim() !== "") {
       applySchemaToTable(safe, isCodeMode);
+      Reflect.deleteProperty(safe, "schema");
     }
-    Reflect.deleteProperty(safe, "schema");
   } else if (safe["schema"] === null || safe["schema"] === undefined) {
     Reflect.deleteProperty(safe, "schema");
   }

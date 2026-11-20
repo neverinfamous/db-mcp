@@ -1,15 +1,28 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
+import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
-  coerceOptionalJsonExpectedVersion,
-  coerceOptionalJsonOtherColumns,
-  coerceOptionalJsonRegistrationConditions,
+  INVALID_JSON_CORE_INPUT,
   coerceOptionalJsonRegistrationString,
   preprocessJsonInsertInput,
   preprocessJsonUpdateInput,
 } from "./core-preprocess.js";
+import {
+  coerceDirectJsonConditionsReg,
+  directJsonNullToUndefined,
+  directJsonNumberReg,
+  preprocessJsonInsertDirectInput,
+  preprocessJsonUpdateDirectInput,
+} from "./core-direct-preprocess.js";
 
-export { preprocessJsonInsertInput, preprocessJsonUpdateInput };
+export {
+  INVALID_JSON_CORE_INPUT,
+  preprocessJsonInsertDirectInput,
+  preprocessJsonInsertInput,
+  preprocessJsonUpdateDirectInput,
+  preprocessJsonUpdateInput,
+};
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
@@ -57,21 +70,6 @@ const optionalJsonRegString = z.preprocess(
   z.string().optional(),
 );
 
-const optionalJsonRegOtherColumns = z.preprocess(
-  coerceOptionalJsonOtherColumns,
-  z.record(z.string(), z.unknown()).optional(),
-);
-
-const optionalJsonRegExpectedVersion = z.preprocess(
-  coerceOptionalJsonExpectedVersion,
-  z.number().optional(),
-);
-
-const optionalJsonRegConditions = z.preprocess(
-  coerceOptionalJsonRegistrationConditions,
-  z.union([z.array(WhereConditionSchema), z.string()]).optional(),
-);
-
 export const sharedJsonTableAndColumnRegistrationFields = {
   table: optionalJsonRegString.describe("Table name"),
   tableName: optionalJsonRegString.describe("Legacy alias for table"),
@@ -98,33 +96,84 @@ export const sharedJsonTableAndColumnRegistrationFields = {
   data_column: optionalJsonRegString.describe("Alias for column"),
 };
 
+const optionalDirectJsonString = z.preprocess(
+  directJsonNullToUndefined,
+  z.string().optional(),
+);
+
+const optionalDirectOtherColumns = z.preprocess(
+  directJsonNullToUndefined,
+  z
+    .record(z.string(), z.unknown())
+    .refine((r) => isPlainZeroArgObject(r), {
+      message: "otherColumns must be a plain object",
+    })
+    .optional(),
+);
+
+const optionalDirectJsonExpectedVersion = z.preprocess(
+  directJsonNumberReg,
+  z.number().optional(),
+);
+
+const optionalDirectJsonConditions = z.preprocess(
+  coerceDirectJsonConditionsReg,
+  z.union([z.array(WhereConditionSchema), z.string()]).optional(),
+);
+
+const sharedDirectJsonTableAndColumnRegistrationFields = {
+  table: optionalDirectJsonString.describe("Table name"),
+  tableName: optionalDirectJsonString.describe("Legacy alias for table"),
+  table_name: optionalDirectJsonString.describe("Alias for table"),
+  name: optionalDirectJsonString.describe("Alias for table"),
+  tbl: optionalDirectJsonString.describe("Alias for table"),
+  collection: optionalDirectJsonString.describe("Alias for table"),
+  collectionName: optionalDirectJsonString.describe("Alias for table"),
+  collection_name: optionalDirectJsonString.describe("Alias for table"),
+  schema: optionalDirectJsonString.describe(
+    "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
+  ),
+  database: optionalDirectJsonString.describe("Alias for schema"),
+  db: optionalDirectJsonString.describe("Alias for schema"),
+  alias: optionalDirectJsonString.describe("Alias for schema"),
+  column: optionalDirectJsonString.describe("JSON column name"),
+  columnName: optionalDirectJsonString.describe("Legacy alias for column"),
+  column_name: optionalDirectJsonString.describe("Alias for column"),
+  col: optionalDirectJsonString.describe("Alias for column"),
+  field: optionalDirectJsonString.describe("Alias for column"),
+  jsonColumn: optionalDirectJsonString.describe("Alias for column"),
+  json_column: optionalDirectJsonString.describe("Alias for column"),
+  dataColumn: optionalDirectJsonString.describe("Alias for column"),
+  data_column: optionalDirectJsonString.describe("Alias for column"),
+};
+
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_json_insert`.
  */
 export const JsonInsertSchema = z
   .object({
-    ...sharedJsonTableAndColumnRegistrationFields,
+    ...sharedDirectJsonTableAndColumnRegistrationFields,
     data: z.unknown().optional().describe("JSON data to insert as a new row"),
     value: z.unknown().optional().describe("Alias for data"),
     json: z.unknown().optional().describe("Alias for data"),
     document: z.unknown().optional().describe("Alias for data"),
     doc: z.unknown().optional().describe("Alias for data"),
-    otherColumns: optionalJsonRegOtherColumns.describe(
+    otherColumns: optionalDirectOtherColumns.describe(
       "Values for other columns in the table",
     ),
-    other_columns: optionalJsonRegOtherColumns.describe(
+    other_columns: optionalDirectOtherColumns.describe(
       "Alias for otherColumns",
     ),
-    additionalColumns: optionalJsonRegOtherColumns.describe(
+    additionalColumns: optionalDirectOtherColumns.describe(
       "Alias for otherColumns",
     ),
-    additional_columns: optionalJsonRegOtherColumns.describe(
+    additional_columns: optionalDirectOtherColumns.describe(
       "Alias for otherColumns",
     ),
-    extraColumns: optionalJsonRegOtherColumns.describe(
+    extraColumns: optionalDirectOtherColumns.describe(
       "Alias for otherColumns",
     ),
-    extra_columns: optionalJsonRegOtherColumns.describe(
+    extra_columns: optionalDirectOtherColumns.describe(
       "Alias for otherColumns",
     ),
   })
@@ -140,6 +189,15 @@ export const JsonInsertPostPreprocessSchema = z
         message: "Table name cannot be empty",
       })
       .describe("Table name"),
+    schema: z
+      .string()
+      .refine((s) => s.trim().length > 0, {
+        message: "Schema name cannot be empty",
+      })
+      .optional()
+      .describe(
+        "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
+      ),
     column: z
       .string()
       .min(1, "Column name is required")
@@ -160,47 +218,58 @@ export const JsonInsertPostPreprocessSchema = z
   })
   .strict();
 
-/** Handler-side validation schema for `sqlite_json_insert` with alias/container preprocessing. */
-export const JsonInsertValidationSchema = z.preprocess(
-  (val) => preprocessJsonInsertInput(val, false),
+/** Direct MCP handler-side validation schema for `sqlite_json_insert`. */
+export const JsonInsertValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonInsertDirectInput,
+  INVALID_JSON_CORE_INPUT,
   JsonInsertPostPreprocessSchema,
 );
+
+/** Code Mode handler-side validation schema for `sqlite_json_insert`. */
+export const JsonInsertCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessJsonInsertInput(val, true),
+    INVALID_JSON_CORE_INPUT,
+    JsonInsertPostPreprocessSchema,
+  );
 
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_json_update`.
  */
 export const JsonUpdateSchema = z
   .object({
-    ...sharedJsonTableAndColumnRegistrationFields,
-    path: optionalJsonRegString.describe("JSON path (e.g., $.key.subkey)"),
-    jsonPath: optionalJsonRegString.describe("Alias for path"),
-    json_path: optionalJsonRegString.describe("Alias for path"),
-    paths: optionalJsonRegString.describe("Alias for path"),
-    targetPath: optionalJsonRegString.describe("Alias for path"),
-    target_path: optionalJsonRegString.describe("Alias for path"),
-    objectPath: optionalJsonRegString.describe("Alias for path"),
-    object_path: optionalJsonRegString.describe("Alias for path"),
-    arrayPath: optionalJsonRegString.describe("Alias for path"),
-    array_path: optionalJsonRegString.describe("Alias for path"),
+    ...sharedDirectJsonTableAndColumnRegistrationFields,
+    path: optionalDirectJsonString.describe("JSON path (e.g., $.key.subkey)"),
+    jsonPath: optionalDirectJsonString.describe("Alias for path"),
+    json_path: optionalDirectJsonString.describe("Alias for path"),
+    paths: optionalDirectJsonString.describe("Alias for path"),
+    targetPath: optionalDirectJsonString.describe("Alias for path"),
+    target_path: optionalDirectJsonString.describe("Alias for path"),
+    objectPath: optionalDirectJsonString.describe("Alias for path"),
+    object_path: optionalDirectJsonString.describe("Alias for path"),
+    arrayPath: optionalDirectJsonString.describe("Alias for path"),
+    array_path: optionalDirectJsonString.describe("Alias for path"),
     value: z.unknown().optional().describe("New value"),
     newValue: z.unknown().optional().describe("Alias for value"),
     new_value: z.unknown().optional().describe("Alias for value"),
     data: z.unknown().optional().describe("Alias for value"),
-    conditions: optionalJsonRegConditions.describe("Optional WHERE conditions"),
+    conditions: optionalDirectJsonConditions.describe(
+      "Optional WHERE conditions",
+    ),
     condition: z.unknown().optional().describe("Alias for conditions"),
     filter: z.unknown().optional().describe("Alias for conditions"),
-    whereClause: optionalJsonRegString.describe(
+    whereClause: optionalDirectJsonString.describe(
       "Optional SQL WHERE clause for complex conditions (e.g. using json_extract)",
     ),
-    where_clause: optionalJsonRegString.describe("Alias for whereClause"),
+    where_clause: optionalDirectJsonString.describe("Alias for whereClause"),
     where: z.unknown().optional().describe("Alias for whereClause or conditions"),
-    expectedVersion: optionalJsonRegExpectedVersion.describe(
+    expectedVersion: optionalDirectJsonExpectedVersion.describe(
       "Expected version for optimistic concurrency control",
     ),
-    expected_version: optionalJsonRegExpectedVersion.describe(
+    expected_version: optionalDirectJsonExpectedVersion.describe(
       "Alias for expectedVersion",
     ),
-    version: optionalJsonRegExpectedVersion.describe(
+    version: optionalDirectJsonExpectedVersion.describe(
       "Alias for expectedVersion",
     ),
   })
@@ -216,6 +285,15 @@ export const JsonUpdatePostPreprocessSchema = z
         message: "Table name cannot be empty",
       })
       .describe("Table name"),
+    schema: z
+      .string()
+      .refine((s) => s.trim().length > 0, {
+        message: "Schema name cannot be empty",
+      })
+      .optional()
+      .describe(
+        "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
+      ),
     column: z
       .string()
       .min(1, "Column name is required")
@@ -264,11 +342,20 @@ export const JsonUpdatePostPreprocessSchema = z
   })
   .strict();
 
-/** Handler-side validation schema for `sqlite_json_update` with alias/container preprocessing. */
-export const JsonUpdateValidationSchema = z.preprocess(
-  (val) => preprocessJsonUpdateInput(val, false),
+/** Direct MCP handler-side validation schema for `sqlite_json_update`. */
+export const JsonUpdateValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonUpdateDirectInput,
+  INVALID_JSON_CORE_INPUT,
   JsonUpdatePostPreprocessSchema,
 );
+
+/** Code Mode handler-side validation schema for `sqlite_json_update`. */
+export const JsonUpdateCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessJsonUpdateInput(val, true),
+    INVALID_JSON_CORE_INPUT,
+    JsonUpdatePostPreprocessSchema,
+  );
 
 export function splitTopLevelCommaPaths(input: string): string[] {
   const parts: string[] = [];

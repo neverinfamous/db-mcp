@@ -18,13 +18,18 @@ import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 import type { SqliteAdapter as SqliteAdapterType } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import {
+  INVALID_JSON_CORE_INPUT,
+  JsonInsertCodeModeValidationSchema,
   JsonInsertPostPreprocessSchema,
   JsonInsertSchema,
   JsonInsertValidationSchema,
+  JsonUpdateCodeModeValidationSchema,
   JsonUpdatePostPreprocessSchema,
   JsonUpdateSchema,
   JsonUpdateValidationSchema,
+  preprocessJsonInsertDirectInput,
   preprocessJsonInsertInput,
+  preprocessJsonUpdateDirectInput,
   preprocessJsonUpdateInput,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
 
@@ -229,7 +234,8 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
         ["note", null],
       ]),
     };
-    const parsedInsert = JsonInsertValidationSchema.parse(rawInsert);
+    expect(JsonInsertValidationSchema.safeParse(rawInsert).success).toBe(false);
+    const parsedInsert = JsonInsertCodeModeValidationSchema.parse(rawInsert);
     expect(parsedInsert).toEqual({
       table: "main.docs",
       column: "doc",
@@ -237,8 +243,27 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
       otherColumns: { user_id: 7, note: null },
     });
     expect(
-      preprocessJsonInsertInput(preprocessJsonInsertInput(rawInsert)),
-    ).toEqual(preprocessJsonInsertInput(rawInsert));
+      preprocessJsonInsertInput(preprocessJsonInsertInput(rawInsert, true), true),
+    ).toEqual(preprocessJsonInsertInput(rawInsert, true));
+
+    const directInsert = {
+      name: "docs",
+      db: "main",
+      col: "doc",
+      json: { hello: "world" },
+      extra_columns: { user_id: 7, note: null },
+    };
+    expect(JsonInsertValidationSchema.parse(directInsert)).toEqual({
+      table: "main.docs",
+      column: "doc",
+      data: { hello: "world" },
+      otherColumns: { user_id: 7, note: null },
+    });
+    expect(
+      preprocessJsonInsertDirectInput(
+        preprocessJsonInsertDirectInput(directInsert),
+      ),
+    ).toEqual(preprocessJsonInsertDirectInput(directInsert));
 
     expect(
       JsonInsertValidationSchema.parse({
@@ -263,18 +288,13 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
     ).toBe(false);
 
     expect(
-      JsonInsertPostPreprocessSchema.parse(
-        preprocessJsonInsertInput(
-          {
-            table: "main",
-            schema: "docs",
-            column: "doc",
-            data: null,
-            otherColumns: null,
-          },
-          true,
-        ),
-      ),
+      JsonInsertCodeModeValidationSchema.parse({
+        table: "main",
+        schema: "docs",
+        column: "doc",
+        data: null,
+        otherColumns: null,
+      }),
     ).toEqual({
       table: "main.docs",
       column: "doc",
@@ -309,9 +329,7 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
     };
     expect(JsonUpdateValidationSchema.safeParse(rawUpdate).success).toBe(false);
 
-    const parsedUpdate = JsonUpdatePostPreprocessSchema.parse(
-      preprocessJsonUpdateInput(rawUpdate, true),
-    );
+    const parsedUpdate = JsonUpdateCodeModeValidationSchema.parse(rawUpdate);
     expect(parsedUpdate).toEqual({
       table: "main.docs",
       column: "doc",
@@ -327,8 +345,59 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
       ),
     ).toEqual(preprocessJsonUpdateInput(rawUpdate, true));
 
+    const directUpdate = {
+      tbl: "docs",
+      json_column: "doc",
+      jsonPath: "  $.meta.title  ",
+      newValue: null,
+      where: "WHERE id = 1",
+      version: 2,
+    };
+    expect(JsonUpdateValidationSchema.parse(directUpdate)).toEqual({
+      table: "docs",
+      column: "doc",
+      path: "$.meta.title",
+      value: null,
+      whereClause: "id = 1",
+      expectedVersion: 2,
+    });
+    expect(
+      preprocessJsonUpdateDirectInput(
+        preprocessJsonUpdateDirectInput(directUpdate),
+      ),
+    ).toEqual(preprocessJsonUpdateDirectInput(directUpdate));
+
+    expect(
+      JsonUpdateValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        path: "$.a",
+        new_value: 0,
+        filter: { id: 4 },
+        expectedVersion: 3n,
+      }).success,
+    ).toBe(false);
+
     expect(
       JsonUpdateValidationSchema.parse({
+        table: "docs",
+        column: "doc",
+        path: "$.a",
+        new_value: 0,
+        filter: { id: 4 },
+        expectedVersion: 3,
+      }),
+    ).toEqual({
+      table: "docs",
+      column: "doc",
+      path: "$.a",
+      value: 0,
+      conditions: [{ column: "id", operator: "=", value: 4 }],
+      expectedVersion: 3,
+    });
+
+    expect(
+      JsonUpdateCodeModeValidationSchema.parse({
         table: "docs",
         column: "doc",
         path: "$.a",
@@ -375,6 +444,45 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
       data: {},
     });
 
+    const cyclicObj: Record<string, unknown> = { a: 1 };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicTopInsert: Record<string, unknown> = {
+      table: "docs",
+      column: "doc",
+      data: { a: 1 },
+    };
+    cyclicTopInsert["self"] = cyclicTopInsert;
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const nonEnumProto = Object.defineProperty(
+      { table: "docs", column: "doc", data: {} },
+      "__proto__",
+      { value: {}, enumerable: false },
+    );
+    const nonEnumCtor = Object.defineProperty(
+      { table: "docs", column: "doc", data: {} },
+      "constructor",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumPrototype = Object.defineProperty(
+      { table: "docs", column: "doc", data: {} },
+      "prototype",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumCtorUpdate = Object.defineProperty(
+      { table: "docs", column: "doc", path: "$.a", value: 1 },
+      "constructor",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumPrototypeUpdate = Object.defineProperty(
+      { table: "docs", column: "doc", path: "$.a", value: 1 },
+      "prototype",
+      { value: 1, enumerable: false },
+    );
+
+    expect(preprocessJsonInsertDirectInput(null)).toBe(INVALID_JSON_CORE_INPUT);
+    expect(preprocessJsonUpdateDirectInput(null)).toBe(INVALID_JSON_CORE_INPUT);
+
     for (const invalidInsert of [
       null,
       undefined,
@@ -382,16 +490,35 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
       123,
       [],
       new Set(["docs"]),
+      new Map([["table", "docs"]]),
       new Date(),
       /docs/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new WeakSet(),
       new Uint8Array([1]),
+      new Int32Array([1]),
+      new ArrayBuffer(4),
+      new DataView(new ArrayBuffer(4)),
       new CustomInput(),
       protoObj,
+      cyclicTopInsert,
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
       { table: "docs", column: "doc", data: {}, [Symbol("x")]: 1 },
       JSON.parse('{"__proto__":{"p":1},"table":"docs","column":"doc","data":{}}'),
+      { table: "docs", column: "doc", data: {}, constructor: 1 },
+      { table: "docs", column: "doc", data: {}, prototype: 1 },
       { table: "docs", column: "doc" },
       { table: "   ", column: "doc", data: {} },
+      { table: "   ", tableName: "docs", column: "doc", data: {} },
       { table: "docs", column: "   ", data: {} },
+      { table: "docs", column: "   ", col: "doc", data: {} },
+      { table: "docs", schema: "   ", column: "doc", data: {} },
+      { table: "docs", schema: "   ", db: "main", column: "doc", data: {} },
+      { table: ["docs"], column: "doc", data: {} },
+      { table: new Set(["docs"]), column: "doc", data: {} },
       { table: ["a", "b", "c"], column: "doc", data: {} },
       { table: Object.assign(["docs"], { extra: 1 }), column: "doc", data: {} },
       {
@@ -399,7 +526,25 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
         column: "doc",
         data: {},
       },
+      { table: "docs", column: "doc", data: new Date() },
+      { table: "docs", column: "doc", data: /rx/ },
+      { table: "docs", column: "doc", data: new Error("err") },
+      { table: "docs", column: "doc", data: new URL("https://example.com") },
+      { table: "docs", column: "doc", data: new Map([["a", 1]]) },
+      { table: "docs", column: "doc", data: new Set([1]) },
+      { table: "docs", column: "doc", data: new Uint8Array([1]) },
+      { table: "docs", column: "doc", data: new Int32Array([1]) },
+      { table: "docs", column: "doc", data: new Array(2) },
+      { table: "docs", column: "doc", data: cyclicObj },
+      { table: "docs", column: "doc", data: cyclicArr },
+      { table: "docs", column: "doc", data: Number.NaN },
+      { table: "docs", column: "doc", data: { nested: Number.POSITIVE_INFINITY } },
+      { table: "docs", column: "doc", data: { constructor: 1 } },
+      { table: "docs", column: "doc", data: { prototype: 1 } },
+      { table: "docs", column: "doc", data: JSON.parse('{"__proto__":1}') },
       { table: "docs", column: "doc", data: {}, otherColumns: new Date() },
+      { table: "docs", column: "doc", data: {}, otherColumns: '{"id":1}' },
+      { table: "docs", column: "doc", data: {}, otherColumns: new Map([["id", 1]]) },
       {
         table: "docs",
         column: "doc",
@@ -424,11 +569,19 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
         data: {},
         otherColumns: new Map([[Symbol("k"), 1]]),
       },
+      { table: "docs", column: "doc", data: {}, otherColumns: { constructor: 1 } },
+      { table: "docs", column: "doc", data: {}, otherColumns: { id: new Int32Array([1]) } },
+      { table: "docs", column: "doc", data: {}, otherColumns: { id: new Array(2) } },
+      { table: "docs", column: "doc", data: {}, otherColumns: { id: cyclicObj } },
       { table: "docs", column: "doc", data: {}, unknownParam: 123 },
     ]) {
-      expect(JsonInsertValidationSchema.safeParse(invalidInsert).success).toBe(
-        false,
-      );
+      const res = JsonInsertValidationSchema.safeParse(invalidInsert);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
     }
 
     for (const invalidUpdate of [
@@ -436,9 +589,19 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
       undefined,
       "docs",
       [],
+      new Set(["docs"]),
+      new Map([["table", "docs"]]),
       new Date(),
+      /docs/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new WeakSet(),
+      new Uint8Array([1]),
+      new Int32Array([1]),
       new CustomInput(),
       protoObj,
+      nonEnumCtorUpdate,
+      nonEnumPrototypeUpdate,
       {
         table: "docs",
         column: "doc",
@@ -449,6 +612,23 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
       JSON.parse(
         '{"__proto__":{"p":1},"table":"docs","column":"doc","path":"$.a","value":1}',
       ),
+      { table: "docs", column: "doc", path: "$.a", value: 1, constructor: 1 },
+      { table: "docs", column: "doc", path: "$.a", value: 1, prototype: 1 },
+      { table: "   ", tableName: "docs", column: "doc", path: "$.a", value: 1 },
+      { table: "docs", column: "   ", col: "doc", path: "$.a", value: 1 },
+      { table: "docs", schema: "   ", db: "main", column: "doc", path: "$.a", value: 1 },
+      { table: "docs", column: "doc", path: ["$.a"], value: 1 },
+      { table: "docs", column: "doc", path: "$.a", value: new Date() },
+      { table: "docs", column: "doc", path: "$.a", value: /rx/ },
+      { table: "docs", column: "doc", path: "$.a", value: new Error("err") },
+      { table: "docs", column: "doc", path: "$.a", value: new URL("https://example.com") },
+      { table: "docs", column: "doc", path: "$.a", value: new Set([1]) },
+      { table: "docs", column: "doc", path: "$.a", value: new Map([["a", 1]]) },
+      { table: "docs", column: "doc", path: "$.a", value: new Uint8Array([1]) },
+      { table: "docs", column: "doc", path: "$.a", value: new Array(2) },
+      { table: "docs", column: "doc", path: "$.a", value: cyclicObj },
+      { table: "docs", column: "doc", path: "$.a", value: Number.NaN },
+      { table: "docs", column: "doc", path: "$.a", value: { constructor: 1 } },
       { table: "docs", column: "doc", path: "$.a" },
       { table: "docs", column: "doc", path: "$.a", value: 1, conditions: [] },
       {
@@ -456,7 +636,51 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
         column: "doc",
         path: "$.a",
         value: 1,
+        conditions: [],
+        filter: [{ column: "id", operator: "=", value: 1 }],
+      },
+      {
+        table: "docs",
+        column: "doc",
+        path: "$.a",
+        value: 1,
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      },
+      {
+        table: "docs",
+        column: "doc",
+        path: "$.a",
+        value: 1,
+        conditions: new Map([["id", 1]]),
+      },
+      {
+        table: "docs",
+        column: "doc",
+        path: "$.a",
+        value: 1,
+        conditions: [{ column: "id", operator: "IN", value: new Set([1]) }],
+      },
+      {
+        table: "docs",
+        column: "doc",
+        path: "$.a",
+        value: 1,
+        conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
+      },
+      {
+        table: "docs",
+        column: "doc",
+        path: "$.a",
+        value: 1,
         whereClause: "   ",
+      },
+      {
+        table: "docs",
+        column: "doc",
+        path: "$.a",
+        value: 1,
+        whereClause: "   ",
+        where: "id = 1",
       },
       {
         table: "docs",
@@ -500,6 +724,20 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
         column: "doc",
         path: "$.a",
         value: 1,
+        expectedVersion: "1",
+      },
+      {
+        table: "docs",
+        column: "doc",
+        path: "$.a",
+        value: 1,
+        expectedVersion: 1n,
+      },
+      {
+        table: "docs",
+        column: "doc",
+        path: "$.a",
+        value: 1,
         expectedVersion: "0x10",
       },
       {
@@ -524,9 +762,39 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
         unknownParam: 123,
       },
     ]) {
-      expect(JsonUpdateValidationSchema.safeParse(invalidUpdate).success).toBe(
-        false,
-      );
+      const res = JsonUpdateValidationSchema.safeParse(invalidUpdate);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+    }
+
+    for (const badCodeMode of [
+      null,
+      undefined,
+      new Date(),
+      new URL("https://example.com"),
+      cyclicTopInsert,
+      nonEnumCtor,
+      nonEnumPrototype,
+      { table: "   ", tableName: "docs", column: "doc", data: {} },
+    ]) {
+      const insCmRes = JsonInsertCodeModeValidationSchema.safeParse(badCodeMode);
+      expect(insCmRes.success).toBe(false);
+      if (!insCmRes.success) {
+        expect(
+          insCmRes.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
+      const updCmRes = JsonUpdateCodeModeValidationSchema.safeParse(badCodeMode);
+      expect(updCmRes.success).toBe(false);
+      if (!updCmRes.success) {
+        expect(
+          updCmRes.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
     }
 
     expect(
@@ -538,12 +806,36 @@ describe("Dual-Schema JSON Insert & Update Contracts", () => {
       }).success,
     ).toBe(false);
     expect(
+      JsonInsertSchema.safeParse({
+        table: ["docs"],
+        column: "doc",
+        data: {},
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonInsertSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        data: {},
+        otherColumns: new Date(),
+      }).success,
+    ).toBe(false);
+    expect(
       JsonUpdateSchema.safeParse({
         table: "docs",
         column: "doc",
         path: "$.a",
         value: 1,
         unknownParam: 123,
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonUpdateSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        path: "$.a",
+        value: 1,
+        expectedVersion: "1",
       }).success,
     ).toBe(false);
   });
@@ -668,7 +960,7 @@ describe.each(["native", "wasm"] as const)(
             await pair.client.callTool({
               name: "sqlite_json_insert",
               arguments: {
-                name: ["docs"],
+                name: "docs",
                 col: "doc",
                 json: rootPayload,
                 otherColumns: null,
@@ -902,7 +1194,7 @@ describe.each(["native", "wasm"] as const)(
               jsonPath: '$."first-name"',
               newValue: null,
               filter: { id: 1 },
-              version: "1",
+              version: 1,
             },
           }),
         );
@@ -1023,10 +1315,175 @@ describe.each(["native", "wasm"] as const)(
               data: {},
             },
           },
+          {
+            name: "sqlite_json_insert",
+            arguments: {
+              table: "   ",
+              tableName: "docs",
+              column: "doc",
+              data: {},
+            },
+          },
+          {
+            name: "sqlite_json_insert",
+            arguments: {
+              table: "docs",
+              schema: "   ",
+              column: "doc",
+              data: {},
+            },
+          },
+          {
+            name: "sqlite_json_insert",
+            arguments: {
+              table: "docs",
+              column: "doc",
+              data: { constructor: 1 },
+            },
+          },
+          {
+            name: "sqlite_json_insert",
+            arguments: {
+              table: "docs",
+              column: "doc",
+              data: {},
+              otherColumns: { prototype: 1 },
+            },
+          },
+          {
+            name: "sqlite_json_update",
+            arguments: {
+              table: "docs",
+              column: "doc",
+              path: "$.title",
+              value: { constructor: 1 },
+            },
+          },
+          {
+            name: "sqlite_json_update",
+            arguments: {
+              table: "docs",
+              column: "doc",
+              path: "$.title",
+              value: "X",
+              whereClause: "   ",
+              where: "id = 1",
+            },
+          },
+          {
+            name: "sqlite_json_update",
+            arguments: {
+              table: "docs",
+              column: "doc",
+              path: "$.title",
+              value: "X",
+              schema: "   ",
+            },
+          },
         ]) {
           const res = extractToolPayload(await pair.client.callTool(badCall));
           expect(res["success"]).toBe(false);
           expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["category"]).toBe("validation");
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+          if (badCall.arguments["unknownParam"] === undefined) {
+            expect(res["recoverable"]).toBe(false);
+          }
+        }
+
+        // Direct MCP registration rejects array/string coercions without symbol leaks
+        for (const badWireCoercion of [
+          {
+            name: "sqlite_json_insert",
+            arguments: { name: ["docs"], column: "doc", data: {} },
+          },
+          {
+            name: "sqlite_json_insert",
+            arguments: {
+              table: "docs",
+              column: "doc",
+              data: {},
+              otherColumns: '{"note":"x"}',
+            },
+          },
+          {
+            name: "sqlite_json_update",
+            arguments: {
+              table: "docs",
+              column: "doc",
+              path: ["$.title"],
+              value: "X",
+            },
+          },
+          {
+            name: "sqlite_json_update",
+            arguments: {
+              table: "occ_docs",
+              column: "doc",
+              path: "$.title",
+              value: "X",
+              version: "1",
+            },
+          },
+        ]) {
+          const res = extractToolPayload(
+            await pair.client.callTool(badWireCoercion),
+          );
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+        }
+
+        // Direct handler checks for non-JSON JS types and blank path override
+        const directInsertTool = adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_json_insert");
+        const directUpdateTool = adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_json_update");
+        if (directInsertTool === undefined || directUpdateTool === undefined) {
+          throw new Error("Expected json insert/update tool definitions");
+        }
+        for (const badDirectHandlerCall of [
+          () =>
+            directInsertTool.handler(null, {
+              timestamp: new Date(),
+              requestId: "null-ins",
+              scopes: ["write"],
+            }),
+          () =>
+            directInsertTool.handler(
+              { table: "docs", column: "doc", data: new Date() },
+              {
+                timestamp: new Date(),
+                requestId: "date-ins",
+                scopes: ["write"],
+              },
+            ),
+          () =>
+            directUpdateTool.handler(
+              {
+                table: "docs",
+                column: "doc",
+                path: "   ",
+                jsonPath: "$.title",
+                value: "X",
+              },
+              {
+                timestamp: new Date(),
+                requestId: "blank-path-upd",
+                scopes: ["write"],
+              },
+            ),
+        ]) {
+          const handlerRes = (await badDirectHandlerCall()) as Record<
+            string,
+            unknown
+          >;
+          expect(handlerRes["success"]).toBe(false);
+          expect(String(handlerRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
         }
 
         const staleConflict = extractToolPayload(

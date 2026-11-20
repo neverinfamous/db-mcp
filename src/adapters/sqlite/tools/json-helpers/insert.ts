@@ -5,8 +5,8 @@
  */
 
 import {
+  JsonInsertCodeModeValidationSchema,
   JsonInsertOutputSchema,
-  JsonInsertPostPreprocessSchema,
   JsonInsertSchema,
   JsonInsertValidationSchema,
   preprocessJsonInsertInput,
@@ -76,21 +76,23 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
       let input: JsonInsertInput;
 
       try {
-        const pre = preprocessJsonInsertInput(params, isCodeMode);
-        if (typeof pre === "symbol") {
-          input = JsonInsertValidationSchema.parse(pre);
-        } else if (isCodeMode) {
-          let aliasedParams = unwrapSingleStringFields(
-            preprocessTableParams(resolveAliases(pre, INSERT_ALIAS_MAP)),
-            ["table", "column"],
-          );
-          aliasedParams = await resolveDottedTableColumnParam(
-            adapter,
-            aliasedParams,
-          );
-          input = JsonInsertPostPreprocessSchema.parse(aliasedParams);
+        if (isCodeMode) {
+          const pre = preprocessJsonInsertInput(params, true);
+          if (typeof pre === "symbol") {
+            input = JsonInsertCodeModeValidationSchema.parse(pre);
+          } else {
+            let aliasedParams = unwrapSingleStringFields(
+              preprocessTableParams(resolveAliases(pre, INSERT_ALIAS_MAP)),
+              ["table", "column"],
+            );
+            aliasedParams = await resolveDottedTableColumnParam(
+              adapter,
+              aliasedParams,
+            );
+            input = JsonInsertCodeModeValidationSchema.parse(aliasedParams);
+          }
         } else {
-          input = JsonInsertValidationSchema.parse(pre);
+          input = JsonInsertValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -190,9 +192,8 @@ export function createJsonInsertTool(adapter: SqliteAdapter): ToolDefinition {
                         ),
                         ["table", "column"],
                       );
-                      const candidateInput = JsonInsertPostPreprocessSchema.parse(
-                        preprocessJsonInsertInput(reAliased, true),
-                      );
+                      const candidateInput =
+                        JsonInsertCodeModeValidationSchema.parse(reAliased);
                       await validateColumnExists(
                         adapter,
                         candidateInput.table,

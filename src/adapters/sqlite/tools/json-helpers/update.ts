@@ -6,8 +6,8 @@
 
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
+  JsonUpdateCodeModeValidationSchema,
   JsonUpdateOutputSchema,
-  JsonUpdatePostPreprocessSchema,
   JsonUpdateSchema,
   JsonUpdateValidationSchema,
   preprocessJsonUpdateInput,
@@ -97,52 +97,54 @@ export function createJsonUpdateTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input: JsonUpdateInput;
       try {
-        const pre = preprocessJsonUpdateInput(params, isCodeMode);
-        if (typeof pre === "symbol") {
-          input = JsonUpdateValidationSchema.parse(pre);
-        } else if (isCodeMode) {
-          let aliasedParams = unwrapSingleStringFields(
-            preprocessTableParams(
-              resolveConditionsPolymorphism(
-                resolveAliases(pre, {
-                  tableName: "table",
-                  name: "table",
-                  tbl: "table",
-                  columnName: "column",
-                  col: "column",
-                  field: "column",
-                  jsonColumn: "column",
-                  dataColumn: "column",
-                  jsonPath: "path",
-                  paths: "path",
-                  targetPath: "path",
-                  objectPath: "path",
-                  arrayPath: "path",
-                  newValue: "value",
-                  data: "value",
-                  condition: "conditions",
-                  filter: "conditions",
-                  where: "whereClause",
-                  version: "expectedVersion",
-                }),
+        if (isCodeMode) {
+          const pre = preprocessJsonUpdateInput(params, true);
+          if (typeof pre === "symbol") {
+            input = JsonUpdateCodeModeValidationSchema.parse(pre);
+          } else {
+            let aliasedParams = unwrapSingleStringFields(
+              preprocessTableParams(
+                resolveConditionsPolymorphism(
+                  resolveAliases(pre, {
+                    tableName: "table",
+                    name: "table",
+                    tbl: "table",
+                    columnName: "column",
+                    col: "column",
+                    field: "column",
+                    jsonColumn: "column",
+                    dataColumn: "column",
+                    jsonPath: "path",
+                    paths: "path",
+                    targetPath: "path",
+                    objectPath: "path",
+                    arrayPath: "path",
+                    newValue: "value",
+                    data: "value",
+                    condition: "conditions",
+                    filter: "conditions",
+                    where: "whereClause",
+                    version: "expectedVersion",
+                  }),
+                ),
               ),
-            ),
-            ["table", "column"],
-          );
-          aliasedParams = unwrapSinglePathParam(aliasedParams);
-          aliasedParams = await resolveAttachedSchemaPositionalShift(
-            adapter,
-            aliasedParams,
-            "path",
-          );
-          aliasedParams = await resolveDottedTableColumnParam(
-            adapter,
-            aliasedParams,
-          );
-          aliasedParams = resolveConditionsPolymorphism(aliasedParams);
-          input = JsonUpdatePostPreprocessSchema.parse(aliasedParams);
+              ["table", "column"],
+            );
+            aliasedParams = unwrapSinglePathParam(aliasedParams);
+            aliasedParams = await resolveAttachedSchemaPositionalShift(
+              adapter,
+              aliasedParams,
+              "path",
+            );
+            aliasedParams = await resolveDottedTableColumnParam(
+              adapter,
+              aliasedParams,
+            );
+            aliasedParams = resolveConditionsPolymorphism(aliasedParams);
+            input = JsonUpdateCodeModeValidationSchema.parse(aliasedParams);
+          }
         } else {
-          input = JsonUpdateValidationSchema.parse(pre);
+          input = JsonUpdateValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

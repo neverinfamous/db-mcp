@@ -232,7 +232,16 @@ describe("JSON Mutation Tools", () => {
       expect(nestedNullKeyRes.success).toBe(false);
       expect(nestedNullKeyRes.code).toBe("INVALID_JSON_PATH");
 
-      const jsonStrOtherRes = (await tools.get("sqlite_json_insert")?.({
+      const directJsonStrOtherRes = (await tools.get("sqlite_json_insert")?.({
+        table: "doc_types",
+        column: "data",
+        data: { ok: true },
+        otherColumns: '{"created_at":"2026-02-01"}',
+      })) as { success: boolean; code: string };
+      expect(directJsonStrOtherRes.success).toBe(false);
+      expect(directJsonStrOtherRes.code).toBe("VALIDATION_ERROR");
+
+      const jsonStrOtherRes = (await codeModeTools.get("sqlite_json_insert")?.({
         table: "doc_types",
         column: "data",
         data: { ok: true },
@@ -407,15 +416,35 @@ describe("JSON Mutation Tools", () => {
       expect(updRowid.success).toBe(true);
       expect(updRowid.rowsAffected).toBe(1);
 
-      const updLiteralRowidCol = (await tools.get("sqlite_json_update")?.({
+      const directArrayPathErr = (await tools.get("sqlite_json_update")?.({
         table: "tbl_pref",
         column: '"tbl_pref.doc"',
         paths: ["$.hello"],
+        value: "rejected_array_path",
+        conditions: { "tbl_pref.rowid": 777 },
+      })) as { success: boolean; code: string };
+      expect(directArrayPathErr.success).toBe(false);
+      expect(directArrayPathErr.code).toBe("VALIDATION_ERROR");
+
+      const updLiteralRowidCol = (await tools.get("sqlite_json_update")?.({
+        table: "tbl_pref",
+        column: '"tbl_pref.doc"',
+        paths: "$.hello",
         value: "updated_via_literal_tbl_rowid",
         conditions: { "tbl_pref.rowid": 777 },
       })) as { success: boolean; rowsAffected: number };
       expect(updLiteralRowidCol.success).toBe(true);
       expect(updLiteralRowidCol.rowsAffected).toBe(1);
+
+      const cmArrayPathUpd = (await codeModeTools.get("sqlite_json_update")?.({
+        table: "tbl_pref",
+        column: '"tbl_pref.doc"',
+        paths: ["$.hello"],
+        value: "updated_via_cm_array_path",
+        conditions: { "tbl_pref.rowid": 777 },
+      })) as { success: boolean; rowsAffected: number };
+      expect(cmArrayPathUpd.success).toBe(true);
+      expect(cmArrayPathUpd.rowsAffected).toBe(1);
 
       await adapter.executeWriteQuery(
         'CREATE TABLE "upd_no_rowid" (id INT PRIMARY KEY, doc TEXT) WITHOUT ROWID',
@@ -478,9 +507,22 @@ describe("JSON Mutation Tools", () => {
         `CREATE VIRTUAL TABLE fts_json_p1 USING fts5(title, body)`,
       );
 
-      // 1. Insert with Set & Map in data and Map in otherColumns
+      // 1. Reject Set/Map containers in Direct MCP, and serialize Set & Map in Code Mode
       const mapOther = new Map<string, unknown>([["id", 10]]);
-      const insSetMap = (await tools.get("sqlite_json_insert")?.({
+      const directSetMapErr = (await tools.get("sqlite_json_insert")?.({
+        table: "strict_json_p1",
+        column: "doc",
+        data: {
+          title: "SetMapDoc",
+          tags: new Set(["alpha", "beta"]),
+          meta: new Map([["k1", "v1"]]),
+        },
+        otherColumns: mapOther,
+      })) as { success: boolean; code: string };
+      expect(directSetMapErr.success).toBe(false);
+      expect(directSetMapErr.code).toBe("VALIDATION_ERROR");
+
+      const insSetMap = (await codeModeTools.get("sqlite_json_insert")?.({
         table: "strict_json_p1",
         column: "doc",
         data: {
@@ -502,8 +544,8 @@ describe("JSON Mutation Tools", () => {
         meta: { k1: "v1" },
       });
 
-      // 2. Reject null-byte key inside Map in data/value
-      const badMapIns = (await tools.get("sqlite_json_insert")?.({
+      // 2. Reject null-byte key inside Map in data/value (Code Mode)
+      const badMapIns = (await codeModeTools.get("sqlite_json_insert")?.({
         table: "strict_json_p1",
         column: "doc",
         data: new Map([["bad\x00key", 1]]),
