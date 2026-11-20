@@ -40,9 +40,12 @@ export {
 
 export {
   CorrelationSchema,
+  CorrelationDirectPostPreprocessSchema,
   CorrelationValidationSchema,
+  CorrelationCodeModePostPreprocessSchema,
   CorrelationCodeModeValidationSchema,
   StatsCorrelationOutputSchema,
+  preprocessCorrelationDirectBase,
   preprocessCorrelationDirectParams,
   preprocessCorrelationCodeModeInput,
   preprocessCorrelationCodeModePreSplit,

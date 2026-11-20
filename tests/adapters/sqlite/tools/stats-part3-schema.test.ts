@@ -207,6 +207,8 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales.price" },
       { table_name: "sales", value_column: "price" },
       { table: ["sales"], column: "price" },
+      { table: "   ", tableName: "sales", column: "price" },
+      { table: "sales", column: "   ", col: "price" },
       { table: "sales", column: "price", percentiles: 50 },
       { table: "sales", column: "price", pct: "25, 75" },
       { table: "sales", column: "price", percentiles: ["50"] },
@@ -232,6 +234,10 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales.price", column1: "quantity" },
       { table_name: "sales", x_column: "price", y_column: "quantity" },
       { table: ["sales"], column1: "price", column2: "quantity" },
+      { table: "   ", tableName: "sales", column1: "price", column2: "quantity" },
+      { table: "sales", column1: "   ", xColumn: "price", column2: "quantity" },
+      { table: "sales", column1: "price", column2: "   ", yColumn: "quantity" },
+      { table: "sales", column1: "   ", columns: ["price", "quantity"] },
       { table: "sales", columns: "price, quantity" },
       { table: "sales", cols: '["price", "quantity"]' },
       { table: "sales", columns: new Set(["price", "quantity"]) },
@@ -253,6 +259,42 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
         false,
       );
     }
+
+    // Blank canonical schema is preserved (not overridden by db/database alias)
+    expect(
+      PercentileValidationSchema.parse({
+        table: "sales",
+        column: "price",
+        schema: "   ",
+        db: "main",
+      }).schema,
+    ).toBe("   ");
+    expect(
+      CorrelationValidationSchema.parse({
+        table: "sales",
+        column1: "price",
+        column2: "quantity",
+        schema: "   ",
+        db: "main",
+      }).schema,
+    ).toBe("   ");
+
+    // Registration schemas also reject Map/Set conditions directly
+    expect(
+      PercentileSchema.safeParse({
+        table: "sales",
+        column: "price",
+        conditions: new Map([["id", 1]]),
+      }).success,
+    ).toBe(false);
+    expect(
+      CorrelationSchema.safeParse({
+        table: "sales",
+        column1: "price",
+        column2: "quantity",
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      }).success,
+    ).toBe(false);
 
     // Code Mode schemas retain snake_case, dotted table splitting, Map/Set/TypedArray/tuples, and coercions
     expect(
@@ -391,6 +433,17 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
     const dirtyArr = Object.assign(["sales", "price"], { extra: 1 });
     const dirtySet = Object.assign(new Set(["sales", "price"]), { extra: 1 });
     const dirtyMap = Object.assign(new Map([["table", "sales"]]), { extra: 1 });
+    const sparseArr: unknown[] = [];
+    sparseArr[1] = { column: "id", operator: "=", value: 1 };
+    const sparsePct: unknown[] = [];
+    sparsePct[1] = 50;
+    const cyclicObj: Record<string, unknown> = {
+      table: "sales",
+      column: "price",
+      column1: "price",
+      column2: "quantity",
+    };
+    cyclicObj["conditions"] = cyclicObj;
     const symObj: Record<string | symbol, unknown> = {
       table: "sales",
       column: "price",
@@ -399,6 +452,20 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
     const protoObj = JSON.parse(
       '{"table":"sales","column":"price","column1":"price","column2":"quantity","__proto__":{"polluted":true}}',
     ) as unknown;
+    const ctorObj = {
+      table: "sales",
+      column: "price",
+      column1: "price",
+      column2: "quantity",
+      constructor: "polluted",
+    };
+    const prototypeObj = {
+      table: "sales",
+      column: "price",
+      column1: "price",
+      column2: "quantity",
+      prototype: "polluted",
+    };
 
     for (const nonPlain of [
       new Date(),
@@ -412,8 +479,19 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
       dirtyArr,
       dirtySet,
       dirtyMap,
+      { table: "sales", column: "price", percentiles: sparsePct },
+      {
+        table: "sales",
+        column: "price",
+        column1: "price",
+        column2: "quantity",
+        conditions: sparseArr,
+      },
+      cyclicObj,
       symObj,
       protoObj,
+      ctorObj,
+      prototypeObj,
       { table: "sales", column: "price", conditions: new Date() },
       {
         table: "sales",
@@ -422,19 +500,38 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
         where: new RegExp("x"),
       },
     ]) {
-      expect(PercentileValidationSchema.safeParse(nonPlain).success).toBe(
-        false,
-      );
-      expect(
-        PercentileCodeModeValidationSchema.safeParse(nonPlain).success,
-      ).toBe(false);
-      expect(CorrelationValidationSchema.safeParse(nonPlain).success).toBe(
-        false,
-      );
-      expect(
-        CorrelationCodeModeValidationSchema.safeParse(nonPlain).success,
-      ).toBe(false);
+      for (const schema of [
+        PercentileValidationSchema,
+        PercentileCodeModeValidationSchema,
+        CorrelationValidationSchema,
+        CorrelationCodeModeValidationSchema,
+      ]) {
+        const res = schema.safeParse(nonPlain);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toContain("received symbol");
+        }
+      }
     }
+
+    // Shared (non-cyclic) DAG condition references remain valid
+    const sharedCond = { column: "id", operator: "=", value: 1 };
+    expect(
+      PercentileValidationSchema.safeParse({
+        table: "sales",
+        column: "price",
+        conditions: [sharedCond, sharedCond],
+      }).success,
+    ).toBe(true);
+    expect(
+      CorrelationValidationSchema.safeParse({
+        table: "sales",
+        column1: "price",
+        column2: "quantity",
+        conditions: [sharedCond, sharedCond],
+      }).success,
+    ).toBe(true);
 
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
       undefined,

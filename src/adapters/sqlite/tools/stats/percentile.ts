@@ -29,13 +29,12 @@ import {
 } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { rowNumber } from "../../../../utils/row-accessors.js";
-import { extractDirectPercentileDottedContext } from "../../schemas/stats/percentile-corr-direct-preprocess.js";
 import {
   StatsPercentileOutputSchema,
   PercentileSchema,
   PercentileValidationSchema,
   PercentileCodeModeValidationSchema,
-  preprocessPercentileDirectParams,
+  preprocessPercentileDirectBase,
 } from "../../schemas/stats.js";
 
 /**
@@ -67,15 +66,18 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           candidateParams = prepared.candidateParams;
           unsplitTableOrColumnInput = prepared.unsplitTableOrColumnInput;
         } else {
-          const directPre = preprocessPercentileDirectParams(params);
-          candidateParams = directPre;
-          const { hasTable, schemaHint, dottedCol } =
-            extractDirectPercentileDottedContext(params);
-          if (!hasTable && dottedCol !== undefined && isRecord(directPre)) {
+          const directPre = preprocessPercentileDirectBase(params);
+          if (
+            isRecord(directPre) &&
+            directPre["table"] === undefined &&
+            typeof directPre["column"] === "string" &&
+            directPre["column"].includes(".")
+          ) {
             const split = await resolveDottedWithOptionalSchema(
               adapter,
-              dottedCol,
-              schemaHint,
+              directPre["column"],
+              directPre["schema"],
+              false,
             );
             if (split !== null) {
               candidateParams = {

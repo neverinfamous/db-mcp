@@ -17,15 +17,22 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
-import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
 import {
   statsNullToUndefined,
   unwrapSingleStatsValue,
 } from "./basic-count-codemode-preprocess.js";
 import {
+  preprocessCorrelationDirectBase,
   preprocessCorrelationDirectParams,
+  preprocessPercentileDirectBase,
   preprocessPercentileDirectParams,
 } from "./percentile-corr-direct-preprocess.js";
 import {
@@ -43,10 +50,12 @@ import {
 export {
   preprocessCorrelationCodeModeInput,
   preprocessCorrelationCodeModePreSplit,
+  preprocessCorrelationDirectBase,
   preprocessCorrelationDirectParams,
   preprocessCorrelationInput,
   preprocessCorrelationPreSplit,
   preprocessPercentileCodeModeInput,
+  preprocessPercentileDirectBase,
   preprocessPercentileDirectParams,
   preprocessPercentileInput,
 };
@@ -134,7 +143,10 @@ const codeModeTableAliasFields = {
 
 const statsWhereFields = {
   conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .preprocess(
+      coerceDirectStatsRegistrationConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   condition: z.unknown().optional().describe("Alias for conditions"),
   filter: z.unknown().optional().describe("Alias for conditions"),
@@ -241,57 +253,67 @@ export const PercentileSchema = z
   })
   .strict();
 
+export const PercentileDirectPostPreprocessSchema = PercentileSchema.extend({
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Numeric column"),
+  percentiles: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z
+        .array(z.number().min(0).max(100))
+        .min(1)
+        .max(100)
+        .optional()
+        .default([25, 50, 75]),
+    )
+    .describe("Percentiles to compute (0-100, default: [25, 50, 75])"),
+}).strict();
+
 /** Direct MCP handler validation schema for `sqlite_stats_percentile`. */
-export const PercentileValidationSchema = z.preprocess(
+export const PercentileValidationSchema = buildValidatedPreprocessSchema(
   preprocessPercentileDirectParams,
-  PercentileSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z.string().trim().min(1).describe("Numeric column"),
-    percentiles: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z
-          .array(z.number().min(0).max(100))
-          .min(1)
-          .max(100)
-          .optional()
-          .default([25, 50, 75]),
-      )
-      .describe("Percentiles to compute (0-100, default: [25, 50, 75])"),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  PercentileDirectPostPreprocessSchema,
 );
 
+export const PercentileCodeModePostPreprocessSchema = PercentileSchema.extend({
+  ...codeModeTableAliasFields,
+  table: z
+    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .describe("Table name"),
+  column: z
+    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .describe("Numeric column"),
+  columnName: CodeModeOptString.describe("Alias for column"),
+  col: CodeModeOptString.describe("Alias for column"),
+  field: CodeModeOptString.describe("Alias for column"),
+  valueColumn: CodeModeOptString.describe("Alias for column"),
+  targetColumn: CodeModeOptString.describe("Alias for column"),
+  ...codeModePercentileAliasFields,
+  percentiles: z
+    .preprocess(
+      coercePercentilesOptional,
+      z
+        .array(z.preprocess(coerceStatsNumber, z.number().min(0).max(100)))
+        .min(1)
+        .max(100)
+        .optional()
+        .default([25, 50, 75]),
+    )
+    .describe("Percentiles to compute (0-100, default: [25, 50, 75])"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
+  whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
+}).strict();
+
 /** Code Mode handler validation schema for `sqlite_stats_percentile`. */
-export const PercentileCodeModeValidationSchema = z.preprocess(
-  preprocessPercentileCodeModeInput,
-  PercentileSchema.extend({
-    ...codeModeTableAliasFields,
-    table: z
-      .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
-      .describe("Table name"),
-    column: z
-      .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
-      .describe("Numeric column"),
-    columnName: CodeModeOptString.describe("Alias for column"),
-    col: CodeModeOptString.describe("Alias for column"),
-    field: CodeModeOptString.describe("Alias for column"),
-    valueColumn: CodeModeOptString.describe("Alias for column"),
-    targetColumn: CodeModeOptString.describe("Alias for column"),
-    ...codeModePercentileAliasFields,
-    percentiles: z
-      .preprocess(
-        coercePercentilesOptional,
-        z
-          .array(z.preprocess(coerceStatsNumber, z.number().min(0).max(100)))
-          .min(1)
-          .max(100)
-          .optional()
-          .default([25, 50, 75]),
-      )
-      .describe("Percentiles to compute (0-100, default: [25, 50, 75])"),
-    whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
-  }).strict(),
-);
+export const PercentileCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessPercentileCodeModeInput,
+    INVALID_STATS_INPUT,
+    PercentileCodeModePostPreprocessSchema,
+  );
 
 export const CorrelationSchema = z
   .object({
@@ -306,31 +328,32 @@ export const CorrelationSchema = z
   })
   .strict();
 
+export const CorrelationDirectPostPreprocessSchema = CorrelationSchema.extend({
+  table: z.string().trim().min(1).describe("Table name"),
+  column1: z.string().trim().min(1).describe("First numeric column"),
+  column2: z.string().trim().min(1).describe("Second numeric column"),
+  columns: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.array(z.string().trim().min(1)).length(2).optional(),
+    )
+    .describe("Two-column tuple shorthand [column1, column2]"),
+  cols: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.array(z.string().trim().min(1)).length(2).optional(),
+    )
+    .describe("Alias for columns"),
+}).strict();
+
 /** Direct MCP handler validation schema for `sqlite_stats_correlation`. */
-export const CorrelationValidationSchema = z.preprocess(
+export const CorrelationValidationSchema = buildValidatedPreprocessSchema(
   preprocessCorrelationDirectParams,
-  CorrelationSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    column1: z.string().trim().min(1).describe("First numeric column"),
-    column2: z.string().trim().min(1).describe("Second numeric column"),
-    columns: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.array(z.string().trim().min(1)).length(2).optional(),
-      )
-      .describe("Two-column tuple shorthand [column1, column2]"),
-    cols: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.array(z.string().trim().min(1)).length(2).optional(),
-      )
-      .describe("Alias for columns"),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  CorrelationDirectPostPreprocessSchema,
 );
 
-/** Code Mode handler validation schema for `sqlite_stats_correlation`. */
-export const CorrelationCodeModeValidationSchema = z.preprocess(
-  preprocessCorrelationCodeModeInput,
+export const CorrelationCodeModePostPreprocessSchema =
   CorrelationSchema.extend({
     ...codeModeTableAliasFields,
     ...codeModeCorrelationCol1AliasFields,
@@ -356,9 +379,21 @@ export const CorrelationCodeModeValidationSchema = z.preprocess(
         z.array(z.string().trim().min(1)).length(2).optional(),
       )
       .describe("Alias for columns"),
-    whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
-  }).strict(),
-);
+    conditions: z
+      .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+      .describe("Optional WHERE conditions"),
+    whereClause: CodeModeOptString.describe(
+      "Deprecated: Use conditions instead",
+    ),
+  }).strict();
+
+/** Code Mode handler validation schema for `sqlite_stats_correlation`. */
+export const CorrelationCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessCorrelationCodeModeInput,
+    INVALID_STATS_INPUT,
+    CorrelationCodeModePostPreprocessSchema,
+  );
 
 export type PercentileInput = z.infer<typeof PercentileValidationSchema>;
 export type CorrelationInput = z.infer<typeof CorrelationValidationSchema>;

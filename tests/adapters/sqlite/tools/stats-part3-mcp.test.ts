@@ -674,11 +674,17 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
       [{ schema: "sales", table: "main", column: "price" }, "DATABASE_NOT_FOUND"],
       [{ schema: "main", table: "sales.price" }, "VALIDATION_ERROR"],
       [{ schema: "main", table: "sales.price", column: "price" }, "TABLE_NOT_FOUND"],
+      [{ column: "sales.main.price" }, "COLUMN_NOT_FOUND"],
+      [{ schema: "sales", column: "main.price" }, "DATABASE_NOT_FOUND"],
       [{ table_name: "sales", column_name: "price" }, "VALIDATION_ERROR"],
       [{ table: ["sales"], column: "price" }, "VALIDATION_ERROR"],
       [{ table: "sales", column: "price", percentiles: 50 }, "VALIDATION_ERROR"],
       [{ table: "sales", column: "price", pct: "25, 75" }, "VALIDATION_ERROR"],
       [{ table: "sales", column: "price", percentiles: ["50"] }, "VALIDATION_ERROR"],
+      [{ table: "   ", tableName: "sales", column: "price" }, "VALIDATION_ERROR"],
+      [{ table: "sales", column: "   ", col: "price" }, "VALIDATION_ERROR"],
+      [{ table: '""', tableName: "sales", column: "price" }, "INVALID_IDENTIFIER"],
+      [{ table: "sales", column: "price", schema: "   ", db: "main" }, "INVALID_IDENTIFIER"],
     ] as const) {
       const res = await callMcp("sqlite_stats_percentile", args);
       expect(res["success"], JSON.stringify(args)).toBe(false);
@@ -709,6 +715,14 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
         "DATABASE_NOT_FOUND",
       ],
       [
+        { column1: "sales.main.price", column2: "quantity" },
+        "COLUMN_NOT_FOUND",
+      ],
+      [
+        { schema: "sales", column1: "main.price", column2: "quantity" },
+        "DATABASE_NOT_FOUND",
+      ],
+      [
         { table: "sales", column1: "main", column2: "quantity" },
         "COLUMN_NOT_FOUND",
       ],
@@ -722,6 +736,36 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
       ],
       [{ table: "sales", columns: "price, quantity" }, "VALIDATION_ERROR"],
       [{ table: "sales", cols: "price, quantity" }, "VALIDATION_ERROR"],
+      [
+        { table: "   ", tableName: "sales", column1: "price", column2: "quantity" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { table: "sales", column1: "   ", xColumn: "price", column2: "quantity" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { table: "sales", column1: "price", column2: "   ", yColumn: "quantity" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { table: "sales", column1: "   ", columns: ["price", "quantity"] },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { table: '""', tableName: "sales", column1: "price", column2: "quantity" },
+        "INVALID_IDENTIFIER",
+      ],
+      [
+        {
+          table: "sales",
+          column1: "price",
+          column2: "quantity",
+          schema: "   ",
+          db: "main",
+        },
+        "INVALID_IDENTIFIER",
+      ],
     ] as const) {
       const res = await callMcp("sqlite_stats_correlation", args);
       expect(res["success"], JSON.stringify(args)).toBe(false);
@@ -766,6 +810,27 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
     const protoCorr = JSON.parse(
       '{"table":"sales","column1":"price","column2":"quantity","__proto__":{"polluted":true}}',
     ) as unknown;
+    const ctorInput = {
+      table: "sales",
+      column: "price",
+      column1: "price",
+      column2: "quantity",
+      constructor: "polluted",
+    };
+    const prototypeInput = {
+      table: "sales",
+      column: "price",
+      column1: "price",
+      column2: "quantity",
+      prototype: "polluted",
+    };
+    const cyclicInput: Record<string, unknown> = {
+      table: "sales",
+      column: "price",
+      column1: "price",
+      column2: "quantity",
+    };
+    cyclicInput["conditions"] = cyclicInput;
 
     const pctDef = adapter
       .getToolDefinitions()
@@ -788,20 +853,26 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
         dirtyMap,
         symObj,
         protoInput,
+        ctorInput,
+        prototypeInput,
+        cyclicInput,
       ]) {
         const directRes = (await directFn?.(dirtyInput)) as {
           success: boolean;
           code?: string;
+          error?: string;
         };
         expect(directRes.success).toBe(false);
         expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toContain("received symbol");
 
         const cmRes = (await def?.handler(dirtyInput, {
           scopes: ["read", "write", "admin"],
           isCodeMode: true,
-        } as never)) as { success: boolean; code?: string };
+        } as never)) as { success: boolean; code?: string; error?: string };
         expect(cmRes.success).toBe(false);
         expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(cmRes.error ?? "").not.toContain("received symbol");
       }
     }
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(

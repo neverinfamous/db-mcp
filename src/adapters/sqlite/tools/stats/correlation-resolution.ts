@@ -18,7 +18,6 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { extractDirectCorrelationDottedContext } from "../../schemas/stats/percentile-corr-direct-preprocess.js";
 import {
   parseCorrelationColumnsList,
   splitCommaCorrelationColumns,
@@ -26,7 +25,7 @@ import {
 import {
   CorrelationValidationSchema,
   CorrelationCodeModeValidationSchema,
-  preprocessCorrelationDirectParams,
+  preprocessCorrelationDirectBase,
   type CorrelationInput,
 } from "../../schemas/stats.js";
 
@@ -56,8 +55,8 @@ export async function resolveCorrelationInputAndColumns(
     unsplitTableCandidate = prepared.unsplitTableCandidate;
     input = CorrelationCodeModeValidationSchema.parse(prepared.rec);
   } else {
-    const directPre = preprocessCorrelationDirectParams(params);
-    let candidateParams: unknown = directPre;
+    const directPre = preprocessCorrelationDirectBase(params);
+    let candidateParams: unknown = params;
     if (isRecord(directPre) && Array.isArray(directPre["columns"])) {
       if (
         directPre["columns"].length !== 2 &&
@@ -69,14 +68,16 @@ export async function resolveCorrelationInputAndColumns(
         );
       }
     }
-    const { hasTable, schemaHint, dottedCol1, dottedCol2 } =
-      extractDirectCorrelationDottedContext(params);
-    if (!hasTable && isRecord(directPre)) {
-      if (dottedCol1 !== undefined) {
+    if (isRecord(directPre) && directPre["table"] === undefined) {
+      if (
+        typeof directPre["column1"] === "string" &&
+        directPre["column1"].includes(".")
+      ) {
         const split = await resolveDottedWithOptionalSchema(
           adapter,
-          dottedCol1,
-          schemaHint,
+          directPre["column1"],
+          directPre["schema"],
+          false,
         );
         if (split !== null) {
           candidateParams = {
@@ -85,11 +86,15 @@ export async function resolveCorrelationInputAndColumns(
             column1: split.column,
           };
         }
-      } else if (dottedCol2 !== undefined) {
+      } else if (
+        typeof directPre["column2"] === "string" &&
+        directPre["column2"].includes(".")
+      ) {
         const split = await resolveDottedWithOptionalSchema(
           adapter,
-          dottedCol2,
-          schemaHint,
+          directPre["column2"],
+          directPre["schema"],
+          false,
         );
         if (split !== null) {
           candidateParams = {

@@ -35,9 +35,12 @@ export {
 } from "./groupby-and-histogram.js";
 export {
   PercentileSchema,
+  PercentileDirectPostPreprocessSchema,
   PercentileValidationSchema,
+  PercentileCodeModePostPreprocessSchema,
   PercentileCodeModeValidationSchema,
   StatsPercentileOutputSchema,
+  preprocessPercentileDirectBase,
   preprocessPercentileDirectParams,
   preprocessPercentileCodeModeInput,
   preprocessPercentileInput,

@@ -425,9 +425,7 @@ export function preprocessCorrelationCodeModeInput(raw: unknown): unknown {
       if (!hasCol1) obj["column1"] = parsedCols[0];
       if (!hasCol2) obj["column2"] = parsedCols[1];
       Reflect.deleteProperty(obj, "columns");
-    } else if (!hasCol1 || !hasCol2) {
-      obj["columns"] = INVALID_STATS_INPUT;
-    } else {
+    } else if (hasCol1 && hasCol2) {
       Reflect.deleteProperty(obj, "columns");
     }
   }

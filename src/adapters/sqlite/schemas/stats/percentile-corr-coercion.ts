@@ -11,7 +11,10 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import {
-  INVALID_STATS_INPUT,
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasForbiddenCoreOwnKeys,
+} from "../core/queries-direct-preprocess.js";
+import {
   hasDeepDirtyStatsValue,
   normalizeWherePolymorphism,
 } from "./basic-count-direct-preprocess.js";
@@ -48,15 +51,11 @@ const PERCENTILE_ARRAY_KEYS = new Set([
   "quantiles",
 ]);
 
-const hasOwnProto = (val: object): boolean =>
-  Object.hasOwn(val, "__proto__") ||
-  Object.getOwnPropertyNames(val).includes("__proto__");
-
 const isInvalidMapKey = (key: unknown): boolean =>
   typeof key === "symbol" ||
   typeof key === "function" ||
   (typeof key === "object" && key !== null) ||
-  key === "__proto__";
+  FORBIDDEN_CORE_OWN_KEYS.has(String(key));
 
 const isIterableObject = (v: object): v is Iterable<unknown> =>
   Symbol.iterator in v && typeof v[Symbol.iterator] === "function";
@@ -81,74 +80,101 @@ export const isNumericTypedArray = (
 
 /**
  * Dirty-value guard for `sqlite_stats_percentile` Code Mode inputs:
- * rejects Symbols, functions, own `__proto__`, dirty containers, non-plain objects,
- * and `TypedArray`s anywhere EXCEPT inside `percentiles` alias fields or positional
- * percentile slots (`index >= 1` in multi-element tuples).
+ * rejects Symbols, functions, own `__proto__`/`constructor`/`prototype`,
+ * cycles (`WeakSet`), sparse arrays, dirty containers, non-plain objects,
+ * and `TypedArray`s anywhere EXCEPT inside `percentiles` alias fields or
+ * positional percentile slots (`index >= 1` in multi-element root tuples).
  */
 export function hasDeepDirtyPercentileValue(
   val: unknown,
   allowTypedArrayAtLeaf = false,
+  seen = new WeakSet(),
+  isRootTuple = true,
 ): boolean {
   if (val === null || val === undefined) return false;
   if (typeof val === "symbol" || typeof val === "function") return true;
   if (typeof val !== "object") return false;
-  if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
+  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) {
     return true;
   }
   if (isNumericTypedArray(val)) {
     return !(allowTypedArrayAtLeaf && !hasExtraContainerProperties(val, true));
   }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) return true;
-    if (
-      allowTypedArrayAtLeaf &&
-      val.length === 1 &&
-      isNumericTypedArray(val[0]) &&
-      !hasExtraContainerProperties(val[0], true)
-    ) {
+  if (Array.isArray(val) || isSetValue(val)) {
+    const isArr = Array.isArray(val);
+    if (hasExtraContainerProperties(val, isArr)) return true;
+    seen.add(val);
+    try {
+      if (isArr) {
+        for (let i = 0; i < val.length; i++) {
+          if (!Object.hasOwn(val, String(i))) return true;
+        }
+      }
+      const arr = isArr ? val : Array.from(val);
+      if (
+        allowTypedArrayAtLeaf &&
+        arr.length === 1 &&
+        isNumericTypedArray(arr[0]) &&
+        !hasExtraContainerProperties(arr[0], true)
+      ) {
+        return false;
+      }
+      if (arr.length === 1 && !allowTypedArrayAtLeaf && isRootTuple) {
+        return hasDeepDirtyPercentileValue(arr[0], false, seen, true);
+      }
+      if (arr.length >= 2 && isRootTuple) {
+        for (let i = 0; i < arr.length; i++) {
+          if (hasDeepDirtyPercentileValue(arr[i], i >= 1, seen, false)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      for (const item of arr) {
+        if (hasDeepDirtyStatsValue(item, true, seen)) return true;
+      }
       return false;
+    } finally {
+      seen.delete(val);
     }
-    if (val.length === 1 && !allowTypedArrayAtLeaf) {
-      return hasDeepDirtyPercentileValue(val[0], false);
-    }
-    if (val.length >= 2 && !allowTypedArrayAtLeaf) {
-      return val.some((item, idx) =>
-        hasDeepDirtyPercentileValue(item, idx >= 1),
-      );
-    }
-    return val.some((item) => hasDeepDirtyStatsValue(item, true));
-  }
-  if (isSetValue(val)) {
-    if (hasExtraContainerProperties(val, false)) return true;
-    const arr = Array.from(val);
-    if (arr.length === 1 && !allowTypedArrayAtLeaf) {
-      return hasDeepDirtyPercentileValue(arr[0], false);
-    }
-    if (arr.length >= 2 && !allowTypedArrayAtLeaf) {
-      return arr.some((item, idx) =>
-        hasDeepDirtyPercentileValue(item, idx >= 1),
-      );
-    }
-    return arr.some((item) => hasDeepDirtyStatsValue(item, true));
   }
   if (isMapValue(val)) {
     if (hasExtraContainerProperties(val, false)) return true;
-    for (const entry of val) {
-      if (!Array.isArray(entry) || entry.length !== 2) return true;
-      const [k, v] = entry;
-      if (isInvalidMapKey(k)) return true;
-      const allowTyped =
-        typeof k === "string" && PERCENTILE_ARRAY_KEYS.has(k);
-      if (hasDeepDirtyPercentileValue(v, allowTyped)) return true;
+    seen.add(val);
+    try {
+      for (const entry of val) {
+        if (!Array.isArray(entry) || entry.length !== 2) return true;
+        const [k, v] = entry;
+        if (isInvalidMapKey(k)) return true;
+        const allowTyped =
+          typeof k === "string" && PERCENTILE_ARRAY_KEYS.has(k);
+        if (
+          hasDeepDirtyPercentileValue(v, allowTyped, seen, k === "table")
+        ) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
-    for (const [k, v] of Object.entries(val)) {
-      const allowTyped = PERCENTILE_ARRAY_KEYS.has(k);
-      if (hasDeepDirtyPercentileValue(v, allowTyped)) return true;
+    seen.add(val);
+    try {
+      for (const [k, v] of Object.entries(val)) {
+        if (FORBIDDEN_CORE_OWN_KEYS.has(k)) return true;
+        const allowTyped = PERCENTILE_ARRAY_KEYS.has(k);
+        if (
+          hasDeepDirtyPercentileValue(v, allowTyped, seen, k === "table")
+        ) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   return true;
 }
@@ -466,10 +492,5 @@ export function cleanupBlankAliasesAndNormalizeWhere(
     }
   }
 
-  for (const condKey of ["conditions", "condition", "filter", "where"] as const) {
-    if (condKey in obj && hasDeepDirtyStatsValue(obj[condKey], true)) {
-      obj[condKey] = INVALID_STATS_INPUT;
-    }
-  }
   normalizeWherePolymorphism(obj);
 }
