@@ -777,4 +777,45 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
       expect(TextSubstringValidationSchema.safeParse(bad).success).toBe(false);
     }
   });
+
+  it("emits human-readable validation errors instead of leaking sentinel symbols on dirty inputs", () => {
+    const universalDirtyInputs: unknown[] = [
+      new Date(),
+      Symbol("bad"),
+      null,
+      { table: "test_users", column: Symbol("bad"), mode: "upper", start: 1 },
+    ];
+    const directOnlyDirtyInputs: unknown[] = [
+      new Map([["table", "test_users"]]),
+      new Set(["test_users"]),
+    ];
+    const allSchemas = [
+      TextCaseValidationSchema,
+      TextCaseCodeModeValidationSchema,
+      TextSubstringValidationSchema,
+      TextSubstringCodeModeValidationSchema,
+    ];
+    for (const schema of allSchemas) {
+      for (const dirty of universalDirtyInputs) {
+        const parsed = schema.safeParse(dirty);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          const messages = parsed.error.issues.map((i) => i.message).join(" | ");
+          expect(messages).not.toContain("received symbol");
+          expect(messages).toContain("Invalid parameters");
+        }
+      }
+    }
+    for (const schema of [TextCaseValidationSchema, TextSubstringValidationSchema]) {
+      for (const dirty of directOnlyDirtyInputs) {
+        const parsed = schema.safeParse(dirty);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          const messages = parsed.error.issues.map((i) => i.message).join(" | ");
+          expect(messages).not.toContain("received symbol");
+          expect(messages).toContain("Invalid parameters");
+        }
+      }
+    }
+  });
 });

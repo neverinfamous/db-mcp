@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
@@ -10,6 +11,7 @@ import {
   sharedSplitConcatPostFields,
 } from "./formatting-split-concat.js";
 import {
+  INVALID_CASE_SUBSTRING_INPUT,
   preprocessCaseDirectParams,
   preprocessSubstringDirectParams,
 } from "./case-substring-direct-preprocess.js";
@@ -31,16 +33,12 @@ import {
   DirectRegStringOrArrayOptional,
   RegexConditionRegItemSchema,
 } from "./regex.js";
-
-export {
-  INVALID_NORMALIZE_VALIDATE_INPUT,
-  extractDirectNormalizeValidateDottedContext,
-  preprocessNormalizeDirectParams,
-};
 import {
   coerceReplaceTrimConditionsReg,
   coerceReplaceTrimRegNumber,
 } from "./replace-trim-preprocess.js";
+
+export { INVALID_NORMALIZE_VALIDATE_INPUT, extractDirectNormalizeValidateDottedContext, preprocessNormalizeDirectParams };
 
 const TextSafeInt = z.preprocess(
   coerceNumber,
@@ -317,13 +315,15 @@ export const TextCasePostPreprocessSchema = z
   })
   .strict();
 
-export const TextCaseValidationSchema = z.preprocess(
+export const TextCaseValidationSchema = buildValidatedPreprocessSchema(
   preprocessCaseDirectParams,
+  INVALID_CASE_SUBSTRING_INPUT,
   TextCaseDirectPostPreprocessSchema,
 );
 
-export const TextCaseCodeModeValidationSchema = z.preprocess(
+export const TextCaseCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessCaseToolInput,
+  INVALID_CASE_SUBSTRING_INPUT,
   TextCasePostPreprocessSchema,
 );
 
@@ -406,15 +406,18 @@ export const TextSubstringPostPreprocessSchema = z
   })
   .strict();
 
-export const TextSubstringValidationSchema = z.preprocess(
+export const TextSubstringValidationSchema = buildValidatedPreprocessSchema(
   preprocessSubstringDirectParams,
+  INVALID_CASE_SUBSTRING_INPUT,
   TextSubstringDirectPostPreprocessSchema,
 );
 
-export const TextSubstringCodeModeValidationSchema = z.preprocess(
-  preprocessSubstringToolInput,
-  TextSubstringPostPreprocessSchema,
-);
+export const TextSubstringCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessSubstringToolInput,
+    INVALID_CASE_SUBSTRING_INPUT,
+    TextSubstringPostPreprocessSchema,
+  );
 
 const DirectNormalizeConditionsOptional = z.preprocess(
   coerceDirectNormalizeValidateConditionsGuard,
