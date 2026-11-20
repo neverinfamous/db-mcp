@@ -236,12 +236,17 @@ export function createIndexHitRateTool(adapter: SqliteAdapter): ToolDefinition {
           primary: string | undefined,
           ...aliases: (string | undefined)[]
         ): string | undefined => {
-          if (primary !== undefined && unquoteIdentifier(primary).trim() !== "")
-            return primary;
-          const nonEmptyAlias = aliases.find(
-            (a) => a !== undefined && unquoteIdentifier(a).trim() !== "",
-          );
-          if (nonEmptyAlias !== undefined) return nonEmptyAlias;
+          if (isCodeMode) {
+            if (primary !== undefined && unquoteIdentifier(primary).trim() !== "")
+              return primary;
+            const nonEmptyAlias = aliases.find(
+              (a) => a !== undefined && unquoteIdentifier(a).trim() !== "",
+            );
+            if (nonEmptyAlias !== undefined) return nonEmptyAlias;
+            return primary ?? aliases.find((a) => a !== undefined);
+          }
+          // [INVARIANT] In Direct MCP, preserve explicit blank canonical strings
+          // instead of falling back to aliases.
           return primary ?? aliases.find((a) => a !== undefined);
         };
 

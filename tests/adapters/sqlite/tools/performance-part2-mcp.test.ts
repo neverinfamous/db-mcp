@@ -19,8 +19,12 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   IndexHitRateSchema,
   IndexHitRateDirectValidationSchema,
+  IndexHitRateDirectPostPreprocessSchema,
+  IndexHitRateCodeModeValidationSchema,
   DetectAnomaliesSchema,
   DetectAnomaliesValidationSchema,
+  DetectAnomaliesDirectPostPreprocessSchema,
+  DetectAnomaliesCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/performance.js";
 import { preprocessDetectAnomaliesInput } from "../../../../src/adapters/sqlite/tools/performance/anomaly-preprocess.js";
 import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
@@ -107,6 +111,7 @@ describe("Performance Tools Part 2 (Index Hit Rate & Detect Query Anomalies MCP 
   let mcpServer: McpServer;
   let client: Client;
   let directTools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -156,9 +161,12 @@ describe("Performance Tools Part 2 (Index Hit Rate & Detect Query Anomalies MCP 
     await adapter.executeWriteQuery("ANALYZE");
 
     directTools = new Map();
+    codeModeTools = new Map();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = { scopes: ["read", "write", "admin"], isCodeMode: true };
     for (const def of adapter.getToolDefinitions()) {
       directTools.set(def.name, (p) => def.handler(p, context as never));
+      codeModeTools.set(def.name, (p) => def.handler(p, codeModeContext as never));
     }
 
     mcpServer = new McpServer({ name: "test-perf-part2", version: "1.0.0" });
@@ -248,16 +256,35 @@ describe("Performance Tools Part 2 (Index Hit Rate & Detect Query Anomalies MCP 
         : [],
     ).toEqual(expectedAnomaliesProps);
 
-    // Pre-parse idempotency: McpServer registration parse must not clobber defaults or aliases
+    // Pre-parse idempotency & strict Direct vs Code Mode Dual-Schema parity
     const preHitRate = IndexHitRateSchema.parse({
       table: null,
       tableName: "sales",
-      excludeSystemIndexes: "true",
+      excludeSystemIndexes: true,
     });
     expect(IndexHitRateDirectValidationSchema.parse(preHitRate)).toEqual({
       tableName: "sales",
       excludeSystemIndexes: true,
     });
+    expect(IndexHitRateDirectPostPreprocessSchema.parse(preHitRate)).toEqual({
+      tableName: "sales",
+      excludeSystemIndexes: true,
+    });
+
+    for (const nonBool of ["true", "yes", 1, new Set([true])]) {
+      expect(() =>
+        IndexHitRateSchema.parse({ table: "sales", excludeSystemIndexes: nonBool }),
+      ).toThrow();
+      expect(() =>
+        IndexHitRateDirectValidationSchema.parse({ table: "sales", excludeSystemIndexes: nonBool }),
+      ).toThrow();
+      expect(
+        IndexHitRateCodeModeValidationSchema.parse({ table: "sales", excludeSystemIndexes: nonBool }),
+      ).toMatchObject({ table: "sales", excludeSystemIndexes: true });
+    }
+    expect(
+      IndexHitRateCodeModeValidationSchema.parse({ table: "", tableName: "sales" }),
+    ).toMatchObject({ table: "", tableName: "sales" });
 
     const preAnom = DetectAnomaliesSchema.parse({
       table: null,
@@ -270,17 +297,42 @@ describe("Performance Tools Part 2 (Index Hit Rate & Detect Query Anomalies MCP 
       tableName: "sales",
       column: "price",
     });
-    expect(
-      DetectAnomaliesValidationSchema.parse(
-        preprocessDetectAnomaliesInput(preAnom, false),
-      ),
-    ).toEqual({
+    const parsedDirectAnom = DetectAnomaliesValidationSchema.parse(preAnom);
+    expect(parsedDirectAnom).toEqual({
       table: "sales",
       tableName: "sales",
       column: "price",
       threshold: 2.0,
       limit: 50,
     });
+    expect(DetectAnomaliesSchema.parse(parsedDirectAnom)).toEqual(parsedDirectAnom);
+    expect(
+      DetectAnomaliesDirectPostPreprocessSchema.parse(
+        preprocessDetectAnomaliesInput(preAnom, false),
+      ),
+    ).toEqual(parsedDirectAnom);
+
+    for (const badDirectAnom of [
+      { table: "sales", threshold: "1.5" },
+      { table: "sales", threshold: 2n },
+      { table: "sales", limit: "5" },
+      { table: "sales", limit: 5n },
+      { table: "sales", whereClause: { id: 1 } },
+      { table: "sales", whereClause: ["id > 0"] },
+      { table: "sales", conditions: new Set(["id > 0"]) },
+      { table: "sales", conditions: new Map([["id", 1]]) },
+    ]) {
+      expect(() => DetectAnomaliesSchema.parse(badDirectAnom)).toThrow();
+      expect(() => DetectAnomaliesValidationSchema.parse(badDirectAnom)).toThrow();
+    }
+    expect(
+      DetectAnomaliesCodeModeValidationSchema.parse({
+        table: "sales",
+        threshold: "1.5",
+        limit: 5n,
+        conditions: new Map([["id", 1]]),
+      }),
+    ).toMatchObject({ table: "sales", threshold: 1.5, limit: 5 });
 
     const listed = await client.listTools();
     const hitRateTool = listed.tools.find(
@@ -591,44 +643,163 @@ describe("Performance Tools Part 2 (Index Hit Rate & Detect Query Anomalies MCP 
     });
     expect(directThresholdArr.isError).toBe(true);
 
-    // Direct handler rejects non-plain objects, Sets, Maps, Symbols, and own __proto__
-    const symObj: Record<string | symbol, unknown> = {
+    // Direct & Code Mode handlers reject dirty inputs/containers/cycles without Symbol leaks
+    const symKeyObj: Record<string | symbol, unknown> = {
       table: "sales",
       [Symbol("extra")]: 1,
     };
-    const protoObj = JSON.parse(
+    const symValObj = { table: "sales", schema: Symbol("s") };
+    const enumProtoObj = JSON.parse(
       '{"table":"sales","__proto__":{"polluted":true}}',
     ) as unknown;
+    const nonEnumProtoObj: Record<string, unknown> = { table: "sales" };
+    Object.defineProperty(nonEnumProtoObj, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+    });
+    const ctorObj = { table: "sales", constructor: { evil: true } };
+    const protoKeyObj = { table: "sales", prototype: { evil: true } };
+    const nonPlainProto = Object.assign(Object.create({ inherited: 1 }), {
+      table: "sales",
+    });
+    const dirtyArr = Object.assign(["sales"], { extra: 1 });
+    const sparseArr: unknown[] = [];
+    sparseArr[1] = "sales";
+    const dirtySet = Object.assign(new Set(["sales"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["table", "sales"]]), { extra: 1 });
+    const fakeTagMap = Object.create(
+      Object.defineProperty({}, Symbol.toStringTag, { value: "Map" }),
+    ) as unknown;
+    const cyclicObj: Record<string, unknown> = { table: "sales" };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("table", cyclicMap);
+    const nonStringKeyMap = new Map<unknown, unknown>([[123, "sales"]]);
+    const protoKeyMap = new Map<unknown, unknown>([["__proto__", "sales"]]);
+
+    const commonDirtyInputs: unknown[] = [
+      42,
+      true,
+      Symbol("x"),
+      () => {},
+      1n,
+      NaN,
+      new Date(),
+      /abc/,
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(8),
+      new Error("boom"),
+      new URL("https://example.com"),
+      new WeakSet(),
+      new WeakMap(),
+      nonPlainProto,
+      symKeyObj,
+      symValObj,
+      enumProtoObj,
+      nonEnumProtoObj,
+      ctorObj,
+      protoKeyObj,
+      dirtyArr,
+      sparseArr,
+      dirtySet,
+      dirtyMap,
+      fakeTagMap,
+      cyclicObj,
+      cyclicArr,
+      cyclicSet,
+      cyclicMap,
+    ];
+
     for (const toolName of [
       "sqlite_index_hit_rate",
       "sqlite_detect_query_anomalies",
     ] as const) {
       for (const badInput of [
-        new Date(),
-        /abc/,
-        new Uint8Array([1, 2]),
+        null,
         ["sales"],
         new Set(["sales"]),
         new Map([["table", "sales"]]),
-        symObj,
-        protoObj,
+        ...commonDirtyInputs,
       ]) {
         const res = (await directTools.get(toolName)?.(badInput)) as {
           success: boolean;
           code?: string;
+          error?: string;
         };
         expect(res.success).toBe(false);
         expect(res.code).toBe("VALIDATION_ERROR");
+        expect(res.error ?? "").not.toMatch(/received symbol/i);
+      }
+
+      for (const badCmInput of [
+        ...commonDirtyInputs,
+        nonStringKeyMap,
+        protoKeyMap,
+      ]) {
+        const res = (await codeModeTools.get(toolName)?.(badCmInput)) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+        };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+        expect(res.error ?? "").not.toMatch(/received symbol/i);
       }
     }
-    const directMapCond = (await directTools.get(
+
+    // Object.create(null) plain containers succeed in Direct MCP
+    const nullProtoHitRate = (await directTools.get("sqlite_index_hit_rate")?.(
+      Object.assign(Object.create(null) as Record<string, unknown>, {
+        table: "sales",
+      }),
+    )) as { success: boolean };
+    expect(nullProtoHitRate.success).toBe(true);
+    const nullProtoAnom = (await directTools.get(
+      "sqlite_detect_query_anomalies",
+    )?.(
+      Object.assign(Object.create(null) as Record<string, unknown>, {
+        table: "sales",
+        column: "price",
+      }),
+    )) as { success: boolean };
+    expect(nullProtoAnom.success).toBe(true);
+
+    // Condition slot hygiene & JSON __proto__ guards in both modes
+    for (const badCondPayload of [
+      { table: "sales", column: "price", conditions: new Set(["id > 0"]) },
+      { table: "sales", column: "price", conditions: new Map([["id", 1]]) },
+      {
+        table: "sales",
+        column: "price",
+        conditions: Object.assign([], { extra: 1 }),
+      },
+      {
+        table: "sales",
+        column: "price",
+        whereClause: '{"__proto__":{"polluted":true}}',
+      },
+    ]) {
+      const res = (await directTools.get("sqlite_detect_query_anomalies")?.(
+        badCondPayload,
+      )) as { success: boolean; code?: string; error?: string };
+      expect(res.success).toBe(false);
+      expect(res.error ?? "").not.toMatch(/received symbol/i);
+    }
+    const cmJsonProto = (await codeModeTools.get(
       "sqlite_detect_query_anomalies",
     )?.({
       table: "sales",
-      conditions: new Map([["id", 1]]),
-    })) as { success: boolean; code?: string };
-    expect(directMapCond.success).toBe(false);
-    expect(directMapCond.code).toBe("VALIDATION_ERROR");
+      column: "price",
+      conditions: '[{"__proto__":{"polluted":true}}]',
+    })) as { success: boolean; code?: string; error?: string };
+    expect(cmJsonProto.success).toBe(false);
+    expect(cmJsonProto.code).toBe("VALIDATION_ERROR");
+    expect(cmJsonProto.error ?? "").not.toMatch(/received symbol/i);
   });
 });
 

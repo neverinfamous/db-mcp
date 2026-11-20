@@ -10,6 +10,8 @@ import {
   preprocessExplainDirectInput,
 } from "./explain-preprocess.js";
 import {
+  INVALID_INDEX_HIT_RATE_CODE_MODE_INPUT,
+  INVALID_INDEX_HIT_RATE_INPUT,
   preprocessIndexHitRateDirectParams,
   unwrapIndexHitRateInput,
 } from "./index-hit-rate-preprocess.js";
@@ -336,40 +338,107 @@ export const QueryCostCodeModeValidationSchema = buildValidatedPreprocessSchema(
 );
 export type QueryCostInput = z.infer<typeof QueryCostValidationSchema>;
 
-// [INVARIANT] Keep registration schema as top-level ZodObject (.strict()) so
-// MCP SDK tools/list exposes all properties and additionalProperties: false.
+const regNullStr = z.preprocess(nullToUndefined, z.string().optional());
+const regNullBool = z.preprocess(nullToUndefined, z.boolean().optional());
+const cmBool = z.preprocess(coerceScalarBoolean, z.boolean().optional());
+
+const indexHitRateRegStringFields = {
+  table: regNullStr.describe("Optional table to filter by"),
+  tableName: regNullStr.describe("Alias for table"),
+  tbl: regNullStr.describe("Alias for table"),
+  name: regNullStr.describe("Alias for table"),
+  schema: regNullStr.describe("Optional database schema (default: main)"),
+  database: regNullStr.describe("Alias for schema"),
+  db: regNullStr.describe("Alias for schema"),
+  alias: regNullStr.describe("Alias for schema"),
+};
+
+const indexHitRateDirectStringFields = {
+  table: z.string().optional().describe("Optional table to filter by"),
+  tableName: z.string().optional().describe("Alias for table"),
+  tbl: z.string().optional().describe("Alias for table"),
+  name: z.string().optional().describe("Alias for table"),
+  schema: z
+    .string()
+    .optional()
+    .describe("Optional database schema (default: main)"),
+  database: z.string().optional().describe("Alias for schema"),
+  db: z.string().optional().describe("Alias for schema"),
+  alias: z.string().optional().describe("Alias for schema"),
+};
+
+// [INVARIANT] Keep registration schema as pure top-level .strict() ZodObject
+// without field-level .default(...) or Code Mode coercers so MCP SDK tools/list
+// exposes all properties and additionalProperties: false, and Direct MCP validates
+// literal boolean/string inputs strictly.
 export const IndexHitRateSchema = z
   .object({
-    table: z.preprocess(nullToUndefined, z.string().optional()).describe("Optional table to filter by"),
-    tableName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
-    tbl: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
-    name: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
-    schema: z.preprocess(nullToUndefined, z.string().optional()).describe("Optional database schema (default: main)"),
-    database: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
-    db: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
-    alias: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
+    ...indexHitRateRegStringFields,
+    excludeSystemIndexes: regNullBool.describe(
+      "Exclude internal SQLite, FTS, and SpatiaLite system indexes",
+    ),
+    excludeSystem: regNullBool.describe("Alias for excludeSystemIndexes"),
+    includeSystemIndexes: regNullBool.describe(
+      "Inverted alias for excludeSystemIndexes",
+    ),
+    includeSystem: regNullBool.describe(
+      "Inverted alias for excludeSystemIndexes",
+    ),
+  })
+  .strict();
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_index_hit_rate`. */
+export const IndexHitRateDirectPostPreprocessSchema = z
+  .object({
+    ...indexHitRateDirectStringFields,
     excludeSystemIndexes: z
-      .preprocess(coerceScalarBoolean, z.boolean().optional())
+      .boolean()
+      .optional()
       .describe("Exclude internal SQLite, FTS, and SpatiaLite system indexes"),
     excludeSystem: z
-      .preprocess(coerceScalarBoolean, z.boolean().optional())
+      .boolean()
+      .optional()
       .describe("Alias for excludeSystemIndexes"),
     includeSystemIndexes: z
-      .preprocess(coerceScalarBoolean, z.boolean().optional())
+      .boolean()
+      .optional()
       .describe("Inverted alias for excludeSystemIndexes"),
     includeSystem: z
-      .preprocess(coerceScalarBoolean, z.boolean().optional())
+      .boolean()
+      .optional()
       .describe("Inverted alias for excludeSystemIndexes"),
   })
   .strict();
-export const IndexHitRateDirectValidationSchema = z.preprocess(
+
+/** Direct MCP handler-side validation schema for `sqlite_index_hit_rate`. */
+export const IndexHitRateDirectValidationSchema = buildValidatedPreprocessSchema(
   preprocessIndexHitRateDirectParams,
-  IndexHitRateSchema,
+  INVALID_INDEX_HIT_RATE_INPUT,
+  IndexHitRateDirectPostPreprocessSchema,
 );
-export const IndexHitRateValidationSchema = z.preprocess(
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_index_hit_rate`. */
+export const IndexHitRateCodeModePostPreprocessSchema = z
+  .object({
+    ...indexHitRateRegStringFields,
+    excludeSystemIndexes: cmBool.describe(
+      "Exclude internal SQLite, FTS, and SpatiaLite system indexes",
+    ),
+    excludeSystem: cmBool.describe("Alias for excludeSystemIndexes"),
+    includeSystemIndexes: cmBool.describe(
+      "Inverted alias for excludeSystemIndexes",
+    ),
+    includeSystem: cmBool.describe("Inverted alias for excludeSystemIndexes"),
+  })
+  .strict();
+
+/** Code Mode handler-side validation schema for `sqlite_index_hit_rate`. */
+export const IndexHitRateValidationSchema = buildValidatedPreprocessSchema(
   unwrapIndexHitRateInput,
-  IndexHitRateSchema,
+  INVALID_INDEX_HIT_RATE_CODE_MODE_INPUT,
+  IndexHitRateCodeModePostPreprocessSchema,
 );
+export const IndexHitRateCodeModeValidationSchema = IndexHitRateValidationSchema;
 export type IndexHitRateInput = z.infer<typeof IndexHitRateSchema>;
 
 // =============================================================================

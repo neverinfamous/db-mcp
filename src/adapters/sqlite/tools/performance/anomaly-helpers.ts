@@ -228,7 +228,7 @@ export async function resolveAnomalyTargetInput(
     rawTableUnquoted.includes(".") &&
     !rawTableUnquoted.startsWith(".")
   ) {
-    if ((await validateConvenienceTableExists(adapter, rawTableUnquoted)) === null) {
+    if ((await validateConvenienceTableExists(adapter, rawTableUnquoted, isCodeMode)) === null) {
       effectiveTable = rawTableUnquoted;
       tableValidationErr = null;
     }
@@ -269,11 +269,7 @@ export async function resolveAnomalyTargetInput(
   if (tableValidationErr !== null) {
     return { error: tableValidationErr, effectiveTable, effectiveColumn };
   }
-  const resolvedTarget = await resolveConvenienceTableTarget(
-    adapter,
-    effectiveTable,
-    isCodeMode,
-  );
+  const resolvedTarget = await resolveConvenienceTableTarget(adapter, effectiveTable, isCodeMode);
   return { effectiveTable, effectiveColumn, resolvedTarget };
 }
 
@@ -398,11 +394,7 @@ export async function resolveAnomalyTargets(
       }
       return;
     }
-    const resolvedCol = await validateColumnExists(
-      adapter,
-      rawTableInput,
-      colRef,
-    );
+    const resolvedCol = await validateColumnExists(adapter, rawTableInput, colRef);
     await validateNumericColumn(adapter, rawTableInput, colRef);
     const matched = (tableInfo.columns ?? []).find(
       (c) => c.name.toLowerCase() === resolvedCol.toLowerCase(),
@@ -475,11 +467,7 @@ export async function resolveAnomalyTargets(
     for (const cond of conditionsInput) {
       if (!cond.isExpression) {
         quoteTableColumn(cond.column, resolvedTableName, resolvedSchema);
-        const resolvedCondCol = await validateColumnExists(
-          adapter,
-          rawTableInput,
-          cond.column,
-        );
+        const resolvedCondCol = await validateColumnExists(adapter, rawTableInput, cond.column);
         resolvedCondMap.set(cond.column, resolvedCondCol);
       }
     }

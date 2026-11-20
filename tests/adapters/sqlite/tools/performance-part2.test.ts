@@ -16,11 +16,13 @@ import {
   createTestAdapter,
   type TestAdapter,
 } from "../../../utils/test-adapter.js";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { SqliteApi } from "../../../../src/codemode/api.js";
 
 describe("Performance Part 2 Tools", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
   let api: SqliteApi;
 
   beforeEach(async () => {
@@ -36,16 +38,20 @@ describe("Performance Part 2 Tools", () => {
     await adapter.executeWriteQuery("ANALYZE");
 
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = { scopes: ["read", "write", "admin"], isCodeMode: true };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) => tool.handler(params, codeModeContext as never));
     }
     api = new SqliteApi(toolDefs, context as never);
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await adapter.disconnect();
   });
 
@@ -214,8 +220,18 @@ describe("Performance Part 2 Tools", () => {
       expect(cmThreeArg.success && cmThreeArg.hitRates[0]?.table === "sales").toBe(true);
       const cmAuxObj = (await api.performance["indexHitRate"]?.("aux_p2", { table: "aux_sales", includeSystemIndexes: false })) as { success: boolean; hitRates: { index: string }[] };
       expect(cmAuxObj.success && cmAuxObj.hitRates[0]?.index === "idx_aux_price").toBe(true);
-      const emptyFallback = (await tools.get("sqlite_index_hit_rate")?.({ table: "", tableName: "sales", includeSystem: false })) as { success: boolean; hitRates: { table: string }[] };
+      const emptyFallback = (await codeModeTools.get("sqlite_index_hit_rate")?.({ table: "", tableName: "sales", includeSystem: false })) as { success: boolean; hitRates: { table: string }[] };
       expect(emptyFallback.success && emptyFallback.hitRates[0]?.table === "sales").toBe(true);
+      for (const blankDirect of [
+        { table: "", tableName: "sales" },
+        { table: "  ", tableName: "sales" },
+        { table: '""', tableName: "sales" },
+        { schema: "", db: "main" },
+      ]) {
+        const res = (await tools.get("sqlite_index_hit_rate")?.(blankDirect)) as { success: boolean; code?: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("INVALID_IDENTIFIER");
+      }
       const bigintBool = (await api.performance["indexHitRate"]?.("sales", 1n)) as { success: boolean; hitRates: { table: string }[] };
       expect(bigintBool.success && bigintBool.hitRates[0]?.table === "sales").toBe(true);
       const setHit = (await api.performance["indexHitRate"]?.(new Set(["sales"]))) as { success: boolean; hitRates: { table: string }[] };
@@ -284,8 +300,18 @@ describe("Performance Part 2 Tools", () => {
       expect(qualStar.success && qualStar.totalColumnsAnalyzed === 3).toBe(true);
       const badStar = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "sales", column: "other_tbl.*" })) as { success: boolean; code?: string };
       expect(badStar.code).toBe("COLUMN_NOT_FOUND");
-      const aliasFallback = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "", tableName: "sales", column: "", col: "price" })) as { success: boolean; totalColumnsAnalyzed: number };
+      const aliasFallback = (await codeModeTools.get("sqlite_detect_query_anomalies")?.({ table: "", tableName: "sales", column: "", col: "price" })) as { success: boolean; totalColumnsAnalyzed: number };
       expect(aliasFallback.success && aliasFallback.totalColumnsAnalyzed === 1).toBe(true);
+      for (const blankDirect of [
+        { table: "", tableName: "sales", column: "price" },
+        { table: "  ", tableName: "sales", column: "price" },
+        { table: "sales", column: "", col: "price" },
+        { table: "sales", schema: "", db: "main" },
+      ]) {
+        const res = (await tools.get("sqlite_detect_query_anomalies")?.(blankDirect)) as { success: boolean; code?: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("INVALID_IDENTIFIER");
+      }
 
       const badSchema = (await tools.get("sqlite_detect_query_anomalies")?.({ table: "sales", schema: "ghost_db" })) as { success: boolean; code?: string };
       expect(badSchema.code).toBe("DATABASE_NOT_FOUND");

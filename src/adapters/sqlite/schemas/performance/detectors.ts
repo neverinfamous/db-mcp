@@ -1,12 +1,21 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
   coerceBoolean,
   coerceNumber,
-  coerceScalarNumber,
   nullToUndefined,
 } from "./queries-and-indexes.js";
+import {
+  INVALID_ANOMALY_DIRECT_INPUT,
+  coerceDirectAnomalyConditionsReg,
+  preprocessDetectAnomaliesDirectInput,
+} from "./anomaly-direct-preprocess.js";
+import {
+  INVALID_ANOMALY_CODE_MODE_INPUT,
+  preprocessDetectAnomaliesCodeModeInput,
+} from "./anomaly-codemode-preprocess.js";
 import {
   preprocessDetectRiskDirectInput,
   unwrapRiskDetectorInput,
@@ -159,61 +168,141 @@ export type DetectSchemaRisksInput = z.infer<
   typeof DetectSchemaRisksValidationSchema
 >;
 
-// [INVARIANT] Keep table optional on registration schema so MCP pre-handler
-// validation accepts tableName/tbl/name/dotted-column aliases; handler enforces
-// resolved table presence via DetectAnomaliesValidationSchema.
+const anomalyRegStr = z.preprocess(nullToUndefined, z.string().optional());
+
+const anomalyRegAliasFields = {
+  tableName: anomalyRegStr.describe("Alias for table"),
+  tbl: anomalyRegStr.describe("Alias for table"),
+  name: anomalyRegStr.describe("Alias for table"),
+  schema: anomalyRegStr.describe("Optional database schema (default: main)"),
+  database: anomalyRegStr.describe("Alias for schema"),
+  db: anomalyRegStr.describe("Alias for schema"),
+  alias: anomalyRegStr.describe("Alias for schema"),
+  column: anomalyRegStr.describe(
+    "Single numeric column to analyze (alternative to columns)",
+  ),
+  columnName: anomalyRegStr.describe("Alias for column"),
+  col: anomalyRegStr.describe("Alias for column"),
+};
+
+// [INVARIANT] Keep registration schema as pure top-level .strict() ZodObject
+// without field-level .default(...) or Code Mode coercers so MCP tools/list
+// exposes all properties and additionalProperties: false, and Direct MCP
+// validates literal inputs strictly.
 export const DetectAnomaliesSchema = z
   .object({
-    table: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Table name to analyze"),
-    tableName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
-    tbl: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
-    name: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for table"),
-    schema: z.preprocess(nullToUndefined, z.string().optional()).describe("Optional database schema (default: main)"),
-    database: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
-    db: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
-    alias: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for schema"),
-    column: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Single numeric column to analyze (alternative to columns)"),
-    columnName: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for column"),
-    col: z.preprocess(nullToUndefined, z.string().optional()).describe("Alias for column"),
+    table: anomalyRegStr.describe("Table name to analyze"),
+    ...anomalyRegAliasFields,
     columns: z
       .preprocess(nullToUndefined, z.array(z.string()).optional())
       .describe("Numeric columns to analyze (default: all numeric columns)"),
     threshold: z
-      .preprocess(coerceScalarNumber, z.number().min(0.5).max(100).optional())
+      .preprocess(nullToUndefined, z.number().min(0.5).max(100).optional())
       .describe("Z-score threshold for flagging anomalies (default: 2.0)"),
     limit: z
-      .preprocess(coerceScalarNumber, z.number().int().min(1).max(500).optional())
+      .preprocess(
+        nullToUndefined,
+        z.number().int().min(1).max(500).optional(),
+      )
+      .describe("Maximum anomalies to return per column (default: 50)"),
+    conditions: z
+      .preprocess(
+        coerceDirectAnomalyConditionsReg,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    condition: z.unknown().optional().describe("Alias for conditions"),
+    filter: z.unknown().optional().describe("Alias for conditions"),
+    whereClause: anomalyRegStr.describe("Deprecated: Use conditions instead"),
+    where: z.unknown().optional().describe("Alias for whereClause"),
+  })
+  .strict();
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_detect_query_anomalies`. */
+export const DetectAnomaliesDirectPostPreprocessSchema = z
+  .object({
+    table: z.string().describe("Table name to analyze"),
+    tableName: z.string().optional().describe("Alias for table"),
+    tbl: z.string().optional().describe("Alias for table"),
+    name: z.string().optional().describe("Alias for table"),
+    schema: z
+      .string()
+      .optional()
+      .describe("Optional database schema (default: main)"),
+    database: z.string().optional().describe("Alias for schema"),
+    db: z.string().optional().describe("Alias for schema"),
+    alias: z.string().optional().describe("Alias for schema"),
+    column: z
+      .string()
+      .optional()
+      .describe("Single numeric column to analyze (alternative to columns)"),
+    columnName: z.string().optional().describe("Alias for column"),
+    col: z.string().optional().describe("Alias for column"),
+    columns: z
+      .array(z.string())
+      .optional()
+      .describe("Numeric columns to analyze (default: all numeric columns)"),
+    threshold: z
+      .number()
+      .min(0.5)
+      .max(100)
+      .optional()
+      .default(2.0)
+      .describe("Z-score threshold for flagging anomalies (default: 2.0)"),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(500)
+      .optional()
+      .default(50)
+      .describe("Maximum anomalies to return per column (default: 50)"),
+    conditions: z
+      .array(WhereConditionSchema)
+      .optional()
+      .describe("Optional WHERE conditions"),
+    condition: z.unknown().optional().describe("Alias for conditions"),
+    filter: z.unknown().optional().describe("Alias for conditions"),
+    whereClause: z.string().optional().describe("Deprecated: Use conditions instead"),
+    where: z.unknown().optional().describe("Alias for whereClause"),
+  })
+  .strict();
+
+/** Direct MCP handler-side validation schema for `sqlite_detect_query_anomalies`. */
+export const DetectAnomaliesValidationSchema = buildValidatedPreprocessSchema(
+  preprocessDetectAnomaliesDirectInput,
+  INVALID_ANOMALY_DIRECT_INPUT,
+  DetectAnomaliesDirectPostPreprocessSchema,
+);
+
+/** Canonical Code Mode post-preprocessing schema for `sqlite_detect_query_anomalies`. */
+export const DetectAnomaliesCodeModePostPreprocessSchema =
+  DetectAnomaliesSchema.extend({
+    table: z.string().describe("Table name to analyze"),
+    threshold: z
+      .preprocess(
+        coerceNumber,
+        z.number().min(0.5).max(100).optional().default(2.0),
+      )
+      .describe("Z-score threshold for flagging anomalies (default: 2.0)"),
+    limit: z
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(1).max(500).optional().default(50),
+      )
       .describe("Maximum anomalies to return per column (default: 50)"),
     conditions: z
       .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
       .describe("Optional WHERE conditions"),
-    condition: z.unknown().optional().describe("Alias for conditions"),
-    filter: z.unknown().optional().describe("Alias for conditions"),
-    whereClause: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Deprecated: Use conditions instead"),
-    where: z.unknown().optional().describe("Alias for whereClause"),
-  })
-  .strict();
-export const DetectAnomaliesValidationSchema = DetectAnomaliesSchema.extend({
-  table: z.string().describe("Table name to analyze"),
-  threshold: z
-    .preprocess(
-      coerceScalarNumber,
-      z.number().min(0.5).max(100).optional().default(2.0),
-    )
-    .describe("Z-score threshold for flagging anomalies (default: 2.0)"),
-  limit: z
-    .preprocess(
-      coerceScalarNumber,
-      z.number().int().min(1).max(500).optional().default(50),
-    )
-    .describe("Maximum anomalies to return per column (default: 50)"),
-}).strict();
+  }).strict();
+
+/** Code Mode handler-side validation schema for `sqlite_detect_query_anomalies`. */
+export const DetectAnomaliesCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessDetectAnomaliesCodeModeInput,
+    INVALID_ANOMALY_CODE_MODE_INPUT,
+    DetectAnomaliesCodeModePostPreprocessSchema,
+  );
 export type DetectAnomaliesInput = z.infer<typeof DetectAnomaliesValidationSchema>;
 
 export const DetectBloatSchema = z

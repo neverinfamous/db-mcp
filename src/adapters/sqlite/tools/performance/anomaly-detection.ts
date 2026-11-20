@@ -27,10 +27,10 @@ import {
   PerformanceDetectAnomaliesOutputSchema,
   DetectAnomaliesSchema,
   DetectAnomaliesValidationSchema,
+  DetectAnomaliesCodeModeValidationSchema,
 } from "../../schemas/performance.js";
 import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
-  preprocessDetectAnomaliesInput,
   resolveAnomalyTableInfo,
   resolveAnomalyTargetInput,
   resolveAnomalyTargets,
@@ -63,9 +63,9 @@ export function createDetectQueryAnomaliesTool(
     handler: async (params: unknown, context: RequestContext) => {
       try {
         const isCodeMode = context.isCodeMode === true;
-        const input = DetectAnomaliesValidationSchema.parse(
-          preprocessDetectAnomaliesInput(params, isCodeMode),
-        );
+        const input = isCodeMode
+          ? DetectAnomaliesCodeModeValidationSchema.parse(params)
+          : DetectAnomaliesValidationSchema.parse(params);
 
         const targetRes = await resolveAnomalyTargetInput(
           adapter,
