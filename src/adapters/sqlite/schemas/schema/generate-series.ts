@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
@@ -281,9 +282,8 @@ export const GenerateSeriesSchema = z
   })
   .strict();
 
-/** Direct MCP handler validation schema for `sqlite_generate_series`. */
-export const GenerateSeriesValidationSchema = z.preprocess(
-  preprocessGenerateSeriesDirectParams,
+/** Strict Direct MCP post-preprocessing schema for `sqlite_generate_series`. */
+export const GenerateSeriesDirectPostPreprocessSchema =
   GenerateSeriesSchema.extend({
     start: z
       .number()
@@ -319,12 +319,17 @@ export const GenerateSeriesValidationSchema = z.preprocess(
         z.number().int().min(1).max(1000).optional().default(100),
       )
       .describe("Maximum number of values to return (default: 100, max: 1000)"),
-  }).strict(),
+  }).strict();
+
+/** Direct MCP handler validation schema for `sqlite_generate_series`. */
+export const GenerateSeriesValidationSchema = buildValidatedPreprocessSchema(
+  preprocessGenerateSeriesDirectParams,
+  INVALID_GENERATE_SERIES_INPUT,
+  GenerateSeriesDirectPostPreprocessSchema,
 );
 
-/** Code Mode handler validation schema for `sqlite_generate_series`. */
-export const GenerateSeriesCodeModeValidationSchema = z.preprocess(
-  preprocessGenerateSeriesInput,
+/** Canonical Code Mode post-preprocessing schema for `sqlite_generate_series`. */
+export const GenerateSeriesCodeModePostPreprocessSchema =
   GenerateSeriesSchema.extend({
     start: z
       .preprocess(
@@ -371,8 +376,15 @@ export const GenerateSeriesCodeModeValidationSchema = z.preprocess(
     maxRows: seriesLimitCodeModeField.describe("Alias for limit"),
     max: seriesLimitCodeModeField.describe("Alias for limit"),
     count: seriesLimitCodeModeField.describe("Alias for limit"),
-  }).strict(),
-);
+  }).strict();
+
+/** Code Mode handler validation schema for `sqlite_generate_series`. */
+export const GenerateSeriesCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessGenerateSeriesInput,
+    INVALID_GENERATE_SERIES_INPUT,
+    GenerateSeriesCodeModePostPreprocessSchema,
+  );
 
 export type GenerateSeriesInput = z.infer<
   typeof GenerateSeriesValidationSchema

@@ -846,6 +846,185 @@ describe("Schema Tools Part 7 (Generate Series & Create View MCP Contract)", () 
     expect(cmViewSwap.success).toBe(true);
     expect(cmViewSwap.sql).toContain('"temp"."cm_swapped_view"');
   });
+
+  it("should reject blank canonical overrides, cyclic containers, forbidden own keys, and sentinel symbol leaks without regressions", async () => {
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["start"] = cyclicObj;
+    cyclicObj["viewName"] = cyclicObj;
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("start", cyclicMap);
+    const sparseArr = new Array<unknown>(2);
+    const nonEnumCtor: Record<string, unknown> = {
+      start: 1,
+      stop: 5,
+      viewName: "v_ctor",
+      selectQuery: "SELECT 1",
+    };
+    Object.defineProperty(nonEnumCtor, "constructor", { value: "bad" });
+    const nonEnumProto: Record<string, unknown> = {
+      start: 1,
+      stop: 5,
+      viewName: "v_proto",
+      selectQuery: "SELECT 1",
+    };
+    Object.defineProperty(nonEnumProto, "prototype", { value: "bad" });
+    const enumCtor: Record<string, unknown> = {
+      start: 1,
+      stop: 5,
+      viewName: "v_ector",
+      selectQuery: "SELECT 1",
+      constructor: "bad",
+    };
+    const enumProto: Record<string, unknown> = {
+      start: 1,
+      stop: 5,
+      viewName: "v_eproto",
+      selectQuery: "SELECT 1",
+      prototype: "bad",
+    };
+    const spoofedMap = Object.create({
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["start", 1];
+      },
+    }) as unknown;
+    const spoofedSet = Object.create({
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield 1;
+      },
+    }) as unknown;
+
+    const seriesDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_generate_series");
+    const viewDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_create_view");
+
+    for (const badInput of [
+      null,
+      undefined,
+      new Date(),
+      /regex/,
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(4),
+      new Error("boom"),
+      new URL("https://example.com"),
+      Object.create({ start: 1, stop: 5, viewName: "v_o", selectQuery: "SELECT 1" }),
+      cyclicArr,
+      cyclicObj,
+      cyclicSet,
+      cyclicMap,
+      { start: cyclicArr, viewName: cyclicArr, selectQuery: "SELECT 1" },
+      { start: cyclicSet, viewName: "v_cs", selectQuery: cyclicSet },
+      sparseArr,
+      nonEnumCtor,
+      nonEnumProto,
+      enumCtor,
+      enumProto,
+      spoofedMap,
+      spoofedSet,
+      { start: Number.NaN, stop: 5, viewName: Number.NaN, selectQuery: "SELECT 1" },
+      {
+        start: Number.POSITIVE_INFINITY,
+        stop: 5,
+        viewName: "v_inf",
+        selectQuery: Number.POSITIVE_INFINITY,
+      },
+      { start: { nested: Number.NaN }, viewName: { nested: Number.NaN } },
+    ]) {
+      for (const toolName of ["sqlite_generate_series", "sqlite_create_view"]) {
+        const directRes = (await directTools.get(toolName)?.(badInput)) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+
+      for (const schema of [
+        GenerateSeriesValidationSchema,
+        GenerateSeriesCodeModeValidationSchema,
+        CreateViewValidationSchema,
+        CreateViewCodeModeValidationSchema,
+      ]) {
+        const parsed = schema.safeParse(badInput);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(
+            parsed.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+
+      for (const def of [seriesDef, viewDef]) {
+        const cmRes = (await def?.handler(badInput, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string; error?: string };
+        expect(cmRes.success).toBe(false);
+        expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(cmRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Blank canonical overrides and conflicting blank aliases must fail Direct MCP validation
+    const blankCreateViewOverrides: Record<string, unknown>[] = [
+      { viewName: "", view: "v_blank_canon", selectQuery: "SELECT 1" },
+      { viewName: "   ", view: "v_blank_canon", selectQuery: "SELECT 1" },
+      { viewName: '""', view: "v_blank_canon", selectQuery: "SELECT 1" },
+      { viewName: "v_ok", schema: "", db: "main", selectQuery: "SELECT 1" },
+      { viewName: "v_ok", schema: "   ", db: "main", selectQuery: "SELECT 1" },
+      { viewName: "v_ok", schema: '""', db: "main", selectQuery: "SELECT 1" },
+      { viewName: "v_ok", db: "", database: "main", selectQuery: "SELECT 1" },
+      { viewName: "v_ok", alias: "", db: "main", selectQuery: "SELECT 1" },
+      { viewName: "v_ok", selectQuery: "", sql: "SELECT 1" },
+      { viewName: "v_ok", selectQuery: "   ", query: "SELECT 1" },
+      { viewName: "v_ok", selectQuery: "SELECT 1", view: '""' },
+    ];
+    for (const blankArgs of blankCreateViewOverrides) {
+      const mcpRes = await callMcp("sqlite_create_view", blankArgs);
+      expect(mcpRes["success"], `create_view ${JSON.stringify(blankArgs)}`).toBe(
+        false,
+      );
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+      expect(CreateViewValidationSchema.safeParse(blankArgs).success).toBe(
+        false,
+      );
+    }
+
+    // Populated canonical fields still prune whitespace-only aliases cleanly
+    const validBlankAlias = await callMcp("sqlite_create_view", {
+      viewName: "v_populated_canon_ok",
+      view: "",
+      schema: "main",
+      db: "   ",
+      selectQuery: "SELECT 1 AS ok",
+      sql: "  ",
+    });
+    expect(validBlankAlias["success"]).toBe(true);
+
+    // Direct MCP normalizes -0 on generate_series and rejects step: -0
+    expect(
+      await callMcp("sqlite_generate_series", { start: -0, stop: -0 }),
+    ).toMatchObject({ success: true, count: 1, values: [0] });
+    expect(
+      (
+        await callMcp("sqlite_generate_series", {
+          start: 1,
+          stop: 5,
+          step: -0,
+        })
+      )["code"],
+    ).toBe("VALIDATION_ERROR");
+  });
 });
 
 describe.each<BackendKind>(["native", "wasm"])(

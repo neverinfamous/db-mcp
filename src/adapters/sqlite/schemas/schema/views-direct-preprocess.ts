@@ -1,10 +1,11 @@
-import { resolveAliasesMoved } from "../../types.js";
 import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
 import {
   hasDeepDirtySchemaValue,
+  hasForbiddenSchemaOwnKeys,
+  resolveDirectAliasesMoved,
   stripNullFields,
 } from "./tables-direct-preprocess.js";
 import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
@@ -33,6 +34,7 @@ function normalizeDirectPlainInput(
   if (
     !isPlainZeroArgObject(val) ||
     !isRecord(val) ||
+    hasForbiddenSchemaOwnKeys(val) ||
     hasDeepDirtySchemaValue(val, false)
   ) {
     return invalidSymbol;
@@ -40,13 +42,7 @@ function normalizeDirectPlainInput(
   const clean = copySafeOwnProps(val);
   stripNullFields(clean, nullableFields);
   stripBlanks?.(clean);
-  const resolved = resolveAliasesMoved(clean, aliasMap);
-  if (!isRecord(resolved)) {
-    return invalidSymbol;
-  }
-  const rec = copySafeOwnProps(resolved);
-  stripBlanks?.(rec);
-  return rec;
+  return resolveDirectAliasesMoved(clean, aliasMap);
 }
 
 const CREATE_VIEW_DIRECT_ALIAS_MAP: Record<string, string> = {
@@ -102,8 +98,9 @@ const stripBlankCreateViewAliases = (rec: Record<string, unknown>): void => {
 /**
  * Direct MCP preprocessor for `sqlite_create_view`:
  * Accepts clean plain objects only, rejects containers, non-plain prototypes,
- * Symbols, own `__proto__`, and undocumented snake_case aliases, and resolves
- * documented registration aliases literally without boolean coercions.
+ * Symbols, own `__proto__`/`constructor`/`prototype` keys, cycles, sparse arrays,
+ * non-finite/BigInt numbers, and undocumented snake_case aliases, and resolves
+ * documented registration aliases literally without blank canonical overrides or boolean coercions.
  */
 export function preprocessCreateViewDirectParams(val: unknown): unknown {
   return normalizeDirectPlainInput(
@@ -314,7 +311,8 @@ const GENERATE_SERIES_DIRECT_NULLABLE_FIELDS = [
 /**
  * Direct MCP preprocessor for `sqlite_generate_series`:
  * Accepts clean plain objects only, rejects containers, non-plain prototypes,
- * Symbols, own `__proto__`, and undocumented snake_case aliases, normalizes
+ * Symbols, own `__proto__`/`constructor`/`prototype` keys, cycles, sparse arrays,
+ * non-finite/BigInt numbers, and undocumented snake_case aliases, normalizes
  * negative zero (`-0`), and resolves documented registration aliases literally
  * without string/BigInt coercions.
  */
@@ -322,6 +320,7 @@ export function preprocessGenerateSeriesDirectParams(val: unknown): unknown {
   if (
     !isPlainZeroArgObject(val) ||
     !isRecord(val) ||
+    hasForbiddenSchemaOwnKeys(val) ||
     hasDeepDirtySchemaValue(val, false)
   ) {
     return INVALID_GENERATE_SERIES_INPUT;
@@ -334,9 +333,5 @@ export function preprocessGenerateSeriesDirectParams(val: unknown): unknown {
       clean[key] = 0;
     }
   }
-  const resolved = resolveAliasesMoved(clean, GENERATE_SERIES_DIRECT_ALIAS_MAP);
-  if (!isRecord(resolved)) {
-    return INVALID_GENERATE_SERIES_INPUT;
-  }
-  return copySafeOwnProps(resolved);
+  return resolveDirectAliasesMoved(clean, GENERATE_SERIES_DIRECT_ALIAS_MAP);
 }

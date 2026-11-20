@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  buildValidatedPreprocessSchema,
+  rejectBlankStringChecks,
+  type SchemaBlankStringCheck,
+} from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { coerceNullDecimalNumber } from "./tables-manage.js";
 import {
@@ -11,6 +16,7 @@ import {
   preprocessListViewsInput,
 } from "./views-preprocess.js";
 import {
+  INVALID_CREATE_VIEW_INPUT,
   preprocessCreateViewDirectParams,
   preprocessDropViewDirectParams,
   preprocessListViewsDirectParams,
@@ -124,47 +130,86 @@ export const CreateViewSchema = z
   })
   .strict();
 
+const CREATE_VIEW_STRING_CHECKS: readonly SchemaBlankStringCheck[] = [
+  {
+    keys: ["viewName", "view", "name", "tableName", "table", "tbl"],
+    message: "Invalid view name: View name cannot be empty",
+  },
+  {
+    keys: ["schema", "database", "db", "alias"],
+    message: "Invalid schema name: Schema name cannot be empty",
+  },
+  {
+    keys: ["selectQuery", "query", "sql", "select"],
+    message: "View definition cannot be empty",
+  },
+];
+
+function rejectBlankCreateViewIdentifiers(
+  data: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void {
+  rejectBlankStringChecks(data, ctx, CREATE_VIEW_STRING_CHECKS);
+}
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_create_view`. */
+export const CreateViewDirectPostPreprocessSchema = CreateViewSchema.extend({
+  viewName: z
+    .string()
+    .min(1, "Invalid view name: View name cannot be empty")
+    .describe("Name of the view"),
+  selectQuery: z
+    .string()
+    .min(1, "View definition cannot be empty")
+    .describe("SELECT query for view definition"),
+  replace: z
+    .preprocess(nullToUndefined, z.boolean().optional().default(false))
+    .describe("Whether to replace the view if it already exists"),
+  ifNotExists: z
+    .preprocess(nullToUndefined, z.boolean().optional().default(false))
+    .describe("Whether to use IF NOT EXISTS when creating the view"),
+  temporary: z
+    .preprocess(nullToUndefined, z.boolean().optional().default(false))
+    .describe("Whether to create a temporary view"),
+})
+  .strict()
+  .superRefine(rejectBlankCreateViewIdentifiers);
+
 /** Direct MCP handler validation schema for `sqlite_create_view`. */
-export const CreateViewValidationSchema = z.preprocess(
+export const CreateViewValidationSchema = buildValidatedPreprocessSchema(
   preprocessCreateViewDirectParams,
-  CreateViewSchema.extend({
-    viewName: z.string().describe("Name of the view"),
-    selectQuery: z.string().describe("SELECT query for view definition"),
-    replace: z
-      .preprocess(nullToUndefined, z.boolean().optional().default(false))
-      .describe("Whether to replace the view if it already exists"),
-    ifNotExists: z
-      .preprocess(nullToUndefined, z.boolean().optional().default(false))
-      .describe("Whether to use IF NOT EXISTS when creating the view"),
-    temporary: z
-      .preprocess(nullToUndefined, z.boolean().optional().default(false))
-      .describe("Whether to create a temporary view"),
-  }).strict(),
+  INVALID_CREATE_VIEW_INPUT,
+  CreateViewDirectPostPreprocessSchema,
 );
 
+/** Canonical Code Mode post-preprocessing schema for `sqlite_create_view`. */
+export const CreateViewCodeModePostPreprocessSchema = CreateViewSchema.extend({
+  viewName: z.string().describe("Name of the view"),
+  selectQuery: z.string().describe("SELECT query for view definition"),
+  replace: z
+    .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
+    .describe("Whether to replace the view if it already exists"),
+  orReplace: z
+    .preprocess(coerceNullBoolean, z.boolean().optional())
+    .describe("Alias for replace"),
+  ifNotExists: z
+    .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
+    .describe("Whether to use IF NOT EXISTS when creating the view"),
+  temporary: z
+    .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
+    .describe("Whether to create a temporary view"),
+  temp: z
+    .preprocess(coerceNullBoolean, z.boolean().optional())
+    .describe("Alias for temporary"),
+}).strict();
+
 /** Code Mode handler validation schema for `sqlite_create_view`. */
-export const CreateViewCodeModeValidationSchema = z.preprocess(
-  preprocessCreateViewInput,
-  CreateViewSchema.extend({
-    viewName: z.string().describe("Name of the view"),
-    selectQuery: z.string().describe("SELECT query for view definition"),
-    replace: z
-      .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
-      .describe("Whether to replace the view if it already exists"),
-    orReplace: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Alias for replace"),
-    ifNotExists: z
-      .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
-      .describe("Whether to use IF NOT EXISTS when creating the view"),
-    temporary: z
-      .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
-      .describe("Whether to create a temporary view"),
-    temp: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Alias for temporary"),
-  }).strict(),
-);
+export const CreateViewCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessCreateViewInput,
+    INVALID_CREATE_VIEW_INPUT,
+    CreateViewCodeModePostPreprocessSchema,
+  );
 
 // [INVARIANT] Keep registration schemas as top-level ZodObjects (.strict())
 // without top-level z.preprocess, field-level .default(...), or Code Mode coercers
