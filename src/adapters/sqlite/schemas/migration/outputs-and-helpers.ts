@@ -48,7 +48,7 @@ export const coerceNumber = (val: unknown): unknown => {
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
-    if (trimmed === "") return undefined;
+    if (trimmed === "") return val;
     if (/^[-+]?(?:0[xXbBoO]|Infinity)/i.test(trimmed)) return val;
     const num = Number(trimmed);
     return Number.isFinite(num) ? (num === 0 ? 0 : num) : val;

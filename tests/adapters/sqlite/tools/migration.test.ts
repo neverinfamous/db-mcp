@@ -1774,6 +1774,26 @@ describe("Migration Tools", () => {
         value: { polluted: true },
         enumerable: true,
       });
+      const nonEnumCtorApply: Record<string, unknown> = {
+        version: "1.0.2-ctor",
+        sql: "CREATE TABLE t_ctor (id INT);",
+      };
+      Object.defineProperty(nonEnumCtorApply, "constructor", {
+        value: { polluted: true },
+        enumerable: false,
+      });
+      const inheritedApply = Object.assign(
+        Object.create({ inherited: true }) as Record<string, unknown>,
+        {
+          version: "1.0.2-inh",
+          sql: "CREATE TABLE t_inh (id INT);",
+        },
+      );
+      const cyclicApply: Record<string, unknown> = {
+        version: "1.0.2-cyc",
+        sql: "CREATE TABLE t_cyc (id INT);",
+      };
+      cyclicApply["extra"] = cyclicApply;
 
       for (const badDirectApply of [
         { version: "1.0.2-a", upSql: "CREATE TABLE t_a (id INT);" },
@@ -1783,6 +1803,7 @@ describe("Migration Tools", () => {
         { version: "1.0.2-e", sql: null, migrationSql: "CREATE TABLE t_e (id INT);" },
         { version: "1.0.2-f", sql: "CREATE TABLE t_f (id INT);", appliedAt: new Date() },
         new Date(),
+        new WeakSet(),
         new Set(["1.0.2"]),
         new Map([["version", "1.0.2"], ["sql", "CREATE TABLE t_g (id INT);"]]),
         ["1.0.2"],
@@ -1790,12 +1811,16 @@ describe("Migration Tools", () => {
         undefined,
         symApply,
         protoApply,
+        nonEnumCtorApply,
+        inheritedApply,
+        cyclicApply,
       ]) {
         const err = (await tools.get("sqlite_migration_apply")?.(
           badDirectApply,
-        )) as { success: boolean; code: string };
+        )) as { success: boolean; code: string; error: string };
         expect(err.success).toBe(false);
         expect(err.code).toBe("VALIDATION_ERROR");
+        expect(err.error).not.toContain("received symbol");
       }
 
       const symRb: Record<PropertyKey, unknown> = {
@@ -1807,6 +1832,17 @@ describe("Migration Tools", () => {
         value: { polluted: true },
         enumerable: true,
       });
+      const nonEnumCtorRb: Record<string, unknown> = { id: 1 };
+      Object.defineProperty(nonEnumCtorRb, "constructor", {
+        value: { polluted: true },
+        enumerable: false,
+      });
+      const inheritedRb = Object.assign(
+        Object.create({ inherited: true }) as Record<string, unknown>,
+        { id: 1 },
+      );
+      const cyclicRb: Record<string, unknown> = { id: 1 };
+      cyclicRb["extra"] = cyclicRb;
 
       for (const badDirectRb of [
         { migrationId: 1 },
@@ -1824,6 +1860,7 @@ describe("Migration Tools", () => {
         { version: "1.0.0-cm-apply", dryRun: "'true'" },
         { version: new Set(["1.0.0-cm-apply"]) },
         new Date(),
+        new WeakSet(),
         new Set([{ id: 1 }]),
         new Map([["id", 1]]),
         [1],
@@ -1831,15 +1868,87 @@ describe("Migration Tools", () => {
         undefined,
         symRb,
         protoRb,
+        nonEnumCtorRb,
+        inheritedRb,
+        cyclicRb,
       ]) {
         const err = (await tools.get("sqlite_migration_rollback")?.(
           badDirectRb,
-        )) as { success: boolean; code: string };
+        )) as { success: boolean; code: string; error: string };
         expect(err.success).toBe(false);
         expect(err.code).toBe("VALIDATION_ERROR");
+        expect(err.error).not.toContain("received symbol");
       }
 
-      // Schema exports validate Direct MCP vs Code Mode split cleanly
+      // Code Mode rejects dirty Set/Map containers, prototype-spoofed/dirty Dates, and blank canonical overrides without leaking "received symbol"
+      const dirtyRbSet = new Set([{ id: 1 }]);
+      Object.defineProperty(dirtyRbSet, "__proto__", {
+        value: {},
+        enumerable: false,
+      });
+      const dirtyRbMap = new Map<string, unknown>([["id", 1]]);
+      Object.defineProperty(dirtyRbMap, "constructor", {
+        value: {},
+        enumerable: false,
+      });
+      const protoSpoofDate = Object.assign(
+        Object.create({ [Symbol.toStringTag]: "Date" }) as Record<
+          string,
+          unknown
+        >,
+        { getTime: () => 0 },
+      );
+      const dirtyDate = Object.assign(new Date("2026-06-01T00:00:00Z"), {
+        extra: 1,
+      });
+
+      for (const badCmApply of [
+        new WeakSet(),
+        new Set([new WeakSet()]),
+        {
+          version: "1.0.2-proto-date",
+          sql: "CREATE TABLE t_pdate (id INT);",
+          appliedAt: protoSpoofDate,
+        },
+        {
+          version: "1.0.2-dirty-date",
+          sql: "CREATE TABLE t_ddate (id INT);",
+          appliedAt: dirtyDate,
+        },
+        {
+          version: "1.0.2-blank-sql",
+          sql: "",
+          upSql: "CREATE TABLE t_bsql (id INT);",
+        },
+      ]) {
+        const err = (await codeModeTools.get("sqlite_migration_apply")?.(
+          badCmApply,
+        )) as { success: boolean; code: string; error: string };
+        expect(err.success).toBe(false);
+        expect(err.code).toBe("VALIDATION_ERROR");
+        expect(err.error).not.toContain("received symbol");
+      }
+
+      for (const badCmRb of [
+        dirtyRbSet,
+        dirtyRbMap,
+        new WeakSet(),
+        new Set([new WeakSet()]),
+        { id: "", version: "1.0.0-cm-apply" },
+        { id: "   ", version: "1.0.0-cm-apply" },
+        { id: "", migrationId: cmApply1.record.id },
+        { version: "", migrationId: cmApply1.record.id },
+        { dryRun: "", dry_run: true, version: "1.0.0-cm-apply" },
+      ]) {
+        const err = (await codeModeTools.get("sqlite_migration_rollback")?.(
+          badCmRb,
+        )) as { success: boolean; code: string; error: string };
+        expect(err.success).toBe(false);
+        expect(err.code).toBe("VALIDATION_ERROR");
+        expect(err.error).not.toContain("received symbol");
+      }
+
+      // Schema exports validate Direct MCP vs Code Mode split cleanly without leaking "received symbol"
       expect(() =>
         MigrationApplyValidationSchema.parse({
           version: "1.0.3",
@@ -1855,6 +1964,24 @@ describe("Migration Tools", () => {
       expect(() =>
         MigrationRollbackValidationSchema.parse({ id: "1" }),
       ).toThrow();
+      const rbDirectWeakSet = MigrationRollbackValidationSchema.safeParse(
+        new WeakSet(),
+      );
+      expect(rbDirectWeakSet.success).toBe(false);
+      if (!rbDirectWeakSet.success) {
+        expect(rbDirectWeakSet.error.issues[0]?.message).not.toContain(
+          "received symbol",
+        );
+      }
+      const rbCmWeakSet = MigrationRollbackCodeModeValidationSchema.safeParse(
+        new WeakSet(),
+      );
+      expect(rbCmWeakSet.success).toBe(false);
+      if (!rbCmWeakSet.success) {
+        expect(rbCmWeakSet.error.issues[0]?.message).not.toContain(
+          "received symbol",
+        );
+      }
       expect(
         MigrationRollbackCodeModeValidationSchema.parse({
           migration_id: "1",

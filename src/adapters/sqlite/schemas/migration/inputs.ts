@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { hasExtraContainerProperties } from "../../../../utils/type-guards.js";
 import {
   coerceBoolean,
   coerceNumber,
@@ -9,6 +10,7 @@ import {
   FORBIDDEN_MIGRATION_OWN_KEYS,
   INVALID_MIGRATION_CODE_MODE_INPUT,
   INVALID_MIGRATION_RECORD_DIRECT_INPUT,
+  INVALID_MIGRATION_ROLLBACK_DIRECT_INPUT,
   defineCleanMigrationProperty,
   directMigrationNullToUndefined,
   hasForbiddenMigrationOwnKeys,
@@ -112,31 +114,25 @@ export function normalizeMigrationRecordInput(val: unknown): unknown {
     }
   }
   const rawAppliedAt = out["appliedAt"];
-  if (rawAppliedAt instanceof Date) {
-    defineCleanMigrationProperty(
-      out,
-      "appliedAt",
-      Number.isNaN(rawAppliedAt.getTime())
-        ? "Invalid Date"
-        : rawAppliedAt.toISOString(),
-    );
-  } else if (
+  if (
     typeof rawAppliedAt === "object" &&
     rawAppliedAt !== null &&
     !hasForbiddenMigrationOwnKeys(rawAppliedAt) &&
-    Object.prototype.toString.call(rawAppliedAt) === "[object Date]"
+    !hasExtraContainerProperties(rawAppliedAt, false) &&
+    (rawAppliedAt instanceof Date ||
+      Object.prototype.toString.call(rawAppliedAt) === "[object Date]")
   ) {
-    const getTimeFn: unknown = Reflect.get(rawAppliedAt, "getTime");
-    const ms: unknown =
-      typeof getTimeFn === "function"
-        ? Reflect.apply(getTimeFn, rawAppliedAt, [])
-        : NaN;
-    const d = typeof ms === "number" ? new Date(ms) : new Date(NaN);
-    defineCleanMigrationProperty(
-      out,
-      "appliedAt",
-      Number.isNaN(d.getTime()) ? "Invalid Date" : d.toISOString(),
-    );
+    try {
+      const ms = Date.prototype.getTime.call(rawAppliedAt);
+      const d = new Date(ms);
+      defineCleanMigrationProperty(
+        out,
+        "appliedAt",
+        Number.isNaN(d.getTime()) ? "Invalid Date" : d.toISOString(),
+      );
+    } catch {
+      // Leave prototype-spoofed Date objects untouched so Zod rejects them cleanly
+    }
   }
   return out;
 }
@@ -324,8 +320,9 @@ const MigrationRollbackDirectPostPreprocessSchema = z
   .superRefine(refineMigrationRollback);
 
 /** Direct MCP handler-side validation schema for `sqlite_migration_rollback`. */
-export const MigrationRollbackValidationSchema = z.preprocess(
+export const MigrationRollbackValidationSchema = buildValidatedPreprocessSchema(
   preprocessMigrationRollbackDirectInput,
+  INVALID_MIGRATION_ROLLBACK_DIRECT_INPUT,
   MigrationRollbackDirectPostPreprocessSchema,
 );
 
@@ -346,11 +343,13 @@ const MigrationRollbackCodeModeBaseSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_migration_rollback`. */
-export const MigrationRollbackCodeModeValidationSchema = z.preprocess(
-  (val: unknown) =>
-    normalizeMigrationRollbackInput(unwrapMigrationCodeModeContainer(val)),
-  MigrationRollbackCodeModeBaseSchema.superRefine(refineMigrationRollback),
-);
+export const MigrationRollbackCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val: unknown) =>
+      normalizeMigrationRollbackInput(unwrapMigrationCodeModeContainer(val)),
+    INVALID_MIGRATION_CODE_MODE_INPUT,
+    MigrationRollbackCodeModeBaseSchema.superRefine(refineMigrationRollback),
+  );
 
 // =============================================================================
 // Types
