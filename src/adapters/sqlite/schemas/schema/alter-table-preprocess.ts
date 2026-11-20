@@ -14,6 +14,7 @@ import {
   stripBlankTableAliases,
   stripNullFields,
 } from "./tables-preprocess.js";
+import { hasForbiddenSchemaOwnKeys } from "./tables-direct-preprocess.js";
 import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
 import { unwrapManageTableFields } from "./tables-manage-preprocess.js";
 import {
@@ -108,9 +109,11 @@ export const normalizeOperation = (val: unknown): unknown => {
 export const normalizeNullAlterOperation = (val: unknown): unknown =>
   val === null ? undefined : normalizeOperation(val);
 
-const hasOwnProto = (val: object): boolean =>
-  Object.hasOwn(val, "__proto__") ||
-  Object.getOwnPropertyNames(val).includes("__proto__");
+const FORBIDDEN_MAP_KEYS = new Set<string>([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
 
 function hasDirtyTopLevelAlterContainer(val: unknown): boolean {
   if (val === null || val === undefined || typeof val !== "object") {
@@ -119,7 +122,7 @@ function hasDirtyTopLevelAlterContainer(val: unknown): boolean {
   if (isNonPlainObject(val)) {
     return true;
   }
-  if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
+  if (hasForbiddenSchemaOwnKeys(val)) {
     return true;
   }
   if (Array.isArray(val)) {
@@ -137,12 +140,7 @@ function hasDirtyTopLevelAlterContainer(val: unknown): boolean {
         return true;
       }
       const key: unknown = entry[0];
-      if (
-        typeof key === "symbol" ||
-        typeof key === "function" ||
-        (typeof key === "object" && key !== null) ||
-        key === "__proto__"
-      ) {
+      if (typeof key !== "string" || FORBIDDEN_MAP_KEYS.has(key)) {
         return true;
       }
     }
@@ -151,7 +149,16 @@ function hasDirtyTopLevelAlterContainer(val: unknown): boolean {
   return !isPlainZeroArgObject(val);
 }
 
-export const unwrapAlterTableParams = (val: unknown): unknown => {
+export const unwrapAlterTableParams = (
+  val: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+): unknown => {
+  if (val !== null && typeof val === "object") {
+    if (seen.has(val)) {
+      return INVALID_ALTER_TABLE_INPUT;
+    }
+    seen.add(val);
+  }
   if (isMapLike(val)) {
     return mapToRecord(val);
   }
@@ -168,6 +175,9 @@ export const unwrapAlterTableParams = (val: unknown): unknown => {
     "table" in val
   ) {
     const tVal = val["table"];
+    if (tVal !== null && typeof tVal === "object" && seen.has(tVal)) {
+      return INVALID_ALTER_TABLE_INPUT;
+    }
     if (isMapLike(tVal)) {
       if (hasDirtyTopLevelAlterContainer(tVal)) return INVALID_ALTER_TABLE_INPUT;
       return mapToRecord(tVal);
@@ -184,6 +194,9 @@ export const unwrapAlterTableParams = (val: unknown): unknown => {
     if (tupleArr.length === 0) return {};
     if (tupleArr.length === 1) {
       const single = tupleArr[0];
+      if (single !== null && typeof single === "object" && seen.has(single)) {
+        return INVALID_ALTER_TABLE_INPUT;
+      }
       if (isMapLike(single)) {
         if (hasDirtyTopLevelAlterContainer(single)) {
           return INVALID_ALTER_TABLE_INPUT;
@@ -194,7 +207,7 @@ export const unwrapAlterTableParams = (val: unknown): unknown => {
         if (hasDirtyTopLevelAlterContainer(single)) {
           return INVALID_ALTER_TABLE_INPUT;
         }
-        return unwrapAlterTableParams(single);
+        return unwrapAlterTableParams(single, seen);
       }
       if (isPlainZeroArgObject(single)) return single;
       if (typeof single === "object" && single !== null) {
@@ -204,10 +217,11 @@ export const unwrapAlterTableParams = (val: unknown): unknown => {
     }
     const last = tupleArr[tupleArr.length - 1];
     if (
-      isRecord(last) &&
-      !isSetLike(last) &&
-      !isNonPlainObject(last) &&
-      (hasDirtyTopLevelAlterContainer(last) || hasDirtyAlterTableNode(last, true))
+      (isMapLike(last) && hasDirtyTopLevelAlterContainer(last)) ||
+      (isRecord(last) &&
+        !isSetLike(last) &&
+        !isNonPlainObject(last) &&
+        (hasDirtyTopLevelAlterContainer(last) || hasDirtyAlterTableNode(last, true)))
     ) {
       return INVALID_ALTER_TABLE_INPUT;
     }

@@ -868,6 +868,216 @@ describe("Schema Tools Part 6 (List Constraints & Alter Table MCP Contract)", ()
     expect(cmAlterAdd.success).toBe(true);
     expect(cmAlterAdd.sql).toContain("NOT NULL DEFAULT 'hello'");
   });
+
+  it("should reject blank canonical overrides, cyclic containers, forbidden own keys, and sentinel symbol leaks without regressions", async () => {
+    const callMcp = async (
+      name: string,
+      args: Record<string, unknown>,
+    ): Promise<Record<string, unknown>> =>
+      extractToolPayload(await client.callTool({ name, arguments: args }));
+
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["table"] = cyclicObj;
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("table", cyclicMap);
+    const sparseArr = new Array<unknown>(2);
+    const nonEnumCtor: Record<string, unknown> = {
+      table: "member_scores",
+      operation: "drop_column",
+      column: "qty",
+    };
+    Object.defineProperty(nonEnumCtor, "constructor", { value: "bad" });
+    const nonEnumProto: Record<string, unknown> = {
+      table: "member_scores",
+      operation: "drop_column",
+      column: "qty",
+    };
+    Object.defineProperty(nonEnumProto, "prototype", { value: "bad" });
+    const enumCtor: Record<string, unknown> = {
+      table: "member_scores",
+      operation: "drop_column",
+      column: "qty",
+      constructor: "bad",
+    };
+    const enumProto: Record<string, unknown> = {
+      table: "member_scores",
+      operation: "drop_column",
+      column: "qty",
+      prototype: "bad",
+    };
+    const spoofedMap = Object.create({
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["table", "member_scores"];
+      },
+    }) as unknown;
+    const spoofedSet = Object.create({
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield "member_scores";
+      },
+    }) as unknown;
+
+    const lcDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_list_constraints");
+    const alterDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_alter_table");
+
+    for (const badInput of [
+      null,
+      undefined,
+      new Date(),
+      /regex/,
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(4),
+      cyclicArr,
+      cyclicObj,
+      cyclicSet,
+      cyclicMap,
+      { table: cyclicArr },
+      { table: cyclicSet },
+      sparseArr,
+      nonEnumCtor,
+      nonEnumProto,
+      enumCtor,
+      enumProto,
+      spoofedMap,
+      spoofedSet,
+      { table: Number.NaN },
+      { table: Number.POSITIVE_INFINITY },
+      { table: 1n },
+      { table: { nested: Number.NaN } },
+      {
+        table: "member_scores",
+        operation: "add_column",
+        column: "x",
+        type: "TEXT",
+        defaultValue: { constructor: "bad" },
+      },
+      {
+        table: "member_scores",
+        operation: "add_column",
+        column: "x",
+        type: "TEXT",
+        defaultValue: { prototype: "bad" },
+      },
+    ]) {
+      for (const toolName of ["sqlite_list_constraints", "sqlite_alter_table"]) {
+        const directRes = (await directTools.get(toolName)?.(badInput)) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+
+      for (const schema of [
+        ListConstraintsValidationSchema,
+        AlterTableValidationSchema,
+        ListConstraintsCodeModeValidationSchema,
+        AlterTableCodeModeValidationSchema,
+      ]) {
+        const parsed = schema.safeParse(badInput);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(
+            parsed.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+
+      for (const def of [lcDef, alterDef]) {
+        const cmRes = (await def?.handler(badInput, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string; error?: string };
+        expect(cmRes.success).toBe(false);
+        expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(cmRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Blank canonical overrides and conflicting blank aliases must fail Direct MCP validation
+    const blankLcOverrides: Record<string, unknown>[] = [
+      { table: "" },
+      { table: "   " },
+      { table: '""' },
+      { table: "", tableName: "member_scores" },
+      { table: "   ", tableName: "member_scores" },
+      { table: '""', tableName: "member_scores" },
+      { table: "member_scores", schema: "" },
+      { table: "member_scores", schema: "   " },
+      { table: "member_scores", schema: '""' },
+      { table: "member_scores", schema: "", database: "main" },
+      { table: "member_scores", schema: "   ", database: "main" },
+      { table: "member_scores", schema: '""', database: "main" },
+      { table: "member_scores", db: "", database: "main" },
+      { table: "member_scores", alias: "", db: "main" },
+    ];
+    for (const blankArgs of blankLcOverrides) {
+      const mcpRes = await callMcp("sqlite_list_constraints", blankArgs);
+      expect(mcpRes["success"], `list_constraints ${JSON.stringify(blankArgs)}`).toBe(false);
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+      expect(ListConstraintsValidationSchema.safeParse(blankArgs).success).toBe(false);
+    }
+
+    const blankAlterOverrides: Record<string, unknown>[] = [
+      { table: "", tableName: "member_scores", operation: "drop_column", column: "qty" },
+      { table: "   ", tableName: "member_scores", operation: "drop_column", column: "qty" },
+      { table: '""', tableName: "member_scores", operation: "drop_column", column: "qty" },
+      { table: "member_scores", schema: "", database: "main", operation: "drop_column", column: "qty" },
+      { table: "member_scores", schema: '""', database: "main", operation: "drop_column", column: "qty" },
+      { table: "member_scores", db: "", database: "main", operation: "drop_column", column: "qty" },
+      { table: "member_scores", operation: "", op: "drop_column", column: "qty" },
+      { table: "member_scores", op: "", action: "drop_column", column: "qty" },
+      { table: "member_scores", operation: "add_column", column: "", col: "c1", type: "TEXT" },
+      { table: "member_scores", operation: "add_column", column: '""', col: "c1", type: "TEXT" },
+      { table: "member_scores", operation: "add_column", column: "c1", type: "", dataType: "TEXT" },
+      { table: "member_scores", operation: "add_column", column: "c1", type: "   ", dataType: "TEXT" },
+      { table: "member_scores", operation: "rename_column", column: "qty", newName: "", to: "qty2" },
+      { table: "member_scores", operation: "rename_column", column: "qty", newName: '""', to: "qty2" },
+    ];
+    for (const blankArgs of blankAlterOverrides) {
+      const mcpRes = await callMcp("sqlite_alter_table", blankArgs);
+      expect(mcpRes["success"], `alter_table ${JSON.stringify(blankArgs)}`).toBe(false);
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+      expect(AlterTableValidationSchema.safeParse(blankArgs).success).toBe(false);
+    }
+
+    // Valid canonical + blank alias still passes, and empty string defaultValue wins over fallback alias
+    const validBlankAliasLc = await callMcp("sqlite_list_constraints", {
+      table: "member_scores",
+      tableName: "",
+      schema: "main",
+      database: "",
+    });
+    expect(validBlankAliasLc["success"]).toBe(true);
+
+    const validBlankAliasAlter = await callMcp("sqlite_alter_table", {
+      table: "simple_ref",
+      tableName: "",
+      operation: "add_column",
+      column: "empty_def_col",
+      col: "",
+      type: "TEXT",
+      dataType: "",
+      defaultValue: "",
+      default: "fallback",
+      schema: "main",
+      database: "",
+    });
+    expect(validBlankAliasAlter["success"]).toBe(true);
+    expect(String(validBlankAliasAlter["sql"])).toContain("DEFAULT ''");
+    expect(String(validBlankAliasAlter["sql"])).not.toContain("fallback");
+  });
 });
 
 describe.each<BackendKind>(["native", "wasm"])(

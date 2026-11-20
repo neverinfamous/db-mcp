@@ -1,4 +1,3 @@
-import { resolveAliasesMoved } from "../../types.js";
 import {
   isPlainZeroArgObject,
   isRecord,
@@ -6,6 +5,8 @@ import {
 import {
   hasDeepDirtySchemaValue,
   hasDirtyDefaultValue,
+  hasForbiddenSchemaOwnKeys,
+  resolveDirectAliasesMoved,
   stripNullFields,
 } from "./tables-direct-preprocess.js";
 import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
@@ -18,23 +19,28 @@ export const INVALID_ALTER_TABLE_INPUT = Symbol.for(
   "db-mcp.invalid-alter-table-input",
 );
 
-const hasOwnProto = (val: object): boolean =>
-  Object.hasOwn(val, "__proto__") ||
-  Object.getOwnPropertyNames(val).includes("__proto__");
+const FORBIDDEN_OWN_KEY_NAMES = new Set<string>([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
 
 /**
  * Recursively inspect an unwrapped `sqlite_alter_table` object for symbols,
- * own `__proto__`, non-plain prototypes, or containers, allowing rich
- * `defaultValue`/`default` types (`Date`, `ArrayBuffer`, `TypedArray`, plain objects).
+ * own `__proto__`/`constructor`/`prototype`, non-plain prototypes, or containers,
+ * allowing rich `defaultValue`/`default` types (`Date`, `ArrayBuffer`, `TypedArray`, plain objects).
  */
 export function hasDirtyAlterTableNode(
   val: Record<string, unknown>,
   allowContainers: boolean,
 ): boolean {
-  if (Object.getOwnPropertySymbols(val).length > 0 || hasOwnProto(val)) {
+  if (hasForbiddenSchemaOwnKeys(val)) {
     return true;
   }
   for (const [k, v] of Object.entries(val)) {
+    if (FORBIDDEN_OWN_KEY_NAMES.has(k)) {
+      return true;
+    }
     const isDefault =
       k === "defaultValue" ||
       k === "default" ||
@@ -82,13 +88,15 @@ const stripBlankListConstraintsAliases = (
 /**
  * Direct MCP preprocessor for `sqlite_list_constraints`:
  * Accepts clean plain objects only, rejects containers, non-plain prototypes,
- * Symbols, own `__proto__`, and undocumented snake_case aliases, and resolves
- * documented registration aliases literally.
+ * Symbols, own `__proto__`/`constructor`/`prototype` keys, cycles, sparse arrays,
+ * non-finite/BigInt numbers, and undocumented snake_case aliases, and resolves
+ * documented registration aliases literally without blank canonical overrides.
  */
 export function preprocessListConstraintsDirectParams(val: unknown): unknown {
   if (
     !isPlainZeroArgObject(val) ||
     !isRecord(val) ||
+    hasForbiddenSchemaOwnKeys(val) ||
     hasDeepDirtySchemaValue(val, false)
   ) {
     return INVALID_LIST_CONSTRAINTS_INPUT;
@@ -96,13 +104,7 @@ export function preprocessListConstraintsDirectParams(val: unknown): unknown {
   const clean = copySafeOwnProps(val);
   stripNullFields(clean, LIST_CONSTRAINTS_DIRECT_NULLABLE_FIELDS);
   stripBlankListConstraintsAliases(clean);
-  const resolved = resolveAliasesMoved(clean, LIST_CONSTRAINTS_DIRECT_ALIAS_MAP);
-  if (!isRecord(resolved)) {
-    return INVALID_LIST_CONSTRAINTS_INPUT;
-  }
-  const rec = copySafeOwnProps(resolved);
-  stripBlankListConstraintsAliases(rec);
-  return rec;
+  return resolveDirectAliasesMoved(clean, LIST_CONSTRAINTS_DIRECT_ALIAS_MAP);
 }
 
 const ALTER_TABLE_DIRECT_ALIAS_MAP: Record<string, string> = {
@@ -174,14 +176,16 @@ const stripBlankAlterTableAliases = (rec: Record<string, unknown>): void => {
 /**
  * Direct MCP preprocessor for `sqlite_alter_table`:
  * Accepts clean plain objects only, rejects containers, non-plain prototypes,
- * Symbols, own `__proto__`, undocumented snake_case aliases, and dotted-column
+ * Symbols, own `__proto__`/`constructor`/`prototype` keys, cycles, sparse arrays,
+ * non-finite/BigInt numbers, undocumented snake_case aliases, and dotted-column
  * derivation, and resolves documented registration aliases literally without
- * string/number boolean coercion or enum normalization.
+ * blank canonical overrides, string/number boolean coercion, or enum normalization.
  */
 export function preprocessAlterTableDirectParams(val: unknown): unknown {
   if (
     !isPlainZeroArgObject(val) ||
     !isRecord(val) ||
+    hasForbiddenSchemaOwnKeys(val) ||
     hasDirtyAlterTableNode(val, false)
   ) {
     return INVALID_ALTER_TABLE_INPUT;
@@ -195,12 +199,7 @@ export function preprocessAlterTableDirectParams(val: unknown): unknown {
     Reflect.deleteProperty(clean, "default");
   }
   stripBlankAlterTableAliases(clean);
-  const resolved = resolveAliasesMoved(clean, ALTER_TABLE_DIRECT_ALIAS_MAP);
-  if (!isRecord(resolved)) {
-    return INVALID_ALTER_TABLE_INPUT;
-  }
-  const rec = copySafeOwnProps(resolved);
-  stripBlankAlterTableAliases(rec);
+  const rec = resolveDirectAliasesMoved(clean, ALTER_TABLE_DIRECT_ALIAS_MAP);
 
   // Invert literal boolean `notNull` only when `nullable` is omitted
   if (rec["nullable"] === undefined && typeof rec["notNull"] === "boolean") {

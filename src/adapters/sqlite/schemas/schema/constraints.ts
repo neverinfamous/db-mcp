@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  buildValidatedPreprocessSchema,
+  rejectBlankStringChecks,
+  type SchemaBlankStringCheck,
+} from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
@@ -122,27 +127,58 @@ export const ListConstraintsSchema = z
   })
   .strict();
 
-/** Direct MCP handler validation schema for `sqlite_list_constraints`. */
-export const ListConstraintsValidationSchema = z.preprocess(
-  preprocessListConstraintsDirectParams,
+const LIST_CONSTRAINTS_STRING_CHECKS: readonly SchemaBlankStringCheck[] = [
+  {
+    keys: ["table", "tableName", "name", "tbl", "target"],
+    message: "Table name cannot be empty",
+  },
+  {
+    keys: ["schema", "database", "db", "alias"],
+    message: "Schema name cannot be empty",
+  },
+];
+
+function rejectBlankListConstraintsIdentifiers(
+  data: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void {
+  rejectBlankStringChecks(data, ctx, LIST_CONSTRAINTS_STRING_CHECKS);
+}
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_list_constraints`. */
+export const ListConstraintsDirectPostPreprocessSchema =
   ListConstraintsSchema.extend({
     table: z
       .string()
       .min(1, "Table name cannot be empty")
       .describe("Table name to inspect constraints for"),
-  }).strict(),
+  })
+    .strict()
+    .superRefine(rejectBlankListConstraintsIdentifiers);
+
+/** Direct MCP handler validation schema for `sqlite_list_constraints`. */
+export const ListConstraintsValidationSchema = buildValidatedPreprocessSchema(
+  preprocessListConstraintsDirectParams,
+  INVALID_LIST_CONSTRAINTS_INPUT,
+  ListConstraintsDirectPostPreprocessSchema,
 );
 
-/** Code Mode handler validation schema for `sqlite_list_constraints`. */
-export const ListConstraintsCodeModeValidationSchema = z.preprocess(
-  preprocessListConstraintsInput,
+/** Canonical Code Mode post-preprocessing schema for `sqlite_list_constraints`. */
+export const ListConstraintsCodeModePostPreprocessSchema =
   ListConstraintsSchema.extend({
     table: z
       .string()
       .min(1, "Table name cannot be empty")
       .describe("Table name to inspect constraints for"),
-  }).strict(),
-);
+  }).strict();
+
+/** Code Mode handler validation schema for `sqlite_list_constraints`. */
+export const ListConstraintsCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessListConstraintsInput,
+    INVALID_LIST_CONSTRAINTS_INPUT,
+    ListConstraintsCodeModePostPreprocessSchema,
+  );
 
 const ForeignKeyEntrySchema = z.object({
   id: z.number(),
