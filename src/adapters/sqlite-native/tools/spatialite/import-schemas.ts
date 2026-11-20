@@ -1,16 +1,22 @@
 import { z } from "zod";
 import {
-  coerceDirectAdditionalData,
+  buildValidatedPreprocessSchema,
+  forwardZodIssues,
+} from "../../../../utils/zod-helpers.js";
+import { INVALID_CORE_QUERY_INPUT } from "../../../sqlite/schemas/core/queries-preprocess.js";
+import {
+  parseDirectAdditionalDataValue,
   preprocessSpatialImportDirectInput,
 } from "./import-direct-preprocess.js";
+import { unwrapCleanSingleCollection } from "./import-guards.js";
 import {
   coerceAdditionalData,
   preprocessSpatialImportInput,
-  unwrapSingleDataItem,
 } from "./import-preprocess.js";
+import { directSpatialOptionalNumber } from "./index-transform-direct-preprocess.js";
 import {
-  coerceDirectSpatialNumber,
   directSpatialNullToUndefined,
+  INVALID_SPATIAL_DIRECT_INPUT,
 } from "./query-analysis-direct-preprocess.js";
 import {
   coerceNumber,
@@ -22,7 +28,7 @@ const optStr = (desc: string): z.ZodType<string | undefined> =>
   z.preprocess(directSpatialNullToUndefined, z.string().optional()).describe(desc);
 
 const optNum = (desc: string): z.ZodType<number | undefined> =>
-  z.preprocess(coerceDirectSpatialNumber, z.number().optional()).describe(desc);
+  z.preprocess(directSpatialOptionalNumber, z.number().optional()).describe(desc);
 
 const optGeom = (
   desc: string,
@@ -48,6 +54,18 @@ const NonBlankDirectString = z.string().refine((val) => val.trim().length > 0, {
   message: "Identifier cannot be empty or whitespace-only",
 });
 
+const NonBlankDirectFormatString = z
+  .string()
+  .refine((val) => val.trim().length > 0, {
+    message: "Format cannot be empty or whitespace-only",
+  });
+
+const NonBlankDirectGeometryString = z
+  .string()
+  .refine((val) => val.trim().length > 0, {
+    message: "Geometry data cannot be empty or whitespace-only",
+  });
+
 const NonBlankOptionalDirectString = NonBlankDirectString.optional();
 
 const PlainGeoJsonObjectSchema = z
@@ -59,6 +77,59 @@ const PlainGeoJsonObjectSchema = z
       !ArrayBuffer.isView(val),
     { error: "Expected WKT/GeoJSON string or plain GeoJSON object" },
   );
+
+const DirectAdditionalDataSchema = z
+  .unknown()
+  .transform((val, ctx): Record<string, unknown> | undefined => {
+    const parsed = parseDirectAdditionalDataValue(val);
+    if (!parsed.ok) {
+      ctx.addIssue({
+        code: "custom",
+        message: parsed.message,
+      });
+      return z.NEVER;
+    }
+    return parsed.value;
+  });
+
+const CodeModeDataSchema = z
+  .unknown()
+  .transform((val, ctx): string | Record<string, unknown> => {
+    const unwrapped = unwrapCleanSingleCollection(val);
+    if (!unwrapped.ok) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Invalid geometry data container",
+      });
+      return z.NEVER;
+    }
+    const parsed = z
+      .union([z.string(), PlainGeoJsonObjectSchema])
+      .safeParse(unwrapped.value);
+    if (!parsed.success) {
+      return forwardZodIssues(parsed.error.issues, ctx);
+    }
+    return parsed.data;
+  });
+
+const CodeModeAdditionalDataSchema = z
+  .unknown()
+  .transform((val, ctx): Record<string, unknown> | undefined => {
+    const coerced = coerceAdditionalData(val);
+    if (coerced === INVALID_CORE_QUERY_INPUT) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Invalid additionalData: expected a plain object, Map, or valid JSON object string",
+      });
+      return z.NEVER;
+    }
+    const parsed = z.record(z.string(), z.unknown()).optional().safeParse(coerced);
+    if (!parsed.success) {
+      return forwardZodIssues(parsed.error.issues, ctx);
+    }
+    return parsed.data;
+  });
 
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_spatialite_import`.
@@ -141,19 +212,17 @@ const SpatialImportDirectPostSchema = z
   .object({
     tableName: NonBlankDirectString,
     schema: NonBlankOptionalDirectString,
-    format: NonBlankDirectString,
-    data: z.union([NonBlankDirectString, PlainGeoJsonObjectSchema]),
+    format: NonBlankDirectFormatString,
+    data: z.union([NonBlankDirectGeometryString, PlainGeoJsonObjectSchema]),
     geometryColumn: NonBlankOptionalDirectString,
     srid: z.number().int().min(-1).max(9999999).optional(),
-    additionalData: z.preprocess(
-      coerceDirectAdditionalData,
-      z.record(z.string(), z.unknown()).optional(),
-    ),
+    additionalData: DirectAdditionalDataSchema.optional(),
   })
   .strict();
 
-export const SpatialImportValidationSchema = z.preprocess(
+export const SpatialImportValidationSchema = buildValidatedPreprocessSchema(
   preprocessSpatialImportDirectInput,
+  INVALID_SPATIAL_DIRECT_INPUT,
   SpatialImportDirectPostSchema,
 );
 
@@ -162,23 +231,19 @@ const SpatialImportPostPreprocessSchema = z
     tableName: z.string(),
     schema: z.preprocess(coerceSingleString, z.string().optional()),
     format: z.string(),
-    data: z.preprocess(
-      unwrapSingleDataItem,
-      z.union([z.string(), PlainGeoJsonObjectSchema]),
-    ),
+    data: CodeModeDataSchema,
     geometryColumn: z.preprocess(coerceOptionalString, z.string().optional()),
     srid: z.preprocess(
       coerceNumber,
       z.number().int().min(-1).max(9999999).optional(),
     ),
-    additionalData: z.preprocess(
-      coerceAdditionalData,
-      z.record(z.string(), z.unknown()).optional(),
-    ),
+    additionalData: CodeModeAdditionalDataSchema.optional(),
   })
   .strict();
 
-export const SpatialImportCodeModeValidationSchema = z.preprocess(
-  preprocessSpatialImportInput,
-  SpatialImportPostPreprocessSchema,
-);
+export const SpatialImportCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessSpatialImportInput,
+    INVALID_CORE_QUERY_INPUT,
+    SpatialImportPostPreprocessSchema,
+  );

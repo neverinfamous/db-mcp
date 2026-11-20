@@ -75,18 +75,17 @@ export function unwrapCleanSingleCollection(
 export function hasUnsafeStrictNestedValue(
   val: unknown,
   seen = new WeakSet(),
-  rejectBigIntAndNonFinite = false,
+  rejectBigInt = false,
+  rejectNonFinite = true,
 ): boolean {
   if (typeof val === "symbol" || typeof val === "function") {
     return true;
   }
-  if (rejectBigIntAndNonFinite) {
-    if (typeof val === "bigint") {
-      return true;
-    }
-    if (typeof val === "number" && !Number.isFinite(val)) {
-      return true;
-    }
+  if (rejectBigInt && typeof val === "bigint") {
+    return true;
+  }
+  if (rejectNonFinite && typeof val === "number" && !Number.isFinite(val)) {
+    return true;
   }
   if (typeof val !== "object" || val === null) {
     return false;
@@ -96,7 +95,7 @@ export function hasUnsafeStrictNestedValue(
   }
   if (isSetObject(val)) {
     if (
-      rejectBigIntAndNonFinite ||
+      rejectBigInt ||
       hasExtraContainerProperties(val, false) ||
       Object.getOwnPropertySymbols(val).length > 0
     ) {
@@ -104,7 +103,9 @@ export function hasUnsafeStrictNestedValue(
     }
     seen.add(val);
     for (const item of val) {
-      if (hasUnsafeStrictNestedValue(item, seen, rejectBigIntAndNonFinite)) {
+      if (
+        hasUnsafeStrictNestedValue(item, seen, rejectBigInt, rejectNonFinite)
+      ) {
         seen.delete(val);
         return true;
       }
@@ -124,7 +125,7 @@ export function hasUnsafeStrictNestedValue(
     }
     seen.add(val);
     const dirty = val.some((item) =>
-      hasUnsafeStrictNestedValue(item, seen, rejectBigIntAndNonFinite),
+      hasUnsafeStrictNestedValue(item, seen, rejectBigInt, rejectNonFinite),
     );
     seen.delete(val);
     return dirty;
@@ -138,7 +139,7 @@ export function hasUnsafeStrictNestedValue(
   }
   seen.add(val);
   const dirty = Object.values(val).some((v) =>
-    hasUnsafeStrictNestedValue(v, seen, rejectBigIntAndNonFinite),
+    hasUnsafeStrictNestedValue(v, seen, rejectBigInt, rejectNonFinite),
   );
   seen.delete(val);
   return dirty;
@@ -146,9 +147,10 @@ export function hasUnsafeStrictNestedValue(
 
 /**
  * Validate a column leaf value inside `additionalData` or GeoJSON `Feature.properties`.
- * Preserves binary buffers/views (`Buffer`, `ArrayBuffer`, `Uint8Array`) and `Date`
- * instances supported by `processAdditionalData` while rejecting custom classes,
- * Symbol keys, dirty containers, circular refs, and prototype-pollution own properties.
+ * Preserves clean binary buffers/views (`Buffer`, `ArrayBuffer`, `Uint8Array`) and valid `Date`
+ * instances supported by `processAdditionalData` while rejecting non-byte TypedArrays, `DataView`,
+ * custom classes, Symbol keys, dirty containers, circular refs, non-finite numbers, and
+ * prototype-pollution own properties.
  */
 function hasUnsafeColumnValue(
   val: unknown,
@@ -157,22 +159,45 @@ function hasUnsafeColumnValue(
   if (typeof val === "symbol" || typeof val === "function") {
     return true;
   }
+  if (typeof val === "number") {
+    return !Number.isFinite(val);
+  }
   if (typeof val !== "object" || val === null) {
     return false;
   }
   if (seen.has(val)) {
     return true;
   }
+  if (isDateObject(val)) {
+    const timeVal =
+      val instanceof Date ? val.getTime() : Date.prototype.getTime.call(val);
+    return (
+      Object.keys(val).length > 0 ||
+      Object.getOwnPropertySymbols(val).length > 0 ||
+      hasForbiddenContainerKey(val) ||
+      Number.isNaN(timeVal)
+    );
+  }
   if (
     Buffer.isBuffer(val) ||
-    isArrayBuffer(val) ||
-    ArrayBuffer.isView(val) ||
-    isDateObject(val)
+    val instanceof Uint8Array ||
+    Object.prototype.toString.call(val) === "[object Uint8Array]"
   ) {
     return (
+      hasExtraContainerProperties(val, true) ||
       Object.getOwnPropertySymbols(val).length > 0 ||
       hasForbiddenContainerKey(val)
     );
+  }
+  if (isArrayBuffer(val)) {
+    return (
+      hasExtraContainerProperties(val, false) ||
+      Object.getOwnPropertySymbols(val).length > 0 ||
+      hasForbiddenContainerKey(val)
+    );
+  }
+  if (ArrayBuffer.isView(val)) {
+    return true;
   }
   if (Array.isArray(val)) {
     if (

@@ -483,6 +483,116 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_import", () => {
           data: "POINT(0 0)",
           schema: 123,
         },
+        null,
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          srid: 4326,
+          epsg: Number.NaN,
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          srid: 4326,
+          crs: Number.POSITIVE_INFINITY,
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: { constructor: 1 },
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: { prototype: 1 },
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: '{"constructor":{"admin":true}}',
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: {
+            raw_blob: Object.assign(Buffer.from([1, 2]), { evil: true }),
+          },
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: {
+            raw_blob: Object.assign(new Uint8Array([1, 2]), { evil: true }),
+          },
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: {
+            raw_blob: Object.assign(new ArrayBuffer(4), { evil: true }),
+          },
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: {
+            created_at: Object.assign(new Date("2026-01-01T00:00:00.000Z"), {
+              evil: true,
+            }),
+          },
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: { raw_blob: new Int32Array([1, 2]) },
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: { raw_blob: new Float32Array([1.5]) },
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: { raw_blob: new DataView(new ArrayBuffer(4)) },
+        },
+        {
+          tableName: "pts",
+          format: "wkt",
+          data: "POINT(0 0)",
+          additionalData: { meta: { bad: Number.NaN } },
+        },
+        {
+          tableName: "pts",
+          format: "geojson",
+          data: {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [0, 0] },
+            properties: { meta: [Number.POSITIVE_INFINITY] },
+          },
+        },
+        {
+          tableName: "pts",
+          format: "geojson",
+          data: '{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{"__proto__":{"admin":true}}}',
+        },
+        {
+          tableName: "pts",
+          format: "geojson",
+          data: '{"type":"Point","coordinates":[0,0],"constructor":{"polluted":true}}',
+        },
       ];
 
       for (const payload of badPayloads) {
@@ -493,6 +603,23 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_import", () => {
         expect(res["success"], `expected failure for payload`).toBe(false);
         expect(res["code"]).toBe("VALIDATION_ERROR");
         expect(res["recoverable"]).toBe(false);
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+      }
+
+      // Code Mode symbol-leak regression assertions
+      for (const badCm of [
+        null,
+        { tableName: "pts", format: "wkt", data: dirtyDataArr },
+        { tableName: "pts", format: "wkt", data: "POINT(0 0)", additionalData: dirtyAddSet },
+        new Map([["__proto__", "pts"]]),
+      ]) {
+        const cmErr = (await impFn(badCm, {
+          ...createMockContext(),
+          isCodeMode: true,
+        })) as Record<string, unknown>;
+        expect(cmErr["success"]).toBe(false);
+        expect(cmErr["code"]).toBe("VALIDATION_ERROR");
+        expect(String(cmErr["error"] ?? "")).not.toMatch(/received symbol/i);
       }
 
       if (!spatialiteAvailable) return;
@@ -781,7 +908,36 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_import", () => {
           expect(gatedRes["code"]).toBe("VALIDATION_ERROR");
           expect(gatedRes["category"]).toBe("validation");
           expect(gatedRes["recoverable"]).toBe(false);
+          expect(String(gatedRes["error"] ?? "")).not.toMatch(/received symbol/i);
         }
+
+        const blankFormatRes = parseMcpTextJson(
+          await client.callTool({
+            name: "sqlite_spatialite_import",
+            arguments: {
+              tableName: "mcp_custom_imp",
+              format: "",
+              data: "POINT Z(1 2 3)",
+            },
+          }),
+        );
+        expect(String(blankFormatRes["error"] ?? "")).toContain(
+          "Format cannot be empty or whitespace-only",
+        );
+
+        const blankDataRes = parseMcpTextJson(
+          await client.callTool({
+            name: "sqlite_spatialite_import",
+            arguments: {
+              tableName: "mcp_custom_imp",
+              format: "wkt",
+              data: "   ",
+            },
+          }),
+        );
+        expect(String(blankDataRes["error"] ?? "")).toContain(
+          "Geometry data cannot be empty or whitespace-only",
+        );
 
         const gatedSridStrRes = parseMcpTextJson(
           await client.callTool({
@@ -797,6 +953,26 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_import", () => {
         expect(gatedSridStrRes["success"]).toBe(false);
         expect(gatedSridStrRes["code"]).toBe("VALIDATION_ERROR");
         expect(gatedSridStrRes["category"]).toBe("validation");
+        expect(String(gatedSridStrRes["error"] ?? "")).not.toMatch(
+          /received symbol/i,
+        );
+        expect(String(gatedSridStrRes["error"] ?? "")).toMatch(
+          /received string/i,
+        );
+
+        const protoJsonStringRes = parseMcpTextJson(
+          await client.callTool({
+            name: "sqlite_spatialite_import",
+            arguments: {
+              tableName: "mcp_custom_imp",
+              format: "geojson",
+              data: '{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2,3]},"properties":{"__proto__":{"admin":true}}}',
+            },
+          }),
+        );
+        expect(protoJsonStringRes["success"]).toBe(false);
+        expect(protoJsonStringRes["code"]).toBe("VALIDATION_ERROR");
+        expect(protoJsonStringRes["recoverable"]).toBe(false);
 
         const directShiftedRes = parseMcpTextJson(
           await client.callTool({

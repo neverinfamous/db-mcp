@@ -2,8 +2,43 @@
  * SpatiaLite GeoJSON Import Helpers
  */
 
+import { ValidationError } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveSpatialColumn } from "./identifiers.js";
+
+const FORBIDDEN_GEOJSON_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+function hasForbiddenJsonKeys(
+  val: unknown,
+  seen = new WeakSet(),
+): boolean {
+  if (typeof val !== "object" || val === null) {
+    return false;
+  }
+  if (seen.has(val)) {
+    return true;
+  }
+  if (
+    Object.getOwnPropertyNames(val).some((k) => FORBIDDEN_GEOJSON_KEYS.has(k))
+  ) {
+    return true;
+  }
+  seen.add(val);
+  if (Array.isArray(val)) {
+    const dirty = val.some((item) => hasForbiddenJsonKeys(item, seen));
+    seen.delete(val);
+    return dirty;
+  }
+  const dirty = Object.values(val).some((child) =>
+    hasForbiddenJsonKeys(child, seen),
+  );
+  seen.delete(val);
+  return dirty;
+}
 
 export const VALID_GEOJSON_GEOMETRY_TYPES = [
   "Point",
@@ -229,6 +264,12 @@ export function parseGeoJsonFeatures(
       : rawJson;
   if (parsed === null || typeof parsed !== "object") {
     throw new Error("Must be a JSON object");
+  }
+  if (typeof rawJson === "string" && hasForbiddenJsonKeys(parsed)) {
+    throw new ValidationError(
+      "Invalid GeoJSON: Unsafe property key detected",
+      "VALIDATION_ERROR",
+    );
   }
 
   // Arrays fall through to the "Invalid or missing GeoJSON type" error below

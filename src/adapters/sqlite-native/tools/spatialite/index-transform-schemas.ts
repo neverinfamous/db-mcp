@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { INVALID_CORE_QUERY_INPUT } from "../../../sqlite/schemas/core/queries-preprocess.js";
 import {
   coerceGeometryData,
@@ -52,38 +53,6 @@ const OptionalDirectNumber = z.preprocess(
 
 const optNum = (desc: string): z.ZodType<number | undefined> =>
   OptionalDirectNumber.describe(desc);
-
-function buildValidatedPreprocessSchema<TSchema extends z.ZodType>(
-  preprocessFn: (raw: unknown) => unknown,
-  invalidSentinel: symbol,
-  postSchema: TSchema,
-): z.ZodType<z.output<TSchema>> {
-  return z
-    .unknown()
-    .transform((raw, ctx): z.output<TSchema> => {
-      const preprocessed = preprocessFn(raw);
-      if (preprocessed === invalidSentinel) {
-        ctx.addIssue({
-          code: "custom",
-          message:
-            "Invalid parameters: expected a plain object with valid parameter values",
-        });
-        return z.NEVER;
-      }
-      const parsed = postSchema.safeParse(preprocessed);
-      if (!parsed.success) {
-        for (const issue of parsed.error.issues) {
-          ctx.addIssue({
-            code: "custom",
-            path: issue.path,
-            message: issue.message,
-          });
-        }
-        return z.NEVER;
-      }
-      return parsed.data;
-    });
-}
 
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_spatialite_index`.

@@ -185,29 +185,56 @@ export function parseSafeJsonAdditionalData(
 }
 
 /**
+ * Parse Direct MCP `additionalData`: accepts `undefined`, clean plain zero-arg
+ * records, or valid JSON object strings (with 64-bit `BigInt` preservation);
+ * returns a structured result with explicit error messages for blank strings,
+ * unsafe keys, malformed JSON, or non-plain objects without Symbol leaks.
+ */
+export function parseDirectAdditionalDataValue(
+  val: unknown,
+):
+  | { ok: true; value: Record<string, unknown> | undefined }
+  | { ok: false; message: string } {
+  if (val === undefined) {
+    return { ok: true, value: undefined };
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") {
+      return {
+        ok: false,
+        message: "Additional data cannot be empty or whitespace-only",
+      };
+    }
+    const parsed = parseSafeJsonAdditionalData(trimmed);
+    if (parsed.ok) {
+      return { ok: true, value: parsed.value };
+    }
+    return {
+      ok: false,
+      message: parsed.unsafe
+        ? "Additional data contains unsafe or forbidden keys"
+        : "Invalid additionalData: expected a plain object or valid JSON object string",
+    };
+  }
+  if (!isPlainZeroArgObject(val) || hasUnsafeColumnRecord(val)) {
+    return {
+      ok: false,
+      message:
+        "Invalid additionalData: expected a plain object with valid column values",
+    };
+  }
+  return { ok: true, value: val };
+}
+
+/**
  * Direct MCP coercer for `additionalData`: accepts plain zero-arg records or valid
  * JSON object strings (with 64-bit `BigInt` preservation); rejects blank strings,
  * non-JSON strings, containers (`Map`/`Set`/`Array`), and unsafe keys.
  */
 export function coerceDirectAdditionalData(val: unknown): unknown {
-  if (val === undefined) {
-    return undefined;
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed === "") {
-      return INVALID_SPATIAL_DIRECT_INPUT;
-    }
-    const parsed = parseSafeJsonAdditionalData(trimmed);
-    if (parsed.ok) {
-      return parsed.value;
-    }
-    return parsed.unsafe ? INVALID_SPATIAL_DIRECT_INPUT : val;
-  }
-  if (!isPlainZeroArgObject(val) || hasUnsafeColumnRecord(val)) {
-    return INVALID_SPATIAL_DIRECT_INPUT;
-  }
-  return val;
+  const parsed = parseDirectAdditionalDataValue(val);
+  return parsed.ok ? parsed.value : INVALID_SPATIAL_DIRECT_INPUT;
 }
 
 /**
@@ -232,11 +259,15 @@ export function preprocessSpatialImportDirectInput(rawVal: unknown): unknown {
     }
   }
   for (const key of IMPORT_SRID_KEYS) {
-    if (
-      Object.prototype.hasOwnProperty.call(clean, key) &&
-      coerceDirectSpatialNumber(clean[key]) === INVALID_SPATIAL_DIRECT_INPUT
-    ) {
-      return INVALID_SPATIAL_DIRECT_INPUT;
+    if (Object.prototype.hasOwnProperty.call(clean, key)) {
+      const coerced = coerceDirectSpatialNumber(clean[key]);
+      if (
+        coerced === INVALID_SPATIAL_DIRECT_INPUT ||
+        typeof coerced !== "number" ||
+        !Number.isFinite(coerced)
+      ) {
+        return INVALID_SPATIAL_DIRECT_INPUT;
+      }
     }
   }
   for (const key of IMPORT_DATA_KEYS) {
