@@ -14,13 +14,19 @@ import {
   INVALID_JSON_CORE_INPUT,
   JSON_ARRAY_APPEND_PATH_ALIASES,
   JSON_ARRAY_APPEND_VALUE_ALIASES,
+  JsonArrayAppendCodeModeValidationSchema,
+  JsonArrayAppendDirectPostPreprocessSchema,
   JsonArrayAppendPostPreprocessSchema,
   JsonArrayAppendSchema,
   JsonArrayAppendValidationSchema,
+  JsonKeysCodeModeValidationSchema,
+  JsonKeysDirectPostPreprocessSchema,
   JsonKeysPostPreprocessSchema,
   JsonKeysSchema,
   JsonKeysValidationSchema,
+  preprocessJsonArrayAppendDirectInput,
   preprocessJsonArrayAppendInput,
+  preprocessJsonKeysDirectInput,
   preprocessJsonKeysInput,
   unwrapCleanJsonTupleOrMap,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
@@ -450,6 +456,28 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
         where: "   ",
       }).success,
     ).toBe(true);
+
+    // Registration schemas must reject Code Mode containers, string numbers, and BigInts cleanly without symbol leaks
+    for (const regReject of [
+      { schema: JsonArrayAppendSchema, input: { table: ["docs"], column: "doc", value: 1 } },
+      { schema: JsonArrayAppendSchema, input: { table: "docs", column: "doc", path: ["$.items"], value: 1 } },
+      { schema: JsonArrayAppendSchema, input: { table: "docs", column: "doc", expectedVersion: "2", value: 1 } },
+      { schema: JsonArrayAppendSchema, input: { table: "docs", column: "doc", expectedVersion: 2n, value: 1 } },
+      { schema: JsonKeysSchema, input: { table: ["docs"], column: "doc" } },
+      { schema: JsonKeysSchema, input: { table: "docs", column: "doc", path: ["$.a"] } },
+      { schema: JsonKeysSchema, input: { table: "docs", column: "doc", limit: "5" } },
+      { schema: JsonKeysSchema, input: { table: "docs", column: "doc", limit: true } },
+      { schema: JsonKeysSchema, input: { table: "docs", column: "doc", conditions: new Set() } },
+      { schema: JsonKeysSchema, input: { table: "docs", column: "doc", conditions: new Map() } },
+    ]) {
+      const regRes = regReject.schema.safeParse(regReject.input);
+      expect(regRes.success).toBe(false);
+      if (!regRes.success) {
+        expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+    }
   });
 
   it("preprocessors are idempotent, preserve value:null & _rawConditionMap, unpack option-conditions, and reject dirty containers", () => {
@@ -563,11 +591,11 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
       column: "doc",
     });
     expect(
-      typeof preprocessJsonKeysInput({
+      JsonKeysValidationSchema.safeParse({
         table: ["aux", "ext_docs"],
         column: "payload",
-      }),
-    ).toBe("symbol");
+      }).success,
+    ).toBe(false);
     expect(
       preprocessJsonKeysInput(
         {
@@ -599,18 +627,67 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
       ).toEqual({ id: 1 });
     }
 
-    const jsonStringPath = preprocessJsonArrayAppendInput({
+    // Direct MCP keeps JSON-encoded array path strings literal; Code Mode unwraps them
+    expect(
+      preprocessJsonArrayAppendDirectInput({
+        table: "docs",
+        column: "doc",
+        path: '["  $.tags  "]',
+        new_value: "x",
+      }),
+    ).toEqual({
       table: "docs",
       column: "doc",
       path: '["  $.tags  "]',
-      new_value: "x",
+      value: "x",
     });
+    const jsonStringPath = preprocessJsonArrayAppendInput(
+      {
+        table: "docs",
+        column: "doc",
+        path: '["  $.tags  "]',
+        new_value: "x",
+      },
+      true,
+    );
     expect(jsonStringPath).toEqual({
       table: "docs",
       column: "doc",
       path: "$.tags",
       value: "x",
     });
+
+    const directAppendRaw = {
+      tableName: "docs",
+      database: "main",
+      field: "doc",
+      array_path: "  $.items  ",
+      item: null,
+      filter: [{ column: "id", operator: "=", value: 1 }],
+      version: 2,
+    };
+    const directAppendOnce = preprocessJsonArrayAppendDirectInput(directAppendRaw);
+    expect(directAppendOnce).toEqual({
+      table: "main.docs",
+      column: "doc",
+      path: "$.items",
+      value: null,
+      conditions: [{ column: "id", operator: "=", value: 1 }],
+      expectedVersion: 2,
+    });
+    expect(preprocessJsonArrayAppendDirectInput(directAppendOnce)).toEqual(
+      directAppendOnce,
+    );
+    expect(
+      JsonArrayAppendDirectPostPreprocessSchema.safeParse(directAppendOnce)
+        .success,
+    ).toBe(true);
+    expect(JsonArrayAppendValidationSchema.parse(directAppendRaw)).toEqual(
+      directAppendOnce,
+    );
+    expect(JsonArrayAppendCodeModeValidationSchema.parse(appendRaw)).toEqual(
+      appendOnce,
+    );
 
     const missingValue = JsonArrayAppendValidationSchema.safeParse({
       table: "docs",
@@ -631,8 +708,9 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
       page_offset: 1n,
       where_clause: null,
     };
-    // Direct MCP rejects JS Array container shorthands on scalar fields; Code Mode accepts them
+    // Direct MCP rejects JS Array container shorthands and string/BigInt numbers; Code Mode accepts them
     expect(preprocessJsonKeysInput(keysRaw)).toBe(INVALID_JSON_CORE_INPUT);
+    expect(JsonKeysValidationSchema.safeParse(keysRaw).success).toBe(false);
     const keysOnce = preprocessJsonKeysInput(keysRaw, true);
     expect(keysOnce).toEqual({
       table: "aux.docs",
@@ -641,7 +719,7 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
       limit: "5",
       offset: 1n,
     });
-    expect(preprocessJsonKeysInput(keysOnce)).toEqual(keysOnce);
+    expect(preprocessJsonKeysInput(keysOnce, true)).toEqual(keysOnce);
     expect(JsonKeysPostPreprocessSchema.parse(keysOnce)).toEqual({
       table: "aux.docs",
       column: "doc",
@@ -649,15 +727,7 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
       limit: 5,
       offset: 1,
     });
-    expect(JsonKeysValidationSchema.parse({
-      tbl: "docs",
-      db: "aux",
-      col: "doc",
-      array_path: "  $.nested  ",
-      max_results: "5",
-      page_offset: 1n,
-      where_clause: null,
-    })).toEqual({
+    expect(JsonKeysCodeModeValidationSchema.parse(keysRaw)).toEqual({
       table: "aux.docs",
       column: "doc",
       path: "$.nested",
@@ -665,63 +735,267 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
       offset: 1,
     });
 
+    const directKeysRaw = {
+      tbl: "docs",
+      db: "aux",
+      col: "doc",
+      array_path: "  $.nested  ",
+      max_results: 5,
+      page_offset: -0,
+      where_clause: null,
+    };
+    const directKeysOnce = preprocessJsonKeysDirectInput(directKeysRaw);
+    expect(preprocessJsonKeysDirectInput(directKeysOnce)).toEqual(directKeysOnce);
+    expect(JsonKeysDirectPostPreprocessSchema.parse(directKeysOnce)).toEqual({
+      table: "aux.docs",
+      column: "doc",
+      path: "$.nested",
+      limit: 5,
+      offset: 0,
+    });
+    expect(JsonKeysValidationSchema.parse(directKeysRaw)).toEqual({
+      table: "aux.docs",
+      column: "doc",
+      path: "$.nested",
+      limit: 5,
+      offset: 0,
+    });
+    expect(
+      JsonKeysValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        max_results: "5",
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonKeysValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        page_offset: 1n,
+      }).success,
+    ).toBe(false);
+
+    // SQL predicate strings in `conditions` merge cleanly with `whereClause`; bare WHERE & blank overrides fail
+    expect(
+      JsonArrayAppendValidationSchema.parse({
+        table: "docs",
+        column: "doc",
+        path: "$.items",
+        value: 1,
+        conditions: "WHERE id > 1",
+        whereClause: "WHERE id < 5",
+      }).whereClause,
+    ).toBe("(id < 5) AND (id > 1)");
+    expect(
+      JsonKeysValidationSchema.parse({
+        table: "docs",
+        column: "doc",
+        conditions: "WHERE id > 1",
+        whereClause: "WHERE id < 5",
+      }).whereClause,
+    ).toBe("(id < 5) AND (id > 1)");
+
+    for (const blankOverride of [
+      { table: "   ", tableName: "docs", column: "doc", value: 1 },
+      { table: "docs", schema: "   ", db: "main", column: "doc", value: 1 },
+      { table: "docs", column: "   ", col: "doc", value: 1 },
+      { table: "docs", column: "doc", value: 1, conditions: [], filter: { id: 1 } },
+      { table: "docs", column: "doc", value: 1, whereClause: "   ", where: "id = 1" },
+      { table: "docs", column: "doc", value: 1, whereClause: "WHERE" },
+      { table: "docs", column: "doc", value: 1, conditions: "WHERE" },
+      { table: "docs", column: "doc", value: 1, conditions: "id > 1", whereClause: "   " },
+      { table: "docs", column: "doc", value: 1, conditions: "   ", whereClause: "id < 5" },
+    ]) {
+      expect(JsonArrayAppendValidationSchema.safeParse(blankOverride).success).toBe(
+        false,
+      );
+    }
+
+    for (const blankKeyOverride of [
+      { table: "   ", tableName: "docs", column: "doc" },
+      { table: "docs", schema: "   ", db: "main", column: "doc" },
+      { table: "docs", column: "   ", col: "doc" },
+      { table: "docs", column: "doc", conditions: [], filter: { id: 1 } },
+      { table: "docs", column: "doc", whereClause: "   ", where: "id = 1" },
+      { table: "docs", column: "doc", whereClause: "WHERE" },
+      { table: "docs", column: "doc", conditions: "WHERE" },
+      { table: "docs", column: "doc", conditions: "id > 1", whereClause: "   " },
+      { table: "docs", column: "doc", conditions: "   ", whereClause: "id < 5" },
+    ]) {
+      expect(JsonKeysValidationSchema.safeParse(blankKeyOverride).success).toBe(
+        false,
+      );
+    }
+
     const sym = Symbol("extra");
     const dirtyArr = Object.assign(["docs"], { extra: 1 });
     const dirtySet = Object.assign(new Set(["$.a"]), { extra: 1 });
     const dirtyMap = Object.assign(new Map([["id", 1]]), { [sym]: 1 });
     const protoObj = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+    const nonEnumProto = Object.defineProperty(
+      { table: "docs", column: "doc", value: 1 },
+      "__proto__",
+      { value: {}, enumerable: false },
+    );
+    const nonEnumCtor = Object.defineProperty(
+      { table: "docs", column: "doc", value: 1 },
+      "constructor",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumPrototype = Object.defineProperty(
+      { table: "docs", column: "doc", value: 1 },
+      "prototype",
+      { value: 1, enumerable: false },
+    );
+    class CustomAppendInput {
+      table = "docs";
+      column = "doc";
+      value = 1;
+    }
+    const cyclicTop: Record<string, unknown> = {
+      table: "docs",
+      column: "doc",
+      value: 1,
+    };
+    cyclicTop["extra"] = cyclicTop;
+    const cyclicVal: Record<string, unknown> = { a: 1 };
+    cyclicVal["self"] = cyclicVal;
+    const cyclicCond: Record<string, unknown> = { id: 1 };
+    cyclicCond["self"] = cyclicCond;
 
     for (const bad of [
       null,
+      undefined,
       [],
       "docs",
       new Date(),
       /rx/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new WeakSet(),
+      new Uint8Array([1]),
+      new Int32Array([1]),
+      new CustomAppendInput(),
+      Object.create({ table: "docs", column: "doc", value: 1 }),
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      cyclicTop,
       { [sym]: 1 },
+      { table: "docs", column: "doc", value: 1, constructor: 1 },
+      { table: "docs", column: "doc", value: 1, prototype: 1 },
       protoObj,
       { table: dirtyArr, column: "doc", value: 1 },
+      { table: ["docs"], column: "doc", value: 1 },
       { table: "docs", column: dirtySet, value: 1 },
       { table: "docs", column: "doc", path: dirtySet, value: 1 },
+      { table: "docs", column: "doc", path: ["$.items"], value: 1 },
       { table: "docs", column: "doc", path: new Date(), value: 1 },
+      { table: "docs", column: "doc", value: new Date() },
+      { table: "docs", column: "doc", value: new URL("https://example.com") },
+      { table: "docs", column: "doc", value: new Int32Array([1]) },
+      { table: "docs", column: "doc", value: { constructor: 1 } },
+      { table: "docs", column: "doc", value: cyclicVal },
+      { table: "docs", column: "doc", value: [1, , 2] },
       { table: "docs", column: "doc", conditions: dirtyMap, value: 1 },
+      { table: "docs", column: "doc", conditions: new Map([["id", 1]]), value: 1 },
+      { table: "docs", column: "doc", conditions: new Set([{ column: "id", operator: "=", value: 1 }]), value: 1 },
+      { table: "docs", column: "doc", conditions: cyclicCond, value: 1 },
       { table: "docs", column: "doc", conditions: new Array(2), value: 1 },
+      { table: "docs", column: "doc", conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }], value: 1 },
+      { table: "docs", column: "doc", value: 1, expectedVersion: "2" },
+      { table: "docs", column: "doc", value: 1, expectedVersion: 2n },
     ]) {
-      expect(preprocessJsonArrayAppendInput(bad)).toBe(INVALID_JSON_CORE_INPUT);
-      expect(JsonArrayAppendValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
+      const res = JsonArrayAppendValidationSchema.safeParse(bad);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
     }
 
     for (const badKeyInput of [
       null,
+      undefined,
       [],
+      "docs",
       new Date(),
+      /rx/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new WeakSet(),
+      new Uint8Array([1]),
+      new Int32Array([1]),
+      new CustomAppendInput(),
+      Object.create({ table: "docs", column: "doc" }),
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      cyclicTop,
       protoObj,
       { [sym]: 1 },
+      { table: "docs", column: "doc", constructor: 1 },
+      { table: "docs", column: "doc", prototype: 1 },
       { table: dirtyArr, column: "doc" },
+      { table: ["docs"], column: "doc" },
+      { table: "docs", column: new Set(["doc"]) },
       { table: "docs", column: "doc", path: dirtySet },
-    ]) {
-      expect(preprocessJsonKeysInput(badKeyInput)).toBe(
-        INVALID_JSON_CORE_INPUT,
-      );
-      expect(JsonKeysValidationSchema.safeParse(badKeyInput).success).toBe(
-        false,
-      );
-    }
-
-    for (const badKeySchema of [
+      { table: "docs", column: "doc", path: ["$.a"] },
       { table: "docs", column: "doc", conditions: dirtyMap },
+      { table: "docs", column: "doc", conditions: new Map([["id", 1]]) },
+      { table: "docs", column: "doc", conditions: new Set([{ column: "id", operator: "=", value: 1 }]) },
+      { table: "docs", column: "doc", conditions: cyclicCond },
+      { table: "docs", column: "doc", conditions: new Array(2) },
+      { table: "docs", column: "doc", conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }] },
       { table: "docs", column: "doc", conditions: [] },
       { table: "docs", column: "doc", whereClause: "   " },
       { table: "docs", column: "doc", limit: 0 },
       { table: "docs", column: "doc", limit: 10001 },
       { table: "docs", column: "doc", limit: 2.5 },
+      { table: "docs", column: "doc", limit: "5" },
+      { table: "docs", column: "doc", limit: 5n },
       { table: "docs", column: "doc", offset: -1 },
       { table: "docs", column: "doc", offset: 1.5 },
+      { table: "docs", column: "doc", offset: "1" },
+      { table: "docs", column: "doc", offset: 1n },
     ]) {
-      expect(JsonKeysValidationSchema.safeParse(badKeySchema).success).toBe(
-        false,
-      );
+      const res = JsonKeysValidationSchema.safeParse(badKeyInput);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+    }
+
+    for (const badCodeMode of [
+      null,
+      new Date(),
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      protoObj,
+      { [sym]: 1 },
+      { table: "docs", column: "doc", constructor: 1, value: 1 },
+      { table: "docs", column: "doc", prototype: 1, value: 1 },
+      { table: "docs", column: "doc", conditions: cyclicCond, value: 1 },
+      { table: "docs", column: "doc", whereClause: "WHERE", value: 1 },
+    ]) {
+      const cmAppend = JsonArrayAppendCodeModeValidationSchema.safeParse(badCodeMode);
+      expect(cmAppend.success).toBe(false);
+      if (!cmAppend.success) {
+        expect(cmAppend.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+      const cmKeys = JsonKeysCodeModeValidationSchema.safeParse(badCodeMode);
+      expect(cmKeys.success).toBe(false);
+      if (!cmKeys.success) {
+        expect(cmKeys.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
     }
 
     for (const badTuple of [
@@ -741,15 +1015,19 @@ describe("Dual-schema MCP registration contracts (array_append & keys)", () => {
       );
     }
 
-    for (const badVer of [0, -1, 1.5, Number.MAX_SAFE_INTEGER, "0x1", "NaN", true]) {
-      expect(
-        JsonArrayAppendValidationSchema.safeParse({
-          table: "docs",
-          column: "doc",
-          value: 1,
-          expectedVersion: badVer,
-        }).success,
-      ).toBe(false);
+    for (const badVer of [0, -1, 1.5, Number.MAX_SAFE_INTEGER, "0x1", "NaN", "1", 1n, true]) {
+      const verRes = JsonArrayAppendValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        value: 1,
+        expectedVersion: badVer,
+      });
+      expect(verRes.success).toBe(false);
+      if (!verRes.success) {
+        expect(verRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
     }
   });
 });
@@ -1560,6 +1838,75 @@ describe.each(["native", "wasm"] as const)(
             code: "VALIDATION_ERROR",
             wireTypeMismatch: true,
           },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl", column: "doc", path: '["$.nested"]' },
+            code: "INVALID_JSON_PATH",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl", column: "doc", limit: "5" },
+            code: "VALIDATION_ERROR",
+            wireTypeMismatch: true,
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: { table: "docs_tbl", column: "doc", whereClause: "WHERE" },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_keys" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              path: '["$.items"]',
+              value: 1,
+            },
+            code: "INVALID_JSON_PATH",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "occ_docs",
+              column: "doc",
+              path: "$.items",
+              value: "v3",
+              expectedVersion: "1",
+              conditions: [{ column: "id", operator: "=", value: 1 }],
+            },
+            code: "VALIDATION_ERROR",
+            wireTypeMismatch: true,
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.items",
+              value: { constructor: 1 },
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_array_append" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.items",
+              value: 1,
+              whereClause: "WHERE",
+            },
+            code: "VALIDATION_ERROR",
+          },
         ];
 
         for (const tc of negativeCases) {
@@ -1570,6 +1917,7 @@ describe.each(["native", "wasm"] as const)(
           const res = extractToolPayload(callRes);
           expect(res["success"], `${tc.tool} ${tc.code}`).toBe(false);
           expect(res["code"], `${tc.tool} expected ${tc.code}`).toBe(tc.code);
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
           if ("wireTypeMismatch" in tc && tc.wireTypeMismatch) {
             expect(callRes.isError, `${tc.tool} wire type mismatch`).toBe(true);
           } else {
@@ -1669,6 +2017,44 @@ describe.each(["native", "wasm"] as const)(
             success: false,
             code: "VALIDATION_ERROR",
           });
+
+          for (const forbiddenKey of ["__proto__", "constructor", "prototype"]) {
+            const badDirectAppend = Object.defineProperty(
+              { table: "docs_tbl", column: "doc", value: 1 },
+              forbiddenKey,
+              { value: {}, enumerable: false },
+            );
+            const badDirectKeys = Object.defineProperty(
+              { table: "docs_tbl", column: "doc" },
+              forbiddenKey,
+              { value: {}, enumerable: false },
+            );
+            for (const modeCtx of [ctx, { ...ctx, isCodeMode: true }]) {
+              const appendRes = (await appendTool.handler(
+                badDirectAppend,
+                modeCtx,
+              )) as Record<string, unknown>;
+              expect(appendRes).toMatchObject({
+                success: false,
+                code: "VALIDATION_ERROR",
+              });
+              expect(String(appendRes["error"] ?? "")).not.toMatch(
+                /received symbol/i,
+              );
+
+              const keysRes = (await keysTool.handler(
+                badDirectKeys,
+                modeCtx,
+              )) as Record<string, unknown>;
+              expect(keysRes).toMatchObject({
+                success: false,
+                code: "VALIDATION_ERROR",
+              });
+              expect(String(keysRes["error"] ?? "")).not.toMatch(
+                /received symbol/i,
+              );
+            }
+          }
 
           const directTupleKeysErr = await keysTool.handler(
             ["docs_tbl", "doc", "$.nested"],

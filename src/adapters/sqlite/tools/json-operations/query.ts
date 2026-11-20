@@ -15,10 +15,12 @@ import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
 } from "../../../../utils/errors/index.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import {
+  INVALID_JSON_CORE_INPUT,
   JsonKeysOutputSchema,
   JsonEachOutputSchema,
-  JsonKeysPostPreprocessSchema,
+  JsonKeysCodeModeValidationSchema,
   JsonKeysSchema,
   JsonKeysValidationSchema,
   JsonEachPostPreprocessSchema,
@@ -58,39 +60,42 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         if (isCodeMode) {
-          const unwrapped = unwrapCleanJsonTupleOrMap(
-            params,
-            "keys",
-            unwrapJsonTupleOrMapParams,
-          );
-          if (typeof unwrapped === "symbol") {
-            input = JsonKeysValidationSchema.parse(unwrapped);
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonKeysCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
           } else {
-            const pre = preprocessJsonKeysInput(unwrapped, true);
-            if (typeof pre === "symbol") {
-              input = JsonKeysValidationSchema.parse(pre);
+            const unwrapped = unwrapCleanJsonTupleOrMap(
+              params,
+              "keys",
+              unwrapJsonTupleOrMapParams,
+            );
+            if (typeof unwrapped === "symbol") {
+              input = JsonKeysCodeModeValidationSchema.parse(unwrapped);
             } else {
-              let aliasedParams = await resolveAttachedSchemaPositionalShift(
-                adapter,
-                pre,
-                "path",
-              );
-              aliasedParams = await resolveDottedTableColumnParam(
-                adapter,
-                aliasedParams,
-              );
-              input = JsonKeysPostPreprocessSchema.parse(
-                preprocessJsonKeysInput(aliasedParams, true),
-              );
+              const pre = preprocessJsonKeysInput(unwrapped, true);
+              if (typeof pre === "symbol") {
+                input = JsonKeysCodeModeValidationSchema.parse(pre);
+              } else {
+                let aliasedParams = await resolveAttachedSchemaPositionalShift(
+                  adapter,
+                  pre,
+                  "path",
+                );
+                aliasedParams = await resolveDottedTableColumnParam(
+                  adapter,
+                  aliasedParams,
+                );
+                input = JsonKeysCodeModeValidationSchema.parse(aliasedParams);
+              }
             }
           }
         } else {
-          const pre = preprocessJsonKeysInput(params, false);
-          if (typeof pre === "symbol") {
-            input = JsonKeysValidationSchema.parse(pre);
-          } else {
-            input = JsonKeysPostPreprocessSchema.parse(pre);
-          }
+          input = JsonKeysValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

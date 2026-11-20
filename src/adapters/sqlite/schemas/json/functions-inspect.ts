@@ -2,13 +2,9 @@ import { WhereConditionSchema } from "../where.js";
 import { z } from "zod";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { coerceAnalyzeSampleSize } from "./admin-collection-coercers.js";
-import { hasDisallowedDirectJsonContainerInputs } from "./array-append-preprocess.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { INVALID_FILTER_PATHS_VALUE } from "./select-query-guards.js";
-import {
-  sharedDirectJsonTableAndColumnRegistrationFields,
-  sharedJsonTableAndColumnRegistrationFields,
-} from "./core.js";
+import { sharedDirectJsonTableAndColumnRegistrationFields } from "./core.js";
 import {
   coerceDirectJsonConditionsReg,
   directJsonNullToUndefined,
@@ -456,33 +452,40 @@ export type JsonArrayLengthInput = z.infer<
 >;
 
 export const JSON_KEYS_ALIAS_GROUPS = JSON_EXTRACT_ALIAS_GROUPS;
+export const preprocessJsonKeysDirectInput = preprocessJsonExtractDirectInput;
 export const preprocessJsonKeysInput = (
   rawVal: unknown,
   isCodeMode = false,
-): unknown => {
-  if (!isCodeMode && hasDisallowedDirectJsonContainerInputs(rawVal)) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-  return preprocessJsonInspectInput(rawVal, isCodeMode);
-};
+): unknown =>
+  isCodeMode
+    ? preprocessJsonInspectInput(rawVal, true)
+    : preprocessJsonKeysDirectInput(rawVal);
 
 /**
- * [BOUNDARY] Pure `.strict()` MCP registration schema for `sqlite_json_keys`.
- * Preserves MCP `tools/list` JSON Schema without `.default(...)` or `null`
- * union types, while allowing aliases and dotted `table.column` inputs to
- * reach handler normalization.
+ * [BOUNDARY] Pure `.strict()` ZodObject registration schema for `sqlite_json_keys`.
+ * Preserves MCP `tools/list` JSON Schema without `.default(...)`, `null`
+ * union types, or Code Mode container/string/BigInt coercions.
  */
 export const JsonKeysSchema = z
-  .object({
-    ...sharedJsonTableAndColumnRegistrationFields,
-    ...buildJsonReadPathFields("Path to object (defaults to $)", "Path to object"),
-    ...sharedJsonReadFilterAndPageFields,
-  })
+  .object(buildDirectJsonReadFields("Path to object (defaults to $)", "Path to object"))
   .strict();
 
+export const JsonKeysDirectPostPreprocessSchema =
+  JsonExtractDirectPostPreprocessSchema;
 export const JsonKeysPostPreprocessSchema = JsonExtractPostPreprocessSchema;
-export const JsonKeysValidationSchema = z.preprocess(
-  (val) => preprocessJsonKeysInput(val, false),
+
+/** Direct MCP handler-side validation schema for `sqlite_json_keys`. */
+export const JsonKeysValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonKeysDirectInput,
+  INVALID_JSON_CORE_INPUT,
+  JsonKeysDirectPostPreprocessSchema,
+);
+
+/** Code Mode handler-side validation schema for `sqlite_json_keys`. */
+export const JsonKeysCodeModeValidationSchema = buildValidatedPreprocessSchema(
+  (val) => preprocessJsonKeysInput(val, true),
+  INVALID_JSON_CORE_INPUT,
   JsonKeysPostPreprocessSchema,
 );
+
 export type JsonKeysInput = z.infer<typeof JsonKeysValidationSchema>;

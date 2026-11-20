@@ -6,11 +6,13 @@
 
 import { resolveConditionsPolymorphism } from "../../../../utils/conditions-polymorphism.js";
 import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
+import { hasDirtyConditionPayload } from "../core/condition-dirty-guards.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
 import {
   copySafePlainRecord,
   extractSafeMapRecord,
 } from "../core/upsert-and-batch-coercion.js";
+import { hasForbiddenCoreOwnKeys } from "../core/queries-direct-preprocess.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import {
   JSON_SET_PATH_ALIASES,
@@ -301,6 +303,13 @@ export const preprocessJsonArrayAppendInput = (
   rawVal: unknown,
   isCodeMode = false,
 ): unknown => {
+  if (
+    typeof rawVal === "object" &&
+    rawVal !== null &&
+    hasForbiddenCoreOwnKeys(rawVal)
+  ) {
+    return INVALID_JSON_CORE_INPUT;
+  }
   const extracted = extractCleanTopLevelRecord(rawVal);
   if (typeof extracted === "symbol") {
     return INVALID_JSON_CORE_INPUT;
@@ -334,6 +343,12 @@ export const preprocessJsonArrayAppendInput = (
       if (
         (Array.isArray(rawFilter) || isSetLike(rawFilter)) &&
         isDirtySequence(rawFilter)
+      ) {
+        return INVALID_JSON_CORE_INPUT;
+      }
+      if (
+        filterKey === "conditions" &&
+        hasDirtyConditionPayload(rawFilter, new WeakSet([extracted]), isCodeMode)
       ) {
         return INVALID_JSON_CORE_INPUT;
       }
@@ -378,7 +393,7 @@ export const preprocessJsonArrayAppendInput = (
     return INVALID_JSON_CORE_INPUT;
   }
 
-  if (typeof extracted["path"] === "string") {
+  if (isCodeMode && typeof extracted["path"] === "string") {
     const trimmed = extracted["path"].trim();
     if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
       try {

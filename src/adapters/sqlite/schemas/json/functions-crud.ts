@@ -8,19 +8,14 @@ import {
   optionalDirectJsonExpectedVersion,
   optionalDirectJsonString,
   sharedDirectJsonTableAndColumnRegistrationFields,
-  sharedJsonTableAndColumnRegistrationFields,
 } from "./core.js";
 import {
   coerceDirectJsonConditionsReg,
   directJsonNullToUndefined,
 } from "./core-direct-guards.js";
+import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import {
-  INVALID_JSON_CORE_INPUT,
-  coerceOptionalJsonRegistrationConditions,
-  coerceOptionalJsonRegistrationString,
-} from "./core-preprocess.js";
-import { coerceNullableWhereString } from "./select-query-preprocess.js";
-import {
+  preprocessJsonArrayAppendDirectInput,
   preprocessJsonRemoveDirectInput,
   preprocessJsonSetDirectInput,
 } from "./set-remove-direct-preprocess.js";
@@ -80,26 +75,6 @@ export const JsonKeysOutputSchema = z
     keys: z.array(z.union([z.string(), z.number()]).nullable()).optional(),
   })
   .extend(ErrorFieldsMixin.shape);
-
-const optionalSetRemoveRegString = z.preprocess(
-  coerceOptionalJsonRegistrationString,
-  z.string().optional(),
-);
-
-const optionalSetRemoveRegConditions = z.preprocess(
-  coerceOptionalJsonRegistrationConditions,
-  z.union([z.array(WhereConditionSchema), z.string()]).optional(),
-);
-
-const optionalSetRemoveRegWhere = z.preprocess(
-  coerceNullableWhereString,
-  z.string().optional(),
-);
-
-const optionalSetRemoveRegExpectedVersion = z.preprocess(
-  coerceOptionalExpectedVersion,
-  z.number().optional(),
-);
 
 const directExpectedVersionSchema = z
   .number()
@@ -200,16 +175,6 @@ const sharedDirectMutationWhereAndVersionRegistrationFields =
     optionalDirectJsonConditions,
     optionalDirectJsonString,
     optionalDirectJsonExpectedVersion,
-  );
-
-const sharedMutationPathRegistrationFields =
-  buildMutationPathRegistrationFields(optionalSetRemoveRegString);
-
-const sharedMutationWhereAndVersionRegistrationFields =
-  buildMutationWhereVersionRegistrationFields(
-    optionalSetRemoveRegConditions,
-    optionalSetRemoveRegWhere,
-    optionalSetRemoveRegExpectedVersion,
   );
 
 const sharedMutationBaseFields = {
@@ -444,41 +409,68 @@ export const JsonRemoveCodeModeValidationSchema = buildValidatedPreprocessSchema
  */
 export const JsonArrayAppendSchema = z
   .object({
-    ...sharedJsonTableAndColumnRegistrationFields,
-    ...sharedMutationPathRegistrationFields,
-    path: optionalSetRemoveRegString.describe("Path to array (defaults to $)"),
-    paths: optionalSetRemoveRegString.describe("Alias for path"),
+    ...sharedDirectJsonTableAndColumnRegistrationFields,
+    ...sharedDirectMutationPathRegistrationFields,
+    path: optionalDirectJsonString.describe("Path to array (defaults to $)"),
+    paths: optionalDirectJsonString.describe("Alias for path"),
     value: z.unknown().optional().describe("Value to append"),
     newValue: z.unknown().optional().describe("Alias for value"),
     new_value: z.unknown().optional().describe("Alias for value"),
     data: z.unknown().optional().describe("Alias for value"),
     item: z.unknown().optional().describe("Alias for value"),
     element: z.unknown().optional().describe("Alias for value"),
-    ...sharedMutationWhereAndVersionRegistrationFields,
+    ...sharedDirectMutationWhereAndVersionRegistrationFields,
   })
   .strict();
 
-/** Post-preprocess handler validation schema for `sqlite_json_array_append`. */
+const sharedJsonArrayAppendPostFields = {
+  path: z
+    .string()
+    .optional()
+    .describe("Path to array (defaults to $)"),
+  value: z.unknown().optional().describe("Value to append"),
+};
+
+const hasJsonArrayAppendValue = (data: { value?: unknown }): boolean =>
+  data.value !== undefined;
+
+const jsonArrayAppendValueError = {
+  message: "Missing required parameter: value",
+  path: ["value"],
+};
+
+/** Direct MCP post-preprocess validation schema for `sqlite_json_array_append`. */
+export const JsonArrayAppendDirectPostPreprocessSchema = z
+  .object({
+    ...sharedMutationDirectPostPreprocessFields,
+    ...sharedJsonArrayAppendPostFields,
+  })
+  .strict()
+  .refine(hasJsonArrayAppendValue, jsonArrayAppendValueError);
+
+/** Code Mode post-preprocess handler validation schema for `sqlite_json_array_append`. */
 export const JsonArrayAppendPostPreprocessSchema = z
   .object({
     ...sharedMutationPostPreprocessFields,
-    path: z
-      .string()
-      .optional()
-      .describe("Path to array (defaults to $)"),
-    value: z.unknown().optional().describe("Value to append"),
+    ...sharedJsonArrayAppendPostFields,
   })
   .strict()
-  .refine((data) => data.value !== undefined, {
-    message: "Missing required parameter: value",
-    path: ["value"],
-  });
+  .refine(hasJsonArrayAppendValue, jsonArrayAppendValueError);
 
-/** Full Dual-Schema validation entrypoint for `sqlite_json_array_append` handler. */
-export const JsonArrayAppendValidationSchema = z.preprocess(
-  (val) => preprocessJsonArrayAppendInput(val, false),
-  JsonArrayAppendPostPreprocessSchema,
+/** Direct MCP Dual-Schema validation entrypoint for `sqlite_json_array_append` handler. */
+export const JsonArrayAppendValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonArrayAppendDirectInput,
+  INVALID_JSON_CORE_INPUT,
+  JsonArrayAppendDirectPostPreprocessSchema,
 );
+
+/** Code Mode validation entrypoint for `sqlite_json_array_append` handler. */
+export const JsonArrayAppendCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessJsonArrayAppendInput(val, true),
+    INVALID_JSON_CORE_INPUT,
+    JsonArrayAppendPostPreprocessSchema,
+  );
 
 export type JsonSetInput = z.infer<typeof JsonSetValidationSchema>;
 

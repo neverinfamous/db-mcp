@@ -1,6 +1,6 @@
 /**
- * Direct MCP Input Preprocessing & Dirty-Input Guards for `sqlite_json_set`
- * and `sqlite_json_remove`.
+ * Direct MCP Input Preprocessing & Dirty-Input Guards for `sqlite_json_set`,
+ * `sqlite_json_remove`, and `sqlite_json_array_append`.
  *
  * Cycle-free companion module (no imports from `tools/` or `codemode/`).
  * Enforces deterministic literal Direct MCP input hygiene (`allowSwappedMainTemp = false`),
@@ -71,6 +71,8 @@ const PATH_KEYS = [
 ] as const;
 
 const SET_VALUE_KEYS = ["value", "newValue", "new_value", "data"] as const;
+const APPEND_VALUE_KEYS = [...SET_VALUE_KEYS, "item", "element"] as const;
+const APPEND_PATH_KEYS = [...PATH_KEYS, "paths"] as const;
 const SET_SETS_KEYS = ["sets", "set", "updates", "entries"] as const;
 const REMOVE_PATHS_KEYS = ["paths", "jsonPaths", "json_paths", "keys"] as const;
 const CONDITION_KEYS = ["conditions", "condition", "filter"] as const;
@@ -96,6 +98,11 @@ const SET_NULLABLE_KEYS = new Set<string>([
   ...SET_SETS_KEYS,
 ]);
 
+const APPEND_NULLABLE_KEYS = new Set<string>([
+  ...SHARED_NULLABLE_KEYS,
+  "paths",
+]);
+
 const REMOVE_NULLABLE_KEYS = new Set<string>([
   ...SHARED_NULLABLE_KEYS,
   ...REMOVE_PATHS_KEYS,
@@ -108,6 +115,17 @@ const SET_CANONICAL_KEYS = new Set<string>([
   "path",
   "value",
   "sets",
+  "conditions",
+  "whereClause",
+  "expectedVersion",
+]);
+
+const APPEND_CANONICAL_KEYS = new Set<string>([
+  "table",
+  "schema",
+  "column",
+  "path",
+  "value",
   "conditions",
   "whereClause",
   "expectedVersion",
@@ -201,6 +219,7 @@ const prepareDirectBase = (
   nullableKeys: ReadonlySet<string>,
   canonicalKeys: ReadonlySet<string>,
   extraPromotions: (safe: Record<string, unknown>) => void,
+  pathKeys: readonly string[] = PATH_KEYS,
 ): Record<string, unknown> | null => {
   const safe = extractTopLevelDirectRecord(rawVal, nullableKeys);
   if (typeof safe === "symbol") {
@@ -210,7 +229,7 @@ const prepareDirectBase = (
   promoteAliasGroupCanonicalWins(safe, "table", TABLE_KEYS);
   promoteAliasGroupCanonicalWins(safe, "schema", SCHEMA_KEYS);
   promoteAliasGroupCanonicalWins(safe, "column", COLUMN_KEYS);
-  promoteAliasGroupCanonicalWins(safe, "path", PATH_KEYS);
+  promoteAliasGroupCanonicalWins(safe, "path", pathKeys);
   promoteAliasGroupCanonicalWins(safe, "expectedVersion", VERSION_KEYS);
   extraPromotions(safe);
 
@@ -425,6 +444,33 @@ export const preprocessJsonRemoveDirectInput = (rawVal: unknown): unknown => {
   if (
     Object.prototype.hasOwnProperty.call(safe, "paths") &&
     !sanitizeDirectRemovePaths(safe, safe["paths"])
+  ) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+
+  return safe;
+};
+
+/** Direct MCP preprocessor for `sqlite_json_array_append`. */
+export const preprocessJsonArrayAppendDirectInput = (
+  rawVal: unknown,
+): unknown => {
+  const safe = prepareDirectBase(
+    rawVal,
+    APPEND_NULLABLE_KEYS,
+    APPEND_CANONICAL_KEYS,
+    (s) => {
+      promoteAliasGroupCanonicalWins(s, "value", APPEND_VALUE_KEYS);
+    },
+    APPEND_PATH_KEYS,
+  );
+  if (safe === null) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+
+  if (
+    Object.prototype.hasOwnProperty.call(safe, "value") &&
+    !isSafeDirectJsonPayload(safe["value"], new WeakSet([safe]))
   ) {
     return INVALID_JSON_CORE_INPUT;
   }

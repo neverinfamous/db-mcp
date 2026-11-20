@@ -18,12 +18,15 @@ export {
   JsonRemoveCodeModeValidationSchema,
   type JsonRemoveInput,
   JsonArrayAppendSchema,
+  JsonArrayAppendDirectPostPreprocessSchema,
   JsonArrayAppendPostPreprocessSchema,
   JsonArrayAppendValidationSchema,
+  JsonArrayAppendCodeModeValidationSchema,
   type JsonArrayAppendInput,
 } from "./functions-crud.js";
 export * from "./set-remove-preprocess.js";
 export {
+  preprocessJsonArrayAppendDirectInput,
   preprocessJsonRemoveDirectInput,
   preprocessJsonSetDirectInput,
 } from "./set-remove-direct-preprocess.js";
@@ -48,6 +51,8 @@ export {
   JsonExtractPostPreprocessSchema,
   JsonExtractSchema,
   JsonExtractValidationSchema,
+  JsonKeysCodeModeValidationSchema,
+  JsonKeysDirectPostPreprocessSchema,
   JsonKeysPostPreprocessSchema,
   JsonKeysSchema,
   JsonKeysValidationSchema,
@@ -60,6 +65,7 @@ export {
   preprocessJsonArrayLengthInput,
   preprocessJsonExtractDirectInput,
   preprocessJsonExtractInput,
+  preprocessJsonKeysDirectInput,
   preprocessJsonKeysInput,
   preprocessJsonTypeDirectInput,
   preprocessJsonTypeInput,

@@ -384,7 +384,36 @@ describe("JSON Operations Tools - Utility", () => {
         `INSERT INTO nr_keys_tbl VALUES ('k1', '{"x": 1}')`,
       );
 
+      // Direct MCP keeps JSON-encoded array strings literal; Code Mode unwraps them
+      const directJsonStrPathErr = (await tools.get("sqlite_json_keys")?.({
+        table: "pfx_keys_tbl",
+        field: "pfx_keys_tbl.doc",
+        arrayPath: '["$.nested"]',
+        conditions: [
+          { column: "pfx_keys_tbl.tag", operator: "=", value: "alpha" },
+        ],
+      })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(directJsonStrPathErr.success).toBe(false);
+      expect(directJsonStrPathErr.code).toBe("INVALID_JSON_PATH");
+
       const pfxRes = (await tools.get("sqlite_json_keys")?.({
+        table: "pfx_keys_tbl",
+        field: "pfx_keys_tbl.doc",
+        arrayPath: "$.nested",
+        conditions: [
+          { column: "pfx_keys_tbl.tag", operator: "=", value: "alpha" },
+        ],
+      })) as {
+        success: boolean;
+        keys: string[];
+      };
+      expect(pfxRes.success).toBe(true);
+      expect(pfxRes.keys).toEqual(["k1", "k2"]);
+
+      const cmPfxRes = (await codeModeTools.get("sqlite_json_keys")?.({
         table: "pfx_keys_tbl",
         field: "pfx_keys_tbl.doc",
         arrayPath: '["$.nested"]',
@@ -395,8 +424,8 @@ describe("JSON Operations Tools - Utility", () => {
         success: boolean;
         keys: string[];
       };
-      expect(pfxRes.success).toBe(true);
-      expect(pfxRes.keys).toEqual(["k1", "k2"]);
+      expect(cmPfxRes.success).toBe(true);
+      expect(cmPfxRes.keys).toEqual(["k1", "k2"]);
 
       const nrRes = (await tools.get("sqlite_json_keys")?.({
         table: "nr_keys_tbl",
