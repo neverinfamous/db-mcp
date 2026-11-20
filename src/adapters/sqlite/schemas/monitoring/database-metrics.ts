@@ -311,13 +311,15 @@ export const MemoryUsageSchema = z
   })
   .strict();
 
-export const MemoryUsageValidationSchema = z.preprocess(
+export const MemoryUsageValidationSchema = buildValidatedPreprocessSchema(
   (val) => preprocessDirectMonitoringObject(val),
+  INVALID_MONITORING_INPUT,
   MemoryUsageSchema,
 );
 
-export const MemoryUsageCodeModeValidationSchema = z.preprocess(
+export const MemoryUsageCodeModeValidationSchema = buildValidatedPreprocessSchema(
   (val) => preprocessMonitoringDatabaseParams(val),
+  INVALID_MONITORING_INPUT,
   monitoringDatabaseObjectSchema,
 );
 
@@ -327,13 +329,15 @@ export const DatabaseStatsSchema = z
   })
   .strict();
 
-export const DatabaseStatsValidationSchema = z.preprocess(
+export const DatabaseStatsValidationSchema = buildValidatedPreprocessSchema(
   (val) => preprocessDirectMonitoringObject(val),
+  INVALID_MONITORING_INPUT,
   DatabaseStatsSchema,
 );
 
-export const DatabaseStatsCodeModeValidationSchema = z.preprocess(
+export const DatabaseStatsCodeModeValidationSchema = buildValidatedPreprocessSchema(
   (val) => preprocessMonitoringDatabaseParams(val),
+  INVALID_MONITORING_INPUT,
   monitoringDatabaseObjectSchema,
 );
 

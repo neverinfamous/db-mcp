@@ -185,20 +185,70 @@ describe("Monitoring Tools Part 2 (Memory Usage & Database Stats)", () => {
     ).toEqual({ database: "main" });
   });
 
-  it("should gate null/Map/Set/Array/alias heuristics behind isCodeMode and reject dirty containers", async () => {
+  it("should gate null/Map/Set/Array/alias heuristics behind isCodeMode and reject dirty containers without leaking received symbol", async () => {
     const dirtyArr = Object.assign([{ database: "main" }], { extra: 1 });
     const dirtySet = Object.assign(new Set(["main"]), { extra: 1 });
     const dirtyMap = Object.assign(new Map([["database", "main"]]), {
       extra: 1,
     });
     const protoObj = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+    const ctorObj = JSON.parse('{"constructor":{"polluted":true}}') as unknown;
+    const prototypeObj = JSON.parse(
+      '{"prototype":{"polluted":true}}',
+    ) as unknown;
+    const nonEnumCtor = Object.defineProperty({}, "constructor", {
+      value: { polluted: true },
+    });
+    const nonEnumProto = Object.defineProperty({}, "prototype", { value: 1 });
+    const nonEnumDbCtor = Object.defineProperty(
+      { database: "main" },
+      "constructor",
+      { value: 1 },
+    );
+    const nonEnumArrCtor = Object.defineProperty(["main"], "constructor", {
+      value: 1,
+    });
+    const nonEnumSetProto = Object.defineProperty(
+      new Set(["main"]),
+      "prototype",
+      { value: 1 },
+    );
+    const nonEnumMapCtor = Object.defineProperty(
+      new Map([["database", "main"]]),
+      "constructor",
+      { value: 1 },
+    );
     const symObj: Record<string | symbol, unknown> = { [Symbol("secret")]: 1 };
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<unknown, unknown>();
+    cyclicMap.set("database", cyclicMap);
+    const fakeMapProto: Record<PropertyKey, unknown> = {
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["database", "main"];
+      },
+    };
+    const spoofedMap = Object.create(fakeMapProto) as unknown;
+    const fakeSetProto: Record<PropertyKey, unknown> = {
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield { database: "main" };
+      },
+    };
+    const spoofedSet = Object.create(fakeSetProto) as unknown;
+    const sharedSchema = { schema: "main" };
 
     const invalidDirectVariants: unknown[] = [
       null,
       123,
       true,
       "main",
+      Symbol("top"),
       [],
       new Set(),
       new Map([["database", "main"]]),
@@ -206,9 +256,16 @@ describe("Monitoring Tools Part 2 (Memory Usage & Database Stats)", () => {
       new Set([{ database: "main" }]),
       { database: null },
       { database: 123 },
+      { database: "" },
+      { database: "   " },
+      { database: "", schema: "main" },
+      { database: "main", schema: "" },
       { database: ["main"] },
       { database: { schema: "main" } },
       { database: Symbol("x") },
+      { database: new WeakSet() },
+      { database: cyclicObj },
+      { extra: Symbol("x") },
       { schema: "main" },
       { alias: "main" },
       { db: "main" },
@@ -225,8 +282,16 @@ describe("Monitoring Tools Part 2 (Memory Usage & Database Stats)", () => {
       new Date(),
       new Error("boom"),
       new URL("https://example.com"),
+      new WeakSet(),
+      new WeakMap(),
       symObj,
       protoObj,
+      ctorObj,
+      prototypeObj,
+      nonEnumCtor,
+      nonEnumProto,
+      nonEnumDbCtor,
+      cyclicObj,
       dirtyArr,
       dirtySet,
       dirtyMap,
@@ -241,60 +306,94 @@ describe("Monitoring Tools Part 2 (Memory Usage & Database Stats)", () => {
           string,
           unknown
         >;
-        expect(res["success"], `${toolName}: ${String(invalidDirect)}`).toBe(
-          false,
-        );
+        expect(
+          res["success"],
+          `${toolName}: ${Object.prototype.toString.call(invalidDirect)}`,
+        ).toBe(false);
         expect(res["code"]).toBe("VALIDATION_ERROR");
         expect(res["category"]).toBe("validation");
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
       }
 
       for (const validCodeMode of [
         undefined,
         null,
         {},
+        Object.assign(Object.create(null) as Record<string, unknown>, {
+          database: "main",
+        }),
         { schema: "main" },
         new Map([["db", "temp"]]),
         ["main"],
         new Set(["temp"]),
         [{ database: "" }, { schema: "temp" }],
+        [sharedSchema, sharedSchema],
         [null, "main"],
         { database: "", schema: "main" },
       ]) {
         const res = (await codeModeTools.get(toolName)?.(
           validCodeMode,
         )) as Record<string, unknown>;
-        expect(res["success"], `${toolName} cm: ${String(validCodeMode)}`).toBe(
-          true,
-        );
+        expect(
+          res["success"],
+          `${toolName} cm: ${Object.prototype.toString.call(validCodeMode)}`,
+        ).toBe(true);
       }
 
       for (const invalidCodeMode of [
         123,
         true,
+        Symbol("top"),
         [123, 456],
         ["main", 123],
+        { database: "" },
+        { database: "   " },
         { database: [123, 456] },
+        { database: Symbol("x") },
+        { database: new WeakSet() },
         { unknownKey: "main" },
+        [{}, { toString: "main" }],
+        [{ database: "main" }, { valueOf: "x" }],
         dirtyArr,
         dirtySet,
         dirtyMap,
+        nonEnumArrCtor,
+        nonEnumSetProto,
+        nonEnumMapCtor,
         Object.create({ database: "main" }),
         new Date(),
         new Error("boom"),
         new URL("https://example.com"),
+        new WeakSet(),
+        new WeakMap(),
+        spoofedMap,
+        spoofedSet,
         symObj,
         protoObj,
+        ctorObj,
+        prototypeObj,
+        nonEnumCtor,
+        nonEnumProto,
+        nonEnumDbCtor,
+        cyclicObj,
+        cyclicArr,
+        cyclicSet,
+        cyclicMap,
+        { database: cyclicObj },
         new Map([["__proto__", "main"]]),
+        new Map([["constructor", "main"]]),
+        new Map([["prototype", "main"]]),
       ]) {
         const res = (await codeModeTools.get(toolName)?.(
           invalidCodeMode,
         )) as Record<string, unknown>;
         expect(
           res["success"],
-          `${toolName} cm invalid: ${String(invalidCodeMode)}`,
+          `${toolName} cm invalid: ${Object.prototype.toString.call(invalidCodeMode)}`,
         ).toBe(false);
         expect(res["code"]).toBe("VALIDATION_ERROR");
         expect(res["category"]).toBe("validation");
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
       }
     }
 
