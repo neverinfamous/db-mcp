@@ -12,7 +12,7 @@ import {
   copySafeOwnStatsProps,
   hasDeepDirtyStatsValue,
   normalizeWherePolymorphism,
-  resolveDirectAliases,
+  resolveDirectAliasesNoBlankOverride,
   splitDottedRef,
   statsDirectNullToUndefined,
   stripBlankGroup,
@@ -260,7 +260,8 @@ export function extractDirectCumulativeDottedContext(raw: unknown): {
   const pickString = (keys: readonly string[]): string | undefined => {
     for (const k of keys) {
       const v = raw[k];
-      if (typeof v === "string" && v.trim() !== "") return v;
+      if (v === undefined || v === null) continue;
+      return typeof v === "string" && v.trim() !== "" ? v : undefined;
     }
     return undefined;
   };
@@ -297,7 +298,7 @@ function preprocessCumulativeDirectParams(
     }
   }
   stripBlankCumulativeAliases(obj);
-  resolveDirectAliases(obj, aliasMap);
+  resolveDirectAliasesNoBlankOverride(obj, aliasMap);
   stripBlankCumulativeAliases(obj);
   normalizeWherePolymorphism(obj);
 

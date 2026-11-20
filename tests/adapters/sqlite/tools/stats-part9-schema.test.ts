@@ -13,8 +13,9 @@
  * - Non-plain JS object (`Date`, `RegExp`, `Uint8Array`, `ArrayBuffer`) rejection
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { z } from "zod";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   WindowRunningTotalSchema,
   WindowRunningTotalValidationSchema,
@@ -34,6 +35,9 @@ import {
 import { isRecord } from "../../../../src/utils/type-guards.js";
 
 describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
+  afterEach(() => {
+    clearToolScopes();
+  });
   it("should expose full MCP JSON Schema properties, descriptions, additionalProperties: false, and no default clobbering", () => {
     expect(WindowRunningTotalSchema._zod.def.type).toBe("object");
     expect(WindowMovingAvgSchema._zod.def.type).toBe("object");
@@ -524,6 +528,156 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
       }).success,
     ).toBe(false);
 
+    expect(
+      WindowRunningTotalSchema.safeParse({
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+        conditions: new Set([{ column: "amount", operator: ">", value: 10 }]),
+      }).success,
+    ).toBe(false);
+
+    expect(
+      WindowMovingAvgSchema.safeParse({
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+        conditions: new Set([{ column: "amount", operator: ">", value: 10 }]),
+      }).success,
+    ).toBe(false);
+
+    const circularObj: Record<string, unknown> = {
+      table: "sales",
+      column: "amount",
+      orderBy: "id",
+    };
+    circularObj["self"] = circularObj;
+
+    // Symbol-leak and blank canonical override regressions across Direct MCP and Code Mode schemas
+    for (const [schemaName, schema, badInput] of [
+      [
+        "WindowRunningTotalValidationSchema (non-plain Date)",
+        WindowRunningTotalValidationSchema,
+        new Date(),
+      ],
+      [
+        "WindowRunningTotalCodeModeValidationSchema (non-plain Date)",
+        WindowRunningTotalCodeModeValidationSchema,
+        new Date(),
+      ],
+      [
+        "WindowMovingAvgValidationSchema (non-plain RegExp)",
+        WindowMovingAvgValidationSchema,
+        /pattern/,
+      ],
+      [
+        "WindowMovingAvgCodeModeValidationSchema (non-plain Uint8Array)",
+        WindowMovingAvgCodeModeValidationSchema,
+        new Uint8Array([1, 2, 3]),
+      ],
+      [
+        "WindowRunningTotalValidationSchema (dirty Symbol)",
+        WindowRunningTotalValidationSchema,
+        { table: "sales", column: Symbol("bad"), orderBy: "id" },
+      ],
+      [
+        "WindowRunningTotalCodeModeValidationSchema (dirty Symbol)",
+        WindowRunningTotalCodeModeValidationSchema,
+        { table: "sales", column: Symbol("bad"), orderBy: "id" },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (dirty Symbol)",
+        WindowMovingAvgValidationSchema,
+        { table: "sales", column: "amount", orderBy: Symbol("bad") },
+      ],
+      [
+        "WindowMovingAvgCodeModeValidationSchema (dirty Symbol)",
+        WindowMovingAvgCodeModeValidationSchema,
+        { table: "sales", column: "amount", orderBy: Symbol("bad") },
+      ],
+      [
+        "WindowRunningTotalValidationSchema (circular object)",
+        WindowRunningTotalValidationSchema,
+        circularObj,
+      ],
+      [
+        "WindowMovingAvgCodeModeValidationSchema (circular object)",
+        WindowMovingAvgCodeModeValidationSchema,
+        circularObj,
+      ],
+      [
+        "WindowRunningTotalValidationSchema (blank canonical table override)",
+        WindowRunningTotalValidationSchema,
+        { table: "", tableName: "sales", column: "amount", orderBy: "id" },
+      ],
+      [
+        "WindowRunningTotalValidationSchema (blank canonical column override)",
+        WindowRunningTotalValidationSchema,
+        { table: "sales", column: "   ", col: "amount", orderBy: "id" },
+      ],
+      [
+        "WindowRunningTotalValidationSchema (blank canonical orderBy override)",
+        WindowRunningTotalValidationSchema,
+        { table: "sales", column: "amount", orderBy: "", sortBy: "id" },
+      ],
+      [
+        "WindowRunningTotalValidationSchema (blank canonical partitionBy override)",
+        WindowRunningTotalValidationSchema,
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          partitionBy: "   ",
+          groupBy: "dept",
+        },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (blank canonical table override)",
+        WindowMovingAvgValidationSchema,
+        { table: "   ", tableName: "sales", column: "amount", orderBy: "id" },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (blank canonical column override)",
+        WindowMovingAvgValidationSchema,
+        { table: "sales", column: "", avgColumn: "amount", orderBy: "id" },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (blank canonical orderBy override)",
+        WindowMovingAvgValidationSchema,
+        { table: "sales", column: "amount", orderBy: "   ", order: "id" },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (blank canonical partitionBy override)",
+        WindowMovingAvgValidationSchema,
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          partitionBy: "",
+          groupBy: "dept",
+        },
+      ],
+      [
+        "WindowRunningTotalValidationSchema (blank canonical column with dotted col alias)",
+        WindowRunningTotalValidationSchema,
+        { column: "", col: "sales.amount", orderBy: "id" },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (blank canonical orderBy with dotted sortBy alias)",
+        WindowMovingAvgValidationSchema,
+        { column: "amount", orderBy: "   ", sortBy: "sales.id" },
+      ],
+    ] as const) {
+      const parsed = schema.safeParse(badInput);
+      expect(parsed.success, `Expected ${schemaName} to reject`).toBe(false);
+      if (!parsed.success) {
+        const msg = parsed.error.issues.map((i) => i.message).join("; ");
+        expect(msg, `${schemaName} must not leak symbol`).not.toContain(
+          "received symbol",
+        );
+      }
+    }
+
     for (const nonPlain of [
       new Date(),
       /pattern/,
@@ -533,12 +687,20 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", column: /x/, orderBy: "id" },
       { table: "sales", column: "amount", orderBy: new Uint8Array([1]) },
     ]) {
-      expect(
-        WindowRunningTotalValidationSchema.safeParse(nonPlain).success,
-      ).toBe(false);
-      expect(WindowMovingAvgValidationSchema.safeParse(nonPlain).success).toBe(
-        false,
-      );
+      const rtDirect = WindowRunningTotalValidationSchema.safeParse(nonPlain);
+      expect(rtDirect.success).toBe(false);
+      if (!rtDirect.success) {
+        expect(
+          rtDirect.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
+      const maDirect = WindowMovingAvgValidationSchema.safeParse(nonPlain);
+      expect(maDirect.success).toBe(false);
+      if (!maDirect.success) {
+        expect(
+          maDirect.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
     }
   });
 });

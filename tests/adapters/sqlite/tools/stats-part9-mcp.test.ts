@@ -501,6 +501,12 @@ describe("Stats Tools Part 9 (Window Running Total & Moving Average MCP Transpor
       ["sqlite_window_moving_avg", { table: "ledger.amount", orderBy: "id", windowSize: 3 }],
       ["sqlite_window_running_total", { table: "ledger", column: "main", orderBy: "amount", partitionBy: "id" }],
       ["sqlite_window_running_total", { table: "ledger", column: "amount", orderBy: "id", dir: "'asc'" }],
+      ["sqlite_window_running_total", { table: "", tableName: "ledger", column: "amount", orderBy: "id" }],
+      ["sqlite_window_running_total", { table: "ledger", column: "   ", col: "amount", orderBy: "id" }],
+      ["sqlite_window_moving_avg", { table: "   ", tableName: "ledger", column: "amount", orderBy: "id" }],
+      ["sqlite_window_moving_avg", { table: "ledger", column: "amount", orderBy: "", sortBy: "id" }],
+      ["sqlite_window_running_total", { column: "", col: "ledger.amount", orderBy: "id" }],
+      ["sqlite_window_moving_avg", { column: "amount", orderBy: "   ", sortBy: "ledger.id" }],
     ] as const) {
       const directErr = await callMcp(name, args);
       expect(directErr["success"]).toBe(false);

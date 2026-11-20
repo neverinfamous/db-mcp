@@ -12,7 +12,13 @@
  */
 
 import { z } from "zod";
-import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import { coerceStatsNumber } from "./percentile-corr-coercion.js";
 import { coerceSelectColumns } from "./topn-distinct-coercion.js";
@@ -120,6 +126,12 @@ export const WindowMovingAvgSchema = z
     pageOffset: directCumulativeSharedFields.pageOffset,
     skip: directCumulativeSharedFields.skip,
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
@@ -168,8 +180,9 @@ export const WindowMovingAvgDirectPostPreprocessSchema =
   }).strict();
 
 /** Direct MCP handler validation schema for `sqlite_window_moving_avg` / `sqlite_stats_windowMovingAvg`. */
-export const WindowMovingAvgValidationSchema = z.preprocess(
+export const WindowMovingAvgValidationSchema = buildValidatedPreprocessSchema(
   preprocessWindowMovingAvgDirectParams,
+  INVALID_STATS_INPUT,
   WindowMovingAvgDirectPostPreprocessSchema,
 );
 
@@ -216,6 +229,9 @@ export const WindowMovingAvgCodeModePostPreprocessSchema =
     offset: z
       .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
       .describe("Number of rows to skip"),
+    conditions: z
+      .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+      .describe("Optional WHERE conditions"),
     whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
   }).strict();
 
@@ -223,10 +239,12 @@ export const WindowMovingAvgPostPreprocessSchema =
   WindowMovingAvgCodeModePostPreprocessSchema;
 
 /** Code Mode handler validation schema for `sqlite_window_moving_avg` / `sqlite_stats_windowMovingAvg`. */
-export const WindowMovingAvgCodeModeValidationSchema = z.preprocess(
-  preprocessWindowMovingAvgInput,
-  WindowMovingAvgCodeModePostPreprocessSchema,
-);
+export const WindowMovingAvgCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessWindowMovingAvgInput,
+    INVALID_STATS_INPUT,
+    WindowMovingAvgCodeModePostPreprocessSchema,
+  );
 
 export type WindowMovingAvgInput = z.infer<
   typeof WindowMovingAvgValidationSchema

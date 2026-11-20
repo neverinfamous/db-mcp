@@ -12,7 +12,13 @@
  */
 
 import { z } from "zod";
-import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import { coerceStatsNumber } from "./percentile-corr-coercion.js";
 import { coerceSelectColumns } from "./topn-distinct-coercion.js";
@@ -154,6 +160,12 @@ export const WindowRunningTotalSchema = z
     ),
     ...directCumulativeSharedFields,
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
@@ -188,10 +200,12 @@ export const WindowRunningTotalDirectPostPreprocessSchema =
   }).strict();
 
 /** Direct MCP handler validation schema for `sqlite_window_running_total` / `sqlite_stats_windowRunningTotal`. */
-export const WindowRunningTotalValidationSchema = z.preprocess(
-  preprocessWindowRunningTotalDirectParams,
-  WindowRunningTotalDirectPostPreprocessSchema,
-);
+export const WindowRunningTotalValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessWindowRunningTotalDirectParams,
+    INVALID_STATS_INPUT,
+    WindowRunningTotalDirectPostPreprocessSchema,
+  );
 
 export const WindowRunningTotalCodeModePostPreprocessSchema =
   WindowRunningTotalSchema.extend({
@@ -222,6 +236,9 @@ export const WindowRunningTotalCodeModePostPreprocessSchema =
     offset: z
       .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
       .describe("Number of rows to skip"),
+    conditions: z
+      .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+      .describe("Optional WHERE conditions"),
     whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
   }).strict();
 
@@ -229,10 +246,12 @@ export const WindowRunningTotalPostPreprocessSchema =
   WindowRunningTotalCodeModePostPreprocessSchema;
 
 /** Code Mode handler validation schema for `sqlite_window_running_total` / `sqlite_stats_windowRunningTotal`. */
-export const WindowRunningTotalCodeModeValidationSchema = z.preprocess(
-  preprocessWindowRunningTotalInput,
-  WindowRunningTotalCodeModePostPreprocessSchema,
-);
+export const WindowRunningTotalCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessWindowRunningTotalInput,
+    INVALID_STATS_INPUT,
+    WindowRunningTotalCodeModePostPreprocessSchema,
+  );
 
 export type WindowRunningTotalInput = z.infer<
   typeof WindowRunningTotalValidationSchema
