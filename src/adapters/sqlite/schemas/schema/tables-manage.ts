@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
@@ -15,6 +17,7 @@ import {
 } from "./tables-preprocess.js";
 import {
   hasDeepDirtySchemaValue,
+  stripBlankSchemaAliases,
 } from "./tables-direct-preprocess.js";
 import {
   INVALID_DESCRIBE_TABLE_INPUT,
@@ -127,6 +130,7 @@ function preprocessManageTableCodeModeInput(
     }
     unwrapManageTableFields(rec, unwrapKeys);
     stripBlankTableAliases(rec);
+    stripBlankSchemaAliases(rec);
     return rec;
   }
   return resolved;
@@ -196,27 +200,94 @@ export const DescribeTableSchema = z
   })
   .strict();
 
+const MANAGE_TABLE_ALIASES = ["tableName", "name", "tbl"] as const;
+const MANAGE_SCHEMA_ALIASES = ["database", "db", "alias"] as const;
+
+function isBlankSchemaIdentifierVal(val: unknown): boolean {
+  if (typeof val !== "string") {
+    return false;
+  }
+  const trimmed = val.trim();
+  if (trimmed === "") {
+    return true;
+  }
+  return unquoteIdentifier(trimmed).trim() === "";
+}
+
+function rejectBlankManageTableIdentifiers(
+  data: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void {
+  if (isBlankSchemaIdentifierVal(data["table"])) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["table"],
+      message: "Table name cannot be empty",
+    });
+  }
+  for (const k of MANAGE_TABLE_ALIASES) {
+    if (data[k] !== undefined && isBlankSchemaIdentifierVal(data[k])) {
+      ctx.addIssue({
+        code: "custom",
+        path: [k],
+        message: "Table name cannot be empty",
+      });
+    }
+  }
+  if (
+    data["schema"] !== undefined &&
+    isBlankSchemaIdentifierVal(data["schema"])
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["schema"],
+      message: "Schema name cannot be empty",
+    });
+  }
+  for (const k of MANAGE_SCHEMA_ALIASES) {
+    if (data[k] !== undefined && isBlankSchemaIdentifierVal(data[k])) {
+      ctx.addIssue({
+        code: "custom",
+        path: [k],
+        message: "Schema name cannot be empty",
+      });
+    }
+  }
+}
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_describe_table`. */
+export const DescribeTableDirectPostPreprocessSchema = DescribeTableSchema.extend({
+  table: z
+    .string()
+    .min(1, "Table name cannot be empty")
+    .describe("Name of the table to describe"),
+})
+  .strict()
+  .superRefine(rejectBlankManageTableIdentifiers);
+
 /** Direct MCP handler validation schema for `sqlite_describe_table`. */
-export const DescribeTableValidationSchema = z.preprocess(
+export const DescribeTableValidationSchema = buildValidatedPreprocessSchema(
   preprocessDescribeTableDirectParams,
-  DescribeTableSchema.extend({
-    table: z
-      .string()
-      .min(1, "Table name cannot be empty")
-      .describe("Name of the table to describe"),
-  }).strict(),
+  INVALID_DESCRIBE_TABLE_INPUT,
+  DescribeTableDirectPostPreprocessSchema,
 );
 
-/** Code Mode handler validation schema for `sqlite_describe_table`. */
-export const DescribeTableCodeModeValidationSchema = z.preprocess(
-  preprocessDescribeTableInput,
+/** Canonical Code Mode post-preprocessing schema for `sqlite_describe_table`. */
+export const DescribeTableCodeModePostPreprocessSchema =
   DescribeTableSchema.extend({
     table: z
       .string()
       .min(1, "Table name cannot be empty")
       .describe("Name of the table to describe"),
-  }).strict(),
-);
+  }).strict();
+
+/** Code Mode handler validation schema for `sqlite_describe_table`. */
+export const DescribeTableCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessDescribeTableInput,
+    INVALID_DESCRIBE_TABLE_INPUT,
+    DescribeTableCodeModePostPreprocessSchema,
+  );
 
 const DROP_TABLE_ALIAS_MAP: Record<string, string> = {
   tableName: "table",
@@ -293,35 +364,45 @@ export const DropTableSchema = z
   })
   .strict();
 
+/** Strict Direct MCP post-preprocessing schema for `sqlite_drop_table`. */
+export const DropTableDirectPostPreprocessSchema = DropTableSchema.extend({
+  table: z
+    .string()
+    .min(1, "Table name cannot be empty")
+    .describe("Name of the table to drop"),
+  ifExists: z
+    .preprocess(nullToUndefined, z.boolean().optional().default(false))
+    .describe("Add IF EXISTS clause"),
+})
+  .strict()
+  .superRefine(rejectBlankManageTableIdentifiers);
+
 /** Direct MCP handler validation schema for `sqlite_drop_table`. */
-export const DropTableValidationSchema = z.preprocess(
+export const DropTableValidationSchema = buildValidatedPreprocessSchema(
   preprocessDropTableDirectParams,
-  DropTableSchema.extend({
-    table: z
-      .string()
-      .min(1, "Table name cannot be empty")
-      .describe("Name of the table to drop"),
-    ifExists: z
-      .preprocess(nullToUndefined, z.boolean().optional().default(false))
-      .describe("Add IF EXISTS clause"),
-  }).strict(),
+  INVALID_DROP_TABLE_INPUT,
+  DropTableDirectPostPreprocessSchema,
 );
 
+/** Canonical Code Mode post-preprocessing schema for `sqlite_drop_table`. */
+export const DropTableCodeModePostPreprocessSchema = DropTableSchema.extend({
+  table: z
+    .string()
+    .min(1, "Table name cannot be empty")
+    .describe("Name of the table to drop"),
+  ifExists: z
+    .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
+    .describe("Add IF EXISTS clause"),
+  ignoreMissing: z
+    .preprocess(coerceNullBoolean, z.boolean().optional())
+    .describe("Alias for ifExists"),
+}).strict();
+
 /** Code Mode handler validation schema for `sqlite_drop_table`. */
-export const DropTableCodeModeValidationSchema = z.preprocess(
+export const DropTableCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessDropTableInput,
-  DropTableSchema.extend({
-    table: z
-      .string()
-      .min(1, "Table name cannot be empty")
-      .describe("Name of the table to drop"),
-    ifExists: z
-      .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
-      .describe("Add IF EXISTS clause"),
-    ignoreMissing: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Alias for ifExists"),
-  }).strict(),
+  INVALID_DROP_TABLE_INPUT,
+  DropTableCodeModePostPreprocessSchema,
 );
 
 export type DescribeTableInput = z.infer<typeof DescribeTableValidationSchema>;

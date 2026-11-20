@@ -19,8 +19,10 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   DescribeTableSchema,
   DescribeTableValidationSchema,
+  DescribeTableCodeModeValidationSchema,
   DropTableSchema,
   DropTableValidationSchema,
+  DropTableCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
 import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
@@ -776,9 +778,11 @@ describe("Schema Tools Part 2 (Describe Table & Drop Table MCP Contract)", () =>
         const res = (await directTools.get(toolName)?.(badObj)) as {
           success: boolean;
           code?: string;
+          error?: string;
         };
         expect(res.success).toBe(false);
         expect(res.code).toBe("VALIDATION_ERROR");
+        expect(res.error ?? "").not.toMatch(/received symbol/i);
       }
     }
 
@@ -807,7 +811,7 @@ describe("Schema Tools Part 2 (Describe Table & Drop Table MCP Contract)", () =>
     })) as { success: boolean };
     expect(cmDropSwapped.success).toBe(true);
 
-    // Code Mode still blocks dirty containers, Symbols, and own __proto__
+    // Code Mode still blocks dirty containers, Symbols, and own __proto__ without symbol leaks
     const describeDef = adapter
       .getToolDefinitions()
       .find((t) => t.name === "sqlite_describe_table");
@@ -818,20 +822,218 @@ describe("Schema Tools Part 2 (Describe Table & Drop Table MCP Contract)", () =>
       const r1 = (await describeDef?.handler(dirtyCm, {
         scopes: ["read", "write", "admin"],
         isCodeMode: true,
-      } as never)) as { success: boolean; code?: string };
+      } as never)) as { success: boolean; code?: string; error?: string };
       expect(r1.success).toBe(false);
       expect(r1.code).toBe("VALIDATION_ERROR");
+      expect(r1.error ?? "").not.toMatch(/received symbol/i);
 
       const r2 = (await dropDef?.handler(dirtyCm, {
         scopes: ["read", "write", "admin"],
         isCodeMode: true,
-      } as never)) as { success: boolean; code?: string };
+      } as never)) as { success: boolean; code?: string; error?: string };
       expect(r2.success).toBe(false);
       expect(r2.code).toBe("VALIDATION_ERROR");
+      expect(r2.error ?? "").not.toMatch(/received symbol/i);
     }
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
       undefined,
     );
+  });
+
+  it("rejects cycles, sparse arrays, own constructor/prototype keys, spoofed containers, NaN/BigInt, and blank canonical overrides without symbol leaks", async () => {
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["self"] = cyclicObj;
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("table", cyclicMap);
+    const sparseArr = new Array<unknown>(2);
+    const nonEnumCtor: Record<string, unknown> = { table: "parent_entities" };
+    Object.defineProperty(nonEnumCtor, "constructor", { value: "bad" });
+    const nonEnumProto: Record<string, unknown> = { table: "parent_entities" };
+    Object.defineProperty(nonEnumProto, "prototype", { value: "bad" });
+    const spoofedMap = Object.create({
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["table", "parent_entities"];
+      },
+    }) as unknown;
+    const spoofedSet = Object.create({
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield "parent_entities";
+      },
+    }) as unknown;
+
+    const describeDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_describe_table");
+    const dropDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_drop_table");
+
+    for (const badInput of [
+      null,
+      undefined,
+      new Date(),
+      /regex/,
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(4),
+      cyclicArr,
+      cyclicObj,
+      cyclicSet,
+      cyclicMap,
+      sparseArr,
+      nonEnumCtor,
+      nonEnumProto,
+      spoofedMap,
+      spoofedSet,
+      { table: Number.NaN },
+      { table: Number.POSITIVE_INFINITY },
+      { table: 1n },
+      { table: { nested: Number.NaN } },
+    ]) {
+      for (const toolName of ["sqlite_describe_table", "sqlite_drop_table"]) {
+        const directRes = (await directTools.get(toolName)?.(badInput)) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+
+      for (const schema of [
+        DescribeTableValidationSchema,
+        DropTableValidationSchema,
+        DescribeTableCodeModeValidationSchema,
+      ]) {
+        const parsed = schema.safeParse(badInput);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(
+            parsed.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+
+      const dropCmParsed = DropTableCodeModeValidationSchema.safeParse(badInput);
+      if (!dropCmParsed.success) {
+        expect(
+          dropCmParsed.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
+
+      for (const def of [describeDef, dropDef]) {
+        const cmRes = (await def?.handler(badInput, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string; error?: string };
+        expect(cmRes.success).toBe(false);
+        expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(cmRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Direct MCP rejects BigInt ifExists without symbol leak while Code Mode coerces it
+    const directBigIntIfExists = (await directTools.get("sqlite_drop_table")?.({
+      table: "missing_bigint_tbl",
+      ifExists: 1n,
+    })) as { success: boolean; code?: string; error?: string };
+    expect(directBigIntIfExists.success).toBe(false);
+    expect(directBigIntIfExists.code).toBe("VALIDATION_ERROR");
+    expect(directBigIntIfExists.error ?? "").not.toMatch(/received symbol/i);
+
+    const directBigIntParsed = DropTableValidationSchema.safeParse({
+      table: "missing_bigint_tbl",
+      ifExists: 1n,
+    });
+    expect(directBigIntParsed.success).toBe(false);
+    if (!directBigIntParsed.success) {
+      expect(
+        directBigIntParsed.error.issues.map((i) => i.message).join("; "),
+      ).not.toMatch(/received symbol/i);
+    }
+
+    const cmBigIntIfExists = (await dropDef?.handler(
+      { table: "missing_bigint_tbl", ifExists: 1n },
+      { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+    )) as { success: boolean; message?: string };
+    expect(cmBigIntIfExists.success).toBe(true);
+    expect(cmBigIntIfExists.message).toContain("does not exist");
+
+    // Blank canonical and blank alias overrides must be rejected in Direct MCP without overwriting
+    const blankOverrides: Record<string, unknown>[] = [
+      { table: "", tableName: "parent_entities" },
+      { table: "   ", tableName: "parent_entities" },
+      { table: '""', tableName: "parent_entities" },
+      { name: "", tableName: "parent_entities" },
+      { table: "parent_entities", schema: "", database: "main" },
+      { table: "parent_entities", schema: "   ", database: "main" },
+      { table: "parent_entities", schema: '""', database: "main" },
+      { table: "parent_entities", db: "", database: "main" },
+    ];
+    for (const blankArgs of blankOverrides) {
+      for (const toolName of ["sqlite_describe_table", "sqlite_drop_table"]) {
+        const mcpRes = extractToolPayload(
+          await client.callTool({
+            name: toolName,
+            arguments: blankArgs,
+          }),
+        );
+        expect(mcpRes["success"], `${toolName} ${JSON.stringify(blankArgs)}`).toBe(
+          false,
+        );
+        expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+
+        const directRes = (await directTools.get(toolName)?.(blankArgs)) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+      }
+
+      expect(
+        DescribeTableValidationSchema.safeParse(blankArgs).success,
+        `DescribeTableValidationSchema ${JSON.stringify(blankArgs)}`,
+      ).toBe(false);
+      expect(
+        DropTableValidationSchema.safeParse(blankArgs).success,
+        `DropTableValidationSchema ${JSON.stringify(blankArgs)}`,
+      ).toBe(false);
+    }
+
+    // Confirm parent_entities was NOT dropped by blank canonical overrides and valid canonical + blank alias still passes
+    const validBlankAliasDesc = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_describe_table",
+        arguments: {
+          table: "parent_entities",
+          tableName: "",
+          schema: "main",
+          database: "",
+        },
+      }),
+    );
+    expect(validBlankAliasDesc["success"]).toBe(true);
+
+    const validBlankAliasDrop = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_drop_table",
+        arguments: {
+          table: "missing_blank_alias_tbl",
+          tableName: "",
+          schema: "main",
+          database: "",
+          ifExists: true,
+        },
+      }),
+    );
+    expect(validBlankAliasDrop["success"]).toBe(true);
   });
 });
 

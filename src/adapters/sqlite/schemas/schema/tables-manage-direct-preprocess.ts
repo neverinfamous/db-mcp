@@ -1,4 +1,3 @@
-import { resolveAliasesMoved } from "../../types.js";
 import {
   isPlainZeroArgObject,
   isRecord,
@@ -6,6 +5,9 @@ import {
 import {
   defineSafeProp,
   hasDeepDirtySchemaValue,
+  hasForbiddenSchemaOwnKeys,
+  resolveDirectAliasesMoved,
+  stripBlankSchemaAliases,
   stripBlankTableAliases,
   stripNullFields,
 } from "./tables-direct-preprocess.js";
@@ -82,6 +84,7 @@ function preprocessManageTableDirectParams(
   if (
     !isPlainZeroArgObject(val) ||
     !isRecord(val) ||
+    hasForbiddenSchemaOwnKeys(val) ||
     hasDeepDirtySchemaValue(val, false)
   ) {
     return invalidSymbol;
@@ -89,13 +92,8 @@ function preprocessManageTableDirectParams(
   const clean = copySafeOwnProps(val);
   stripNullFields(clean, nullableFields);
   stripBlankTableAliases(clean);
-  const resolved = resolveAliasesMoved(clean, aliasMap);
-  if (!isRecord(resolved)) {
-    return invalidSymbol;
-  }
-  const rec = copySafeOwnProps(resolved);
-  stripBlankTableAliases(rec);
-  return rec;
+  stripBlankSchemaAliases(clean);
+  return resolveDirectAliasesMoved(clean, aliasMap);
 }
 
 /**

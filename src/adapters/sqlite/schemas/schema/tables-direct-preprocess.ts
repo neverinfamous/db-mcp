@@ -62,7 +62,7 @@ export function stripBlankTableAliases(rec: Record<string, unknown>): void {
   stripBlankAliasesFor(rec, "table", ["tableName", "name", "tbl"]);
 }
 
-function stripBlankSchemaAliases(rec: Record<string, unknown>): void {
+export function stripBlankSchemaAliases(rec: Record<string, unknown>): void {
   stripBlankAliasesFor(rec, "schema", ["database", "db", "alias"]);
 }
 
@@ -303,7 +303,7 @@ export function hasDirtyCreateTableNode(
   );
 }
 
-function resolveDirectAliasesMoved(
+export function resolveDirectAliasesMoved(
   source: Record<string, unknown>,
   aliasMap: Record<string, string>,
 ): Record<string, unknown> {
