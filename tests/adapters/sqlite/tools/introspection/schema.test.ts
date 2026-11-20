@@ -20,6 +20,7 @@ import {
   SchemaSnapshotSchema,
   TopologicalSortSchema,
 } from "../../../../../src/adapters/sqlite/schemas/introspection.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
@@ -2542,6 +2543,25 @@ describe("Introspection Schema Tools", () => {
             },
             target: "current",
           },
+          {
+            baseline: {
+              tables: [
+                { name: "employees", columns: [{ name: "id", pk: true }] },
+              ],
+            },
+            target: "current",
+          },
+          {
+            baseline: {
+              tables: [
+                {
+                  name: "employees",
+                  columns: [{ name: "id", unknownColProp: true }],
+                },
+              ],
+            },
+            target: "current",
+          },
           { baseline: "current", target: "current", unknownKey: null },
         ]) {
           const res = parseMcpToolResponse(
@@ -2552,6 +2572,47 @@ describe("Introspection Schema Tools", () => {
           );
           expect(res["success"]).toBe(false);
           expect(res["code"]).toBe("VALIDATION_ERROR");
+        }
+
+        // Direct MCP rejects blank snapshot names and negative/non-int counts via handler domain error (with recoverable: false)
+        for (const badInlineSnap of [
+          { tables: [{ name: "" }] },
+          { tables: [{ name: "   " }] },
+          { tables: [{ name: "employees", columns: [{ name: "" }] }] },
+          { tables: [{ name: "employees", columnCount: -1 }] },
+          { tables: [{ name: "employees", rowCount: 1.5 }] },
+          { views: [{ name: "", sql: "SELECT 1" }] },
+          {
+            indexes: [
+              {
+                name: "",
+                table: "employees",
+                sql: "CREATE INDEX idx_e ON employees(id)",
+              },
+            ],
+          },
+          {
+            triggers: [
+              {
+                name: "tr_e",
+                table: "   ",
+                sql: "CREATE TRIGGER tr_e AFTER INSERT ON employees BEGIN SELECT 1; END",
+              },
+            ],
+          },
+        ]) {
+          const res = parseMcpToolResponse(
+            await client.callTool({
+              name: "sqlite_schema_diff",
+              arguments: {
+                baseline: badInlineSnap,
+                target: "current",
+              },
+            }),
+          );
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["recoverable"]).toBe(false);
         }
 
         // Direct MCP accepts valid canonical inputs and JSON null optional slots
@@ -3216,6 +3277,174 @@ describe("Introspection Schema Tools", () => {
       } finally {
         await Promise.all([client.close(), mcpServer.close()]);
       }
+    });
+  });
+
+  describe("Introspection Part 3 MCP Contract (WASM SqliteAdapter)", () => {
+    let wasmAdapter: SqliteAdapter;
+    let mcpServer: McpServer;
+    let client: Client;
+
+    beforeEach(async () => {
+      wasmAdapter = new SqliteAdapter();
+      await wasmAdapter.connect({ type: "sqlite", database: ":memory:" });
+      await wasmAdapter.executeWriteQuery("PRAGMA foreign_keys = ON");
+      await wasmAdapter.executeWriteQuery(
+        "CREATE TABLE departments (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+      );
+      await wasmAdapter.executeWriteQuery(
+        "CREATE TABLE employees (id INTEGER PRIMARY KEY, name TEXT NOT NULL, dept_id INTEGER REFERENCES departments(id) ON DELETE CASCADE)",
+      );
+      await wasmAdapter.executeWriteQuery(
+        "CREATE TABLE no_pk_notes (note TEXT)",
+      );
+      await wasmAdapter.executeWriteQuery(
+        "CREATE VIEW v_employees AS SELECT id, name FROM employees",
+      );
+
+      mcpServer = new McpServer({
+        name: "introspection-part3-wasm-test",
+        version: "1.0.0",
+      });
+      applyErrorPatch(mcpServer);
+      wasmAdapter.registerTools(mcpServer, parseToolFilter("introspection"));
+
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      client = new Client({
+        name: "introspection-part3-wasm-client",
+        version: "1.0.0",
+      });
+
+      await Promise.all([
+        mcpServer.connect(serverTransport),
+        client.connect(clientTransport),
+      ]);
+    });
+
+    afterEach(async () => {
+      clearToolScopes();
+      await Promise.all([client.close(), mcpServer.close()]);
+      await wasmAdapter.disconnect();
+    });
+
+    it("matches Native behavior for sqlite_constraint_analysis and sqlite_schema_diff over MCP", async () => {
+      const caRes = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_constraint_analysis",
+          arguments: {},
+        }),
+      );
+      expect(caRes["success"]).toBe(true);
+      const findings = Array.isArray(caRes["findings"])
+        ? (caRes["findings"] as Array<Record<string, unknown>>)
+        : [];
+      expect(
+        findings.some(
+          (f) => f["table"] === "no_pk_notes" && f["type"] === "missing_pk",
+        ),
+      ).toBe(true);
+      expect(
+        findings.some(
+          (f) => f["table"] === "employees" && f["type"] === "unindexed_fk",
+        ),
+      ).toBe(true);
+      expect(
+        findings.some(
+          (f) => f["table"] === "employees" && f["type"] === "missing_not_null",
+        ),
+      ).toBe(true);
+
+      const caViewErr = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_constraint_analysis",
+          arguments: { table: "v_employees" },
+        }),
+      );
+      expect(caViewErr["success"]).toBe(false);
+      expect(caViewErr["code"]).toBe("VALIDATION_ERROR");
+      expect(caViewErr["recoverable"]).toBe(false);
+
+      const caBadAlias = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_constraint_analysis",
+          arguments: { tableName: "employees" },
+        }),
+      );
+      expect(caBadAlias["success"]).toBe(false);
+      expect(caBadAlias["code"]).toBe("VALIDATION_ERROR");
+
+      const snapRes = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_schema_snapshot",
+          arguments: {},
+        }),
+      );
+      expect(snapRes["success"]).toBe(true);
+
+      const diffMatch = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_schema_diff",
+          arguments: {
+            baseline: snapRes["snapshot"],
+            target: "current",
+          },
+        }),
+      );
+      expect(diffMatch["success"]).toBe(true);
+      expect(
+        (diffMatch["summary"] as Record<string, unknown> | undefined)?.[
+          "totalChanges"
+        ],
+      ).toBe(0);
+
+      await wasmAdapter.executeWriteQuery(
+        "ALTER TABLE no_pk_notes ADD COLUMN tag TEXT",
+      );
+      const diffChanged = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_schema_diff",
+          arguments: {
+            baseline: snapRes["snapshot"],
+            target: "current",
+          },
+        }),
+      );
+      expect(diffChanged["success"]).toBe(true);
+      expect(
+        (diffChanged["summary"] as Record<string, unknown> | undefined)?.[
+          "modified"
+        ],
+      ).toBe(1);
+
+      const sdBadCol = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_schema_diff",
+          arguments: {
+            baseline: {
+              tables: [
+                { name: "employees", columns: [{ name: "id", pk: true }] },
+              ],
+            },
+            target: "current",
+          },
+        }),
+      );
+      expect(sdBadCol["success"]).toBe(false);
+      expect(sdBadCol["code"]).toBe("VALIDATION_ERROR");
+
+      const sdBlankName = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_schema_diff",
+          arguments: {
+            baseline: { tables: [{ name: "   " }] },
+            target: "current",
+          },
+        }),
+      );
+      expect(sdBlankName["success"]).toBe(false);
+      expect(sdBlankName["code"]).toBe("VALIDATION_ERROR");
+      expect(sdBlankName["recoverable"]).toBe(false);
     });
   });
 });

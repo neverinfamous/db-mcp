@@ -222,22 +222,24 @@ export const SchemaDiffOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-const SchemaDiffDirectColumnSchema = z.object({
-  name: z.string(),
-  type: z.preprocess(
-    directIntrospectionAnalysisNullToUndefined,
-    z.string().optional(),
-  ),
-  nullable: z.preprocess(
-    directIntrospectionAnalysisNullToUndefined,
-    z.boolean().optional(),
-  ),
-  primaryKey: z.preprocess(
-    directIntrospectionAnalysisNullToUndefined,
-    z.boolean().optional(),
-  ),
-  defaultValue: z.unknown().optional(),
-});
+const SchemaDiffDirectColumnSchema = z
+  .object({
+    name: z.string(),
+    type: z.preprocess(
+      directIntrospectionAnalysisNullToUndefined,
+      z.string().optional(),
+    ),
+    nullable: z.preprocess(
+      directIntrospectionAnalysisNullToUndefined,
+      z.boolean().optional(),
+    ),
+    primaryKey: z.preprocess(
+      directIntrospectionAnalysisNullToUndefined,
+      z.boolean().optional(),
+    ),
+    defaultValue: z.unknown().optional(),
+  })
+  .strict();
 
 export const SchemaDiffDirectSnapshotShape = z
   .object({
@@ -335,24 +337,30 @@ export const SchemaDiffSchema = z
   })
   .strict();
 
+const NonEmptyDirectSnapshotNameSchema = z
+  .string()
+  .refine((val) => val.trim().length > 0, "Name cannot be empty");
+
 const SchemaDiffDirectSnapshotValidationShape = z
   .object({
     tables: z
       .array(
         z
           .object({
-            name: z.string(),
-            columnCount: z.number().optional(),
-            rowCount: z.number().optional(),
+            name: NonEmptyDirectSnapshotNameSchema,
+            columnCount: z.number().int().nonnegative().optional(),
+            rowCount: z.number().int().nonnegative().optional(),
             columns: z
               .array(
-                z.object({
-                  name: z.string(),
-                  type: z.string().optional().default("UNKNOWN"),
-                  nullable: z.boolean().optional().default(true),
-                  primaryKey: z.boolean().optional().default(false),
-                  defaultValue: z.unknown().optional(),
-                }),
+                z
+                  .object({
+                    name: NonEmptyDirectSnapshotNameSchema,
+                    type: z.string().optional().default("UNKNOWN"),
+                    nullable: z.boolean().optional().default(true),
+                    primaryKey: z.boolean().optional().default(false),
+                    defaultValue: z.unknown().optional(),
+                  })
+                  .strict(),
               )
               .optional(),
           })
@@ -360,14 +368,21 @@ const SchemaDiffDirectSnapshotValidationShape = z
       )
       .optional(),
     views: z
-      .array(z.object({ name: z.string(), sql: z.string() }).strict())
+      .array(
+        z
+          .object({
+            name: NonEmptyDirectSnapshotNameSchema,
+            sql: z.string(),
+          })
+          .strict(),
+      )
       .optional(),
     indexes: z
       .array(
         z
           .object({
-            name: z.string(),
-            table: z.string(),
+            name: NonEmptyDirectSnapshotNameSchema,
+            table: NonEmptyDirectSnapshotNameSchema,
             unique: z.boolean().optional().default(false),
             sql: z.string(),
           })
@@ -378,8 +393,8 @@ const SchemaDiffDirectSnapshotValidationShape = z
       .array(
         z
           .object({
-            name: z.string(),
-            table: z.string(),
+            name: NonEmptyDirectSnapshotNameSchema,
+            table: NonEmptyDirectSnapshotNameSchema,
             sql: z.string(),
           })
           .strict(),
