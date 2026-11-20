@@ -18,11 +18,16 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   DropViewSchema,
+  DropViewDirectPostPreprocessSchema,
   DropViewValidationSchema,
+  DropViewCodeModePostPreprocessSchema,
   DropViewCodeModeValidationSchema,
   ListViewsSchema,
+  ListViewsDirectPostPreprocessSchema,
   ListViewsValidationSchema,
+  ListViewsCodeModePostPreprocessSchema,
   ListViewsCodeModeValidationSchema,
+  unwrapListViewsParams,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
 import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
@@ -160,7 +165,11 @@ describe("Schema Tools Part 8 (List Views & Drop View MCP Contract)", () => {
 
   it("should expose full MCP JSON Schema properties, descriptions, and additionalProperties: false", async () => {
     expect(ListViewsSchema._zod.def.type).toBe("object");
+    expect(ListViewsDirectPostPreprocessSchema._zod.def.type).toBe("object");
+    expect(ListViewsCodeModePostPreprocessSchema._zod.def.type).toBe("object");
     expect(DropViewSchema._zod.def.type).toBe("object");
+    expect(DropViewDirectPostPreprocessSchema._zod.def.type).toBe("object");
+    expect(DropViewCodeModePostPreprocessSchema._zod.def.type).toBe("object");
 
     const listJson = z.toJSONSchema(ListViewsSchema, { io: "input" });
     assertNoDefaultOrNullSchema(listJson);
@@ -791,16 +800,19 @@ describe("Schema Tools Part 8 (List Views & Drop View MCP Contract)", () => {
         const directRes = (await directFn?.(dirtyInput)) as {
           success: boolean;
           code?: string;
+          error?: string;
         };
         expect(directRes.success).toBe(false);
         expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toMatch(/received symbol/i);
 
         const cmRes = (await def?.handler(dirtyInput, {
           scopes: ["read", "write", "admin"],
           isCodeMode: true,
-        } as never)) as { success: boolean; code?: string };
+        } as never)) as { success: boolean; code?: string; error?: string };
         expect(cmRes.success).toBe(false);
         expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(cmRes.error ?? "").not.toMatch(/received symbol/i);
       }
     }
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
@@ -842,6 +854,227 @@ describe("Schema Tools Part 8 (List Views & Drop View MCP Contract)", () => {
       "yes",
     )) as { success: boolean };
     expect(cmDropTempPos.success).toBe(true);
+  });
+
+  it("should reject blank canonical overrides, cyclic containers, forbidden own keys, and sentinel symbol leaks without regressions", async () => {
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["pattern"] = cyclicObj;
+    cyclicObj["viewName"] = cyclicObj;
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("pattern", cyclicMap);
+    const sparseArr = new Array<unknown>(2);
+    const nonEnumCtor: Record<string, unknown> = {
+      schema: "main",
+      viewName: "v_ctor",
+    };
+    Object.defineProperty(nonEnumCtor, "constructor", { value: "bad" });
+    const nonEnumProto: Record<string, unknown> = {
+      schema: "main",
+      viewName: "v_proto",
+    };
+    Object.defineProperty(nonEnumProto, "prototype", { value: "bad" });
+    const enumCtor: Record<string, unknown> = {
+      schema: "main",
+      viewName: "v_ector",
+      constructor: "bad",
+    };
+    const enumProto: Record<string, unknown> = {
+      schema: "main",
+      viewName: "v_eproto",
+      prototype: "bad",
+    };
+    const spoofedMap = Object.create({
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["schema", "main"];
+      },
+    }) as unknown;
+    const spoofedSet = Object.create({
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield "main";
+      },
+    }) as unknown;
+
+    const listDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_list_views");
+    const dropDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_drop_view");
+
+    // Direct unwrapListViewsParams calls must terminate safely on cyclic containers
+    expect(typeof unwrapListViewsParams(cyclicArr)).toBe("symbol");
+    expect(typeof unwrapListViewsParams(cyclicSet)).toBe("symbol");
+
+    for (const badInput of [
+      null,
+      new Date(),
+      /regex/,
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(4),
+      new Error("boom"),
+      new URL("https://example.com"),
+      Object.create({ schema: "main", viewName: "v_o" }),
+      cyclicArr,
+      cyclicObj,
+      cyclicSet,
+      cyclicMap,
+      { pattern: cyclicArr, viewName: cyclicArr },
+      { schema: cyclicSet, viewName: cyclicSet },
+      sparseArr,
+      nonEnumCtor,
+      nonEnumProto,
+      enumCtor,
+      enumProto,
+      spoofedMap,
+      spoofedSet,
+      { limit: Number.NaN, viewName: Number.NaN },
+      { offset: Number.POSITIVE_INFINITY, viewName: Number.POSITIVE_INFINITY },
+      { pattern: { nested: Number.NaN }, viewName: { nested: Number.NaN } },
+    ]) {
+      for (const toolName of ["sqlite_list_views", "sqlite_drop_view"]) {
+        const directRes = (await directTools.get(toolName)?.(badInput)) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+
+      for (const schema of [
+        ListViewsValidationSchema,
+        DropViewValidationSchema,
+        DropViewCodeModeValidationSchema,
+      ]) {
+        const parsed = schema.safeParse(badInput);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(
+            parsed.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+
+      // ListViewsCodeModeValidationSchema accepts null (as {}), rejects all other dirty/cyclic inputs without symbol leaks
+      const listCmParsed = ListViewsCodeModeValidationSchema.safeParse(badInput);
+      if (badInput === null) {
+        expect(listCmParsed.success).toBe(true);
+      } else {
+        expect(listCmParsed.success).toBe(false);
+        if (!listCmParsed.success) {
+          expect(
+            listCmParsed.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+
+      for (const [def, allowNull] of [
+        [listDef, true],
+        [dropDef, false],
+      ] as const) {
+        const cmRes = (await def?.handler(badInput, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string; error?: string };
+        if (allowNull && badInput === null) {
+          expect(cmRes.success).toBe(true);
+        } else {
+          expect(cmRes.success).toBe(false);
+          expect(cmRes.code).toBe("VALIDATION_ERROR");
+          expect(cmRes.error ?? "").not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    // Direct sqlite_list_views rejects blank schema overrides & blank canonical pattern overrides
+    for (const blankListArgs of [
+      { schema: "" },
+      { schema: "   " },
+      { schema: '""' },
+      { db: "" },
+      { schema: "", db: "main" },
+      { schema: "   ", database: "main" },
+      { schema: '""', alias: "main" },
+      { schema: "main", db: '""' },
+      { pattern: "", filter: "v_%" },
+      { pattern: "   ", like: "v_%" },
+      { pattern: '""', query: "v_%" },
+      { filter: "", like: "v_%" },
+    ]) {
+      const mcpRes = await callMcp("sqlite_list_views", blankListArgs);
+      expect(mcpRes["success"], `list_views ${JSON.stringify(blankListArgs)}`).toBe(
+        false,
+      );
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+      expect(ListViewsValidationSchema.safeParse(blankListArgs).success).toBe(
+        false,
+      );
+    }
+
+    // Standalone pattern: "" and populated canonical + whitespace aliases still succeed cleanly
+    expect(ListViewsValidationSchema.parse({ pattern: "" })).toMatchObject({
+      pattern: "",
+    });
+    expect(
+      await callMcp("sqlite_list_views", {
+        pattern: "v_p8_%",
+        filter: "   ",
+        schema: "main",
+        db: "   ",
+      }),
+    ).toMatchObject({ success: true, count: 0, views: [] });
+
+    // Direct sqlite_list_views normalizes -0 on offset and rejects limit: -0
+    const negZeroOffset = ListViewsValidationSchema.parse({ offset: -0 });
+    expect(Object.is(negZeroOffset.offset, -0)).toBe(false);
+    expect(negZeroOffset.offset).toBe(0);
+    expect(ListViewsValidationSchema.safeParse({ limit: -0 }).success).toBe(
+      false,
+    );
+
+    // Direct sqlite_drop_view rejects blank viewName/schema and blank canonical overrides
+    for (const blankDropArgs of [
+      { viewName: "" },
+      { viewName: "   " },
+      { viewName: '""' },
+      { viewName: "", name: "v_blank_canon" },
+      { viewName: "   ", view: "v_blank_canon" },
+      { viewName: '""', name: "v_blank_canon" },
+      { view: "", name: "v_blank_canon" },
+      { viewName: "v_ok", view: '""' },
+      { viewName: "v_ok", schema: "", db: "main" },
+      { viewName: "v_ok", schema: "   ", database: "main" },
+      { viewName: "v_ok", schema: '""', alias: "main" },
+      { viewName: "v_ok", db: "", database: "main" },
+      { viewName: "v_ok", schema: "main", db: '""' },
+    ]) {
+      const mcpRes = await callMcp("sqlite_drop_view", blankDropArgs);
+      expect(mcpRes["success"], `drop_view ${JSON.stringify(blankDropArgs)}`).toBe(
+        false,
+      );
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+      expect(DropViewValidationSchema.safeParse(blankDropArgs).success).toBe(
+        false,
+      );
+    }
+
+    // Populated canonical fields still prune whitespace-only aliases cleanly on drop_view
+    expect(
+      await callMcp("sqlite_drop_view", {
+        viewName: "v_populated_drop_ok",
+        view: "   ",
+        schema: "main",
+        db: "   ",
+        ifExists: true,
+      }),
+    ).toMatchObject({ success: true });
   });
 });
 

@@ -5,7 +5,6 @@ import {
   type SchemaBlankStringCheck,
 } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { coerceNullDecimalNumber } from "./tables-manage.js";
 import {
   coerceNullBoolean,
   nullToUndefined,
@@ -13,39 +12,38 @@ import {
 import {
   preprocessCreateViewInput,
   preprocessDropViewInput,
-  preprocessListViewsInput,
 } from "./views-preprocess.js";
 import {
   INVALID_CREATE_VIEW_INPUT,
+  INVALID_DROP_VIEW_INPUT,
   preprocessCreateViewDirectParams,
   preprocessDropViewDirectParams,
   preprocessListViewsDirectParams,
 } from "./views-direct-preprocess.js";
+import {
+  ListViewsOutputSchema,
+  ListViewsSchema,
+  ListViewsDirectPostPreprocessSchema,
+  ListViewsValidationSchema,
+  ListViewsCodeModePostPreprocessSchema,
+  ListViewsCodeModeValidationSchema,
+  unwrapListViewsParams,
+  type ListViewsInput,
+} from "./views-list.js";
 
 export {
+  ListViewsOutputSchema,
+  ListViewsSchema,
+  ListViewsDirectPostPreprocessSchema,
+  ListViewsValidationSchema,
+  ListViewsCodeModePostPreprocessSchema,
+  ListViewsCodeModeValidationSchema,
   preprocessCreateViewDirectParams,
   preprocessDropViewDirectParams,
   preprocessListViewsDirectParams,
+  unwrapListViewsParams,
+  type ListViewsInput,
 };
-
-/**
- * View entry for list_views
- */
-const ViewEntrySchema = z.object({
-  name: z.string(),
-  sql: z.string().nullable(),
-});
-
-/**
- * sqlite_list_views output
- */
-export const ListViewsOutputSchema = z
-  .object({
-    success: z.boolean(),
-    count: z.number().optional(),
-    views: z.array(ViewEntrySchema).optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
 
 /**
  * sqlite_drop_view output
@@ -211,151 +209,6 @@ export const CreateViewCodeModeValidationSchema =
     CreateViewCodeModePostPreprocessSchema,
   );
 
-// [INVARIANT] Keep registration schemas as top-level ZodObjects (.strict())
-// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
-// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
-export const ListViewsSchema = z
-  .object({
-    pattern: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Optional LIKE pattern to filter views"),
-    filter: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for pattern"),
-    like: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for pattern"),
-    query: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for pattern"),
-    search: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for pattern"),
-    name: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for pattern"),
-    view: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for pattern"),
-    viewName: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for pattern"),
-    table: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for pattern"),
-    tableName: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for pattern"),
-    tbl: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for pattern"),
-    schema: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe(
-        "Optional database schema name to filter views (e.g., 'main', 'temp', or attached database alias)",
-      ),
-    database: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for schema"),
-    db: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for schema"),
-    alias: z
-      .preprocess(nullToUndefined, z.string().optional())
-      .describe("Alias for schema"),
-    excludeSystemViews: z
-      .preprocess(nullToUndefined, z.boolean().optional())
-      .describe(
-        "Exclude SpatiaLite and SQLite system views (default: true). Set to false to include all views.",
-      ),
-    excludeSystem: z
-      .preprocess(nullToUndefined, z.boolean().optional())
-      .describe("Alias for excludeSystemViews"),
-    excludeSystemTables: z
-      .preprocess(nullToUndefined, z.boolean().optional())
-      .describe("Alias for excludeSystemViews"),
-    includeSystemViews: z
-      .preprocess(nullToUndefined, z.boolean().optional())
-      .describe(
-        "Include SpatiaLite and SQLite system views (inverted alias for excludeSystemViews)",
-      ),
-    includeSystem: z
-      .preprocess(nullToUndefined, z.boolean().optional())
-      .describe("Inverted alias for excludeSystemViews"),
-    includeSystemTables: z
-      .preprocess(nullToUndefined, z.boolean().optional())
-      .describe("Inverted alias for excludeSystemViews"),
-    limit: z
-      .preprocess(nullToUndefined, z.number().int().min(1).max(1000).optional())
-      .describe("Maximum number of views to return (default: 100)"),
-    offset: z
-      .preprocess(nullToUndefined, z.number().int().min(0).optional())
-      .describe("Offset for pagination (default: 0)"),
-  })
-  .strict();
-
-/** Direct MCP handler validation schema for `sqlite_list_views`. */
-export const ListViewsValidationSchema = z.preprocess(
-  preprocessListViewsDirectParams,
-  ListViewsSchema.extend({
-    excludeSystemViews: z
-      .preprocess(nullToUndefined, z.boolean().optional().default(true))
-      .describe(
-        "Exclude SpatiaLite and SQLite system views (default: true). Set to false to include all views.",
-      ),
-    limit: z
-      .preprocess(
-        nullToUndefined,
-        z.number().int().min(1).max(1000).optional().default(100),
-      )
-      .describe("Maximum number of views to return"),
-    offset: z
-      .preprocess(nullToUndefined, z.number().int().min(0).optional().default(0))
-      .describe("Offset for pagination"),
-  }).strict(),
-);
-
-/** Code Mode handler validation schema for `sqlite_list_views`. */
-export const ListViewsCodeModeValidationSchema = z.preprocess(
-  preprocessListViewsInput,
-  ListViewsSchema.extend({
-    excludeSystemViews: z
-      .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
-      .describe(
-        "Exclude SpatiaLite and SQLite system views (default: true). Set to false to include all views.",
-      ),
-    excludeSystem: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Alias for excludeSystemViews"),
-    excludeSystemTables: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Alias for excludeSystemViews"),
-    includeSystemViews: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe(
-        "Include SpatiaLite and SQLite system views (inverted alias for excludeSystemViews)",
-      ),
-    includeSystem: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Inverted alias for excludeSystemViews"),
-    includeSystemTables: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Inverted alias for excludeSystemViews"),
-    limit: z
-      .preprocess(
-        coerceNullDecimalNumber,
-        z.number().int().min(1).max(1000).optional().default(100),
-      )
-      .describe("Maximum number of views to return"),
-    offset: z
-      .preprocess(
-        coerceNullDecimalNumber,
-        z.number().int().min(0).optional().default(0),
-      )
-      .describe("Offset for pagination"),
-  }).strict(),
-);
-
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
 // without top-level z.preprocess, field-level .default(...), or Code Mode coercers
 // so MCP tools/list exposes all properties and additionalProperties: false cleanly.
@@ -404,31 +257,61 @@ export const DropViewSchema = z
   })
   .strict();
 
+const DROP_VIEW_STRING_CHECKS: readonly SchemaBlankStringCheck[] = [
+  {
+    keys: ["viewName", "view", "name", "tableName", "table", "tbl"],
+    message: "Invalid view name: View name cannot be empty",
+  },
+  {
+    keys: ["schema", "database", "db", "alias"],
+    message: "Invalid schema name: Schema name cannot be empty",
+  },
+];
+
+function rejectBlankDropViewIdentifiers(
+  data: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void {
+  rejectBlankStringChecks(data, ctx, DROP_VIEW_STRING_CHECKS);
+}
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_drop_view`. */
+export const DropViewDirectPostPreprocessSchema = DropViewSchema.extend({
+  viewName: z
+    .string()
+    .min(1, "Invalid view name: View name cannot be empty")
+    .describe("Name of the view to drop"),
+  ifExists: z
+    .preprocess(nullToUndefined, z.boolean().optional().default(false))
+    .describe("Whether to use IF EXISTS to silently ignore missing views"),
+})
+  .strict()
+  .superRefine(rejectBlankDropViewIdentifiers);
+
 /** Direct MCP handler validation schema for `sqlite_drop_view`. */
-export const DropViewValidationSchema = z.preprocess(
+export const DropViewValidationSchema = buildValidatedPreprocessSchema(
   preprocessDropViewDirectParams,
-  DropViewSchema.extend({
-    viewName: z.string().describe("Name of the view to drop"),
-    ifExists: z
-      .preprocess(nullToUndefined, z.boolean().optional().default(false))
-      .describe("Whether to use IF EXISTS to silently ignore missing views"),
-  }).strict(),
+  INVALID_DROP_VIEW_INPUT,
+  DropViewDirectPostPreprocessSchema,
 );
 
+/** Canonical Code Mode post-preprocessing schema for `sqlite_drop_view`. */
+export const DropViewCodeModePostPreprocessSchema = DropViewSchema.extend({
+  viewName: z.string().describe("Name of the view to drop"),
+  ifExists: z
+    .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
+    .describe("Whether to use IF EXISTS to silently ignore missing views"),
+  ignoreMissing: z
+    .preprocess(coerceNullBoolean, z.boolean().optional())
+    .describe("Alias for ifExists"),
+}).strict();
+
 /** Code Mode handler validation schema for `sqlite_drop_view`. */
-export const DropViewCodeModeValidationSchema = z.preprocess(
+export const DropViewCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessDropViewInput,
-  DropViewSchema.extend({
-    viewName: z.string().describe("Name of the view to drop"),
-    ifExists: z
-      .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
-      .describe("Whether to use IF EXISTS to silently ignore missing views"),
-    ignoreMissing: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Alias for ifExists"),
-  }).strict(),
+  INVALID_DROP_VIEW_INPUT,
+  DropViewCodeModePostPreprocessSchema,
 );
 
 export type CreateViewInput = z.infer<typeof CreateViewValidationSchema>;
-export type ListViewsInput = z.infer<typeof ListViewsValidationSchema>;
 export type DropViewInput = z.infer<typeof DropViewValidationSchema>;

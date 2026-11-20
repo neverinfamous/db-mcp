@@ -23,7 +23,16 @@ const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
   !isSetLike(v) &&
   !isNonPlainObject(v);
 
-export const unwrapListViewsParams = (val: unknown): unknown => {
+export const unwrapListViewsParams = (
+  val: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+): unknown => {
+  if (val !== null && typeof val === "object") {
+    if (seen.has(val)) {
+      return INVALID_LIST_VIEWS_INPUT;
+    }
+    seen.add(val);
+  }
   if (isMapLike(val)) {
     return mapToRecord(val);
   }
@@ -49,14 +58,14 @@ export const unwrapListViewsParams = (val: unknown): unknown => {
   }
   if (tupleArr !== undefined) {
     if (tupleArr.some((el) => isNonPlainObject(el))) {
-      return Symbol.for("db-mcp.invalid-list-views-input");
+      return INVALID_LIST_VIEWS_INPUT;
     }
     if (tupleArr.length === 0) return {};
     if (tupleArr.length === 1) {
       const single = tupleArr[0];
       if (isMapLike(single)) return mapToRecord(single);
       if (Array.isArray(single) || isSetLike(single)) {
-        return unwrapListViewsParams(single);
+        return unwrapListViewsParams(single, seen);
       }
       if (typeof single === "object" && single !== null) return single;
       if (typeof single === "boolean") return { excludeSystemViews: single };
@@ -83,10 +92,14 @@ export const unwrapListViewsParams = (val: unknown): unknown => {
         !Array.isArray(a) &&
         !isSetLike(a)
       ) {
-        Object.assign(
-          out,
-          isMapLike(a) ? mapToRecord(a) : (a as Record<string, unknown>),
-        );
+        const safeOpts = isMapLike(a)
+          ? mapToRecord(a)
+          : isRecord(a)
+            ? copySafeOwnProps(a)
+            : undefined;
+        if (safeOpts !== undefined) {
+          Object.assign(out, safeOpts);
+        }
       } else if (
         typeof a === "boolean" &&
         out["excludeSystemViews"] === undefined

@@ -99,7 +99,14 @@ export const unwrapDropObjectParams = (
   val: unknown,
   primaryKey: string,
   aliasKeys: readonly string[],
+  seen: WeakSet<object> = new WeakSet(),
 ): unknown => {
+  if (val !== null && typeof val === "object") {
+    if (seen.has(val)) {
+      return undefined;
+    }
+    seen.add(val);
+  }
   if (isMapLike(val)) {
     return mapToRecord(val);
   }
@@ -129,7 +136,7 @@ export const unwrapDropObjectParams = (
       const single = tupleArr[0];
       if (isMapLike(single)) return mapToRecord(single);
       if (Array.isArray(single) || isSetLike(single)) {
-        return unwrapDropObjectParams(single, primaryKey, aliasKeys);
+        return unwrapDropObjectParams(single, primaryKey, aliasKeys, seen);
       }
       if (typeof single === "object" && single !== null) return single;
       return { [primaryKey]: single };
