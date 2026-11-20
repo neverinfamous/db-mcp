@@ -608,9 +608,29 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
         "TABLE_NOT_FOUND",
       ],
       [
+        "sqlite_stats_summary",
+        { table: "   ", tableName: "products" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_summary",
+        { table: "products", schema: "   ", database: "main" },
+        "INVALID_IDENTIFIER",
+      ],
+      [
         "sqlite_stats_frequency",
         { table: "products", column: "category", limit: "5" },
         "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_frequency",
+        { table: "products", column: "   ", col: "category" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_frequency",
+        { table: "products", column: "category", schema: "   ", db: "main" },
+        "INVALID_IDENTIFIER",
       ],
       [
         "sqlite_stats_frequency",
@@ -695,8 +715,14 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
       expect(isRecord(directErr) ? directErr["code"] : "").toBe(
         "VALIDATION_ERROR",
       );
+      expect(
+        isRecord(directErr) ? String(directErr["error"] ?? "") : "",
+      ).not.toContain("received symbol");
       expect(isRecord(cmErr) && cmErr["success"]).toBe(false);
       expect(isRecord(cmErr) ? cmErr["code"] : "").toBe("VALIDATION_ERROR");
+      expect(
+        isRecord(cmErr) ? String(cmErr["error"] ?? "") : "",
+      ).not.toContain("received symbol");
     }
 
     for (const dirty of [
@@ -713,8 +739,14 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
       expect(isRecord(directErr) ? directErr["code"] : "").toBe(
         "VALIDATION_ERROR",
       );
+      expect(
+        isRecord(directErr) ? String(directErr["error"] ?? "") : "",
+      ).not.toContain("received symbol");
       expect(isRecord(cmErr) && cmErr["success"]).toBe(false);
       expect(isRecord(cmErr) ? cmErr["code"] : "").toBe("VALIDATION_ERROR");
+      expect(
+        isRecord(cmErr) ? String(cmErr["error"] ?? "") : "",
+      ).not.toContain("received symbol");
     }
   });
 });

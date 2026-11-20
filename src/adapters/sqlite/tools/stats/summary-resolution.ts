@@ -116,28 +116,25 @@ export async function resolveSummaryTargetAndColumns(
       isRecord(unwrappedRaw) && unwrappedRaw !== params ? unwrappedRaw : params;
     input = SummaryStatsCodeModeValidationSchema.parse(candidateParams);
   } else {
-    const directPre = preprocessSummaryDirectParams(params);
-    let candidateParams: unknown = directPre;
+    let candidateParams: unknown = params;
     const { hasTable, schemaHint, firstDottedCol } =
       extractDirectSummaryDottedContext(params);
-    if (
-      !hasTable &&
-      firstDottedCol !== undefined &&
-      isRecord(directPre) &&
-      isUnknownArray(directPre["columns"])
-    ) {
-      const split = await resolveDottedWithOptionalSchema(
-        adapter,
-        firstDottedCol,
-        schemaHint,
-        false,
-      );
-      if (split !== null) {
-        candidateParams = {
-          ...directPre,
-          table: split.table,
-          columns: [split.column, ...directPre["columns"].slice(1)],
-        };
+    if (!hasTable && firstDottedCol !== undefined) {
+      const directPre = preprocessSummaryDirectParams(params);
+      if (isRecord(directPre) && isUnknownArray(directPre["columns"])) {
+        const split = await resolveDottedWithOptionalSchema(
+          adapter,
+          firstDottedCol,
+          schemaHint,
+          false,
+        );
+        if (split !== null) {
+          candidateParams = {
+            ...directPre,
+            table: split.table,
+            columns: [split.column, ...directPre["columns"].slice(1)],
+          };
+        }
       }
     }
     input = SummaryStatsValidationSchema.parse(candidateParams);

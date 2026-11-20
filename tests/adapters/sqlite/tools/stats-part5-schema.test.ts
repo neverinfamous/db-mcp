@@ -147,6 +147,7 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       { column: "sales.price", schema: "temp" },
       { columns: ["sales", "price"] },
       { table: ["main", "sales"] },
+      { table: "   ", tableName: "sales" },
       {
         table_name: "sales",
         column_names: ["price", "quantity"],
@@ -242,6 +243,8 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", column: "category", maxResults: 8n },
       { table: "sales.category", count: 3 },
       { table: ["main", "sales"], column: "category" },
+      { table: "   ", tableName: "sales", column: "category" },
+      { table: "sales", column: "   ", col: "category" },
       {
         table_name: "sales",
         target_column: "category",
@@ -351,14 +354,23 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       [Symbol("bad")],
     ]) {
       const label = Array.isArray(badSummary) ? "[array]" : String(badSummary);
+      const directParsed = SummaryStatsValidationSchema.safeParse(badSummary);
       expect(
-        SummaryStatsValidationSchema.safeParse(badSummary).success,
+        directParsed.success,
         `Expected SummaryStatsValidationSchema to reject ${label}`,
       ).toBe(false);
       expect(
-        SummaryStatsCodeModeValidationSchema.safeParse(badSummary).success,
+        directParsed.success ? "" : directParsed.error.message,
+      ).not.toContain("received symbol");
+      const cmParsed =
+        SummaryStatsCodeModeValidationSchema.safeParse(badSummary);
+      expect(
+        cmParsed.success,
         `Expected SummaryStatsCodeModeValidationSchema to reject ${label}`,
       ).toBe(false);
+      expect(cmParsed.success ? "" : cmParsed.error.message).not.toContain(
+        "received symbol",
+      );
     }
 
     expect(
@@ -392,14 +404,22 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       [Symbol("bad")],
     ]) {
       const label = Array.isArray(badFreq) ? "[array]" : String(badFreq);
+      const directParsed = FrequencyValidationSchema.safeParse(badFreq);
       expect(
-        FrequencyValidationSchema.safeParse(badFreq).success,
+        directParsed.success,
         `Expected FrequencyValidationSchema to reject ${label}`,
       ).toBe(false);
       expect(
-        FrequencyCodeModeValidationSchema.safeParse(badFreq).success,
+        directParsed.success ? "" : directParsed.error.message,
+      ).not.toContain("received symbol");
+      const cmParsed = FrequencyCodeModeValidationSchema.safeParse(badFreq);
+      expect(
+        cmParsed.success,
         `Expected FrequencyCodeModeValidationSchema to reject ${label}`,
       ).toBe(false);
+      expect(cmParsed.success ? "" : cmParsed.error.message).not.toContain(
+        "received symbol",
+      );
     }
 
     expect(

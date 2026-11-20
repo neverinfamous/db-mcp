@@ -1,5 +1,11 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+} from "./basic-count-direct-preprocess.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import { preprocessSummaryDirectParams } from "./summary-direct-preprocess.js";
 import {
@@ -140,15 +146,24 @@ export const SummaryStatsSchema = z
     select: DirectSelectColsArray.describe("Alias for columns"),
     includeColumns: DirectSelectColsArray.describe("Alias for columns"),
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
+export const SummaryDirectPostPreprocessSchema = SummaryStatsSchema.extend({
+  table: z.string().trim().min(1).describe("Table name"),
+}).strict();
+
 /** Direct MCP handler validation schema for `sqlite_stats_summary`. */
-export const SummaryStatsValidationSchema = z.preprocess(
+export const SummaryStatsValidationSchema = buildValidatedPreprocessSchema(
   preprocessSummaryDirectParams,
-  SummaryStatsSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  SummaryDirectPostPreprocessSchema,
 );
 
 export const SummaryPostPreprocessSchema = SummaryStatsSchema.extend({
@@ -171,14 +186,19 @@ export const SummaryPostPreprocessSchema = SummaryStatsSchema.extend({
   returnColumns: SelectColsOptionalSchema.describe("Alias for columns"),
   select: SelectColsOptionalSchema.describe("Alias for columns"),
   includeColumns: SelectColsOptionalSchema.describe("Alias for columns"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
 /** Code Mode handler validation schema for `sqlite_stats_summary`. */
-export const SummaryStatsCodeModeValidationSchema = z.preprocess(
-  preprocessSummaryCodeModeInput,
-  SummaryPostPreprocessSchema,
-);
+export const SummaryStatsCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessSummaryCodeModeInput,
+    INVALID_STATS_INPUT,
+    SummaryPostPreprocessSchema,
+  );
 
 export type SummaryStatsInput = z.infer<typeof SummaryStatsValidationSchema>;
 

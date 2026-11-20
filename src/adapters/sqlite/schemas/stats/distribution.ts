@@ -1,6 +1,12 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import {
   CodeModeOptString,
@@ -82,24 +88,33 @@ export const FrequencySchema = z
     maxResults: DirectLimitInt.describe("Alias for limit"),
     maxRows: DirectLimitInt.describe("Alias for limit"),
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
+export const FrequencyDirectPostPreprocessSchema = FrequencySchema.extend({
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Column to count frequency"),
+  limit: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.number().int().min(1).max(1000).optional().default(20),
+    )
+    .describe(
+      "Maximum number of frequency buckets to return (1-1000, default: 20)",
+    ),
+}).strict();
+
 /** Direct MCP handler validation schema for `sqlite_stats_frequency`. */
-export const FrequencyValidationSchema = z.preprocess(
+export const FrequencyValidationSchema = buildValidatedPreprocessSchema(
   preprocessFrequencyDirectParams,
-  FrequencySchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z.string().trim().min(1).describe("Column to count frequency"),
-    limit: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.number().int().min(1).max(1000).optional().default(20),
-      )
-      .describe(
-        "Maximum number of frequency buckets to return (1-1000, default: 20)",
-      ),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  FrequencyDirectPostPreprocessSchema,
 );
 
 export const FrequencyPostPreprocessSchema = FrequencySchema.extend({
@@ -125,14 +140,19 @@ export const FrequencyPostPreprocessSchema = FrequencySchema.extend({
   max: LimitIntOptionalSchema.describe("Alias for limit"),
   maxResults: LimitIntOptionalSchema.describe("Alias for limit"),
   maxRows: LimitIntOptionalSchema.describe("Alias for limit"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
 /** Code Mode handler validation schema for `sqlite_stats_frequency`. */
-export const FrequencyCodeModeValidationSchema = z.preprocess(
-  preprocessFrequencyCodeModeInput,
-  FrequencyPostPreprocessSchema,
-);
+export const FrequencyCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessFrequencyCodeModeInput,
+    INVALID_STATS_INPUT,
+    FrequencyPostPreprocessSchema,
+  );
 
 export type FrequencyInput = z.infer<typeof FrequencyValidationSchema>;
 
