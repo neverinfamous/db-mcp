@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import { SqliteApi } from "../../../../../src/codemode/api.js";
 import {
@@ -60,6 +61,7 @@ describe("JSON Operations Tools - Core", () => {
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await adapter.disconnect();
   });
 
@@ -670,10 +672,18 @@ describe("JSON Operations Tools - Core", () => {
         `INSERT INTO ".lead_type" (id, doc) VALUES (1, '[10, 20]')`,
       );
 
-      const dottedRes = (await tools.get("sqlite_json_type")?.({
+      const directArrPathErr = (await tools.get("sqlite_json_type")?.({
         tableName: "dot.type_tbl",
         columnName: "my.doc",
         jsonPath: ["$.a"],
+      })) as { success: boolean; code: string };
+      expect(directArrPathErr.success).toBe(false);
+      expect(directArrPathErr.code).toBe("VALIDATION_ERROR");
+
+      const dottedRes = (await tools.get("sqlite_json_type")?.({
+        tableName: "dot.type_tbl",
+        columnName: "my.doc",
+        jsonPath: "$.a",
       })) as {
         success: boolean;
         rowCount: number;
@@ -682,6 +692,19 @@ describe("JSON Operations Tools - Core", () => {
       expect(dottedRes.success).toBe(true);
       expect(dottedRes.rowCount).toBe(4);
       expect(dottedRes.types).toEqual(["integer", "invalid", "invalid", null]);
+
+      const cmDottedArrPath = (await codeModeTools.get("sqlite_json_type")?.({
+        tableName: "dot.type_tbl",
+        columnName: "my.doc",
+        jsonPath: ["$.a"],
+      })) as {
+        success: boolean;
+        rowCount: number;
+        types: (string | null)[];
+      };
+      expect(cmDottedArrPath.success).toBe(true);
+      expect(cmDottedArrPath.rowCount).toBe(4);
+      expect(cmDottedArrPath.types).toEqual(["integer", "invalid", "invalid", null]);
 
       const leadRes = (await tools.get("sqlite_json_type")?.({
         table: ".lead_type",
@@ -806,8 +829,29 @@ describe("JSON Operations Tools - Core", () => {
       expect(pfxRes.success).toBe(true);
       expect(pfxRes.types).toEqual(["integer"]);
 
-      // 3-part schema.table.column reference + JSON-encoded single-element path string
+      // 3-part schema.table.column reference (literal path in Direct MCP; JSON-encoded array path in Code Mode)
+      const directJsonStrPathErr = (await tools.get("sqlite_json_type")?.({
+        table: "main.json_docs",
+        column: "main.json_docs.data",
+        path: '["$.age"]',
+        conditions: [{ column: "main.json_docs.id", operator: "=", value: 1 }],
+      })) as { success: boolean; code: string };
+      expect(directJsonStrPathErr.success).toBe(false);
+      expect(directJsonStrPathErr.code).toBe("INVALID_JSON_PATH");
+
       const threePartRes = (await tools.get("sqlite_json_type")?.({
+        table: "main.json_docs",
+        column: "main.json_docs.data",
+        path: "$.age",
+        conditions: [{ column: "main.json_docs.id", operator: "=", value: 1 }],
+      })) as {
+        success: boolean;
+        types: (string | null)[];
+      };
+      expect(threePartRes.success).toBe(true);
+      expect(threePartRes.types).toEqual(["integer"]);
+
+      const cmThreePartRes = (await codeModeTools.get("sqlite_json_type")?.({
         table: "main.json_docs",
         column: "main.json_docs.data",
         path: '["$.age"]',
@@ -816,8 +860,8 @@ describe("JSON Operations Tools - Core", () => {
         success: boolean;
         types: (string | null)[];
       };
-      expect(threePartRes.success).toBe(true);
-      expect(threePartRes.types).toEqual(["integer"]);
+      expect(cmThreePartRes.success).toBe(true);
+      expect(cmThreePartRes.types).toEqual(["integer"]);
 
       // WITHOUT ROWID rowid condition pre-validation
       const nrRes = (await tools.get("sqlite_json_type")?.({

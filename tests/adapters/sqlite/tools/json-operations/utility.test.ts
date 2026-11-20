@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import { SqliteApi } from "../../../../../src/codemode/api.js";
 import {
@@ -16,6 +17,7 @@ import {
 describe("JSON Operations Tools - Utility", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -42,15 +44,24 @@ describe("JSON Operations Tools - Utility", () => {
 
     // Get tools as a map for easy access
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
   afterEach(async () => {
+    clearToolScopes();
     await adapter.disconnect();
   });
 
@@ -100,10 +111,18 @@ describe("JSON Operations Tools - Utility", () => {
         `INSERT INTO ".lead_len" (id, doc) VALUES (1, '[10, 20, 30, 40]')`,
       );
 
-      const dottedRes = (await tools.get("sqlite_json_array_length")?.({
+      const directArrPathErr = (await tools.get("sqlite_json_array_length")?.({
         tableName: "dot.len_tbl",
         columnName: "my.doc",
         arrayPath: ["$.tags"],
+      })) as { success: boolean; code: string };
+      expect(directArrPathErr.success).toBe(false);
+      expect(directArrPathErr.code).toBe("VALIDATION_ERROR");
+
+      const dottedRes = (await tools.get("sqlite_json_array_length")?.({
+        tableName: "dot.len_tbl",
+        columnName: "my.doc",
+        arrayPath: "$.tags",
       })) as {
         success: boolean;
         rowCount: number;
@@ -112,6 +131,19 @@ describe("JSON Operations Tools - Utility", () => {
       expect(dottedRes.success).toBe(true);
       expect(dottedRes.rowCount).toBe(4);
       expect(dottedRes.lengths).toEqual([3, null, null, null]);
+
+      const cmDottedArrPath = (await codeModeTools.get("sqlite_json_array_length")?.({
+        tableName: "dot.len_tbl",
+        columnName: "my.doc",
+        arrayPath: ["$.tags"],
+      })) as {
+        success: boolean;
+        rowCount: number;
+        lengths: (number | null)[];
+      };
+      expect(cmDottedArrPath.success).toBe(true);
+      expect(cmDottedArrPath.rowCount).toBe(4);
+      expect(cmDottedArrPath.lengths).toEqual([3, null, null, null]);
 
       const leadRes = (await tools.get("sqlite_json_array_length")?.({
         table: ".lead_len",
@@ -229,8 +261,29 @@ describe("JSON Operations Tools - Utility", () => {
       expect(pfxRes.success).toBe(true);
       expect(pfxRes.lengths).toEqual([2]);
 
-      // 3-part schema.table.column reference + JSON-encoded single-element path string
+      // 3-part schema.table.column reference (literal path in Direct MCP; JSON-encoded array path in Code Mode)
+      const directJsonStrPathErr = (await tools.get("sqlite_json_array_length")?.({
+        table: "main.json_docs",
+        column: "main.json_docs.data",
+        path: '["$.tags"]',
+        conditions: [{ column: "main.json_docs.id", operator: "=", value: 2 }],
+      })) as { success: boolean; code: string };
+      expect(directJsonStrPathErr.success).toBe(false);
+      expect(directJsonStrPathErr.code).toBe("INVALID_JSON_PATH");
+
       const threePartRes = (await tools.get("sqlite_json_array_length")?.({
+        table: "main.json_docs",
+        column: "main.json_docs.data",
+        path: "$.tags",
+        conditions: [{ column: "main.json_docs.id", operator: "=", value: 2 }],
+      })) as {
+        success: boolean;
+        lengths: (number | null)[];
+      };
+      expect(threePartRes.success).toBe(true);
+      expect(threePartRes.lengths).toEqual([3]);
+
+      const cmThreePartRes = (await codeModeTools.get("sqlite_json_array_length")?.({
         table: "main.json_docs",
         column: "main.json_docs.data",
         path: '["$.tags"]',
@@ -239,8 +292,8 @@ describe("JSON Operations Tools - Utility", () => {
         success: boolean;
         lengths: (number | null)[];
       };
-      expect(threePartRes.success).toBe(true);
-      expect(threePartRes.lengths).toEqual([3]);
+      expect(cmThreePartRes.success).toBe(true);
+      expect(cmThreePartRes.lengths).toEqual([3]);
 
       // WITHOUT ROWID rowid condition pre-validation
       const nrRes = (await tools.get("sqlite_json_array_length")?.({

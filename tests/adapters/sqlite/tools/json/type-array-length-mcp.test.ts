@@ -11,13 +11,19 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import {
+  JsonArrayLengthCodeModeValidationSchema,
+  JsonArrayLengthDirectPostPreprocessSchema,
   JsonArrayLengthPostPreprocessSchema,
   JsonArrayLengthSchema,
   JsonArrayLengthValidationSchema,
+  JsonTypeCodeModeValidationSchema,
+  JsonTypeDirectPostPreprocessSchema,
   JsonTypePostPreprocessSchema,
   JsonTypeSchema,
   JsonTypeValidationSchema,
+  preprocessJsonArrayLengthDirectInput,
   preprocessJsonArrayLengthInput,
+  preprocessJsonTypeDirectInput,
   preprocessJsonTypeInput,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
@@ -307,6 +313,7 @@ describe("Dual-Schema JSON Type & ArrayLength Contracts", () => {
     ] as const;
 
     for (const entry of schemas) {
+      expect(entry.schema).toBeInstanceOf(z.ZodObject);
       const jsonSchema = getJsonSchemaRecord(entry.schema);
       expect(jsonSchema["type"], entry.name).toBe("object");
       expect(jsonSchema["additionalProperties"], entry.name).toBe(false);
@@ -337,6 +344,24 @@ describe("Dual-Schema JSON Type & ArrayLength Contracts", () => {
       expect(props["path"]?.["description"]).toBe(entry.expectedPathDesc);
       // Registration schema allows {} so handler ValidationSchema can return domain VALIDATION_ERROR
       expect(entry.schema.safeParse({}).success).toBe(true);
+
+      // Registration schema must reject Code Mode containers/string numbers cleanly without symbol leaks
+      for (const regReject of [
+        { table: ["docs_tbl"], column: "doc" },
+        { table: "docs_tbl", column: "doc", path: ["$.a"] },
+        { table: "docs_tbl", column: "doc", limit: "5" },
+        { table: "docs_tbl", column: "doc", limit: true },
+        { table: "docs_tbl", column: "doc", conditions: new Set() },
+        { table: "docs_tbl", column: "doc", conditions: new Map() },
+      ]) {
+        const regRes = entry.schema.safeParse(regReject);
+        expect(regRes.success, `${entry.name} should reject ${String(regReject)}`).toBe(false);
+        if (!regRes.success) {
+          expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
     }
   });
 
@@ -345,68 +370,183 @@ describe("Dual-Schema JSON Type & ArrayLength Contracts", () => {
       {
         name: "JsonType",
         preprocess: preprocessJsonTypeInput,
+        directPreprocess: preprocessJsonTypeDirectInput,
+        directPostSchema: JsonTypeDirectPostPreprocessSchema,
         postSchema: JsonTypePostPreprocessSchema,
         validationSchema: JsonTypeValidationSchema,
+        codeModeSchema: JsonTypeCodeModeValidationSchema,
       },
       {
         name: "JsonArrayLength",
         preprocess: preprocessJsonArrayLengthInput,
+        directPreprocess: preprocessJsonArrayLengthDirectInput,
+        directPostSchema: JsonArrayLengthDirectPostPreprocessSchema,
         postSchema: JsonArrayLengthPostPreprocessSchema,
         validationSchema: JsonArrayLengthValidationSchema,
+        codeModeSchema: JsonArrayLengthCodeModeValidationSchema,
       },
     ] as const;
 
     for (const suite of suites) {
-      // Invalid shapes & polluted containers rejected
+      // Invalid shapes, non-plain prototypes, cycles, forbidden own keys, and polluted containers rejected without symbol leaks
       const sym = Symbol("polluted");
       const dirtyArray = Object.assign(["docs_tbl", "doc"], { extra: 1 });
       const dirtySet = Object.assign(new Set(["docs_tbl", "doc"]), { extra: 1 });
       const dirtyMapCond = Object.assign(new Map([["id", 1]]), { extra: 1 });
       const symbolRecord = { table: "docs_tbl", column: "doc", [sym]: true };
+      const cyclicCond: Record<string, unknown> = { id: 1 };
+      cyclicCond["self"] = cyclicCond;
+      const cyclicTop: Record<string, unknown> = { table: "docs_tbl", column: "doc" };
+      cyclicTop["extra"] = cyclicTop;
+      const sparseArr = new Array(2);
+      const nonEnumProto = Object.defineProperty(
+        { table: "docs_tbl", column: "doc" },
+        "__proto__",
+        { value: {}, enumerable: false },
+      );
+      const nonEnumCtor = Object.defineProperty(
+        { table: "docs_tbl", column: "doc" },
+        "constructor",
+        { value: 1, enumerable: false },
+      );
+      const nonEnumPrototype = Object.defineProperty(
+        { table: "docs_tbl", column: "doc" },
+        "prototype",
+        { value: 1, enumerable: false },
+      );
+      class CustomInspectInput {
+        table = "docs_tbl";
+        column = "doc";
+      }
 
       for (const badInput of [
         {},
+        undefined,
         [],
         new Set(["docs_tbl", "doc"]),
+        new Map([["table", "docs_tbl"]]),
         new Date(),
+        /rx/,
+        new Error("boom"),
+        new URL("https://example.com"),
+        new WeakSet(),
+        new Uint8Array([1]),
+        new Int32Array([1]),
+        new CustomInspectInput(),
+        Object.create({ table: "docs_tbl", column: "doc" }),
         "docs_tbl",
         42,
         null,
         dirtyArray,
         dirtySet,
         symbolRecord,
+        cyclicTop,
+        nonEnumProto,
+        nonEnumCtor,
+        nonEnumPrototype,
+        { table: "docs_tbl", column: "doc", constructor: 1 },
+        { table: "docs_tbl", column: "doc", prototype: 1 },
+        JSON.parse('{"__proto__":{"polluted":1},"table":"docs_tbl","column":"doc"}') as unknown,
+        { table: Object.assign(["docs_tbl"], { extra: 1 }), column: "doc" },
+        { table: ["docs_tbl"], column: "doc" },
+        { table: new Set(["docs_tbl"]), column: "doc" },
+        { table: "docs_tbl", column: ["doc"] },
+        { table: "docs_tbl", column: Object.assign(new Set(["doc"]), { [sym]: 1 }) },
+        { table: "docs_tbl", column: "doc", path: ["$.a"] },
+        { table: "docs_tbl", column: "doc", path: Object.assign(["$.a"], { extra: 1 }) },
         { table: "", column: "doc" },
         { table: "   ", column: "doc" },
+        { table: "   ", tableName: "docs_tbl", column: "doc" },
+        { table: "docs_tbl", schema: "   ", db: "main", column: "doc" },
         { table: "docs_tbl", column: "" },
         { table: "docs_tbl", column: "   " },
+        { table: "docs_tbl", column: "   ", col: "doc" },
         { table: "docs_tbl", column: "doc", conditions: [] },
+        { table: "docs_tbl", column: "doc", conditions: [], filter: { id: 1 } },
+        { table: "docs_tbl", column: "doc", conditions: sparseArr },
         { table: "docs_tbl", column: "doc", conditions: dirtyMapCond },
         { table: "docs_tbl", column: "doc", conditions: new Map() },
+        { table: "docs_tbl", column: "doc", conditions: new Map([["id", 1]]) },
+        { table: "docs_tbl", column: "doc", conditions: new Set([{ column: "id", operator: "=", value: 1 }]) },
+        { table: "docs_tbl", column: "doc", conditions: cyclicCond },
+        { table: "docs_tbl", column: "doc", conditions: [{ column: "id", operator: "=", value: new URL("https://example.com") }] },
+        { table: "docs_tbl", column: "doc", conditions: [{ column: "id", operator: "=", value: new Int32Array([1]) }] },
+        { table: "docs_tbl", column: "doc", conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }] },
         { table: "docs_tbl", column: "doc", whereClause: "" },
         { table: "docs_tbl", column: "doc", whereClause: "   " },
+        { table: "docs_tbl", column: "doc", whereClause: "WHERE" },
+        { table: "docs_tbl", column: "doc", conditions: "WHERE" },
+        { table: "docs_tbl", column: "doc", conditions: "id > 1", whereClause: "   " },
+        { table: "docs_tbl", column: "doc", conditions: "   ", whereClause: "id < 5" },
+        { table: "docs_tbl", column: "doc", whereClause: "   ", where: "id = 1" },
         { table: "docs_tbl", column: "doc", limit: 0 },
         { table: "docs_tbl", column: "doc", limit: 10001 },
         { table: "docs_tbl", column: "doc", limit: 2.5 },
+        { table: "docs_tbl", column: "doc", limit: "15" },
+        { table: "docs_tbl", column: "doc", limit: "0x02" },
+        { table: "docs_tbl", column: "doc", limit: "" },
+        { table: "docs_tbl", column: "doc", limit: NaN },
+        { table: "docs_tbl", column: "doc", limit: Infinity },
+        { table: "docs_tbl", column: "doc", limit: true },
+        { table: "docs_tbl", column: "doc", limit: 5n },
         { table: "docs_tbl", column: "doc", offset: -1 },
         { table: "docs_tbl", column: "doc", offset: 1.5 },
+        { table: "docs_tbl", column: "doc", offset: "2" },
+        { table: "docs_tbl", column: "doc", offset: 2n },
         { table: "docs_tbl", column: "doc", unknownKey: "x" },
       ]) {
         const res = suite.validationSchema.safeParse(badInput);
         expect(
           res.success,
-          `${suite.name} should reject ${String(badInput)}`,
+          `${suite.name} Direct should reject ${String(badInput)}`,
         ).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
       }
 
-      // Valid aliases, schema folding, null optionals, and integer coercion
+      // Code Mode validation also rejects dirty inputs, forbidden own keys, cycles, and blank/WHERE-only filters without symbol leaks
+      for (const badCodeMode of [
+        {},
+        null,
+        new Date(),
+        new WeakSet(),
+        new CustomInspectInput(),
+        symbolRecord,
+        nonEnumProto,
+        nonEnumCtor,
+        nonEnumPrototype,
+        { table: "docs_tbl", column: "doc", constructor: 1 },
+        JSON.parse('{"__proto__":{"polluted":1},"table":"docs_tbl","column":"doc"}') as unknown,
+        { table: "docs_tbl", column: "doc", conditions: cyclicCond },
+        { table: "docs_tbl", column: "doc", whereClause: "WHERE" },
+        { table: "docs_tbl", column: "doc", conditions: "WHERE" },
+        { table: "docs_tbl", column: "doc", conditions: "id > 1", whereClause: "   " },
+        { table: "docs_tbl", column: "doc", conditions: "WHERE", whereClause: "id < 5" },
+      ]) {
+        const cmRes = suite.codeModeSchema.safeParse(badCodeMode);
+        expect(
+          cmRes.success,
+          `${suite.name} CodeMode should reject ${String(badCodeMode)}`,
+        ).toBe(false);
+        if (!cmRes.success) {
+          expect(cmRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
+
+      // Valid aliases, schema folding, null optionals, WHERE normalization, and -0 -> 0 in Direct MCP
       const parsedAliases = suite.validationSchema.parse({
         schema: "main",
         tbl: "docs_tbl",
         col: "doc",
         jsonPath: "  $.title  ",
         condition: { column: "id", operator: "=", value: 1 },
-        maxResults: "15",
-        skip: "2",
+        maxResults: 15,
+        skip: -0,
       });
       expect(parsedAliases).toEqual({
         table: "main.docs_tbl",
@@ -414,10 +554,64 @@ describe("Dual-Schema JSON Type & ArrayLength Contracts", () => {
         path: "$.title",
         conditions: [{ column: "id", operator: "=", value: 1 }],
         limit: 15,
+        offset: 0,
+      });
+      expect(Object.is(parsedAliases.offset, -0)).toBe(false);
+
+      // SQL predicate strings in `conditions` merge cleanly with `whereClause`
+      expect(
+        suite.validationSchema.parse({
+          table: "docs_tbl",
+          column: "doc",
+          conditions: "WHERE id > 1",
+          whereClause: "WHERE id < 5",
+        }).whereClause,
+      ).toBe("(id < 5) AND (id > 1)");
+      expect(
+        suite.codeModeSchema.parse({
+          table: "docs_tbl",
+          column: "doc",
+          conditions: "WHERE id > 1",
+          whereClause: "WHERE id < 5",
+          maxResults: "15",
+          skip: "2",
+        }),
+      ).toEqual({
+        table: "docs_tbl",
+        column: "doc",
+        whereClause: "(id < 5) AND (id > 1)",
+        limit: 15,
         offset: 2,
       });
 
-      // Null optional scalars become undefined; blank path stays blank for domain path validator
+      // Direct MCP keeps JSON-encoded array strings literal; Code Mode unwraps them
+      expect(
+        suite.directPreprocess({
+          table: "docs_tbl",
+          column: "doc",
+          json_path: '["$.title"]',
+        }),
+      ).toEqual({
+        table: "docs_tbl",
+        column: "doc",
+        path: '["$.title"]',
+      });
+      expect(
+        suite.codeModeSchema.parse({
+          table: ["docs_tbl"],
+          column: new Set(["doc"]),
+          json_path: '["$.title"]',
+          limit: 5n,
+        }),
+      ).toEqual({
+        table: "docs_tbl",
+        column: "doc",
+        path: "$.title",
+        limit: 5,
+        offset: 0,
+      });
+
+      // Null optional scalars become undefined; blank path stays blank for domain path validator (canonical wins over alias)
       const parsedNulls = suite.validationSchema.parse({
         tableName: "docs_tbl",
         dataColumn: "doc",
@@ -437,8 +631,9 @@ describe("Dual-Schema JSON Type & ArrayLength Contracts", () => {
         table: "docs_tbl",
         column: "doc",
         path: "   ",
+        jsonPath: "$.title",
       });
-      const parsedBlankPath = suite.postSchema.parse(preBlankPath);
+      const parsedBlankPath = suite.directPostSchema.parse(preBlankPath);
       expect(parsedBlankPath.path).toBe("   ");
 
       // Direct MCP (isCodeMode = false) preserves literal schema/table and rejects 2-tuples;
@@ -467,11 +662,11 @@ describe("Dual-Schema JSON Type & ArrayLength Contracts", () => {
         column: "doc",
       });
       expect(
-        typeof suite.preprocess({
+        suite.validationSchema.safeParse({
           table: ["aux", "ext_docs"],
           column: "payload",
-        }),
-      ).toBe("symbol");
+        }).success,
+      ).toBe(false);
       expect(
         suite.preprocess(
           {
@@ -1061,6 +1256,105 @@ describe.each(["native", "wasm"] as const)(
           code: "COLUMN_NOT_FOUND",
         });
 
+        // Direct MCP registration & handler negative hygiene (no symbol leaks, no WHERE SQL syntax leaks, no Code Mode coercions)
+        for (const directFail of [
+          {
+            name: "sqlite_json_type" as const,
+            args: { table: "docs_tbl", column: "doc", limit: true },
+            expectedCode: "VALIDATION_ERROR",
+            expectSdkError: true,
+          },
+          {
+            name: "sqlite_json_array_length" as const,
+            args: { table: "docs_tbl", column: "tags", limit: "5" },
+            expectedCode: "VALIDATION_ERROR",
+            expectSdkError: true,
+          },
+          {
+            name: "sqlite_json_type" as const,
+            args: { table: ["docs_tbl"], column: "doc" },
+            expectedCode: "VALIDATION_ERROR",
+            expectSdkError: true,
+          },
+          {
+            name: "sqlite_json_array_length" as const,
+            args: { table: "docs_tbl", column: "tags", path: ["$"] },
+            expectedCode: "VALIDATION_ERROR",
+            expectSdkError: true,
+          },
+          {
+            name: "sqlite_json_type" as const,
+            args: { table: "docs_tbl", column: "doc", path: '["$.title"]' },
+            expectedCode: "INVALID_JSON_PATH",
+            expectSdkError: false,
+          },
+          {
+            name: "sqlite_json_type" as const,
+            args: { table: "docs_tbl", column: "doc", whereClause: "WHERE" },
+            expectedCode: "VALIDATION_ERROR",
+            expectSdkError: false,
+          },
+          {
+            name: "sqlite_json_array_length" as const,
+            args: { table: "docs_tbl", column: "tags", conditions: "WHERE" },
+            expectedCode: "VALIDATION_ERROR",
+            expectSdkError: false,
+          },
+          {
+            name: "sqlite_json_type" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              conditions: "id > 1",
+              whereClause: "   ",
+            },
+            expectedCode: "VALIDATION_ERROR",
+            expectSdkError: false,
+          },
+          {
+            name: "sqlite_json_type" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
+            },
+            expectedCode: "VALIDATION_ERROR",
+            expectSdkError: false,
+          },
+        ]) {
+          const callRes = await pair.client.callTool({
+            name: directFail.name,
+            arguments: directFail.args,
+          });
+          if (directFail.expectSdkError) {
+            expect(callRes.isError, JSON.stringify(directFail)).toBe(true);
+          }
+          const failPayload = extractToolPayload(callRes);
+          expect(failPayload, JSON.stringify(directFail)).toMatchObject({
+            success: false,
+            code: directFail.expectedCode,
+          });
+          expect(String(failPayload["error"] ?? "")).not.toMatch(/received symbol/i);
+        }
+
+        const mergedWhereType = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_type",
+            arguments: {
+              table: "docs_tbl",
+              column: "doc",
+              path: "$.rating",
+              conditions: "WHERE id > 0",
+              whereClause: "WHERE id < 2",
+            },
+          }),
+        );
+        expect(mergedWhereType).toMatchObject({
+          success: true,
+          rowCount: 1,
+          types: ["real"],
+        });
+
         // 6. Direct handler tuple / container safety
         const tools = adapter.getToolDefinitions();
         const typeTool = tools.find((t) => t.name === "sqlite_json_type");
@@ -1111,11 +1405,20 @@ describe.each(["native", "wasm"] as const)(
             lengths: [3, 0, 1, null, 2, null, null],
           });
 
-          const singleListRes = await typeTool.handler(
+          const directSingleListErr = await typeTool.handler(
             { table: ["docs_tbl"], column: "doc", path: "$.title" },
             ctx,
           );
-          expect(singleListRes).toMatchObject({
+          expect(directSingleListErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const cmSingleListRes = await typeTool.handler(
+            { table: ["docs_tbl"], column: "doc", path: "$.title" },
+            { ...ctx, isCodeMode: true },
+          );
+          expect(cmSingleListRes).toMatchObject({
             success: true,
             rowCount: 7,
           });
@@ -1141,6 +1444,42 @@ describe.each(["native", "wasm"] as const)(
             success: false,
             code: "VALIDATION_ERROR",
           });
+
+          const pollutedMapTupleRes = await typeTool.handler(
+            [Object.assign(new Map([["table", "docs_tbl"], ["column", "doc"]]), { extra: 1 })],
+            { ...ctx, isCodeMode: true },
+          );
+          expect(pollutedMapTupleRes).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+
+          const nonEnumCtorDirect = Object.defineProperty(
+            { table: "docs_tbl", column: "doc" },
+            "constructor",
+            { value: 1, enumerable: false },
+          );
+          for (const badHandlerPayload of [
+            nonEnumCtorDirect,
+            JSON.parse('{"__proto__":{"polluted":1},"table":"docs_tbl","column":"doc"}') as unknown,
+          ]) {
+            const directBad = (await typeTool.handler(badHandlerPayload, ctx)) as Record<string, unknown>;
+            expect(directBad).toMatchObject({
+              success: false,
+              code: "VALIDATION_ERROR",
+            });
+            expect(String(directBad["error"] ?? "")).not.toMatch(/received symbol/i);
+
+            const cmBad = (await lenTool.handler(badHandlerPayload, {
+              ...ctx,
+              isCodeMode: true,
+            })) as Record<string, unknown>;
+            expect(cmBad).toMatchObject({
+              success: false,
+              code: "VALIDATION_ERROR",
+            });
+            expect(String(cmBad["error"] ?? "")).not.toMatch(/received symbol/i);
+          }
         }
 
         // 7. Code Mode parity

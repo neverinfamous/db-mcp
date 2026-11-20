@@ -19,12 +19,20 @@ import {
   type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+} from "../../../../utils/type-guards.js";
+import {
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasForbiddenCoreOwnKeys,
+} from "../../schemas/core/queries-direct-preprocess.js";
+import {
+  JsonArrayLengthCodeModeValidationSchema,
   JsonArrayLengthOutputSchema,
-  JsonArrayLengthPostPreprocessSchema,
   JsonArrayLengthSchema,
   JsonArrayLengthValidationSchema,
+  JsonTypeCodeModeValidationSchema,
   JsonTypeOutputSchema,
-  JsonTypePostPreprocessSchema,
   JsonTypeSchema,
   JsonTypeValidationSchema,
   preprocessJsonArrayLengthInput,
@@ -67,6 +75,52 @@ export function validateJsonReadPath(path: string, toolName: string): void {
   }
 }
 
+function hasExtraIndexOrSymbolKeys(
+  container: unknown,
+  isArray: boolean,
+): boolean {
+  if (typeof container !== "object" || container === null) {
+    return true;
+  }
+  if (
+    hasForbiddenCoreOwnKeys(container) ||
+    hasExtraContainerProperties(container, isArray)
+  ) {
+    return true;
+  }
+  if (!isArray) {
+    return false;
+  }
+  const len = (container as unknown[]).length;
+  for (const key of Object.keys(container)) {
+    if (Number(key) >= len) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function safeMapToRecord(
+  mapVal: Map<unknown, unknown>,
+): Record<string, unknown> | null {
+  if (hasExtraIndexOrSymbolKeys(mapVal, false)) {
+    return null;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of mapVal.entries()) {
+    if (typeof k !== "string" || FORBIDDEN_CORE_OWN_KEYS.has(k)) {
+      return null;
+    }
+    Object.defineProperty(out, k, {
+      value: v,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
+}
+
 function unwrapInspectTupleParam(params: unknown): unknown {
   const isSetVal = (v: unknown): v is Iterable<unknown> =>
     v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
@@ -78,31 +132,45 @@ function unwrapInspectTupleParam(params: unknown): unknown {
   } else if (isSetVal(params)) {
     tupleArr = Array.from(params);
   } else if (
-    typeof params === "object" &&
-    params !== null &&
+    isPlainZeroArgObject(params) &&
+    !hasForbiddenCoreOwnKeys(params) &&
     Object.keys(params).length === 1 &&
-    "table" in params
+    Object.prototype.hasOwnProperty.call(params, "table")
   ) {
-    const tblVal = (params as Record<string, unknown>)["table"];
+    const tblVal = params["table"];
     if (Array.isArray(tblVal)) {
       tupleArr = tblVal;
     } else if (isSetVal(tblVal)) {
       tupleArr = Array.from(tblVal);
     } else if (isMapVal(tblVal)) {
-      return Object.fromEntries(tblVal.entries());
+      return safeMapToRecord(tblVal) ?? params;
     }
   }
   if (tupleArr === undefined) return params;
   if (tupleArr.length === 0) return {};
   if (tupleArr.length === 1) {
     const single = tupleArr[0];
-    if (isMapVal(single)) return Object.fromEntries(single.entries());
-    if (typeof single === "object" && single !== null && !Array.isArray(single) && !isSetVal(single)) {
+    if (isMapVal(single)) {
+      return safeMapToRecord(single) ?? single;
+    }
+    if (
+      typeof single === "object" &&
+      single !== null &&
+      !Array.isArray(single) &&
+      !isSetVal(single)
+    ) {
       return single;
     }
     return { table: single };
   }
-  const positionalKeys = ["table", "column", "path", "conditions", "limit", "offset"] as const;
+  const positionalKeys = [
+    "table",
+    "column",
+    "path",
+    "conditions",
+    "limit",
+    "offset",
+  ] as const;
   const out: Record<string, unknown> = {};
   for (let i = 0; i < tupleArr.length && i < positionalKeys.length; i++) {
     const key = positionalKeys[i];
@@ -111,36 +179,6 @@ function unwrapInspectTupleParam(params: unknown): unknown {
     }
   }
   return out;
-}
-
-/**
- * Get JSON value type
- */
-function isPlainInspectRecord(val: unknown): val is Record<string, unknown> {
-  if (typeof val !== "object" || val === null) {
-    return false;
-  }
-  const proto: unknown = Object.getPrototypeOf(val);
-  return proto === Object.prototype || proto === null;
-}
-
-function hasExtraIndexOrSymbolKeys(container: unknown, isArray: boolean): boolean {
-  if (typeof container !== "object" || container === null) {
-    return true;
-  }
-  if (Object.getOwnPropertySymbols(container).length > 0) {
-    return true;
-  }
-  if (!isArray) {
-    return Object.keys(container).length > 0;
-  }
-  const len = (container as unknown[]).length;
-  for (const key of Object.keys(container)) {
-    if (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= len) {
-      return true;
-    }
-  }
-  return false;
 }
 
 function getContainerSize(val: unknown): number | null {
@@ -172,8 +210,8 @@ function safeUnwrapInspectTupleParam(params: unknown): unknown {
     return size !== null && size > 0 ? unwrapInspectTupleParam(params) : params;
   }
   if (
-    isPlainInspectRecord(params) &&
-    Object.getOwnPropertySymbols(params).length === 0 &&
+    isPlainZeroArgObject(params) &&
+    !hasForbiddenCoreOwnKeys(params) &&
     Object.keys(params).length === 1 &&
     Object.prototype.hasOwnProperty.call(params, "table")
   ) {
@@ -189,32 +227,25 @@ async function parseJsonInspectParams(
   adapter: SqliteAdapter,
   params: unknown,
   preprocessFn: (rawVal: unknown, isCodeMode?: boolean) => unknown,
-  postSchema: typeof JsonTypePostPreprocessSchema,
   validationSchema: typeof JsonTypeValidationSchema,
+  codeModeValidationSchema: typeof JsonTypeCodeModeValidationSchema,
   isCodeMode: boolean,
 ): Promise<JsonTypeInput> {
   if (!isCodeMode) {
-    const pre = preprocessFn(params, false);
-    if (typeof pre === "symbol") {
-      return validationSchema.parse(pre);
-    }
-    return postSchema.parse(pre);
+    return validationSchema.parse(params);
   }
   const tupleUnwrapped = safeUnwrapInspectTupleParam(params);
-  let preprocessed = preprocessFn(tupleUnwrapped, true);
-  if (typeof preprocessed === "symbol") {
-    return validationSchema.parse(preprocessed);
+  const preprocessed = preprocessFn(tupleUnwrapped, true);
+  if (typeof preprocessed === "symbol" || !isPlainZeroArgObject(preprocessed)) {
+    return codeModeValidationSchema.parse(preprocessed);
   }
-  if (isPlainInspectRecord(preprocessed)) {
-    preprocessed = await resolveAttachedSchemaPositionalShift(
-      adapter,
-      preprocessed,
-      "path",
-    );
-    preprocessed = await resolveDottedTableColumnParam(adapter, preprocessed);
-    return postSchema.parse(preprocessFn(preprocessed, true));
-  }
-  return validationSchema.parse(preprocessed);
+  let aliasedParams = await resolveAttachedSchemaPositionalShift(
+    adapter,
+    preprocessed,
+    "path",
+  );
+  aliasedParams = await resolveDottedTableColumnParam(adapter, aliasedParams);
+  return codeModeValidationSchema.parse(aliasedParams);
 }
 
 async function resolveInspectJsonValidCheck(
@@ -244,8 +275,8 @@ async function runJsonInspectQuery(
   options: {
     toolLabel: string;
     preprocessFn: (rawVal: unknown, isCodeMode?: boolean) => unknown;
-    postSchema: typeof JsonTypePostPreprocessSchema;
     validationSchema: typeof JsonTypeValidationSchema;
+    codeModeValidationSchema: typeof JsonTypeCodeModeValidationSchema;
     buildSelectSql: (
       safeColumn: string,
       jsonValidCheck: string,
@@ -264,8 +295,8 @@ async function runJsonInspectQuery(
       adapter,
       params,
       options.preprocessFn,
-      options.postSchema,
       options.validationSchema,
+      options.codeModeValidationSchema,
       isCodeMode,
     );
   } catch (error: unknown) {
@@ -340,8 +371,8 @@ export function createJsonTypeTool(adapter: SqliteAdapter): ToolDefinition {
       const outcome = await runJsonInspectQuery(adapter, params, context, {
         toolLabel: "json_type",
         preprocessFn: preprocessJsonTypeInput,
-        postSchema: JsonTypePostPreprocessSchema,
         validationSchema: JsonTypeValidationSchema,
+        codeModeValidationSchema: JsonTypeCodeModeValidationSchema,
         buildSelectSql: (safeColumn, jsonValidCheck, safeTable) =>
           `SELECT CASE WHEN ${safeColumn} IS NULL THEN NULL WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN 'invalid' ELSE json_type(${safeColumn}, ?) END as type FROM ${safeTable}`,
       });
@@ -375,8 +406,8 @@ export function createJsonArrayLengthTool(
       const outcome = await runJsonInspectQuery(adapter, params, context, {
         toolLabel: "json_array_length",
         preprocessFn: preprocessJsonArrayLengthInput,
-        postSchema: JsonArrayLengthPostPreprocessSchema,
         validationSchema: JsonArrayLengthValidationSchema,
+        codeModeValidationSchema: JsonArrayLengthCodeModeValidationSchema,
         buildSelectSql: (safeColumn, jsonValidCheck, safeTable) =>
           `SELECT CASE WHEN ${safeColumn} IS NULL OR COALESCE(${jsonValidCheck}, 0) = 0 THEN NULL ELSE json_array_length(${safeColumn}, ?) END as length FROM ${safeTable}`,
       });

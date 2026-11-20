@@ -33,14 +33,14 @@ export function buildValidatedPreprocessSchema<TSchema extends z.ZodType>(
   preprocessFn: (raw: unknown) => unknown,
   invalidSentinel: symbol,
   postSchema: TSchema,
+  invalidMessage = "Invalid parameters: expected a plain object with valid parameter values",
 ): z.ZodType<z.output<TSchema>> {
   return z.unknown().transform((raw, ctx): z.output<TSchema> => {
     const preprocessed = preprocessFn(raw);
     if (preprocessed === invalidSentinel) {
       ctx.addIssue({
         code: "custom",
-        message:
-          "Invalid parameters: expected a plain object with valid parameter values",
+        message: invalidMessage,
       });
       return z.NEVER;
     }

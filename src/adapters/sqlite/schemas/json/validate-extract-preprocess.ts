@@ -365,13 +365,7 @@ const INSPECT_PATH_KEYS = [
   "arrayPath", "array_path",
 ] as const;
 
-export function isPlainRecord(val: unknown): val is Record<string, unknown> {
-  if (typeof val !== "object" || val === null) {
-    return false;
-  }
-  const proto: unknown = Object.getPrototypeOf(val);
-  return proto === Object.prototype || proto === null;
-}
+export const isPlainRecord = isPlainZeroArgObject;
 
 export function hasDirtyContainer(val: unknown): boolean {
   if (typeof val !== "object" || val === null) {
@@ -433,7 +427,7 @@ export const preprocessJsonInspectInput = (
   rawVal: unknown,
   isCodeMode = true,
 ): unknown => {
-  if (!isPlainRecord(rawVal) || Object.getOwnPropertySymbols(rawVal).length > 0) {
+  if (!isPlainRecord(rawVal) || hasForbiddenCoreOwnKeys(rawVal)) {
     return preprocessJsonExtractInput(rawVal, isCodeMode);
   }
   const working: Record<string, unknown> = { ...rawVal };
@@ -454,21 +448,25 @@ export const preprocessJsonInspectInput = (
           if (Object.prototype.hasOwnProperty.call(normalized, "conditions")) {
             working[condKey] = normalized["conditions"];
           } else if (typeof normalized["whereClause"] === "string") {
+            const condWhere = stripLeadingWhereSql(normalized["whereClause"]);
+            if (condWhere.trim().length === 0) {
+              working[condKey] = condWhere;
+              continue;
+            }
             Reflect.deleteProperty(working, condKey);
             const rawExisting =
               working["whereClause"] ?? working["where"] ?? working["where_clause"];
-            const existingWhere =
-              typeof rawExisting === "string" && rawExisting.trim().length > 0
-                ? rawExisting
-                : undefined;
-            if (existingWhere !== undefined) {
+            if (typeof rawExisting === "string") {
+              const cleanExisting = stripLeadingWhereSql(rawExisting);
               Reflect.deleteProperty(working, "where");
               Reflect.deleteProperty(working, "where_clause");
+              working["whereClause"] =
+                cleanExisting.trim().length === 0
+                  ? cleanExisting
+                  : `(${cleanExisting}) AND (${condWhere})`;
+            } else if (rawExisting === undefined || rawExisting === null) {
+              working["whereClause"] = condWhere;
             }
-            working["whereClause"] =
-              existingWhere !== undefined && normalized["whereClause"].trim().length > 0
-                ? `(${existingWhere}) AND (${normalized["whereClause"]})`
-                : normalized["whereClause"];
           }
         }
       }
