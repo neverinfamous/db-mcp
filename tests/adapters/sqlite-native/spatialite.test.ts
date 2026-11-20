@@ -110,34 +110,41 @@ describe("createLoadSpatialiteTool", () => {
     expect(result.code).toBe("SPATIALITE_LOAD_FAILED");
   });
 
-  it("should coerce Set, Array, yes/no/on/off strings, and normalize positional load args", async () => {
+  it("should coerce Set, Array, yes/no/on/off strings in Code Mode and reject them in Direct MCP", async () => {
     const adapter = createMockAdapter();
     const tool = createLoadSpatialiteTool(adapter);
 
     const resYes = (await tool.handler(
       normalizeParams("spatialiteLoad", ["yes"]),
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(resYes.success).toBe(true);
     expect(resYes.alreadyLoaded).toBeUndefined();
 
+    const directYesErr = (await tool.handler(
+      normalizeParams("spatialiteLoad", ["yes"]),
+      ctx,
+    )) as any;
+    expect(directYesErr.success).toBe(false);
+    expect(directYesErr.code).toBe("VALIDATION_ERROR");
+
     const resSetNo = (await tool.handler(
       normalizeParams("spatialiteLoad", [new Set(["no"])]),
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(resSetNo.success).toBe(true);
     expect(resSetNo.alreadyLoaded).toBe(true);
 
     const resArrOff = (await tool.handler(
       normalizeParams("spatialiteLoad", [["off"]]),
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(resArrOff.success).toBe(true);
     expect(resArrOff.alreadyLoaded).toBe(true);
 
     const resMultiNull = (await tool.handler(
       normalizeParams("spatialiteLoad", [null, "on"]),
-      ctx,
+      codeModeCtx,
     )) as any;
     expect(resMultiNull.success).toBe(true);
     expect(resMultiNull.alreadyLoaded).toBeUndefined();
@@ -355,7 +362,7 @@ describe("createSpatialTableTool", () => {
     expect(result.code).toBe("SPATIALITE_CREATE_FAILED");
   });
 
-  it("should support Set, Map, tuples, kind/sqlType aliases, outer-quoted main.table identifiers, and reject non-main schema or non-plain additionalColumns", async () => {
+  it("should support Set, Map, tuples, kind/sqlType aliases in Code Mode, reject them in Direct MCP, and reject non-main schema or non-plain additionalColumns", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
       if (sql.includes("sqlite_master")) return Promise.resolve({ rows: [] });
@@ -368,8 +375,9 @@ describe("createSpatialTableTool", () => {
     adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
 
     const tool = createSpatialTableTool(adapter);
+    const cmCtx = { ...ctx, isCodeMode: true };
 
-    // 1. Set of column definition strings + outer-quoted main.table and table.column
+    // 1. Set of column definition strings + outer-quoted main.table and table.column (Code Mode)
     const setRes = (await tool.handler(
       {
         tableName: '"main.places_set"',
@@ -377,7 +385,7 @@ describe("createSpatialTableTool", () => {
         schema: "main",
         additionalColumns: new Set(["label TEXT", "score REAL"]),
       },
-      ctx,
+      cmCtx,
     )) as any;
     expect(setRes.success).toBe(true);
     expect(setRes.tableName).toBe("places_set");
@@ -388,7 +396,7 @@ describe("createSpatialTableTool", () => {
       ),
     );
 
-    // 2. Map of column definitions
+    // 2. Map of column definitions (Code Mode)
     const mapRes = (await tool.handler(
       {
         tableName: "places_map",
@@ -397,7 +405,7 @@ describe("createSpatialTableTool", () => {
           ["count", "INTEGER"],
         ]),
       },
-      ctx,
+      cmCtx,
     )) as any;
     expect(mapRes.success).toBe(true);
     expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
@@ -406,7 +414,7 @@ describe("createSpatialTableTool", () => {
       ),
     );
 
-    // 3. Tuples and kind/sqlType aliases with null canonical fallback
+    // 3. Tuples and kind/sqlType aliases with null canonical fallback (Code Mode)
     const tupleRes = (await tool.handler(
       {
         tableName: "places_tuple",
@@ -416,7 +424,7 @@ describe("createSpatialTableTool", () => {
           { col: "amount", sqlType: "NUMERIC(10, 2)" },
         ],
       },
-      ctx,
+      cmCtx,
     )) as any;
     expect(tupleRes.success).toBe(true);
     expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
@@ -424,6 +432,30 @@ describe("createSpatialTableTool", () => {
         'CREATE TABLE "places_tuple" (id INTEGER PRIMARY KEY AUTOINCREMENT, "city" TEXT, "active" BOOLEAN, "amount" NUMERIC(10, 2))',
       ),
     );
+
+    // Direct MCP rejects Set, Map, tuples, and undocumented item aliases (field/kind/sqlType)
+    for (const directGated of [
+      {
+        tableName: "places_set",
+        additionalColumns: new Set(["label TEXT"]),
+      },
+      {
+        tableName: "places_map",
+        additionalColumns: new Map([["title", "TEXT"]]),
+      },
+      {
+        tableName: "places_tuple",
+        additionalColumns: [["city", "TEXT"]],
+      },
+      {
+        tableName: "places_undoc",
+        additionalColumns: [{ field: "active", kind: "BOOLEAN" }],
+      },
+    ]) {
+      const directErr = (await tool.handler(directGated, ctx)) as any;
+      expect(directErr.success).toBe(false);
+      expect(directErr.code).toBe("VALIDATION_ERROR");
+    }
 
     // 4. Reject non-plain object (e.g. Date) passed as additionalColumns
     const dateColsRes = (await tool.handler(

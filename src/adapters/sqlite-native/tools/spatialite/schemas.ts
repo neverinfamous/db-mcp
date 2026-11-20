@@ -30,8 +30,10 @@ export {
 export {
   LoadSpatialiteSchema,
   LoadSpatialiteValidationSchema,
+  LoadSpatialiteCodeModeValidationSchema,
   CreateSpatialTableSchema,
   CreateSpatialTableValidationSchema,
+  CreateSpatialTableCodeModeValidationSchema,
 } from "./load-create-schemas.js";
 
 export {

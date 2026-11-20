@@ -3,6 +3,7 @@
  */
 
 import { z } from "zod";
+import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
 
 export const coerceSingleString = (val: unknown): unknown => {
   if (val === null) return undefined;
@@ -219,7 +220,7 @@ const COLUMN_ITEM_NAME_KEYS = [
   "name", "column", "col", "field", "columnName", "column_name", "colName", "col_name",
 ] as const;
 const COLUMN_ITEM_TYPE_KEYS = [
-  "type", "dataType", "data_type", "colType", "col_type",
+  "type", "dataType", "dtype", "data_type", "colType", "col_type",
   "columnType", "column_type", "kind", "sqlType", "sql_type",
 ] as const;
 const COLUMN_ITEM_ALL_KEYS = new Set<string>([
@@ -335,6 +336,40 @@ export const AdditionalColumnItemSchema = z.preprocess(
   }),
 );
 
+const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function hasUnsafeParsedAdditionalCols(
+  val: unknown,
+  seen = new WeakSet(),
+): boolean {
+  if (typeof val !== "object" || val === null) {
+    return false;
+  }
+  if (seen.has(val)) {
+    return true;
+  }
+  if (
+    Object.getOwnPropertyNames(val).some((k) => UNSAFE_JSON_KEYS.has(k))
+  ) {
+    return true;
+  }
+  if (Array.isArray(val)) {
+    seen.add(val);
+    const dirty = val.some((item) => hasUnsafeParsedAdditionalCols(item, seen));
+    seen.delete(val);
+    return dirty;
+  }
+  if (!isPlainZeroArgObject(val)) {
+    return true;
+  }
+  seen.add(val);
+  const dirty = Object.values(val).some((v) =>
+    hasUnsafeParsedAdditionalCols(v, seen),
+  );
+  seen.delete(val);
+  return dirty;
+}
+
 export const coerceAdditionalColumns = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (
@@ -369,6 +404,9 @@ export const coerceAdditionalColumns = (val: unknown): unknown => {
     ) {
       try {
         const parsed: unknown = JSON.parse(trimmed);
+        if (hasUnsafeParsedAdditionalCols(parsed)) {
+          return Symbol.for("db-mcp.invalid-spatial-direct-input");
+        }
         return coerceAdditionalColumns(parsed);
       } catch {
         // Fall through to comma-split

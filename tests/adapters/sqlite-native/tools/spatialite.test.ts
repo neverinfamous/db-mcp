@@ -56,26 +56,54 @@ describe("SpatiaLite Tools", () => {
       expect(typeof result.success).toBe("boolean");
     });
 
-    it("should support force/reload aliases and case-insensitive boolean strings", async () => {
-      const r1 = (await tools.get("sqlite_spatialite_load")?.({
+    it("should enforce strict boolean fields in Direct MCP while supporting string coercion in Code Mode", async () => {
+      const r1Direct = (await tools.get("sqlite_spatialite_load")?.({
         force: "FALSE",
-      })) as { success: boolean };
-      expect(typeof r1.success).toBe("boolean");
+      })) as { success: boolean; code?: string };
+      expect(r1Direct.success).toBe(false);
+      expect(r1Direct.code).toBe("VALIDATION_ERROR");
 
-      const r2 = (await tools.get("sqlite_spatialite_load")?.({
+      const r2Direct = (await tools.get("sqlite_spatialite_load")?.({
         reload: " true ",
-      })) as { success: boolean };
-      expect(typeof r2.success).toBe("boolean");
+      })) as { success: boolean; code?: string };
+      expect(r2Direct.success).toBe(false);
+      expect(r2Direct.code).toBe("VALIDATION_ERROR");
 
-      const r3 = (await tools.get("sqlite_spatialite_load")?.({
+      const r3Direct = (await tools.get("sqlite_spatialite_load")?.({
         forceReload: "",
-      })) as { success: boolean };
-      expect(typeof r3.success).toBe("boolean");
+      })) as { success: boolean; code?: string };
+      expect(r3Direct.success).toBe(false);
+      expect(r3Direct.code).toBe("VALIDATION_ERROR");
 
       const r4 = (await tools.get("sqlite_spatialite_load")?.({
         forceReload: null,
       })) as { success: boolean };
       expect(typeof r4.success).toBe("boolean");
+
+      const loadDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_spatialite_load");
+      const codeModeCtx = {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
+      const r1Cm = (await loadDef?.handler(
+        { force: "FALSE" },
+        codeModeCtx as never,
+      )) as { success: boolean };
+      expect(typeof r1Cm.success).toBe("boolean");
+
+      const r2Cm = (await loadDef?.handler(
+        { reload: " true " },
+        codeModeCtx as never,
+      )) as { success: boolean };
+      expect(typeof r2Cm.success).toBe("boolean");
+
+      const r3Cm = (await loadDef?.handler(
+        { forceReload: "" },
+        codeModeCtx as never,
+      )) as { success: boolean };
+      expect(typeof r3Cm.success).toBe("boolean");
     });
   });
 
@@ -253,20 +281,59 @@ describe("SpatiaLite Tools", () => {
       expect(badSrid.code).toBe("VALIDATION_ERROR");
       expect(badSrid.category).toBe("validation");
 
-      // 9. Null optional fields, 3-part main.table.column, outer-quoted types/dims, and additionalColumns shorthands/conflicts
-      const nullDefaults = (await tools.get("sqlite_spatialite_create_table")?.({
-        tableName: "main . sp_null_defaults",
-        geometryColumn: null,
-        geometryType: '"POLYGON"',
-        srid: null,
-        dimension: "'XYZ'",
-        additionalColumns: [
-          "label TEXT",
-          "score DECIMAL(10, 2)",
-          { field: "note", colType: null },
-          { columnName: "val", columnType: "DOUBLE PRECISION" },
-        ],
-      })) as {
+      // 9. Direct MCP rejects Code Mode quoted enums/types & string/map/undocumented additionalColumns, while Code Mode supports them
+      for (const directGated of [
+        {
+          tableName: "sp_null_defaults",
+          geometryType: '"POLYGON"',
+        },
+        {
+          tableName: "sp_null_defaults",
+          dimension: "'XYZ'",
+        },
+        {
+          tableName: "sp_null_defaults",
+          additionalColumns: ["label TEXT"],
+        },
+        {
+          tableName: "sp_null_defaults",
+          additionalColumns: { label: "TEXT" },
+        },
+        {
+          tableName: "sp_null_defaults",
+          additionalColumns: [{ field: "note", colType: null }],
+        },
+      ]) {
+        const directGatedRes = (await tools.get(
+          "sqlite_spatialite_create_table",
+        )?.(directGated)) as { success: boolean; code?: string };
+        expect(directGatedRes.success).toBe(false);
+        expect(directGatedRes.code).toBe("VALIDATION_ERROR");
+      }
+
+      const createDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_spatialite_create_table");
+      const codeModeCtx = {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      };
+      const nullDefaults = (await createDef?.handler(
+        {
+          tableName: "main . sp_null_defaults",
+          geometryColumn: null,
+          geometryType: '"POLYGON"',
+          srid: null,
+          dimension: "'XYZ'",
+          additionalColumns: [
+            "label TEXT",
+            "score DECIMAL(10, 2)",
+            { field: "note", colType: null },
+            { columnName: "val", columnType: "DOUBLE PRECISION" },
+          ],
+        },
+        codeModeCtx as never,
+      )) as {
         success: boolean;
         tableName?: string;
         geometryColumn?: string;
@@ -279,14 +346,17 @@ describe("SpatiaLite Tools", () => {
       expect(nullDefaults.geometryType).toBe("POLYGON");
       expect(nullDefaults.dimension).toBe("XYZ");
 
-      // 3-part main.table.column idempotency + matching additionalColumns
-      const threePartIdemp = (await tools.get("sqlite_spatialite_create_table")?.({
-        tableName: "sp_null_defaults",
-        geometryColumn: "main.sp_null_defaults.geom",
-        geometryType: "POLYGON",
-        dimension: "XYZ",
-        additionalColumns: { label: "TEXT" },
-      })) as { success: boolean; alreadyExists?: boolean };
+      // 3-part main.table.column idempotency + matching additionalColumns in Code Mode
+      const threePartIdemp = (await createDef?.handler(
+        {
+          tableName: "sp_null_defaults",
+          geometryColumn: "main.sp_null_defaults.geom",
+          geometryType: "POLYGON",
+          dimension: "XYZ",
+          additionalColumns: { label: "TEXT" },
+        },
+        codeModeCtx as never,
+      )) as { success: boolean; alreadyExists?: boolean };
       expect(threePartIdemp.success).toBe(true);
       expect(threePartIdemp.alreadyExists).toBe(true);
 

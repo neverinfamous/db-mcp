@@ -11,8 +11,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import {
+  CreateSpatialTableCodeModeValidationSchema,
   CreateSpatialTableSchema,
   CreateSpatialTableValidationSchema,
+  LoadSpatialiteCodeModeValidationSchema,
   LoadSpatialiteSchema,
   LoadSpatialiteValidationSchema,
 } from "../../../../src/adapters/sqlite-native/tools/spatialite/schemas.js";
@@ -205,20 +207,50 @@ describe("sqlite_spatialite_load and sqlite_spatialite_create_table dual schemas
     );
     expect(loadEmpty).toEqual({ forceReload: false });
     expect(LoadSpatialiteValidationSchema.parse(loadEmpty)).toEqual(loadEmpty);
-    expect(LoadSpatialiteValidationSchema.parse(null)).toEqual({
+    expect(LoadSpatialiteValidationSchema.parse(undefined)).toEqual({
       forceReload: false,
     });
-    expect(LoadSpatialiteValidationSchema.parse(true)).toEqual({
+    expect(LoadSpatialiteValidationSchema.safeParse(null).success).toBe(false);
+    expect(LoadSpatialiteValidationSchema.safeParse(true).success).toBe(false);
+    expect(LoadSpatialiteValidationSchema.safeParse([true]).success).toBe(
+      false,
+    );
+    expect(
+      LoadSpatialiteValidationSchema.safeParse(new Set(["true"])).success,
+    ).toBe(false);
+    expect(
+      LoadSpatialiteValidationSchema.safeParse(new Map([["reload", true]]))
+        .success,
+    ).toBe(false);
+    expect(
+      LoadSpatialiteValidationSchema.safeParse({
+        forceReload: "",
+        force: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      LoadSpatialiteValidationSchema.safeParse({
+        forceReload: true,
+        force: "bad",
+      }).success,
+    ).toBe(false);
+
+    expect(LoadSpatialiteCodeModeValidationSchema.parse(null)).toEqual({
+      forceReload: false,
+    });
+    expect(LoadSpatialiteCodeModeValidationSchema.parse(true)).toEqual({
       forceReload: true,
     });
-    expect(LoadSpatialiteValidationSchema.parse([true])).toEqual({
-      forceReload: true,
-    });
-    expect(LoadSpatialiteValidationSchema.parse(new Set(["true"]))).toEqual({
+    expect(LoadSpatialiteCodeModeValidationSchema.parse([true])).toEqual({
       forceReload: true,
     });
     expect(
-      LoadSpatialiteValidationSchema.parse(new Map([["reload", true]])),
+      LoadSpatialiteCodeModeValidationSchema.parse(new Set(["true"])),
+    ).toEqual({
+      forceReload: true,
+    });
+    expect(
+      LoadSpatialiteCodeModeValidationSchema.parse(new Map([["reload", true]])),
     ).toEqual({
       forceReload: true,
     });
@@ -240,7 +272,11 @@ describe("sqlite_spatialite_load and sqlite_spatialite_create_table dual schemas
       type: "POLYGON",
       epsg: 3857,
       dims: "3D",
-      columns: [{ col: "title", dataType: "TEXT" }, { name: "note" }],
+      columns: [
+        { col: "title", dataType: "TEXT" },
+        { name: "area_code", dtype: "INTEGER" },
+        { name: "note" },
+      ],
     };
     const preCreateAliased = CreateSpatialTableSchema.parse(aliasedSample);
     expect(preCreateAliased).toEqual(aliasedSample);
@@ -254,6 +290,7 @@ describe("sqlite_spatialite_load and sqlite_spatialite_create_table dual schemas
       dimension: "3D",
       additionalColumns: [
         { name: "title", type: "TEXT" },
+        { name: "area_code", type: "INTEGER" },
         { name: "note", type: "TEXT" },
       ],
     });
@@ -267,7 +304,13 @@ describe("sqlite_spatialite_load and sqlite_spatialite_create_table dual schemas
       ["srs", -1],
       ["dim", "XYM"],
     ]);
-    expect(CreateSpatialTableValidationSchema.parse(mapSample)).toEqual({
+    expect(CreateSpatialTableValidationSchema.safeParse(mapSample).success).toBe(
+      false,
+    );
+    expect(CreateSpatialTableValidationSchema.safeParse(null).success).toBe(
+      false,
+    );
+    expect(CreateSpatialTableCodeModeValidationSchema.parse(mapSample)).toEqual({
       tableName: "routes",
       geometryColumn: "geom",
       geometryType: "LINESTRING",
@@ -318,7 +361,24 @@ describe("sqlite_spatialite_load and sqlite_spatialite_create_table dual schemas
       expect(loadFn).toBeDefined();
       expect(createFn).toBeDefined();
 
+      const dirtyLoadSet = Object.assign(new Set([true]), { evil: 1 });
+      const dirtyLoadArr = Object.assign([true], { evil: 1 });
+      const dirtyLoadMap = Object.assign(new Map([["force", true]]), {
+        evil: 1,
+      });
+      const cycLoadObj: Record<string, unknown> = {};
+      cycLoadObj["forceReload"] = cycLoadObj;
+      const cycLoadSet = new Set<unknown>();
+      cycLoadSet.add(cycLoadSet);
+      const cycLoadArr: unknown[] = [];
+      cycLoadArr.push(cycLoadArr);
+
       const nonPlainInputs: unknown[] = [
+        null,
+        true,
+        1,
+        1n,
+        "true",
         new Date(),
         /spatialite/,
         new Uint8Array([1, 2]),
@@ -332,14 +392,27 @@ describe("sqlite_spatialite_load and sqlite_spatialite_create_table dual schemas
         new Error("boom"),
         new URL("https://example.com"),
         JSON.parse('{"__proto__":{"polluted":true}}'),
+        { constructor: 1 },
+        { prototype: 1 },
         { [Symbol("sym")]: true },
         { forceReload: new Date() },
+        { forceReload: "true" },
+        { forceReload: "", force: true },
+        [true],
         [true, false],
         [new Date()],
+        dirtyLoadArr,
+        new Set(["true"]),
         new Set([true, false]),
         new Set([new EmptySpatialClass()]),
+        dirtyLoadSet,
+        new Map([["reload", true]]),
         new Map<unknown, unknown>([[123, true]]),
         new Map<unknown, unknown>([["__proto__", true]]),
+        dirtyLoadMap,
+        cycLoadObj,
+        cycLoadSet,
+        cycLoadArr,
       ];
 
       for (const bad of nonPlainInputs) {
@@ -357,9 +430,23 @@ describe("sqlite_spatialite_load and sqlite_spatialite_create_table dual schemas
 
       const dirtySet = new Set([{ name: "label", type: "TEXT" }]);
       Object.defineProperty(dirtySet, Symbol("dirty"), { value: 1 });
+      const dirtyPropSet = Object.assign(
+        new Set([{ name: "label", type: "TEXT" }]),
+        { evil: 1 },
+      );
+      const dirtyCreateMap = Object.assign(
+        new Map([["tableName", "places"]]),
+        { evil: 1 },
+      );
+      const cycCreateObj: Record<string, unknown> = { tableName: "places" };
+      cycCreateObj["additionalColumns"] = cycCreateObj;
+      const cycCreateArr: unknown[] = [];
+      cycCreateArr.push(cycCreateArr);
 
       const badCreateInputs: unknown[] = [
+        null,
         {},
+        "places",
         new Date(),
         /places/,
         new Uint8Array([1, 2]),
@@ -374,13 +461,36 @@ describe("sqlite_spatialite_load and sqlite_spatialite_create_table dual schemas
         new URL("https://example.com"),
         ["places"],
         new Set(["places"]),
+        new Map([["tableName", "places"]]),
+        dirtyCreateMap,
         JSON.parse('{"__proto__":{"polluted":true},"tableName":"places"}'),
+        { constructor: 1, tableName: "places" },
+        { prototype: 1, tableName: "places" },
         { [Symbol("sym")]: 1, tableName: "places" },
         new Map<unknown, unknown>([[123, "places"]]),
         new Map<unknown, unknown>([["__proto__", "places"]]),
         { tableName: "places", unknownField: true },
         { tableName: "places", srid: -2 },
         { tableName: "places", srid: 10000000 },
+        { tableName: "places", srid: 4326.5 },
+        { tableName: "places", srid: "4326" },
+        { tableName: "places", srid: 4326n },
+        { tableName: "", table: "places" },
+        { tableName: "places", geometryColumn: "", col: "shape" },
+        { tableName: "places", geometryType: "", type: "POINT" },
+        { tableName: "places", dimension: "", dim: "XY" },
+        { tableName: "places", schema: "", database: "main" },
+        { tableName: "places", additionalColumns: ["label TEXT"] },
+        { tableName: "places", additionalColumns: { label: "TEXT" } },
+        { tableName: "places", additionalColumns: [{ field: "x" }] },
+        {
+          tableName: "places",
+          additionalColumns: [{ name: "", col: "x" }],
+        },
+        {
+          tableName: "places",
+          additionalColumns: [{ name: "x", type: "", dtype: "INTEGER" }],
+        },
         { tableName: "places", additionalColumns: [new Date()] },
         {
           tableName: "places",
@@ -393,6 +503,9 @@ describe("sqlite_spatialite_load and sqlite_spatialite_create_table dual schemas
           ],
         },
         { tableName: "places", additionalColumns: dirtySet },
+        { tableName: "places", additionalColumns: dirtyPropSet },
+        cycCreateObj,
+        { tableName: "places", additionalColumns: cycCreateArr },
       ];
 
       for (const bad of badCreateInputs) {
@@ -404,6 +517,79 @@ describe("sqlite_spatialite_load and sqlite_spatialite_create_table dual schemas
           success: false,
           code: "VALIDATION_ERROR",
           category: "validation",
+          recoverable: false,
+        });
+      }
+
+      for (const badHandlerOnly of [
+        { tableName: "places", geometryType: '"POINT"' },
+        { tableName: "places", dimension: "'XY'" },
+        { tableName: "places", schema: '"main"' },
+        { tableName: "places", additionalColumns: [{ name: "a", type: '"TEXT"' }] },
+      ]) {
+        const res = (await createFn?.(badHandlerOnly)) as Record<
+          string,
+          unknown
+        >;
+        expect(res).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+      }
+
+      // Code Mode must also reject dirty containers, cycles, prototype pollution, and Symbol keys
+      const cmDefs = new Map(
+        adapter
+          .getToolDefinitions()
+          .map((def) => [
+            def.name,
+            (p: unknown) => def.handler(p, { ...ctx, isCodeMode: true }),
+          ]),
+      );
+      const cmLoadFn = cmDefs.get("sqlite_spatialite_load");
+      const cmCreateFn = cmDefs.get("sqlite_spatialite_create_table");
+      for (const dirtyCmLoad of [
+        dirtyLoadSet,
+        dirtyLoadArr,
+        dirtyLoadMap,
+        cycLoadObj,
+        cycLoadSet,
+        cycLoadArr,
+        new Map<unknown, unknown>([[123, true]]),
+        new Map<unknown, unknown>([["__proto__", true]]),
+        JSON.parse('{"__proto__":{"polluted":true}}'),
+        { [Symbol("sym")]: true },
+      ]) {
+        const res = (await cmLoadFn?.(dirtyCmLoad)) as Record<string, unknown>;
+        expect(res).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          recoverable: false,
+        });
+      }
+      for (const dirtyCmCreate of [
+        dirtyCreateMap,
+        dirtyPropSet,
+        dirtySet,
+        cycCreateObj,
+        { tableName: "places", additionalColumns: cycCreateArr },
+        {
+          tableName: "places",
+          additionalColumns: '[{"__proto__":{"p":1},"name":"a"}]',
+        },
+        JSON.parse('{"__proto__":{"polluted":true},"tableName":"places"}'),
+        { constructor: 1, tableName: "places" },
+        { [Symbol("sym")]: 1, tableName: "places" },
+      ]) {
+        const res = (await cmCreateFn?.(dirtyCmCreate)) as Record<
+          string,
+          unknown
+        >;
+        expect(res).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
           recoverable: false,
         });
       }
@@ -481,14 +667,29 @@ describe("MCP E2E and Code Mode parity for sqlite_spatialite_load and sqlite_spa
         const validationCases: Record<string, unknown>[] = [
           {},
           { tableName: "" },
+          { tableName: "", table: "pts" },
           { tableName: "bad-name!" },
           { tableName: "pts", srid: -2 },
+          { tableName: "pts", srid: 10000000 },
+          { tableName: "pts", srid: 4326.5 },
           { tableName: "pts", geometryColumn: "rowid" },
           { tableName: "pts", geometryColumn: "id" },
+          { tableName: "pts", geometryColumn: "", col: "shape" },
           { tableName: "pts", geometryType: "TRIANGLE" },
+          { tableName: "pts", geometryType: "", type: "POINT" },
+          { tableName: "pts", geometryType: '"POINT"' },
           { tableName: "pts", dimension: "4D" },
+          { tableName: "pts", dimension: "", dim: "XY" },
+          { tableName: "pts", dimension: "'XY'" },
+          { tableName: "pts", schema: "", database: "main" },
+          { tableName: "pts", schema: '"main"' },
           { tableName: "pts", additionalColumns: [{ name: "id", type: "TEXT" }] },
           { tableName: "pts", additionalColumns: [{ name: "geom", type: "TEXT" }] },
+          {
+            tableName: "pts",
+            additionalColumns: [{ name: "a", type: "", dtype: "INTEGER" }],
+          },
+          { tableName: "pts", additionalColumns: [{ name: "a", type: '"TEXT"' }] },
           { tableName: "temp.pts" },
         ];
         for (const args of validationCases) {
@@ -588,6 +789,7 @@ describe("MCP E2E and Code Mode parity for sqlite_spatialite_load and sqlite_spa
               dims: "3D",
               columns: [
                 { col: "title", dataType: "TEXT" },
+                { name: "area_code", dtype: "INTEGER" },
                 { name: "price", type: "DECIMAL(10, 2)" },
                 { name: "tag" },
               ],
@@ -602,6 +804,13 @@ describe("MCP E2E and Code Mode parity for sqlite_spatialite_load and sqlite_spa
           dimension: "XYZ",
           srid: 3857,
         });
+        const polyCols = await adapter.executeReadQuery(
+          "SELECT name, type FROM pragma_table_info('mcp_polys')",
+        );
+        const areaCol = (polyCols.rows ?? []).find(
+          (r) => r["name"] === "area_code",
+        );
+        expect(areaCol?.["type"]).toBe("INTEGER");
 
         // Conflicts over MCP
         const mismatchSrid = parseToolResponse(

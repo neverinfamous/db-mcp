@@ -1,6 +1,16 @@
 import { z } from "zod";
-import { ValidationError } from "../../../../utils/errors/index.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  preprocessCreateSpatialTableDirectInput,
+  preprocessLoadSpatialiteDirectInput,
+} from "./load-create-direct-preprocess.js";
+import {
+  preprocessCreateSpatialTableInput,
+  preprocessLoadSpatialiteInput,
+} from "./load-create-preprocess.js";
+import {
+  coerceDirectSpatialNumber,
+  directSpatialNullToUndefined,
+} from "./query-analysis-direct-preprocess.js";
 import {
   AdditionalColumnItemSchema,
   coerceAdditionalColumns,
@@ -9,285 +19,18 @@ import {
   coerceSingleString,
 } from "./schema-coercers.js";
 
-const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
-const nullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
-
-function isPlainObject(val: unknown): val is Record<string, unknown> {
-  if (typeof val !== "object" || val === null) {
-    return false;
-  }
-  const proto: unknown = Object.getPrototypeOf(val);
-  return proto === Object.prototype || proto === null;
-}
-
-function hasUnsafeKeysOrSymbols(obj: object): boolean {
-  if (Object.getOwnPropertySymbols(obj).length > 0) {
-    return true;
-  }
-  return Object.getOwnPropertyNames(obj).some((key) =>
-    UNSAFE_OBJECT_KEYS.has(key),
-  );
-}
-
-function convertMapToPlainRecord(
-  map: Map<unknown, unknown>,
-): Record<string, unknown> | null {
-  if (Object.getOwnPropertySymbols(map).length > 0) {
-    return null;
-  }
-  const out: Record<string, unknown> = Object.create(null) as Record<
-    string,
-    unknown
-  >;
-  for (const [k, v] of map.entries()) {
-    if (typeof k !== "string" || k === "" || UNSAFE_OBJECT_KEYS.has(k)) {
-      return null;
-    }
-    out[k] = v;
-  }
-  // Convert to regular Object.prototype record for Zod/resolveAliases compatibility
-  return { ...out };
-}
-
-function normalizeRecordInput(val: unknown): Record<string, unknown> | null {
-  if (val instanceof Map) {
-    return convertMapToPlainRecord(val);
-  }
-  if (!isPlainObject(val) || hasUnsafeKeysOrSymbols(val)) {
-    return null;
-  }
-  return { ...val };
-}
-
-function hasDirtyNestedContainers(val: unknown): boolean {
-  if (typeof val !== "object" || val === null) {
-    return false;
-  }
-  if (val instanceof Map) {
-    if (Object.getOwnPropertySymbols(val).length > 0) {
-      return true;
-    }
-    for (const [k, v] of val.entries()) {
-      if (
-        typeof k !== "string" ||
-        k === "" ||
-        UNSAFE_OBJECT_KEYS.has(k) ||
-        hasDirtyNestedContainers(v)
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }
-  if (val instanceof Set) {
-    if (Object.getOwnPropertySymbols(val).length > 0) {
-      return true;
-    }
-    return Array.from(val).some((item) => hasDirtyNestedContainers(item));
-  }
-  if (Array.isArray(val)) {
-    if (hasUnsafeKeysOrSymbols(val)) {
-      return true;
-    }
-    return val.some((item) => hasDirtyNestedContainers(item));
-  }
-  if (!isPlainObject(val) || hasUnsafeKeysOrSymbols(val)) {
-    return true;
-  }
-  return Object.values(val).some((v) => hasDirtyNestedContainers(v));
-}
-
-function applyAliasMap(
-  record: Record<string, unknown>,
-  aliases: Record<string, string>,
-): Record<string, unknown> {
-  const result: Record<string, unknown> = { ...record };
-  for (const [alias, canonical] of Object.entries(aliases)) {
-    if (Object.prototype.hasOwnProperty.call(result, alias)) {
-      if (result[canonical] === undefined) {
-        result[canonical] = result[alias];
-      }
-      Reflect.deleteProperty(result, alias);
-    }
-  }
-  return result;
-}
-
-const LOAD_SPATIALITE_ALIASES: Record<string, string> = {
-  force: "forceReload",
-  reload: "forceReload",
-  reloadExtension: "forceReload",
-  reload_extension: "forceReload",
-};
-
-const CREATE_SPATIAL_TABLE_ALIASES: Record<string, string> = {
-  table: "tableName",
-  tbl: "tableName",
-  name: "tableName",
-  geomColumn: "geometryColumn",
-  column: "geometryColumn",
-  col: "geometryColumn",
-  geom: "geometryColumn",
-  geometry: "geometryColumn",
-  type: "geometryType",
-  geomType: "geometryType",
-  epsg: "srid",
-  crs: "srid",
-  srs: "srid",
-  dim: "dimension",
-  dims: "dimension",
-  dimensions: "dimension",
-  coordDimension: "dimension",
-  columns: "additionalColumns",
-  extraColumns: "additionalColumns",
-  fields: "additionalColumns",
-};
-
-/**
- * Validate raw input before load handler alias normalization so non-plain objects,
- * dirty containers, and prototype-pollution keys fail with VALIDATION_ERROR.
- */
-export function assertValidLoadSpatialiteRawInput(val: unknown): void {
-  if (
-    val === undefined ||
-    val === null ||
-    typeof val === "boolean" ||
-    typeof val === "number" ||
-    typeof val === "bigint" ||
-    typeof val === "string"
-  ) {
-    return;
-  }
-  if (Array.isArray(val) || val instanceof Set) {
-    if (Object.getOwnPropertySymbols(val).length > 0) {
-      throw new ValidationError("Invalid symbol property in spatialite input");
-    }
-    const items = Array.from(val);
-    if (items.length > 1) {
-      throw new ValidationError(
-        "Expected at most one item for spatialite load input",
-      );
-    }
-    if (items.length === 1) {
-      const first: unknown = items[0];
-      if (Array.isArray(first) || first instanceof Set) {
-        throw new ValidationError("Nested containers are not allowed");
-      }
-      assertValidLoadSpatialiteRawInput(first);
-    }
-    return;
-  }
-  if (val instanceof Map) {
-    if (convertMapToPlainRecord(val) === null) {
-      throw new ValidationError(
-        "Invalid Map key or symbol property in spatialite input",
-      );
-    }
-    return;
-  }
-  if (!isPlainObject(val) || hasUnsafeKeysOrSymbols(val)) {
-    throw new ValidationError(
-      "Expected a plain JSON object for spatialite input",
-    );
-  }
-}
-
-export function preprocessLoadSpatialiteInput(val: unknown): unknown {
-  if (val === undefined || val === null) {
-    return {};
-  }
-  if (
-    typeof val === "boolean" ||
-    typeof val === "number" ||
-    typeof val === "bigint" ||
-    typeof val === "string"
-  ) {
-    return { forceReload: val };
-  }
-  if (Array.isArray(val) || val instanceof Set) {
-    if (Object.getOwnPropertySymbols(val).length > 0) {
-      return null;
-    }
-    const items = Array.from(val);
-    if (items.length === 0) {
-      return {};
-    }
-    if (items.length === 1) {
-      const first: unknown = items[0];
-      if (Array.isArray(first) || first instanceof Set) {
-        return null;
-      }
-      if (typeof first === "object" && first !== null) {
-        return preprocessLoadSpatialiteInput(first);
-      }
-      return { forceReload: first };
-    }
-    return null;
-  }
-  const normalized = normalizeRecordInput(val);
-  if (normalized === null) {
-    return null;
-  }
-  return applyAliasMap(normalized, LOAD_SPATIALITE_ALIASES);
-}
-
-export function preprocessCreateSpatialTableInput(val: unknown): unknown {
-  if (val === undefined || val === null) {
-    return {};
-  }
-  const normalized = normalizeRecordInput(val);
-  if (normalized === null) {
-    return null;
-  }
-  const aliased = applyAliasMap(normalized, CREATE_SPATIAL_TABLE_ALIASES);
-  if (
-    aliased["additionalColumns"] !== undefined &&
-    aliased["additionalColumns"] !== null &&
-    typeof aliased["additionalColumns"] === "object" &&
-    hasDirtyNestedContainers(aliased["additionalColumns"])
-  ) {
-    return null;
-  }
-  const schemaAliasKeys = ["schema", "database", "db", "alias"] as const;
-  const rawSchema =
-    aliased["schema"] ??
-    aliased["database"] ??
-    aliased["db"] ??
-    aliased["alias"];
-  if (typeof rawSchema === "string") {
-    const trimmedSchema = rawSchema.trim();
-    if (
-      trimmedSchema !== "" &&
-      typeof aliased["tableName"] === "string" &&
-      !aliased["tableName"].includes(".")
-    ) {
-      aliased["tableName"] = `${trimmedSchema}.${aliased["tableName"].trim()}`;
-    }
-  }
-  const hasInvalidSchemaType = schemaAliasKeys.some(
-    (k) =>
-      aliased[k] !== undefined &&
-      aliased[k] !== null &&
-      typeof aliased[k] !== "string",
-  );
-  if (!hasInvalidSchemaType) {
-    for (const k of schemaAliasKeys) {
-      Reflect.deleteProperty(aliased, k);
-    }
-  }
-  return aliased;
-}
-
 const optBool = (desc: string): z.ZodType<boolean | undefined> =>
-  z.preprocess(nullToUndefined, z.boolean().optional()).describe(desc);
+  z
+    .preprocess(directSpatialNullToUndefined, z.boolean().optional())
+    .describe(desc);
 
 const optStr = (desc: string): z.ZodType<string | undefined> =>
-  z.preprocess(nullToUndefined, z.string().optional()).describe(desc);
+  z
+    .preprocess(directSpatialNullToUndefined, z.string().optional())
+    .describe(desc);
 
-const optInt = (desc: string): z.ZodType<number | undefined> =>
-  z.preprocess(nullToUndefined, z.number().int().optional()).describe(desc);
+const optNum = (desc: string): z.ZodType<number | undefined> =>
+  z.preprocess(coerceDirectSpatialNumber, z.number().optional()).describe(desc);
 
 const AdditionalColumnRegistrationSchema = z
   .object({
@@ -306,10 +49,25 @@ const optCols = (
 ): z.ZodType<z.infer<typeof AdditionalColumnRegistrationSchema>[] | undefined> =>
   z
     .preprocess(
-      nullToUndefined,
+      directSpatialNullToUndefined,
       z.array(AdditionalColumnRegistrationSchema).optional(),
     )
     .describe(desc);
+
+const NonBlankDirectString = z
+  .string()
+  .refine((val) => val.trim().length > 0, {
+    message: "Identifier cannot be empty or whitespace-only",
+  });
+
+const AdditionalColumnDirectItemSchema = z
+  .object({
+    name: NonBlankDirectString.describe("Column name"),
+    type: NonBlankDirectString.optional()
+      .default("TEXT")
+      .describe("Column data type"),
+  })
+  .strict();
 
 /**
  * [INVARIANT] Dual-Schema MCP Registration Rule:
@@ -329,6 +87,19 @@ export const LoadSpatialiteSchema = z
   .strict();
 
 export const LoadSpatialiteValidationSchema = z.preprocess(
+  preprocessLoadSpatialiteDirectInput,
+  z
+    .object({
+      forceReload: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Force reload if already loaded"),
+    })
+    .strict(),
+);
+
+export const LoadSpatialiteCodeModeValidationSchema = z.preprocess(
   preprocessLoadSpatialiteInput,
   z
     .object({
@@ -367,12 +138,12 @@ export const CreateSpatialTableSchema = z
     ),
     type: optStr("Alias for geometryType"),
     geomType: optStr("Alias for geometryType"),
-    srid: optInt(
+    srid: optNum(
       "Spatial Reference System ID (default: 4326 for WGS84; range -1 to 9999999)",
     ),
-    epsg: optInt("Alias for srid"),
-    crs: optInt("Alias for srid"),
-    srs: optInt("Alias for srid"),
+    epsg: optNum("Alias for srid"),
+    crs: optNum("Alias for srid"),
+    srs: optNum("Alias for srid"),
     dimension: optStr(
       "Coordinate dimension (default: XY; options: XY, XYZ, XYM, XYZM, 2D, 3D)",
     ),
@@ -388,10 +159,52 @@ export const CreateSpatialTableSchema = z
   .strict();
 
 export const CreateSpatialTableValidationSchema = z.preprocess(
+  preprocessCreateSpatialTableDirectInput,
+  z
+    .object({
+      tableName: NonBlankDirectString.describe(
+        "Name of the spatial table to create",
+      ),
+      schema: NonBlankDirectString.optional().describe(
+        "Optional database schema qualifier",
+      ),
+      geometryColumn: NonBlankDirectString.optional()
+        .default("geom")
+        .describe("Name of the geometry column"),
+      geometryType: NonBlankDirectString.optional()
+        .default("POINT")
+        .describe(
+          "Type of geometry to store (e.g., POINT, LINESTRING, POLYGON, MULTIPOINT, MULTILINESTRING, MULTIPOLYGON, GEOMETRY)",
+        ),
+      srid: z
+        .number()
+        .int()
+        .min(-1)
+        .max(9999999)
+        .optional()
+        .default(4326)
+        .describe("Spatial Reference System ID (4326 for WGS84)"),
+      dimension: NonBlankDirectString.optional()
+        .default("XY")
+        .describe("Coordinate dimension (XY, XYZ, XYM, XYZM, 2D, 3D)"),
+      additionalColumns: z
+        .array(AdditionalColumnDirectItemSchema)
+        .optional()
+        .default([])
+        .describe("Additional non-spatial columns"),
+    })
+    .strict(),
+);
+
+export const CreateSpatialTableCodeModeValidationSchema = z.preprocess(
   preprocessCreateSpatialTableInput,
   z
     .object({
       tableName: z.string().describe("Name of the spatial table to create"),
+      schema: z
+        .string()
+        .optional()
+        .describe("Optional database schema qualifier"),
       geometryColumn: z.preprocess(
         coerceSingleString,
         z
@@ -440,18 +253,3 @@ export const CreateSpatialTableValidationSchema = z.preprocess(
     })
     .strict(),
 );
-
-export function normalizeSpatialTableObjectInput(
-  val: unknown,
-): Record<string, unknown> {
-  if (val === undefined || val === null) {
-    return {};
-  }
-  const normalized = normalizeRecordInput(val);
-  if (normalized === null || !isRecord(normalized)) {
-    throw new ValidationError(
-      "Expected a plain JSON object for spatial table input",
-    );
-  }
-  return normalized;
-}

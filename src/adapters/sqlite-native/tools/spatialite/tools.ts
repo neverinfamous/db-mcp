@@ -18,10 +18,10 @@ import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { admin } from "../../../../utils/annotations.js";
 import {
-  assertValidLoadSpatialiteRawInput,
+  LoadSpatialiteCodeModeValidationSchema,
   LoadSpatialiteSchema,
   LoadSpatialiteValidationSchema,
-} from "./load-create-schemas.js";
+} from "./schemas.js";
 import {
   tryLoadSpatialite,
   isSpatialiteLoaded,
@@ -29,7 +29,6 @@ import {
 } from "./loader.js";
 import { rowStringOrNull } from "../../../../utils/row-accessors.js";
 import { SpatialiteLoadOutputSchema } from "../../../sqlite/schemas/index.js";
-import { resolveAliases } from "../../../sqlite/types.js";
 
 /**
  * Load SpatiaLite extension
@@ -48,43 +47,10 @@ export function createLoadSpatialiteTool(
     annotations: admin("SpatiaLite Load"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        assertValidLoadSpatialiteRawInput(_params);
-        let rawParams: unknown = _params;
-        if (
-          rawParams instanceof Set ||
-          Object.prototype.toString.call(rawParams) === "[object Set]"
-        ) {
-          const setArr = Array.from(rawParams as Iterable<unknown>);
-          rawParams =
-            setArr.length === 0
-              ? {}
-              : setArr.length === 1
-                ? setArr[0]
-                : setArr;
-        }
-        if (Array.isArray(rawParams)) {
-          rawParams =
-            rawParams.length === 0
-              ? {}
-              : rawParams.length === 1
-                ? rawParams[0]
-                : rawParams;
-        }
-        if (
-          typeof rawParams === "boolean" ||
-          typeof rawParams === "number" ||
-          typeof rawParams === "bigint" ||
-          typeof rawParams === "string"
-        ) {
-          rawParams = { forceReload: rawParams };
-        }
-        const aliased = resolveAliases(rawParams, {
-          force: "forceReload",
-          reload: "forceReload",
-          reloadExtension: "forceReload",
-          reload_extension: "forceReload",
-        });
-        const input = LoadSpatialiteValidationSchema.parse(aliased);
+        const isCodeMode = _context.isCodeMode === true;
+        const input = isCodeMode
+          ? LoadSpatialiteCodeModeValidationSchema.parse(_params)
+          : LoadSpatialiteValidationSchema.parse(_params);
 
         if (!input.forceReload && isSpatialiteLoaded(adapter)) {
           const versionResult = await adapter.executeReadQuery(
@@ -129,6 +95,6 @@ export function createLoadSpatialiteTool(
   };
 }
 
-export { createSpatialTableTool } from './table.js';
-export { createSpatialQueryTool } from './query.js';
-export { createSpatialIndexTool } from './index-tool.js';
+export { createSpatialTableTool } from "./table.js";
+export { createSpatialQueryTool } from "./query.js";
+export { createSpatialIndexTool } from "./index-tool.js";

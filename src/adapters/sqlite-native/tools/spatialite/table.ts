@@ -19,26 +19,60 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { coerceSingleString } from "./schema-coercers.js";
 import {
+  CreateSpatialTableCodeModeValidationSchema,
   CreateSpatialTableSchema,
   CreateSpatialTableValidationSchema,
-  normalizeSpatialTableObjectInput,
-} from "./load-create-schemas.js";
-import {
   VALID_GEOMETRY_TYPES,
   VALID_COLUMN_TYPES,
 } from "./schemas.js";
 import { ensureSpatialite } from "./loader.js";
 import { SpatialiteCreateTableOutputSchema } from "../../../sqlite/schemas/index.js";
-import { resolveAliases } from "../../../sqlite/types.js";
 import {
   RESERVED_SPATIAL_COLUMNS,
-  deriveTableNameFromGeometryColumn,
   normalizeSpatialTableName,
   normalizeSpatialColumnName,
   verifyExistingSpatialTable,
 } from "./table-helpers.js";
 import { getKnownSchemas } from "./analysis-targets.js";
+
+const GEOM_COL_KEY_CANDIDATES = [
+  "geometryColumn",
+  "geometry_column",
+  "geomColumn",
+  "geom_column",
+  "column",
+  "col",
+  "geom",
+  "geometry",
+] as const;
+
+function hasExplicitCodeModeGeometryColumn(rawParams: unknown): boolean {
+  let target: unknown = rawParams;
+  if (target instanceof Set) {
+    const items = Array.from(target);
+    if (items.length !== 1) return false;
+    target = items[0];
+  } else if (Array.isArray(target)) {
+    if (target.length !== 1) return false;
+    target = target[0];
+  }
+  if (target instanceof Map) {
+    for (const k of GEOM_COL_KEY_CANDIDATES) {
+      const val = coerceSingleString(target.get(k));
+      if (typeof val === "string" && val.trim() !== "") {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (!isRecord(target)) return false;
+  return GEOM_COL_KEY_CANDIDATES.some((k) => {
+    const val = coerceSingleString(target[k]);
+    return typeof val === "string" && val.trim() !== "";
+  });
+}
 
 /**
  * Create spatial table
@@ -58,68 +92,34 @@ export function createSpatialTableTool(
     handler: async (params: unknown, context: RequestContext) => {
       try {
         const isCodeMode = context.isCodeMode === true;
-        const normalizedParams = normalizeSpatialTableObjectInput(params);
-        const aliased = resolveAliases(normalizedParams, {
-          table: "tableName",
-          tbl: "tableName",
-          name: "tableName",
-          geomColumn: "geometryColumn",
-          column: "geometryColumn",
-          col: "geometryColumn",
-          geom: "geometryColumn",
-          geometry: "geometryColumn",
-          type: "geometryType",
-          geomType: "geometryType",
-          epsg: "srid",
-          crs: "srid",
-          srs: "srid",
-          dim: "dimension",
-          dims: "dimension",
-          dimensions: "dimension",
-          coordDimension: "dimension",
-          columns: "additionalColumns",
-          extraColumns: "additionalColumns",
-          fields: "additionalColumns",
-        });
-        if (isRecord(aliased)) {
-          const rawSchema =
-            aliased["schema"] ??
-            aliased["database"] ??
-            aliased["db"] ??
-            aliased["alias"];
-          if (typeof rawSchema === "string") {
-            const trimmedSchema = rawSchema.trim();
-            if (trimmedSchema === "") {
-              throw new ValidationError(
-                `Invalid identifier: schema cannot be empty.`,
-                "VALIDATION_ERROR",
-              );
-            }
-            const normSchema = unquoteIdentifier(trimmedSchema)
-              .trim()
-              .toLowerCase();
-            if (normSchema === "") {
-              throw new ValidationError(
-                `Invalid identifier: schema cannot be empty.`,
-                "VALIDATION_ERROR",
-              );
-            }
-            if (normSchema !== "main") {
-              throw new ValidationError(
-                `Invalid identifier "${trimmedSchema}": SpatiaLite spatial tables are only supported in the 'main' schema.`,
-                "VALIDATION_ERROR",
-              );
-            }
+        const input = isCodeMode
+          ? CreateSpatialTableCodeModeValidationSchema.parse(params)
+          : CreateSpatialTableValidationSchema.parse(params);
+
+        if (input.schema !== undefined) {
+          const trimmedSchema = input.schema.trim();
+          const normSchema = (
+            isCodeMode
+              ? unquoteIdentifier(trimmedSchema).trim()
+              : trimmedSchema
+          ).toLowerCase();
+          if (trimmedSchema === "" || normSchema === "") {
+            throw new ValidationError(
+              "Invalid identifier: schema cannot be empty.",
+              "VALIDATION_ERROR",
+            );
           }
-          if (isCodeMode) {
-            deriveTableNameFromGeometryColumn(aliased, rawSchema);
+          if (normSchema !== "main") {
+            throw new ValidationError(
+              `Invalid identifier "${trimmedSchema}": SpatiaLite spatial tables are only supported in the 'main' schema.`,
+              "VALIDATION_ERROR",
+            );
           }
         }
-        const rawGeometryColumnProvided =
-          isRecord(aliased) &&
-          typeof aliased["geometryColumn"] === "string" &&
-          aliased["geometryColumn"].trim() !== "";
-        const input = CreateSpatialTableValidationSchema.parse(aliased);
+
+        const rawGeometryColumnProvided = isCodeMode
+          ? hasExplicitCodeModeGeometryColumn(params)
+          : false;
 
         ensureSpatialite(adapter);
 
@@ -173,9 +173,11 @@ export function createSpatialTableTool(
           };
         }
 
-        const geometryType = unquoteIdentifier(input.geometryType.trim())
-          .trim()
-          .toUpperCase();
+        const geometryType = (
+          isCodeMode
+            ? unquoteIdentifier(input.geometryType.trim()).trim()
+            : input.geometryType.trim()
+        ).toUpperCase();
         if (!(VALID_GEOMETRY_TYPES as readonly string[]).includes(geometryType)) {
           return {
             success: false,
@@ -212,9 +214,11 @@ export function createSpatialTableTool(
 
         // Validate dimension
         const validDimensions = ["XY", "XYZ", "XYM", "XYZM", "2D", "3D"];
-        let dimension = unquoteIdentifier(input.dimension.trim())
-          .trim()
-          .toUpperCase();
+        let dimension = (
+          isCodeMode
+            ? unquoteIdentifier(input.dimension.trim()).trim()
+            : input.dimension.trim()
+        ).toUpperCase();
         if (!validDimensions.includes(dimension)) {
           return {
             success: false,
@@ -259,8 +263,11 @@ export function createSpatialTableTool(
             };
           }
 
-          const colTypeRaw = unquoteIdentifier(col.type.trim())
-            .trim()
+          const colTypeRaw = (
+            isCodeMode
+              ? unquoteIdentifier(col.type.trim()).trim()
+              : col.type.trim()
+          )
             .toUpperCase()
             .replace(/^DOUBLE\s+PRECISION\b/, "DOUBLE")
             .replace(/^CHARACTER\s+VARYING\b/, "VARCHAR");
