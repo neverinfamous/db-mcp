@@ -591,10 +591,27 @@ describe("Text Part 2 — Split & Concat JSON Schema & Dual-Schema Contract", ()
       expect(preprocessConcatToolInput(nonPlain)).toBe(
         INVALID_SPLIT_CONCAT_INPUT,
       );
-      expect(TextSplitValidationSchema.safeParse(nonPlain).success).toBe(false);
-      expect(TextConcatValidationSchema.safeParse(nonPlain).success).toBe(
-        false,
-      );
+      const directSplitRes = TextSplitValidationSchema.safeParse(nonPlain);
+      expect(directSplitRes.success).toBe(false);
+      if (!directSplitRes.success) {
+        expect(directSplitRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const directConcatRes = TextConcatValidationSchema.safeParse(nonPlain);
+      expect(directConcatRes.success).toBe(false);
+      if (!directConcatRes.success) {
+        expect(directConcatRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmSplitRes = TextSplitCodeModeValidationSchema.safeParse(nonPlain);
+      expect(cmSplitRes.success).toBe(false);
+      if (!cmSplitRes.success) {
+        expect(cmSplitRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmConcatRes =
+        TextConcatCodeModeValidationSchema.safeParse(nonPlain);
+      expect(cmConcatRes.success).toBe(false);
+      if (!cmConcatRes.success) {
+        expect(cmConcatRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
     // Registration schemas enforce .strict()

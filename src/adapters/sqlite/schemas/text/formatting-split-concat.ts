@@ -1,5 +1,6 @@
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
   DirectRegBooleanOptional,
@@ -10,6 +11,7 @@ import {
 } from "./regex.js";
 import { splitUnquotedBySep } from "./regex-codemode-helpers.js";
 import {
+  INVALID_SPLIT_CONCAT_INPUT,
   preprocessConcatDirectParams,
   preprocessSplitDirectParams,
 } from "./split-concat-direct-preprocess.js";
@@ -452,25 +454,30 @@ export const TextConcatDirectPostPreprocessSchema = z
   })
   .strict();
 
-export const TextSplitValidationSchema = z.preprocess(
+export const TextSplitValidationSchema = buildValidatedPreprocessSchema(
   preprocessSplitDirectParams,
+  INVALID_SPLIT_CONCAT_INPUT,
   TextSplitDirectPostPreprocessSchema,
 );
 
-export const TextConcatValidationSchema = z.preprocess(
+export const TextConcatValidationSchema = buildValidatedPreprocessSchema(
   preprocessConcatDirectParams,
+  INVALID_SPLIT_CONCAT_INPUT,
   TextConcatDirectPostPreprocessSchema,
 );
 
-export const TextSplitCodeModeValidationSchema = z.preprocess(
+export const TextSplitCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessSplitToolInput,
+  INVALID_SPLIT_CONCAT_INPUT,
   TextSplitPostPreprocessSchema,
 );
 
-export const TextConcatCodeModeValidationSchema = z.preprocess(
-  preprocessConcatToolInput,
-  TextConcatPostPreprocessSchema,
-);
+export const TextConcatCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessConcatToolInput,
+    INVALID_SPLIT_CONCAT_INPUT,
+    TextConcatPostPreprocessSchema,
+  );
 
 export type TextSplitInput = z.infer<typeof TextSplitPostPreprocessSchema>;
 export type TextConcatInput = z.infer<typeof TextConcatPostPreprocessSchema>;
