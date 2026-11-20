@@ -1,10 +1,16 @@
 import { z } from "zod";
+import {
+  buildValidatedPreprocessSchema,
+  rejectBlankStringChecks,
+  type SchemaBlankStringCheck,
+} from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
   coerceNullBoolean,
   nullToUndefined,
 } from "./tables-preprocess.js";
 import {
+  INVALID_LIST_TRIGGERS_INPUT,
   preprocessCreateTriggerDirectParams,
   preprocessDropTriggerDirectParams,
   preprocessListTriggersDirectParams,
@@ -83,19 +89,44 @@ export const ListTriggersSchema = z
   })
   .strict();
 
-/** Direct MCP handler validation schema for `sqlite_list_triggers`. */
-export const ListTriggersValidationSchema = z.preprocess(
-  preprocessListTriggersDirectParams,
-  ListTriggersSchema.extend({
+const LIST_TRIGGERS_STRING_CHECKS: readonly SchemaBlankStringCheck[] = [
+  {
+    keys: ["table", "tableName", "name", "tbl"],
+    message: "Table name cannot be empty",
+  },
+  {
+    keys: ["schema", "database", "db", "alias"],
+    message: "Schema name cannot be empty",
+  },
+];
+
+function rejectBlankListTriggersIdentifiers(
+  data: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void {
+  rejectBlankStringChecks(data, ctx, LIST_TRIGGERS_STRING_CHECKS);
+}
+
+/** Strict Direct MCP post-preprocessing schema for `sqlite_list_triggers`. */
+export const ListTriggersDirectPostPreprocessSchema = ListTriggersSchema.extend(
+  {
     excludeSystemTriggers: z
       .preprocess(nullToUndefined, z.boolean().optional().default(true))
       .describe("Exclude SpatiaLite and internal MCP system triggers"),
-  }).strict(),
+  },
+)
+  .strict()
+  .superRefine(rejectBlankListTriggersIdentifiers);
+
+/** Direct MCP handler validation schema for `sqlite_list_triggers`. */
+export const ListTriggersValidationSchema = buildValidatedPreprocessSchema(
+  preprocessListTriggersDirectParams,
+  INVALID_LIST_TRIGGERS_INPUT,
+  ListTriggersDirectPostPreprocessSchema,
 );
 
-/** Code Mode handler validation schema for `sqlite_list_triggers`. */
-export const ListTriggersCodeModeValidationSchema = z.preprocess(
-  preprocessListTriggersInput,
+/** Canonical Code Mode post-preprocessing schema for `sqlite_list_triggers`. */
+export const ListTriggersCodeModePostPreprocessSchema =
   ListTriggersSchema.extend({
     excludeSystemTriggers: z
       .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
@@ -111,8 +142,15 @@ export const ListTriggersCodeModeValidationSchema = z.preprocess(
     includeSystem: z
       .preprocess(coerceNullBoolean, z.boolean().optional())
       .describe("Inverted alias for excludeSystemTriggers"),
-  }).strict(),
-);
+  }).strict();
+
+/** Code Mode handler validation schema for `sqlite_list_triggers`. */
+export const ListTriggersCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessListTriggersInput,
+    INVALID_LIST_TRIGGERS_INPUT,
+    ListTriggersCodeModePostPreprocessSchema,
+  );
 
 const TriggerEntrySchema = z.object({
   name: z.string(),

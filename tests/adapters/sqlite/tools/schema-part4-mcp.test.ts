@@ -964,6 +964,306 @@ describe("Schema Tools Part 4 (Drop Index & List Triggers MCP Contract)", () => 
       undefined,
     );
   });
+
+  it("rejects cycles, sparse arrays, own constructor/prototype keys, spoofed containers, NaN/BigInt, and blank canonical overrides without symbol leaks", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE INDEX idx_blank_guard ON orders (status)",
+    );
+    await adapter.executeWriteQuery(
+      "CREATE TRIGGER tr_blank_guard AFTER INSERT ON orders BEGIN SELECT 1; END",
+    );
+
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["self"] = cyclicObj;
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("table", cyclicMap);
+    const sparseArr = new Array<unknown>(2);
+    const nonEnumCtor: Record<string, unknown> = {
+      indexName: "idx_blank_guard",
+      table: "orders",
+    };
+    Object.defineProperty(nonEnumCtor, "constructor", { value: "bad" });
+    const nonEnumProto: Record<string, unknown> = {
+      indexName: "idx_blank_guard",
+      table: "orders",
+    };
+    Object.defineProperty(nonEnumProto, "prototype", { value: "bad" });
+    const spoofedMap = Object.create({
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["table", "orders"];
+      },
+    }) as unknown;
+    const spoofedSet = Object.create({
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield "orders";
+      },
+    }) as unknown;
+
+    const dropDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_drop_index");
+    const listDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_list_triggers");
+
+    for (const badInput of [
+      null,
+      new Date(),
+      /regex/,
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(4),
+      cyclicArr,
+      cyclicObj,
+      cyclicSet,
+      cyclicMap,
+      sparseArr,
+      nonEnumCtor,
+      nonEnumProto,
+      spoofedMap,
+      spoofedSet,
+      { indexName: Number.NaN },
+      { indexName: Number.POSITIVE_INFINITY },
+      { indexName: 1n },
+      { indexName: { nested: Number.NaN } },
+      { table: Number.NaN },
+      { table: Number.POSITIVE_INFINITY },
+      { table: 1n },
+      { table: { nested: Number.NaN } },
+    ]) {
+      for (const toolName of ["sqlite_drop_index", "sqlite_list_triggers"]) {
+        const directRes = (await directTools.get(toolName)?.(badInput)) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+
+      for (const schema of [
+        DropIndexValidationSchema,
+        ListTriggersValidationSchema,
+        DropIndexCodeModeValidationSchema,
+      ]) {
+        const parsed = schema.safeParse(badInput);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(
+            parsed.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+
+      const listCmParsed = ListTriggersCodeModeValidationSchema.safeParse(
+        badInput,
+      );
+      if (!listCmParsed.success) {
+        expect(
+          listCmParsed.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
+
+      for (const def of badInput === null ? [dropDef] : [dropDef, listDef]) {
+        const cmRes = (await def?.handler(badInput, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string; error?: string };
+        expect(cmRes.success).toBe(false);
+        expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(cmRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Direct MCP rejects undefined on dropIndex and BigInt booleans without symbol leaks while Code Mode coerces BigInt
+    const undefDrop = DropIndexValidationSchema.safeParse(undefined);
+    expect(undefDrop.success).toBe(false);
+    if (!undefDrop.success) {
+      expect(
+        undefDrop.error.issues.map((i) => i.message).join("; "),
+      ).not.toMatch(/received symbol/i);
+    }
+
+    const directBigIntDrop = (await directTools.get("sqlite_drop_index")?.({
+      indexName: "idx_blank_guard",
+      ifExists: 1n,
+    })) as { success: boolean; code?: string; error?: string };
+    expect(directBigIntDrop.success).toBe(false);
+    expect(directBigIntDrop.code).toBe("VALIDATION_ERROR");
+    expect(directBigIntDrop.error ?? "").not.toMatch(/received symbol/i);
+
+    const directBigIntList = (await directTools.get("sqlite_list_triggers")?.({
+      excludeSystemTriggers: 0n,
+    })) as { success: boolean; code?: string; error?: string };
+    expect(directBigIntList.success).toBe(false);
+    expect(directBigIntList.code).toBe("VALIDATION_ERROR");
+    expect(directBigIntList.error ?? "").not.toMatch(/received symbol/i);
+
+    const cmBigIntDrop = (await dropDef?.handler(
+      { indexName: "idx_nonexistent_bi_cm", ifExists: 1n },
+      { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+    )) as { success: boolean };
+    expect(cmBigIntDrop.success).toBe(true);
+
+    const cmBigIntList = (await listDef?.handler(
+      { excludeSystemTriggers: 0n },
+      { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+    )) as { success: boolean; triggers?: { name: string }[] };
+    expect(cmBigIntList.success).toBe(true);
+    expect(cmBigIntList.triggers?.map((t) => t.name)).toContain(
+      "ggi_orders_geom",
+    );
+
+    // Blank canonical and blank alias overrides must be rejected in Direct MCP without overwriting
+    const blankDropOverrides: Record<string, unknown>[] = [
+      { indexName: "" },
+      { indexName: "   " },
+      { indexName: '""' },
+      { indexName: "", name: "idx_blank_guard", ifExists: true },
+      { indexName: "   ", index: "idx_blank_guard", ifExists: true },
+      { indexName: '""', name: "idx_blank_guard", ifExists: true },
+      { name: "", index: "idx_blank_guard", ifExists: true },
+      { index: "", name: "idx_blank_guard", ifExists: true },
+      { indexName: "idx_blank_guard", schema: "", ifExists: true },
+      { indexName: "idx_blank_guard", schema: "   ", ifExists: true },
+      { indexName: "idx_blank_guard", schema: '""', ifExists: true },
+      {
+        indexName: "idx_blank_guard",
+        schema: "",
+        database: "main",
+        ifExists: true,
+      },
+      {
+        indexName: "idx_blank_guard",
+        schema: "   ",
+        database: "main",
+        ifExists: true,
+      },
+      {
+        indexName: "idx_blank_guard",
+        schema: '""',
+        database: "main",
+        ifExists: true,
+      },
+      {
+        indexName: "idx_blank_guard",
+        db: "",
+        database: "main",
+        ifExists: true,
+      },
+      {
+        indexName: "idx_blank_guard",
+        alias: "",
+        db: "main",
+        ifExists: true,
+      },
+    ];
+    for (const blankArgs of blankDropOverrides) {
+      const mcpRes = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_drop_index",
+          arguments: blankArgs,
+        }),
+      );
+      expect(mcpRes["success"], `drop_index ${JSON.stringify(blankArgs)}`).toBe(
+        false,
+      );
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+
+      const directRes = (await directTools.get("sqlite_drop_index")?.(
+        blankArgs,
+      )) as { success: boolean; code?: string };
+      expect(directRes.success).toBe(false);
+      expect(directRes.code).toBe("VALIDATION_ERROR");
+
+      expect(
+        DropIndexValidationSchema.safeParse(blankArgs).success,
+        `DropIndexValidationSchema ${JSON.stringify(blankArgs)}`,
+      ).toBe(false);
+    }
+
+    const blankListOverrides: Record<string, unknown>[] = [
+      { table: "" },
+      { table: "   " },
+      { table: '""' },
+      { table: "", tableName: "orders" },
+      { table: "   ", tableName: "orders" },
+      { table: '""', tableName: "orders" },
+      { name: "", tableName: "orders" },
+      { tbl: "", tableName: "orders" },
+      { schema: "" },
+      { schema: "   " },
+      { schema: '""' },
+      { table: "orders", schema: "", database: "main" },
+      { table: "orders", schema: "   ", database: "main" },
+      { table: "orders", schema: '""', database: "main" },
+      { table: "orders", db: "", database: "main" },
+      { table: "orders", alias: "", db: "main" },
+    ];
+    for (const blankArgs of blankListOverrides) {
+      const mcpRes = extractToolPayload(
+        await client.callTool({
+          name: "sqlite_list_triggers",
+          arguments: blankArgs,
+        }),
+      );
+      expect(
+        mcpRes["success"],
+        `list_triggers ${JSON.stringify(blankArgs)}`,
+      ).toBe(false);
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+
+      const directRes = (await directTools.get("sqlite_list_triggers")?.(
+        blankArgs,
+      )) as { success: boolean; code?: string };
+      expect(directRes.success).toBe(false);
+      expect(directRes.code).toBe("VALIDATION_ERROR");
+
+      expect(
+        ListTriggersValidationSchema.safeParse(blankArgs).success,
+        `ListTriggersValidationSchema ${JSON.stringify(blankArgs)}`,
+      ).toBe(false);
+    }
+
+    // Confirm idx_blank_guard was never dropped and valid canonical + blank alias still passes
+    const validBlankAliasList = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_list_triggers",
+        arguments: {
+          table: "orders",
+          tableName: "",
+          schema: "main",
+          database: "",
+        },
+      }),
+    );
+    expect(validBlankAliasList["success"]).toBe(true);
+    const listedTriggerNames = (
+      Array.isArray(validBlankAliasList["triggers"])
+        ? validBlankAliasList["triggers"]
+        : []
+    ).map((t) => (isRecord(t) ? String(t["name"]) : ""));
+    expect(listedTriggerNames).toContain("tr_blank_guard");
+
+    const validBlankAliasDrop = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_drop_index",
+        arguments: {
+          indexName: "idx_blank_guard",
+          name: "",
+          schema: "main",
+          database: "",
+        },
+      }),
+    );
+    expect(validBlankAliasDrop["success"]).toBe(true);
+  });
 });
 
 describe.each<BackendKind>(["native", "wasm"])(

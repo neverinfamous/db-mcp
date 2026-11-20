@@ -1,6 +1,10 @@
 import { z } from "zod";
-import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import {
+  buildValidatedPreprocessSchema,
+  isBlankIdentifierValue,
+  rejectBlankStringChecks,
+  type SchemaBlankStringCheck,
+} from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
   coerceNullBoolean,
@@ -15,6 +19,7 @@ import {
 } from "./indexes-preprocess.js";
 import {
   INVALID_CREATE_INDEX_INPUT,
+  INVALID_DROP_INDEX_INPUT,
   INVALID_GET_INDEXES_INPUT,
   preprocessCreateIndexDirectParams,
   preprocessDropIndexDirectParams,
@@ -171,10 +176,7 @@ const CREATE_INDEX_STRING_CHECKS: readonly {
 
 const CREATE_INDEX_COLUMN_KEYS = ["columns", "cols", "column", "col"] as const;
 
-const GET_INDEXES_STRING_CHECKS: readonly {
-  keys: readonly string[];
-  message: string;
-}[] = [
+const GET_INDEXES_STRING_CHECKS: readonly SchemaBlankStringCheck[] = [
   {
     keys: ["table", "tableName", "name", "tbl"],
     message: "Table name cannot be empty",
@@ -185,30 +187,16 @@ const GET_INDEXES_STRING_CHECKS: readonly {
   },
 ];
 
-function isBlankSchemaIdentifierVal(val: unknown): boolean {
-  if (typeof val !== "string") {
-    return false;
-  }
-  const trimmed = val.trim();
-  if (trimmed === "") {
-    return true;
-  }
-  return unquoteIdentifier(trimmed).trim() === "";
-}
-
-function rejectBlankStringChecks(
-  data: Record<string, unknown>,
-  ctx: z.RefinementCtx,
-  checks: readonly { keys: readonly string[]; message: string }[],
-): void {
-  for (const { keys, message } of checks) {
-    for (const k of keys) {
-      if (data[k] !== undefined && isBlankSchemaIdentifierVal(data[k])) {
-        ctx.addIssue({ code: "custom", path: [k], message });
-      }
-    }
-  }
-}
+const DROP_INDEX_STRING_CHECKS: readonly SchemaBlankStringCheck[] = [
+  {
+    keys: ["indexName", "name", "index"],
+    message: "Index name cannot be empty",
+  },
+  {
+    keys: ["schema", "database", "db", "alias"],
+    message: "Schema name cannot be empty",
+  },
+];
 
 function rejectBlankCreateIndexIdentifiers(
   data: Record<string, unknown>,
@@ -227,7 +215,7 @@ function rejectBlankCreateIndexIdentifiers(
       continue;
     }
     for (let i = 0; i < val.length; i++) {
-      if (isBlankSchemaIdentifierVal(val[i])) {
+      if (isBlankIdentifierValue(val[i])) {
         ctx.addIssue({
           code: "custom",
           path: [k, i],
@@ -243,6 +231,13 @@ function rejectBlankGetIndexesIdentifiers(
   ctx: z.RefinementCtx,
 ): void {
   rejectBlankStringChecks(data, ctx, GET_INDEXES_STRING_CHECKS);
+}
+
+function rejectBlankDropIndexIdentifiers(
+  data: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void {
+  rejectBlankStringChecks(data, ctx, DROP_INDEX_STRING_CHECKS);
 }
 
 /** Strict Direct MCP post-preprocessing schema for `sqlite_create_index`. */
@@ -446,29 +441,45 @@ export const DropIndexSchema = z
   })
   .strict();
 
+/** Strict Direct MCP post-preprocessing schema for `sqlite_drop_index`. */
+export const DropIndexDirectPostPreprocessSchema = DropIndexSchema.extend({
+  indexName: z
+    .string()
+    .min(1, "Index name cannot be empty")
+    .describe("Name of the index to drop"),
+  ifExists: z
+    .preprocess(nullToUndefined, z.boolean().optional().default(false))
+    .describe("Add IF EXISTS clause"),
+})
+  .strict()
+  .superRefine(rejectBlankDropIndexIdentifiers);
+
 /** Direct MCP handler validation schema for `sqlite_drop_index`. */
-export const DropIndexValidationSchema = z.preprocess(
+export const DropIndexValidationSchema = buildValidatedPreprocessSchema(
   preprocessDropIndexDirectParams,
-  DropIndexSchema.extend({
-    indexName: z.string().describe("Name of the index to drop"),
-    ifExists: z
-      .preprocess(nullToUndefined, z.boolean().optional().default(false))
-      .describe("Add IF EXISTS clause"),
-  }).strict(),
+  INVALID_DROP_INDEX_INPUT,
+  DropIndexDirectPostPreprocessSchema,
 );
 
+/** Canonical Code Mode post-preprocessing schema for `sqlite_drop_index`. */
+export const DropIndexCodeModePostPreprocessSchema = DropIndexSchema.extend({
+  indexName: z
+    .string()
+    .min(1, "Index name cannot be empty")
+    .describe("Name of the index to drop"),
+  ifExists: z
+    .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
+    .describe("Add IF EXISTS clause"),
+  ignoreMissing: z
+    .preprocess(coerceNullBoolean, z.boolean().optional())
+    .describe("Alias for ifExists"),
+}).strict();
+
 /** Code Mode handler validation schema for `sqlite_drop_index`. */
-export const DropIndexCodeModeValidationSchema = z.preprocess(
+export const DropIndexCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessDropIndexInput,
-  DropIndexSchema.extend({
-    indexName: z.string().describe("Name of the index to drop"),
-    ifExists: z
-      .preprocess(coerceNullBoolean, z.boolean().optional().default(false))
-      .describe("Add IF EXISTS clause"),
-    ignoreMissing: z
-      .preprocess(coerceNullBoolean, z.boolean().optional())
-      .describe("Alias for ifExists"),
-  }).strict(),
+  INVALID_DROP_INDEX_INPUT,
+  DropIndexCodeModePostPreprocessSchema,
 );
 
 export type CreateIndexInput = z.infer<typeof CreateIndexValidationSchema>;

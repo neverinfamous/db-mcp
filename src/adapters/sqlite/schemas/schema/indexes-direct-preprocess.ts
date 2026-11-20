@@ -1,4 +1,3 @@
-import { resolveAliasesMoved } from "../../types.js";
 import {
   isPlainZeroArgObject,
   isRecord,
@@ -218,13 +217,15 @@ const stripBlankDropIndexAliases = (rec: Record<string, unknown>): void => {
 /**
  * Direct MCP preprocessor for `sqlite_drop_index`:
  * Accepts clean plain objects only, rejects containers, non-plain prototypes,
- * Symbols, own `__proto__`, and undocumented snake_case aliases, and resolves
- * documented registration aliases literally without boolean coercion.
+ * Symbols, own `__proto__`/`constructor`/`prototype` keys, cycles, sparse arrays,
+ * non-finite/BigInt numbers, and undocumented snake_case aliases, and resolves
+ * documented registration aliases literally without blank overrides or boolean coercion.
  */
 export function preprocessDropIndexDirectParams(val: unknown): unknown {
   if (
     !isPlainZeroArgObject(val) ||
     !isRecord(val) ||
+    hasForbiddenSchemaOwnKeys(val) ||
     hasDeepDirtySchemaValue(val, false)
   ) {
     return INVALID_DROP_INDEX_INPUT;
@@ -232,11 +233,5 @@ export function preprocessDropIndexDirectParams(val: unknown): unknown {
   const clean = copySafeOwnProps(val);
   stripNullFields(clean, DROP_INDEX_DIRECT_NULLABLE_FIELDS);
   stripBlankDropIndexAliases(clean);
-  const resolved = resolveAliasesMoved(clean, DROP_INDEX_DIRECT_ALIAS_MAP);
-  if (!isRecord(resolved)) {
-    return INVALID_DROP_INDEX_INPUT;
-  }
-  const rec = copySafeOwnProps(resolved);
-  stripBlankDropIndexAliases(rec);
-  return rec;
+  return resolveDirectAliasesMoved(clean, DROP_INDEX_DIRECT_ALIAS_MAP);
 }

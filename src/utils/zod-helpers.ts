@@ -6,6 +6,48 @@
  */
 
 import { z } from "zod";
+import { unquoteIdentifier } from "./identifiers-quoting.js";
+
+/**
+ * Field group check definition for rejecting blank or quoted-empty identifiers.
+ */
+export interface SchemaBlankStringCheck {
+  keys: readonly string[];
+  message: string;
+}
+
+/**
+ * Returns `true` when `val` is a string that is empty, whitespace-only, or
+ * becomes empty/whitespace after stripping matching SQL identifier quotes.
+ */
+export function isBlankIdentifierValue(val: unknown): boolean {
+  if (typeof val !== "string") {
+    return false;
+  }
+  const trimmed = val.trim();
+  if (trimmed === "") {
+    return true;
+  }
+  return unquoteIdentifier(trimmed).trim() === "";
+}
+
+/**
+ * Reject any defined string field in `checks` whose value is empty, whitespace,
+ * or quoted-empty via `ctx.addIssue`.
+ */
+export function rejectBlankStringChecks(
+  data: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+  checks: readonly SchemaBlankStringCheck[],
+): void {
+  for (const { keys, message } of checks) {
+    for (const k of keys) {
+      if (data[k] !== undefined && isBlankIdentifierValue(data[k])) {
+        ctx.addIssue({ code: "custom", path: [k], message });
+      }
+    }
+  }
+}
 
 /**
  * Forward `safeParse` issues into a Zod `.transform()` refinement context and

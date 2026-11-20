@@ -5,6 +5,8 @@ import {
 } from "../../../../utils/type-guards.js";
 import {
   hasDeepDirtySchemaValue,
+  hasForbiddenSchemaOwnKeys,
+  resolveDirectAliasesMoved,
   stripNullFields,
 } from "./tables-direct-preprocess.js";
 import { copySafeOwnProps } from "./tables-manage-direct-preprocess.js";
@@ -53,8 +55,9 @@ const stripBlankListTriggersAliases = (rec: Record<string, unknown>): void => {
 /**
  * Direct MCP preprocessor for `sqlite_list_triggers`:
  * Accepts `undefined` (as `{}`) or clean plain objects only, rejects `null`,
- * containers, non-plain prototypes, Symbols, own `__proto__`, and undocumented
- * snake_case aliases, and resolves documented registration aliases literally.
+ * containers, non-plain prototypes, Symbols, own `__proto__`/`constructor`/`prototype`
+ * keys, cycles, sparse arrays, non-finite/BigInt numbers, and undocumented snake_case
+ * aliases, and resolves documented registration aliases literally without blank overrides.
  */
 export function preprocessListTriggersDirectParams(val: unknown): unknown {
   if (val === undefined) {
@@ -63,6 +66,7 @@ export function preprocessListTriggersDirectParams(val: unknown): unknown {
   if (
     !isPlainZeroArgObject(val) ||
     !isRecord(val) ||
+    hasForbiddenSchemaOwnKeys(val) ||
     hasDeepDirtySchemaValue(val, false)
   ) {
     return INVALID_LIST_TRIGGERS_INPUT;
@@ -70,12 +74,7 @@ export function preprocessListTriggersDirectParams(val: unknown): unknown {
   const clean = copySafeOwnProps(val);
   stripNullFields(clean, LIST_TRIGGERS_DIRECT_NULLABLE_FIELDS);
   stripBlankListTriggersAliases(clean);
-  const resolved = resolveAliasesMoved(clean, LIST_TRIGGERS_DIRECT_ALIAS_MAP);
-  if (!isRecord(resolved)) {
-    return INVALID_LIST_TRIGGERS_INPUT;
-  }
-  const rec = copySafeOwnProps(resolved);
-  stripBlankListTriggersAliases(rec);
+  const rec = resolveDirectAliasesMoved(clean, LIST_TRIGGERS_DIRECT_ALIAS_MAP);
 
   const incTriggers = rec["includeSystemTriggers"];
   const incAlias = rec["includeSystem"];
