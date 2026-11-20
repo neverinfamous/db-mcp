@@ -13,7 +13,13 @@
  */
 
 import { z } from "zod";
-import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import { coerceStatsNumber } from "./percentile-corr-coercion.js";
 import { coerceSelectColumns } from "./topn-distinct-coercion.js";
@@ -134,6 +140,12 @@ export const WindowNtileSchema = z
     pageOffset: DirectRowNumberOffsetInt.describe("Alias for offset"),
     skip: DirectRowNumberOffsetInt.describe("Alias for offset"),
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
@@ -164,8 +176,9 @@ export const WindowNtileDirectPostPreprocessSchema = WindowNtileSchema.extend({
 }).strict();
 
 /** Direct MCP handler validation schema for `sqlite_window_ntile` / `sqlite_stats_windowNtile`. */
-export const WindowNtileValidationSchema = z.preprocess(
+export const WindowNtileValidationSchema = buildValidatedPreprocessSchema(
   preprocessWindowNtileDirectParams,
+  INVALID_STATS_INPUT,
   WindowNtileDirectPostPreprocessSchema,
 );
 
@@ -197,6 +210,9 @@ export const WindowNtileCodeModePostPreprocessSchema = WindowNtileSchema.extend(
   offset: z
     .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
     .describe("Number of rows to skip for pagination"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
@@ -204,9 +220,11 @@ export const WindowNtilePostPreprocessSchema =
   WindowNtileCodeModePostPreprocessSchema;
 
 /** Code Mode handler validation schema for `sqlite_window_ntile` / `sqlite_stats_windowNtile`. */
-export const WindowNtileCodeModeValidationSchema = z.preprocess(
-  preprocessWindowNtileInput,
-  WindowNtileCodeModePostPreprocessSchema,
-);
+export const WindowNtileCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessWindowNtileInput,
+    INVALID_STATS_INPUT,
+    WindowNtileCodeModePostPreprocessSchema,
+  );
 
 export type WindowNtileInput = z.infer<typeof WindowNtileValidationSchema>;

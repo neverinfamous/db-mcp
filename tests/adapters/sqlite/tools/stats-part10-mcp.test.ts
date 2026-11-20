@@ -502,7 +502,23 @@ describe("Stats Tools Part 10 (Window NTILE & Stats Sample MCP Transport)", () =
       expect(errText).not.toContain("received symbol");
     }
 
-    // Direct MCP rejects un-gated table.column splits and swapped schema recovery cleanly
+    // Direct MCP rejects un-gated table.column splits, blank canonical overrides, and swapped schema recovery cleanly
+    for (const [name, args] of [
+      [ntileToolName, { table: "", tableName: "catalog", orderBy: "id", buckets: 4 }],
+      [ntileToolName, { table: "catalog", orderBy: "   ", column: "id", buckets: 4 }],
+      [ntileToolName, { orderBy: "", column: "catalog.id", buckets: 4 }],
+      ["sqlite_stats_sample", { table: "", tableName: "catalog", sampleSize: 3 }],
+      ["sqlite_stats_sample", { table: "catalog", method: "stratified", strataColumn: "   ", strata: "dept" }],
+      ["sqlite_stats_sample", { method: "stratified", strataColumn: "", strata: "catalog.dept" }],
+    ] as const) {
+      const blankOverrideRes = await callMcp(name, args);
+      expect(blankOverrideRes["success"]).toBe(false);
+      expect(blankOverrideRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(blankOverrideRes["error"] ?? "")).not.toMatch(
+        /received symbol/i,
+      );
+    }
+
     expect(
       (await callMcp(ntileToolName, { table: "catalog.price", buckets: 4 }))[
         "code"

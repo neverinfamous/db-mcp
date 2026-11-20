@@ -13,8 +13,14 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import { WhereConditionSchema, normalizeConditions } from "../where.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import { coerceStatsNumber } from "./percentile-corr-coercion.js";
 import { coerceSelectColumns } from "./topn-distinct-coercion.js";
@@ -174,6 +180,12 @@ export const StatsSampleSchema = z
       "Alias for selectColumns",
     ),
     ...directWhereFields,
+    conditions: z
+      .preprocess(
+        coerceDirectStatsRegistrationConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
+      .describe("Optional WHERE conditions"),
   })
   .strict();
 
@@ -195,8 +207,9 @@ export const StatsSampleDirectPostPreprocessSchema = StatsSampleSchema.extend({
 }).strict();
 
 /** Direct MCP handler validation schema for `sqlite_stats_sample`. */
-export const StatsSampleValidationSchema = z.preprocess(
+export const StatsSampleValidationSchema = buildValidatedPreprocessSchema(
   preprocessSampleDirectParams,
+  INVALID_STATS_INPUT,
   StatsSampleDirectPostPreprocessSchema,
 );
 
@@ -232,6 +245,9 @@ export const StatsSampleCodeModePostPreprocessSchema = StatsSampleSchema.extend(
   selectColumns: SampleCodeModeSelectColsSchema.describe(
     "Columns to include in result (default: up to 10 non-long-content columns)",
   ),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
 
@@ -239,10 +255,12 @@ export const StatsSamplePostPreprocessSchema =
   StatsSampleCodeModePostPreprocessSchema;
 
 /** Code Mode handler validation schema for `sqlite_stats_sample`. */
-export const StatsSampleCodeModeValidationSchema = z.preprocess(
-  preprocessSampleInput,
-  StatsSampleCodeModePostPreprocessSchema,
-);
+export const StatsSampleCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessSampleInput,
+    INVALID_STATS_INPUT,
+    StatsSampleCodeModePostPreprocessSchema,
+  );
 
 export const StatsSampleOutputSchema = z
   .object({

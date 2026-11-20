@@ -9,7 +9,7 @@ import {
   copySafeOwnStatsProps,
   hasDeepDirtyStatsValue,
   normalizeWherePolymorphism,
-  resolveDirectAliases,
+  resolveDirectAliasesNoBlankOverride,
   stripBlankGroup,
 } from "./basic-count-direct-preprocess.js";
 import { appendOrderDirection } from "./helpers.js";
@@ -206,7 +206,8 @@ export function extractDirectNtileDottedContext(raw: unknown): {
   const pickString = (keys: readonly string[]): string | undefined => {
     for (const k of keys) {
       const v = raw[k];
-      if (typeof v === "string" && v.trim() !== "") return v;
+      if (v === undefined || v === null) continue;
+      return typeof v === "string" && v.trim() !== "" ? v : undefined;
     }
     return undefined;
   };
@@ -249,7 +250,7 @@ export function preprocessWindowNtileDirectParams(raw: unknown): unknown {
     Reflect.deleteProperty(obj, "n");
   }
 
-  resolveDirectAliases(obj, WINDOW_NTILE_DIRECT_ALIAS_MAP);
+  resolveDirectAliasesNoBlankOverride(obj, WINDOW_NTILE_DIRECT_ALIAS_MAP);
   stripBlankNtileAliases(obj);
   normalizeWherePolymorphism(obj);
 
@@ -257,7 +258,10 @@ export function preprocessWindowNtileDirectParams(raw: unknown): unknown {
     const dirVal = obj["direction"];
     if (typeof dirVal === "string") {
       const trimmed = dirVal.trim();
-      if (trimmed === "") {
+      if (
+        trimmed === "" &&
+        !["orderDirection", "sortOrder", "dir"].some((k) => k in obj)
+      ) {
         Reflect.deleteProperty(obj, "direction");
       } else if (WINDOW_DIRECTION_REGEX.test(trimmed)) {
         if (

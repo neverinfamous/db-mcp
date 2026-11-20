@@ -8,8 +8,9 @@
  * fully described MCP JSON Schema.
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { z } from "zod";
+import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import {
   WindowNtileSchema,
   WindowNtileValidationSchema,
@@ -30,6 +31,10 @@ import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/nati
 import { isRecord } from "../../../../src/utils/type-guards.js";
 
 describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () => {
+  afterEach(() => {
+    clearToolScopes();
+  });
+
   it("should expose full MCP JSON Schema properties, descriptions, additionalProperties: false, and no default clobbering on WindowNtileSchema and StatsSampleSchema", () => {
     expect(WindowNtileSchema._zod.def.type).toBe("object");
     expect(StatsSampleSchema._zod.def.type).toBe("object");
@@ -542,12 +547,161 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
     ).toBe(false);
 
     expect(
+      WindowNtileSchema.safeParse({
+        table: "products",
+        buckets: 4,
+        orderBy: "price",
+        conditions: new Set([{ column: "price", operator: ">", value: 10 }]),
+      }).success,
+    ).toBe(false);
+
+    expect(
       StatsSampleSchema.safeParse({
         table: "orders",
         sampleSize: 5,
         bogusKey: 1,
       }).success,
     ).toBe(false);
+
+    expect(
+      StatsSampleSchema.safeParse({
+        table: "orders",
+        sampleSize: 5,
+        conditions: new Set([{ column: "id", operator: ">", value: 1 }]),
+      }).success,
+    ).toBe(false);
+
+    const circularObj: Record<string, unknown> = {
+      table: "products",
+      buckets: 4,
+      orderBy: "price",
+    };
+    circularObj["self"] = circularObj;
+
+    // Symbol-leak and blank canonical override regressions across Direct MCP and Code Mode schemas
+    for (const [schemaName, schema, badInput] of [
+      [
+        "WindowNtileValidationSchema (non-plain Date)",
+        WindowNtileValidationSchema,
+        new Date(),
+      ],
+      [
+        "WindowNtileCodeModeValidationSchema (non-plain Date)",
+        WindowNtileCodeModeValidationSchema,
+        new Date(),
+      ],
+      [
+        "StatsSampleValidationSchema (non-plain RegExp)",
+        StatsSampleValidationSchema,
+        /pattern/,
+      ],
+      [
+        "StatsSampleCodeModeValidationSchema (non-plain Uint8Array)",
+        StatsSampleCodeModeValidationSchema,
+        new Uint8Array([1, 2, 3]),
+      ],
+      [
+        "WindowNtileValidationSchema (dirty Symbol)",
+        WindowNtileValidationSchema,
+        { table: "products", buckets: 4, orderBy: Symbol("bad") },
+      ],
+      [
+        "WindowNtileCodeModeValidationSchema (dirty Symbol)",
+        WindowNtileCodeModeValidationSchema,
+        { table: "products", buckets: 4, orderBy: Symbol("bad") },
+      ],
+      [
+        "StatsSampleValidationSchema (dirty Symbol)",
+        StatsSampleValidationSchema,
+        { table: "orders", method: Symbol("bad") },
+      ],
+      [
+        "StatsSampleCodeModeValidationSchema (dirty Symbol)",
+        StatsSampleCodeModeValidationSchema,
+        { table: "orders", method: Symbol("bad") },
+      ],
+      [
+        "WindowNtileValidationSchema (circular object)",
+        WindowNtileValidationSchema,
+        circularObj,
+      ],
+      [
+        "StatsSampleCodeModeValidationSchema (circular object)",
+        StatsSampleCodeModeValidationSchema,
+        circularObj,
+      ],
+      [
+        "WindowNtileValidationSchema (blank canonical table override)",
+        WindowNtileValidationSchema,
+        { table: "", tableName: "products", buckets: 4, orderBy: "price" },
+      ],
+      [
+        "WindowNtileValidationSchema (blank canonical orderBy override)",
+        WindowNtileValidationSchema,
+        { table: "products", buckets: 4, orderBy: "   ", column: "price" },
+      ],
+      [
+        "WindowNtileValidationSchema (blank canonical partitionBy override)",
+        WindowNtileValidationSchema,
+        {
+          table: "products",
+          buckets: 4,
+          orderBy: "price",
+          partitionBy: "",
+          groupBy: "category",
+        },
+      ],
+      [
+        "WindowNtileValidationSchema (blank canonical direction override)",
+        WindowNtileValidationSchema,
+        {
+          table: "products",
+          buckets: 4,
+          orderBy: "price",
+          direction: "",
+          dir: "DESC",
+        },
+      ],
+      [
+        "WindowNtileValidationSchema (blank canonical orderBy with dotted column alias)",
+        WindowNtileValidationSchema,
+        { buckets: 4, orderBy: "", column: "products.price" },
+      ],
+      [
+        "StatsSampleValidationSchema (blank canonical table override)",
+        StatsSampleValidationSchema,
+        { table: "   ", tableName: "orders", sampleSize: 5 },
+      ],
+      [
+        "StatsSampleValidationSchema (blank canonical method override)",
+        StatsSampleValidationSchema,
+        { table: "orders", method: "", type: "systematic" },
+      ],
+      [
+        "StatsSampleValidationSchema (blank canonical strataColumn override)",
+        StatsSampleValidationSchema,
+        {
+          table: "orders",
+          method: "stratified",
+          strataColumn: "   ",
+          strata: "status",
+        },
+      ],
+      [
+        "StatsSampleValidationSchema (blank ambiguous column override)",
+        StatsSampleValidationSchema,
+        { table: "orders", column: "   ", col: "status" },
+      ],
+    ] as const) {
+      const parsed = schema.safeParse(badInput);
+      expect(parsed.success, `Expected ${schemaName} to reject`).toBe(false);
+      if (!parsed.success) {
+        const msg = parsed.error.issues.map((i) => i.message).join("; ");
+        expect(msg, `${schemaName} must not leak symbol`).not.toContain(
+          "received symbol",
+        );
+      }
+    }
 
     for (const nonPlain of [
       new Date(),
@@ -561,18 +715,20 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
       { table: "orders", method: /random/ },
       { table: "orders", strataColumn: new Uint8Array([1]) },
     ]) {
-      expect(WindowNtileValidationSchema.safeParse(nonPlain).success).toBe(
-        false,
-      );
-      expect(StatsSampleValidationSchema.safeParse(nonPlain).success).toBe(
-        false,
-      );
-      expect(
-        WindowNtileCodeModeValidationSchema.safeParse(nonPlain).success,
-      ).toBe(false);
-      expect(
-        StatsSampleCodeModeValidationSchema.safeParse(nonPlain).success,
-      ).toBe(false);
+      for (const s of [
+        WindowNtileValidationSchema,
+        StatsSampleValidationSchema,
+        WindowNtileCodeModeValidationSchema,
+        StatsSampleCodeModeValidationSchema,
+      ]) {
+        const res = s.safeParse(nonPlain);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toContain("received symbol");
+        }
+      }
     }
   });
 });

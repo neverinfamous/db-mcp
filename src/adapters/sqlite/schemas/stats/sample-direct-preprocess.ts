@@ -10,7 +10,7 @@ import {
   copySafeOwnStatsProps,
   hasDeepDirtyStatsValue,
   normalizeWherePolymorphism,
-  resolveDirectAliases,
+  resolveDirectAliasesNoBlankOverride,
   statsDirectNullToUndefined,
   stripBlankGroup,
 } from "./basic-count-direct-preprocess.js";
@@ -240,7 +240,8 @@ export function extractDirectSampleDottedContext(raw: unknown): {
   const pickString = (keys: readonly string[]): string | undefined => {
     for (const k of keys) {
       const v = raw[k];
-      if (typeof v === "string" && v.trim() !== "") return v;
+      if (v === undefined || v === null) continue;
+      return typeof v === "string" && v.trim() !== "" ? v : undefined;
     }
     return undefined;
   };
@@ -271,7 +272,7 @@ export function preprocessSampleDirectParams(raw: unknown): unknown {
     }
   }
   stripBlankSampleAliases(obj);
-  resolveDirectAliases(obj, SAMPLE_DIRECT_ALIAS_MAP);
+  resolveDirectAliasesNoBlankOverride(obj, SAMPLE_DIRECT_ALIAS_MAP);
   stripBlankSampleAliases(obj);
   normalizeWherePolymorphism(obj);
 
@@ -284,16 +285,31 @@ export function preprocessSampleDirectParams(raw: unknown): unknown {
     }
     if (typeof val === "string") {
       const trimmed = val.trim();
-      if (trimmed === "") {
-        Reflect.deleteProperty(obj, colKey);
-        continue;
-      }
       if (obj["method"] === "stratified") {
-        if (obj["strataColumn"] === undefined) {
-          obj["strataColumn"] = trimmed;
+        const hasNonBlankStrata =
+          typeof obj["strataColumn"] === "string" &&
+          obj["strataColumn"].trim() !== "";
+        if (trimmed === "" && hasNonBlankStrata) {
+          Reflect.deleteProperty(obj, colKey);
+          continue;
         }
-      } else if (obj["selectColumns"] === undefined) {
-        obj["selectColumns"] = [trimmed];
+        if (obj["strataColumn"] === undefined) {
+          obj["strataColumn"] = trimmed === "" ? val : trimmed;
+        }
+      } else {
+        const hasNonBlankSelect =
+          Array.isArray(obj["selectColumns"]) &&
+          obj["selectColumns"].length > 0 &&
+          obj["selectColumns"].every(
+            (item) => typeof item === "string" && item.trim() !== "",
+          );
+        if (trimmed === "" && hasNonBlankSelect) {
+          Reflect.deleteProperty(obj, colKey);
+          continue;
+        }
+        if (obj["selectColumns"] === undefined) {
+          obj["selectColumns"] = [trimmed === "" ? val : trimmed];
+        }
       }
       Reflect.deleteProperty(obj, colKey);
     } else if (Array.isArray(val)) {
