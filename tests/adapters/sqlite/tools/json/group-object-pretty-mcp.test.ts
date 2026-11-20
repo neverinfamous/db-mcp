@@ -12,13 +12,19 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import {
   INVALID_JSON_CORE_INPUT,
+  JsonGroupObjectCodeModeValidationSchema,
+  JsonGroupObjectDirectPostPreprocessSchema,
   JsonGroupObjectPostPreprocessSchema,
   JsonGroupObjectSchema,
   JsonGroupObjectValidationSchema,
+  JsonPrettyCodeModeValidationSchema,
+  JsonPrettyDirectPostPreprocessSchema,
   JsonPrettyPostPreprocessSchema,
   JsonPrettySchema,
   JsonPrettyValidationSchema,
+  preprocessJsonGroupObjectDirectInput,
   preprocessJsonGroupObjectInput,
+  preprocessJsonPrettyDirectInput,
   preprocessJsonPrettyInput,
   unwrapCleanJsonTupleOrMap,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
@@ -414,8 +420,10 @@ describe("Dual-Schema JSON Schema & tools/list Invariants (Part 10)", () => {
       expect(String(prop?.["description"]).trim().length).toBeGreaterThan(0);
     }
 
-    // Verify PostPreprocessSchemas are also strict
+    // Verify Direct and Code Mode PostPreprocessSchemas are also strict
+    expect(getJsonSchemaRecord(JsonGroupObjectDirectPostPreprocessSchema)["additionalProperties"]).toBe(false);
     expect(getJsonSchemaRecord(JsonGroupObjectPostPreprocessSchema)["additionalProperties"]).toBe(false);
+    expect(getJsonSchemaRecord(JsonPrettyDirectPostPreprocessSchema)["additionalProperties"]).toBe(false);
     expect(getJsonSchemaRecord(JsonPrettyPostPreprocessSchema)["additionalProperties"]).toBe(false);
   });
 
@@ -468,16 +476,74 @@ describe("Dual-Schema Preprocessing, Guardrails & Idempotency (Part 10)", () => 
     expect(JsonPrettyValidationSchema.safeParse(withSym).success).toBe(false);
 
     const ownProto = JSON.parse('{"json":"{}","__proto__":{"polluted":true}}') as unknown;
+    expect(preprocessJsonPrettyDirectInput(ownProto)).toBe(INVALID_JSON_CORE_INPUT);
     expect(preprocessJsonPrettyInput(ownProto)).toBe(INVALID_JSON_CORE_INPUT);
-    expect(JsonPrettyValidationSchema.safeParse(ownProto).success).toBe(false);
+    const ownProtoRes = JsonPrettyValidationSchema.safeParse(ownProto);
+    expect(ownProtoRes.success).toBe(false);
+    if (!ownProtoRes.success) {
+      expect(ownProtoRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(/received symbol/i);
+    }
 
     class CustomBox {
       json = '{"a":1}';
     }
-    expect(preprocessJsonPrettyInput(new CustomBox())).toBe(INVALID_JSON_CORE_INPUT);
-    expect(
-      preprocessJsonPrettyInput(Object.assign(Object.create({ inherited: 1 }), { json: '{"a":1}' })),
-    ).toBe(INVALID_JSON_CORE_INPUT);
+    const cyclicTop: Record<string, unknown> = { json: "{}" };
+    cyclicTop["self"] = cyclicTop;
+    const cyclicNested: Record<string, unknown> = { a: 1 };
+    cyclicNested["self"] = cyclicNested;
+    const nonEnumProtoPretty = Object.defineProperty({ json: "{}" }, "__proto__", { value: {}, enumerable: false });
+    const nonEnumCtorPretty = Object.defineProperty({ json: "{}" }, "constructor", { value: 1, enumerable: false });
+    const nonEnumPrototypePretty = Object.defineProperty({ json: "{}" }, "prototype", { value: 1, enumerable: false });
+
+    for (const invalidPretty of [
+      null,
+      123,
+      '{"a":1}',
+      true,
+      [1, 2],
+      new Date(),
+      /re/,
+      new Set([1]),
+      new Map([["a", 1]]),
+      new CustomBox(),
+      Object.assign(Object.create({ inherited: 1 }), { json: '{"a":1}' }),
+      cyclicTop,
+      nonEnumProtoPretty,
+      nonEnumCtorPretty,
+      nonEnumPrototypePretty,
+      { json: "{}", constructor: 1 },
+      { json: "{}", prototype: 1 },
+      { json: { constructor: 1 } },
+      { json: { prototype: 1 } },
+      { json: JSON.parse('{"__proto__":1}') as unknown },
+      { json: { [Symbol("nested")]: 1 } },
+      { json: new CustomBox() },
+      { json: Object.assign(Object.create({ inherited: 1 }), { a: 1 }) },
+      { json: new Array(2) },
+      { json: Object.assign([1], { extra: 1 }) },
+      { json: Object.assign(new Set([1]), { extra: 1 }) },
+      { json: Object.assign(new Map([["k", 1]]), { extra: 1 }) },
+      { json: Object.assign(Buffer.from("{}"), { extra: 1 }) },
+      { json: cyclicNested },
+    ]) {
+      expect(preprocessJsonPrettyDirectInput(invalidPretty)).toBe(INVALID_JSON_CORE_INPUT);
+      const parsedBad = JsonPrettyValidationSchema.safeParse(invalidPretty);
+      expect(parsedBad.success).toBe(false);
+      if (!parsedBad.success) {
+        expect(parsedBad.error.issues.map((i) => i.message).join("; ")).not.toMatch(/received symbol/i);
+      }
+      const cmBad = JsonPrettyCodeModeValidationSchema.safeParse(invalidPretty);
+      expect(cmBad.success).toBe(false);
+      if (!cmBad.success) {
+        expect(cmBad.error.issues.map((i) => i.message).join("; ")).not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Canonical wins even when null or blank string (no fallback to aliases)
+    expect(preprocessJsonPrettyDirectInput({ json: null, data: '{"a":1}' })).toEqual({ json: null });
+    expect(preprocessJsonPrettyDirectInput({ json: "", data: '{"a":1}' })).toEqual({ json: "" });
+    expect(preprocessJsonPrettyInput({ json: null, data: '{"a":1}' }, true)).toEqual({ json: null });
+    expect(preprocessJsonPrettyInput({ json: "", data: '{"a":1}' }, true)).toEqual({ json: "" });
 
     // Aliases promote cleanly and remove alias keys
     for (const alias of ["data", "value", "text", "str", "input", "doc", "document"]) {
@@ -495,6 +561,8 @@ describe("Dual-Schema Preprocessing, Guardrails & Idempotency (Part 10)", () => 
     expect(preprocessJsonPrettyInput({ a: 1, b: 2 }, true)).toEqual({
       json: { a: 1, b: 2 },
     });
+    expect(JsonPrettyCodeModeValidationSchema.safeParse({ constructor: 1 }).success).toBe(false);
+    expect(JsonPrettyCodeModeValidationSchema.safeParse(cyclicNested).success).toBe(false);
 
     // Option key + unknown key rejected by strict post-preprocess schema
     expect(
@@ -523,15 +591,21 @@ describe("Dual-Schema Preprocessing, Guardrails & Idempotency (Part 10)", () => 
   });
 
   it("preprocessJsonGroupObjectInput + JsonGroupObjectValidationSchema handle aliases, generic cols, dirty containers, bounds, polymorphism, and idempotency", () => {
-    expect(preprocessJsonGroupObjectInput(undefined)).toEqual({});
-    expect(JsonGroupObjectValidationSchema.safeParse({}).success).toBe(false);
-    expect(JsonGroupObjectValidationSchema.safeParse({ table: "   " }).success).toBe(false);
-    expect(JsonGroupObjectValidationSchema.safeParse({ table: "items_tbl", extraUnknown: 1 }).success).toBe(false);
+    expect(preprocessJsonGroupObjectDirectInput(undefined)).toBe(INVALID_JSON_CORE_INPUT);
+    expect(preprocessJsonGroupObjectInput(undefined)).toBe(INVALID_JSON_CORE_INPUT);
+    expect(preprocessJsonGroupObjectInput(undefined, true)).toEqual({});
+    for (const badEmpty of [undefined, {}, { table: "   " }, { table: "items_tbl", extraUnknown: 1 }]) {
+      const res = JsonGroupObjectValidationSchema.safeParse(badEmpty);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(/received symbol/i);
+      }
+    }
 
-    // Dirty containers, non-plain prototypes, Symbols, own __proto__
+    // Dirty containers, non-plain prototypes, Symbols, cycles, own __proto__/constructor/prototype
     const symObj: Record<PropertyKey, unknown> = { table: "items_tbl" };
     symObj[Symbol("x")] = 1;
-    expect(preprocessJsonGroupObjectInput(symObj)).toBe(INVALID_JSON_CORE_INPUT);
+    expect(preprocessJsonGroupObjectDirectInput(symObj)).toBe(INVALID_JSON_CORE_INPUT);
     expect(JsonGroupObjectValidationSchema.safeParse(symObj).success).toBe(false);
 
     const dirtyTuple = Object.assign(["items_tbl", "name", "price"], { dirty: true });
@@ -539,16 +613,96 @@ describe("Dual-Schema Preprocessing, Guardrails & Idempotency (Part 10)", () => 
     expect(JsonGroupObjectValidationSchema.safeParse(dirtyTuple).success).toBe(false);
 
     const ownProto = JSON.parse('{"table":"items_tbl","__proto__":{"p":1}}') as unknown;
-    expect(preprocessJsonGroupObjectInput(ownProto)).toBe(INVALID_JSON_CORE_INPUT);
+    expect(preprocessJsonGroupObjectDirectInput(ownProto)).toBe(INVALID_JSON_CORE_INPUT);
 
-    const dirtyCond = {
-      table: "items_tbl",
-      conditions: [Object.assign({ column: "id", operator: "=", value: 1 }, { [Symbol("d")]: 1 })],
-    };
-    expect(preprocessJsonGroupObjectInput(dirtyCond)).toBe(INVALID_JSON_CORE_INPUT);
+    const cyclicTop: Record<string, unknown> = { table: "items_tbl" };
+    cyclicTop["self"] = cyclicTop;
+    const cyclicCondVal: Record<string, unknown> = { a: 1 };
+    cyclicCondVal["self"] = cyclicCondVal;
+    class CustomGroupBox {
+      table = "items_tbl";
+    }
+    const nonEnumProto = Object.defineProperty({ table: "items_tbl" }, "__proto__", { value: {}, enumerable: false });
+    const nonEnumCtor = Object.defineProperty({ table: "items_tbl" }, "constructor", { value: 1, enumerable: false });
+    const nonEnumPrototype = Object.defineProperty({ table: "items_tbl" }, "prototype", { value: 1, enumerable: false });
 
-    // Alias promotion + boolean/int coercion + generic column disambiguation
-    const aliased = JsonGroupObjectValidationSchema.safeParse({
+    for (const dirtyInput of [
+      null,
+      123,
+      "items_tbl",
+      new Date(),
+      /rx/,
+      new CustomGroupBox(),
+      Object.assign(Object.create({ inherited: 1 }), { table: "items_tbl" }),
+      cyclicTop,
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      { table: "items_tbl", constructor: 1 },
+      { table: "items_tbl", prototype: 1 },
+      {
+        table: "items_tbl",
+        conditions: [Object.assign({ column: "id", operator: "=", value: 1 }, { [Symbol("d")]: 1 })],
+      },
+      {
+        table: "items_tbl",
+        conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
+      },
+      {
+        table: "items_tbl",
+        conditions: [{ column: "id", operator: "=", value: { prototype: 1 } }],
+      },
+      {
+        table: "items_tbl",
+        conditions: [{ column: "id", operator: "=", value: cyclicCondVal }],
+      },
+      {
+        table: "items_tbl",
+        conditions: new Array(2),
+      },
+    ]) {
+      expect(preprocessJsonGroupObjectDirectInput(dirtyInput)).toBe(INVALID_JSON_CORE_INPUT);
+      const directRes = JsonGroupObjectValidationSchema.safeParse(dirtyInput);
+      expect(directRes.success).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(/received symbol/i);
+      }
+      expect(preprocessJsonGroupObjectInput(dirtyInput, true)).toBe(INVALID_JSON_CORE_INPUT);
+      const cmRes = JsonGroupObjectCodeModeValidationSchema.safeParse(dirtyInput);
+      expect(cmRes.success).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Direct MCP alias promotion with native types + generic column disambiguation
+    const directAliased = JsonGroupObjectValidationSchema.safeParse({
+      tableName: "items_tbl",
+      database: "main",
+      key: "name",
+      col: "price",
+      group: "category",
+      agg: "COUNT(*)",
+      allow_expressions: true,
+      filter: { category: "tech" },
+      maxResults: 10,
+      skip: 2,
+    });
+    expect(directAliased.success).toBe(true);
+    if (directAliased.success) {
+      expect(directAliased.data.table).toBe("main.items_tbl");
+      expect(directAliased.data.keyColumn).toBe("name");
+      expect(directAliased.data.valueColumn).toBe("price");
+      expect(directAliased.data.groupByColumn).toBe("category");
+      expect(directAliased.data.aggregateFunction).toBe("COUNT(*)");
+      expect(directAliased.data.allowExpressions).toBe(true);
+      expect(directAliased.data.limit).toBe(10);
+      expect(directAliased.data.offset).toBe(2);
+      expect(directAliased.data.conditions).toBeDefined();
+    }
+
+    // Code Mode relaxed coercions ("yes", "10", "2", 2n) gated on Code Mode
+    const relaxedPayload = {
       tableName: "items_tbl",
       database: "main",
       key: "name",
@@ -559,18 +713,65 @@ describe("Dual-Schema Preprocessing, Guardrails & Idempotency (Part 10)", () => 
       filter: { category: "tech" },
       maxResults: "10",
       skip: "2",
-    });
-    expect(aliased.success).toBe(true);
-    if (aliased.success) {
-      expect(aliased.data.table).toBe("main.items_tbl");
-      expect(aliased.data.keyColumn).toBe("name");
-      expect(aliased.data.valueColumn).toBe("price");
-      expect(aliased.data.groupByColumn).toBe("category");
-      expect(aliased.data.aggregateFunction).toBe("COUNT(*)");
-      expect(aliased.data.allowExpressions).toBe(true);
-      expect(aliased.data.limit).toBe(10);
-      expect(aliased.data.offset).toBe(2);
-      expect(aliased.data.conditions).toBeDefined();
+    };
+    expect(JsonGroupObjectValidationSchema.safeParse(relaxedPayload).success).toBe(false);
+    const cmAliased = JsonGroupObjectCodeModeValidationSchema.safeParse(relaxedPayload);
+    expect(cmAliased.success).toBe(true);
+    if (cmAliased.success) {
+      expect(cmAliased.data.table).toBe("main.items_tbl");
+      expect(cmAliased.data.allowExpressions).toBe(true);
+      expect(cmAliased.data.limit).toBe(10);
+      expect(cmAliased.data.offset).toBe(2);
+    }
+    expect(
+      JsonGroupObjectValidationSchema.safeParse({
+        table: "items_tbl",
+        valueColumn: "price",
+        offset: 2n,
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonGroupObjectCodeModeValidationSchema.parse({
+        table: "items_tbl",
+        valueColumn: "price",
+        offset: 2n,
+      }).offset,
+    ).toBe(2);
+
+    // Blank canonical overrides must fail rather than falling back to aliases
+    for (const blankOverride of [
+      { table: "   ", tableName: "items_tbl", valueColumn: "price" },
+      { table: "items_tbl", schema: "", db: "main", valueColumn: "price" },
+      { table: "items_tbl", keyColumn: "   ", field: "name", valueColumn: "price" },
+      { table: "items_tbl", valueColumn: "   ", col: "price" },
+      { table: "items_tbl", valueColumn: "price", conditions: [], filter: { category: "tech" } },
+      { table: "items_tbl", valueColumn: "price", whereClause: "   ", where: "category = 'tech'" },
+    ]) {
+      expect(JsonGroupObjectValidationSchema.safeParse(blankOverride).success).toBe(false);
+    }
+
+    // Leading WHERE normalization and bare WHERE rejection
+    expect(
+      JsonGroupObjectValidationSchema.parse({
+        table: "items_tbl",
+        valueColumn: "price",
+        whereClause: "WHERE category = 'office'",
+      }).whereClause,
+    ).toBe("category = 'office'");
+    expect(
+      JsonGroupObjectValidationSchema.parse({
+        table: "items_tbl",
+        valueColumn: "price",
+        conditions: "WHERE category = 'office'",
+        whereClause: "WHERE price > 100",
+      }).whereClause,
+    ).toBe("(price > 100) AND (category = 'office')");
+    for (const bareWhere of [
+      { table: "items_tbl", valueColumn: "price", whereClause: "WHERE" },
+      { table: "items_tbl", valueColumn: "price", conditions: "WHERE" },
+    ]) {
+      expect(JsonGroupObjectValidationSchema.safeParse(bareWhere).success).toBe(false);
+      expect(JsonGroupObjectCodeModeValidationSchema.safeParse(bareWhere).success).toBe(false);
     }
 
     // Generic col -> keyColumn when valueColumn/aggregateFunction is set and keyColumn omitted
@@ -779,7 +980,7 @@ describe.each(["native", "wasm"] as const)(
         expect(emptyPayload["success"]).toBe(false);
         expect(emptyPayload["code"]).toBe("VALIDATION_ERROR");
 
-        // 2. Aliases + null optionals + numeric coercion over MCP
+        // 2. Aliases + null optionals + native scalar types over MCP
         const aliasRes = await mcp.client.callTool({
           name: "sqlite_json_group_object",
           arguments: {
@@ -790,9 +991,9 @@ describe.each(["native", "wasm"] as const)(
             groupByColumn: null,
             aggregateFunction: null,
             whereClause: null,
-            allow_expressions: "false",
+            allow_expressions: false,
             filter: [{ column: "category", operator: "=", value: "tech" }],
-            maxResults: "2",
+            maxResults: 2,
             skip: 0,
           },
         });
@@ -923,6 +1124,11 @@ describe.each(["native", "wasm"] as const)(
           [{ table: "items_tbl", schema: "   ", keyColumn: "name", valueColumn: "price" }, "VALIDATION_ERROR"],
           [{ table: "items_tbl", keyColumn: "name", valueColumn: "price", offset: 1e22 }, "VALIDATION_ERROR"],
           [{ table: "items_tbl", conditions: { col: "price", limit: 2 } }, "VALIDATION_ERROR"],
+          [{ table: "items_tbl", keyColumn: "name", valueColumn: "price", whereClause: "WHERE" }, "VALIDATION_ERROR"],
+          [{ table: "items_tbl", keyColumn: "name", valueColumn: "price", conditions: "WHERE" }, "VALIDATION_ERROR"],
+          [{ table: "items_tbl", keyColumn: "name", valueColumn: "price", conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }] }, "VALIDATION_ERROR"],
+          [{ table: "items_tbl", keyColumn: "name", valueColumn: "price", allow_expressions: "false" }, "VALIDATION_ERROR"],
+          [{ table: "items_tbl", keyColumn: "name", valueColumn: "price", maxResults: "2" }, "VALIDATION_ERROR"],
         ] as const) {
           const negRes = await mcp.client.callTool({
             name: "sqlite_json_group_object",
@@ -931,6 +1137,7 @@ describe.each(["native", "wasm"] as const)(
           const negPayload = extractToolPayload(negRes);
           expect(negPayload["success"], JSON.stringify(args)).toBe(false);
           expect(negPayload["code"], JSON.stringify(args)).toBe(expectedCode);
+          expect(String(negPayload["error"] ?? "")).not.toMatch(/received symbol/i);
         }
 
         // Direct handler rejects tuple/Map/option-conditions while Code Mode accepts them
@@ -948,6 +1155,14 @@ describe.each(["native", "wasm"] as const)(
           );
           expect(directTupleErr["success"]).toBe(false);
           expect(directTupleErr["code"]).toBe("VALIDATION_ERROR");
+          expect(String(directTupleErr["error"] ?? "")).not.toMatch(/received symbol/i);
+
+          const directUndefinedErr = expectRecord(
+            await groupObjTool.handler(undefined, directCtx),
+          );
+          expect(directUndefinedErr["success"]).toBe(false);
+          expect(directUndefinedErr["code"]).toBe("VALIDATION_ERROR");
+          expect(String(directUndefinedErr["error"] ?? "")).not.toMatch(/received symbol/i);
 
           const directMapCondErr = expectRecord(
             await groupObjTool.handler(
@@ -1210,6 +1425,20 @@ describe.each(["native", "wasm"] as const)(
           );
           expect(directBareSet["success"]).toBe(false);
           expect(directBareSet["code"]).toBe("VALIDATION_ERROR");
+          expect(String(directBareSet["error"] ?? "")).not.toMatch(/received symbol/i);
+
+          const directPrettyCtor = expectRecord(
+            await prettyTool.handler({ json: { constructor: 1 } }, ctx),
+          );
+          expect(directPrettyCtor["success"]).toBe(false);
+          expect(directPrettyCtor["code"]).toBe("VALIDATION_ERROR");
+          expect(String(directPrettyCtor["error"] ?? "")).not.toMatch(/received symbol/i);
+
+          const directPrettyNullOverride = expectRecord(
+            await prettyTool.handler({ json: null, data: '{"a":1}' }, ctx),
+          );
+          expect(directPrettyNullOverride["success"]).toBe(false);
+          expect(directPrettyNullOverride["code"]).toBe("VALIDATION_ERROR");
 
           // Code Mode handler accepts bare objects, option-keyed objects, and unwrapped containers
           const cmBareHandler = expectRecord(
@@ -1222,6 +1451,13 @@ describe.each(["native", "wasm"] as const)(
           expect(cmBareHandler["formatted"]).toBe(
             '{\n  "data": 1,\n  "meta": "ok"\n}',
           );
+
+          const cmCtorErr = expectRecord(
+            await prettyTool.handler({ constructor: 1 }, { ...ctx, isCodeMode: true }),
+          );
+          expect(cmCtorErr["success"]).toBe(false);
+          expect(cmCtorErr["code"]).toBe("VALIDATION_ERROR");
+          expect(String(cmCtorErr["error"] ?? "")).not.toMatch(/received symbol/i);
         }
 
         // 6. Code Mode parity (string, raw object with option-named key, array, Set, Map, Buffer, alias)

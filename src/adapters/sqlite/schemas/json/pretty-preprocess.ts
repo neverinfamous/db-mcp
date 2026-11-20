@@ -1,15 +1,34 @@
 /**
  * JSON Pretty Dual-Schema & Preprocessing Helpers
  *
- * Pure strict MCP registration schema paired with handler-side alias
- * promotion, bare-object wrapping, and dirty-container / prototype guards.
+ * Pure strict MCP registration schema paired with Direct MCP vs Code Mode
+ * preprocessing, alias promotion, bare-object wrapping, and dirty-container /
+ * forbidden-key / cycle guards.
  */
 
+import { Buffer } from "node:buffer";
 import { z } from "zod";
-import { isArrayBuffer, isRecord } from "../../../../utils/type-guards.js";
-import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
-import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
+import {
+  hasExtraContainerProperties,
+  isArrayBuffer,
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { isMapLike, isSetLike } from "../core/condition-dirty-guards.js";
+import {
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasForbiddenCoreOwnKeys,
+} from "../core/queries-direct-preprocess.js";
 import type { AliasGroup } from "./admin-collection-coercers.js";
+import {
+  defineDirectProp,
+  extractTopLevelDirectRecord,
+  hasSparseArrayDeep,
+  promoteAliasGroupCanonicalWins,
+  validateDirectScalarAndUnknownKeys,
+} from "./core-direct-guards.js";
+import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 
 export const JSON_PRETTY_JSON_ALIASES = [
   "data",
@@ -21,10 +40,12 @@ export const JSON_PRETTY_JSON_ALIASES = [
   "document",
 ] as const;
 
-const JSON_PRETTY_OPTION_KEYS = new Set<string>([
+export const JSON_PRETTY_OPTION_KEYS = new Set<string>([
   "json",
   ...JSON_PRETTY_JSON_ALIASES,
 ]);
+
+const PRETTY_CANONICAL_KEYS = new Set<string>(["json"]);
 
 export const JSON_PRETTY_ALIAS_GROUPS: readonly AliasGroup[] = [
   { canonical: "json", aliases: JSON_PRETTY_JSON_ALIASES },
@@ -72,63 +93,193 @@ export const JsonPrettySchema = z
   })
   .strict();
 
-function isSafeTopLevelPlainObject(
+function isHandledNonPlainJsonObject(val: object): boolean {
+  const tag = Object.prototype.toString.call(val);
+  return (
+    val instanceof Date ||
+    tag === "[object Date]" ||
+    val instanceof RegExp ||
+    tag === "[object RegExp]" ||
+    val instanceof Error ||
+    tag === "[object Error]" ||
+    tag === "[object WeakMap]" ||
+    tag === "[object WeakSet]" ||
+    tag === "[object Promise]"
+  );
+}
+
+function isDirtyPrettyJsonValue(
   val: unknown,
-): val is Record<string, unknown> {
-  if (val === null || typeof val !== "object" || Array.isArray(val)) {
-    return false;
-  }
-  if (ArrayBuffer.isView(val) || isArrayBuffer(val)) {
-    return false;
-  }
-  if (isDisallowedValueObject(val) || !isRecord(val)) {
-    return false;
-  }
-  const proto: unknown = Object.getPrototypeOf(val);
-  if (proto !== Object.prototype && proto !== null) {
-    return false;
-  }
-  if (Object.getOwnPropertySymbols(val).length > 0) {
-    return false;
-  }
+  seen: WeakSet<object>,
+): boolean {
   if (
-    Object.prototype.hasOwnProperty.call(val, "__proto__") ||
-    Object.getOwnPropertyNames(val).includes("__proto__")
+    val === null ||
+    val === undefined ||
+    typeof val === "string" ||
+    typeof val === "boolean" ||
+    typeof val === "number" ||
+    typeof val === "bigint"
   ) {
     return false;
   }
-  return true;
+  if (typeof val === "symbol" || typeof val === "function") {
+    return true;
+  }
+  if (typeof val !== "object") {
+    return false;
+  }
+  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) {
+    return true;
+  }
+  const tag = Object.prototype.toString.call(val);
+  if (
+    Buffer.isBuffer(val) ||
+    val instanceof Uint8Array ||
+    tag === "[object Uint8Array]"
+  ) {
+    return hasExtraContainerProperties(val, true);
+  }
+  if (
+    isArrayBuffer(val) ||
+    tag === "[object SharedArrayBuffer]" ||
+    val instanceof DataView ||
+    tag === "[object DataView]" ||
+    /^\[object (?:Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(tag)
+  ) {
+    return hasExtraContainerProperties(val, false);
+  }
+  if (isHandledNonPlainJsonObject(val)) {
+    return Object.keys(val).length > 0;
+  }
+  if (Array.isArray(val)) {
+    const items: readonly unknown[] = val;
+    if (hasExtraContainerProperties(items, true) || hasSparseArrayDeep(items)) {
+      return true;
+    }
+    seen.add(val);
+    const bad = items.some((item) => isDirtyPrettyJsonValue(item, seen));
+    seen.delete(val);
+    return bad;
+  }
+  if (isSetLike(val)) {
+    if (hasExtraContainerProperties(val, false)) {
+      return true;
+    }
+    seen.add(val);
+    for (const item of val) {
+      if (isDirtyPrettyJsonValue(item, seen)) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  if (isMapLike(val)) {
+    if (hasExtraContainerProperties(val, false)) {
+      return true;
+    }
+    seen.add(val);
+    for (const entry of val) {
+      if (!Array.isArray(entry) || entry.length !== 2) {
+        seen.delete(val);
+        return true;
+      }
+      const key: unknown = entry[0];
+      const itemVal: unknown = entry[1];
+      if (
+        typeof key === "symbol" ||
+        typeof key === "function" ||
+        (typeof key === "object" && key !== null) ||
+        FORBIDDEN_CORE_OWN_KEYS.has(String(key)) ||
+        isDirtyPrettyJsonValue(itemVal, seen)
+      ) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
+    return true;
+  }
+  seen.add(val);
+  const bad = Object.values(val).some((child) =>
+    isDirtyPrettyJsonValue(child, seen),
+  );
+  seen.delete(val);
+  return bad;
 }
 
-/**
- * [INTENT] Idempotent handler-side preprocessor for `sqlite_json_pretty`:
- * - Guards against dirty containers, non-plain prototypes, Symbols, and own `__proto__`.
- * - In Code Mode (`isCodeMode = true`), wraps bare non-option plain JSON objects
- *   (e.g. `{ a: 1, b: 2 }`) as `{ json: obj }`.
- * - Promotes documented aliases onto `json` and deletes alias keys for `.strict()`.
- */
-export const preprocessJsonPrettyInput = (
-  rawVal: unknown,
-  isCodeMode = false,
-): unknown => {
+/** Direct MCP preprocessor for `sqlite_json_pretty`. */
+export const preprocessJsonPrettyDirectInput = (rawVal: unknown): unknown => {
   if (rawVal === undefined) {
     return {};
   }
   if (rawVal === INVALID_JSON_CORE_INPUT) {
     return INVALID_JSON_CORE_INPUT;
   }
-  if (!isSafeTopLevelPlainObject(rawVal)) {
+  const safe = extractTopLevelDirectRecord(rawVal, new Set<string>());
+  if (typeof safe === "symbol") {
+    return INVALID_JSON_CORE_INPUT;
+  }
+
+  promoteAliasGroupCanonicalWins(safe, "json", JSON_PRETTY_JSON_ALIASES);
+
+  if (!validateDirectScalarAndUnknownKeys(safe, [], PRETTY_CANONICAL_KEYS)) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(safe, "json") &&
+    isDirtyPrettyJsonValue(safe["json"], new WeakSet([safe]))
+  ) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  return safe;
+};
+
+/**
+ * [INTENT] Idempotent handler-side preprocessor for `sqlite_json_pretty`:
+ * - Delegates Direct MCP (`isCodeMode = false`) to `preprocessJsonPrettyDirectInput`.
+ * - Rejects dirty containers, non-plain prototypes, Symbols, cycles, and own
+ *   `__proto__`/`constructor`/`prototype` keys.
+ * - In Code Mode (`isCodeMode = true`), wraps bare non-option plain JSON objects
+ *   (e.g. `{ a: 1, b: 2 }`) as `{ json: obj }` and promotes documented aliases.
+ */
+export const preprocessJsonPrettyInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
+  if (!isCodeMode) {
+    return preprocessJsonPrettyDirectInput(rawVal);
+  }
+  if (rawVal === undefined) {
+    return {};
+  }
+  if (rawVal === INVALID_JSON_CORE_INPUT) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenCoreOwnKeys(rawVal)
+  ) {
     return INVALID_JSON_CORE_INPUT;
   }
 
   const safe: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(rawVal)) {
-    Object.defineProperty(safe, key, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+    if (
+      FORBIDDEN_CORE_OWN_KEYS.has(key) ||
+      typeof value === "symbol" ||
+      typeof value === "function"
+    ) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    if (value !== undefined) {
+      defineDirectProp(safe, key, value);
+    }
   }
 
   const keys = Object.keys(safe);
@@ -137,30 +288,23 @@ export const preprocessJsonPrettyInput = (
   }
 
   // Raw plain JSON object literal without any pretty wrapper/alias keys (Code Mode only)
-  if (isCodeMode && keys.every((k) => !JSON_PRETTY_OPTION_KEYS.has(k))) {
+  if (keys.every((k) => !JSON_PRETTY_OPTION_KEYS.has(k))) {
+    if (isDirtyPrettyJsonValue(safe, new WeakSet())) {
+      return INVALID_JSON_CORE_INPUT;
+    }
     return { json: safe };
   }
 
-  let canonicalJson = safe["json"];
-  for (const alias of JSON_PRETTY_JSON_ALIASES) {
-    if (!Object.prototype.hasOwnProperty.call(safe, alias)) {
-      continue;
-    }
-    const aliasValue = safe[alias];
-    if (canonicalJson === undefined && aliasValue !== undefined) {
-      canonicalJson = aliasValue;
-      Object.defineProperty(safe, "json", {
-        value: aliasValue,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    }
-    Reflect.deleteProperty(safe, alias);
-  }
+  promoteAliasGroupCanonicalWins(safe, "json", JSON_PRETTY_JSON_ALIASES);
 
-  if (canonicalJson === undefined) {
-    Reflect.deleteProperty(safe, "json");
+  if (!validateDirectScalarAndUnknownKeys(safe, [], PRETTY_CANONICAL_KEYS)) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(safe, "json") &&
+    isDirtyPrettyJsonValue(safe["json"], new WeakSet([safe]))
+  ) {
+    return INVALID_JSON_CORE_INPUT;
   }
 
   return safe;
@@ -178,9 +322,24 @@ export const JsonPrettyPostPreprocessSchema = z
     path: ["json"],
   });
 
-export const JsonPrettyValidationSchema = z.preprocess(
-  (val) => preprocessJsonPrettyInput(val, false),
-  JsonPrettyPostPreprocessSchema,
+export const JsonPrettyDirectPostPreprocessSchema =
+  JsonPrettyPostPreprocessSchema;
+
+/** Direct MCP handler-side validation schema for `sqlite_json_pretty`. */
+export const JsonPrettyValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonPrettyDirectInput,
+  INVALID_JSON_CORE_INPUT,
+  JsonPrettyDirectPostPreprocessSchema,
 );
 
-export type JsonPrettyInput = z.infer<typeof JsonPrettyPostPreprocessSchema>;
+/** Code Mode handler-side validation schema for `sqlite_json_pretty`. */
+export const JsonPrettyCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessJsonPrettyInput(val, true),
+    INVALID_JSON_CORE_INPUT,
+    JsonPrettyPostPreprocessSchema,
+  );
+
+export type JsonPrettyInput = z.infer<
+  typeof JsonPrettyDirectPostPreprocessSchema
+>;

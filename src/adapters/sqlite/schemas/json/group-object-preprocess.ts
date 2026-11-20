@@ -7,14 +7,26 @@
  * `sqlite_json_group_object`.
  */
 
-import { applyConditionPolymorphism } from "../../../../utils/conditions-polymorphism.js";
+import {
+  applyConditionPolymorphism,
+  mergeConditionStringIntoWhereClause,
+} from "../../../../utils/conditions-polymorphism.js";
 import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
+import {
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasForbiddenCoreOwnKeys,
+} from "../core/queries-direct-preprocess.js";
 import { applySchemaToTable } from "../core/upsert-and-batch-coercion.js";
 import {
   coerceCreateCollectionBoolean,
   unwrapCleanListContainer,
 } from "./admin-collection-coercers.js";
+import {
+  hasSparseArrayDeep,
+  stripLeadingWhereSql,
+} from "./core-direct-guards.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
+import { preprocessJsonGroupObjectDirectInput } from "./group-object-direct-preprocess.js";
 import {
   GROUP_OBJECT_ALL_OPTION_KEYS,
   GROUP_OBJECT_CONDITION_KEYS,
@@ -59,72 +71,63 @@ export {
   JSON_GROUP_OBJECT_TABLE_ALIASES,
   JSON_GROUP_OBJECT_VALUE_COLUMN_ALIASES,
   JSON_GROUP_OBJECT_WHERE_ALIASES,
+  preprocessJsonGroupObjectDirectInput,
 };
-
-const GROUP_OBJECT_DIRECT_SCALAR_KEYS: ReadonlySet<string> = new Set([
-  "table",
-  ...JSON_GROUP_OBJECT_TABLE_ALIASES,
-  "schema",
-  ...JSON_GROUP_OBJECT_SCHEMA_ALIASES,
-  "keyColumn",
-  ...JSON_GROUP_OBJECT_KEY_COLUMN_ALIASES,
-  "valueColumn",
-  ...JSON_GROUP_OBJECT_VALUE_COLUMN_ALIASES,
-  ...JSON_GROUP_OBJECT_GENERIC_COLUMN_ALIASES,
-  "groupByColumn",
-  ...JSON_GROUP_OBJECT_GROUP_BY_ALIASES,
-  "aggregateFunction",
-  ...JSON_GROUP_OBJECT_AGGREGATE_ALIASES,
-  "whereClause",
-  ...JSON_GROUP_OBJECT_WHERE_ALIASES,
-]);
-
-const GROUP_OBJECT_DIRECT_CONDITION_KEYS: ReadonlySet<string> = new Set([
-  "conditions",
-  ...JSON_GROUP_OBJECT_CONDITIONS_ALIASES,
-]);
-
-function hasDisallowedDirectGroupObjectContainerInputs(
-  rawVal: Record<string, unknown>,
-): boolean {
-  for (const [k, v] of Object.entries(rawVal)) {
-    if (v === undefined || v === null) {
-      continue;
-    }
-    if (GROUP_OBJECT_DIRECT_SCALAR_KEYS.has(k)) {
-      if (Array.isArray(v) || isSetLike(v) || isMapLike(v)) {
-        return true;
-      }
-    } else if (GROUP_OBJECT_DIRECT_CONDITION_KEYS.has(k)) {
-      if (
-        isSetLike(v) ||
-        isMapLike(v) ||
-        (Array.isArray(v) && v.some(isMapLike))
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
 
 const WHERE_SHORT_GUARD_KEYS = new Set(["operator", "op", "val"]);
 
-function hasDeepDirtyOrProto(val: unknown): boolean {
-  if (hasDirtyContainer(val)) {
+function hasDeepDirtyOrProto(
+  val: unknown,
+  seen = new WeakSet(),
+): boolean {
+  if (typeof val !== "object" || val === null) {
+    return typeof val === "symbol" || typeof val === "function";
+  }
+  if (seen.has(val) || hasDirtyContainer(val) || hasForbiddenCoreOwnKeys(val)) {
     return true;
   }
   if (Array.isArray(val)) {
-    return val.some(hasDeepDirtyOrProto);
-  }
-  if (typeof val === "object" && val !== null && isPlainZeroArgObject(val)) {
-    if (
-      Object.getOwnPropertySymbols(val).length > 0 ||
-      Object.hasOwn(val, "__proto__")
-    ) {
+    if (hasSparseArrayDeep(val)) {
       return true;
     }
-    return Object.values(val).some(hasDeepDirtyOrProto);
+    seen.add(val);
+    const bad = val.some((item) => hasDeepDirtyOrProto(item, seen));
+    seen.delete(val);
+    return bad;
+  }
+  if (isSetLike(val)) {
+    seen.add(val);
+    for (const item of val as Iterable<unknown>) {
+      if (hasDeepDirtyOrProto(item, seen)) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  if (isMapLike(val)) {
+    seen.add(val);
+    for (const [k, v] of val as Iterable<[unknown, unknown]>) {
+      if (
+        (typeof k === "string" && FORBIDDEN_CORE_OWN_KEYS.has(k)) ||
+        hasDeepDirtyOrProto(k, seen) ||
+        hasDeepDirtyOrProto(v, seen)
+      ) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  if (isPlainZeroArgObject(val)) {
+    seen.add(val);
+    const bad = Object.values(val).some((child) =>
+      hasDeepDirtyOrProto(child, seen),
+    );
+    seen.delete(val);
+    return bad;
   }
   return false;
 }
@@ -348,18 +351,24 @@ export const preprocessJsonGroupObjectInput = (
   rawVal: unknown,
   isCodeMode = false,
 ): unknown => {
+  if (!isCodeMode) {
+    return preprocessJsonGroupObjectDirectInput(rawVal);
+  }
   if (rawVal === undefined) {
     return {};
   }
   if (rawVal === INVALID_JSON_CORE_INPUT) {
     return INVALID_JSON_CORE_INPUT;
   }
+  if (
+    typeof rawVal === "object" &&
+    rawVal !== null &&
+    hasForbiddenCoreOwnKeys(rawVal)
+  ) {
+    return INVALID_JSON_CORE_INPUT;
+  }
 
-  const safe = extractSafeTopLevelRecord(
-    rawVal,
-    isCodeMode ? ["table", "tableName"] : [],
-    isCodeMode,
-  );
+  const safe = extractSafeTopLevelRecord(rawVal, ["table", "tableName"], true);
   if (typeof safe === "symbol" || !isRecord(safe)) {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -370,45 +379,38 @@ export const preprocessJsonGroupObjectInput = (
     }
   }
 
-  if (!isCodeMode && hasDisallowedDirectGroupObjectContainerInputs(safe)) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-
-  if (isCodeMode) {
-    for (const condKey of GROUP_OBJECT_CONDITION_KEYS) {
-      if (!Object.hasOwn(safe, condKey)) {
-        continue;
+  for (const condKey of GROUP_OBJECT_CONDITION_KEYS) {
+    if (!Object.hasOwn(safe, condKey)) {
+      continue;
+    }
+    const condVal = safe[condKey];
+    if (condVal === undefined || condVal === null) {
+      continue;
+    }
+    if (Array.isArray(condVal)) {
+      const rawMap: unknown = Reflect.get(condVal, "_rawConditionMap");
+      const mapped = condVal.map(normalizeCleanMapCondition);
+      if (rawMap !== undefined) {
+        Object.defineProperty(mapped, "_rawConditionMap", {
+          value: rawMap,
+          enumerable: false,
+        });
       }
-      const condVal = safe[condKey];
-      if (condVal === undefined || condVal === null) {
-        continue;
-      }
-      if (Array.isArray(condVal)) {
-        const rawMap: unknown = Reflect.get(condVal, "_rawConditionMap");
-        const mapped = condVal.map(normalizeCleanMapCondition);
-        if (rawMap !== undefined) {
-          Object.defineProperty(mapped, "_rawConditionMap", {
-            value: rawMap,
-            enumerable: false,
-          });
-        }
-        defineProp(safe, condKey, mapped);
-      } else {
-        const setItems = unwrapCleanListContainer(condVal);
-        defineProp(
-          safe,
-          condKey,
-          Array.isArray(setItems) ? setItems : normalizeCleanMapCondition(condVal),
-        );
-      }
+      defineProp(safe, condKey, mapped);
+    } else {
+      const setItems = unwrapCleanListContainer(condVal);
+      defineProp(
+        safe,
+        condKey,
+        Array.isArray(setItems) ? setItems : normalizeCleanMapCondition(condVal),
+      );
     }
   }
 
-  promoteGroupObjectAliases(safe, isCodeMode);
+  promoteGroupObjectAliases(safe, true);
   disambiguateGenericColumnAliases(safe);
 
   if (
-    isCodeMode &&
     safe["valueColumn"] === undefined &&
     safe["aggregateFunction"] === undefined &&
     isPlainRecord(safe["conditions"]) &&
@@ -453,6 +455,22 @@ export const preprocessJsonGroupObjectInput = (
     Reflect.deleteProperty(safe, "schema");
   }
 
+  if (typeof safe["whereClause"] === "string") {
+    defineProp(safe, "whereClause", stripLeadingWhereSql(safe["whereClause"]));
+  }
+  if (typeof safe["conditions"] === "string") {
+    let parsedIsStructured = false;
+    try {
+      const parsed: unknown = JSON.parse(safe["conditions"]);
+      parsedIsStructured = Array.isArray(parsed) || isRecord(parsed);
+    } catch {
+      // Non-JSON string in conditions is treated as SQL WHERE clause
+    }
+    if (!parsedIsStructured && safe["conditions"].trim().length > 0) {
+      defineProp(safe, "conditions", stripLeadingWhereSql(safe["conditions"]));
+    }
+  }
+  mergeConditionStringIntoWhereClause(safe);
   normalizeConditionPolymorphismSafe(safe, isCodeMode);
 
   if (safe["allowExpressions"] !== undefined) {

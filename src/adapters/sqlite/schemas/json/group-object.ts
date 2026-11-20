@@ -10,40 +10,43 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
-  coerceOptionalJsonRegistrationConditions,
-  coerceOptionalJsonRegistrationString,
-} from "./core-preprocess.js";
-import { coerceNullableWhereString } from "./select-query-preprocess.js";
+  coerceAnalyzeSampleSize,
+  coerceCreateCollectionBoolean,
+} from "./admin-collection-coercers.js";
 import {
-  coerceGroupObjectOptionalRegBoolean,
-  coerceGroupObjectOptionalRegNumber,
-  preprocessJsonGroupObjectInput,
-} from "./group-object-preprocess.js";
+  coerceDirectJsonConditionsReg,
+  directJsonNullToUndefined,
+  directJsonNumberReg,
+} from "./core-direct-guards.js";
+import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
+import { preprocessJsonGroupObjectDirectInput } from "./group-object-direct-preprocess.js";
+import { preprocessJsonGroupObjectInput } from "./group-object-preprocess.js";
 
 const regStringField = z.preprocess(
-  coerceOptionalJsonRegistrationString,
+  directJsonNullToUndefined,
   z.string().optional(),
 );
 
 const regBooleanField = z.preprocess(
-  coerceGroupObjectOptionalRegBoolean,
+  directJsonNullToUndefined,
   z.boolean().optional(),
 );
 
 const regNumberField = z.preprocess(
-  coerceGroupObjectOptionalRegNumber,
+  directJsonNumberReg,
   z.number().optional(),
 );
 
 const regConditionsField = z.preprocess(
-  coerceOptionalJsonRegistrationConditions,
+  coerceDirectJsonConditionsReg,
   z.union([z.array(WhereConditionSchema), z.string()]).optional(),
 );
 
 const regWhereField = z.preprocess(
-  coerceNullableWhereString,
+  directJsonNullToUndefined,
   z.string().optional(),
 );
 
@@ -242,53 +245,128 @@ export const JsonGroupObjectSchema = z
   })
   .strict();
 
+const sharedGroupObjectPostBaseFields = {
+  table: z
+    .string({
+      error: (issue) =>
+        issue.input === undefined
+          ? "Table name is required"
+          : "Table name must be a string",
+    })
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    })
+    .describe("Table name"),
+  schema: z
+    .string()
+    .min(1, "Schema name cannot be empty")
+    .refine((s) => s.trim().length > 0, {
+      message: "Schema name cannot be empty",
+    })
+    .optional()
+    .describe("Optional schema/database name"),
+  keyColumn: z
+    .string()
+    .min(1, "keyColumn cannot be empty")
+    .refine((c) => c.trim().length > 0, {
+      message: "keyColumn cannot be empty",
+    })
+    .optional()
+    .describe(
+      "Column for object keys (or SQL expression if allowExpressions is true). Defaults to rowid.",
+    ),
+  valueColumn: z
+    .string()
+    .min(1, "valueColumn cannot be empty")
+    .refine((c) => c.trim().length > 0, {
+      message: "valueColumn cannot be empty",
+    })
+    .optional()
+    .describe(
+      "Column for object values (or SQL expression if allowExpressions is true). For aggregates like COUNT(*), use aggregateFunction instead.",
+    ),
+  groupByColumn: z
+    .string()
+    .min(1, "groupByColumn cannot be empty")
+    .refine((c) => c.trim().length > 0, {
+      message: "groupByColumn cannot be empty",
+    })
+    .optional()
+    .describe(
+      "Column to group by. For JSON collection tables, use allowExpressions with json_extract(data, '$.field') instead.",
+    ),
+  whereClause: z
+    .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
+    .optional()
+    .describe("Deprecated: Use conditions instead"),
+  aggregateFunction: z
+    .string()
+    .min(1, "aggregateFunction cannot be empty")
+    .refine((f) => f.trim().length > 0, {
+      message: "aggregateFunction cannot be empty",
+    })
+    .optional()
+    .describe(
+      "Aggregate function to use for values (e.g., 'COUNT(*)', 'SUM(amount)', 'AVG(price)'). When provided, builds object from pre-aggregated subquery results.",
+    ),
+};
+
+/** Direct MCP post-preprocess validation schema for `sqlite_json_group_object`. */
+export const JsonGroupObjectDirectPostPreprocessSchema = z
+  .object({
+    ...sharedGroupObjectPostBaseFields,
+    conditions: z
+      .preprocess(
+        coerceDirectJsonConditionsReg,
+        z
+          .array(WhereConditionSchema)
+          .min(1, "conditions cannot be empty when provided")
+          .optional(),
+      )
+      .describe("Optional WHERE conditions"),
+    allowExpressions: z
+      .preprocess(
+        directJsonNullToUndefined,
+        z.boolean().optional().default(false),
+      )
+      .describe(
+        "Allow SQL expressions (like json_extract) instead of strict column identifiers",
+      ),
+    limit: z
+      .preprocess(
+        directJsonNumberReg,
+        z
+          .number()
+          .int("limit must be an integer")
+          .min(1, "limit must be at least 1")
+          .max(10000, "limit must be at most 10000")
+          .optional()
+          .default(100),
+      )
+      .describe("Maximum number of rows/groups to return (1-10000)"),
+    offset: z
+      .preprocess(
+        directJsonNumberReg,
+        z
+          .number()
+          .int("offset must be an integer")
+          .min(0, "offset must be non-negative")
+          .max(Number.MAX_SAFE_INTEGER, "offset must be a safe integer")
+          .optional()
+          .default(0),
+      )
+      .describe("Number of rows/groups to skip"),
+  })
+  .strict();
+
+/** Code Mode post-preprocess validation schema for `sqlite_json_group_object`. */
 export const JsonGroupObjectPostPreprocessSchema = z
   .object({
-    table: z
-      .string()
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      })
-      .describe("Table name"),
-    schema: z
-      .string()
-      .min(1, "Schema name cannot be empty")
-      .refine((s) => s.trim().length > 0, {
-        message: "Schema name cannot be empty",
-      })
-      .optional()
-      .describe("Optional schema/database name"),
-    keyColumn: z
-      .string()
-      .min(1, "keyColumn cannot be empty")
-      .refine((c) => c.trim().length > 0, {
-        message: "keyColumn cannot be empty",
-      })
-      .optional()
-      .describe(
-        "Column for object keys (or SQL expression if allowExpressions is true). Defaults to rowid.",
-      ),
-    valueColumn: z
-      .string()
-      .min(1, "valueColumn cannot be empty")
-      .refine((c) => c.trim().length > 0, {
-        message: "valueColumn cannot be empty",
-      })
-      .optional()
-      .describe(
-        "Column for object values (or SQL expression if allowExpressions is true). For aggregates like COUNT(*), use aggregateFunction instead.",
-      ),
-    groupByColumn: z
-      .string()
-      .min(1, "groupByColumn cannot be empty")
-      .refine((c) => c.trim().length > 0, {
-        message: "groupByColumn cannot be empty",
-      })
-      .optional()
-      .describe(
-        "Column to group by. For JSON collection tables, use allowExpressions with json_extract(data, '$.field') instead.",
-      ),
+    ...sharedGroupObjectPostBaseFields,
     conditions: z
       .preprocess(
         normalizeConditions,
@@ -298,54 +376,56 @@ export const JsonGroupObjectPostPreprocessSchema = z
           .optional(),
       )
       .describe("Optional WHERE conditions"),
-    whereClause: z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional()
-      .describe("Deprecated: Use conditions instead"),
-    aggregateFunction: z
-      .string()
-      .min(1, "aggregateFunction cannot be empty")
-      .refine((f) => f.trim().length > 0, {
-        message: "aggregateFunction cannot be empty",
-      })
-      .optional()
-      .describe(
-        "Aggregate function to use for values (e.g., 'COUNT(*)', 'SUM(amount)', 'AVG(price)'). When provided, builds object from pre-aggregated subquery results.",
-      ),
     allowExpressions: z
-      .boolean()
-      .optional()
-      .default(false)
+      .preprocess(
+        coerceCreateCollectionBoolean,
+        z.boolean().optional().default(false),
+      )
       .describe(
         "Allow SQL expressions (like json_extract) instead of strict column identifiers",
       ),
     limit: z
-      .number()
-      .int("limit must be an integer")
-      .min(1, "limit must be at least 1")
-      .max(10000, "limit must be at most 10000")
-      .optional()
-      .default(100)
+      .preprocess(
+        coerceAnalyzeSampleSize,
+        z
+          .number()
+          .int("limit must be an integer")
+          .min(1, "limit must be at least 1")
+          .max(10000, "limit must be at most 10000")
+          .optional()
+          .default(100),
+      )
       .describe("Maximum number of rows/groups to return (1-10000)"),
     offset: z
-      .number()
-      .int("offset must be an integer")
-      .min(0, "offset must be non-negative")
-      .max(Number.MAX_SAFE_INTEGER, "offset must be a safe integer")
-      .optional()
-      .default(0)
+      .preprocess(
+        coerceAnalyzeSampleSize,
+        z
+          .number()
+          .int("offset must be an integer")
+          .min(0, "offset must be non-negative")
+          .max(Number.MAX_SAFE_INTEGER, "offset must be a safe integer")
+          .optional()
+          .default(0),
+      )
       .describe("Number of rows/groups to skip"),
   })
   .strict();
 
-export const JsonGroupObjectValidationSchema = z.preprocess(
-  (val) => preprocessJsonGroupObjectInput(val, false),
-  JsonGroupObjectPostPreprocessSchema,
+/** Direct MCP handler-side validation schema for `sqlite_json_group_object`. */
+export const JsonGroupObjectValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonGroupObjectDirectInput,
+  INVALID_JSON_CORE_INPUT,
+  JsonGroupObjectDirectPostPreprocessSchema,
 );
 
+/** Code Mode handler-side validation schema for `sqlite_json_group_object`. */
+export const JsonGroupObjectCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessJsonGroupObjectInput(val, true),
+    INVALID_JSON_CORE_INPUT,
+    JsonGroupObjectPostPreprocessSchema,
+  );
+
 export type JsonGroupObjectInput = z.infer<
-  typeof JsonGroupObjectPostPreprocessSchema
+  typeof JsonGroupObjectDirectPostPreprocessSchema
 >;

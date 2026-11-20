@@ -16,14 +16,15 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import {
-  JSON_PRETTY_JSON_ALIASES,
+  INVALID_JSON_CORE_INPUT,
+  JSON_PRETTY_OPTION_KEYS,
+  JsonPrettyCodeModeValidationSchema,
   JsonPrettyOutputSchema,
-  JsonPrettyPostPreprocessSchema,
   JsonPrettySchema,
   JsonPrettyValidationSchema,
   preprocessJsonPrettyInput,
 } from "../../schemas/json.js";
-import { INVALID_JSON_CORE_INPUT } from "../../schemas/json/core-preprocess.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import { Buffer } from "node:buffer";
 import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
 import { isDateObject, serializeJson } from "../json-helpers/helpers.js";
@@ -41,12 +42,14 @@ export {
 } from "./normalize-column-batch.js";
 export { createJsonNormalizeColumnTool } from "./normalize-column.js";
 
-const JSON_PRETTY_OPTION_KEYS = new Set<string>([
-  "json",
-  ...JSON_PRETTY_JSON_ALIASES,
-]);
-
 export function normalizeSingleJsonInputParam(params: unknown): unknown {
+  if (
+    typeof params === "object" &&
+    params !== null &&
+    hasForbiddenCoreOwnKeys(params)
+  ) {
+    return params;
+  }
   if (
     typeof params === "object" &&
     params !== null &&
@@ -57,8 +60,6 @@ export function normalizeSingleJsonInputParam(params: unknown): unknown {
   if (
     isPlainZeroArgObject(params) &&
     isRecord(params) &&
-    Object.getOwnPropertySymbols(params).length === 0 &&
-    !Object.hasOwn(params, "__proto__") &&
     toBinaryOrStringInput(params) === undefined &&
     Object.keys(params).some((k) => !JSON_PRETTY_OPTION_KEYS.has(k))
   ) {
@@ -124,28 +125,56 @@ export function createJsonPrettyTool(adapter?: SqliteAdapter): ToolDefinition {
       let input;
 
       try {
-        const preprocessed = preprocessJsonPrettyInput(
-          isCodeMode ? normalizeSingleJsonInputParam(params) : params,
-          isCodeMode,
-        );
-        if (
-          preprocessed !== INVALID_JSON_CORE_INPUT &&
-          isRecord(preprocessed) &&
-          preprocessed["json"] === undefined &&
-          Object.keys(preprocessed).length === 0
-        ) {
-          throw new ValidationError(
-            "Missing required parameter: json",
-            "VALIDATION_ERROR",
-            {
-              suggestion: "Provide a JSON string, object, or buffer to format.",
-            },
-          );
+        if (isCodeMode) {
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonPrettyCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
+          } else {
+            const pre = preprocessJsonPrettyInput(
+              normalizeSingleJsonInputParam(params),
+              true,
+            );
+            if (
+              pre !== INVALID_JSON_CORE_INPUT &&
+              isRecord(pre) &&
+              pre["json"] === undefined &&
+              Object.keys(pre).length === 0
+            ) {
+              throw new ValidationError(
+                "Missing required parameter: json",
+                "VALIDATION_ERROR",
+                {
+                  suggestion:
+                    "Provide a JSON string, object, or buffer to format.",
+                },
+              );
+            }
+            input = JsonPrettyCodeModeValidationSchema.parse(pre);
+          }
+        } else {
+          if (
+            isPlainZeroArgObject(params) &&
+            isRecord(params) &&
+            !hasForbiddenCoreOwnKeys(params) &&
+            Object.keys(params).every((k) => JSON_PRETTY_OPTION_KEYS.has(k)) &&
+            Object.values(params).every((v) => v === undefined)
+          ) {
+            throw new ValidationError(
+              "Missing required parameter: json",
+              "VALIDATION_ERROR",
+              {
+                suggestion:
+                  "Provide a JSON string, object, or buffer to format.",
+              },
+            );
+          }
+          input = JsonPrettyValidationSchema.parse(params);
         }
-        input =
-          typeof preprocessed === "symbol"
-            ? JsonPrettyValidationSchema.parse(preprocessed)
-            : JsonPrettyPostPreprocessSchema.parse(preprocessed);
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

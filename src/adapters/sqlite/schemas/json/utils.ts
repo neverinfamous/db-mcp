@@ -98,9 +98,13 @@ export {
 export {
   JSON_PRETTY_JSON_ALIASES,
   JSON_PRETTY_ALIAS_GROUPS,
+  JSON_PRETTY_OPTION_KEYS,
   JsonPrettySchema,
+  JsonPrettyDirectPostPreprocessSchema,
   JsonPrettyPostPreprocessSchema,
   JsonPrettyValidationSchema,
+  JsonPrettyCodeModeValidationSchema,
+  preprocessJsonPrettyDirectInput,
   preprocessJsonPrettyInput,
   type JsonPrettyInput,
 } from "./pretty-preprocess.js";

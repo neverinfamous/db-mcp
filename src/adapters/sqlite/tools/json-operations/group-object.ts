@@ -21,13 +21,15 @@ import {
   ErrorCategory,
 } from "../../../../utils/errors/index.js";
 import {
+  INVALID_JSON_CORE_INPUT,
+  JsonGroupObjectCodeModeValidationSchema,
   JsonGroupObjectOutputSchema,
-  JsonGroupObjectPostPreprocessSchema,
   JsonGroupObjectSchema,
   JsonGroupObjectValidationSchema,
   preprocessJsonGroupObjectInput,
   unwrapCleanJsonTupleOrMap,
 } from "../../schemas/json.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
@@ -95,34 +97,38 @@ export function createJsonGroupObjectTool(
       let input;
       try {
         if (isCodeMode) {
-          const unwrapped = unwrapCleanJsonTupleOrMap(
-            params,
-            "groupObject",
-            unwrapJsonTupleOrMapParams,
-          );
-          if (typeof unwrapped === "symbol") {
-            input = JsonGroupObjectValidationSchema.parse(unwrapped);
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonGroupObjectCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
           } else {
-            const pre = preprocessJsonGroupObjectInput(unwrapped, true);
-            if (typeof pre === "symbol") {
-              input = JsonGroupObjectValidationSchema.parse(pre);
+            const unwrapped = unwrapCleanJsonTupleOrMap(
+              params,
+              "groupObject",
+              unwrapJsonTupleOrMapParams,
+            );
+            if (typeof unwrapped === "symbol") {
+              input = JsonGroupObjectCodeModeValidationSchema.parse(unwrapped);
             } else {
-              const aliasedParams = await resolveGroupObjectTableAndColumns(
-                adapter,
-                pre,
-              );
-              input = JsonGroupObjectPostPreprocessSchema.parse(
-                preprocessJsonGroupObjectInput(aliasedParams, true),
-              );
+              const pre = preprocessJsonGroupObjectInput(unwrapped, true);
+              if (typeof pre === "symbol") {
+                input = JsonGroupObjectCodeModeValidationSchema.parse(pre);
+              } else {
+                const aliasedParams = await resolveGroupObjectTableAndColumns(
+                  adapter,
+                  pre,
+                );
+                input =
+                  JsonGroupObjectCodeModeValidationSchema.parse(aliasedParams);
+              }
             }
           }
         } else {
-          const pre = preprocessJsonGroupObjectInput(params, false);
-          if (typeof pre === "symbol") {
-            input = JsonGroupObjectValidationSchema.parse(pre);
-          } else {
-            input = JsonGroupObjectPostPreprocessSchema.parse(pre);
-          }
+          input = JsonGroupObjectValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

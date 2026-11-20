@@ -334,13 +334,16 @@ export {
   JSON_GROUP_OBJECT_WHERE_ALIASES,
   coerceGroupObjectOptionalRegBoolean,
   coerceGroupObjectOptionalRegNumber,
+  preprocessJsonGroupObjectDirectInput,
   preprocessJsonGroupObjectInput,
 } from "./group-object-preprocess.js";
 
 export {
   JsonGroupObjectSchema,
+  JsonGroupObjectDirectPostPreprocessSchema,
   JsonGroupObjectPostPreprocessSchema,
   JsonGroupObjectValidationSchema,
+  JsonGroupObjectCodeModeValidationSchema,
   type JsonGroupObjectInput,
 } from "./group-object.js";
 

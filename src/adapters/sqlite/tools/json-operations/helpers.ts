@@ -145,6 +145,9 @@ export function findInvalidJsonJsValue(val: unknown): string | null {
           }
         }
       } else if (isRecord(current)) {
+        if (Object.getOwnPropertySymbols(current).length > 0) {
+          return "Invalid JSON: symbol is not a valid JSON value";
+        }
         const values = Object.values(current);
         for (let i = values.length - 1; i >= 0; i--) {
           stack.push({ node: values[i] });
