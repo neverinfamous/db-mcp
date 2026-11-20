@@ -367,41 +367,44 @@ const INSPECT_PATH_KEYS = [
 
 export const isPlainRecord = isPlainZeroArgObject;
 
-export function hasDirtyContainer(val: unknown): boolean {
-  if (typeof val !== "object" || val === null) {
-    return false;
-  }
-  if (Object.getOwnPropertySymbols(val).length > 0) {
-    return true;
-  }
+export function hasDirtyContainer(
+  val: unknown,
+  seen = new WeakSet(),
+): boolean {
+  if (typeof val !== "object" || val === null) return false;
+  if (seen.has(val)) return true;
+  if (Object.getOwnPropertySymbols(val).length > 0) return true;
   if (Array.isArray(val)) {
     const len = val.length;
     for (const key of Object.keys(val)) {
-      if (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= len) {
-        return true;
-      }
+      if (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= len) return true;
     }
-    return val.some((item) => hasDirtyContainer(item));
+    seen.add(val);
+    const bad = val.some((item) => hasDirtyContainer(item, seen));
+    seen.delete(val);
+    return bad;
   }
   const tag = Object.prototype.toString.call(val);
   if (val instanceof Set || tag === "[object Set]") {
-    if (Object.keys(val).length > 0) {
-      return true;
-    }
+    if (Object.keys(val).length > 0) return true;
+    seen.add(val);
     for (const item of val as Set<unknown>) {
-      if (hasDirtyContainer(item)) {
+      if (hasDirtyContainer(item, seen)) {
+        seen.delete(val);
         return true;
       }
     }
+    seen.delete(val);
   } else if (val instanceof Map || tag === "[object Map]") {
-    if (Object.keys(val).length > 0) {
-      return true;
-    }
+    if (Object.keys(val).length > 0) return true;
+    seen.add(val);
     for (const [k, v] of (val as Map<unknown, unknown>).entries()) {
-      if (hasDirtyContainer(k) || hasDirtyContainer(v)) {
+      if (hasDirtyContainer(k, seen) || hasDirtyContainer(v, seen)) {
+        seen.delete(val);
         return true;
       }
     }
+    seen.delete(val);
   }
   return false;
 }

@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { WhereConditionSchema } from "../where.js";
 import {
   coerceAnalyzeSampleSize,
   coerceCreateCollectionBoolean,
@@ -7,22 +9,32 @@ import {
 import {
   JSON_EACH_ALIAS_GROUPS,
   JSON_GROUP_ARRAY_ALIAS_GROUPS,
+  preprocessJsonEachDirectInput,
   preprocessJsonEachInput,
+  preprocessJsonGroupArrayDirectInput,
   preprocessJsonGroupArrayInput,
 } from "./aggregations-preprocess.js";
-import { sharedJsonTableAndColumnRegistrationFields } from "./core.js";
+import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import {
+  JsonExtractDirectPostPreprocessSchema,
   JsonExtractPostPreprocessSchema,
-  buildJsonReadPathFields,
+  buildDirectJsonReadFields,
+  directExtractStringRegField,
   extractConditionsFieldSchema,
-  extractPathFieldSchema,
-  sharedJsonReadFilterAndPageFields,
+  sharedDirectJsonFilterAndPageFields,
 } from "./functions-inspect.js";
+import {
+  coerceDirectJsonConditionsReg,
+  directJsonNullToUndefined,
+  directJsonNumberReg,
+} from "./validate-extract-direct-preprocess.js";
 
 export {
   JSON_EACH_ALIAS_GROUPS,
   JSON_GROUP_ARRAY_ALIAS_GROUPS,
+  preprocessJsonEachDirectInput,
   preprocessJsonEachInput,
+  preprocessJsonGroupArrayDirectInput,
   preprocessJsonGroupArrayInput,
 };
 
@@ -62,144 +74,210 @@ export const JsonEachOutputSchema = z
 
 /**
  * [BOUNDARY] Pure `.strict()` MCP registration schema for `sqlite_json_each`.
- * Preserves MCP `tools/list` JSON Schema without `.default(...)` or `null`
- * union types, while allowing aliases and dotted `table.column` inputs to
- * reach handler normalization.
+ * Preserves MCP `tools/list` JSON Schema without `.default(...)`, `null`
+ * union types, or Code Mode container/string/BigInt coercions.
  */
 export const JsonEachSchema = z
-  .object({
-    ...sharedJsonTableAndColumnRegistrationFields,
-    ...buildJsonReadPathFields(
+  .object(
+    buildDirectJsonReadFields(
       "Path to expand (defaults to $)",
       "Path to expand",
     ),
-    ...sharedJsonReadFilterAndPageFields,
-  })
+  )
   .strict();
+
+export const JsonEachDirectPostPreprocessSchema =
+  JsonExtractDirectPostPreprocessSchema;
 
 export const JsonEachPostPreprocessSchema = JsonExtractPostPreprocessSchema;
 
-/** Handler-side validation schema for `sqlite_json_each`. */
-export const JsonEachValidationSchema = z.preprocess(
-  (val) => preprocessJsonEachInput(val, false),
+/** Direct MCP handler-side validation schema for `sqlite_json_each`. */
+export const JsonEachValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonEachDirectInput,
+  INVALID_JSON_CORE_INPUT,
+  JsonEachDirectPostPreprocessSchema,
+);
+
+/** Code Mode handler-side validation schema for `sqlite_json_each`. */
+export const JsonEachCodeModeValidationSchema = buildValidatedPreprocessSchema(
+  (val) => preprocessJsonEachInput(val, true),
+  INVALID_JSON_CORE_INPUT,
   JsonEachPostPreprocessSchema,
 );
 
 export type JsonEachInput = z.infer<typeof JsonEachValidationSchema>;
 
-const OptionalGroupBooleanReg = z.preprocess(
-  coerceCreateCollectionBoolean,
+const OptionalDirectGroupBooleanReg = z.preprocess(
+  directJsonNullToUndefined,
   z.boolean().optional(),
 );
 
 /**
  * [BOUNDARY] Pure `.strict()` MCP registration schema for `sqlite_json_group_array`.
- * Preserves MCP `tools/list` JSON Schema without `.default(...)` or `null`
- * union types, while allowing aliases, `schema`+`table`, and positional
- * `table.column` inference to reach handler normalization.
+ * Preserves MCP `tools/list` JSON Schema without `.default(...)`, `null`
+ * union types, or Code Mode container/string/BigInt coercions.
  */
 export const JsonGroupArraySchema = z
   .object({
-    table: extractPathFieldSchema.describe("Table name"),
-    tableName: extractPathFieldSchema.describe("Legacy alias for table"),
-    table_name: extractPathFieldSchema.describe("Alias for table"),
-    name: extractPathFieldSchema.describe("Alias for table"),
-    tbl: extractPathFieldSchema.describe("Alias for table"),
-    collection: extractPathFieldSchema.describe("Alias for table"),
-    collectionName: extractPathFieldSchema.describe("Alias for table"),
-    collection_name: extractPathFieldSchema.describe("Alias for table"),
-    schema: extractPathFieldSchema.describe(
+    table: directExtractStringRegField.describe("Table name"),
+    tableName: directExtractStringRegField.describe("Legacy alias for table"),
+    table_name: directExtractStringRegField.describe("Alias for table"),
+    name: directExtractStringRegField.describe("Alias for table"),
+    tbl: directExtractStringRegField.describe("Alias for table"),
+    collection: directExtractStringRegField.describe("Alias for table"),
+    collectionName: directExtractStringRegField.describe("Alias for table"),
+    collection_name: directExtractStringRegField.describe("Alias for table"),
+    schema: directExtractStringRegField.describe(
       "Optional database schema qualifier (e.g., 'main', 'temp', or attached DB alias)",
     ),
-    database: extractPathFieldSchema.describe("Alias for schema"),
-    db: extractPathFieldSchema.describe("Alias for schema"),
-    alias: extractPathFieldSchema.describe("Alias for schema"),
-    valueColumn: extractPathFieldSchema.describe(
+    database: directExtractStringRegField.describe("Alias for schema"),
+    db: directExtractStringRegField.describe("Alias for schema"),
+    alias: directExtractStringRegField.describe("Alias for schema"),
+    valueColumn: directExtractStringRegField.describe(
       "Column to aggregate (or SQL expression if allowExpressions is true)",
     ),
-    value_column: extractPathFieldSchema.describe("Alias for valueColumn"),
-    valColumn: extractPathFieldSchema.describe("Alias for valueColumn"),
-    val_column: extractPathFieldSchema.describe("Alias for valueColumn"),
-    valueCol: extractPathFieldSchema.describe("Alias for valueColumn"),
-    value_col: extractPathFieldSchema.describe("Alias for valueColumn"),
-    valueColumnName: extractPathFieldSchema.describe("Alias for valueColumn"),
-    value_column_name: extractPathFieldSchema.describe("Alias for valueColumn"),
-    value: extractPathFieldSchema.describe("Alias for valueColumn"),
-    column: extractPathFieldSchema.describe("Alias for valueColumn"),
-    columnName: extractPathFieldSchema.describe("Alias for valueColumn"),
-    column_name: extractPathFieldSchema.describe("Alias for valueColumn"),
-    col: extractPathFieldSchema.describe("Alias for valueColumn"),
-    field: extractPathFieldSchema.describe("Alias for valueColumn"),
-    jsonColumn: extractPathFieldSchema.describe("Alias for valueColumn"),
-    json_column: extractPathFieldSchema.describe("Alias for valueColumn"),
-    dataColumn: extractPathFieldSchema.describe("Alias for valueColumn"),
-    data_column: extractPathFieldSchema.describe("Alias for valueColumn"),
-    groupByColumn: extractPathFieldSchema.describe(
+    value_column: directExtractStringRegField.describe("Alias for valueColumn"),
+    valColumn: directExtractStringRegField.describe("Alias for valueColumn"),
+    val_column: directExtractStringRegField.describe("Alias for valueColumn"),
+    valueCol: directExtractStringRegField.describe("Alias for valueColumn"),
+    value_col: directExtractStringRegField.describe("Alias for valueColumn"),
+    valueColumnName: directExtractStringRegField.describe(
+      "Alias for valueColumn",
+    ),
+    value_column_name: directExtractStringRegField.describe(
+      "Alias for valueColumn",
+    ),
+    value: directExtractStringRegField.describe("Alias for valueColumn"),
+    column: directExtractStringRegField.describe("Alias for valueColumn"),
+    columnName: directExtractStringRegField.describe("Alias for valueColumn"),
+    column_name: directExtractStringRegField.describe("Alias for valueColumn"),
+    col: directExtractStringRegField.describe("Alias for valueColumn"),
+    field: directExtractStringRegField.describe("Alias for valueColumn"),
+    jsonColumn: directExtractStringRegField.describe("Alias for valueColumn"),
+    json_column: directExtractStringRegField.describe("Alias for valueColumn"),
+    dataColumn: directExtractStringRegField.describe("Alias for valueColumn"),
+    data_column: directExtractStringRegField.describe("Alias for valueColumn"),
+    groupByColumn: directExtractStringRegField.describe(
       "Column to group by. For JSON collection tables, use allowExpressions with json_extract(data, '$.field') instead.",
     ),
-    group_by_column: extractPathFieldSchema.describe("Alias for groupByColumn"),
-    groupBy: extractPathFieldSchema.describe("Alias for groupByColumn"),
-    group_by: extractPathFieldSchema.describe("Alias for groupByColumn"),
-    groupColumn: extractPathFieldSchema.describe("Alias for groupByColumn"),
-    group_column: extractPathFieldSchema.describe("Alias for groupByColumn"),
-    group: extractPathFieldSchema.describe("Alias for groupByColumn"),
-    allowExpressions: OptionalGroupBooleanReg.describe(
+    group_by_column: directExtractStringRegField.describe(
+      "Alias for groupByColumn",
+    ),
+    groupBy: directExtractStringRegField.describe("Alias for groupByColumn"),
+    group_by: directExtractStringRegField.describe("Alias for groupByColumn"),
+    groupColumn: directExtractStringRegField.describe(
+      "Alias for groupByColumn",
+    ),
+    group_column: directExtractStringRegField.describe(
+      "Alias for groupByColumn",
+    ),
+    group: directExtractStringRegField.describe("Alias for groupByColumn"),
+    allowExpressions: OptionalDirectGroupBooleanReg.describe(
       "Allow SQL expressions (like json_extract) instead of strict column identifiers",
     ),
-    allow_expressions: OptionalGroupBooleanReg.describe(
+    allow_expressions: OptionalDirectGroupBooleanReg.describe(
       "Alias for allowExpressions",
     ),
-    allowExpression: OptionalGroupBooleanReg.describe(
+    allowExpression: OptionalDirectGroupBooleanReg.describe(
       "Alias for allowExpressions",
     ),
-    allow_expression: OptionalGroupBooleanReg.describe(
+    allow_expression: OptionalDirectGroupBooleanReg.describe(
       "Alias for allowExpressions",
     ),
-    expressions: OptionalGroupBooleanReg.describe("Alias for allowExpressions"),
-    rawExpression: OptionalGroupBooleanReg.describe(
+    expressions: OptionalDirectGroupBooleanReg.describe(
       "Alias for allowExpressions",
     ),
-    raw_expression: OptionalGroupBooleanReg.describe(
+    rawExpression: OptionalDirectGroupBooleanReg.describe(
       "Alias for allowExpressions",
     ),
-    ...sharedJsonReadFilterAndPageFields,
+    raw_expression: OptionalDirectGroupBooleanReg.describe(
+      "Alias for allowExpressions",
+    ),
+    ...sharedDirectJsonFilterAndPageFields,
   })
   .strict();
 
+const sharedGroupArrayPostBaseFields = {
+  table: z
+    .string({
+      error: (issue) =>
+        issue.input === undefined
+          ? "Table name is required"
+          : "Table name must be a string",
+    })
+    .min(1, "Table name is required")
+    .refine((t) => t.trim().length > 0, {
+      message: "Table name cannot be empty",
+    }),
+  schema: z
+    .string()
+    .refine((s) => s.trim().length > 0, {
+      message: "Schema name cannot be empty",
+    })
+    .optional(),
+  valueColumn: z
+    .string({
+      error: (issue) =>
+        issue.input === undefined
+          ? "valueColumn is required"
+          : "valueColumn must be a string",
+    })
+    .min(1, "valueColumn is required")
+    .refine((c) => c.trim().length > 0, {
+      message: "valueColumn cannot be empty",
+    }),
+  groupByColumn: z
+    .string()
+    .min(1, "groupByColumn cannot be empty")
+    .refine((c) => c.trim().length > 0, {
+      message: "groupByColumn cannot be empty",
+    })
+    .optional(),
+  whereClause: z
+    .string()
+    .refine((w) => w.trim().length > 0, {
+      message: "WHERE clause cannot be empty",
+    })
+    .optional(),
+};
+
+/** Direct MCP post-preprocess validation schema for `sqlite_json_group_array`. */
+export const JsonGroupArrayDirectPostPreprocessSchema = z
+  .object({
+    ...sharedGroupArrayPostBaseFields,
+    conditions: z.preprocess(
+      coerceDirectJsonConditionsReg,
+      z
+        .array(WhereConditionSchema)
+        .min(1, "conditions cannot be empty when provided")
+        .optional(),
+    ),
+    allowExpressions: z.preprocess(
+      directJsonNullToUndefined,
+      z.boolean().optional().default(false),
+    ),
+    limit: z.preprocess(
+      directJsonNumberReg,
+      z.number().int().min(1).max(10000).optional().default(100),
+    ),
+    offset: z.preprocess(
+      directJsonNumberReg,
+      z
+        .number()
+        .int()
+        .min(0)
+        .max(Number.MAX_SAFE_INTEGER)
+        .optional()
+        .default(0),
+    ),
+  })
+  .strict();
+
+/** Code Mode post-preprocess validation schema for `sqlite_json_group_array`. */
 export const JsonGroupArrayPostPreprocessSchema = z
   .object({
-    table: z
-      .string({ message: "Table name is required" })
-      .min(1, "Table name is required")
-      .refine((t) => t.trim().length > 0, {
-        message: "Table name cannot be empty",
-      }),
-    schema: z
-      .string()
-      .refine((s) => s.trim().length > 0, {
-        message: "Schema name cannot be empty",
-      })
-      .optional(),
-    valueColumn: z
-      .string({ message: "valueColumn is required" })
-      .min(1, "valueColumn is required")
-      .refine((c) => c.trim().length > 0, {
-        message: "valueColumn cannot be empty",
-      }),
-    groupByColumn: z
-      .string()
-      .min(1, "groupByColumn cannot be empty")
-      .refine((c) => c.trim().length > 0, {
-        message: "groupByColumn cannot be empty",
-      })
-      .optional(),
+    ...sharedGroupArrayPostBaseFields,
     conditions: extractConditionsFieldSchema,
-    whereClause: z
-      .string()
-      .refine((w) => w.trim().length > 0, {
-        message: "WHERE clause cannot be empty",
-      })
-      .optional(),
     allowExpressions: z.preprocess(
       coerceCreateCollectionBoolean,
       z.boolean().optional().default(false),
@@ -210,16 +288,31 @@ export const JsonGroupArrayPostPreprocessSchema = z
     ),
     offset: z.preprocess(
       coerceAnalyzeSampleSize,
-      z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().default(0),
+      z
+        .number()
+        .int()
+        .min(0)
+        .max(Number.MAX_SAFE_INTEGER)
+        .optional()
+        .default(0),
     ),
   })
   .strict();
 
-/** Handler-side validation schema for `sqlite_json_group_array`. */
-export const JsonGroupArrayValidationSchema = z.preprocess(
-  (val) => preprocessJsonGroupArrayInput(val, false),
-  JsonGroupArrayPostPreprocessSchema,
+/** Direct MCP handler-side validation schema for `sqlite_json_group_array`. */
+export const JsonGroupArrayValidationSchema = buildValidatedPreprocessSchema(
+  preprocessJsonGroupArrayDirectInput,
+  INVALID_JSON_CORE_INPUT,
+  JsonGroupArrayDirectPostPreprocessSchema,
 );
+
+/** Code Mode handler-side validation schema for `sqlite_json_group_array`. */
+export const JsonGroupArrayCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessJsonGroupArrayInput(val, true),
+    INVALID_JSON_CORE_INPUT,
+    JsonGroupArrayPostPreprocessSchema,
+  );
 
 export type JsonGroupArrayInput = z.infer<
   typeof JsonGroupArrayValidationSchema

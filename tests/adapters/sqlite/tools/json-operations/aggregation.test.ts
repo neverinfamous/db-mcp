@@ -277,16 +277,43 @@ describe("JSON Operations Tools - Aggregation", () => {
       expect(shadowRes.elements[0]?.row_id).toBeUndefined();
       expect(shadowRes.elements[0]?.key).toBe("a");
 
-      // Literal table-prefixed column, field alias, JSON-serialized path array, and 64-bit integer preservation
-      const litEachRes = (await tools.get("sqlite_json_each")?.({
+      // Direct MCP keeps JSON-encoded array path strings literal; Code Mode unwraps them
+      const directJsonStrPathErr = (await tools.get("sqlite_json_each")?.({
         table: "shadow_each",
         field: "shadow_each.arr",
         path: '["$"]',
+      })) as { success: boolean; code?: string };
+      expect(directJsonStrPathErr.success).toBe(false);
+      expect(directJsonStrPathErr.code).toBe("INVALID_JSON_PATH");
+
+      // Literal table-prefixed column, field alias, and 64-bit integer preservation
+      const litEachRes = (await tools.get("sqlite_json_each")?.({
+        table: "shadow_each",
+        field: "shadow_each.arr",
+        path: "$",
       })) as { success: boolean; rowCount: number; elements: Record<string, unknown>[] };
       expect(litEachRes.success).toBe(true);
       expect(litEachRes.rowCount).toBe(2);
       expect(litEachRes.elements[0]?.value).toBe("9007199254740993");
       expect(litEachRes.elements[1]?.value).toEqual({ big: "-9007199254740995" });
+
+      const eachTool = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_json_each");
+      const cmJsonStrPathRes = (await eachTool?.handler(
+        {
+          table: "shadow_each",
+          field: "shadow_each.arr",
+          path: '["$"]',
+        },
+        { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+      )) as { success: boolean; rowCount: number; elements: Record<string, unknown>[] };
+      expect(cmJsonStrPathRes.success).toBe(true);
+      expect(cmJsonStrPathRes.rowCount).toBe(2);
+      expect(cmJsonStrPathRes.elements[0]?.value).toBe("9007199254740993");
+      expect(cmJsonStrPathRes.elements[1]?.value).toEqual({
+        big: "-9007199254740995",
+      });
     });
   });
 

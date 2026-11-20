@@ -23,9 +23,11 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import {
+  INVALID_JSON_CORE_INPUT,
+  JsonGroupArrayCodeModeValidationSchema,
   JsonGroupArrayOutputSchema,
-  JsonGroupArrayPostPreprocessSchema,
   JsonGroupArraySchema,
   JsonGroupArrayValidationSchema,
   preprocessJsonGroupArrayInput,
@@ -69,34 +71,38 @@ export function createJsonGroupArrayTool(
       let input;
       try {
         if (isCodeMode) {
-          const unwrapped = unwrapCleanJsonTupleOrMap(
-            params,
-            "groupArray",
-            unwrapJsonTupleOrMapParams,
-          );
-          if (typeof unwrapped === "symbol") {
-            input = JsonGroupArrayValidationSchema.parse(unwrapped);
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonGroupArrayCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
           } else {
-            const pre = preprocessJsonGroupArrayInput(unwrapped, true);
-            if (typeof pre === "symbol") {
-              input = JsonGroupArrayValidationSchema.parse(pre);
+            const unwrapped = unwrapCleanJsonTupleOrMap(
+              params,
+              "groupArray",
+              unwrapJsonTupleOrMapParams,
+            );
+            if (typeof unwrapped === "symbol") {
+              input = JsonGroupArrayCodeModeValidationSchema.parse(unwrapped);
             } else {
-              const aliasedParams = await resolveGroupArrayTableAndColumns(
-                adapter,
-                pre,
-              );
-              input = JsonGroupArrayPostPreprocessSchema.parse(
-                preprocessJsonGroupArrayInput(aliasedParams, true),
-              );
+              const pre = preprocessJsonGroupArrayInput(unwrapped, true);
+              if (typeof pre === "symbol") {
+                input = JsonGroupArrayCodeModeValidationSchema.parse(pre);
+              } else {
+                const aliasedParams = await resolveGroupArrayTableAndColumns(
+                  adapter,
+                  pre,
+                );
+                input =
+                  JsonGroupArrayCodeModeValidationSchema.parse(aliasedParams);
+              }
             }
           }
         } else {
-          const pre = preprocessJsonGroupArrayInput(params, false);
-          if (typeof pre === "symbol") {
-            input = JsonGroupArrayValidationSchema.parse(pre);
-          } else {
-            input = JsonGroupArrayPostPreprocessSchema.parse(pre);
-          }
+          input = JsonGroupArrayValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

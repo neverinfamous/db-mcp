@@ -23,7 +23,7 @@ import {
   JsonKeysCodeModeValidationSchema,
   JsonKeysSchema,
   JsonKeysValidationSchema,
-  JsonEachPostPreprocessSchema,
+  JsonEachCodeModeValidationSchema,
   JsonEachSchema,
   JsonEachValidationSchema,
   preprocessJsonKeysInput,
@@ -200,39 +200,42 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
       let input;
       try {
         if (isCodeMode) {
-          const unwrapped = unwrapCleanJsonTupleOrMap(
-            params,
-            "each",
-            unwrapJsonTupleOrMapParams,
-          );
-          if (typeof unwrapped === "symbol") {
-            input = JsonEachValidationSchema.parse(unwrapped);
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonEachCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
           } else {
-            const pre = preprocessJsonEachInput(unwrapped, true);
-            if (typeof pre === "symbol") {
-              input = JsonEachValidationSchema.parse(pre);
+            const unwrapped = unwrapCleanJsonTupleOrMap(
+              params,
+              "each",
+              unwrapJsonTupleOrMapParams,
+            );
+            if (typeof unwrapped === "symbol") {
+              input = JsonEachCodeModeValidationSchema.parse(unwrapped);
             } else {
-              let aliasedParams = await resolveAttachedSchemaPositionalShift(
-                adapter,
-                pre,
-                "path",
-              );
-              aliasedParams = await resolveDottedTableColumnParam(
-                adapter,
-                aliasedParams,
-              );
-              input = JsonEachPostPreprocessSchema.parse(
-                preprocessJsonEachInput(aliasedParams, true),
-              );
+              const pre = preprocessJsonEachInput(unwrapped, true);
+              if (typeof pre === "symbol") {
+                input = JsonEachCodeModeValidationSchema.parse(pre);
+              } else {
+                let aliasedParams = await resolveAttachedSchemaPositionalShift(
+                  adapter,
+                  pre,
+                  "path",
+                );
+                aliasedParams = await resolveDottedTableColumnParam(
+                  adapter,
+                  aliasedParams,
+                );
+                input = JsonEachCodeModeValidationSchema.parse(aliasedParams);
+              }
             }
           }
         } else {
-          const pre = preprocessJsonEachInput(params, false);
-          if (typeof pre === "symbol") {
-            input = JsonEachValidationSchema.parse(pre);
-          } else {
-            input = JsonEachPostPreprocessSchema.parse(pre);
-          }
+          input = JsonEachValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

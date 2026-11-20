@@ -127,9 +127,15 @@ export const hasDisallowedDirectJsonContainerInputs = (
   return false;
 };
 
-const isCleanWrappedSingleElement = (val: unknown): boolean => {
+const isCleanWrappedSingleElement = (
+  val: unknown,
+  seen = new WeakSet(),
+): boolean => {
   if (val === null || typeof val !== "object") {
     return true;
+  }
+  if (seen.has(val)) {
+    return false;
   }
   if (
     Object.getOwnPropertySymbols(val).length > 0 ||
@@ -146,7 +152,10 @@ const isCleanWrappedSingleElement = (val: unknown): boolean => {
     }
     const items = Array.isArray(val) ? val : Array.from(val);
     if (items.length === 1) {
-      return isCleanWrappedSingleElement(items[0]);
+      seen.add(val);
+      const ok = isCleanWrappedSingleElement(items[0], seen);
+      seen.delete(val);
+      return ok;
     }
     return true;
   }

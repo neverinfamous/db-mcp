@@ -20,12 +20,18 @@ import type { SqliteAdapter as SqliteAdapterType } from "../../../../../src/adap
 import type { RequestContext } from "../../../../../src/types/index.js";
 import {
   JsonEachSchema,
+  JsonEachDirectPostPreprocessSchema,
   JsonEachPostPreprocessSchema,
   JsonEachValidationSchema,
+  JsonEachCodeModeValidationSchema,
   JsonGroupArraySchema,
+  JsonGroupArrayDirectPostPreprocessSchema,
   JsonGroupArrayPostPreprocessSchema,
   JsonGroupArrayValidationSchema,
+  JsonGroupArrayCodeModeValidationSchema,
+  preprocessJsonEachDirectInput,
   preprocessJsonEachInput,
+  preprocessJsonGroupArrayDirectInput,
   preprocessJsonGroupArrayInput,
   unwrapCleanJsonTupleOrMap,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
@@ -403,6 +409,34 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
         offset: null,
       }).success,
     ).toBe(true);
+
+    // Registration schemas must reject Code Mode containers, string numbers/booleans, and BigInts without symbol leaks
+    for (const regReject of [
+      { schema: JsonEachSchema, input: { table: ["docs_tbl"], column: "doc" } },
+      { schema: JsonEachSchema, input: { table: "docs_tbl", column: "doc", path: ["$.a"] } },
+      { schema: JsonEachSchema, input: { table: "docs_tbl", column: "doc", limit: "5" } },
+      { schema: JsonEachSchema, input: { table: "docs_tbl", column: "doc", limit: {} } },
+      { schema: JsonEachSchema, input: { table: "docs_tbl", column: "doc", conditions: new Set() } },
+      { schema: JsonEachSchema, input: { table: "docs_tbl", column: "doc", conditions: new Map() } },
+      { schema: JsonGroupArraySchema, input: { table: ["events_tbl"], valueColumn: "user_id" } },
+      { schema: JsonGroupArraySchema, input: { table: "events_tbl", valueColumn: new Set(["user_id"]) } },
+      { schema: JsonGroupArraySchema, input: { table: "events_tbl", valueColumn: "user_id", allowExpressions: "0" } },
+      { schema: JsonGroupArraySchema, input: { table: "events_tbl", valueColumn: "user_id", allowExpressions: "yes" } },
+      { schema: JsonGroupArraySchema, input: { table: "events_tbl", valueColumn: "user_id", allowExpressions: {} } },
+      { schema: JsonGroupArraySchema, input: { table: "events_tbl", valueColumn: "user_id", limit: "5" } },
+      { schema: JsonGroupArraySchema, input: { table: "events_tbl", valueColumn: "user_id", limit: {} } },
+      { schema: JsonGroupArraySchema, input: { table: "events_tbl", valueColumn: "user_id", offset: 1n } },
+      { schema: JsonGroupArraySchema, input: { table: "events_tbl", valueColumn: "user_id", conditions: new Set() } },
+      { schema: JsonGroupArraySchema, input: { table: "events_tbl", valueColumn: "user_id", conditions: new Map() } },
+    ]) {
+      const regRes = regReject.schema.safeParse(regReject.input);
+      expect(regRes.success).toBe(false);
+      if (!regRes.success) {
+        expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+    }
   });
 
   it("preprocessors are idempotent, preserve _rawConditionMap, unpack option-conditions, coerce booleans/ints, and reject dirty containers", () => {
@@ -432,6 +466,53 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       limit: 5,
       offset: 1,
     });
+    expect(JsonEachCodeModeValidationSchema.parse(eachRaw)).toEqual({
+      table: "aux.docs",
+      column: "doc",
+      path: "$.nested",
+      limit: 5,
+      offset: 1,
+    });
+
+    const directEachRaw = {
+      tbl: "docs",
+      db: "aux",
+      col: "doc",
+      array_path: "  $.nested  ",
+      max_results: 5,
+      page_offset: -0,
+      where_clause: null,
+    };
+    const directEachOnce = preprocessJsonEachDirectInput(directEachRaw);
+    expect(preprocessJsonEachDirectInput(directEachOnce)).toEqual(directEachOnce);
+    expect(JsonEachDirectPostPreprocessSchema.parse(directEachOnce)).toEqual({
+      table: "aux.docs",
+      column: "doc",
+      path: "$.nested",
+      limit: 5,
+      offset: 0,
+    });
+    expect(JsonEachValidationSchema.parse(directEachRaw)).toEqual({
+      table: "aux.docs",
+      column: "doc",
+      path: "$.nested",
+      limit: 5,
+      offset: 0,
+    });
+    expect(
+      JsonEachValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        max_results: "5",
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonEachValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        page_offset: 1n,
+      }).success,
+    ).toBe(false);
 
     const eachSqlCond = JsonEachValidationSchema.parse({
       table: "docs",
@@ -451,7 +532,7 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       conditions: { col: "tags", jsonPath: "$.items" },
     });
     expect(
-      JsonEachPostPreprocessSchema.safeParse(directEachUnpacked).success,
+      JsonEachDirectPostPreprocessSchema.safeParse(directEachUnpacked).success,
     ).toBe(false);
 
     const eachUnpacked = preprocessJsonEachInput(
@@ -498,6 +579,14 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       limit: 15,
       offset: 2,
     });
+    expect(JsonGroupArrayCodeModeValidationSchema.parse(gaRaw)).toEqual({
+      table: "main.events_tbl",
+      valueColumn: "user_id",
+      groupByColumn: "event_type",
+      allowExpressions: true,
+      limit: 15,
+      offset: 2,
+    });
 
     const gaBlankSchema = preprocessJsonGroupArrayInput({
       table: "events_tbl",
@@ -513,13 +602,25 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       false,
     );
 
-    const gaDirectLiteral = preprocessJsonGroupArrayInput({
+    const gaDirectLiteral = preprocessJsonGroupArrayDirectInput({
       schema: "events_tbl",
       table: "main",
       col: "user_id",
-      allowExpressions: "0",
+      allowExpressions: false,
       offset: -0,
     });
+    expect(preprocessJsonGroupArrayDirectInput(gaDirectLiteral)).toEqual(
+      gaDirectLiteral,
+    );
+    expect(JsonGroupArrayDirectPostPreprocessSchema.parse(gaDirectLiteral)).toEqual(
+      {
+        table: "events_tbl.main",
+        valueColumn: "user_id",
+        allowExpressions: false,
+        limit: 100,
+        offset: 0,
+      },
+    );
     expect(JsonGroupArrayValidationSchema.parse(gaDirectLiteral)).toEqual({
       table: "events_tbl.main",
       valueColumn: "user_id",
@@ -527,6 +628,27 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       limit: 100,
       offset: 0,
     });
+    expect(
+      JsonGroupArrayValidationSchema.safeParse({
+        table: "events_tbl",
+        valueColumn: "user_id",
+        allowExpressions: "0",
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonGroupArrayValidationSchema.safeParse({
+        table: "events_tbl",
+        valueColumn: "user_id",
+        limit: "5",
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonGroupArrayValidationSchema.safeParse({
+        table: "events_tbl",
+        valueColumn: "user_id",
+        offset: 1n,
+      }).success,
+    ).toBe(false);
 
     const gaSwapped = preprocessJsonGroupArrayInput(
       {
@@ -545,13 +667,28 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       limit: 100,
       offset: 0,
     });
+    expect(
+      JsonGroupArrayCodeModeValidationSchema.parse({
+        schema: "events_tbl",
+        table: "main",
+        col: "user_id",
+        allowExpressions: "0",
+        offset: -0,
+      }),
+    ).toEqual({
+      table: "main.events_tbl",
+      valueColumn: "user_id",
+      allowExpressions: false,
+      limit: 100,
+      offset: 0,
+    });
 
     const directGaUnpacked = preprocessJsonGroupArrayInput({
       table: "events_tbl",
       conditions: { col: "user_id", groupBy: "event_type", topK: "3" },
     });
     expect(
-      JsonGroupArrayPostPreprocessSchema.safeParse(directGaUnpacked).success,
+      JsonGroupArrayDirectPostPreprocessSchema.safeParse(directGaUnpacked).success,
     ).toBe(false);
 
     const gaUnpacked = preprocessJsonGroupArrayInput(
@@ -571,11 +708,11 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
     });
 
     expect(
-      preprocessJsonEachInput({
+      JsonEachValidationSchema.safeParse({
         table: ["aux", "ext_docs"],
         column: "payload",
-      }),
-    ).toBe(INVALID_JSON_CORE_INPUT);
+      }).success,
+    ).toBe(false);
     expect(
       preprocessJsonEachInput(
         {
@@ -627,46 +764,236 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
       });
     }
 
+    // Leading WHERE normalization and blank canonical precedence
+    expect(
+      JsonEachValidationSchema.parse({
+        table: "docs_tbl",
+        column: "doc",
+        conditions: "WHERE id > 1",
+        whereClause: "WHERE id < 5",
+      }).whereClause,
+    ).toBe("(id < 5) AND (id > 1)");
+    expect(
+      JsonGroupArrayValidationSchema.parse({
+        table: "events_tbl",
+        valueColumn: "user_id",
+        conditions: "WHERE id > 1",
+        whereClause: "WHERE id < 5",
+      }).whereClause,
+    ).toBe("(id < 5) AND (id > 1)");
+
+    for (const blankEachOverride of [
+      { table: "   ", tableName: "docs_tbl", column: "doc" },
+      { table: "docs_tbl", schema: "   ", db: "main", column: "doc" },
+      { table: "docs_tbl", column: "   ", col: "doc" },
+      { table: "docs_tbl", column: "doc", conditions: [], filter: { id: 1 } },
+      { table: "docs_tbl", column: "doc", whereClause: "   ", where: "id = 1" },
+      { table: "docs_tbl", column: "doc", whereClause: "WHERE" },
+      { table: "docs_tbl", column: "doc", conditions: "WHERE" },
+      { table: "docs_tbl", column: "doc", conditions: "id > 1", whereClause: "   " },
+      { table: "docs_tbl", column: "doc", conditions: "   ", whereClause: "id < 5" },
+    ]) {
+      expect(JsonEachValidationSchema.safeParse(blankEachOverride).success).toBe(
+        false,
+      );
+    }
+
+    for (const blankGaOverride of [
+      { table: "   ", tableName: "events_tbl", valueColumn: "user_id" },
+      { table: "events_tbl", schema: "   ", db: "main", valueColumn: "user_id" },
+      { table: "events_tbl", valueColumn: "   ", col: "user_id" },
+      { table: "events_tbl", valueColumn: "user_id", groupByColumn: "   ", groupBy: "event_type" },
+      { table: "events_tbl", valueColumn: "user_id", conditions: [], filter: { id: 1 } },
+      { table: "events_tbl", valueColumn: "user_id", whereClause: "   ", where: "id = 1" },
+      { table: "events_tbl", valueColumn: "user_id", whereClause: "WHERE" },
+      { table: "events_tbl", valueColumn: "user_id", conditions: "WHERE" },
+      { table: "events_tbl", valueColumn: "user_id", conditions: "id > 1", whereClause: "   " },
+      { table: "events_tbl", valueColumn: "user_id", conditions: "   ", whereClause: "id < 5" },
+    ]) {
+      expect(
+        JsonGroupArrayValidationSchema.safeParse(blankGaOverride).success,
+      ).toBe(false);
+    }
+    expect(
+      JsonGroupArrayCodeModeValidationSchema.safeParse({
+        table: "events_tbl",
+        valueColumn: "user_id",
+        whereClause: "WHERE",
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonGroupArrayCodeModeValidationSchema.safeParse({
+        table: "events_tbl",
+        valueColumn: "user_id",
+        conditions: "WHERE",
+      }).success,
+    ).toBe(false);
+
     const sym = Symbol("extra");
     const dirtyArr = Object.assign(["events_tbl"], { extra: 1 });
     const dirtySet = Object.assign(new Set(["user_id"]), { extra: 1 });
     const dirtyMap = Object.assign(new Map([["id", 1]]), { [sym]: 1 });
     const protoObj = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+    const nonEnumProto = Object.defineProperty(
+      { table: "events_tbl", valueColumn: "user_id", column: "doc" },
+      "__proto__",
+      { value: {}, enumerable: false },
+    );
+    const nonEnumCtor = Object.defineProperty(
+      { table: "events_tbl", valueColumn: "user_id", column: "doc" },
+      "constructor",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumPrototype = Object.defineProperty(
+      { table: "events_tbl", valueColumn: "user_id", column: "doc" },
+      "prototype",
+      { value: 1, enumerable: false },
+    );
+    class CustomInput {
+      table = "events_tbl";
+      column = "doc";
+      valueColumn = "user_id";
+    }
+    const cyclicTop: Record<string, unknown> = {
+      table: "events_tbl",
+      column: "doc",
+      valueColumn: "user_id",
+    };
+    cyclicTop["extra"] = cyclicTop;
+    const cyclicCond: Record<string, unknown> = { id: 1 };
+    cyclicCond["self"] = cyclicCond;
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
 
     for (const bad of [
       null,
+      undefined,
       [],
       "events_tbl",
       new Date(),
       /rx/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new WeakSet(),
+      new Uint8Array([1]),
+      new Int32Array([1]),
+      new CustomInput(),
+      Object.create({ table: "events_tbl", valueColumn: "user_id" }),
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      cyclicTop,
       { [sym]: 1 },
+      { table: "events_tbl", valueColumn: "user_id", constructor: 1 },
+      { table: "events_tbl", valueColumn: "user_id", prototype: 1 },
       protoObj,
       { table: dirtyArr, valueColumn: "user_id" },
       { table: "events_tbl", valueColumn: dirtySet },
+      { table: "events_tbl", valueColumn: new Set(["user_id"]) },
       { table: "events_tbl", valueColumn: "user_id", conditions: dirtyMap },
+      { table: "events_tbl", valueColumn: "user_id", conditions: new Map([["id", 1]]) },
+      { table: "events_tbl", valueColumn: "user_id", conditions: new Set([{ column: "id", operator: "=", value: 1 }]) },
+      { table: "events_tbl", valueColumn: "user_id", conditions: cyclicCond },
+      { table: "events_tbl", valueColumn: "user_id", conditions: cyclicArr },
+      { table: "events_tbl", valueColumn: "user_id", conditions: new Array(2) },
+      { table: "events_tbl", valueColumn: "user_id", conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }] },
       { table: "events_tbl", valueColumn: "user_id", allowExpressions: {} },
       { table: "events_tbl", valueColumn: "user_id", limit: {} },
     ]) {
       expect(preprocessJsonGroupArrayInput(bad)).toBe(INVALID_JSON_CORE_INPUT);
-      expect(JsonGroupArrayValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
+      const res = JsonGroupArrayValidationSchema.safeParse(bad);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
     }
 
     for (const badEach of [
       null,
+      undefined,
       [],
+      "docs_tbl",
       new Date(),
+      /rx/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new WeakSet(),
+      new Uint8Array([1]),
+      new Int32Array([1]),
+      new CustomInput(),
+      Object.create({ table: "docs_tbl", column: "doc" }),
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      cyclicTop,
       protoObj,
       { [sym]: 1 },
+      { table: "docs_tbl", column: "doc", constructor: 1 },
+      { table: "docs_tbl", column: "doc", prototype: 1 },
       { table: dirtyArr, column: "doc" },
+      { table: "docs_tbl", column: new Set(["doc"]) },
       { table: "docs_tbl", column: "doc", path: dirtySet },
+      { table: "docs_tbl", column: "doc", conditions: dirtyMap },
+      { table: "docs_tbl", column: "doc", conditions: new Map([["id", 1]]) },
+      { table: "docs_tbl", column: "doc", conditions: new Set([{ column: "id", operator: "=", value: 1 }]) },
+      { table: "docs_tbl", column: "doc", conditions: cyclicCond },
+      { table: "docs_tbl", column: "doc", conditions: cyclicArr },
+      { table: "docs_tbl", column: "doc", conditions: new Array(2) },
+      { table: "docs_tbl", column: "doc", conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }] },
     ]) {
       expect(preprocessJsonEachInput(badEach)).toBe(INVALID_JSON_CORE_INPUT);
-      expect(JsonEachValidationSchema.safeParse(badEach).success).toBe(false);
+      const res = JsonEachValidationSchema.safeParse(badEach);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+    }
+
+    for (const badEachCleanArr of [
+      { table: ["docs_tbl"], column: "doc" },
+      { table: "docs_tbl", column: "doc", path: ["$.nested"] },
+      { table: "docs_tbl", column: "doc", limit: "5" },
+      { table: "docs_tbl", column: "doc", offset: "1" },
+    ]) {
+      const res = JsonEachValidationSchema.safeParse(badEachCleanArr);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+    }
+
+    // Code Mode validation must also reject cycles and nested forbidden keys cleanly without symbol leaks
+    for (const badCm of [
+      cyclicTop,
+      cyclicArr,
+      { table: "events_tbl", valueColumn: "user_id", column: "doc", conditions: cyclicCond },
+      { table: "events_tbl", valueColumn: "user_id", column: "doc", conditions: cyclicArr },
+      { table: "events_tbl", valueColumn: "user_id", column: "doc", conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }] },
+    ]) {
+      const eachCmRes = JsonEachCodeModeValidationSchema.safeParse(badCm);
+      expect(eachCmRes.success).toBe(false);
+      if (!eachCmRes.success) {
+        expect(eachCmRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+      const gaCmRes = JsonGroupArrayCodeModeValidationSchema.safeParse(badCm);
+      expect(gaCmRes.success).toBe(false);
+      if (!gaCmRes.success) {
+        expect(gaCmRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
     }
 
     for (const badGaValues of [
+      { table: ["events_tbl"], valueColumn: "user_id" },
       { table: "events_tbl", valueColumn: "user_id", conditions: [] },
       { table: "events_tbl", valueColumn: "user_id", whereClause: "   " },
       { table: "events_tbl", valueColumn: "user_id", groupByColumn: "   " },
@@ -693,6 +1020,7 @@ describe("Dual-schema MCP registration contracts (each & group_array)", () => {
     for (const badTuple of [
       [],
       new Set(),
+      cyclicArr,
       Object.assign(["docs_tbl", "doc"], { extra: 1 }),
       { table: Object.assign(new Set(["docs_tbl", "doc"]), { extra: 1 }) },
       Object.assign(new Map([["table", "docs_tbl"]]), { [sym]: 1 }),
@@ -840,7 +1168,7 @@ describe.each(["native", "wasm"] as const)(
               field: "tags",
               array_path: "$[#-1]",
               whereClause: "id = 2",
-              limit: "2",
+              limit: 2,
               offset: 0,
             },
           }),
@@ -1375,6 +1703,79 @@ describe.each(["native", "wasm"] as const)(
             },
             code: "VALIDATION_ERROR",
           },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", path: '["$.nested"]' },
+            code: "INVALID_JSON_PATH",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", limit: "2" },
+            code: "VALIDATION_ERROR",
+            wireTypeMismatch: true,
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", whereClause: "WHERE" },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: { table: "docs_tbl", column: "doc", conditions: "WHERE" },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_each" as const,
+            args: {
+              table: "docs_tbl",
+              column: "doc",
+              conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: { table: "events_tbl", valueColumn: "user_id", limit: "5" },
+            code: "VALIDATION_ERROR",
+            wireTypeMismatch: true,
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "events_tbl",
+              valueColumn: "user_id",
+              allowExpressions: "0",
+            },
+            code: "VALIDATION_ERROR",
+            wireTypeMismatch: true,
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "events_tbl",
+              valueColumn: "user_id",
+              whereClause: "WHERE",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "events_tbl",
+              valueColumn: "user_id",
+              conditions: "WHERE",
+            },
+            code: "VALIDATION_ERROR",
+          },
+          {
+            tool: "sqlite_json_group_array" as const,
+            args: {
+              table: "events_tbl",
+              valueColumn: "user_id",
+              conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
+            },
+            code: "VALIDATION_ERROR",
+          },
         ];
 
         for (const tc of negativeCases) {
@@ -1385,6 +1786,7 @@ describe.each(["native", "wasm"] as const)(
           const res = extractToolPayload(callRes);
           expect(res["success"], `${tc.tool} ${tc.code}`).toBe(false);
           expect(res["code"], `${tc.tool} expected ${tc.code}`).toBe(tc.code);
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
           if ("wireTypeMismatch" in tc && tc.wireTypeMismatch) {
             expect(callRes.isError, `${tc.tool} wire type mismatch`).toBe(true);
           } else {
@@ -1710,6 +2112,57 @@ describe.each(["native", "wasm"] as const)(
           rowCount: 1,
           rows: [{ grp: "A", array_result: [1, 2] }],
         });
+
+        const cmEachCoerced = await api.json.each({
+          tbl: "docs_tbl",
+          field: "tags",
+          array_path: '["$[#-1]"]',
+          whereClause: "id = 2",
+          limit: "2",
+          offset: 0n,
+        });
+        expect(cmEachCoerced).toEqual({
+          success: true,
+          rowCount: 1,
+          elements: [{ row_id: 2, key: null, value: "gamma", type: "text" }],
+        });
+
+        const cmGaCoerced = await api.json.groupArray({
+          table: "events_tbl",
+          valueColumn: "user_id",
+          groupByColumn: "event_type",
+          allowExpressions: "0",
+          limit: "1",
+          offset: 0n,
+        });
+        expect(cmGaCoerced).toMatchObject({
+          success: true,
+          rowCount: 1,
+          rows: [{ event_type: "click", array_result: [10] }],
+        });
+
+        if (eachTool && gaTool) {
+          for (const badDirectObj of [
+            { table: "docs_tbl", column: "doc", constructor: 1 },
+            { table: "docs_tbl", column: "doc", conditions: [{ column: "id", operator: "=", value: { prototype: 1 } }] },
+            new Date(),
+          ]) {
+            const eachDirectErr = (await eachTool.handler(badDirectObj, ctx)) as Record<string, unknown>;
+            expect(eachDirectErr["success"]).toBe(false);
+            expect(eachDirectErr["code"]).toBe("VALIDATION_ERROR");
+            expect(String(eachDirectErr["error"] ?? "")).not.toMatch(/received symbol/i);
+
+            const gaDirectErr = (await gaTool.handler(
+              badDirectObj instanceof Date
+                ? badDirectObj
+                : { ...badDirectObj, valueColumn: "user_id" },
+              ctx,
+            )) as Record<string, unknown>;
+            expect(gaDirectErr["success"]).toBe(false);
+            expect(gaDirectErr["code"]).toBe("VALIDATION_ERROR");
+            expect(String(gaDirectErr["error"] ?? "")).not.toMatch(/received symbol/i);
+          }
+        }
       } finally {
         await pair.close();
         await cleanup();

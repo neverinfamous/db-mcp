@@ -67,17 +67,17 @@ export const extractOffsetFieldSchema = z.preprocess(
   z.number().int().min(0).optional(),
 );
 
-const directExtractStringRegField = z.preprocess(
+export const directExtractStringRegField = z.preprocess(
   directJsonNullToUndefined,
   z.string().optional(),
 );
 
-const directExtractNumberRegField = z.preprocess(
+export const directExtractNumberRegField = z.preprocess(
   directJsonNumberReg,
   z.number().optional(),
 );
 
-const directExtractConditionsRegField = z.preprocess(
+export const directExtractConditionsRegField = z.preprocess(
   coerceDirectJsonConditionsReg,
   z.union([z.array(WhereConditionSchema), z.string()]).optional(),
 );
@@ -221,17 +221,20 @@ export const sharedJsonReadFilterAndPageFields =
     extractOffsetRegFieldSchema,
   );
 
-const sharedDirectJsonReadBaseFields = {
-  ...sharedDirectJsonTableAndColumnRegistrationFields,
-  ...buildFilterAndPageFieldsWithSchema(
+export const sharedDirectJsonFilterAndPageFields =
+  buildFilterAndPageFieldsWithSchema(
     directExtractConditionsRegField,
     directExtractStringRegField,
     directExtractNumberRegField,
     directExtractNumberRegField,
-  ),
+  );
+
+const sharedDirectJsonReadBaseFields = {
+  ...sharedDirectJsonTableAndColumnRegistrationFields,
+  ...sharedDirectJsonFilterAndPageFields,
 };
 
-const buildDirectJsonReadFields = (
+export const buildDirectJsonReadFields = (
   pathDescription: string,
   pathAliasLabel: string,
 ): typeof sharedDirectJsonReadBaseFields &
