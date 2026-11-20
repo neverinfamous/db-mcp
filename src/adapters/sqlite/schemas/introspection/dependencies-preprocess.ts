@@ -221,7 +221,7 @@ export const isMappableIntrospectionContainer = (val: unknown): boolean => {
     (val instanceof Map ||
       Object.prototype.toString.call(val) === "[object Map]")
   ) {
-    return !hasExtraContainerProperties(val, false);
+    return !hasExtraContainerProperties(val, false) && !hasForbiddenOwnKeys(val);
   }
   return false;
 };

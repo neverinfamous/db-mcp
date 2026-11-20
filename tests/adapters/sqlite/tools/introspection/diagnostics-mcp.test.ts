@@ -524,7 +524,30 @@ describe("Introspection Diagnostics MCP Contract (Native)", () => {
       );
       expect(payload["success"]).toBe(false);
       expect(payload["code"]).toBe("VALIDATION_ERROR");
+      expect(String(payload["error"] ?? "")).not.toMatch(/received symbol/i);
     }
+
+    const blankTableErr = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_index_audit",
+        arguments: { table: "   " },
+      }),
+    );
+    expect(blankTableErr["success"]).toBe(false);
+    expect(blankTableErr["error"]).toBe(
+      "table: Invalid input: cannot be empty string",
+    );
+
+    const blankSchemaErr = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_index_audit",
+        arguments: { schema: "" },
+      }),
+    );
+    expect(blankSchemaErr["success"]).toBe(false);
+    expect(blankSchemaErr["error"]).toBe(
+      "schema: Invalid input: cannot be empty string",
+    );
 
     // Direct MCP rejects severity/schema/SQL-in-table fallbacks and swapped (schema, table)
     for (const [args, expectedCode] of [
@@ -568,7 +591,7 @@ describe("Introspection Diagnostics MCP Contract (Native)", () => {
       expect(payload["code"]).toBe("VALIDATION_ERROR");
     }
 
-    // Direct MCP rejects dirty objects, containers, Symbols, __proto__, BigInt, and non-finite numbers
+    // Direct MCP rejects dirty objects, containers, Symbols, __proto__, BigInt, and non-finite numbers without symbol leaks
     const symObj: Record<PropertyKey, unknown> = {
       sql: "SELECT 1",
       [Symbol("dirty")]: true,
@@ -578,10 +601,29 @@ describe("Introspection Diagnostics MCP Contract (Native)", () => {
       value: { polluted: true },
       enumerable: true,
     });
+    const ctorObj: Record<string, unknown> = { sql: "SELECT 1" };
+    Object.defineProperty(ctorObj, "constructor", {
+      value: "dirty",
+      enumerable: false,
+    });
+    const prototypeObj: Record<string, unknown> = { sql: "SELECT 1" };
+    Object.defineProperty(prototypeObj, "prototype", {
+      value: "dirty",
+      enumerable: false,
+    });
     const dirtyArr: unknown[] = [1];
     Object.defineProperty(dirtyArr, "extra", { value: true, enumerable: true });
+    const dirtyCtorArr: unknown[] = ["SELECT 1"];
+    Object.defineProperty(dirtyCtorArr, "constructor", {
+      value: "dirty",
+      enumerable: false,
+    });
     const cyclicArr: unknown[] = [];
     cyclicArr.push(cyclicArr);
+    const selfCyclicPlan: Record<string, unknown> = { sql: "SELECT 1" };
+    selfCyclicPlan["parameters"] = selfCyclicPlan;
+    const selfCyclicAudit: Record<string, unknown> = { table: "orders" };
+    selfCyclicAudit["extra"] = selfCyclicAudit;
 
     for (const dirtyPlanInput of [
       null,
@@ -590,20 +632,32 @@ describe("Introspection Diagnostics MCP Contract (Native)", () => {
       new Set(["SELECT 1"]),
       new Map([["sql", "SELECT 1"]]),
       new Date(),
+      new RegExp("a"),
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2, 3]),
+      new WeakSet(),
       { sql: "SELECT 1", parameters: new Set([1]) },
       { sql: "SELECT 1", parameters: new Map([["id", 1]]) },
+      { sql: "SELECT 1", parameters: [new Date()] },
       { sql: "SELECT 1", parameters: [1n] },
       { sql: "SELECT 1", parameters: [Number.NaN] },
+      { sql: "SELECT 1", parameters: [Number.POSITIVE_INFINITY] },
       { sql: "SELECT 1", parameters: dirtyArr },
+      { sql: "SELECT 1", parameters: dirtyCtorArr },
       { sql: "SELECT 1", parameters: cyclicArr },
+      selfCyclicPlan,
       symObj,
       protoObj,
+      ctorObj,
+      prototypeObj,
     ]) {
       const err = (await directTools.get("sqlite_query_plan")?.(
         dirtyPlanInput,
       )) as Record<string, unknown>;
       expect(err["success"]).toBe(false);
       expect(err["code"]).toBe("VALIDATION_ERROR");
+      expect(String(err["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     for (const dirtyAuditInput of [
@@ -613,35 +667,65 @@ describe("Introspection Diagnostics MCP Contract (Native)", () => {
       new Set(["orders"]),
       new Map([["table", "orders"]]),
       new Date(),
+      new RegExp("a"),
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2, 3]),
+      new WeakSet(),
+      { queriesToAnalyze: { sql: "SELECT 1" } },
       { queriesToAnalyze: new Set(["SELECT 1"]) },
+      { queriesToAnalyze: dirtyCtorArr },
       { queriesToAnalyze: [{ sql: "SELECT 1", parameters: new Set([1]) }] },
+      { queriesToAnalyze: [{ sql: "SELECT 1", parameters: dirtyCtorArr }] },
       { queriesToAnalyze: [{ sql: "SELECT 1", parameters: [1n] }] },
+      { queriesToAnalyze: [{ sql: "SELECT 1", parameters: [new Date()] }] },
       { table: "orders", extra: 1n },
+      selfCyclicAudit,
       symObj,
       protoObj,
+      ctorObj,
+      prototypeObj,
     ]) {
       const err = (await directTools.get("sqlite_index_audit")?.(
         dirtyAuditInput,
       )) as Record<string, unknown>;
       expect(err["success"]).toBe(false);
       expect(err["code"]).toBe("VALIDATION_ERROR");
+      expect(String(err["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
-    // Dirty Map rejected in Code Mode too
+    // Dirty containers rejected in Code Mode too without symbol leaks
     const dirtyMap = new Map<string, unknown>([["sql", "SELECT 1"]]);
     Object.defineProperty(dirtyMap, "extra", { value: 1, enumerable: true });
-    for (const badCmInput of [new Date(), dirtyMap]) {
+    const dirtyCtorMap = new Map<string, unknown>([["sql", "SELECT 1"]]);
+    Object.defineProperty(dirtyCtorMap, "constructor", {
+      value: "dirty",
+      enumerable: false,
+    });
+    for (const badCmInput of [
+      null,
+      new Date(),
+      new URL("https://example.com"),
+      dirtyMap,
+      dirtyCtorMap,
+      { sql: "SELECT 1", parameters: new Date() },
+      { queriesToAnalyze: [dirtyMap] },
+      { queriesToAnalyze: dirtyCtorArr },
+      { table: dirtyCtorArr },
+    ]) {
       const cmAuditErr = (await codeModeTools.get("sqlite_index_audit")?.(
         badCmInput,
       )) as Record<string, unknown>;
       expect(cmAuditErr["success"]).toBe(false);
       expect(cmAuditErr["code"]).toBe("VALIDATION_ERROR");
+      expect(String(cmAuditErr["error"] ?? "")).not.toMatch(/received symbol/i);
 
       const cmPlanErr = (await codeModeTools.get("sqlite_query_plan")?.(
         badCmInput,
       )) as Record<string, unknown>;
       expect(cmPlanErr["success"]).toBe(false);
       expect(cmPlanErr["code"]).toBe("VALIDATION_ERROR");
+      expect(String(cmPlanErr["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     // Code Mode handler + createSqliteApi parity

@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { coerceBoolean } from "./risks-and-storage.js";
 import {
+  INVALID_PERFORMANCE_DIRECT_INPUT,
   directPerformanceNullToUndefined,
   preprocessIndexAuditDirectInput,
   preprocessQueryPlanDirectInput,
@@ -136,36 +138,45 @@ export const QueryPlanDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_query_plan`. */
-export const QueryPlanValidationSchema = z.preprocess(
+export const QueryPlanValidationSchema = buildValidatedPreprocessSchema(
   preprocessQueryPlanDirectInput,
+  INVALID_PERFORMANCE_DIRECT_INPUT,
   QueryPlanDirectPostPreprocessSchema,
+);
+
+const codeModeBindParamsSchema = buildValidatedPreprocessSchema(
+  coerceCodeModeBindParams,
+  INVALID_PERFORMANCE_DIRECT_INPUT,
+  z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional(),
+);
+
+const codeModeSingleStringSchema = buildValidatedPreprocessSchema(
+  coerceCodeModeSingleString,
+  INVALID_PERFORMANCE_DIRECT_INPUT,
+  z.string().optional(),
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_query_plan`. */
 export const QueryPlanPostPreprocessSchema = z
   .object({
-    sql: z
-      .preprocess(coerceCodeModeSingleString, z.string().optional())
+    sql: codeModeSingleStringSchema
+      .optional()
       .describe(
         "SQL query to analyze (SELECT/WITH/UPDATE/DELETE/INSERT/REPLACE/VALUES)",
       ),
-    query: z
-      .preprocess(coerceCodeModeSingleString, z.string().optional())
+    query: codeModeSingleStringSchema
+      .optional()
       .describe("Legacy alias for sql"),
-    parameters: z
-      .preprocess(
-        coerceCodeModeBindParams,
-        z
-          .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-          .optional(),
-      )
+    parameters: codeModeBindParamsSchema
+      .optional()
       .describe("Optional parameters to bind to the query"),
   })
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_query_plan`. */
-export const QueryPlanCodeModeValidationSchema = z.preprocess(
+export const QueryPlanCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessPerformanceCodeModeContainer,
+  INVALID_PERFORMANCE_DIRECT_INPUT,
   QueryPlanPostPreprocessSchema,
 );
 
@@ -241,13 +252,13 @@ export const IndexAuditDirectPostPreprocessSchema = z
     table: z
       .string()
       .trim()
-      .min(1, "table: Invalid input: cannot be empty string")
+      .min(1, "Invalid input: cannot be empty string")
       .optional()
       .describe("Optional table name to audit (default: all tables)"),
     schema: z
       .string()
       .trim()
-      .min(1, "schema: Invalid input: cannot be empty string")
+      .min(1, "Invalid input: cannot be empty string")
       .optional()
       .describe("Optional database schema name (default: 'main')"),
     excludeSystemTables: z
@@ -295,19 +306,41 @@ export const IndexAuditDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_index_audit`. */
-export const IndexAuditValidationSchema = z.preprocess(
+export const IndexAuditValidationSchema = buildValidatedPreprocessSchema(
   preprocessIndexAuditDirectInput,
+  INVALID_PERFORMANCE_DIRECT_INPUT,
   IndexAuditDirectPostPreprocessSchema,
+);
+
+const codeModeQueriesToAnalyzeSchema = buildValidatedPreprocessSchema(
+  coerceCodeModeQueriesToAnalyze,
+  INVALID_PERFORMANCE_DIRECT_INPUT,
+  z
+    .array(
+      z.union([
+        z.string(),
+        z
+          .object({
+            sql: z.string().describe("The SQL query string to analyze"),
+            parameters: codeModeBindParamsSchema
+              .optional()
+              .describe("Optional parameters to bind to the query"),
+          })
+          .strict(),
+      ]),
+    )
+    .max(50, "Maximum 50 queries can be analyzed at once")
+    .optional(),
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_index_audit`. */
 export const IndexAuditPostPreprocessSchema = z
   .object({
-    table: z
-      .preprocess(coerceCodeModeSingleString, z.string().optional())
+    table: codeModeSingleStringSchema
+      .optional()
       .describe("Optional table name to audit (default: all tables)"),
-    schema: z
-      .preprocess(coerceCodeModeSingleString, z.string().optional())
+    schema: codeModeSingleStringSchema
+      .optional()
       .describe("Optional database schema name (default: 'main')"),
     excludeSystemTables: z
       .preprocess(coerceBoolean, z.boolean().optional())
@@ -327,34 +360,8 @@ export const IndexAuditPostPreprocessSchema = z
       .describe(
         "Analyze queriesToAnalyze to recommend composite/partial indexes",
       ),
-    queriesToAnalyze: z
-      .preprocess(
-        coerceCodeModeQueriesToAnalyze,
-        z
-          .array(
-            z.union([
-              z.string(),
-              z
-                .object({
-                  sql: z.string().describe("The SQL query string to analyze"),
-                  parameters: z
-                    .preprocess(
-                      coerceCodeModeBindParams,
-                      z
-                        .union([
-                          z.array(z.unknown()),
-                          z.record(z.string(), z.unknown()),
-                        ])
-                        .optional(),
-                    )
-                    .describe("Optional parameters to bind to the query"),
-                })
-                .strict(),
-            ]),
-          )
-          .max(50, "Maximum 50 queries can be analyzed at once")
-          .optional(),
-      )
+    queriesToAnalyze: codeModeQueriesToAnalyzeSchema
+      .optional()
       .describe(
         "Queries to analyze using EXPLAIN QUERY PLAN (used if recommendComposite is true, max 50). Can be string or {sql, parameters}.",
       ),
@@ -362,10 +369,12 @@ export const IndexAuditPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_index_audit`. */
-export const IndexAuditCodeModeValidationSchema = z.preprocess(
-  preprocessPerformanceCodeModeContainer,
-  IndexAuditPostPreprocessSchema,
-);
+export const IndexAuditCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessPerformanceCodeModeContainer,
+    INVALID_PERFORMANCE_DIRECT_INPUT,
+    IndexAuditPostPreprocessSchema,
+  );
 
 export type IndexAuditInput = z.infer<typeof IndexAuditSchema>;
 

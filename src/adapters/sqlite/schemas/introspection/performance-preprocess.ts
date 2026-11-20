@@ -52,7 +52,10 @@ const isMapLike = (val: unknown): val is object & Iterable<unknown> =>
     Object.prototype.toString.call(val) === "[object Map]");
 
 const extractCleanMapRecord = (mapVal: object & Iterable<unknown>): unknown => {
-  if (hasExtraContainerProperties(mapVal, false)) {
+  if (
+    hasExtraContainerProperties(mapVal, false) ||
+    hasForbiddenPerformanceOwnKeys(mapVal)
+  ) {
     return INVALID_PERFORMANCE_DIRECT_INPUT;
   }
   const clean: Record<string, unknown> = {};
@@ -116,7 +119,10 @@ export const preprocessPerformanceCodeModeContainer = (
 export const coerceCodeModeBindParams = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (isSetLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
+    if (
+      hasExtraContainerProperties(val, false) ||
+      hasForbiddenPerformanceOwnKeys(val)
+    ) {
       return INVALID_PERFORMANCE_DIRECT_INPUT;
     }
     return Array.from(val);
@@ -125,7 +131,10 @@ export const coerceCodeModeBindParams = (val: unknown): unknown => {
     return extractCleanMapRecord(val);
   }
   if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
+    if (
+      hasExtraContainerProperties(val, true) ||
+      hasForbiddenPerformanceOwnKeys(val)
+    ) {
       return INVALID_PERFORMANCE_DIRECT_INPUT;
     }
     return val;
@@ -137,7 +146,10 @@ export const coerceCodeModeBindParams = (val: unknown): unknown => {
     !(val instanceof Uint8Array) &&
     isIterableObject(val)
   ) {
-    if (hasExtraContainerProperties(val, true)) {
+    if (
+      hasExtraContainerProperties(val, true) ||
+      hasForbiddenPerformanceOwnKeys(val)
+    ) {
       return INVALID_PERFORMANCE_DIRECT_INPUT;
     }
     return Array.from(val);
@@ -180,11 +192,24 @@ export const coerceCodeModeBindParams = (val: unknown): unknown => {
 /** Code Mode unwrapper for 1-element string containers (`[str]` or `Set([str])`) and `null` -> `undefined`. */
 export const coerceCodeModeSingleString = (val: unknown): unknown => {
   if (val === null) return undefined;
-  const arr = Array.isArray(val)
-    ? val
-    : isSetLike(val)
-      ? Array.from(val)
-      : undefined;
+  let arr: unknown[] | undefined;
+  if (Array.isArray(val)) {
+    if (
+      hasExtraContainerProperties(val, true) ||
+      hasForbiddenPerformanceOwnKeys(val)
+    ) {
+      return INVALID_PERFORMANCE_DIRECT_INPUT;
+    }
+    arr = val;
+  } else if (isSetLike(val)) {
+    if (
+      hasExtraContainerProperties(val, false) ||
+      hasForbiddenPerformanceOwnKeys(val)
+    ) {
+      return INVALID_PERFORMANCE_DIRECT_INPUT;
+    }
+    arr = Array.from(val);
+  }
   return arr?.length === 1 && typeof arr[0] === "string" ? arr[0] : val;
 };
 
@@ -228,7 +253,17 @@ const coerceCodeModeQueryItem = (item: unknown): unknown => {
       if (!isPlainZeroArgObject(item) || hasForbiddenPerformanceOwnKeys(item)) {
         return INVALID_PERFORMANCE_DIRECT_INPUT;
       }
-      obj = { ...item };
+      obj = {};
+      for (const [k, v] of Object.entries(item)) {
+        if (
+          FORBIDDEN_PERFORMANCE_OWN_KEYS.has(k) ||
+          typeof v === "symbol" ||
+          typeof v === "function"
+        ) {
+          return INVALID_PERFORMANCE_DIRECT_INPUT;
+        }
+        defineCleanProperty(obj, k, v);
+      }
     } else {
       return item;
     }
@@ -269,7 +304,9 @@ const coerceCodeModeQueryItem = (item: unknown): unknown => {
   return item;
 };
 
-const unwrapCodeModeQueryItems = (items: readonly unknown[]): unknown[] => {
+const unwrapCodeModeQueryItems = (
+  items: readonly unknown[],
+): unknown[] | typeof INVALID_PERFORMANCE_DIRECT_INPUT => {
   const out: unknown[] = [];
   for (const item of items) {
     if (typeof item === "string") {
@@ -278,7 +315,11 @@ const unwrapCodeModeQueryItems = (items: readonly unknown[]): unknown[] => {
         try {
           const parsed: unknown = JSON.parse(trimmed);
           if (Array.isArray(parsed)) {
-            out.push(...unwrapCodeModeQueryItems(parsed));
+            const nested = unwrapCodeModeQueryItems(parsed);
+            if (nested === INVALID_PERFORMANCE_DIRECT_INPUT) {
+              return INVALID_PERFORMANCE_DIRECT_INPUT;
+            }
+            out.push(...nested);
             continue;
           }
         } catch {
@@ -286,13 +327,37 @@ const unwrapCodeModeQueryItems = (items: readonly unknown[]): unknown[] => {
         }
       }
     } else if (Array.isArray(item)) {
-      out.push(...unwrapCodeModeQueryItems(item));
+      if (
+        hasExtraContainerProperties(item, true) ||
+        hasForbiddenPerformanceOwnKeys(item)
+      ) {
+        return INVALID_PERFORMANCE_DIRECT_INPUT;
+      }
+      const nested = unwrapCodeModeQueryItems(item);
+      if (nested === INVALID_PERFORMANCE_DIRECT_INPUT) {
+        return INVALID_PERFORMANCE_DIRECT_INPUT;
+      }
+      out.push(...nested);
       continue;
     } else if (isSetLike(item)) {
-      out.push(...unwrapCodeModeQueryItems(Array.from(item)));
+      if (
+        hasExtraContainerProperties(item, false) ||
+        hasForbiddenPerformanceOwnKeys(item)
+      ) {
+        return INVALID_PERFORMANCE_DIRECT_INPUT;
+      }
+      const nested = unwrapCodeModeQueryItems(Array.from(item));
+      if (nested === INVALID_PERFORMANCE_DIRECT_INPUT) {
+        return INVALID_PERFORMANCE_DIRECT_INPUT;
+      }
+      out.push(...nested);
       continue;
     }
-    out.push(coerceCodeModeQueryItem(item));
+    const coercedItem = coerceCodeModeQueryItem(item);
+    if (coercedItem === INVALID_PERFORMANCE_DIRECT_INPUT) {
+      return INVALID_PERFORMANCE_DIRECT_INPUT;
+    }
+    out.push(coercedItem);
   }
   return out;
 };
@@ -302,16 +367,25 @@ export const coerceCodeModeQueriesToAnalyze = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") return unwrapCodeModeQueryItems([val]);
   if (isSetLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
+    if (
+      hasExtraContainerProperties(val, false) ||
+      hasForbiddenPerformanceOwnKeys(val)
+    ) {
       return INVALID_PERFORMANCE_DIRECT_INPUT;
     }
     return unwrapCodeModeQueryItems(Array.from(val));
   }
   if (typeof val === "object" && !Array.isArray(val)) {
-    return [coerceCodeModeQueryItem(val)];
+    const coerced = coerceCodeModeQueryItem(val);
+    return coerced === INVALID_PERFORMANCE_DIRECT_INPUT
+      ? INVALID_PERFORMANCE_DIRECT_INPUT
+      : [coerced];
   }
   if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
+    if (
+      hasExtraContainerProperties(val, true) ||
+      hasForbiddenPerformanceOwnKeys(val)
+    ) {
       return INVALID_PERFORMANCE_DIRECT_INPUT;
     }
     return unwrapCodeModeQueryItems(val);
