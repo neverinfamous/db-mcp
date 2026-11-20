@@ -6,15 +6,16 @@
 
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
+  INVALID_JSON_CORE_INPUT,
+  JsonStorageInfoCodeModeValidationSchema,
   JsonStorageInfoOutputSchema,
-  JsonStorageInfoPostPreprocessSchema,
   JsonStorageInfoSchema,
   JsonStorageInfoValidationSchema,
   prepareJsonStorageInfoForShift,
-  preprocessJsonStorageInfoInput,
   unwrapCleanJsonTupleOrMap,
   type JsonStorageInfoInput,
 } from "../../schemas/json.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -56,40 +57,44 @@ export function createJsonStorageInfoTool(
       let input: JsonStorageInfoInput;
       try {
         if (isCodeMode) {
-          const unwrapped = unwrapCleanJsonTupleOrMap(
-            params,
-            "storageInfo",
-            unwrapJsonTupleOrMapParams,
-          );
-          if (typeof unwrapped === "symbol") {
-            input = JsonStorageInfoValidationSchema.parse(unwrapped);
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonStorageInfoCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
           } else {
-            const pre = prepareJsonStorageInfoForShift(unwrapped, true);
-            if (typeof pre === "symbol") {
-              input = JsonStorageInfoValidationSchema.parse(pre);
+            const unwrapped = unwrapCleanJsonTupleOrMap(
+              params,
+              "storageInfo",
+              unwrapJsonTupleOrMapParams,
+            );
+            if (typeof unwrapped === "symbol") {
+              input = JsonStorageInfoCodeModeValidationSchema.parse(unwrapped);
             } else {
-              const shifted = await resolveAttachedSchemaPositionalShift(
-                adapter,
-                pre,
-                "sampleSize",
-              );
-              const aliasedParams = await resolveDottedTableColumnParam(
-                adapter,
-                shifted,
-                "sampleSize",
-              );
-              input = JsonStorageInfoPostPreprocessSchema.parse(
-                preprocessJsonStorageInfoInput(aliasedParams, true),
-              );
+              const pre = prepareJsonStorageInfoForShift(unwrapped, true);
+              if (typeof pre === "symbol") {
+                input = JsonStorageInfoCodeModeValidationSchema.parse(pre);
+              } else {
+                const shifted = await resolveAttachedSchemaPositionalShift(
+                  adapter,
+                  pre,
+                  "sampleSize",
+                );
+                const aliasedParams = await resolveDottedTableColumnParam(
+                  adapter,
+                  shifted,
+                  "sampleSize",
+                );
+                input =
+                  JsonStorageInfoCodeModeValidationSchema.parse(aliasedParams);
+              }
             }
           }
         } else {
-          const pre = preprocessJsonStorageInfoInput(params, false);
-          if (typeof pre === "symbol") {
-            input = JsonStorageInfoValidationSchema.parse(pre);
-          } else {
-            input = JsonStorageInfoPostPreprocessSchema.parse(pre);
-          }
+          input = JsonStorageInfoValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

@@ -6,15 +6,16 @@
 
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
+  INVALID_JSON_CORE_INPUT,
+  JsonbConvertCodeModeValidationSchema,
   JsonbConvertOutputSchema,
-  JsonbConvertPostPreprocessSchema,
   JsonbConvertSchema,
   JsonbConvertValidationSchema,
   prepareJsonbConvertForShift,
-  preprocessJsonbConvertInput,
   unwrapCleanJsonTupleOrMap,
   type JsonbConvertInput,
 } from "../../schemas/json.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -59,40 +60,44 @@ export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
       let input: JsonbConvertInput;
       try {
         if (isCodeMode) {
-          const unwrapped = unwrapCleanJsonTupleOrMap(
-            params,
-            "jsonbConvert",
-            unwrapJsonTupleOrMapParams,
-          );
-          if (typeof unwrapped === "symbol") {
-            input = JsonbConvertValidationSchema.parse(unwrapped);
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonbConvertCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
           } else {
-            const pre = prepareJsonbConvertForShift(unwrapped, true);
-            if (typeof pre === "symbol") {
-              input = JsonbConvertValidationSchema.parse(pre);
+            const unwrapped = unwrapCleanJsonTupleOrMap(
+              params,
+              "jsonbConvert",
+              unwrapJsonTupleOrMapParams,
+            );
+            if (typeof unwrapped === "symbol") {
+              input = JsonbConvertCodeModeValidationSchema.parse(unwrapped);
             } else {
-              const shifted = await resolveAttachedSchemaPositionalShift(
-                adapter,
-                pre,
-                "whereClause",
-              );
-              const aliasedParams = await resolveDottedTableColumnParam(
-                adapter,
-                shifted,
-                "expectedVersion",
-              );
-              input = JsonbConvertPostPreprocessSchema.parse(
-                preprocessJsonbConvertInput(aliasedParams, true),
-              );
+              const pre = prepareJsonbConvertForShift(unwrapped, true);
+              if (typeof pre === "symbol") {
+                input = JsonbConvertCodeModeValidationSchema.parse(pre);
+              } else {
+                const shifted = await resolveAttachedSchemaPositionalShift(
+                  adapter,
+                  pre,
+                  "whereClause",
+                );
+                const aliasedParams = await resolveDottedTableColumnParam(
+                  adapter,
+                  shifted,
+                  "expectedVersion",
+                );
+                input =
+                  JsonbConvertCodeModeValidationSchema.parse(aliasedParams);
+              }
             }
           }
         } else {
-          const pre = preprocessJsonbConvertInput(params, false);
-          if (typeof pre === "symbol") {
-            input = JsonbConvertValidationSchema.parse(pre);
-          } else {
-            input = JsonbConvertPostPreprocessSchema.parse(pre);
-          }
+          input = JsonbConvertValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);

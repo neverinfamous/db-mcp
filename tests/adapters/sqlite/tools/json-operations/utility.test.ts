@@ -765,17 +765,35 @@ describe("JSON Operations Tools - Utility", () => {
       expect(cmVersionColRes.success).toBe(true);
       expect(cmVersionColRes.rowsAffected).toBe(1);
 
-      // 3-part schema.table.column reference
+      // 3-part schema.table.column reference (literal string in Direct MCP; array container gated to Code Mode)
       await adapter.executeWriteQuery(
-        `INSERT INTO pfx_conv_j11 VALUES (3, 'v3', '{"c":3}', 'gamma')`,
+        `INSERT INTO pfx_conv_j11 VALUES (3, 'v3', '{"c":3}', 'gamma'), (4, 'v4', '{"d":4}', 'delta')`,
       );
-      const threePartConvRes = (await tools.get("sqlite_jsonb_convert")?.({
+      const directArrColErr = (await tools.get("sqlite_jsonb_convert")?.({
         table: "main.pfx_conv_j11",
         column: ["main.pfx_conv_j11.pfx_conv_j11.doc"],
+        conditions: [{ column: "main.pfx_conv_j11.id", operator: "=", value: 3 }],
+      })) as { success: boolean; code?: string };
+      expect(directArrColErr.success).toBe(false);
+      expect(directArrColErr.code).toBe("VALIDATION_ERROR");
+
+      const threePartConvRes = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "main.pfx_conv_j11",
+        column: "main.pfx_conv_j11.pfx_conv_j11.doc",
         conditions: [{ column: "main.pfx_conv_j11.id", operator: "=", value: 3 }],
       })) as { success: boolean; rowsAffected: number };
       expect(threePartConvRes.success).toBe(true);
       expect(threePartConvRes.rowsAffected).toBe(1);
+
+      const cmThreePartConvRes = (await codeModeTools.get(
+        "sqlite_jsonb_convert",
+      )?.({
+        table: "main.pfx_conv_j11",
+        column: ["main.pfx_conv_j11.pfx_conv_j11.doc"],
+        conditions: [{ column: "main.pfx_conv_j11.id", operator: "=", value: 4 }],
+      })) as { success: boolean; rowsAffected: number };
+      expect(cmThreePartConvRes.success).toBe(true);
+      expect(cmThreePartConvRes.rowsAffected).toBe(1);
 
       // WITHOUT ROWID rowid condition pre-validation (no details.sql leaked)
       const nrConvRes = (await tools.get("sqlite_jsonb_convert")?.({
@@ -1032,10 +1050,20 @@ describe("JSON Operations Tools - Utility", () => {
       expect(pfxInfoRes.sampleSize).toBe(1);
       expect(pfxInfoRes.formats.text).toBe(1);
 
-      // 3-part schema.table.column reference
-      const threePartInfoRes = (await tools.get("sqlite_json_storage_info")?.({
+      // 3-part schema.table.column reference (literal string in Direct MCP; array container gated to Code Mode)
+      const directInfoArrColErr = (await tools.get(
+        "sqlite_json_storage_info",
+      )?.({
         table: "main.pfx_info_j11",
         column: ["main.pfx_info_j11.pfx_info_j11.doc"],
+        conditions: [{ column: "main.pfx_info_j11.id", operator: "=", value: 2 }],
+      })) as { success: boolean; code?: string };
+      expect(directInfoArrColErr.success).toBe(false);
+      expect(directInfoArrColErr.code).toBe("VALIDATION_ERROR");
+
+      const threePartInfoRes = (await tools.get("sqlite_json_storage_info")?.({
+        table: "main.pfx_info_j11",
+        column: "main.pfx_info_j11.pfx_info_j11.doc",
         conditions: [{ column: "main.pfx_info_j11.id", operator: "=", value: 2 }],
       })) as {
         success: boolean;
@@ -1045,6 +1073,21 @@ describe("JSON Operations Tools - Utility", () => {
       expect(threePartInfoRes.success).toBe(true);
       expect(threePartInfoRes.sampleSize).toBe(1);
       expect(threePartInfoRes.formats.jsonb).toBe(1);
+
+      const cmThreePartInfoRes = (await codeModeTools.get(
+        "sqlite_json_storage_info",
+      )?.({
+        table: "main.pfx_info_j11",
+        column: ["main.pfx_info_j11.pfx_info_j11.doc"],
+        conditions: [{ column: "main.pfx_info_j11.id", operator: "=", value: 2 }],
+      })) as {
+        success: boolean;
+        sampleSize: number;
+        formats: { jsonb: number };
+      };
+      expect(cmThreePartInfoRes.success).toBe(true);
+      expect(cmThreePartInfoRes.sampleSize).toBe(1);
+      expect(cmThreePartInfoRes.formats.jsonb).toBe(1);
 
       // Code Mode positional condition map with column named "sample" (non-numeric value 's2')
       const cmSampleColRes = (await api.json["storageInfo"]?.(

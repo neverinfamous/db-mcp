@@ -22,13 +22,19 @@ import {
   JSONB_WHERE_ALIASES,
   JSON_STORAGE_INFO_ALIAS_GROUPS,
   JSON_STORAGE_SAMPLE_SIZE_ALIASES,
+  JsonStorageInfoCodeModeValidationSchema,
+  JsonStorageInfoDirectPostPreprocessSchema,
   JsonStorageInfoPostPreprocessSchema,
   JsonStorageInfoSchema,
   JsonStorageInfoValidationSchema,
+  JsonbConvertCodeModeValidationSchema,
+  JsonbConvertDirectPostPreprocessSchema,
   JsonbConvertPostPreprocessSchema,
   JsonbConvertSchema,
   JsonbConvertValidationSchema,
+  preprocessJsonStorageInfoDirectInput,
   preprocessJsonStorageInfoInput,
+  preprocessJsonbConvertDirectInput,
   preprocessJsonbConvertInput,
   unwrapCleanJsonTupleOrMap,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
@@ -244,6 +250,28 @@ describe("Dual-Schema JSON Schema & Alias Contracts", () => {
         unexpectedKey: 1,
       }).success,
     ).toBe(false);
+    expect(
+      JsonbConvertDirectPostPreprocessSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        unexpectedKey: 1,
+      }).success,
+    ).toBe(false);
+    for (const badReg of [
+      { table: "docs", column: "doc", expectedVersion: true },
+      { table: "docs", column: "doc", expectedVersion: "2" },
+      { table: "docs", column: "doc", conditions: new Date() },
+      { table: "docs", column: "doc", where: new Date() },
+      { table: ["docs"], column: "doc" },
+    ]) {
+      const regRes = JsonbConvertSchema.safeParse(badReg);
+      expect(regRes.success, JSON.stringify(badReg)).toBe(false);
+      if (!regRes.success) {
+        expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+    }
     expect(JSONB_CONVERT_ALIAS_GROUPS.length).toBe(6);
   });
 
@@ -287,6 +315,28 @@ describe("Dual-Schema JSON Schema & Alias Contracts", () => {
         unknownFlag: true,
       }).success,
     ).toBe(false);
+    expect(
+      JsonStorageInfoDirectPostPreprocessSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        unknownFlag: true,
+      }).success,
+    ).toBe(false);
+    for (const badReg of [
+      { table: "docs", column: "doc", sampleSize: true },
+      { table: "docs", column: "doc", sampleSize: "25" },
+      { table: "docs", column: "doc", conditions: new Date() },
+      { table: "docs", column: "doc", where: new Date() },
+      { table: ["docs"], column: "doc" },
+    ]) {
+      const regRes = JsonStorageInfoSchema.safeParse(badReg);
+      expect(regRes.success, JSON.stringify(badReg)).toBe(false);
+      if (!regRes.success) {
+        expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+    }
     expect(JSON_STORAGE_INFO_ALIAS_GROUPS.length).toBe(6);
   });
 });
@@ -323,6 +373,26 @@ describe("JsonbConvert & JsonStorageInfo Preprocessors and Validation Guards", (
       '{"table":"docs","column":"doc","conditions":{"__proto__":{"bad":1}}}',
     ) as unknown;
 
+    const nonEnumProto = Object.defineProperty(
+      { table: "docs", column: "doc" },
+      "__proto__",
+      { value: {}, enumerable: false },
+    );
+    const nonEnumCtor = Object.defineProperty(
+      { table: "docs", column: "doc" },
+      "constructor",
+      { value: 1, enumerable: false },
+    );
+    const nonEnumPrototype = Object.defineProperty(
+      { table: "docs", column: "doc" },
+      "prototype",
+      { value: 1, enumerable: false },
+    );
+    const cyclicTop: Record<string, unknown> = { table: "docs", column: "doc" };
+    cyclicTop["self"] = cyclicTop;
+    const cyclicCondVal: Record<string, unknown> = { a: 1 };
+    cyclicCondVal["self"] = cyclicCondVal;
+
     for (const bad of [
       null,
       undefined,
@@ -332,6 +402,10 @@ describe("JsonbConvert & JsonStorageInfo Preprocessors and Validation Guards", (
       [new Date()],
       new Date(),
       new CustomBox(),
+      Object.assign(Object.create({ inherited: 1 }), {
+        table: "docs",
+        column: "doc",
+      }),
       new Set(["docs", "doc"]),
       dirtyArray,
       dirtyMap,
@@ -340,13 +414,64 @@ describe("JsonbConvert & JsonStorageInfo Preprocessors and Validation Guards", (
       symObj,
       protoPayload,
       nestedProtoCond,
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      { table: "docs", column: "doc", constructor: 1 },
+      { table: "docs", column: "doc", prototype: 1 },
+      cyclicTop,
+      {
+        table: "docs",
+        column: "doc",
+        conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
+      },
+      {
+        table: "docs",
+        column: "doc",
+        conditions: [{ column: "id", operator: "=", value: { prototype: 1 } }],
+      },
+      {
+        table: "docs",
+        column: "doc",
+        conditions: [{ column: "id", operator: "=", value: cyclicCondVal }],
+      },
+      {
+        table: "docs",
+        column: "doc",
+        where: { id: cyclicCondVal },
+      },
+      { table: "docs", column: "doc", conditions: new Array(2) },
+      { table: "docs", column: "doc", conditions: '{"__proto__":{"bad":1}}' },
+      {
+        table: "docs",
+        column: "doc",
+        conditions: [{ column: "id", operator: "=", value: new Date("invalid") }],
+      },
+      {
+        table: "docs",
+        column: "doc",
+        conditions: [{ column: "id", operator: "=", value: new Int32Array([1]) }],
+      },
     ]) {
+      expect(preprocessJsonbConvertDirectInput(bad)).toBe(INVALID_JSON_CORE_INPUT);
+      expect(preprocessJsonStorageInfoDirectInput(bad)).toBe(
+        INVALID_JSON_CORE_INPUT,
+      );
       expect(preprocessJsonbConvertInput(bad)).toBe(INVALID_JSON_CORE_INPUT);
       expect(preprocessJsonStorageInfoInput(bad)).toBe(INVALID_JSON_CORE_INPUT);
-      expect(JsonbConvertValidationSchema.safeParse(bad).success).toBe(false);
-      expect(JsonStorageInfoValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
+      for (const res of [
+        JsonbConvertValidationSchema.safeParse(bad),
+        JsonStorageInfoValidationSchema.safeParse(bad),
+        JsonbConvertCodeModeValidationSchema.safeParse(bad),
+        JsonStorageInfoCodeModeValidationSchema.safeParse(bad),
+      ]) {
+        expect(res.success, `Expected failure for ${String(bad)}`).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
     }
 
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
@@ -417,8 +542,54 @@ describe("JsonbConvert & JsonStorageInfo Preprocessors and Validation Guards", (
       ),
     ).toEqual(parsedTupleConvert);
 
-    // Null canonical precedence + snake_case aliases + where object polymorphism (direct MCP)
-    const aliasedStorage = JsonStorageInfoValidationSchema.parse({
+    // Null canonical precedence + snake_case aliases + where object polymorphism (Direct MCP vs Code Mode)
+    const directAliasedStorage = JsonStorageInfoValidationSchema.parse({
+      table: null,
+      collection_name: "docs",
+      column: null,
+      json_column: "doc",
+      sampleSize: null,
+      max_rows: 25,
+      where: { status: "active" },
+    });
+    expect(directAliasedStorage).toEqual({
+      table: "docs",
+      column: "doc",
+      sampleSize: 25,
+      conditions: [{ column: "status", operator: "=", value: "active" }],
+    });
+
+    // Code Mode relaxed coercions ("25", 25n, '["docs"]', "3", 3n) gated on Code Mode
+    expect(
+      JsonStorageInfoValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        sampleSize: "25",
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonStorageInfoValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        sampleSize: 25n,
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonbConvertValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        expectedVersion: "2",
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonbConvertValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        expectedVersion: 2n,
+      }).success,
+    ).toBe(false);
+
+    const cmAliasedStorage = JsonStorageInfoCodeModeValidationSchema.parse({
       table: null,
       collection_name: '["docs"]',
       column: null,
@@ -427,12 +598,91 @@ describe("JsonbConvert & JsonStorageInfo Preprocessors and Validation Guards", (
       max_rows: "25",
       where: { status: "active" },
     });
-    expect(aliasedStorage).toEqual({
+    expect(cmAliasedStorage).toEqual({
       table: "docs",
       column: "doc",
       sampleSize: 25,
       conditions: [{ column: "status", operator: "=", value: "active" }],
     });
+    expect(
+      JsonbConvertCodeModeValidationSchema.parse({
+        tableName: ["docs"],
+        database: new Set(["main"]),
+        col: "doc",
+        expected_version: 2n,
+      }),
+    ).toEqual({
+      table: "main.docs",
+      column: "doc",
+      expectedVersion: 2,
+    });
+
+    // Blank canonical overrides must fail rather than falling back to aliases
+    for (const blankOverride of [
+      { table: "   ", tableName: "docs", column: "doc" },
+      { table: "docs", schema: "   ", db: "main", column: "doc" },
+      { table: "docs", column: "   ", col: "doc" },
+      { table: "docs", column: "doc", conditions: [], filter: { id: 1 } },
+      { table: "docs", column: "doc", whereClause: "   ", where: "id = 1" },
+    ]) {
+      expect(JsonbConvertValidationSchema.safeParse(blankOverride).success).toBe(
+        false,
+      );
+      expect(JsonStorageInfoValidationSchema.safeParse(blankOverride).success).toBe(
+        false,
+      );
+    }
+    expect(
+      JsonbConvertValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        expectedVersion: "",
+        version: 2,
+      }).success,
+    ).toBe(false);
+    expect(
+      JsonStorageInfoValidationSchema.safeParse({
+        table: "docs",
+        column: "doc",
+        sampleSize: "",
+        max_rows: 10,
+      }).success,
+    ).toBe(false);
+
+    // Leading WHERE SQL normalization and bare WHERE rejection
+    expect(
+      JsonbConvertValidationSchema.parse({
+        table: "docs",
+        column: "doc",
+        whereClause: "WHERE id > 1",
+      }).whereClause,
+    ).toBe("id > 1");
+    expect(
+      JsonStorageInfoValidationSchema.parse({
+        table: "docs",
+        column: "doc",
+        conditions: "WHERE id > 1",
+        whereClause: "WHERE id < 5",
+      }).whereClause,
+    ).toBe("(id < 5) AND (id > 1)");
+    for (const bareWhere of [
+      { table: "docs", column: "doc", whereClause: "WHERE" },
+      { table: "docs", column: "doc", conditions: "WHERE" },
+      { table: "docs", column: "doc", conditions: "WHERE", whereClause: "id > 0" },
+    ]) {
+      expect(JsonbConvertValidationSchema.safeParse(bareWhere).success).toBe(
+        false,
+      );
+      expect(JsonStorageInfoValidationSchema.safeParse(bareWhere).success).toBe(
+        false,
+      );
+      expect(
+        JsonbConvertCodeModeValidationSchema.safeParse(bareWhere).success,
+      ).toBe(false);
+      expect(
+        JsonStorageInfoCodeModeValidationSchema.safeParse(bareWhere).success,
+      ).toBe(false);
+    }
 
     // Clean Map with condition SQL string polymorphism (Code Mode)
     const mapStoragePre = preprocessJsonStorageInfoInput(
@@ -993,10 +1243,16 @@ describe.each(["native", "wasm"] as const)(
         for (const [badStorageArgs, expectedCode] of [
           [{}, "VALIDATION_ERROR"],
           [{ table: "   ", column: "doc" }, "VALIDATION_ERROR"],
+          [{ table: "docs", schema: "", column: "doc" }, "VALIDATION_ERROR"],
+          [{ table: "docs", schema: "   ", column: "doc" }, "VALIDATION_ERROR"],
           [{ table: "docs", column: "doc", sampleSize: 0 }, "VALIDATION_ERROR"],
           [{ table: "docs", column: "doc", sampleSize: 10001 }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", sampleSize: "2" }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", sampleSize: true }, "VALIDATION_ERROR"],
           [{ table: "docs", column: "doc", conditions: [] }, "VALIDATION_ERROR"],
           [{ table: "docs", column: "doc", whereClause: "   " }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", whereClause: "WHERE" }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", conditions: "WHERE" }, "VALIDATION_ERROR"],
           [{ table: "missing_tbl", column: "doc" }, "TABLE_NOT_FOUND"],
           [{ table: "docs", column: "missing_col" }, "COLUMN_NOT_FOUND"],
           [
@@ -1033,9 +1289,15 @@ describe.each(["native", "wasm"] as const)(
         for (const [badConvertArgs, expectedCode] of [
           [{}, "VALIDATION_ERROR"],
           [{ table: "   ", column: "doc" }, "VALIDATION_ERROR"],
+          [{ table: "docs", schema: "", column: "doc" }, "VALIDATION_ERROR"],
+          [{ table: "docs", schema: "   ", column: "doc" }, "VALIDATION_ERROR"],
           [{ table: "docs", column: "doc", expectedVersion: 0 }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", expectedVersion: "1" }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", expectedVersion: true }, "VALIDATION_ERROR"],
           [{ table: "docs", column: "doc", conditions: [] }, "VALIDATION_ERROR"],
           [{ table: "docs", column: "doc", whereClause: "   " }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", whereClause: "WHERE" }, "VALIDATION_ERROR"],
+          [{ table: "docs", column: "doc", conditions: "WHERE" }, "VALIDATION_ERROR"],
           [{ table: "missing_tbl", column: "doc" }, "TABLE_NOT_FOUND"],
           [{ table: "docs", column: "missing_col" }, "COLUMN_NOT_FOUND"],
           [{ table: "v_docs", column: "doc" }, "VALIDATION_ERROR"],
@@ -1110,6 +1372,8 @@ describe.each(["native", "wasm"] as const)(
             },
             { schema: "docs", table: "main", column: "doc" },
             { table: "auxdb", column: "aux_docs", sampleSize: "doc" },
+            { table: "docs", column: "doc", sampleSize: "2" },
+            { table: ["docs"], column: new Set(["doc"]), sampleSize: 2n },
           ]) {
             expect(
               await storageTool.handler(directOnlyFail, directCtx),
@@ -1133,6 +1397,12 @@ describe.each(["native", "wasm"] as const)(
             },
             { schema: "docs", table: "main", column: "doc", whereClause: "id = 2" },
             { table: "auxdb", column: "aux_docs", whereClause: "doc" },
+            {
+              table: ["versioned_docs"],
+              column: new Set(["doc"]),
+              conditions: { id: 2 },
+              expectedVersion: "2",
+            },
           ]) {
             expect(
               await convertTool.handler(directConvertFail, directCtx),

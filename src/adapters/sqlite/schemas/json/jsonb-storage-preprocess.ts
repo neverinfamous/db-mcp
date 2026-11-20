@@ -8,24 +8,28 @@
  * enforces full semantic and OCC contracts.
  */
 
-import { applyConditionPolymorphism } from "../../../../utils/conditions-polymorphism.js";
 import {
-  hasExtraContainerProperties,
-  isPlainZeroArgObject,
-  isRecord,
-} from "../../../../utils/type-guards.js";
-import {
-  INVALID_CORE_UPSERT_BATCH_INPUT,
-  applySchemaToTable,
-  coerceOptionalExpectedVersion,
-  extractSafeMapRecord,
-} from "../core/upsert-and-batch-coercion.js";
+  applyConditionPolymorphism,
+  mergeConditionStringIntoWhereClause,
+} from "../../../../utils/conditions-polymorphism.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import { hasDirtyConditionPayload } from "../core/condition-dirty-guards.js";
+import { hasForbiddenCoreOwnKeys } from "../core/queries-direct-preprocess.js";
+import { applySchemaToTable } from "../core/upsert-and-batch-coercion.js";
 import { type AliasGroup } from "./admin-collection-coercers.js";
+import {
+  hasSparseArrayDeep,
+  stripLeadingWhereSql,
+} from "./core-direct-guards.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import {
-  coerceJsonConditionsValue,
-  coerceNullableWhereString,
-} from "./select-query-preprocess.js";
+  preprocessJsonbConvertDirectInput,
+  preprocessJsonStorageInfoDirectInput,
+} from "./jsonb-storage-direct-preprocess.js";
+import {
+  coerceJsonbExpectedVersion,
+  hasDeepDirtyOrProto,
+} from "./jsonb-storage-guards.js";
 import {
   coerceNullableStringPreservingBlank,
   extractSafeTopLevelRecord,
@@ -39,28 +43,21 @@ import {
   sanitizeFilterField,
 } from "./validate-merge-preprocess.js";
 import {
-  JSONB_COLUMN_ALIASES,
-  JSONB_CONDITIONS_ALIASES,
   JSONB_CONVERT_ALIAS_GROUPS,
-  JSONB_CONVERT_VERSION_ALIASES,
-  JSONB_SCHEMA_ALIASES,
-  JSONB_TABLE_ALIASES,
-  JSONB_WHERE_ALIASES,
   JSON_STORAGE_INFO_ALIAS_GROUPS,
-  JSON_STORAGE_SAMPLE_SIZE_ALIASES,
 } from "./jsonb-storage-aliases.js";
 
+export * from "./jsonb-storage-aliases.js";
 export {
-  JSONB_COLUMN_ALIASES,
-  JSONB_CONDITIONS_ALIASES,
-  JSONB_CONVERT_ALIAS_GROUPS,
-  JSONB_CONVERT_VERSION_ALIASES,
-  JSONB_SCHEMA_ALIASES,
-  JSONB_TABLE_ALIASES,
-  JSONB_WHERE_ALIASES,
-  JSON_STORAGE_INFO_ALIAS_GROUPS,
-  JSON_STORAGE_SAMPLE_SIZE_ALIASES,
-};
+  preprocessJsonbConvertDirectInput,
+  preprocessJsonStorageInfoDirectInput,
+} from "./jsonb-storage-direct-preprocess.js";
+export {
+  coerceJsonbConditionsReg,
+  coerceJsonbExpectedVersion,
+  coerceJsonbWhereReg,
+  hasDeepDirtyOrProto,
+} from "./jsonb-storage-guards.js";
 
 const CONDITION_INPUT_KEYS = new Set<string>([
   "conditions",
@@ -75,127 +72,6 @@ const hasDisallowedDirectConditionContainer = (val: unknown): boolean =>
   isMapLike(val) ||
   isSetLike(val) ||
   (Array.isArray(val) && val.some(isMapLike));
-
-const isBinaryOrDateValue = (val: unknown): boolean =>
-  val instanceof Date || ArrayBuffer.isView(val) || val instanceof ArrayBuffer;
-
-export const hasDeepDirtyOrProto = (
-  val: unknown,
-  allowBinaryOrDate: boolean,
-  seen = new Set<unknown>(),
-): boolean => {
-  if (typeof val !== "object" || val === null) {
-    return typeof val === "symbol";
-  }
-  if (seen.has(val)) {
-    return false;
-  }
-  seen.add(val);
-  if (
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.hasOwn(val, "__proto__")
-  ) {
-    return true;
-  }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    return val.some((item) =>
-      hasDeepDirtyOrProto(item, allowBinaryOrDate, seen),
-    );
-  }
-  if (isSetLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    for (const item of val) {
-      if (hasDeepDirtyOrProto(item, allowBinaryOrDate, seen)) {
-        return true;
-      }
-    }
-    return false;
-  }
-  if (isMapLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    for (const entry of val) {
-      if (!Array.isArray(entry) || entry.length !== 2) {
-        return true;
-      }
-      const k: unknown = entry[0];
-      const v: unknown = entry[1];
-      if (
-        typeof k === "symbol" ||
-        typeof k === "function" ||
-        (typeof k === "object" && k !== null) ||
-        k === "__proto__"
-      ) {
-        return true;
-      }
-      if (hasDeepDirtyOrProto(v, allowBinaryOrDate, seen)) {
-        return true;
-      }
-    }
-    return false;
-  }
-  if (isPlainZeroArgObject(val) && isRecord(val)) {
-    return Object.values(val).some((child) =>
-      hasDeepDirtyOrProto(child, allowBinaryOrDate, seen),
-    );
-  }
-  if (allowBinaryOrDate && isBinaryOrDateValue(val)) {
-    return false;
-  }
-  return true;
-};
-
-/** Strictly coerce `expectedVersion` without mapping blank strings to `undefined`. */
-export const coerceJsonbExpectedVersion = (val: unknown): unknown => {
-  const coerced = coerceOptionalExpectedVersion(val);
-  return coerced === INVALID_CORE_UPSERT_BATCH_INPUT
-    ? INVALID_JSON_CORE_INPUT
-    : coerced;
-};
-
-/** Registration-side coercer for `conditions` and its aliases (`condition`, `filter`). */
-export const coerceJsonbConditionsReg = (val: unknown): unknown => {
-  if (val === null || val === undefined) {
-    return undefined;
-  }
-  if (hasDeepDirtyOrProto(val, true)) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-  if (isMapLike(val)) {
-    const safeMap = extractSafeMapRecord(val);
-    if (typeof safeMap === "symbol" || safeMap === undefined) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    return coerceJsonConditionsValue(safeMap);
-  }
-  if (Array.isArray(val)) {
-    if (val.length === 0) {
-      return val;
-    }
-    return coerceJsonConditionsValue(val.map(normalizeCleanMapCondition));
-  }
-  return coerceJsonConditionsValue(val);
-};
-
-/** Registration-side coercer for `whereClause` and its aliases (`where`, `where_clause`). */
-export const coerceJsonbWhereReg = (val: unknown): unknown => {
-  if (val === null || val === undefined) {
-    return undefined;
-  }
-  if (hasDeepDirtyOrProto(val, true)) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-  if (typeof val === "string") {
-    return coerceNullableWhereString(val);
-  }
-  return coerceJsonbConditionsReg(val);
-};
 
 const captureIncomingRawConditionMap = (
   obj: Record<string, unknown>,
@@ -250,7 +126,12 @@ export const prepareJsonbOrStorageRecord = (
   aliasGroups: readonly AliasGroup[],
   isCodeMode = true,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT => {
-  if (rawVal === INVALID_JSON_CORE_INPUT) {
+  if (
+    rawVal === INVALID_JSON_CORE_INPUT ||
+    (typeof rawVal === "object" &&
+      rawVal !== null &&
+      hasForbiddenCoreOwnKeys(rawVal))
+  ) {
     return INVALID_JSON_CORE_INPUT;
   }
 
@@ -270,6 +151,13 @@ export const prepareJsonbOrStorageRecord = (
   for (const [k, v] of Object.entries(safe)) {
     const allowBinaryOrDate = CONDITION_INPUT_KEYS.has(k);
     if (v !== undefined && hasDeepDirtyOrProto(v, allowBinaryOrDate)) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    if (
+      allowBinaryOrDate &&
+      (hasDirtyConditionPayload(v, new WeakSet([safe]), isCodeMode) ||
+        hasSparseArrayDeep(v))
+    ) {
       return INVALID_JSON_CORE_INPUT;
     }
   }
@@ -310,6 +198,7 @@ export const prepareJsonbOrStorageRecord = (
     Reflect.deleteProperty(safe, "schema");
   } else if (
     typeof safe["schema"] === "string" &&
+    safe["schema"].trim() !== "" &&
     typeof safe["table"] === "string" &&
     safe["table"].trim() !== ""
   ) {
@@ -371,7 +260,10 @@ export const finalizePostShiftFilterAndContainers = (
     if (nextWhere === INVALID_JSON_CORE_INPUT) {
       return INVALID_JSON_CORE_INPUT;
     }
-    safe["whereClause"] = nextWhere;
+    safe["whereClause"] =
+      typeof nextWhere === "string"
+        ? stripLeadingWhereSql(nextWhere)
+        : nextWhere;
   }
 
   if (Object.hasOwn(safe, "conditions")) {
@@ -379,9 +271,26 @@ export const finalizePostShiftFilterAndContainers = (
     if (nextCond === INVALID_JSON_CORE_INPUT) {
       return INVALID_JSON_CORE_INPUT;
     }
-    safe["conditions"] = nextCond;
+    if (typeof nextCond === "string") {
+      let parsedIsStructured = false;
+      try {
+        const parsed: unknown = JSON.parse(nextCond);
+        parsedIsStructured = Array.isArray(parsed) || isRecord(parsed);
+      } catch {
+        // Non-JSON string in conditions is treated as SQL WHERE clause
+      }
+      safe["conditions"] =
+        !parsedIsStructured && nextCond.trim().length > 0
+          ? stripLeadingWhereSql(nextCond)
+          : nextCond;
+    } else {
+      safe["conditions"] = nextCond;
+    }
   }
 
+  if (typeof safe["conditions"] === "string") {
+    mergeConditionStringIntoWhereClause(safe);
+  }
   if (
     typeof safe["conditions"] === "string" ||
     isPlainRecord(safe["conditions"]) ||
@@ -440,11 +349,14 @@ export const preprocessJsonbConvertInput = (
   rawVal: unknown,
   isCodeMode = false,
 ): unknown => {
-  const safe = prepareJsonbConvertForShift(rawVal, isCodeMode);
+  if (!isCodeMode) {
+    return preprocessJsonbConvertDirectInput(rawVal);
+  }
+  const safe = prepareJsonbConvertForShift(rawVal, true);
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
-  const finalized = finalizePostShiftFilterAndContainers(safe, isCodeMode);
+  const finalized = finalizePostShiftFilterAndContainers(safe, true);
   if (typeof finalized === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -466,11 +378,14 @@ export const preprocessJsonStorageInfoInput = (
   rawVal: unknown,
   isCodeMode = false,
 ): unknown => {
-  const safe = prepareJsonStorageInfoForShift(rawVal, isCodeMode);
+  if (!isCodeMode) {
+    return preprocessJsonStorageInfoDirectInput(rawVal);
+  }
+  const safe = prepareJsonStorageInfoForShift(rawVal, true);
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
-  const finalized = finalizePostShiftFilterAndContainers(safe, isCodeMode);
+  const finalized = finalizePostShiftFilterAndContainers(safe, true);
   if (typeof finalized === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
