@@ -1,9 +1,12 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
+  FORBIDDEN_MONITORING_OWN_KEYS,
   INVALID_MONITORING_INPUT,
+  copyCleanMonitoringObject,
   defineSafeMonitoringProp,
   extractCleanMonitoringMapObject,
   hasDeepDirtyMonitoringValue,
@@ -80,6 +83,10 @@ const unwrapSingleCompileOptionsValue = (val: unknown): unknown => {
       const innerVal = unwrapSingleCompileOptionsValue(val[k]);
       if (typeof innerVal === "string") return innerVal;
     }
+    for (const k of PRAGMA_COMPILE_OPTIONS_KEYS) {
+      const innerVal = unwrapSingleCompileOptionsValue(val[k]);
+      if (innerVal !== undefined && innerVal !== null) return innerVal;
+    }
     return undefined;
   }
   const items = toMonitoringList(val);
@@ -89,13 +96,19 @@ const unwrapSingleCompileOptionsValue = (val: unknown): unknown => {
       const unwrappedItems = items.map((item) =>
         item === null ? undefined : unwrapSingleCompileOptionsValue(item),
       );
-      return (
-        unwrappedItems.find(
-          (item): item is string =>
-            typeof item === "string" && !isBlankMonitoringDbString(item),
-        ) ??
-        unwrappedItems.find((item): item is string => typeof item === "string")
+      const nonBlankStr = unwrappedItems.find(
+        (item): item is string =>
+          typeof item === "string" && !isBlankMonitoringDbString(item),
       );
+      if (nonBlankStr !== undefined) return nonBlankStr;
+      const firstStr = unwrappedItems.find(
+        (item): item is string => typeof item === "string",
+      );
+      if (firstStr !== undefined) return firstStr;
+      if (unwrappedItems.every((item) => item === undefined)) {
+        return undefined;
+      }
+      return val;
     }
   }
   return val;
@@ -106,7 +119,7 @@ const unwrapSingleCompileOptionsValue = (val: unknown): unknown => {
  * - Direct mode (`isCodeMode === false`): requires `undefined` or a clean plain object
  *   with zero Symbol/`__proto__`/function values and passes keys literally.
  * - Code Mode (`isCodeMode === true`): rejects dirty containers/prototypes/Symbols/`__proto__`
- *   while unwrapping Map/Set/Array/alias inputs.
+ *   while unwrapping Map/Set/Array/alias/null inputs.
  */
 export const preprocessPragmaCompileOptionsParams = (
   val: unknown,
@@ -116,7 +129,7 @@ export const preprocessPragmaCompileOptionsParams = (
     return preprocessDirectMonitoringObject(val, INVALID_COMPILE_OPTIONS_INPUT);
   }
 
-  if (val === undefined) {
+  if (val === undefined || val === null) {
     return {};
   }
 
@@ -138,12 +151,13 @@ export const preprocessPragmaCompileOptionsParams = (
           : item;
         if (isRecord(unwrapped)) {
           for (const [k, v] of Object.entries(unwrapped)) {
+            const existing = Object.hasOwn(merged, k) ? merged[k] : undefined;
             if (
-              k !== "__proto__" &&
+              !FORBIDDEN_MONITORING_OWN_KEYS.has(k) &&
               v !== undefined &&
-              (merged[k] === undefined ||
-                merged[k] === null ||
-                isBlankMonitoringDbString(merged[k]))
+              (existing === undefined ||
+                existing === null ||
+                isBlankMonitoringDbString(existing))
             ) {
               defineSafeMonitoringProp(merged, k, v);
             }
@@ -154,14 +168,9 @@ export const preprocessPragmaCompileOptionsParams = (
     }
   }
   if (!isRecord(raw)) return raw;
-  const copy: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (k !== "__proto__") {
-      defineSafeMonitoringProp(copy, k, v);
-    }
-  }
+  const copy = copyCleanMonitoringObject(raw);
   for (const k of PRAGMA_COMPILE_OPTIONS_KEYS) {
-    if (k in copy) {
+    if (Object.hasOwn(copy, k)) {
       defineSafeMonitoringProp(
         copy,
         k,
@@ -223,15 +232,19 @@ export const PragmaCompileOptionsSchema = z
   })
   .strict();
 
-export const PragmaCompileOptionsValidationSchema = z.preprocess(
-  (val) => preprocessPragmaCompileOptionsParams(val, false),
-  PragmaCompileOptionsSchema,
-);
+export const PragmaCompileOptionsValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessPragmaCompileOptionsParams(val, false),
+    INVALID_COMPILE_OPTIONS_INPUT,
+    PragmaCompileOptionsSchema,
+  );
 
-export const PragmaCompileOptionsCodeModeValidationSchema = z.preprocess(
-  (val) => preprocessPragmaCompileOptionsParams(val, true),
-  pragmaCompileOptionsObjectSchema,
-);
+export const PragmaCompileOptionsCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessPragmaCompileOptionsParams(val, true),
+    INVALID_COMPILE_OPTIONS_INPUT,
+    pragmaCompileOptionsObjectSchema,
+  );
 
 // =============================================================================
 // Output Schemas

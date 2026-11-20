@@ -130,6 +130,7 @@ describe("Monitoring Tools Part 3 (Pragma Compile Options)", () => {
 
   it("should preserve Dual-Schema invariants and registration->validation idempotency", () => {
     expect(PragmaCompileOptionsSchema).toBeInstanceOf(z.ZodObject);
+    expect(PragmaCompileOptionsSchema._zod.def.type).toBe("object");
 
     const compileOptionsJsonSchema = z.toJSONSchema(
       PragmaCompileOptionsSchema,
@@ -151,6 +152,7 @@ describe("Monitoring Tools Part 3 (Pragma Compile Options)", () => {
       {},
     );
     expect(PragmaCompileOptionsValidationSchema.parse(undefined)).toEqual({});
+    expect(PragmaCompileOptionsCodeModeValidationSchema.parse(null)).toEqual({});
 
     const preParsedFilter = PragmaCompileOptionsSchema.parse({
       filter: "  threadsafe  ",
@@ -163,19 +165,74 @@ describe("Monitoring Tools Part 3 (Pragma Compile Options)", () => {
     ).toEqual({ filter: "FTS5" });
   });
 
-  it("should gate Map/Set/Array/alias/quote/multi-underscore heuristics behind isCodeMode and reject dirty containers", async () => {
+  it("should gate Map/Set/Array/alias/quote/multi-underscore/null heuristics behind isCodeMode and reject dirty containers without leaking received symbol", async () => {
     const dirtyArr = Object.assign([{ filter: "FTS5" }], { extra: 1 });
+    const dirtyEmptyArr = Object.assign([], { extra: 1 });
     const dirtySet = Object.assign(new Set([{ filter: "FTS5" }]), { extra: 1 });
+    const dirtyEmptySet = Object.assign(new Set(), { extra: 1 });
     const dirtyMap = Object.assign(new Map([["filter", "FTS5"]]), { extra: 1 });
+    const dirtyEmptyMap = Object.assign(new Map(), { extra: 1 });
     const protoObj = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+    const ctorObj = JSON.parse('{"constructor":{"polluted":true}}') as unknown;
+    const prototypeObj = JSON.parse(
+      '{"prototype":{"polluted":true}}',
+    ) as unknown;
+    const nonEnumCtor = Object.defineProperty({}, "constructor", {
+      value: { polluted: true },
+    });
+    const nonEnumProto = Object.defineProperty({}, "prototype", { value: 1 });
+    const nonEnumFilterCtor = Object.defineProperty(
+      { filter: "FTS5" },
+      "constructor",
+      { value: 1 },
+    );
+    const nonEnumArrCtor = Object.defineProperty(
+      [{ filter: "FTS5" }],
+      "constructor",
+      { value: 1 },
+    );
+    const nonEnumSetProto = Object.defineProperty(
+      new Set([{ filter: "FTS5" }]),
+      "prototype",
+      { value: 1 },
+    );
+    const nonEnumMapCtor = Object.defineProperty(
+      new Map([["filter", "FTS5"]]),
+      "constructor",
+      { value: 1 },
+    );
     const symObj: Record<string | symbol, unknown> = { [Symbol("secret")]: 1 };
+    const cyclicObj: Record<string, unknown> = {};
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<unknown, unknown>();
+    cyclicMap.set("filter", cyclicMap);
+    const fakeMapProto: Record<PropertyKey, unknown> = {
+      [Symbol.toStringTag]: "Map",
+      *[Symbol.iterator]() {
+        yield ["filter", "FTS5"];
+      },
+    };
+    const spoofedMap = Object.create(fakeMapProto) as unknown;
+    const fakeSetProto: Record<PropertyKey, unknown> = {
+      [Symbol.toStringTag]: "Set",
+      *[Symbol.iterator]() {
+        yield { filter: "FTS5" };
+      },
+    };
+    const spoofedSet = Object.create(fakeSetProto) as unknown;
+    const sharedPattern = { pattern: "THREADSAFE" };
 
-    // Direct calls must reject non-plain containers, aliases, null, Symbol, __proto__, and dirty objects
+    // Direct calls must reject non-plain containers, aliases, null, Symbol, cycles, forbidden own keys, and dirty objects without leaking "received symbol"
     for (const invalidDirect of [
       null,
       123,
       true,
       "FTS5",
+      Symbol("top"),
       [],
       new Set(),
       new Map([["filter", "FTS5"]]),
@@ -186,6 +243,11 @@ describe("Monitoring Tools Part 3 (Pragma Compile Options)", () => {
       { filter: [] },
       { filter: { pattern: "FTS5" } },
       { filter: Symbol("x") },
+      { filter: new WeakSet() },
+      { filter: cyclicObj },
+      { extra: Symbol("x") },
+      { filter: "", pattern: "FTS5" },
+      { filter: "FTS5", pattern: "" },
       { pattern: "FTS5" },
       { search: "FTS5" },
       { unknownKey: "FTS5" },
@@ -193,18 +255,32 @@ describe("Monitoring Tools Part 3 (Pragma Compile Options)", () => {
       new Date(),
       new Error("boom"),
       new URL("https://example.com"),
+      new WeakSet(),
+      new WeakMap(),
       symObj,
       protoObj,
+      ctorObj,
+      prototypeObj,
+      nonEnumCtor,
+      nonEnumProto,
+      nonEnumFilterCtor,
+      cyclicObj,
       dirtyArr,
+      dirtyEmptyArr,
       dirtySet,
+      dirtyEmptySet,
       dirtyMap,
+      dirtyEmptyMap,
     ]) {
       const res = (await tools.get("sqlite_pragma_compile_options")?.(
         invalidDirect,
       )) as Record<string, unknown>;
-      expect(res["success"], JSON.stringify(String(invalidDirect))).toBe(false);
+      expect(res["success"], Object.prototype.toString.call(invalidDirect)).toBe(
+        false,
+      );
       expect(res["code"]).toBe("VALIDATION_ERROR");
       expect(res["category"]).toBe("validation");
+      expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     // Direct calls must treat literal quotes and multi-underscore prefixes literally (no stripping)
@@ -221,20 +297,35 @@ describe("Monitoring Tools Part 3 (Pragma Compile Options)", () => {
       expect(res.options).toEqual([]);
     }
 
-    // Code Mode handler retains container/alias/quote/multi-underscore flexibility while rejecting dirty inputs
-    const cmAliasRes = (await codeModeTools.get("sqlite_pragma_compile_options")?.({
-      pattern: '"THREADSAFE"',
-    })) as { success: boolean; options?: string[] };
-    expect(cmAliasRes.success).toBe(true);
-    expect(cmAliasRes.options).toContain("THREADSAFE=2");
+    // Code Mode handler retains container/alias/quote/multi-underscore/null flexibility while rejecting dirty/invalid inputs
+    for (const validNullOrAll of [undefined, null, {}, [], new Set(), new Map()]) {
+      const res = (await codeModeTools.get("sqlite_pragma_compile_options")?.(
+        validNullOrAll,
+      )) as { success: boolean; options?: string[] };
+      expect(res.success).toBe(true);
+      expect((res.options ?? []).length).toBeGreaterThan(10);
+    }
 
-    const cmMultiUnderscore = (await codeModeTools.get(
-      "sqlite_pragma_compile_options",
-    )?.({
-      filter: "SQLITE___THREADSAFE",
-    })) as { success: boolean; options?: string[] };
-    expect(cmMultiUnderscore.success).toBe(true);
-    expect(cmMultiUnderscore.options).toContain("THREADSAFE=2");
+    for (const validThreadsafeCm of [
+      Object.assign(Object.create(null) as Record<string, unknown>, {
+        filter: "THREADSAFE",
+      }),
+      { pattern: '"THREADSAFE"' },
+      { filter: "SQLITE___THREADSAFE" },
+      { filter: "", pattern: "THREADSAFE" },
+      { filter: "   ", pattern: "THREADSAFE" },
+      [sharedPattern, sharedPattern],
+      [null, { filter: "THREADSAFE" }],
+      [{ filter: "" }, { pattern: "THREADSAFE" }],
+      new Map([["pattern", "THREADSAFE"]]),
+      new Set([{ filter: "THREADSAFE" }]),
+    ]) {
+      const res = (await codeModeTools.get("sqlite_pragma_compile_options")?.(
+        validThreadsafeCm,
+      )) as { success: boolean; options?: string[] };
+      expect(res.success).toBe(true);
+      expect(res.options).toContain("THREADSAFE=2");
+    }
 
     const cmQuotedEmpty = (await codeModeTools.get(
       "sqlite_pragma_compile_options",
@@ -245,22 +336,65 @@ describe("Monitoring Tools Part 3 (Pragma Compile Options)", () => {
     expect((cmQuotedEmpty.options ?? []).length).toBeGreaterThan(10);
 
     for (const invalidCodeMode of [
+      123,
+      true,
+      Symbol("top"),
+      ["FTS5"],
+      [123],
+      { filter: 123 },
+      { filter: ["FTS5"] },
+      { filter: Symbol("x") },
+      { filter: new WeakSet() },
+      { filter: cyclicObj },
+      { filter: { pattern: 123 } },
+      { filter: [{ unknownKey: "FTS5" }] },
+      { filter: [{ toString: "FTS5" }] },
+      { filter: [{ pattern: 123 }] },
+      { unknownKey: "FTS5" },
+      [{}, { toString: "FTS5" }],
+      [{ filter: "FTS5" }, { valueOf: "x" }],
       dirtyArr,
+      dirtyEmptyArr,
       dirtySet,
+      dirtyEmptySet,
       dirtyMap,
+      dirtyEmptyMap,
+      nonEnumArrCtor,
+      nonEnumSetProto,
+      nonEnumMapCtor,
       Object.create({ filter: "FTS5" }),
       new Date(),
       new Error("boom"),
+      new URL("https://example.com"),
+      new WeakSet(),
+      new WeakMap(),
+      spoofedMap,
+      spoofedSet,
       symObj,
       protoObj,
+      ctorObj,
+      prototypeObj,
+      nonEnumCtor,
+      nonEnumProto,
+      nonEnumFilterCtor,
+      cyclicObj,
+      cyclicArr,
+      cyclicSet,
+      cyclicMap,
       new Map([["__proto__", { polluted: true }]]),
+      new Map([["constructor", "FTS5"]]),
+      new Map([["prototype", "FTS5"]]),
     ]) {
       const res = (await codeModeTools.get("sqlite_pragma_compile_options")?.(
         invalidCodeMode,
       )) as Record<string, unknown>;
-      expect(res["success"]).toBe(false);
+      expect(
+        res["success"],
+        Object.prototype.toString.call(invalidCodeMode),
+      ).toBe(false);
       expect(res["code"]).toBe("VALIDATION_ERROR");
       expect(res["category"]).toBe("validation");
+      expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     // Code Mode API binding sanity check
@@ -440,10 +574,14 @@ describe("Monitoring Tools Part 3 (Pragma Compile Options)", () => {
             });
           }
 
-          // Structured validation errors over MCP (never raw -32602 frames)
+          // Structured validation errors over MCP (never raw -32602 frames or received symbol leaks)
           for (const invalidArgs of [
             { extra: true },
             { pattern: samplePrefix },
+            { constructor: samplePrefix },
+            { prototype: samplePrefix },
+            { filter: "", pattern: samplePrefix },
+            { filter: samplePrefix, pattern: "" },
             { filter: null },
             { filter: 123 },
             { filter: "A".repeat(101) },
@@ -454,11 +592,15 @@ describe("Monitoring Tools Part 3 (Pragma Compile Options)", () => {
               arguments: invalidArgs,
             });
             expect(errRes.isError).toBe(true);
-            expect(extractToolPayload(errRes)).toMatchObject({
+            const errPayload = extractToolPayload(errRes);
+            expect(errPayload).toMatchObject({
               success: false,
               code: "VALIDATION_ERROR",
               category: "validation",
             });
+            expect(String(errPayload["error"] ?? "")).not.toMatch(
+              /received symbol/i,
+            );
           }
         } finally {
           await client.close();
