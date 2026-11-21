@@ -204,7 +204,7 @@ export function normalizeDirectFtsColumnsInput(rawColumns: unknown): unknown {
  * preserves explicit `""` / `"   "` camelCase values so canonical/camelCase fields
  * are never silently overridden by snake_case aliases.
  */
-function normalizeDirectFtsRecordKeys(
+export function normalizeDirectFtsRecordKeys(
   raw: Record<string, unknown>,
   snakeToCamel: Readonly<Record<string, string>>,
 ): Record<string, unknown> {
@@ -230,7 +230,7 @@ function normalizeDirectFtsRecordKeys(
  * blank strings (`""` / `"   "`), ensuring blank canonical overrides fail
  * validation instead of silently falling back to aliases.
  */
-function pickDirectFtsAlias(...vals: unknown[]): unknown {
+export function pickDirectFtsAlias(...vals: unknown[]): unknown {
   for (const v of vals) {
     if (v !== undefined && v !== null) {
       return v;

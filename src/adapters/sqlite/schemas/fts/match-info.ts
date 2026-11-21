@@ -9,6 +9,7 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { nullToUndefined } from "../text/search-helpers.js";
 import {
   coerceBoolean,
@@ -249,16 +250,19 @@ export const FtsMatchInfoPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP runtime validation schema (strict plain objects, literal JSON types). */
-export const FtsMatchInfoValidationSchema = z.preprocess(
+export const FtsMatchInfoValidationSchema = buildValidatedPreprocessSchema(
   preprocessFtsMatchInfoDirectParams,
+  INVALID_FTS_MATCH_INFO_INPUT,
   FtsMatchInfoDirectPostPreprocessSchema,
 );
 
 /** Code Mode runtime handler validation schema with preprocessing, coercion, and alias resolution. */
-export const FtsMatchInfoCodeModeValidationSchema = z.preprocess(
-  preprocessFtsMatchInfoInput,
-  FtsMatchInfoPostPreprocessSchema,
-);
+export const FtsMatchInfoCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessFtsMatchInfoInput,
+    INVALID_FTS_MATCH_INFO_INPUT,
+    FtsMatchInfoPostPreprocessSchema,
+  );
 
 export type FtsMatchInfoInput = z.infer<
   typeof FtsMatchInfoPostPreprocessSchema

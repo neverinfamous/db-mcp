@@ -15,12 +15,12 @@ import {
 import {
   FTS_SCHEMA_CANONICAL_AND_ALIASES,
   FTS_TABLE_CANONICAL_AND_ALIASES,
+  normalizeDirectFtsRecordKeys,
   normalizeDirectNegZero,
-  normalizeFtsRecordKeys,
   omitFtsKeys,
   omitNullValue,
+  pickDirectFtsAlias,
 } from "../fts/direct-preprocess.js";
-import { pickFtsAlias } from "../fts/helpers-and-outputs.js";
 import {
   copySafeOwnRegexProps,
   hasDeepDirtyRegexValue,
@@ -142,15 +142,6 @@ function normalizeDirectHeadlineColumnInput(rawVal: unknown): unknown {
   return rawVal;
 }
 
-function pickNullishAlias(...vals: unknown[]): unknown {
-  for (const val of vals) {
-    if (val !== undefined && val !== null) {
-      return val;
-    }
-  }
-  return undefined;
-}
-
 /** Direct MCP preprocessor for `sqlite_fts_headline`. */
 export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
   if (
@@ -161,13 +152,13 @@ export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
     return INVALID_FTS_HEADLINE_INPUT;
   }
 
-  const normalized = normalizeFtsRecordKeys(
+  const normalized = normalizeDirectFtsRecordKeys(
     copySafeOwnRegexProps(raw),
     FTS_HEADLINE_SNAKE_TO_CAMEL,
   );
 
   const tableVal = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["table"],
       normalized["tableName"],
       normalized["ftsTable"],
@@ -176,7 +167,7 @@ export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
     ),
   );
   const schemaVal = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["schema"],
       normalized["database"],
       normalized["db"],
@@ -184,7 +175,7 @@ export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
     ),
   );
   const queryVal = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["query"],
       normalized["search"],
       normalized["searchTerm"],
@@ -195,7 +186,7 @@ export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
     ),
   );
   const rawColumn = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["column"],
       normalized["columnName"],
       normalized["col"],
@@ -212,7 +203,7 @@ export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
       : undefined;
 
   const startSelVal = omitNullValue(
-    pickNullishAlias(
+    pickDirectFtsAlias(
       normalized["startSel"],
       normalized["startMarker"],
       normalized["openTag"],
@@ -220,7 +211,7 @@ export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
     ),
   );
   const stopSelVal = omitNullValue(
-    pickNullishAlias(
+    pickDirectFtsAlias(
       normalized["stopSel"],
       normalized["stopMarker"],
       normalized["endSel"],
@@ -230,7 +221,7 @@ export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
   );
   const snippetWordsVal = normalizeDirectNegZero(
     omitNullValue(
-      pickFtsAlias(
+      pickDirectFtsAlias(
         normalized["snippetWords"],
         normalized["maxWords"],
         normalized["maxTokens"],
@@ -243,7 +234,7 @@ export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
   );
   const limitVal = normalizeDirectNegZero(
     omitNullValue(
-      pickFtsAlias(
+      pickDirectFtsAlias(
         normalized["limit"],
         normalized["maxResults"],
         normalized["maxRows"],
@@ -252,10 +243,10 @@ export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
     ),
   );
   const offsetVal = normalizeDirectNegZero(
-    omitNullValue(pickFtsAlias(normalized["offset"], normalized["skip"])),
+    omitNullValue(pickDirectFtsAlias(normalized["offset"], normalized["skip"])),
   );
   const includeRowDataVal = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["includeRowData"],
       normalized["includeRow"],
       normalized["returnRowData"],

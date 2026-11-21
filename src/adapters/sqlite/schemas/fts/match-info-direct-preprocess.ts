@@ -20,12 +20,12 @@ import {
   FTS_SCHEMA_CANONICAL_AND_ALIASES,
   FTS_TABLE_CANONICAL_AND_ALIASES,
   normalizeDirectFtsColumnsInput,
+  normalizeDirectFtsRecordKeys,
   normalizeDirectNegZero,
-  normalizeFtsRecordKeys,
   omitFtsKeys,
   omitNullValue,
+  pickDirectFtsAlias,
 } from "./direct-preprocess.js";
-import { pickFtsAlias } from "./helpers-and-outputs.js";
 
 /** Sentinel emitted when `sqlite_fts_match_info` input contains non-plain JS objects or dirty containers. */
 export const INVALID_FTS_MATCH_INFO_INPUT = Symbol(
@@ -156,13 +156,13 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
     return INVALID_FTS_MATCH_INFO_INPUT;
   }
 
-  const normalized = normalizeFtsRecordKeys(
+  const normalized = normalizeDirectFtsRecordKeys(
     copySafeOwnRegexProps(raw),
     FTS_MATCH_INFO_SNAKE_TO_CAMEL,
   );
 
   const tableVal = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["table"],
       normalized["tableName"],
       normalized["ftsTable"],
@@ -171,7 +171,7 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
     ),
   );
   const schemaVal = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["schema"],
       normalized["database"],
       normalized["db"],
@@ -179,7 +179,7 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
     ),
   );
   const queryVal = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["query"],
       normalized["search"],
       normalized["searchTerm"],
@@ -190,7 +190,7 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
     ),
   );
   const rawColumns = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["columns"],
       normalized["cols"],
       normalized["columnNames"],
@@ -206,7 +206,7 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
       : undefined;
 
   const formatVal = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["format"],
       normalized["scoring"],
       normalized["mode"],
@@ -214,7 +214,7 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
     ),
   );
   const rawBm25Weights = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["bm25Weights"],
       normalized["weights"],
       normalized["columnWeights"],
@@ -226,7 +226,7 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
       : undefined;
 
   const includeRowDataVal = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["includeRowData"],
       normalized["includeRow"],
       normalized["returnRowData"],
@@ -235,7 +235,7 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
   );
   const limitVal = normalizeDirectNegZero(
     omitNullValue(
-      pickFtsAlias(
+      pickDirectFtsAlias(
         normalized["limit"],
         normalized["maxResults"],
         normalized["maxRows"],
@@ -244,7 +244,7 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
     ),
   );
   const offsetVal = normalizeDirectNegZero(
-    omitNullValue(pickFtsAlias(normalized["offset"], normalized["skip"])),
+    omitNullValue(pickDirectFtsAlias(normalized["offset"], normalized["skip"])),
   );
 
   const rest = omitFtsKeys(normalized, FTS_MATCH_INFO_CONSUMED_KEYS);

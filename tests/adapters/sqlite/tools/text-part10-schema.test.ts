@@ -306,6 +306,21 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         }).success,
       ).toBe(false);
 
+      // Blank canonical overrides must fail validation instead of silently falling back to aliases
+      for (const blankOverride of [
+        { table: "", tableName: "articles_fts", query: "sqlite" },
+        { table: "   ", fts_table: "articles_fts", query: "sqlite" },
+        { table: "articles_fts", query: "", search: "sqlite" },
+        { table: "articles_fts", query: "   ", search_term: "sqlite" },
+        { table: "articles_fts", query: "sqlite", format: "   ", scoring: "rank" },
+        { table: "articles_fts", query: "sqlite", columns: "", cols: ["title"] },
+      ]) {
+        expect(
+          FtsMatchInfoValidationSchema.safeParse(blankOverride).success,
+          `Direct FtsMatchInfoValidationSchema should reject blank override ${JSON.stringify(blankOverride)}`,
+        ).toBe(false);
+      }
+
       for (const bad of [
         { table: new Date(), query: "sqlite" },
         { table: "articles_fts", query: /sqlite/ },
@@ -316,7 +331,11 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         expect(preprocessFtsMatchInfoDirectParams(bad)).toBe(
           INVALID_FTS_MATCH_INFO_INPUT,
         );
-        expect(FtsMatchInfoValidationSchema.safeParse(bad).success).toBe(false);
+        const parsed = FtsMatchInfoValidationSchema.safeParse(bad);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(parsed.error.message).not.toContain("received symbol");
+        }
       }
     });
 
@@ -385,18 +404,35 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         }).success,
       ).toBe(false);
 
+      const cyclicMatchInfo: Record<string, unknown> = {
+        table: "articles_fts",
+        query: "sqlite",
+      };
+      cyclicMatchInfo["self"] = cyclicMatchInfo;
+      const sparseCols: unknown[] = ["title"];
+      sparseCols.length = 2;
+      const dirtyMap = new Map<unknown, unknown>([
+        ["constructor", "articles_fts"],
+        ["query", "sqlite"],
+      ]);
+
       for (const bad of [
         { table: new Date(), query: "sqlite" },
         { table: "articles_fts", query: /sqlite/ },
         { table: "articles_fts", query: "sqlite", columns: [new Uint8Array([1])] },
         { table: "articles_fts", query: "sqlite", extra: new ArrayBuffer(4) },
+        cyclicMatchInfo,
+        { table: "articles_fts", query: "sqlite", columns: sparseCols },
+        dirtyMap,
       ]) {
         expect(preprocessFtsMatchInfoInput(bad)).toBe(
           INVALID_FTS_MATCH_INFO_INPUT,
         );
-        expect(FtsMatchInfoCodeModeValidationSchema.safeParse(bad).success).toBe(
-          false,
-        );
+        const parsed = FtsMatchInfoCodeModeValidationSchema.safeParse(bad);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(parsed.error.message).not.toContain("received symbol");
+        }
       }
 
       // Numeric/BigInt TypedArrays remain permitted strictly on bm25Weights aliases in Code Mode
@@ -641,6 +677,21 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         }).success,
       ).toBe(false);
 
+      // Blank canonical overrides must fail validation instead of silently falling back to aliases
+      for (const blankOverride of [
+        { table: "", tableName: "articles_fts", query: "sqlite" },
+        { table: "   ", fts_table: "articles_fts", query: "sqlite" },
+        { table: "articles_fts", query: "", search: "sqlite" },
+        { table: "articles_fts", query: "   ", search_term: "sqlite" },
+        { table: "articles_fts", query: "sqlite", column: "", col: "body" },
+        { table: "articles_fts", query: "sqlite", column: "   ", columns: ["body"] },
+      ]) {
+        expect(
+          FtsHeadlineValidationSchema.safeParse(blankOverride).success,
+          `Direct FtsHeadlineValidationSchema should reject blank override ${JSON.stringify(blankOverride)}`,
+        ).toBe(false);
+      }
+
       for (const bad of [
         { table: new Date(), query: "sqlite" },
         { table: "articles_fts", query: "sqlite", startSel: /tag/ },
@@ -649,7 +700,11 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         expect(preprocessFtsHeadlineDirectParams(bad)).toBe(
           INVALID_FTS_HEADLINE_INPUT,
         );
-        expect(FtsHeadlineValidationSchema.safeParse(bad).success).toBe(false);
+        const parsed = FtsHeadlineValidationSchema.safeParse(bad);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(parsed.error.message).not.toContain("received symbol");
+        }
       }
     });
 
@@ -720,9 +775,11 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         { table: "articles_fts", query: "sqlite", unknownArr: new Uint8Array([1]) },
       ]) {
         expect(preprocessFtsHeadlineInput(bad)).toBe(INVALID_FTS_HEADLINE_INPUT);
-        expect(FtsHeadlineCodeModeValidationSchema.safeParse(bad).success).toBe(
-          false,
-        );
+        const parsed = FtsHeadlineCodeModeValidationSchema.safeParse(bad);
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(parsed.error.message).not.toContain("received symbol");
+        }
       }
     });
   });

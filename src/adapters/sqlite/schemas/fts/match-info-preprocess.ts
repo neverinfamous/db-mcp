@@ -9,7 +9,11 @@
  * for `bm25Weights`).
  */
 
-import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  hasExtraContainerProperties,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import { FORBIDDEN_CORE_OWN_KEYS } from "../core/queries-direct-preprocess.js";
 import { isNonPlainObject } from "../schema/tables-preprocess.js";
 import { isMapInstance, isSetInstance } from "../text/regex-codemode-helpers.js";
 import { hasOwnProtoOrSymbols } from "../text/search-advanced-hybrid-codemode-helpers.js";
@@ -51,62 +55,99 @@ function isAllowedWeightsTypedArray(val: unknown): boolean {
 
 function hasInvalidFtsMatchInfoValue(
   val: unknown,
-  seen = new Set<unknown>(),
+  seen = new WeakSet(),
 ): boolean {
   if (val === null || val === undefined) return false;
   if (typeof val === "symbol" || typeof val === "function") return true;
   if (typeof val !== "object") return false;
-  if (seen.has(val)) return false;
-  seen.add(val);
-  if (hasOwnProtoOrSymbols(val)) return true;
+  if (seen.has(val) || hasOwnProtoOrSymbols(val)) return true;
 
   if (isMapInstance(val)) {
-    for (const [k, v] of val.entries()) {
-      if (
-        typeof k === "symbol" ||
-        typeof k === "function" ||
-        (typeof k === "object" && k !== null) ||
-        k === "__proto__"
-      ) {
-        return true;
-      }
-      if (
-        typeof k === "string" &&
-        BM25_WEIGHT_KEYS.has(k) &&
-        isAllowedWeightsTypedArray(v)
-      ) {
-        if (typeof v === "object" && v !== null && hasOwnProtoOrSymbols(v)) {
+    if (hasExtraContainerProperties(val, false)) return true;
+    seen.add(val);
+    try {
+      for (const [k, v] of val.entries()) {
+        if (
+          typeof k === "symbol" ||
+          typeof k === "function" ||
+          (typeof k === "object" && k !== null) ||
+          FORBIDDEN_CORE_OWN_KEYS.has(String(k))
+        ) {
           return true;
         }
-        continue;
+        if (
+          typeof k === "string" &&
+          BM25_WEIGHT_KEYS.has(k) &&
+          isAllowedWeightsTypedArray(v)
+        ) {
+          if (
+            typeof v === "object" &&
+            v !== null &&
+            (hasOwnProtoOrSymbols(v) || hasExtraContainerProperties(v, true))
+          ) {
+            return true;
+          }
+          continue;
+        }
+        if (hasInvalidFtsMatchInfoValue(v, seen)) return true;
       }
-      if (hasInvalidFtsMatchInfoValue(v, seen)) return true;
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (isSetInstance(val)) {
-    for (const item of val) {
-      if (hasInvalidFtsMatchInfoValue(item, seen)) return true;
+    if (hasExtraContainerProperties(val, false)) return true;
+    seen.add(val);
+    try {
+      for (const item of val) {
+        if (hasInvalidFtsMatchInfoValue(item, seen)) return true;
+      }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (Array.isArray(val)) {
-    return val.some((item) => hasInvalidFtsMatchInfoValue(item, seen));
+    if (hasExtraContainerProperties(val, true)) return true;
+    seen.add(val);
+    try {
+      for (let i = 0; i < val.length; i++) {
+        if (
+          !Object.hasOwn(val, String(i)) ||
+          hasInvalidFtsMatchInfoValue(val[i], seen)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      seen.delete(val);
+    }
   }
   if (isNonPlainObject(val)) {
     return true;
   }
   if (isRecord(val)) {
-    for (const [k, v] of Object.entries(val)) {
-      if (BM25_WEIGHT_KEYS.has(k) && isAllowedWeightsTypedArray(v)) {
-        if (typeof v === "object" && v !== null && hasOwnProtoOrSymbols(v)) {
-          return true;
+    seen.add(val);
+    try {
+      for (const [k, v] of Object.entries(val)) {
+        if (BM25_WEIGHT_KEYS.has(k) && isAllowedWeightsTypedArray(v)) {
+          if (
+            typeof v === "object" &&
+            v !== null &&
+            (hasOwnProtoOrSymbols(v) || hasExtraContainerProperties(v, true))
+          ) {
+            return true;
+          }
+          continue;
         }
-        continue;
+        if (hasInvalidFtsMatchInfoValue(v, seen)) return true;
       }
-      if (hasInvalidFtsMatchInfoValue(v, seen)) return true;
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   return false;
 }

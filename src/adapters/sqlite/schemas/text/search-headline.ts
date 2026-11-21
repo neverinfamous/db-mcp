@@ -9,6 +9,7 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   INVALID_FTS_HEADLINE_INPUT,
   preprocessFtsHeadlineDirectParams,
@@ -281,15 +282,18 @@ export const FtsHeadlinePostPreprocessSchema = z
   .strict();
 
 /** Direct MCP runtime validation schema (strict plain objects, literal JSON types). */
-export const FtsHeadlineValidationSchema = z.preprocess(
+export const FtsHeadlineValidationSchema = buildValidatedPreprocessSchema(
   preprocessFtsHeadlineDirectParams,
+  INVALID_FTS_HEADLINE_INPUT,
   FtsHeadlineDirectPostPreprocessSchema,
 );
 
 /** Code Mode runtime handler validation schema with preprocessing, coercion, and alias resolution. */
-export const FtsHeadlineCodeModeValidationSchema = z.preprocess(
-  preprocessFtsHeadlineInput,
-  FtsHeadlinePostPreprocessSchema,
-);
+export const FtsHeadlineCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessFtsHeadlineInput,
+    INVALID_FTS_HEADLINE_INPUT,
+    FtsHeadlinePostPreprocessSchema,
+  );
 
 export type FtsHeadlineInput = z.infer<typeof FtsHeadlinePostPreprocessSchema>;
