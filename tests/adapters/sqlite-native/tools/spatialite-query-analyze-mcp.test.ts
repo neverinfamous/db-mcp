@@ -362,6 +362,13 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
         '{"__proto__":{"polluted":true}}',
       ) as unknown;
 
+      const sparseParams: unknown[] = [];
+      sparseParams[1] = 2;
+      const nestedSparse: unknown[] = [];
+      nestedSparse[1] = 2;
+      const cyclicObj: Record<string, unknown> = {};
+      cyclicObj["self"] = cyclicObj;
+
       const badPayloads: unknown[] = [
         new Date(),
         /regex/,
@@ -388,6 +395,9 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
         { query: "SELECT ?", params: dirtyParamsSet },
         { query: "SELECT :a", params: protoParamsObj },
         { query: "SELECT ?", params: new Date() },
+        { query: "SELECT ?, ?", params: sparseParams },
+        { query: "SELECT ?", params: [nestedSparse] },
+        { query: "SELECT ?", params: cyclicObj },
       ];
 
       for (const bad of badPayloads) {
@@ -398,6 +408,7 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
         expect(qRes["success"], `query accepted bad payload`).toBe(false);
         expect(qRes["code"]).toBe("VALIDATION_ERROR");
         expect(qRes["recoverable"]).toBe(false);
+        expect(String(qRes["error"] ?? "")).not.toMatch(/received symbol/i);
 
         const aRes = (await analyzeFn(bad, createMockContext())) as Record<
           string,
@@ -406,6 +417,7 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
         expect(aRes["success"], `analyze accepted bad payload`).toBe(false);
         expect(aRes["code"]).toBe("VALIDATION_ERROR");
         expect(aRes["recoverable"]).toBe(false);
+        expect(String(aRes["error"] ?? "")).not.toMatch(/received symbol/i);
       }
 
       expect(
@@ -470,6 +482,10 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
         { query: "SELECT ?", params: [{ prototype: 1 }] },
         { query: "SELECT ?", params: [{ [Symbol("nested")]: 1 }] },
         { query: "", sql: "SELECT 1" },
+        { query: "SELECT 1", sql: new Date() },
+        { query: "SELECT 1", sql: cyclicObj },
+        { query: "SELECT 1", maxRows: new Set([5]) },
+        { query: "SELECT 1", parameters: sparseParams },
       ]) {
         const res = (await queryFn(badDirect, createMockContext())) as Record<
           string,
@@ -478,6 +494,7 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
         expect(res["success"]).toBe(false);
         expect(res["code"]).toBe("VALIDATION_ERROR");
         expect(res["recoverable"]).toBe(false);
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
       }
 
       for (const badDirectAnalyze of [
@@ -530,6 +547,21 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
           sourceTable: "",
           table: "pts",
         },
+        {
+          analysisType: "spatial_extent",
+          sourceTable: "pts",
+          table: new Set(["pts"]),
+        },
+        {
+          analysisType: "spatial_extent",
+          sourceTable: "pts",
+          geom: new Date(),
+        },
+        {
+          analysisType: "spatial_extent",
+          sourceTable: "pts",
+          table: cyclicObj,
+        },
       ]) {
         const res = (await analyzeFn(
           badDirectAnalyze,
@@ -538,6 +570,30 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
         expect(res["success"]).toBe(false);
         expect(res["code"]).toBe("VALIDATION_ERROR");
         expect(res["recoverable"]).toBe(false);
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+      }
+
+      for (const cmBadParsed of [
+        SpatialQueryCodeModeValidationSchema.safeParse(
+          new Map([["__proto__", 1]]),
+        ),
+        SpatialQueryCodeModeValidationSchema.safeParse({
+          query: "SELECT 1",
+          params: new Map([["__proto__", 1]]),
+        }),
+        SpatialAnalysisPreDeriveCodeModeSchema.safeParse(
+          new Map([["__proto__", 1]]),
+        ),
+        SpatialAnalysisCodeModeValidationSchema.safeParse(
+          new Map([["__proto__", 1]]),
+        ),
+      ]) {
+        expect(cmBadParsed.success).toBe(false);
+        if (!cmBadParsed.success) {
+          expect(cmBadParsed.error.issues[0]?.message ?? "").not.toMatch(
+            /received symbol/i,
+          );
+        }
       }
     });
   });
@@ -858,6 +914,9 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
           expect(gatedRes["success"]).toBe(false);
           expect(gatedRes["code"]).toBe("VALIDATION_ERROR");
           expect(gatedRes["category"]).toBe("validation");
+          expect(String(gatedRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
         }
 
         for (const gatedQueryArgs of [
@@ -878,6 +937,9 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
           );
           expect(gatedRes["success"]).toBe(false);
           expect(gatedRes["code"]).toBe("VALIDATION_ERROR");
+          expect(String(gatedRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
         }
 
         // Negative integer limits reach handler validation and return recoverable: false

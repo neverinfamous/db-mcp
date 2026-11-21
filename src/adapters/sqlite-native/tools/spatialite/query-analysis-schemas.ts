@@ -1,14 +1,21 @@
 import { z } from "zod";
-import { nullToUndefined } from "../../../sqlite/schemas/core/queries-preprocess.js";
+import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import {
+  INVALID_CORE_QUERY_INPUT,
+  nullToUndefined,
+} from "../../../sqlite/schemas/core/queries-preprocess.js";
 import {
   coerceBoolean,
   coerceNumber,
   coerceOptionalString,
 } from "./schema-coercers.js";
 import {
+  INVALID_SPATIAL_DIRECT_INPUT,
   coerceDirectSpatialNumber,
   coerceDirectSpatialParams,
   directSpatialNullToUndefined,
+  directSpatialRegistrationNumber,
   preprocessSpatialAnalysisDirectInput,
   preprocessSpatialQueryDirectInput,
 } from "./query-analysis-direct-preprocess.js";
@@ -33,10 +40,26 @@ const NonBlankOptionalDirectSpatialString = z.preprocess(
     .optional(),
 );
 
-const OptionalDirectSpatialParams = z.preprocess(
-  coerceDirectSpatialParams,
-  z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional(),
+const OptionalDirectSpatialRegistrationParams = z.preprocess(
+  directSpatialNullToUndefined,
+  z
+    .union([
+      z.array(z.unknown()),
+      z
+        .record(z.string(), z.unknown())
+        .refine((val) => isPlainZeroArgObject(val), {
+          message: "params must be an array or plain object",
+        }),
+    ])
+    .optional(),
 );
+
+const OptionalDirectSpatialParams = buildValidatedPreprocessSchema(
+  coerceDirectSpatialParams,
+  INVALID_SPATIAL_DIRECT_INPUT,
+  z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional(),
+  "Invalid params: expected an array or plain object of bindable SQLite values",
+).optional();
 
 const DirectSpatialLimitNumber = z
   .number()
@@ -47,14 +70,25 @@ const DirectSpatialLimitNumber = z
   });
 
 const OptionalDirectSpatialRegistrationLimit = z.preprocess(
-  coerceDirectSpatialNumber,
+  directSpatialRegistrationNumber,
   z.number().int().optional(),
 );
 
-const OptionalDirectSpatialLimit = z.preprocess(
+const OptionalDirectSpatialLimit = buildValidatedPreprocessSchema(
   coerceDirectSpatialNumber,
+  INVALID_SPATIAL_DIRECT_INPUT,
   DirectSpatialLimitNumber.optional(),
-);
+  "Invalid limit: expected a non-negative safe integer",
+).optional();
+
+const DirectSpatialLimitWithDefault = buildValidatedPreprocessSchema(
+  coerceDirectSpatialNumber,
+  INVALID_SPATIAL_DIRECT_INPUT,
+  DirectSpatialLimitNumber.optional().default(100),
+  "Invalid limit: expected a non-negative safe integer",
+)
+  .optional()
+  .default(100);
 
 const OptionalDirectSpatialBool = z.preprocess(
   directSpatialNullToUndefined,
@@ -68,10 +102,12 @@ const OptionalSpatialCoercedString = z.preprocess(
   z.string().optional(),
 );
 
-const OptionalSpatialParams = z.preprocess(
+const OptionalSpatialParams = buildValidatedPreprocessSchema(
   coerceSpatialBindParams,
+  INVALID_CORE_QUERY_INPUT,
   z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).optional(),
-);
+  "Invalid params: expected an array, plain object, Set, Map, or JSON string of bindable SQLite values",
+).optional();
 
 const OptionalSpatialLimit = z.preprocess(
   coerceNumber,
@@ -103,12 +139,18 @@ export const SpatialQuerySchema = z
     q: OptionalDirectSpatialString.describe("Alias for query"),
     sqlQuery: OptionalDirectSpatialString.describe("Alias for query"),
     sql_query: OptionalDirectSpatialString.describe("Alias for query"),
-    params: OptionalDirectSpatialParams.describe("Query parameters (array or object)"),
-    parameters: OptionalDirectSpatialParams.describe("Alias for params"),
-    values: OptionalDirectSpatialParams.describe("Alias for params"),
-    args: OptionalDirectSpatialParams.describe("Alias for params"),
-    queryParams: OptionalDirectSpatialParams.describe("Alias for params"),
-    query_params: OptionalDirectSpatialParams.describe("Alias for params"),
+    params: OptionalDirectSpatialRegistrationParams.describe(
+      "Query parameters (array or object)",
+    ),
+    parameters:
+      OptionalDirectSpatialRegistrationParams.describe("Alias for params"),
+    values:
+      OptionalDirectSpatialRegistrationParams.describe("Alias for params"),
+    args: OptionalDirectSpatialRegistrationParams.describe("Alias for params"),
+    queryParams:
+      OptionalDirectSpatialRegistrationParams.describe("Alias for params"),
+    query_params:
+      OptionalDirectSpatialRegistrationParams.describe("Alias for params"),
     limit: OptionalDirectSpatialRegistrationLimit.describe(
       "Maximum rows to return (default: 100)",
     ),
@@ -127,16 +169,15 @@ const SpatialQueryDirectPostSchema = z
   .object({
     query: z.string(),
     params: OptionalDirectSpatialParams,
-    limit: z.preprocess(
-      coerceDirectSpatialNumber,
-      DirectSpatialLimitNumber.default(100),
-    ),
+    limit: DirectSpatialLimitWithDefault,
   })
   .strict();
 
-export const SpatialQueryValidationSchema = z.preprocess(
+export const SpatialQueryValidationSchema = buildValidatedPreprocessSchema(
   preprocessSpatialQueryDirectInput,
+  INVALID_SPATIAL_DIRECT_INPUT,
   SpatialQueryDirectPostSchema,
+  "Invalid parameters: expected a clean plain object with valid spatialite_query parameters",
 );
 
 const SpatialQueryCodeModePostSchema = z
@@ -150,10 +191,13 @@ const SpatialQueryCodeModePostSchema = z
   })
   .strict();
 
-export const SpatialQueryCodeModeValidationSchema = z.preprocess(
-  preprocessSpatialQueryInput,
-  SpatialQueryCodeModePostSchema,
-);
+export const SpatialQueryCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessSpatialQueryInput,
+    INVALID_CORE_QUERY_INPUT,
+    SpatialQueryCodeModePostSchema,
+    "Invalid parameters: expected a clean plain object with valid spatialite_query parameters",
+  );
 
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_spatialite_analyze`.
@@ -272,9 +316,11 @@ const SpatialAnalysisDirectPreDerivePostSchema = z
   })
   .strict();
 
-export const SpatialAnalysisPreDeriveSchema = z.preprocess(
+export const SpatialAnalysisPreDeriveSchema = buildValidatedPreprocessSchema(
   preprocessSpatialAnalysisDirectInput,
+  INVALID_SPATIAL_DIRECT_INPUT,
   SpatialAnalysisDirectPreDerivePostSchema,
+  "Invalid parameters: expected a clean plain object with valid spatialite_analyze parameters",
 );
 
 const SpatialAnalysisDirectPostSchema = z
@@ -293,10 +339,7 @@ const SpatialAnalysisDirectPostSchema = z
         .default("geom"),
     ),
     targetGeometryColumn: NonBlankOptionalDirectSpatialString,
-    limit: z.preprocess(
-      coerceDirectSpatialNumber,
-      DirectSpatialLimitNumber.default(100),
-    ),
+    limit: DirectSpatialLimitWithDefault,
     excludeSelf: z.preprocess(
       directSpatialNullToUndefined,
       z.boolean().default(true),
@@ -308,9 +351,11 @@ const SpatialAnalysisDirectPostSchema = z
   })
   .strict();
 
-export const SpatialAnalysisValidationSchema = z.preprocess(
+export const SpatialAnalysisValidationSchema = buildValidatedPreprocessSchema(
   preprocessSpatialAnalysisDirectInput,
+  INVALID_SPATIAL_DIRECT_INPUT,
   SpatialAnalysisDirectPostSchema,
+  "Invalid parameters: expected a clean plain object with valid spatialite_analyze parameters",
 );
 
 const SpatialAnalysisPreDeriveCodeModePostSchema = z
@@ -329,10 +374,13 @@ const SpatialAnalysisPreDeriveCodeModePostSchema = z
   })
   .strict();
 
-export const SpatialAnalysisPreDeriveCodeModeSchema = z.preprocess(
-  preprocessSpatialAnalysisInput,
-  SpatialAnalysisPreDeriveCodeModePostSchema,
-);
+export const SpatialAnalysisPreDeriveCodeModeSchema =
+  buildValidatedPreprocessSchema(
+    preprocessSpatialAnalysisInput,
+    INVALID_CORE_QUERY_INPUT,
+    SpatialAnalysisPreDeriveCodeModePostSchema,
+    "Invalid parameters: expected a clean plain object with valid spatialite_analyze parameters",
+  );
 
 const SpatialAnalysisCodeModePostSchema = z
   .object({
@@ -353,7 +401,10 @@ const SpatialAnalysisCodeModePostSchema = z
   })
   .strict();
 
-export const SpatialAnalysisCodeModeValidationSchema = z.preprocess(
-  preprocessSpatialAnalysisInput,
-  SpatialAnalysisCodeModePostSchema,
-);
+export const SpatialAnalysisCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessSpatialAnalysisInput,
+    INVALID_CORE_QUERY_INPUT,
+    SpatialAnalysisCodeModePostSchema,
+    "Invalid parameters: expected a clean plain object with valid spatialite_analyze parameters",
+  );

@@ -44,6 +44,8 @@ export const PARAMS_ALIASES = [
   "query_params",
 ] as const;
 
+const PARAMS_SLOT_KEYS = new Set<string>(["params", ...PARAMS_ALIASES]);
+
 export const LIMIT_ALIASES = [
   "maxRows",
   "max_rows",
@@ -208,9 +210,13 @@ const hasDirtySpatialBindValue = (
       return true;
     }
     seen.add(val);
-    const dirty = val.some((item) =>
-      hasDirtySpatialBindValue(item, seen, false),
-    );
+    let dirty = false;
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val) || hasDirtySpatialBindValue(val[i], seen, false)) {
+        dirty = true;
+        break;
+      }
+    }
     seen.delete(val);
     return dirty;
   }
@@ -230,6 +236,17 @@ const hasDirtySpatialBindValue = (
 /** Direct registration preprocessor converting JSON `null` to `undefined`. */
 export const directSpatialNullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
+
+/** Direct registration preprocessor for numeric `limit` (`null` -> `undefined`, `-0` -> `0`, never emits sentinels). */
+export const directSpatialRegistrationNumber = (val: unknown): unknown => {
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  return val;
+};
 
 /** Direct preprocessor for numeric `limit` (`null` -> `undefined`, `-0` -> `0`, rejects strings/BigInts/containers). */
 export const coerceDirectSpatialNumber = (val: unknown): unknown => {
@@ -257,8 +274,10 @@ export const coerceDirectSpatialParams = (val: unknown): unknown => {
       return INVALID_SPATIAL_DIRECT_INPUT;
     }
     const seen = new WeakSet([val]);
-    if (val.some((item) => hasDirtySpatialBindValue(item, seen, true))) {
-      return INVALID_SPATIAL_DIRECT_INPUT;
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val) || hasDirtySpatialBindValue(val[i], seen, true)) {
+        return INVALID_SPATIAL_DIRECT_INPUT;
+      }
     }
     return val;
   }
@@ -369,6 +388,17 @@ export function preprocessSpatialQueryDirectInput(rawVal: unknown): unknown {
     return safe;
   }
 
+  const seen = new WeakSet([safe]);
+  for (const [k, child] of Object.entries(safe)) {
+    if (PARAMS_SLOT_KEYS.has(k)) {
+      if (coerceDirectSpatialParams(child) === INVALID_SPATIAL_DIRECT_INPUT) {
+        return INVALID_SPATIAL_DIRECT_INPUT;
+      }
+    } else if (hasDirtySpatialBindValue(child, seen, false)) {
+      return INVALID_SPATIAL_DIRECT_INPUT;
+    }
+  }
+
   const clean = omitNullishDocumentedKeys(safe, SPATIAL_QUERY_DIRECT_KEYS);
   resolveDirectAliasGroup(clean, "query", QUERY_ALIASES);
   resolveDirectAliasGroup(clean, "params", PARAMS_ALIASES);
@@ -381,6 +411,13 @@ export function preprocessSpatialAnalysisDirectInput(rawVal: unknown): unknown {
   const safe = extractSafeDirectSpatialRecord(rawVal);
   if (!isRecord(safe)) {
     return safe;
+  }
+
+  const seen = new WeakSet([safe]);
+  for (const child of Object.values(safe)) {
+    if (hasDirtySpatialBindValue(child, seen, false)) {
+      return INVALID_SPATIAL_DIRECT_INPUT;
+    }
   }
 
   const clean = omitNullishDocumentedKeys(safe, SPATIAL_ANALYSIS_DIRECT_KEYS);
