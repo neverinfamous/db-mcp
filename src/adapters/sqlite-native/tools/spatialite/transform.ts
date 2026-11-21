@@ -5,6 +5,7 @@ import { SpatialiteTransformOutputSchema } from "../../../sqlite/schemas/index.j
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { ensureSpatialite } from "./loader.js";
 import {
+  hasForbiddenJsonKeys,
   normalizeWktImplicit3d,
   sanitizeGeoJsonGeometry,
 } from "./import-helpers.js";
@@ -36,6 +37,12 @@ function prepareGeometryInput(
     let geoJsonStr = trimmed;
     try {
       const parsed: unknown = JSON.parse(trimmed);
+      if (hasForbiddenJsonKeys(parsed)) {
+        throw new ValidationError(
+          "Invalid GeoJSON: Unsafe property key detected",
+          "VALIDATION_ERROR",
+        );
+      }
       const parsedType =
         isRecord(parsed) && typeof parsed["type"] === "string"
           ? parsed["type"].trim().toLowerCase()
@@ -83,7 +90,10 @@ function prepareGeometryInput(
           sanitizeGeoJsonGeometry(parsed, isCodeMode),
         );
       }
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof ValidationError) {
+        throw err;
+      }
       // Let SpatiaLite GeomFromGeoJSON reject invalid JSON
     }
     return {

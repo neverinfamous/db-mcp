@@ -5,6 +5,7 @@
 import { isArrayBuffer } from "../../../../utils/type-guards.js";
 import { resolveSpatialColumn } from "./identifiers.js";
 import {
+  hasForbiddenJsonKeys,
   mergeAdditionalData,
   parseGeoJsonFeatures,
   sanitizeGeoJsonGeometry,
@@ -14,6 +15,7 @@ import {
 
 export {
   VALID_GEOJSON_GEOMETRY_TYPES,
+  hasForbiddenJsonKeys,
   mergeAdditionalData,
   sanitizeGeoJsonGeometry,
   parseGeoJsonFeatures,

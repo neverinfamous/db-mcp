@@ -295,6 +295,18 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
           distance: "1",
         }).success,
       ).toBe(true);
+      expect(
+        GeometryTransformValidationSchema.safeParse({
+          operation: "centroid",
+          geometry1: "",
+        }).success,
+      ).toBe(false);
+      expect(
+        GeometryTransformValidationSchema.safeParse({
+          operation: "centroid",
+          geometry1: "   ",
+        }).success,
+      ).toBe(false);
 
       const { client, close } = await createGeoMcpHarness(adapter);
       try {
@@ -824,6 +836,8 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
 
         for (const gatedTxArgs of [
           { operation: "", op: "centroid", geometry1: "POINT(0 0)" },
+          { operation: "centroid", geometry1: "" },
+          { operation: "centroid", geometry1: "   ", wkt: "POINT(0 0)" },
           { operation: "centroid", geometry1: "POINT(0 0)", geometry2: "   " },
           { operation: '"centroid"', geometry1: "POINT(0 0)" },
           { operation: "st-buffer", geometry1: "POINT(0 0)", distance: 0.1 },
@@ -842,6 +856,114 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
           expect(gatedTxRes["category"]).toBe("validation");
           expect(JSON.stringify(gatedTxRes)).not.toMatch(/received symbol/i);
         }
+
+        // JSON-string GeoJSON containing prototype-pollution keys must fail in both Direct MCP and Code Mode
+        const unsafeGeoJsonPayloads = [
+          {
+            operation: "centroid",
+            geometry1:
+              '{"type":"Point","coordinates":[0,0],"__proto__":{"polluted":true}}',
+          },
+          {
+            operation: "centroid",
+            geometry1:
+              '{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{"__proto__":{"admin":true}}}',
+          },
+          {
+            operation: "intersection",
+            geometry1: "POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))",
+            geometry2:
+              '{"type":"Polygon","coordinates":[[[1,1],[3,1],[3,3],[1,3],[1,1]]],"constructor":{"polluted":true}}',
+          },
+          {
+            operation: "centroid",
+            geometry1:
+              '{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{"prototype":{"x":1}}}]}',
+          },
+        ];
+        for (const unsafePayload of unsafeGeoJsonPayloads) {
+          const directUnsafe = parseMcpTextJson(
+            await client.callTool({
+              name: "sqlite_spatialite_transform",
+              arguments: unsafePayload,
+            }),
+          );
+          expect(directUnsafe["success"]).toBe(false);
+          expect(directUnsafe["code"]).toBe("VALIDATION_ERROR");
+          expect(directUnsafe["recoverable"]).toBe(false);
+          expect(String(directUnsafe["error"])).toContain("Unsafe property key");
+
+          const cmUnsafe = (await geoApi.spatialiteTransform(
+            unsafePayload,
+          )) as Record<string, unknown>;
+          expect(cmUnsafe["success"]).toBe(false);
+          expect(cmUnsafe["code"]).toBe("VALIDATION_ERROR");
+          expect(String(cmUnsafe["error"])).toContain("Unsafe property key");
+        }
+
+        // Valid RFC 7946 foreign members on GeoJSON strings remain supported
+        const foreignMemberOk = parseMcpTextJson(
+          await client.callTool({
+            name: "sqlite_spatialite_transform",
+            arguments: {
+              operation: "centroid",
+              geometry1:
+                '{"type":"Feature","id":"pt-1","geometry":{"type":"Point","coordinates":[3,4]},"properties":{"title":"ok"}}',
+            },
+          }),
+        );
+        expect(foreignMemberOk["success"]).toBe(true);
+        expect(foreignMemberOk["result"]).toBe("POINT(3 4)");
+
+        // Mixed-case table/column and empty spatial table round-trip over McpServer
+        await client.callTool({
+          name: "sqlite_spatialite_create_table",
+          arguments: {
+            tableName: "McpMixedCase",
+            geometryColumn: "ShapeCol",
+            geometryType: "POINT",
+            srid: 4326,
+          },
+        });
+        const mixedCreate = parseMcpTextJson(
+          await client.callTool({
+            name: "sqlite_spatialite_index",
+            arguments: {
+              tableName: "mcpmixedcase",
+              geometryColumn: "shapecol",
+              action: "create",
+            },
+          }),
+        );
+        expect(mixedCreate["success"]).toBe(true);
+        expect(mixedCreate["indexed"]).toBe(true);
+
+        const mixedCheck = parseMcpTextJson(
+          await client.callTool({
+            name: "sqlite_spatialite_index",
+            arguments: {
+              tableName: "McpMixedCase",
+              geometryColumn: "ShapeCol",
+              action: "check",
+            },
+          }),
+        );
+        expect(mixedCheck["success"]).toBe(true);
+        expect(mixedCheck["indexed"]).toBe(true);
+        expect(mixedCheck["valid"]).toBe(true);
+
+        const mixedDrop = parseMcpTextJson(
+          await client.callTool({
+            name: "sqlite_spatialite_index",
+            arguments: {
+              tableName: "mcpmixedcase",
+              geometryColumn: "shapecol",
+              action: "drop",
+            },
+          }),
+        );
+        expect(mixedDrop["success"]).toBe(true);
+        expect(mixedDrop["indexed"]).toBe(false);
 
         // Existing literal dotted table must return VALIDATION_ERROR rather than splitting into table='dot' TABLE_NOT_FOUND
         await adapter.executeWriteQuery(

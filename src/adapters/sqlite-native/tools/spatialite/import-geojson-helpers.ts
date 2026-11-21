@@ -12,7 +12,7 @@ const FORBIDDEN_GEOJSON_KEYS = new Set([
   "prototype",
 ]);
 
-function hasForbiddenJsonKeys(
+export function hasForbiddenJsonKeys(
   val: unknown,
   seen = new WeakSet(),
 ): boolean {

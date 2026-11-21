@@ -198,7 +198,10 @@ const GeometryTransformDirectPostSchema = z
       coerceDirectGeometryData,
       z
         .string()
-        .max(50000, "WKT geometry exceeds maximum length of 50,000 characters"),
+        .max(50000, "WKT geometry exceeds maximum length of 50,000 characters")
+        .refine((val) => val.trim().length > 0, {
+          message: "Geometry cannot be empty or whitespace-only",
+        }),
     ),
     geometry2: z.preprocess(
       coerceDirectOptionalGeometryData,
