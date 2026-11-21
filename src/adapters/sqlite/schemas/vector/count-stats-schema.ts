@@ -5,9 +5,11 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { OptionalWhereConditionsSchema } from "../where.js";
 import { nullToUndefined } from "../text/search-helpers.js";
 import { coerceNumber } from "./helpers-coercion.js";
+import { INVALID_VECTOR_INPUT } from "./helpers-strict.js";
 import {
   NullableOptionalString,
   preprocessStrictVectorWhereParams,
@@ -144,7 +146,7 @@ export const VectorCountPostPreprocessSchema = z
 function createVectorCountValidationSchema(
   isCodeMode: boolean,
 ): z.ZodType<z.infer<typeof VectorCountPostPreprocessSchema>> {
-  return z.preprocess(
+  return buildValidatedPreprocessSchema(
     (val) =>
       preprocessStrictVectorWhereParams(val, {
         aliasMap: VECTOR_COUNT_ALIASES,
@@ -152,6 +154,7 @@ function createVectorCountValidationSchema(
         allowedBinaryKeys: COUNT_ALLOWED_BINARY_KEYS,
         isCodeMode,
       }),
+    INVALID_VECTOR_INPUT,
     VectorCountPostPreprocessSchema,
   );
 }
@@ -291,7 +294,7 @@ export const VectorStatsPostPreprocessSchema = z
 function createVectorStatsValidationSchema(
   isCodeMode: boolean,
 ): z.ZodType<z.infer<typeof VectorStatsPostPreprocessSchema>> {
-  return z.preprocess(
+  return buildValidatedPreprocessSchema(
     (val) =>
       preprocessStrictVectorWhereParams(val, {
         aliasMap: VECTOR_STATS_ALIASES,
@@ -299,6 +302,7 @@ function createVectorStatsValidationSchema(
         allowedBinaryKeys: STATS_ALLOWED_BINARY_KEYS,
         isCodeMode,
       }),
+    INVALID_VECTOR_INPUT,
     VectorStatsPostPreprocessSchema,
   );
 }

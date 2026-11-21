@@ -948,4 +948,106 @@ describe("Vector Part 4 Dual Schemas & Tools (sqlite_vector_count, sqlite_vector
     expect(cmStatsSchemaAsVecCol["success"]).toBe(true);
     expect(cmStatsSchemaAsVecCol["sampleSize"]).toBe(4);
   });
+
+  it("never leaks 'received symbol' on sentinel rejections in Direct MCP or Code Mode", async () => {
+    await seedVectorTables();
+    const countDirect = directTools.get("sqlite_vector_count");
+    const statsDirect = directTools.get("sqlite_vector_stats");
+    if (countDirect === undefined || statsDirect === undefined) {
+      throw new Error("Expected direct count/stats handlers");
+    }
+    const api = createSqliteApi(
+      adapter.getToolDefinitions() as ToolDefinition[],
+    );
+
+    const cyclicObj: Record<string, unknown> = { table: "vec_items" };
+    cyclicObj["self"] = cyclicObj;
+
+    const sparseArr: unknown[] = [];
+    sparseArr[1] = "vec_items";
+
+    const ownCtorObj: Record<string, unknown> = { table: "vec_items" };
+    Object.defineProperty(ownCtorObj, "constructor", {
+      value: "polluted",
+      enumerable: true,
+      configurable: true,
+    });
+
+    const ownProtoKeyObj: Record<string, unknown> = { table: "vec_items" };
+    Object.defineProperty(ownProtoKeyObj, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+    });
+
+    const symKeyObj: Record<string | symbol, unknown> = {
+      table: "vec_items",
+      [Symbol("s")]: 1,
+    };
+
+    const dirtyArr = Object.assign(["vec_items"], { dirty: 1 });
+
+    const sentinelPayloads: unknown[] = [
+      new Date(),
+      new CustomBox(),
+      cyclicObj,
+      sparseArr,
+      ownCtorObj,
+      ownProtoKeyObj,
+      symKeyObj,
+      dirtyArr,
+      { table: "   ", tableName: "vec_items" },
+      { table: "vec_items", vectorColumn: "   ", col: "vector" },
+      '{"table":"vec_items","__proto__":{"polluted":true}}',
+    ];
+
+    for (const payload of sentinelPayloads) {
+      for (const schema of [
+        VectorCountValidationSchema,
+        VectorCountDirectValidationSchema,
+        VectorStatsValidationSchema,
+        VectorStatsDirectValidationSchema,
+      ]) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toMatch(/received symbol/i);
+        }
+      }
+
+      const directCountRes = asRecord(await countDirect(payload));
+      expect(directCountRes["success"]).toBe(false);
+      expect(directCountRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(directCountRes["error"] ?? "")).not.toMatch(
+        /received symbol/i,
+      );
+
+      const directStatsRes = asRecord(await statsDirect(payload));
+      expect(directStatsRes["success"]).toBe(false);
+      expect(directStatsRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(directStatsRes["error"] ?? "")).not.toMatch(
+        /received symbol/i,
+      );
+    }
+
+    const cmSentinelPayloads: unknown[] = [
+      new Date(),
+      cyclicObj,
+      ownCtorObj,
+      ownProtoKeyObj,
+      { table: "   ", tableName: "vec_items" },
+      { table: "vec_items", vectorColumn: "   ", col: "vector" },
+      '{"table":"vec_items","__proto__":{"polluted":true}}',
+    ];
+    for (const payload of cmSentinelPayloads) {
+      const cmCountRes = asRecord(await api.vector.count(payload));
+      expect(cmCountRes["success"]).toBe(false);
+      expect(String(cmCountRes["error"] ?? "")).not.toMatch(/received symbol/i);
+
+      const cmStatsRes = asRecord(await api.vector.stats(payload));
+      expect(cmStatsRes["success"]).toBe(false);
+      expect(String(cmStatsRes["error"] ?? "")).not.toMatch(/received symbol/i);
+    }
+  });
 });
