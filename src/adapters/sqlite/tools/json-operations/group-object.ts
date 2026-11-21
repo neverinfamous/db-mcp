@@ -42,7 +42,7 @@ import {
 } from "./helpers.js";
 import {
   resolveColumnOrExpression,
-  collectRowidCols,
+  resolveUnshadowedImplicitRowidCols,
 } from "./aggregation-helpers.js";
 import { resolveGroupObjectTableAndColumns } from "./group-object-resolution.js";
 
@@ -299,11 +299,12 @@ export function createJsonGroupObjectTool(
           resolvedTarget.schema,
         );
 
-        const rowidCols = collectRowidCols(input.allowExpressions, [
-          keyColumn,
-          valueColumn,
-          groupByCol,
-        ]);
+        const rowidCols = await resolveUnshadowedImplicitRowidCols(
+          adapter,
+          resolvedTarget,
+          input.allowExpressions,
+          [keyColumn, valueColumn, groupByCol],
+        );
         let innerSql =
           rowidCols.length > 0
             ? `SELECT ${rowidCols.join(", ")}, * FROM ${safeTable}`

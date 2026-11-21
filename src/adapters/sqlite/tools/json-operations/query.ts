@@ -125,6 +125,7 @@ export function createJsonKeysTool(adapter: SqliteAdapter): ToolDefinition {
             resolvedTarget,
             input.column,
             input.conditions,
+            isCodeMode,
           );
 
         const health =
@@ -265,6 +266,7 @@ export function createJsonEachTool(adapter: SqliteAdapter): ToolDefinition {
             resolvedTarget,
             input.column,
             input.conditions,
+            isCodeMode,
           );
 
         const health =

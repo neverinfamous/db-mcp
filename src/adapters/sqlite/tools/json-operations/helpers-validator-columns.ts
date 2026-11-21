@@ -315,6 +315,7 @@ export async function resolveValidatedColumnAndConditions<
   resolvedTarget: { table: string; safeTable: string; schema?: string },
   column: string,
   conditions?: T[],
+  allowSwappedSchema = true,
 ): Promise<{
   safeColumn: string;
   normalizedConditions: T[] | undefined;
@@ -328,6 +329,7 @@ export async function resolveValidatedColumnAndConditions<
     adapter,
     rawTable,
     column,
+    allowSwappedSchema,
   );
   const safeColumn =
     resolvedMainCol.toLowerCase() === unquoteIdentifier(column).toLowerCase() ||
@@ -341,6 +343,7 @@ export async function resolveValidatedColumnAndConditions<
     rawTable,
     resolvedTarget,
     conditions,
+    allowSwappedSchema,
   );
 
   return { safeColumn, normalizedConditions };
@@ -353,6 +356,7 @@ export async function resolveAndValidateGroupColumn(
   colInput: string,
   safeTable?: string,
   resolvedSchema?: string | null,
+  allowSwappedSchema = true,
 ): Promise<string> {
   const stripped = stripTablePrefix(colInput, resolvedTableName, resolvedSchema);
   const colPart = unquoteIdentifier(stripped);
@@ -371,7 +375,12 @@ export async function resolveAndValidateGroupColumn(
   );
   let resolvedCol: string;
   try {
-    resolvedCol = await validateColumnExists(adapter, rawTable, colInput);
+    resolvedCol = await validateColumnExists(
+      adapter,
+      rawTable,
+      colInput,
+      allowSwappedSchema,
+    );
   } catch (err: unknown) {
     if (isRowidAlias(colInput, resolvedTableName, resolvedSchema)) {
       const safeRowidCol = quoteTableColumn(

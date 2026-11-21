@@ -234,6 +234,34 @@ async function seedPart9Fixtures(
     SELECT id, doc, tags FROM docs_tbl WHERE category = 'alpha';
   `);
 
+  await adapter.executeWriteQuery(`
+    CREATE TABLE shadowed_rowid_docs (
+      rowid TEXT NOT NULL,
+      grp TEXT NOT NULL,
+      doc TEXT NOT NULL
+    );
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO shadowed_rowid_docs (rowid, grp, doc) VALUES
+      ('r-one', 'g1', '{"items":[10]}'),
+      ('r-two', 'g1', '{"items":[20]}');
+  `);
+
+  await adapter.executeWriteQuery(`
+    CREATE VIEW v_shadowed_rowid AS
+    SELECT id AS rowid, category FROM docs_tbl WHERE category = 'alpha';
+  `);
+
+  await adapter.executeWriteQuery(`
+    CREATE TABLE kv_quoted_rowid_col (
+      k TEXT PRIMARY KEY,
+      "my rowid" TEXT NOT NULL
+    ) WITHOUT ROWID;
+  `);
+  await adapter.executeWriteQuery(`
+    INSERT INTO kv_quoted_rowid_col (k, "my rowid") VALUES ('k1', '{"val":7}');
+  `);
+
   if (backend === "native") {
     await adapter.executeWriteQuery(`
       CREATE VIRTUAL TABLE fts_docs USING fts5(title, body);
@@ -1390,6 +1418,124 @@ describe.each(["native", "wasm"] as const)(
           success: true,
           rowCount: 1,
           rows: [{ array_result: [] }],
+        });
+
+        const gaJsonbBlobVal = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_group_array",
+            arguments: {
+              table: "strict_docs",
+              valueColumn: "doc_blob",
+            },
+          }),
+        );
+        expect(gaJsonbBlobVal).toMatchObject({
+          success: true,
+          rowCount: 1,
+          rows: [{ array_result: [{ items: ["b1"], author: "Zoe" }] }],
+        });
+
+        // Shadowed rowid columns on tables and views, unshadowed _rowid_, and quoted column names containing 'rowid'
+        const eachShadowedRowid = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_each",
+            arguments: {
+              table: "shadowed_rowid_docs",
+              column: "doc",
+              path: "$.items",
+            },
+          }),
+        );
+        expect(eachShadowedRowid).toMatchObject({
+          success: true,
+          rowCount: 2,
+          elements: [
+            { row_id: 1, key: 0, value: 10, type: "integer" },
+            { row_id: 2, key: 0, value: 20, type: "integer" },
+          ],
+        });
+
+        const gaShadowedRowidVal = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_group_array",
+            arguments: {
+              table: "shadowed_rowid_docs",
+              valueColumn: "rowid",
+              groupByColumn: "grp",
+            },
+          }),
+        );
+        expect(gaShadowedRowidVal).toMatchObject({
+          success: true,
+          rowCount: 1,
+          rows: [{ grp: "g1", array_result: ["r-one", "r-two"] }],
+        });
+
+        const gaShadowedRowidExpr = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_group_array",
+            arguments: {
+              table: "shadowed_rowid_docs",
+              valueColumn: "UPPER(rowid)",
+              groupByColumn: "rowid",
+              allowExpressions: true,
+            },
+          }),
+        );
+        expect(gaShadowedRowidExpr).toMatchObject({
+          success: true,
+          rowCount: 2,
+          rows: [
+            { group_val: "r-one", array_result: ["R-ONE"] },
+            { group_val: "r-two", array_result: ["R-TWO"] },
+          ],
+        });
+
+        const gaUnshadowedOid = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_group_array",
+            arguments: {
+              table: "shadowed_rowid_docs",
+              valueColumn: "oid",
+            },
+          }),
+        );
+        expect(gaUnshadowedOid).toMatchObject({
+          success: true,
+          rowCount: 1,
+          rows: [{ array_result: [1, 2] }],
+        });
+
+        const gaViewShadowedRowid = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_group_array",
+            arguments: {
+              table: "v_shadowed_rowid",
+              valueColumn: "rowid",
+              groupByColumn: "category",
+            },
+          }),
+        );
+        expect(gaViewShadowedRowid).toMatchObject({
+          success: true,
+          rowCount: 1,
+          rows: [{ category: "alpha", array_result: [1, 2] }],
+        });
+
+        const gaWithoutRowidQuotedName = extractToolPayload(
+          await pair.client.callTool({
+            name: "sqlite_json_group_array",
+            arguments: {
+              table: "kv_quoted_rowid_col",
+              valueColumn: 'json_extract("my rowid", \'$.val\')',
+              allowExpressions: true,
+            },
+          }),
+        );
+        expect(gaWithoutRowidQuotedName).toMatchObject({
+          success: true,
+          rowCount: 1,
+          rows: [{ array_result: [7] }],
         });
 
         // 5. Domain & validation errors

@@ -65,6 +65,7 @@ export async function resolveColumnOrExpression(
   allowExpressions: boolean,
   paramName: string,
   resolvedSchema?: string | null,
+  allowSwappedSchema = true,
 ): Promise<string> {
   if (!allowExpressions) {
     return resolveAndValidateGroupColumn(
@@ -74,6 +75,7 @@ export async function resolveColumnOrExpression(
       colInput,
       safeTable,
       resolvedSchema,
+      allowSwappedSchema,
     );
   }
   try {
@@ -84,6 +86,7 @@ export async function resolveColumnOrExpression(
       colInput,
       safeTable,
       resolvedSchema,
+      allowSwappedSchema,
     );
   } catch (err: unknown) {
     if (isRowidAlias(colInput, resolvedTableName, resolvedSchema)) {
@@ -98,31 +101,10 @@ export async function resolveColumnOrExpression(
   }
 }
 
-export function collectRowidCols(
-  allowExpressions: boolean,
-  cols: (string | undefined)[],
-): string[] {
-  const rowidCols = new Set<string>();
-  for (const col of cols) {
-    if (col === undefined) continue;
-    if (allowExpressions) {
-      const stripped = col.replace(/'(?:[^']|'')*'/g, "");
-      if (/\browid\b/i.test(stripped)) rowidCols.add("rowid");
-      if (/\b_rowid_\b/i.test(stripped)) rowidCols.add("_rowid_");
-      if (/\boid\b/i.test(stripped)) rowidCols.add("oid");
-    } else {
-      const unquoted = unquoteIdentifier(col).toLowerCase();
-      if (
-        unquoted === "rowid" ||
-        unquoted === "_rowid_" ||
-        unquoted === "oid"
-      ) {
-        rowidCols.add(unquoted);
-      }
-    }
-  }
-  return [...rowidCols];
-}
+export {
+  collectRowidCols,
+  resolveUnshadowedImplicitRowidCols,
+} from "./aggregation-rowid-helpers.js";
 
 export function splitLastUnquotedDotInRef(
   ref: string,

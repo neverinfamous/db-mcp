@@ -44,7 +44,7 @@ import {
 } from "./helpers.js";
 import {
   resolveColumnOrExpression,
-  collectRowidCols,
+  resolveUnshadowedImplicitRowidCols,
   resolveGroupArrayTableAndColumns,
 } from "./aggregation-helpers.js";
 
@@ -135,6 +135,7 @@ export function createJsonGroupArrayTool(
           input.allowExpressions,
           "valueColumn",
           resolvedTarget.schema,
+          isCodeMode,
         );
 
         let groupByCol: string | undefined;
@@ -149,6 +150,7 @@ export function createJsonGroupArrayTool(
             input.allowExpressions,
             "groupByColumn",
             resolvedTarget.schema,
+            isCodeMode,
           );
           groupAlias =
             input.allowExpressions ||
@@ -163,12 +165,15 @@ export function createJsonGroupArrayTool(
           input.table,
           resolvedTarget,
           input.conditions,
+          isCodeMode,
         );
 
-        const rowidCols = collectRowidCols(input.allowExpressions, [
-          valCol,
-          groupByCol,
-        ]);
+        const rowidCols = await resolveUnshadowedImplicitRowidCols(
+          adapter,
+          resolvedTarget,
+          input.allowExpressions,
+          [valCol, groupByCol],
+        );
         let innerSql =
           rowidCols.length > 0
             ? `SELECT ${rowidCols.join(", ")}, * FROM ${safeTable}`
