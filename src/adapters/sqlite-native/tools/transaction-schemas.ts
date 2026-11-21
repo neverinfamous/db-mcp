@@ -181,12 +181,13 @@ export const SavepointPostPreprocessSchema = z
   })
   .strict();
 
-export const SavepointValidationSchema = z.preprocess(
+export const SavepointValidationSchema = buildValidatedPreprocessSchema(
   preprocessDirectSavepointInput,
+  INVALID_TX_INPUT,
   SavepointPostPreprocessSchema,
 );
 
-export const SavepointCodeModeValidationSchema = z.preprocess(
+export const SavepointCodeModeValidationSchema = buildValidatedPreprocessSchema(
   (val) =>
     preprocessSingleStringTxSchema(
       val,
@@ -195,6 +196,7 @@ export const SavepointCodeModeValidationSchema = z.preprocess(
       SAVEPOINT_NAME_KEYS,
       false,
     ),
+  INVALID_TX_INPUT,
   SavepointPostPreprocessSchema,
 );
 

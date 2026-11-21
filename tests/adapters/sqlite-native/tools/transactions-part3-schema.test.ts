@@ -786,5 +786,125 @@ describe("Transaction Savepoint & Release Dual-Schema Audit (Part 3)", () => {
 
       await api.transactions.rollback();
     });
+
+    it("never leaks 'received symbol' on sentinel rejections in Direct MCP or Code Mode", async () => {
+      const savepointTool = findDirectTool(
+        Array.from(toolsByName.values()),
+        "sqlite_transaction_savepoint",
+      );
+      const releaseTool = findDirectTool(
+        Array.from(toolsByName.values()),
+        "sqlite_transaction_release",
+      );
+      const directCtx = adapter.createContext("sentinel-direct");
+      const codeModeCtx = {
+        ...adapter.createContext("sentinel-cm"),
+        isCodeMode: true,
+      };
+
+      const cyclicObj: Record<string, unknown> = { name: "sp_cycle" };
+      cyclicObj["self"] = cyclicObj;
+
+      const sparseArr: unknown[] = [];
+      sparseArr[2] = "sp_sparse";
+
+      const dirtyArray = Object.assign(["sp_dirty_arr"], { extra: 1 });
+      const dirtyMap = Object.assign(new Map([["name", "sp_dirty_map"]]), {
+        extra: 1,
+      });
+      const dirtySet = Object.assign(new Set(["sp_dirty_set"]), { extra: 1 });
+
+      const protoObj = Object.defineProperty({}, "__proto__", {
+        value: {},
+        enumerable: true,
+      });
+      const ctorObj = Object.defineProperty({}, "constructor", {
+        value: {},
+        enumerable: true,
+      });
+      const prototypeObj = Object.defineProperty({}, "prototype", {
+        value: {},
+        enumerable: true,
+      });
+      const symbolKeyObj: Record<PropertyKey, unknown> = {
+        name: "sp_sym",
+        [Symbol("k")]: 1,
+      };
+
+      const sentinelInputs: unknown[] = [
+        new Date(),
+        /sp_re/,
+        new CustomSavepointContainer(),
+        cyclicObj,
+        sparseArr,
+        dirtyArray,
+        dirtyMap,
+        dirtySet,
+        protoObj,
+        ctorObj,
+        prototypeObj,
+        symbolKeyObj,
+      ];
+
+      for (const bad of sentinelInputs) {
+        const directSchemaRes = SavepointValidationSchema.safeParse(bad);
+        expect(directSchemaRes.success).toBe(false);
+        if (!directSchemaRes.success) {
+          expect(directSchemaRes.error.message).not.toMatch(/received symbol/i);
+        }
+
+        const cmSchemaRes = SavepointCodeModeValidationSchema.safeParse(bad);
+        expect(cmSchemaRes.success).toBe(false);
+        if (!cmSchemaRes.success) {
+          expect(cmSchemaRes.error.message).not.toMatch(/received symbol/i);
+        }
+
+        const directSp = (await savepointTool.handler(
+          bad,
+          directCtx,
+        )) as Record<string, unknown>;
+        expect(directSp).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+        expect(String(directSp["error"] ?? "")).not.toMatch(/received symbol/i);
+
+        const directRel = (await releaseTool.handler(
+          bad,
+          directCtx,
+        )) as Record<string, unknown>;
+        expect(directRel).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+        expect(String(directRel["error"] ?? "")).not.toMatch(
+          /received symbol/i,
+        );
+
+        const cmSp = (await savepointTool.handler(
+          bad,
+          codeModeCtx,
+        )) as Record<string, unknown>;
+        expect(cmSp).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+        expect(String(cmSp["error"] ?? "")).not.toMatch(/received symbol/i);
+
+        const cmRel = (await releaseTool.handler(
+          bad,
+          codeModeCtx,
+        )) as Record<string, unknown>;
+        expect(cmRel).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+        expect(String(cmRel["error"] ?? "")).not.toMatch(/received symbol/i);
+      }
+    });
   });
 });
