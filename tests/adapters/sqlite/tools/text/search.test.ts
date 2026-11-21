@@ -1918,7 +1918,7 @@ describe("Text Search Tools", () => {
       await adapter.executeWriteQuery(
         `INSERT INTO adv_edge VALUES (X'FACE', 'shadow3', '${longNearMatch}')`,
       );
-      const longMatchRes = (await tools.get("sqlite_advanced_search")?.({
+      const longMatchRes = (await codeModeTools.get("sqlite_advanced_search")?.({
         table: "",
         tableName: "adv_edge",
         column: "   ",
