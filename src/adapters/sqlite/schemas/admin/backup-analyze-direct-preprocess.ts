@@ -159,6 +159,13 @@ export function resolveDocumentedAliasesMoved(
  * and undocumented `snake_case` keys, and resolves documented aliases literally.
  */
 export function preprocessBackupDirectInput(rawVal: unknown): unknown {
+  if (
+    typeof rawVal === "symbol" ||
+    typeof rawVal === "function" ||
+    typeof rawVal === "bigint"
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }
@@ -201,6 +208,13 @@ export function preprocessBackupDirectInput(rawVal: unknown): unknown {
 export function preprocessAnalyzeDirectInput(rawVal: unknown): unknown {
   if (rawVal === undefined) {
     return {};
+  }
+  if (
+    typeof rawVal === "symbol" ||
+    typeof rawVal === "function" ||
+    typeof rawVal === "bigint"
+  ) {
+    return INVALID_ADMIN_INPUT;
   }
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   attachDetachDirectAliasField,
   attachDirectPathField,
@@ -18,6 +19,7 @@ import {
 } from "./backup-analyze-direct-preprocess.js";
 import {
   backupPathField,
+  INVALID_ADMIN_INPUT,
   OptionalAdminString,
   preprocessBackupInput,
 } from "./backup-analyze-preprocess.js";
@@ -65,8 +67,9 @@ export const BackupDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_backup`. */
-export const BackupValidationSchema = z.preprocess(
+export const BackupValidationSchema = buildValidatedPreprocessSchema(
   preprocessBackupDirectInput,
+  INVALID_ADMIN_INPUT,
   BackupDirectPostPreprocessSchema,
 );
 
@@ -85,8 +88,9 @@ export const BackupPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_backup`. */
-export const BackupCodeModeValidationSchema = z.preprocess(
+export const BackupCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessBackupInput,
+  INVALID_ADMIN_INPUT,
   BackupPostPreprocessSchema,
 );
 

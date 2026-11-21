@@ -14,6 +14,7 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   hasDirtyAdminValue,
@@ -86,7 +87,11 @@ export const unwrapScalarFieldOrRejectObject = (
   const val = unwrapQuotes
     ? unwrapAdminPathQuotes(rawVal)
     : unwrapAdminScalarItem(rawVal);
-  if (typeof val === "object" && val !== null) {
+  if (
+    typeof val === "symbol" ||
+    typeof val === "function" ||
+    (typeof val === "object" && val !== null)
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   return val;
@@ -303,17 +308,26 @@ export const BACKUP_ALIAS_MAP = {
   target_path: "targetPath",
 } as const;
 
-export const backupPathField = z.preprocess(
+export const backupPathField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, true),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Target path cannot be empty")
     .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+  "Invalid target path: expected a non-empty string",
 );
 
 /** Preprocess handler input for `sqlite_backup`: unwrap containers, reject non-plain objects, resolve aliases. */
 export const preprocessBackupInput = (rawVal: unknown): unknown => {
+  if (
+    typeof rawVal === "symbol" ||
+    typeof rawVal === "function" ||
+    typeof rawVal === "bigint"
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }
@@ -405,28 +419,39 @@ export const ADMIN_TBL_ALIAS_MAP = {
   alias: "schema",
 } as const;
 
-export const analyzeTableField = z.preprocess(
+export const analyzeTableField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Table name cannot be empty")
     .max(100, "Table name exceeds maximum allowed length of 100 characters"),
+  "Invalid table name: expected a non-empty string",
 );
 
-export const analyzeSchemaField = z.preprocess(
+export const analyzeSchemaField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Schema cannot be empty")
     .max(100, "Schema name exceeds maximum allowed length of 100 characters"),
+  "Invalid schema name: expected a non-empty string",
 );
 
 /** Preprocess handler input for `sqlite_analyze`: reject non-plain objects/symbols/proto and resolve aliases. */
 export const preprocessAnalyzeInput = (rawVal: unknown): unknown => {
   if (rawVal === undefined) {
     return {};
+  }
+  if (
+    typeof rawVal === "symbol" ||
+    typeof rawVal === "function" ||
+    typeof rawVal === "bigint"
+  ) {
+    return INVALID_ADMIN_INPUT;
   }
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;

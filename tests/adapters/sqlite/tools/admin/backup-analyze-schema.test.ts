@@ -470,6 +470,11 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
     const cyclicMap = new Map<string, unknown>();
     cyclicMap.set("targetPath", cyclicMap);
 
+    const sparseBakArray: unknown[] = [];
+    sparseBakArray[2] = bakPath;
+    const sparseAnalyzeArray: unknown[] = [];
+    sparseAnalyzeArray[2] = "orders";
+
     const nonPlainTopLevel: unknown[] = [
       new Date(),
       /orders/,
@@ -491,15 +496,34 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
       { targetPath: Symbol("bad"), table: Symbol("bad") },
       { targetPath: () => bakPath, table: () => "orders" },
       { targetPath: 42n, table: 42n },
+      Symbol("bad"),
+      () => bakPath,
+      42n,
       null,
       42,
     ];
 
     for (const bad of nonPlainTopLevel) {
-      expect(AnalyzeValidationSchema.safeParse(bad).success).toBe(false);
-      expect(BackupValidationSchema.safeParse(bad).success).toBe(false);
-      expect(AnalyzeCodeModeValidationSchema.safeParse(bad).success).toBe(false);
-      expect(BackupCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+      const aDirect = AnalyzeValidationSchema.safeParse(bad);
+      const bDirect = BackupValidationSchema.safeParse(bad);
+      const aCm = AnalyzeCodeModeValidationSchema.safeParse(bad);
+      const bCm = BackupCodeModeValidationSchema.safeParse(bad);
+      expect(aDirect.success).toBe(false);
+      expect(bDirect.success).toBe(false);
+      expect(aCm.success).toBe(false);
+      expect(bCm.success).toBe(false);
+      if (!aDirect.success) {
+        expect(aDirect.error.message).not.toMatch(/received symbol/i);
+      }
+      if (!bDirect.success) {
+        expect(bDirect.error.message).not.toMatch(/received symbol/i);
+      }
+      if (!aCm.success) {
+        expect(aCm.error.message).not.toMatch(/received symbol/i);
+      }
+      if (!bCm.success) {
+        expect(bCm.error.message).not.toMatch(/received symbol/i);
+      }
 
       const analyzeRes = (await tools.get("sqlite_analyze")?.(bad)) as Record<
         string,
@@ -509,6 +533,9 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
       expect(analyzeRes["code"]).toBe("VALIDATION_ERROR");
       expect(analyzeRes["category"]).toBe("validation");
       expect(analyzeRes["recoverable"]).toBe(false);
+      expect(String(analyzeRes["error"] ?? "")).not.toMatch(
+        /received symbol/i,
+      );
 
       const backupRes = (await tools.get("sqlite_backup")?.(bad)) as Record<
         string,
@@ -519,6 +546,7 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
       expect(backupRes["category"]).toBe("validation");
       expect(backupRes["recoverable"]).toBe(false);
       expect(backupRes["path"]).toBe("");
+      expect(String(backupRes["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     const dirtyArray = Object.assign([bakPath], { extra: "bad" });
@@ -534,32 +562,50 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
       cyclicArray,
       cyclicSet,
       cyclicMap,
+      sparseBakArray,
+      { targetPath: sparseBakArray },
       { targetPath: dirtyArray },
       { targetPath: cyclicArray },
       { targetPath: cyclicSet },
       { targetPath: new Date() },
       { targetPath: new Int32Array([1]) },
+      { targetPath: { nested: 1 } },
+      { targetPath: [bakPath, "other.db"] },
+      { targetPath: new Set([bakPath, "other.db"]) },
     ]) {
-      expect(BackupValidationSchema.safeParse(badContainer).success).toBe(
-        false,
-      );
-      expect(
-        BackupCodeModeValidationSchema.safeParse(badContainer).success,
-      ).toBe(false);
+      const bDirect = BackupValidationSchema.safeParse(badContainer);
+      const bCm = BackupCodeModeValidationSchema.safeParse(badContainer);
+      expect(bDirect.success).toBe(false);
+      expect(bCm.success).toBe(false);
+      if (!bDirect.success) {
+        expect(bDirect.error.message).not.toMatch(/received symbol/i);
+      }
+      if (!bCm.success) {
+        expect(bCm.error.message).not.toMatch(/received symbol/i);
+      }
     }
     for (const badAnalyzeField of [
+      { table: sparseAnalyzeArray },
       { table: dirtyArray },
       { table: cyclicArray },
       { table: cyclicSet },
       { table: new Date() },
       { table: new Int32Array([1]) },
+      { table: { nested: 1 } },
+      { table: ["orders", "other"] },
+      { schema: ["main", "temp"] },
+      { schema: { nested: 1 } },
     ]) {
-      expect(AnalyzeValidationSchema.safeParse(badAnalyzeField).success).toBe(
-        false,
-      );
-      expect(
-        AnalyzeCodeModeValidationSchema.safeParse(badAnalyzeField).success,
-      ).toBe(false);
+      const aDirect = AnalyzeValidationSchema.safeParse(badAnalyzeField);
+      const aCm = AnalyzeCodeModeValidationSchema.safeParse(badAnalyzeField);
+      expect(aDirect.success).toBe(false);
+      expect(aCm.success).toBe(false);
+      if (!aDirect.success) {
+        expect(aDirect.error.message).not.toMatch(/received symbol/i);
+      }
+      if (!aCm.success) {
+        expect(aCm.error.message).not.toMatch(/received symbol/i);
+      }
     }
   });
 

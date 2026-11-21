@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   analyzeDirectSchemaField,
   analyzeDirectTableField,
@@ -8,6 +9,7 @@ import {
 import {
   analyzeSchemaField,
   analyzeTableField,
+  INVALID_ADMIN_INPUT,
   OptionalAdminString,
   preprocessAnalyzeInput,
 } from "./backup-analyze-preprocess.js";
@@ -67,8 +69,9 @@ export const AnalyzeDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_analyze`. */
-export const AnalyzeValidationSchema = z.preprocess(
+export const AnalyzeValidationSchema = buildValidatedPreprocessSchema(
   preprocessAnalyzeDirectInput,
+  INVALID_ADMIN_INPUT,
   AnalyzeDirectPostPreprocessSchema,
 );
 
@@ -91,8 +94,9 @@ export const AnalyzePostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_analyze`. */
-export const AnalyzeCodeModeValidationSchema = z.preprocess(
+export const AnalyzeCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessAnalyzeInput,
+  INVALID_ADMIN_INPUT,
   AnalyzePostPreprocessSchema,
 );
 

@@ -58,9 +58,16 @@ export function hasDirtyAdminValue(
       return true;
     }
     seen.add(val);
-    const dirty = val.some((item) =>
-      hasDirtyAdminValue(item, seen, allowCleanContainers, allowBigInt),
-    );
+    let dirty = false;
+    for (let i = 0; i < val.length; i++) {
+      if (
+        !(i in val) ||
+        hasDirtyAdminValue(val[i], seen, allowCleanContainers, allowBigInt)
+      ) {
+        dirty = true;
+        break;
+      }
+    }
     seen.delete(val);
     return dirty;
   }
