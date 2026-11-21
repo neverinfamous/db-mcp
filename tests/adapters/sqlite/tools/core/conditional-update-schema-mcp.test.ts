@@ -38,6 +38,14 @@ import {
 import type { ToolDefinition } from "../../../../../src/types/index.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 
+function expectNoSymbolLeak(schema: z.ZodType, payload: unknown): void {
+  const parsed = schema.safeParse(payload);
+  expect(parsed.success).toBe(false);
+  if (!parsed.success) {
+    expect(parsed.error.message).not.toMatch(/received symbol/i);
+  }
+}
+
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
 ): Record<string, unknown> {
@@ -410,9 +418,20 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
       { table: "items", rowId: 1, data: '{"label":"x"}', expectedVersion: 1 },
       { table: "items", rowId: 1, data: { label: "x" }, expectedVersion: "2" },
       { table: "items", rowId: 1, data: { label: "x" }, expectedVersion: 2n },
+      { table: "items", rowId: 1, data: { label: "x" }, expectedVersion: true },
+      { table: "items", rowId: 1, data: { label: "x" }, expectedVersion: {} },
       { table: "items", idColumn: ["id"], rowId: 1, data: { label: "x" }, expectedVersion: 1 },
+      { table: "items", rowId: 1, data: new Date(), expectedVersion: 1 },
+      { table: "items", rowId: 1, data: new URL("https://example.com"), expectedVersion: 1 },
+      { table: "items", rowId: 1, data: new Set(["x"]), expectedVersion: 1 },
+      { table: "items", rowId: 1, data: ["x"], expectedVersion: 1 },
+      { table: "items", rowId: 1, data: { [Symbol("k")]: 1 }, expectedVersion: 1 },
+      { table: "items", rowId: 1, data: { label: new Set(["x"]) }, expectedVersion: 1 },
+      { table: "items", rowId: 1, data: { label: new Int32Array([1, 2]) }, expectedVersion: 1 },
+      { table: "items", rowId: 1, values: new Map([["label", "x"]]), expectedVersion: 1 },
+      new URL("https://example.com"),
     ]) {
-      expect(ConditionalUpdateSchema.safeParse(badReg).success).toBe(false);
+      expectNoSymbolLeak(ConditionalUpdateSchema, badReg);
     }
 
     // Code Mode retains tuples, Sets, Maps, JSON string data, inline expectedVersion,
@@ -528,6 +547,35 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
     const protoTop: Record<string, unknown> = JSON.parse(
       '{"table":"items","rowId":1,"expectedVersion":1,"data":{"label":"x"},"__proto__":{"polluted":true}}',
     );
+    const ctorOwnObj: Record<string, unknown> = {
+      table: "items",
+      rowId: 1,
+      data: { label: "x" },
+      expectedVersion: 1,
+    };
+    Object.defineProperty(ctorOwnObj, "constructor", {
+      value: "evil",
+      enumerable: true,
+    });
+    const prototypeOwnObj: Record<string, unknown> = {
+      table: "items",
+      rowId: 1,
+      data: { label: "x" },
+      expectedVersion: 1,
+    };
+    Object.defineProperty(prototypeOwnObj, "prototype", {
+      value: { polluted: true },
+      enumerable: true,
+    });
+    const cyclicTop: Record<string, unknown> = {
+      table: "items",
+      rowId: 1,
+      data: { label: "x" },
+      expectedVersion: 1,
+    };
+    cyclicTop["self"] = cyclicTop;
+    const sparseArr: unknown[] = [];
+    sparseArr[1] = "x";
 
     class CustomBox {
       table = "items";
@@ -538,9 +586,22 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
       undefined,
       "items",
       123,
+      123n,
+      Symbol("top"),
+      () => "items",
+      [],
       ["items"],
+      new Set(["items"]),
+      new Map([["table", "items"]]),
       new Date(),
+      /items/,
+      new Error("boom"),
+      new URL("https://example.com"),
       new CustomBox(),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(4),
+      Object.create(null),
       // Missing required / XOR violations
       {},
       { table: "items", data: { label: "x" }, expectedVersion: 1 },
@@ -668,7 +729,7 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
         data: { label: "x" },
         expectedVersion: 9007199254740993n,
       },
-      // Unknown keys / dirty containers / Symbols / __proto__
+      // Unknown keys / dirty containers / Symbols / __proto__ / constructor / prototype / cycles
       {
         table: "items",
         rowId: 1,
@@ -678,6 +739,12 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
       },
       {
         table: dirtyArr,
+        rowId: 1,
+        data: { label: "x" },
+        expectedVersion: 1,
+      },
+      {
+        table: sparseArr,
         rowId: 1,
         data: { label: "x" },
         expectedVersion: 1,
@@ -698,6 +765,12 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
         table: "items",
         rowId: 1,
         data: new Date(),
+        expectedVersion: 1,
+      },
+      {
+        table: "items",
+        rowId: 1,
+        data: new URL("https://example.com"),
         expectedVersion: 1,
       },
       {
@@ -725,6 +798,9 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
         expectedVersion: 1,
       },
       protoTop,
+      ctorOwnObj,
+      prototypeOwnObj,
+      cyclicTop,
       {
         [Symbol("bad")]: 1,
         table: "items",
@@ -739,13 +815,26 @@ describe("ConditionalUpdate Dual-Schema Contract", () => {
         expectedVersion: 1,
       },
     ]) {
-      expect(ConditionalUpdateValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
-      expect(
-        ConditionalUpdateCodeModeValidationSchema.safeParse(bad).success,
-      ).toBe(false);
+      expectNoSymbolLeak(ConditionalUpdateValidationSchema, bad);
+      expectNoSymbolLeak(ConditionalUpdateCodeModeValidationSchema, bad);
     }
+
+    for (const badDirectData of [
+      { table: "items", rowId: 1, data: '{"label":"x"}', expectedVersion: 1 },
+      { table: "items", rowId: 1, data: dirtyMap, expectedVersion: 1 },
+      { table: "items", rowId: 1, data: new Date(), expectedVersion: 1 },
+      { table: "items", rowId: 1, data: new Set(["x"]), expectedVersion: 1 },
+      { table: "items", rowId: 1, data: ["x"], expectedVersion: 1 },
+      { table: "items", rowId: 1, data: { label: sparseArr }, expectedVersion: 1 },
+    ]) {
+      expectNoSymbolLeak(
+        ConditionalUpdateDirectPostPreprocessSchema,
+        badDirectData,
+      );
+    }
+    expectNoSymbolLeak(ConditionalUpdateSchema, protoTop);
+    expectNoSymbolLeak(ConditionalUpdateSchema, ctorOwnObj);
+    expectNoSymbolLeak(ConditionalUpdateSchema, prototypeOwnObj);
   });
 });
 
@@ -934,7 +1023,7 @@ for (const backend of ["native", "wasm"] as const) {
         code: "VALIDATION_ERROR",
       });
 
-      // Code Mode containers, JSON string data, and scalar coercions rejected at MCP boundary
+      // Code Mode containers, JSON string data, and scalar coercions rejected at MCP boundary without sentinel leaks
       for (const cmBoundaryArgs of [
         { table: ["items"], rowId: 1, data: { val: "x" }, expectedVersion: 1 },
         { table: "items", rowId: 1, data: '{"val":"x"}', expectedVersion: 1 },
@@ -952,6 +1041,11 @@ for (const backend of ["native", "wasm"] as const) {
           arguments: cmBoundaryArgs,
         });
         expect(cmRejected.isError).toBe(true);
+        const parsedRejected = extractToolPayload(cmRejected);
+        expect(parsedRejected["code"]).toBe("VALIDATION_ERROR");
+        expect(String(parsedRejected["error"] ?? "")).not.toMatch(
+          /received symbol/i,
+        );
       }
     });
 
@@ -1359,7 +1453,23 @@ for (const backend of ["native", "wasm"] as const) {
         scopes: ["read", "write", "admin"],
       } as never;
 
+      const cmCtx = {
+        timestamp: new Date(),
+        requestId: "test-req-cm",
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never;
+      const cyclicRaw: Record<string, unknown> = {
+        table: "items",
+        rowId: 1,
+        data: { val: "x" },
+        expectedVersion: 3,
+      };
+      cyclicRaw["self"] = cyclicRaw;
+
       for (const badRaw of [
+        null,
+        undefined,
         { collection: "items", rowId: 1, data: { val: "x" }, expectedVersion: 3 },
         {
           table: Object.assign(["main", "items"], { extra: 1 }),
@@ -1381,6 +1491,8 @@ for (const backend of ["native", "wasm"] as const) {
           bogusParam: 1,
         },
         new Date(),
+        new URL("https://example.com"),
+        cyclicRaw,
       ]) {
         const res = (await updateHandler?.(badRaw, ctx)) as Record<
           string,
@@ -1388,6 +1500,17 @@ for (const backend of ["native", "wasm"] as const) {
         >;
         expect(res["success"]).toBe(false);
         expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+
+        const cmBadRes = (await updateHandler?.(badRaw, cmCtx)) as Record<
+          string,
+          unknown
+        >;
+        expect(cmBadRes["success"]).toBe(false);
+        expect(cmBadRes["code"]).toBe("VALIDATION_ERROR");
+        expect(String(cmBadRes["error"] ?? "")).not.toMatch(
+          /received symbol/i,
+        );
       }
 
       const api = createSqliteApi(adapter.getToolDefinitions(), ctx);

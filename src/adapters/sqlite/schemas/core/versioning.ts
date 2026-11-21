@@ -8,10 +8,13 @@ import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { INVALID_CORE_CONVENIENCE_INPUT } from "./convenience-preprocess.js";
+import { INVALID_CORE_UPSERT_BATCH_INPUT } from "./upsert-and-batch-coercion.js";
 import {
-  coerceDirectOptionalExpectedVersion,
-  coerceDirectOptionalRowRecord,
   coerceDirectRequiredRowRecord,
+  isSafeDirectRowRecord,
+  isSafeDirectTopLevelObject,
+  normalizeDirectRegistrationNumber,
+  preprocessRegistrationRowRecord,
 } from "./upsert-and-batch-direct-preprocess.js";
 import {
   DirectOptionalSchemaField,
@@ -162,15 +165,33 @@ const ConditionalExpectedVersionNumber = z
       "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
   });
 
-const optionalDirectConditionalExpectedVersion = z.preprocess(
-  coerceDirectOptionalExpectedVersion,
+const registrationOptionalConditionalExpectedVersion = z.preprocess(
+  normalizeDirectRegistrationNumber,
   ConditionalExpectedVersionNumber.optional(),
 );
 
-const optionalDirectConditionalUpdateData = z.preprocess(
-  coerceDirectOptionalRowRecord,
-  z.record(z.string(), z.unknown()).optional(),
+const registrationOptionalConditionalUpdateData = z.preprocess(
+  preprocessRegistrationRowRecord,
+  z
+    .record(z.string(), z.unknown())
+    .refine((val) => isSafeDirectRowRecord(val, new WeakSet()), {
+      message:
+        "Row record must be a clean plain object of bindable SQLite values",
+    })
+    .optional(),
 );
+
+const checkTopLevelRegistrationObject = (
+  val: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void => {
+  if (!isSafeDirectTopLevelObject(val)) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Expected a clean plain object without forbidden keys",
+    });
+  }
+};
 
 const conditionalUpdateDataPostField = z
   .record(z.string(), z.unknown())
@@ -189,9 +210,12 @@ const conditionalUpdateDataPostField = z
   })
   .describe("Column-value pairs to update");
 
-const directRequiredConditionalUpdateData = z
-  .preprocess(coerceDirectRequiredRowRecord, conditionalUpdateDataPostField)
-  .describe("Column-value pairs to update");
+const directRequiredConditionalUpdateData = buildValidatedPreprocessSchema(
+  coerceDirectRequiredRowRecord,
+  INVALID_CORE_UPSERT_BATCH_INPUT,
+  conditionalUpdateDataPostField,
+  "Invalid row data: expected a clean plain object of bindable SQLite values",
+).describe("Column-value pairs to update");
 
 /** MCP registration schema for `sqlite_conditional_update`. */
 export const ConditionalUpdateSchema = z
@@ -199,23 +223,24 @@ export const ConditionalUpdateSchema = z
     ...directConvenienceTableFields,
     ...directConvenienceFilterFields,
     ...directVersionRowTargetFields,
-    data: optionalDirectConditionalUpdateData.describe(
+    data: registrationOptionalConditionalUpdateData.describe(
       "Column-value pairs to update",
     ),
-    values: optionalDirectConditionalUpdateData.describe("Alias for data"),
-    set: optionalDirectConditionalUpdateData.describe("Alias for data"),
-    updates: optionalDirectConditionalUpdateData.describe("Alias for data"),
-    expectedVersion: optionalDirectConditionalExpectedVersion.describe(
+    values: registrationOptionalConditionalUpdateData.describe("Alias for data"),
+    set: registrationOptionalConditionalUpdateData.describe("Alias for data"),
+    updates: registrationOptionalConditionalUpdateData.describe("Alias for data"),
+    expectedVersion: registrationOptionalConditionalExpectedVersion.describe(
       "The _version value expected to be currently in the database",
     ),
-    expected_version: optionalDirectConditionalExpectedVersion.describe(
+    expected_version: registrationOptionalConditionalExpectedVersion.describe(
       "Alias for expectedVersion",
     ),
-    version: optionalDirectConditionalExpectedVersion.describe(
+    version: registrationOptionalConditionalExpectedVersion.describe(
       "Alias for expectedVersion",
     ),
   })
-  .strict();
+  .strict()
+  .superRefine(checkTopLevelRegistrationObject);
 
 /** Strict Direct MCP post-preprocessing schema for `sqlite_conditional_update`. */
 export const ConditionalUpdateDirectPostPreprocessSchema = z
@@ -248,9 +273,11 @@ export const ConditionalUpdateDirectPostPreprocessSchema = z
   });
 
 /** Direct MCP handler-side validation schema for `sqlite_conditional_update`. */
-export const ConditionalUpdateValidationSchema = z.preprocess(
+export const ConditionalUpdateValidationSchema = buildValidatedPreprocessSchema(
   preprocessConditionalUpdateDirectInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   ConditionalUpdateDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid conditional_update parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_conditional_update`. */
@@ -269,10 +296,13 @@ export const ConditionalUpdatePostPreprocessSchema = z
   });
 
 /** Code Mode handler-side validation schema for `sqlite_conditional_update` with alias/container preprocessing. */
-export const ConditionalUpdateCodeModeValidationSchema = z.preprocess(
-  preprocessConditionalUpdateInput,
-  ConditionalUpdatePostPreprocessSchema,
-);
+export const ConditionalUpdateCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessConditionalUpdateInput,
+    INVALID_CORE_CONVENIENCE_INPUT,
+    ConditionalUpdatePostPreprocessSchema,
+    "Invalid parameters: expected a plain object with valid conditional_update parameters",
+  );
 
 export const ConditionalUpdateOutputSchema = z
   .object({

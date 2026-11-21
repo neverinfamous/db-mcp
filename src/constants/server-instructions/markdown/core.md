@@ -26,5 +26,5 @@
 
 1. **sqlite_write_query**: DML only (INSERT/UPDATE/DELETE/REPLACE) — use `sqlite_read_query` for SELECT, and dedicated DDL tools for schema modifications.
 2. **sqlite_upsert**: Always specify `conflictColumns` — without it, falls back to `REPLACE` which deletes and re-inserts the row, potentially losing columns not included in `data`.
-3. **Optimistic Concurrency Control (OCC)**: When a table is versioned (`sqlite_enable_versioning`), you MUST supply `expectedVersion` to `sqlite_write_query`, `sqlite_upsert`, and `sqlite_conditional_update`. Omitting it will result in a `ConflictError` to strictly prevent lost updates.
+3. **Optimistic Concurrency Control (OCC)**: When a table is versioned (`sqlite_enable_versioning`), you MUST supply `expectedVersion` to `sqlite_write_query`, `sqlite_upsert`, and `sqlite_conditional_update`. Omitting it will result in a `ConflictError` for `sqlite_write_query`/`sqlite_upsert` (or `ValidationError` for `sqlite_conditional_update`, where `expectedVersion` is required) to strictly prevent lost updates.
 4. **sqlite_batch_insert**: Inconsistent column sets across rows are fully supported; the tool automatically groups rows by their column signatures into separate batches.
