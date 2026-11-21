@@ -112,7 +112,9 @@ export function normalizeSingleArg(
       (groupName === "stats" &&
         (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(Array.from(arg as Iterable<unknown>))) &&
         (!ORDER_BY_SET_METHODS.has(methodName) || isNonOrderByTuple(Array.from(arg as Iterable<unknown>)))) ||
-      (groupName === "geo" && !["distance", "dist", "geoDistance"].includes(methodName)) ||
+      (groupName === "geo" &&
+        !["distance", "dist", "geoDistance"].includes(methodName) &&
+        !hasExtraContainerProperties(arg, false)) ||
       (groupName === "vector" &&
         !["normalize", "vectorNormalize", "distance", "vectorDistance", "similarity"].includes(methodName)) ||
       CSV_ADMIN_METHODS.has(methodName))

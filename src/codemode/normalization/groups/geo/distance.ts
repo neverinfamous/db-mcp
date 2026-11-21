@@ -2,20 +2,56 @@
  * db-mcp - Geo Distance Positional Normalizer & Shared Geo Helpers
  */
 
-import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+} from "../../../../utils/type-guards.js";
 import type { PositionalNormalizationState } from "../../types.js";
 
 export const DECIMAL_COORD_STR_REGEX =
   /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
+
+const FORBIDDEN_GEO_OWN_KEYS = new Set<string>([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+const hasForbiddenGeoOwnKeys = (val: object): boolean =>
+  Object.getOwnPropertySymbols(val).length > 0 ||
+  Object.getOwnPropertyNames(val).some((k) => FORBIDDEN_GEO_OWN_KEYS.has(k));
 
 export function toGeoRecordOrNull(v: unknown): Record<string, unknown> | null {
   if (
     v instanceof Map ||
     Object.prototype.toString.call(v) === "[object Map]"
   ) {
+    if (
+      typeof v !== "object" ||
+      v === null ||
+      hasExtraContainerProperties(v, false)
+    ) {
+      return null;
+    }
     const out: Record<string, unknown> = {};
     for (const [k, val] of v as Iterable<[unknown, unknown]>) {
-      out[String(k)] = val;
+      if (
+        typeof k === "symbol" ||
+        typeof k === "function" ||
+        (typeof k === "object" && k !== null)
+      ) {
+        return null;
+      }
+      const keyStr = String(k);
+      if (FORBIDDEN_GEO_OWN_KEYS.has(keyStr)) {
+        return null;
+      }
+      Object.defineProperty(out, keyStr, {
+        value: val,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return out;
   }
@@ -24,13 +60,15 @@ export function toGeoRecordOrNull(v: unknown): Record<string, unknown> | null {
     if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
       try {
         const parsed = JSON.parse(trimmed) as unknown;
-        if (isRecord(parsed)) return parsed;
+        if (isPlainZeroArgObject(parsed) && !hasForbiddenGeoOwnKeys(parsed)) {
+          return parsed;
+        }
       } catch {
         // ignore
       }
     }
   }
-  return isRecord(v) ? v : null;
+  return isPlainZeroArgObject(v) && !hasForbiddenGeoOwnKeys(v) ? v : null;
 }
 
 export function normalizeGeoDistance(
@@ -49,11 +87,27 @@ export function normalizeGeoDistance(
     args.length >= 2
   ) {
     const toPointCollectionArr = (v: unknown): unknown[] | null => {
-      if (Array.isArray(v)) return v as unknown[];
+      if (Array.isArray(v)) {
+        if (hasExtraContainerProperties(v, true) || hasForbiddenGeoOwnKeys(v)) {
+          return null;
+        }
+        for (let i = 0; i < v.length; i++) {
+          if (!(i in v)) return null;
+        }
+        return v as unknown[];
+      }
       if (
         v instanceof Set ||
         Object.prototype.toString.call(v) === "[object Set]"
       ) {
+        if (
+          typeof v !== "object" ||
+          v === null ||
+          hasExtraContainerProperties(v, false) ||
+          hasForbiddenGeoOwnKeys(v)
+        ) {
+          return null;
+        }
         return Array.from(v as Iterable<unknown>);
       }
       if (
@@ -62,6 +116,9 @@ export function normalizeGeoDistance(
         !(v instanceof Uint8Array) &&
         !(typeof Buffer !== "undefined" && Buffer.isBuffer(v))
       ) {
+        if (hasExtraContainerProperties(v, true) || hasForbiddenGeoOwnKeys(v)) {
+          return null;
+        }
         return Array.from(v as unknown as ArrayLike<unknown>);
       }
       if (typeof v === "string") {

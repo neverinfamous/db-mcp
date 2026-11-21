@@ -317,6 +317,7 @@ export const preprocessGeoDistanceDirectInput = (rawVal: unknown): unknown => {
     cleaned,
     GEO_DISTANCE_ALIAS_MAP,
   );
+  normalizeNumericSlots(resolved, ["lat1", "lon1", "lat2", "lon2"]);
 
   if ("points" in resolved) {
     const rawPoints = resolved["points"];
@@ -374,7 +375,6 @@ export const preprocessGeoDistanceDirectInput = (rawVal: unknown): unknown => {
     }
   }
 
-  normalizeNumericSlots(resolved, ["lat1", "lon1", "lat2", "lon2"]);
   return resolved;
 };
 
@@ -391,6 +391,7 @@ export const preprocessGeoNearbyDirectInput = (rawVal: unknown): unknown => {
     GEO_NEARBY_DIRECT_ALIAS_MAP,
   );
   stripNearbyBlankAliases(resolved);
+  normalizeNumericSlots(resolved, ["centerLat", "centerLon", "radius", "limit"]);
 
   if ("center" in resolved) {
     const rawCenter = resolved["center"];
@@ -415,7 +416,6 @@ export const preprocessGeoNearbyDirectInput = (rawVal: unknown): unknown => {
     return INVALID_GEO_TABLE_INPUT;
   }
 
-  normalizeNumericSlots(resolved, ["centerLat", "centerLon", "radius", "limit"]);
   normalizeDirectFilterSlots(resolved);
   foldDirectSchemaIntoTable(resolved);
 

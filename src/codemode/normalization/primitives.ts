@@ -154,7 +154,10 @@ export function isDirtyMigrationMap(
   for (const [k, v] of mapVal as Iterable<[unknown, unknown]>) {
     if (
       typeof k === "symbol" ||
+      typeof k === "function" ||
       (typeof k === "object" && k !== null) ||
+      (typeof k === "string" &&
+        ["__proto__", "constructor", "prototype"].includes(k)) ||
       typeof v === "symbol" ||
       typeof v === "function"
     ) {

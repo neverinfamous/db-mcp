@@ -37,6 +37,14 @@ import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 
+function expectNoSymbolLeak(schema: z.ZodType, payload: unknown): void {
+  const parsed = schema.safeParse(payload);
+  expect(parsed.success).toBe(false);
+  if (!parsed.success) {
+    expect(parsed.error.message).not.toMatch(/received symbol/i);
+  }
+}
+
 function parseToolResponse(result: unknown): Record<string, unknown> {
   if (!isRecord(result)) {
     throw new Error("Unexpected MCP tool response shape");
@@ -369,6 +377,21 @@ describe("sqlite_geo_distance and sqlite_geo_nearby dual schemas", () => {
     expect(Object.is(directDefaultDist.lat1, -0)).toBe(false);
     expect(Object.is(directDefaultDist.lon1, -0)).toBe(false);
 
+    const directNegZeroWithPoint = GeoDistanceValidationSchema.parse({
+      lat1: -0,
+      lon1: -0,
+      lat2: 0,
+      lon2: 0,
+      point1: [0, 0],
+      points: [
+        [0, 0],
+        [-0, -0],
+      ],
+    });
+    expect(directNegZeroWithPoint.lat1).toBe(0);
+    expect(Object.is(directNegZeroWithPoint.lat1, -0)).toBe(false);
+    expect(Object.is(directNegZeroWithPoint.lon1, -0)).toBe(false);
+
     const directNearbySamples: unknown[] = [
       {
         tableName: "locations",
@@ -437,6 +460,24 @@ describe("sqlite_geo_distance and sqlite_geo_nearby dual schemas", () => {
     });
     expect(colAliasNearby.latColumn).toBe("latitude");
     expect(colAliasNearby.lonColumn).toBe("longitude");
+
+    // Explicit scalar -0 normalizes to 0 ahead of center/lat/lon slot conflict checks
+    const nearbyNegZeroCenter = GeoNearbyValidationSchema.parse({
+      table: "locations",
+      latColumn: "latitude",
+      lonColumn: "longitude",
+      centerLat: -0,
+      centerLon: -0,
+      center: [0, 0],
+      lat: 0,
+      lon: 0,
+      radius: -0,
+      limit: -0,
+    });
+    expect(Object.is(nearbyNegZeroCenter.centerLat, -0)).toBe(false);
+    expect(Object.is(nearbyNegZeroCenter.centerLon, -0)).toBe(false);
+    expect(Object.is(nearbyNegZeroCenter.radius, -0)).toBe(false);
+    expect(Object.is(nearbyNegZeroCenter.limit, -0)).toBe(false);
 
     // Direct MCP rejects Code Mode containers, string coercions, unit synonyms, blank overrides, wrappers, and omitted table
     for (const cmOnlyDist of [
@@ -839,6 +880,90 @@ describe("sqlite_geo_distance and sqlite_geo_nearby dual schemas", () => {
         GeoDistanceValidationSchema.safeParse(badDist).success,
         "GeoDistanceValidationSchema should reject invalid input",
       ).toBe(false);
+      expectNoSymbolLeak(GeoDistanceValidationSchema, badDist);
+    }
+
+    const sparseArr: unknown[] = [];
+    sparseArr[1] = "name";
+    const ctorOwnDist = Object.defineProperty(
+      { ...validDistBase },
+      "constructor",
+      { value: 1, enumerable: true },
+    );
+    const protoOwnDist = Object.defineProperty(
+      { ...validDistBase },
+      "prototype",
+      { value: 1, enumerable: true },
+    );
+    const cyclicDist: Record<string, unknown> = { ...validDistBase };
+    cyclicDist["point1"] = cyclicDist;
+    const protoDist = JSON.parse(
+      '{"__proto__":{"polluted":true},"lat1":40,"lon1":-74,"lat2":34,"lon2":-118}',
+    ) as unknown;
+    const symDist = { [Symbol("k")]: 1, ...validDistBase };
+
+    for (const noLeakDist of [
+      null,
+      undefined,
+      "distance",
+      123n,
+      Symbol("top"),
+      () => "distance",
+      [],
+      new Set([40, -74, 34, -118]),
+      new URL("https://example.com"),
+      new Error("boom"),
+      new Int32Array([40, -74, 34, -118]),
+      Object.create(null),
+      ctorOwnDist,
+      protoOwnDist,
+      cyclicDist,
+      { ...validDistBase, point1: [41, -74] },
+      { ...validDistBase, point1: sparseArr, point2: [34, -118] },
+      { ...validDistBase, points: sparseArr },
+      { points: [40, -74, 34] },
+      { point1: { lat: 40, lon: -74 }, point2: {} },
+    ]) {
+      expectNoSymbolLeak(GeoDistanceValidationSchema, noLeakDist);
+    }
+
+    for (const noLeakCmDist of [
+      null,
+      undefined,
+      "distance",
+      123n,
+      Symbol("top"),
+      () => "distance",
+      new Date(),
+      /geo/,
+      new CustomGeoInput(),
+      new URL("https://example.com"),
+      new Error("boom"),
+      new Uint8Array([1, 2, 3]),
+      new ArrayBuffer(8),
+      dirtyMap,
+      protoDist,
+      symDist,
+      ctorOwnDist,
+      protoOwnDist,
+      cyclicDist,
+      Object.create(null),
+      { points: dirtyTyped },
+      { point1: dirtyArray, point2: [34, -118] },
+      { ...validDistBase, point1: sparseArr, point2: [34, -118] },
+      { ...validDistBase, unit: dirtySet },
+      { points: [40, -74, 34] },
+    ]) {
+      expectNoSymbolLeak(GeoDistanceCodeModeValidationSchema, noLeakCmDist);
+    }
+
+    for (const regBadDist of [
+      { ...validDistBase, bogusParam: 1 },
+      protoDist,
+      ctorOwnDist,
+      protoOwnDist,
+    ]) {
+      expectNoSymbolLeak(GeoDistanceSchema, regBadDist);
     }
 
     const validNearbyBase = {
@@ -887,6 +1012,94 @@ describe("sqlite_geo_distance and sqlite_geo_nearby dual schemas", () => {
         GeoNearbyValidationSchema.safeParse(badNearby).success,
         "GeoNearbyValidationSchema should reject invalid input",
       ).toBe(false);
+      expectNoSymbolLeak(GeoNearbyValidationSchema, badNearby);
+    }
+
+    const ctorOwnNearby = Object.defineProperty(
+      { ...validNearbyBase },
+      "constructor",
+      { value: 1, enumerable: true },
+    );
+    const protoOwnNearby = Object.defineProperty(
+      { ...validNearbyBase },
+      "prototype",
+      { value: 1, enumerable: true },
+    );
+    const cyclicNearby: Record<string, unknown> = { ...validNearbyBase };
+    cyclicNearby["conditions"] = cyclicNearby;
+    const protoNearby = JSON.parse(
+      '{"__proto__":{"polluted":true},"table":"locations","latColumn":"latitude","lonColumn":"longitude","centerLat":40,"centerLon":-73,"radius":10}',
+    ) as unknown;
+    const symNearby = { [Symbol("x")]: 1, ...validNearbyBase };
+
+    for (const noLeakNearby of [
+      null,
+      undefined,
+      "locations",
+      123n,
+      Symbol("top"),
+      () => "locations",
+      [],
+      new Set(["locations"]),
+      new URL("https://example.com"),
+      new Error("boom"),
+      new Int32Array([40, -74, 10]),
+      Object.create(null),
+      ctorOwnNearby,
+      protoOwnNearby,
+      cyclicNearby,
+      { ...validNearbyBase, center: [41, -73.9855] },
+      { ...validNearbyBase, center: sparseArr },
+      { ...validNearbyBase, returnColumns: sparseArr },
+      { ...validNearbyBase, coordColumns: sparseArr },
+      { table: "locations", coordColumns: ["latitude"], centerLat: 40, centerLon: -74, radius: 10 },
+      { ...validNearbyBase, table: "", tableName: "locations" },
+      { ...validNearbyBase, latColumn: "   ", lat: "latitude" },
+    ]) {
+      expectNoSymbolLeak(GeoNearbyValidationSchema, noLeakNearby);
+    }
+
+    for (const noLeakCmNearby of [
+      null,
+      undefined,
+      "locations",
+      123n,
+      Symbol("top"),
+      () => "locations",
+      new Date(),
+      /locations/,
+      new CustomGeoInput(),
+      new URL("https://example.com"),
+      new Error("boom"),
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(8),
+      dirtyMap,
+      protoNearby,
+      symNearby,
+      ctorOwnNearby,
+      protoOwnNearby,
+      cyclicNearby,
+      Object.create(null),
+      { ...validNearbyBase, center: dirtyTyped },
+      { ...validNearbyBase, returnColumns: dirtyArray },
+      { ...validNearbyBase, returnColumns: sparseArr },
+      { ...validNearbyBase, coordColumns: dirtySet },
+      { ...validNearbyBase, conditions: new Date() },
+      { table: "locations", coordColumns: ["latitude"], centerLat: 40, centerLon: -74, radius: 10 },
+    ]) {
+      expectNoSymbolLeak(GeoNearbyCodeModeValidationSchema, noLeakCmNearby);
+    }
+
+    for (const regBadNearby of [
+      { ...validNearbyBase, bogusParam: 1 },
+      { ...validNearbyBase, returnColumns: dirtyArray },
+      { ...validNearbyBase, returnColumns: sparseArr },
+      { ...validNearbyBase, conditions: dirtyArray },
+      protoNearby,
+      ctorOwnNearby,
+      protoOwnNearby,
+    ]) {
+      expectNoSymbolLeak(GeoNearbySchema, regBadNearby);
     }
 
     // Direct MCP preprocessing does not apply Code Mode table.latCol shifting
@@ -1031,6 +1244,24 @@ for (const backend of ["native", "wasm"] as const) {
           expect(distBadPoint["success"]).toBe(false);
           expect(distBadPoint["code"]).toBe("VALIDATION_ERROR");
           expect(distBadPoint["recoverable"]).toBe(false);
+          expect(String(distBadPoint["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+
+          const distBadPoints = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_distance",
+              arguments: {
+                points: [40.7, -74.0, 34.0],
+              },
+            }),
+          );
+          expect(distBadPoints["success"]).toBe(false);
+          expect(distBadPoints["code"]).toBe("VALIDATION_ERROR");
+          expect(distBadPoints["recoverable"]).toBe(false);
+          expect(String(distBadPoints["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
 
           const nearbyEmpty = parseToolResponse(
             await client.callTool({
@@ -1042,6 +1273,44 @@ for (const backend of ["native", "wasm"] as const) {
           expect(nearbyEmpty["code"]).toBe("VALIDATION_ERROR");
           expect(nearbyEmpty["category"]).toBe("validation");
           expect(nearbyEmpty["recoverable"]).toBe(false);
+
+          const nearbyBadCenter = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_nearby",
+              arguments: {
+                table: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+                center: { lat: 40.758, lon: -73.9855, bogus: 1 },
+                radius: 10,
+              },
+            }),
+          );
+          expect(nearbyBadCenter["success"]).toBe(false);
+          expect(nearbyBadCenter["code"]).toBe("VALIDATION_ERROR");
+          expect(nearbyBadCenter["recoverable"]).toBe(false);
+          expect(String(nearbyBadCenter["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+
+          const nearbyBadCoordCols = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_nearby",
+              arguments: {
+                table: "locations",
+                coordColumns: ["latitude"],
+                centerLat: 40.758,
+                centerLon: -73.9855,
+                radius: 10,
+              },
+            }),
+          );
+          expect(nearbyBadCoordCols["success"]).toBe(false);
+          expect(nearbyBadCoordCols["code"]).toBe("VALIDATION_ERROR");
+          expect(nearbyBadCoordCols["recoverable"]).toBe(false);
+          expect(String(nearbyBadCoordCols["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
         } finally {
           await close();
         }
@@ -1341,8 +1610,28 @@ for (const backend of ["native", "wasm"] as const) {
             scopes: ["read"],
           } as never;
 
+          const cyclicRaw: Record<string, unknown> = {
+            lat1: 40,
+            lon1: -74,
+            lat2: 34,
+            lon2: -118,
+            table: "locations",
+            latColumn: "latitude",
+            lonColumn: "longitude",
+            centerLat: 40,
+            centerLon: -74,
+            radius: 10,
+          };
+          cyclicRaw["point1"] = cyclicRaw;
+          cyclicRaw["conditions"] = cyclicRaw;
+
           for (const badRaw of [
+            null,
+            undefined,
             new Date(),
+            new URL("https://example.com"),
+            Object.create(null),
+            cyclicRaw,
             {
               [Symbol("k")]: 1,
               lat1: 40,
@@ -1359,6 +1648,22 @@ for (const backend of ["native", "wasm"] as const) {
             JSON.parse(
               '{"__proto__":{"polluted":true},"lat1":40,"lon1":-74,"lat2":34,"lon2":-118,"table":"locations","latColumn":"latitude","lonColumn":"longitude","centerLat":40,"centerLon":-74,"radius":10}',
             ),
+            Object.defineProperty(
+              {
+                lat1: 40,
+                lon1: -74,
+                lat2: 34,
+                lon2: -118,
+                table: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+                centerLat: 40,
+                centerLon: -74,
+                radius: 10,
+              },
+              "constructor",
+              { value: 1, enumerable: true },
+            ),
           ]) {
             const dErr = (await distHandler?.(badRaw, ctx)) as Record<
               string,
@@ -1366,6 +1671,7 @@ for (const backend of ["native", "wasm"] as const) {
             >;
             expect(dErr["success"]).toBe(false);
             expect(dErr["code"]).toBe("VALIDATION_ERROR");
+            expect(String(dErr["error"] ?? "")).not.toMatch(/received symbol/i);
 
             const nErr = (await nearbyHandler?.(badRaw, ctx)) as Record<
               string,
@@ -1373,10 +1679,104 @@ for (const backend of ["native", "wasm"] as const) {
             >;
             expect(nErr["success"]).toBe(false);
             expect(nErr["code"]).toBe("VALIDATION_ERROR");
+            expect(String(nErr["error"] ?? "")).not.toMatch(/received symbol/i);
           }
 
           // 4. Code Mode parity (isCodeMode === true keeps positional/swapped/unit-synonym resolution)
           const api = createSqliteApi(toolDefs, ctx);
+          const dirtySetSingle = new Set([
+            {
+              table: "locations",
+              latColumn: "latitude",
+              lonColumn: "longitude",
+              centerLat: 40.758,
+              centerLon: -73.9855,
+              radius: 10,
+            },
+          ]);
+          Object.defineProperty(dirtySetSingle, "extra", {
+            value: 1,
+            enumerable: true,
+          });
+          const dirtyDistArr: unknown[] = [40.7128, -74.006];
+          Object.defineProperty(dirtyDistArr, "extra", {
+            value: 1,
+            enumerable: true,
+          });
+          const dirtySymMap = new Map<unknown, unknown>([
+            [Symbol("k"), 1],
+            ["lat", 34.0522],
+            ["lon", -118.2437],
+          ]);
+
+          for (const badCmArg of [
+            new Date(),
+            new URL("https://example.com"),
+            cyclicRaw,
+            {
+              [Symbol("k")]: 1,
+              lat1: 40,
+              lon1: -74,
+              lat2: 34,
+              lon2: -118,
+              table: "locations",
+              latColumn: "latitude",
+              lonColumn: "longitude",
+              centerLat: 40,
+              centerLon: -74,
+              radius: 10,
+            },
+            dirtySymMap,
+          ]) {
+            const cmDistErr = (await api.geo.distance(badCmArg)) as Record<
+              string,
+              unknown
+            >;
+            expect(cmDistErr["success"]).toBe(false);
+            expect(cmDistErr["code"]).toBe("VALIDATION_ERROR");
+            expect(String(cmDistErr["error"] ?? "")).not.toMatch(
+              /received symbol/i,
+            );
+
+            const cmNearbyErr = (await api.geo.nearby(badCmArg)) as Record<
+              string,
+              unknown
+            >;
+            expect(cmNearbyErr["success"]).toBe(false);
+            expect(cmNearbyErr["code"]).toBe("VALIDATION_ERROR");
+            expect(String(cmNearbyErr["error"] ?? "")).not.toMatch(
+              /received symbol/i,
+            );
+          }
+
+          const cmDirtySetNearbyErr = (await api.geo.nearby(
+            dirtySetSingle,
+          )) as Record<string, unknown>;
+          expect(cmDirtySetNearbyErr["success"]).toBe(false);
+          expect(cmDirtySetNearbyErr["code"]).toBe("VALIDATION_ERROR");
+          expect(String(cmDirtySetNearbyErr["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+
+          const cmDirtyMultiDistErr = (await api.geo.distance(
+            { lat: 40.7128, lon: -74.006 },
+            dirtySymMap,
+          )) as Record<string, unknown>;
+          expect(cmDirtyMultiDistErr["success"]).toBe(false);
+          expect(cmDirtyMultiDistErr["code"]).toBe("VALIDATION_ERROR");
+          expect(String(cmDirtyMultiDistErr["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+
+          const cmDirtyArrMultiDistErr = (await api.geo.distance(
+            dirtyDistArr,
+            [34.0522, -118.2437],
+          )) as Record<string, unknown>;
+          expect(cmDirtyArrMultiDistErr["success"]).toBe(false);
+          expect(cmDirtyArrMultiDistErr["code"]).toBe("VALIDATION_ERROR");
+          expect(String(cmDirtyArrMultiDistErr["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
           const cmDist = (await api.geo.distance(
             { lat: 40.7128, lon: -74.006 },
             { lat: 34.0522, lon: -118.2437 },

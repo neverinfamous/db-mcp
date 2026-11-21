@@ -149,9 +149,11 @@ export const GeoDistanceDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_geo_distance`. */
-export const GeoDistanceValidationSchema = z.preprocess(
+export const GeoDistanceValidationSchema = buildValidatedPreprocessSchema(
   preprocessGeoDistanceDirectInput,
+  INVALID_GEO_TABLE_INPUT,
   GeoDistanceDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid geo_distance parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_geo_distance`. */
@@ -160,10 +162,13 @@ export const GeoDistancePostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_geo_distance` with alias/container preprocessing. */
-export const GeoDistanceCodeModeValidationSchema = z.preprocess(
-  (val) => preprocessGeoDistanceInput(val, true),
-  GeoDistancePostPreprocessSchema,
-);
+export const GeoDistanceCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessGeoDistanceInput(val, true),
+    INVALID_GEO_TABLE_INPUT,
+    GeoDistancePostPreprocessSchema,
+    "Invalid parameters: expected a clean plain object with valid geo_distance parameters",
+  );
 
 /** Validated `sqlite_geo_distance` input shape. */
 export type GeoDistanceInput = z.infer<typeof GeoDistancePostPreprocessSchema>;
@@ -219,9 +224,11 @@ export const GeoNearbyDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_geo_nearby`. */
-export const GeoNearbyValidationSchema = z.preprocess(
+export const GeoNearbyValidationSchema = buildValidatedPreprocessSchema(
   preprocessGeoNearbyDirectInput,
+  INVALID_GEO_TABLE_INPUT,
   GeoNearbyDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid geo_nearby parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_geo_nearby`. */
@@ -233,9 +240,11 @@ export const GeoNearbyPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_geo_nearby` with alias/container preprocessing. */
-export const GeoNearbyCodeModeValidationSchema = z.preprocess(
+export const GeoNearbyCodeModeValidationSchema = buildValidatedPreprocessSchema(
   (val) => preprocessGeoNearbyInput(val, true),
+  INVALID_GEO_TABLE_INPUT,
   GeoNearbyPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid geo_nearby parameters",
 );
 
 /** Validated `sqlite_geo_nearby` input shape. */
