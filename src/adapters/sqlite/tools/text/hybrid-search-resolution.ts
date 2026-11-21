@@ -15,6 +15,7 @@ import {
   HybridSearchCodeModeValidationSchema,
   type HybridSearchInput,
 } from "../../schemas/text.js";
+import { hasCodeModeDirtySearchValue } from "../../schemas/text/search-advanced-hybrid-codemode-helpers.js";
 import { resolveTextSchemaTarget } from "./helpers-schema-target.js";
 import { getSchemaTableHint } from "./search-query.js";
 import {
@@ -63,7 +64,9 @@ export async function resolveHybridSearchContext(
     typeof rawParams === "object" &&
     rawParams !== null &&
     Reflect.get(rawParams, "_positionalVectorColumn") === true;
-  const params = unwrapTextTupleOrMapParams(rawParams, "hybridSearch");
+  const params = hasCodeModeDirtySearchValue(rawParams, true)
+    ? rawParams
+    : unwrapTextTupleOrMapParams(rawParams, "hybridSearch");
   const isPositionalVectorCol =
     wasPositionalVectorCol ||
     (typeof params === "object" &&

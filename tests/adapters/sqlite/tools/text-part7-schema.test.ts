@@ -783,6 +783,141 @@ describe("Text Part 7 Dual-Schema & Isolation Guards", () => {
       )) as Record<string, unknown>;
       expect(cmHybPositionalSwap["success"]).toBe(true);
     });
+
+    it("never leaks 'received symbol' on sentinel rejections and rejects blank canonical overrides, cycles, sparse arrays, extra container props, and own constructor/prototype keys", async () => {
+      const advTool = tools.get("sqlite_advanced_search");
+      const hybTool = tools.get("sqlite_hybrid_search");
+      expect(advTool).toBeDefined();
+      expect(hybTool).toBeDefined();
+      if (!advTool || !hybTool) return;
+
+      const ctx = {
+        timestamp: new Date(),
+        requestId: "part7-hygiene-test",
+      };
+      const cmCtx = { ...ctx, isCodeMode: true };
+
+      // 1. Blank canonical overrides must NOT fall back to aliases on Direct MCP
+      const blankTableAdv = (await advTool.handler(
+        {
+          table: "   ",
+          tableName: "prod_items",
+          column: "name",
+          searchTerm: "Laptop",
+        },
+        ctx,
+      )) as Record<string, unknown>;
+      expect(blankTableAdv["success"]).toBe(false);
+      expect(blankTableAdv["code"]).toBe("VALIDATION_ERROR");
+
+      const blankColAdv = (await advTool.handler(
+        {
+          table: "prod_items",
+          column: "",
+          col: "name",
+          searchTerm: "Laptop",
+        },
+        ctx,
+      )) as Record<string, unknown>;
+      expect(blankColAdv["success"]).toBe(false);
+      expect(blankColAdv["code"]).toBe("VALIDATION_ERROR");
+
+      const blankVecColHyb = (await hybTool.handler(
+        {
+          table: "emb_docs",
+          vectorColumn: "   ",
+          vector: "embedding",
+          queryVector: [1, 0, 0, 0],
+        },
+        ctx,
+      )) as Record<string, unknown>;
+      expect(blankVecColHyb["success"]).toBe(false);
+      expect(blankVecColHyb["code"]).toBe("VALIDATION_ERROR");
+
+      // 2. Dirty inputs (non-plain prototypes, own constructor/prototype, cycles, sparse arrays, polluted TypedArrays)
+      const cyclic: Record<string, unknown> = {
+        table: "prod_items",
+        column: "name",
+        searchTerm: "Laptop",
+      };
+      cyclic["conditions"] = cyclic;
+
+      const sparseArr: unknown[] = [];
+      sparseArr[2] = "exact";
+
+      const pollutedTyped = new Float32Array([1, 0, 0, 0]);
+      Object.defineProperty(pollutedTyped, "extra", {
+        value: 1,
+        enumerable: true,
+      });
+
+      const ownCtor = Object.defineProperty(
+        { table: "emb_docs", query: "SQLite" },
+        "constructor",
+        { value: "evil", enumerable: true },
+      );
+      const ownProtoKey = Object.defineProperty(
+        { table: "emb_docs", query: "SQLite" },
+        "prototype",
+        { value: "evil", enumerable: true },
+      );
+
+      const dirtySet = new Set(["exact"]);
+      Object.defineProperty(dirtySet, "extra", { value: 1, enumerable: true });
+
+      const dirtyMap = new Map<string, unknown>([
+        ["table", "prod_items"],
+        ["column", "name"],
+        ["searchTerm", "Laptop"],
+      ]);
+      Object.defineProperty(dirtyMap, "extra", { value: 1, enumerable: true });
+
+      const advPayloads: unknown[] = [
+        new Date(),
+        Symbol("bad"),
+        cyclic,
+        { table: "prod_items", column: "name", searchTerm: "Laptop", techniques: sparseArr },
+        ownCtor,
+        ownProtoKey,
+        dirtyMap,
+        { table: "prod_items", column: "name", searchTerm: "Laptop", techniques: dirtySet },
+      ];
+
+      for (const payload of advPayloads) {
+        const directRes = (await advTool.handler(payload, ctx)) as Record<string, unknown>;
+        expect(directRes["success"]).toBe(false);
+        expect(directRes["code"]).toBe("VALIDATION_ERROR");
+        expect(String(directRes["error"] ?? "")).not.toMatch(/received symbol/i);
+
+        const cmRes = (await advTool.handler(payload, cmCtx)) as Record<string, unknown>;
+        expect(cmRes["success"]).toBe(false);
+        expect(cmRes["code"]).toBe("VALIDATION_ERROR");
+        expect(String(cmRes["error"] ?? "")).not.toMatch(/received symbol/i);
+      }
+
+      const hybPayloads: unknown[] = [
+        new Date(),
+        Symbol("bad"),
+        cyclic,
+        { table: "emb_docs", vectorColumn: "embedding", queryVector: sparseArr },
+        { table: "emb_docs", vectorColumn: "embedding", queryVector: pollutedTyped },
+        ownCtor,
+        ownProtoKey,
+        dirtyMap,
+      ];
+
+      for (const payload of hybPayloads) {
+        const directRes = (await hybTool.handler(payload, ctx)) as Record<string, unknown>;
+        expect(directRes["success"]).toBe(false);
+        expect(directRes["code"]).toBe("VALIDATION_ERROR");
+        expect(String(directRes["error"] ?? "")).not.toMatch(/received symbol/i);
+
+        const cmRes = (await hybTool.handler(payload, cmCtx)) as Record<string, unknown>;
+        expect(cmRes["success"]).toBe(false);
+        expect(cmRes["code"]).toBe("VALIDATION_ERROR");
+        expect(String(cmRes["error"] ?? "")).not.toMatch(/received symbol/i);
+      }
+    });
   });
 });
 

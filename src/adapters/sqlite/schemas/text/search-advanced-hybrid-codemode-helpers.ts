@@ -6,7 +6,15 @@
  * `schemas/text -> tools/text` static ESM circular dependencies.
  */
 
-import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
+import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import {
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasForbiddenCoreOwnKeys,
+} from "../core/queries-direct-preprocess.js";
 import { isNonPlainObject } from "../schema/tables-preprocess.js";
 import {
   isMapInstance,
@@ -26,154 +34,42 @@ import {
 } from "./search-helpers.js";
 
 const HYBRID_VECTOR_KEYS = new Set<string>([
-  "queryVector",
-  "query_vector",
-  "embedding",
-  "vec",
-  "vector",
+  "queryVector", "query_vector", "embedding", "vec", "vector",
 ]);
 
 const ADVANCED_OPTION_KEYS = new Set<string>([
-  "table",
-  "tableName",
-  "table_name",
-  "name",
-  "tbl",
-  "schema",
-  "database",
-  "db",
-  "alias",
-  "column",
-  "columnName",
-  "column_name",
-  "col",
-  "field",
-  "columns",
-  "columnNames",
-  "column_names",
-  "cols",
-  "fields",
-  "searchTerm",
-  "search_term",
-  "query",
-  "search",
-  "term",
-  "q",
-  "text",
-  "value",
-  "techniques",
-  "technique",
-  "methods",
-  "method",
-  "fuzzyThreshold",
-  "fuzzy_threshold",
-  "threshold",
-  "minSimilarity",
-  "min_similarity",
-  "similarityThreshold",
-  "similarity_threshold",
-  "includeFacets",
-  "include_facets",
-  "facets",
-  "returnFacets",
-  "return_facets",
-  "conditions",
-  "condition",
-  "filter",
-  "whereClause",
-  "where_clause",
-  "where",
-  "limit",
-  "maxResults",
-  "max_results",
-  "maxRows",
-  "max_rows",
-  "topK",
-  "top_k",
-  "offset",
-  "skip",
+  "table", "tableName", "table_name", "name", "tbl",
+  "schema", "database", "db", "alias",
+  "column", "columnName", "column_name", "col", "field",
+  "columns", "columnNames", "column_names", "cols", "fields",
+  "searchTerm", "search_term", "query", "search", "term", "q", "text", "value",
+  "techniques", "technique", "methods", "method",
+  "fuzzyThreshold", "fuzzy_threshold", "threshold",
+  "minSimilarity", "min_similarity", "similarityThreshold", "similarity_threshold",
+  "includeFacets", "include_facets", "facets", "returnFacets", "return_facets",
+  "conditions", "condition", "filter", "whereClause", "where_clause", "where",
+  "limit", "maxResults", "max_results", "maxRows", "max_rows", "topK", "top_k",
+  "offset", "skip",
 ]);
 
 const HYBRID_OPTION_KEYS = new Set<string>([
-  "table",
-  "tableName",
-  "table_name",
-  "name",
-  "tbl",
-  "schema",
-  "database",
-  "db",
-  "alias",
-  "query",
-  "searchTerm",
-  "search_term",
-  "search",
-  "text",
-  "term",
-  "q",
-  "vectorColumn",
-  "vector_column",
-  "vectorCol",
-  "vector_col",
-  "vecCol",
-  "vec_col",
-  "embeddingColumn",
-  "embedding_column",
-  "vecColumn",
-  "vec_column",
-  "column",
-  "columnName",
-  "column_name",
-  "col",
-  "field",
-  "columns",
-  "columnNames",
-  "column_names",
-  "cols",
-  "fields",
-  "queryVector",
-  "query_vector",
-  "embedding",
-  "vec",
-  "vector",
-  "ftsTable",
-  "fts_table",
-  "fts",
-  "ftsIndex",
-  "fts_index",
-  "metric",
-  "distanceMetric",
-  "distance_metric",
-  "similarityMetric",
-  "similarity_metric",
-  "rrfK",
-  "rrf_k",
-  "k",
-  "ftsWeight",
-  "fts_weight",
-  "textWeight",
-  "text_weight",
-  "vectorWeight",
-  "vector_weight",
-  "vecWeight",
-  "vec_weight",
-  "embeddingWeight",
-  "embedding_weight",
-  "conditions",
-  "condition",
-  "filter",
-  "whereClause",
-  "where_clause",
-  "where",
-  "limit",
-  "maxResults",
-  "max_results",
-  "maxRows",
-  "max_rows",
-  "topK",
-  "top_k",
-  "offset",
-  "skip",
+  "table", "tableName", "table_name", "name", "tbl",
+  "schema", "database", "db", "alias",
+  "query", "searchTerm", "search_term", "search", "text", "term", "q",
+  "vectorColumn", "vector_column", "vectorCol", "vector_col",
+  "vecCol", "vec_col", "embeddingColumn", "embedding_column",
+  "vecColumn", "vec_column", "column", "columnName", "column_name", "col", "field",
+  "columns", "columnNames", "column_names", "cols", "fields",
+  "queryVector", "query_vector", "embedding", "vec", "vector",
+  "ftsTable", "fts_table", "fts", "ftsIndex", "fts_index",
+  "metric", "distanceMetric", "distance_metric", "similarityMetric", "similarity_metric",
+  "rrfK", "rrf_k", "k",
+  "ftsWeight", "fts_weight", "textWeight", "text_weight",
+  "vectorWeight", "vector_weight", "vecWeight", "vec_weight",
+  "embeddingWeight", "embedding_weight",
+  "conditions", "condition", "filter", "whereClause", "where_clause", "where",
+  "limit", "maxResults", "max_results", "maxRows", "max_rows", "topK", "top_k",
+  "offset", "skip",
 ]);
 
 const isVectorDataValue = (val: unknown): boolean =>
@@ -197,81 +93,110 @@ const isHybridMetricString = (val: unknown): boolean =>
   );
 
 export function hasOwnProtoOrSymbols(obj: object): boolean {
-  return (
-    Object.getOwnPropertySymbols(obj).length > 0 ||
-    Object.hasOwn(obj, "__proto__") ||
-    Object.getOwnPropertyNames(obj).includes("__proto__")
-  );
+  return hasForbiddenCoreOwnKeys(obj);
 }
 
 /**
- * Cycle-safe check for non-plain JS objects, Symbols, functions, and own `__proto__`.
+ * Cycle-safe check for non-plain JS objects, Symbols, functions, sparse arrays,
+ * cycles (`WeakSet`), extra container properties, and own `__proto__`/`constructor`/`prototype`.
  * When `allowVectorSlots` is true, permits numeric/BigInt TypedArrays and binary buffers
  * strictly inside hybrid vector slots.
  */
 export function hasCodeModeDirtySearchValue(
   val: unknown,
   allowVectorSlots: boolean,
-  seen = new Set<unknown>(),
+  seen = new WeakSet(),
 ): boolean {
   if (val === null || val === undefined) return false;
   if (typeof val === "symbol" || typeof val === "function") return true;
   if (typeof val !== "object") return false;
-  if (seen.has(val)) return false;
-  seen.add(val);
-  if (hasOwnProtoOrSymbols(val)) return true;
+  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) return true;
   if (isNonPlainObject(val)) return true;
   if (Array.isArray(val)) {
-    return val.some((item) =>
-      hasCodeModeDirtySearchValue(item, allowVectorSlots, seen),
-    );
+    if (hasExtraContainerProperties(val, true)) return true;
+    seen.add(val);
+    try {
+      for (let i = 0; i < val.length; i++) {
+        if (
+          !Object.hasOwn(val, String(i)) ||
+          hasCodeModeDirtySearchValue(val[i], allowVectorSlots, seen)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      seen.delete(val);
+    }
   }
   if (isSetInstance(val)) {
-    for (const item of val) {
-      if (hasCodeModeDirtySearchValue(item, allowVectorSlots, seen)) return true;
+    if (hasExtraContainerProperties(val, false)) return true;
+    seen.add(val);
+    try {
+      for (const item of val) {
+        if (hasCodeModeDirtySearchValue(item, allowVectorSlots, seen)) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (isMapInstance(val)) {
-    for (const [k, v] of val.entries()) {
-      const allowVec = allowVectorSlots && HYBRID_VECTOR_KEYS.has(String(k));
-      if (
-        typeof k === "symbol" ||
-        typeof k === "function" ||
-        (typeof k === "object" && k !== null) ||
-        k === "__proto__" ||
-        (allowVec
-          ? !isAllowedVectorVal(v, seen)
-          : hasCodeModeDirtySearchValue(v, allowVectorSlots, seen))
-      ) {
-        return true;
+    if (hasExtraContainerProperties(val, false)) return true;
+    seen.add(val);
+    try {
+      for (const [k, v] of val.entries()) {
+        const allowVec = allowVectorSlots && HYBRID_VECTOR_KEYS.has(String(k));
+        if (
+          typeof k === "symbol" ||
+          typeof k === "function" ||
+          (typeof k === "object" && k !== null) ||
+          FORBIDDEN_CORE_OWN_KEYS.has(String(k)) ||
+          (allowVec
+            ? !isAllowedVectorVal(v, seen)
+            : hasCodeModeDirtySearchValue(v, allowVectorSlots, seen))
+        ) {
+          return true;
+        }
       }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (isRecord(val)) {
-    for (const [k, v] of Object.entries(val)) {
-      const allowVec = allowVectorSlots && HYBRID_VECTOR_KEYS.has(k);
-      if (
-        allowVec
-          ? !isAllowedVectorVal(v, seen)
-          : hasCodeModeDirtySearchValue(v, allowVectorSlots, seen)
-      ) {
-        return true;
+    seen.add(val);
+    try {
+      for (const [k, v] of Object.entries(val)) {
+        const allowVec = allowVectorSlots && HYBRID_VECTOR_KEYS.has(k);
+        if (
+          allowVec
+            ? !isAllowedVectorVal(v, seen)
+            : hasCodeModeDirtySearchValue(v, allowVectorSlots, seen)
+        ) {
+          return true;
+        }
       }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   return false;
 }
 
-function isAllowedVectorVal(val: unknown, seen: Set<unknown>): boolean {
+function isAllowedVectorVal(val: unknown, seen: WeakSet<object>): boolean {
   if (
     isNumericTypedArray(val) ||
     isBigIntTypedArray(val) ||
     isBinaryBufferOrView(val)
   ) {
-    return !hasOwnProtoOrSymbols(val);
+    if (typeof val !== "object" || val === null) return false;
+    return (
+      !hasForbiddenCoreOwnKeys(val) && !hasExtraContainerProperties(val, true)
+    );
   }
   return !hasCodeModeDirtySearchValue(val, false, seen);
 }

@@ -12,9 +12,11 @@
 
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import {
+  hasExtraContainerProperties,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { hasForbiddenCoreOwnKeys } from "../core/queries-direct-preprocess.js";
 import {
   copySafeOwnRegexProps,
   foldNonBlankSchemaIntoTable,
@@ -187,22 +189,6 @@ const HYBRID_DIRECT_ALIAS_MAP: Readonly<Record<string, string>> = {
   embedding_weight: "vectorWeight",
 };
 
-const ADVANCED_EMPTY_FALLBACK_KEYS = new Set([
-  "table",
-  "column",
-  "schema",
-  "searchTerm",
-]);
-
-const HYBRID_EMPTY_FALLBACK_KEYS = new Set([
-  "table",
-  "vectorColumn",
-  "schema",
-  "query",
-  "ftsTable",
-  "metric",
-]);
-
 const ADVANCED_OPTIONAL_KEYS = [
   "schema",
   "techniques",
@@ -230,14 +216,6 @@ const HYBRID_OPTIONAL_KEYS = [
   "whereClause",
 ] as const;
 
-function hasOwnProtoOrSymbols(obj: object): boolean {
-  return (
-    Object.getOwnPropertySymbols(obj).length > 0 ||
-    Object.hasOwn(obj, "__proto__") ||
-    Object.getOwnPropertyNames(obj).includes("__proto__")
-  );
-}
-
 function normalizeNegZero(n: number): number {
   return Object.is(n, -0) ? 0 : n;
 }
@@ -245,7 +223,6 @@ function normalizeNegZero(n: number): number {
 function resolveDirectAliases(
   obj: Record<string, unknown>,
   aliasMap: Readonly<Record<string, string>>,
-  emptyFallbackKeys: ReadonlySet<string>,
   wrapSingularTechniques: boolean,
 ): void {
   for (const [aliasKey, canonicalKey] of Object.entries(aliasMap)) {
@@ -267,14 +244,7 @@ function resolveDirectAliases(
       aliasVal = [aliasVal];
     }
     const canonVal = obj[canonicalKey];
-    const isCanonMissing =
-      canonVal === undefined ||
-      canonVal === null ||
-      (emptyFallbackKeys.has(canonicalKey) &&
-        typeof canonVal === "string" &&
-        canonVal.trim() === "" &&
-        typeof aliasVal === "string" &&
-        aliasVal.trim() !== "");
+    const isCanonMissing = canonVal === undefined || canonVal === null;
     if (isCanonMissing && aliasVal !== undefined && aliasVal !== null) {
       obj[canonicalKey] = aliasVal;
     }
@@ -374,12 +344,7 @@ export function preprocessAdvancedDirectParams(raw: unknown): unknown {
   }
 
   const obj = copySafeOwnRegexProps(raw);
-  resolveDirectAliases(
-    obj,
-    ADVANCED_DIRECT_ALIAS_MAP,
-    ADVANCED_EMPTY_FALLBACK_KEYS,
-    true,
-  );
+  resolveDirectAliases(obj, ADVANCED_DIRECT_ALIAS_MAP, true);
   normalizeDirectWherePolymorphism(obj);
   applyOmittedTableDottedSplit(obj, "column");
   foldNonBlankSchemaIntoTable(obj);
@@ -409,14 +374,21 @@ export function preprocessAdvancedDirectParams(raw: unknown): unknown {
  * Allows numeric TypedArrays (e.g., `Float32Array`) strictly in vector slots.
  */
 export function preprocessHybridDirectParams(raw: unknown): unknown {
-  if (!isPlainZeroArgObject(raw) || !isRecord(raw) || hasOwnProtoOrSymbols(raw)) {
+  if (
+    !isPlainZeroArgObject(raw) ||
+    !isRecord(raw) ||
+    hasForbiddenCoreOwnKeys(raw)
+  ) {
     return INVALID_ADVANCED_HYBRID_INPUT;
   }
   for (const [k, v] of Object.entries(raw)) {
     if (HYBRID_VECTOR_SLOTS.has(k)) {
       if (v !== null && v !== undefined) {
         if (isNumericTypedArray(v)) {
-          if (hasOwnProtoOrSymbols(v)) {
+          if (
+            hasForbiddenCoreOwnKeys(v) ||
+            hasExtraContainerProperties(v, true)
+          ) {
             return INVALID_ADVANCED_HYBRID_INPUT;
           }
         } else if (hasDeepDirtyRegexValue(v, false)) {
@@ -436,22 +408,13 @@ export function preprocessHybridDirectParams(raw: unknown): unknown {
     }
   }
 
-  resolveDirectAliases(
-    obj,
-    HYBRID_DIRECT_ALIAS_MAP,
-    HYBRID_EMPTY_FALLBACK_KEYS,
-    false,
-  );
+  resolveDirectAliases(obj, HYBRID_DIRECT_ALIAS_MAP, false);
 
   if ("vector" in obj) {
     const vecVal = obj["vector"];
     if (typeof vecVal === "string") {
       const curCol = obj["vectorColumn"];
-      if (
-        curCol === undefined ||
-        curCol === null ||
-        (typeof curCol === "string" && curCol.trim() === "")
-      ) {
+      if (curCol === undefined || curCol === null) {
         obj["vectorColumn"] = vecVal;
       }
     } else if (vecVal !== undefined && vecVal !== null) {

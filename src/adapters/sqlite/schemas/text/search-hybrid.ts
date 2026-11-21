@@ -6,13 +6,14 @@
  *   fields, no `.default(...)`, no domain bounds, and no Code Mode coercions so
  *   `tools/list` emits complete JSON Schema and Direct MCP rejects mismatched
  *   JSON types cleanly.
- * - `HybridSearchValidationSchema` (`z.preprocess(preprocessHybridDirectParams, HybridSearchDirectPostPreprocessSchema)`):
+ * - `HybridSearchValidationSchema` (`buildValidatedPreprocessSchema(preprocessHybridDirectParams, ...)`):
  *   Direct MCP handler validation without Code Mode coercions or heuristics.
- * - `HybridSearchCodeModeValidationSchema` (`z.preprocess(preprocessHybridToolInput, HybridSearchPostPreprocessSchema)`):
+ * - `HybridSearchCodeModeValidationSchema` (`buildValidatedPreprocessSchema(preprocessHybridToolInput, ...)`):
  *   Code Mode handler validation after alias/container normalization.
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   DirectRegNumberOptional,
   DirectRegStringOptional,
@@ -20,6 +21,7 @@ import {
   regexDirectNullToUndefined,
 } from "./regex.js";
 import {
+  INVALID_ADVANCED_HYBRID_INPUT,
   extractDirectHybridDottedContext,
   preprocessHybridDirectParams,
 } from "./search-advanced-hybrid-direct-preprocess.js";
@@ -339,16 +341,19 @@ export const HybridSearchPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_hybrid_search`. */
-export const HybridSearchValidationSchema = z.preprocess(
+export const HybridSearchValidationSchema = buildValidatedPreprocessSchema(
   preprocessHybridDirectParams,
+  INVALID_ADVANCED_HYBRID_INPUT,
   HybridSearchDirectPostPreprocessSchema,
 );
 
 /** Code Mode handler validation schema for `sqlite_hybrid_search`. */
-export const HybridSearchCodeModeValidationSchema = z.preprocess(
-  preprocessHybridToolInput,
-  HybridSearchPostPreprocessSchema,
-);
+export const HybridSearchCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessHybridToolInput,
+    INVALID_ADVANCED_HYBRID_INPUT,
+    HybridSearchPostPreprocessSchema,
+  );
 
 export type HybridSearchInput = z.infer<
   typeof HybridSearchPostPreprocessSchema

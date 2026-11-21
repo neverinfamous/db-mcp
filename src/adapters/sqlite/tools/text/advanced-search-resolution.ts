@@ -17,6 +17,7 @@ import {
   AdvancedSearchValidationSchema,
   extractDirectAdvancedDottedContext,
 } from "../../schemas/text.js";
+import { hasCodeModeDirtySearchValue } from "../../schemas/text/search-advanced-hybrid-codemode-helpers.js";
 import { resolveDirectSingleColumnTarget } from "./regex-target.js";
 import { resolveTextSchemaTarget } from "./helpers-schema-target.js";
 import { getSchemaTableHint } from "./search-query.js";
@@ -97,7 +98,9 @@ export async function resolveAdvancedSearchContext(
     };
   }
 
-  const params = unwrapTextTupleOrMapParams(rawParams, "advancedSearch");
+  const params = hasCodeModeDirtySearchValue(rawParams, false)
+    ? rawParams
+    : unwrapTextTupleOrMapParams(rawParams, "advancedSearch");
   const rawTechniquesParam: unknown =
     typeof params === "object" && params !== null
       ? Reflect.get(params, "techniques")

@@ -6,13 +6,14 @@
  *   fields, no `.default(...)`, no domain bounds, and no Code Mode coercions so
  *   `tools/list` emits complete JSON Schema and Direct MCP rejects mismatched
  *   JSON types cleanly.
- * - `AdvancedSearchValidationSchema` (`z.preprocess(preprocessAdvancedDirectParams, AdvancedSearchDirectPostPreprocessSchema)`):
+ * - `AdvancedSearchValidationSchema` (`buildValidatedPreprocessSchema(preprocessAdvancedDirectParams, ...)`):
  *   Direct MCP handler validation without Code Mode coercions or heuristics.
- * - `AdvancedSearchCodeModeValidationSchema` (`z.preprocess(preprocessAdvancedToolInput, AdvancedSearchPostPreprocessSchema)`):
+ * - `AdvancedSearchCodeModeValidationSchema` (`buildValidatedPreprocessSchema(preprocessAdvancedToolInput, ...)`):
  *   Code Mode handler validation after alias/container normalization.
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   DirectRegBooleanOptional,
   DirectRegNumberOptional,
@@ -253,16 +254,19 @@ export const AdvancedSearchPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_advanced_search`. */
-export const AdvancedSearchValidationSchema = z.preprocess(
+export const AdvancedSearchValidationSchema = buildValidatedPreprocessSchema(
   preprocessAdvancedDirectParams,
+  INVALID_ADVANCED_HYBRID_INPUT,
   AdvancedSearchDirectPostPreprocessSchema,
 );
 
 /** Code Mode handler validation schema for `sqlite_advanced_search`. */
-export const AdvancedSearchCodeModeValidationSchema = z.preprocess(
-  preprocessAdvancedToolInput,
-  AdvancedSearchPostPreprocessSchema,
-);
+export const AdvancedSearchCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessAdvancedToolInput,
+    INVALID_ADVANCED_HYBRID_INPUT,
+    AdvancedSearchPostPreprocessSchema,
+  );
 
 export type AdvancedSearchInput = z.infer<
   typeof AdvancedSearchPostPreprocessSchema
