@@ -11,12 +11,16 @@
  */
 
 import { z } from "zod";
+import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
+  INVALID_CORE_QUERY_INPUT,
   coerceDirectCoreBindParams,
   coerceDirectCoreNumber,
   directCoreNullToUndefined,
+  directCoreRegistrationNumber,
   preprocessReadQueryDirectInput,
   preprocessWriteQueryDirectInput,
 } from "./queries-direct-preprocess.js";
@@ -36,10 +40,17 @@ const OptionalDirectCoreString = z.preprocess(
   z.string().optional(),
 );
 
-const OptionalDirectCoreParams = z.preprocess(
-  coerceDirectCoreBindParams,
+const OptionalDirectCoreRegistrationParams = z.preprocess(
+  directCoreNullToUndefined,
   z
-    .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+    .union([
+      z.array(z.unknown()),
+      z
+        .record(z.string(), z.unknown())
+        .refine((val) => isPlainZeroArgObject(val), {
+          message: "params must be an array or plain object",
+        }),
+    ])
     .optional(),
 );
 
@@ -48,8 +59,8 @@ const OptionalDirectCoreStream = z.preprocess(
   z.boolean().optional(),
 );
 
-const OptionalDirectCoreChunkSize = z.preprocess(
-  coerceDirectCoreNumber,
+const OptionalDirectCoreRegistrationChunkSize = z.preprocess(
+  directCoreRegistrationNumber,
   z
     .number()
     .int()
@@ -60,13 +71,13 @@ const OptionalDirectCoreChunkSize = z.preprocess(
     .optional(),
 );
 
-const OptionalDirectCoreLimit = z.preprocess(
-  coerceDirectCoreNumber,
+const OptionalDirectCoreRegistrationLimit = z.preprocess(
+  directCoreRegistrationNumber,
   z.number().int().min(1).max(2000).optional(),
 );
 
-const OptionalDirectCoreExpectedVersion = z.preprocess(
-  coerceDirectCoreNumber,
+const OptionalDirectCoreRegistrationExpectedVersion = z.preprocess(
+  directCoreRegistrationNumber,
   z
     .number()
     .int({ message: "Must be an integer" })
@@ -78,14 +89,63 @@ const OptionalDirectCoreExpectedVersion = z.preprocess(
     .optional(),
 );
 
-const OptionalCoreString = z.preprocess(nullToUndefined, z.string().optional());
-
-const OptionalCoreParams = z.preprocess(
-  coerceBindParams,
+const OptionalDirectCoreParams = buildValidatedPreprocessSchema(
+  coerceDirectCoreBindParams,
+  INVALID_CORE_QUERY_INPUT,
   z
     .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
     .optional(),
-);
+  "Invalid params: expected an array or plain object of bindable SQLite values",
+).optional();
+
+const OptionalDirectCoreChunkSize = buildValidatedPreprocessSchema(
+  coerceDirectCoreNumber,
+  INVALID_CORE_QUERY_INPUT,
+  z
+    .number()
+    .int()
+    .min(1)
+    .refine((n) => Number.isSafeInteger(n), {
+      message: "chunkSize must be a safe positive integer",
+    })
+    .optional(),
+  "Invalid chunkSize: expected a safe positive integer",
+).optional();
+
+const DirectCoreLimitWithDefault = buildValidatedPreprocessSchema(
+  coerceDirectCoreNumber,
+  INVALID_CORE_QUERY_INPUT,
+  z.number().int().min(1).max(2000).optional().default(50),
+  "Invalid limit: expected an integer between 1 and 2000",
+)
+  .optional()
+  .default(50);
+
+const OptionalDirectCoreExpectedVersion = buildValidatedPreprocessSchema(
+  coerceDirectCoreNumber,
+  INVALID_CORE_QUERY_INPUT,
+  z
+    .number()
+    .int({ message: "Must be an integer" })
+    .min(1, { message: "expectedVersion must be at least 1" })
+    .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
+      message:
+        "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+    })
+    .optional(),
+  "Invalid expectedVersion: expected a safe positive integer",
+).optional();
+
+const OptionalCoreString = z.preprocess(nullToUndefined, z.string().optional());
+
+const OptionalCoreParams = buildValidatedPreprocessSchema(
+  coerceBindParams,
+  INVALID_CORE_QUERY_INPUT,
+  z
+    .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+    .optional(),
+  "Invalid params: expected an array, plain object, Set, Map, or JSON string of bindable SQLite values",
+).optional();
 
 const OptionalCoreChunkSize = z.preprocess(
   coerceNumber,
@@ -169,11 +229,11 @@ const sharedDirectQueryStringAliases = {
 };
 
 const sharedDirectParamsAliases = {
-  parameters: OptionalDirectCoreParams.describe("Alias for params"),
-  values: OptionalDirectCoreParams.describe("Alias for params"),
-  args: OptionalDirectCoreParams.describe("Alias for params"),
-  queryParams: OptionalDirectCoreParams.describe("Alias for params"),
-  query_params: OptionalDirectCoreParams.describe("Alias for params"),
+  parameters: OptionalDirectCoreRegistrationParams.describe("Alias for params"),
+  values: OptionalDirectCoreRegistrationParams.describe("Alias for params"),
+  args: OptionalDirectCoreRegistrationParams.describe("Alias for params"),
+  queryParams: OptionalDirectCoreRegistrationParams.describe("Alias for params"),
+  query_params: OptionalDirectCoreRegistrationParams.describe("Alias for params"),
 };
 
 /**
@@ -188,7 +248,7 @@ export const ReadQuerySchema = z
       "SELECT query to execute (required unless provided via an alias)",
     ),
     ...sharedDirectQueryStringAliases,
-    params: OptionalDirectCoreParams.describe(
+    params: OptionalDirectCoreRegistrationParams.describe(
       "Query parameters for prepared statements (array or object)",
     ),
     ...sharedDirectParamsAliases,
@@ -198,17 +258,19 @@ export const ReadQuerySchema = z
         "Requires a progressToken in the request _meta. Falls back to normal behavior if unavailable. " +
         "The final response contains rowCount and metadata but not the rows themselves.",
     ),
-    chunkSize: OptionalDirectCoreChunkSize.describe(
+    chunkSize: OptionalDirectCoreRegistrationChunkSize.describe(
       "When streaming, the number of rows to include in each progress notification chunk (default 10)",
     ),
-    chunk_size: OptionalDirectCoreChunkSize.describe("Alias for chunkSize"),
-    limit: OptionalDirectCoreLimit.describe(
+    chunk_size: OptionalDirectCoreRegistrationChunkSize.describe(
+      "Alias for chunkSize",
+    ),
+    limit: OptionalDirectCoreRegistrationLimit.describe(
       "Maximum number of rows to return (default: 50, max: 2000)",
     ),
-    maxRows: OptionalDirectCoreLimit.describe("Alias for limit"),
-    max_rows: OptionalDirectCoreLimit.describe("Alias for limit"),
-    maxResults: OptionalDirectCoreLimit.describe("Alias for limit"),
-    max_results: OptionalDirectCoreLimit.describe("Alias for limit"),
+    maxRows: OptionalDirectCoreRegistrationLimit.describe("Alias for limit"),
+    max_rows: OptionalDirectCoreRegistrationLimit.describe("Alias for limit"),
+    maxResults: OptionalDirectCoreRegistrationLimit.describe("Alias for limit"),
+    max_results: OptionalDirectCoreRegistrationLimit.describe("Alias for limit"),
   })
   .strict();
 
@@ -243,18 +305,17 @@ export const ReadQueryDirectPostPreprocessSchema = z
     chunkSize: OptionalDirectCoreChunkSize.describe(
       "When streaming, the number of rows to include in each progress notification chunk (default 10)",
     ),
-    limit: z
-      .preprocess(
-        coerceDirectCoreNumber,
-        z.number().int().min(1).max(2000).optional().default(50),
-      )
-      .describe("Maximum number of rows to return (default: 50, max: 2000)"),
+    limit: DirectCoreLimitWithDefault.describe(
+      "Maximum number of rows to return (default: 50, max: 2000)",
+    ),
   })
   .strict();
 
-export const ReadQueryValidationSchema = z.preprocess(
+export const ReadQueryValidationSchema = buildValidatedPreprocessSchema(
   preprocessReadQueryDirectInput,
+  INVALID_CORE_QUERY_INPUT,
   ReadQueryDirectPostPreprocessSchema,
+  "Invalid parameters: expected a plain object with valid query parameters",
 );
 
 export const ReadQueryPostPreprocessSchema = z
@@ -290,9 +351,11 @@ export const ReadQueryPostPreprocessSchema = z
   })
   .strict();
 
-export const ReadQueryCodeModeValidationSchema = z.preprocess(
+export const ReadQueryCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessReadQueryInput,
+  INVALID_CORE_QUERY_INPUT,
   ReadQueryPostPreprocessSchema,
+  "Invalid parameters: expected a plain object with valid query parameters",
 );
 
 /**
@@ -307,17 +370,17 @@ export const WriteQuerySchema = z
       "INSERT/UPDATE/DELETE query to execute (required unless provided via an alias)",
     ),
     ...sharedDirectQueryStringAliases,
-    params: OptionalDirectCoreParams.describe(
+    params: OptionalDirectCoreRegistrationParams.describe(
       "Query parameters for prepared statements (array or object)",
     ),
     ...sharedDirectParamsAliases,
-    expectedVersion: OptionalDirectCoreExpectedVersion.describe(
+    expectedVersion: OptionalDirectCoreRegistrationExpectedVersion.describe(
       "If set and rowsAffected is 0, throws ConflictError instead of returning silently. Use with manual WHERE _version = ? guards.",
     ),
-    version: OptionalDirectCoreExpectedVersion.describe(
+    version: OptionalDirectCoreRegistrationExpectedVersion.describe(
       "Alias for expectedVersion",
     ),
-    expected_version: OptionalDirectCoreExpectedVersion.describe(
+    expected_version: OptionalDirectCoreRegistrationExpectedVersion.describe(
       "Alias for expectedVersion",
     ),
   })
@@ -346,9 +409,11 @@ export const WriteQueryDirectPostPreprocessSchema = z
   })
   .strict();
 
-export const WriteQueryValidationSchema = z.preprocess(
+export const WriteQueryValidationSchema = buildValidatedPreprocessSchema(
   preprocessWriteQueryDirectInput,
+  INVALID_CORE_QUERY_INPUT,
   WriteQueryDirectPostPreprocessSchema,
+  "Invalid parameters: expected a plain object with valid query parameters",
 );
 
 export const WriteQueryPostPreprocessSchema = z
@@ -386,9 +451,11 @@ export const WriteQueryPostPreprocessSchema = z
   })
   .strict();
 
-export const WriteQueryCodeModeValidationSchema = z.preprocess(
+export const WriteQueryCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessWriteQueryInput,
+  INVALID_CORE_QUERY_INPUT,
   WriteQueryPostPreprocessSchema,
+  "Invalid parameters: expected a plain object with valid query parameters",
 );
 
 export type ReadQueryInput = z.infer<typeof ReadQueryPostPreprocessSchema>;

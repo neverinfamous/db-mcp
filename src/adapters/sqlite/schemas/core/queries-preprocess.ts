@@ -152,7 +152,13 @@ export const hasUnsafeCodeModeGraph = (
       return true;
     }
     seen.add(val);
-    const dirty = val.some((item) => hasUnsafeCodeModeGraph(item, seen));
+    let dirty = false;
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val) || hasUnsafeCodeModeGraph(val[i], seen)) {
+        dirty = true;
+        break;
+      }
+    }
     seen.delete(val);
     return dirty;
   }
@@ -317,6 +323,13 @@ export const coerceBindParams = (val: unknown): unknown => {
 export const extractSafeCoreQueryRecord = (rawVal: unknown): unknown => {
   if (rawVal === undefined) {
     return {};
+  }
+  if (
+    typeof rawVal === "symbol" ||
+    typeof rawVal === "function" ||
+    typeof rawVal === "bigint"
+  ) {
+    return INVALID_CORE_QUERY_INPUT;
   }
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;

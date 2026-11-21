@@ -164,9 +164,13 @@ export const hasDirtyCoreDirectValue = (
       return true;
     }
     seen.add(val);
-    const dirty = val.some((item) =>
-      hasDirtyCoreDirectValue(item, seen, false),
-    );
+    let dirty = false;
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val) || hasDirtyCoreDirectValue(val[i], seen, false)) {
+        dirty = true;
+        break;
+      }
+    }
     seen.delete(val);
     return dirty;
   }
@@ -187,6 +191,17 @@ export const hasDirtyCoreDirectValue = (
 export const directCoreNullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
 
+/** Direct registration preprocessor for numeric fields (`null` -> `undefined`, `-0` -> `0`, never emits sentinels). */
+export const directCoreRegistrationNumber = (val: unknown): unknown => {
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  return val;
+};
+
 /** Direct preprocessor for numeric `limit` / `chunkSize` / `expectedVersion` (`null` -> `undefined`, `-0` -> `0`, rejects strings/BigInts/containers). */
 export const coerceDirectCoreNumber = (val: unknown): unknown => {
   if (val === null || val === undefined) {
@@ -202,7 +217,7 @@ export const coerceDirectCoreNumber = (val: unknown): unknown => {
  * Direct preprocessor for SQL bind parameters (`null` -> `undefined`, accepts
  * clean arrays or plain zero-arg records with SQLite bindable leaf values;
  * rejects JSON strings, `Set`, `Map`, `TypedArray`, top-level `Date`/`Buffer`/classes,
- * cyclic objects, extra array properties, Symbols, and `__proto__`/`constructor`/`prototype`).
+ * cyclic objects, extra array properties, sparse arrays, Symbols, and `__proto__`/`constructor`/`prototype`).
  */
 export const coerceDirectCoreBindParams = (val: unknown): unknown => {
   if (val === null || val === undefined) {
@@ -216,8 +231,10 @@ export const coerceDirectCoreBindParams = (val: unknown): unknown => {
       return INVALID_CORE_QUERY_INPUT;
     }
     const seen = new WeakSet([val]);
-    if (val.some((item) => hasDirtyCoreDirectValue(item, seen, true))) {
-      return INVALID_CORE_QUERY_INPUT;
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val) || hasDirtyCoreDirectValue(val[i], seen, true)) {
+        return INVALID_CORE_QUERY_INPUT;
+      }
     }
     return val;
   }

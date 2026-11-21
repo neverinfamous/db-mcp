@@ -441,6 +441,8 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
     const dirtyDate = Object.assign(new Date("2025-01-01T00:00:00Z"), {
       extra: 1,
     });
+    const sparseArr: unknown[] = [];
+    sparseArr[2] = 1;
 
     for (const badTop of [
       undefined,
@@ -448,6 +450,9 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       "SELECT 1",
       42,
       true,
+      Symbol("bad"),
+      10n,
+      () => "SELECT 1",
       new Date(),
       /sql/i,
       new Error("boom"),
@@ -468,8 +473,16 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       prototypeObj,
       cyclicTop,
     ]) {
-      expect(ReadQueryValidationSchema.safeParse(badTop).success).toBe(false);
-      expect(WriteQueryValidationSchema.safeParse(badTop).success).toBe(false);
+      const rParsed = ReadQueryValidationSchema.safeParse(badTop);
+      const wParsed = WriteQueryValidationSchema.safeParse(badTop);
+      expect(rParsed.success).toBe(false);
+      expect(wParsed.success).toBe(false);
+      if (!rParsed.success) {
+        expect(rParsed.error.message).not.toMatch(/received symbol/i);
+      }
+      if (!wParsed.success) {
+        expect(wParsed.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
     for (const badReg of [
@@ -489,18 +502,39 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       { query: "SELECT ?", params: "[1]" },
       { query: "SELECT ?", params: new Set([1]) },
     ]) {
-      expect(ReadQuerySchema.safeParse(badReg).success).toBe(false);
-      expect(WriteQuerySchema.safeParse(badReg).success).toBe(false);
+      const rReg = ReadQuerySchema.safeParse(badReg);
+      const wReg = WriteQuerySchema.safeParse(badReg);
+      expect(rReg.success).toBe(false);
+      expect(wReg.success).toBe(false);
+      if (!rReg.success) {
+        expect(rReg.error.message).not.toMatch(/received symbol/i);
+      }
+      if (!wReg.success) {
+        expect(wReg.error.message).not.toMatch(/received symbol/i);
+      }
     }
-    expect(ReadQuerySchema.safeParse({ query: "SELECT 1", limit: "15" }).success).toBe(false);
-    expect(ReadQuerySchema.safeParse({ query: "SELECT 1", stream: "yes" }).success).toBe(false);
-    expect(WriteQuerySchema.safeParse({ query: "UPDATE t SET x=1", expectedVersion: "1" }).success).toBe(false);
+    const badRegLimit = ReadQuerySchema.safeParse({ query: "SELECT 1", limit: "15" });
+    const badRegStream = ReadQuerySchema.safeParse({ query: "SELECT 1", stream: "yes" });
+    const badRegVer = WriteQuerySchema.safeParse({ query: "UPDATE t SET x=1", expectedVersion: "1" });
+    expect(badRegLimit.success).toBe(false);
+    expect(badRegStream.success).toBe(false);
+    expect(badRegVer.success).toBe(false);
+    if (!badRegLimit.success) {
+      expect(badRegLimit.error.message).not.toMatch(/received symbol/i);
+    }
+    if (!badRegVer.success) {
+      expect(badRegVer.error.message).not.toMatch(/received symbol/i);
+    }
 
-    // Dirty Map / Symbol key / own __proto__/constructor/prototype / cycles also rejected in Code Mode
+    // Dirty Map / Symbol key / own __proto__/constructor/prototype / cycles / sparse arrays also rejected in Code Mode without leaking 'received symbol'
     const dirtyMap = Object.assign(new Map([["query", "SELECT 1"]]), {
       extra: 1,
     });
     for (const badCodeMode of [
+      null,
+      Symbol("bad"),
+      10n,
+      () => "SELECT 1",
       dirtyMap,
       symObj,
       protoObj,
@@ -511,18 +545,30 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       new Map([["__proto__", 1]]),
       new Map([["constructor", 1]]),
       { query: "SELECT ?", params: dirtyArr },
+      { query: "SELECT ?", params: sparseArr },
       { query: "SELECT ?", params: [cyclicParamObj] },
       { query: "SELECT ?", params: cyclicParamArr },
       { query: "SELECT ?", params: '{"__proto__": 1}' },
+      { query: "SELECT ?", params: new Date() },
+      { query: "SELECT ?", params: new Uint8Array([1, 2]) },
     ]) {
-      expect(
-        ReadQueryCodeModeValidationSchema.safeParse(badCodeMode).success,
-      ).toBe(false);
+      const rCm = ReadQueryCodeModeValidationSchema.safeParse(badCodeMode);
+      const wCm = WriteQueryCodeModeValidationSchema.safeParse(badCodeMode);
+      expect(rCm.success).toBe(false);
+      expect(wCm.success).toBe(false);
+      if (!rCm.success) {
+        expect(rCm.error.message).not.toMatch(/received symbol/i);
+      }
+      if (!wCm.success) {
+        expect(wCm.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
-    // Unsafe/dirty containers inside Direct MCP bind params
+    // Unsafe/dirty containers inside Direct MCP bind params (including sparse arrays)
     for (const badDirectParams of [
       dirtyArr,
+      sparseArr,
+      [sparseArr],
       new Date(),
       Buffer.from("abc"),
       new Uint8Array([1, 2]),
@@ -547,15 +593,17 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       [{ prototype: 1 }],
       JSON.parse('{"__proto__": 1}'),
     ]) {
-      expect(
-        ReadQueryValidationSchema.safeParse({
-          query: "SELECT ?",
-          params: badDirectParams,
-        }).success,
-      ).toBe(false);
+      const directParamRes = ReadQueryValidationSchema.safeParse({
+        query: "SELECT ?",
+        params: badDirectParams,
+      });
+      expect(directParamRes.success).toBe(false);
+      if (!directParamRes.success) {
+        expect(directParamRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
-    // Bounds, hex/octal/binary, and unknown keys
+    // Bounds, hex/octal/binary, and unknown keys never leak 'received symbol'
     for (const badRead of [
       { query: "SELECT 1", unknownField: true },
       { sql: "SELECT 1", unknownField: true },
@@ -563,12 +611,18 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       { query: "SELECT 1", limit: -0 },
       { query: "SELECT 1", limit: 2001 },
       { query: "SELECT 1", limit: "0x10" },
+      { query: "SELECT 1", limit: "15" },
       { query: "SELECT 1", chunkSize: 0 },
       { query: "SELECT 1", chunkSize: 1.5 },
+      { query: "SELECT 1", chunkSize: "4" },
       { query: "SELECT 1", params: 42 },
       { query: "SELECT 1", params: "[unclosed" },
     ]) {
-      expect(ReadQueryValidationSchema.safeParse(badRead).success).toBe(false);
+      const rBad = ReadQueryValidationSchema.safeParse(badRead);
+      expect(rBad.success).toBe(false);
+      if (!rBad.success) {
+        expect(rBad.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
     for (const badWrite of [
@@ -578,14 +632,17 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       { query: "UPDATE t SET x = 1", expectedVersion: -0 },
       { query: "UPDATE t SET x = 1", expectedVersion: 1.5 },
       { query: "UPDATE t SET x = 1", expectedVersion: "0x10" },
+      { query: "UPDATE t SET x = 1", expectedVersion: "1" },
       {
         query: "UPDATE t SET x = 1",
         expectedVersion: Number.MAX_SAFE_INTEGER,
       },
     ]) {
-      expect(WriteQueryValidationSchema.safeParse(badWrite).success).toBe(
-        false,
-      );
+      const wBad = WriteQueryValidationSchema.safeParse(badWrite);
+      expect(wBad.success).toBe(false);
+      if (!wBad.success) {
+        expect(wBad.error.message).not.toMatch(/received symbol/i);
+      }
     }
   });
 });
@@ -853,6 +910,7 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
         expect(res["code"], `${toolName} ${JSON.stringify(args)}`).toBe(
           "VALIDATION_ERROR",
         );
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
       }
 
       // 4. Structured error paths (strict rejection + domain errors, never raw -32602)
@@ -1021,8 +1079,8 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
     });
     expect(badObj?.["success"]).toBe(false);
     expect(badObj?.["code"]).toBe("VALIDATION_ERROR");
+    expect(String(badObj?.["error"] ?? "")).not.toMatch(/received symbol/i);
 
-    // Direct handler calls (non-Code Mode) reject null, undefined, and non-plain objects with structured VALIDATION_ERROR
     const readTool = getCoreTools(adapter).find(
       (t) => t.name === "sqlite_read_query",
     );
@@ -1031,6 +1089,59 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
     );
     expect(readTool).toBeDefined();
     expect(writeTool).toBeDefined();
+
+    // Code Mode handler rejects dirty/sentinel inputs cleanly without 'received symbol'
+    const cmCtx = {
+      timestamp: new Date(),
+      requestId: "req-cm",
+      isCodeMode: true,
+    };
+    const cmDirtyArr = Object.assign([1], { extra: 1 });
+    for (const badCmRaw of [
+      null,
+      Symbol("bad"),
+      10n,
+      new Date(),
+      { query: "SELECT 1", constructor: 1 },
+      { query: "SELECT ?", params: cmDirtyArr },
+      { query: "SELECT ?", params: new Date() },
+      { query: "SELECT ?", params: '{"__proto__": 1}' },
+    ]) {
+      const rCmRes = (await readTool?.handler(badCmRaw, cmCtx)) as Record<
+        string,
+        unknown
+      >;
+      expect(rCmRes["success"]).toBe(false);
+      expect(rCmRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(rCmRes["error"] ?? "")).not.toMatch(/received symbol/i);
+
+      const wCmRes = (await writeTool?.handler(badCmRaw, cmCtx)) as Record<
+        string,
+        unknown
+      >;
+      expect(wCmRes["success"]).toBe(false);
+      expect(wCmRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(wCmRes["error"] ?? "")).not.toMatch(/received symbol/i);
+    }
+
+    // Post-preprocess schemas also never leak 'received symbol' on invalid field types
+    for (const [schema, payload] of [
+      [ReadQueryDirectPostPreprocessSchema, { query: "SELECT 1", limit: "15" }],
+      [ReadQueryDirectPostPreprocessSchema, { query: "SELECT 1", chunkSize: "4" }],
+      [ReadQueryDirectPostPreprocessSchema, { query: "SELECT ?", params: "[1]" }],
+      [WriteQueryDirectPostPreprocessSchema, { query: "UPDATE t SET x=1", expectedVersion: "1" }],
+      [WriteQueryDirectPostPreprocessSchema, { query: "INSERT INTO t VALUES (?)", params: "[1]" }],
+      [ReadQueryPostPreprocessSchema, { query: "SELECT ?", params: new Date() }],
+      [WriteQueryPostPreprocessSchema, { query: "INSERT INTO t VALUES (?)", params: '{"__proto__": 1}' }],
+    ] as const) {
+      const parsed = schema.safeParse(payload);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.message).not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Direct handler calls (non-Code Mode) reject null, undefined, and non-plain objects with structured VALIDATION_ERROR
     const directCtx = { timestamp: new Date(), requestId: "req-direct" };
     for (const badRaw of [
       null,
@@ -1054,6 +1165,7 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
       expect(rRes["code"]).toBe("VALIDATION_ERROR");
       expect(rRes["category"]).toBe("validation");
       expect(rRes["recoverable"]).toBe(false);
+      expect(String(rRes["error"] ?? "")).not.toMatch(/received symbol/i);
 
       const wRes = (await writeTool?.handler(badRaw, directCtx)) as Record<
         string,
@@ -1063,6 +1175,7 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
       expect(wRes["code"]).toBe("VALIDATION_ERROR");
       expect(wRes["category"]).toBe("validation");
       expect(wRes["recoverable"]).toBe(false);
+      expect(String(wRes["error"] ?? "")).not.toMatch(/received symbol/i);
     }
   });
 });
