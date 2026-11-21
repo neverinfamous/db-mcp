@@ -3,12 +3,14 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { OptionalWhereConditionsSchema } from "../where.js";
 import {
   DirectOptionalSchemaField,
   directConvenienceFilterFields,
   directConvenienceTableFields,
 } from "./count-exists.js";
+import { INVALID_CORE_CONVENIENCE_INPUT } from "./convenience-preprocess.js";
 import {
   coerceDirectOptionalNumber,
   coerceDirectOptionalStringArray,
@@ -225,9 +227,11 @@ export const DateAddDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_date_add`. */
-export const DateAddValidationSchema = z.preprocess(
+export const DateAddValidationSchema = buildValidatedPreprocessSchema(
   preprocessDateAddDirectInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   DateAddDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid date_add parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_date_add`. */
@@ -261,9 +265,11 @@ export const DateAddPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_date_add` with alias/container preprocessing. */
-export const DateAddCodeModeValidationSchema = z.preprocess(
+export const DateAddCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessDateAddInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   DateAddPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid date_add parameters",
 );
 
 /** Validated `sqlite_date_add` input shape. */

@@ -12,7 +12,6 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { normalizeConditions } from "../where.js";
-import { INVALID_CORE_CONVENIENCE_INPUT } from "./convenience-preprocess.js";
 import {
   FORBIDDEN_CORE_OWN_KEYS,
   hasForbiddenCoreOwnKeys,
@@ -94,7 +93,13 @@ export const hasDeepDirtyDirectValue = (
       return true;
     }
     seen.add(val);
-    const dirty = val.some((item) => hasDeepDirtyDirectValue(item, seen));
+    let dirty = false;
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val) || hasDeepDirtyDirectValue(val[i], seen)) {
+        dirty = true;
+        break;
+      }
+    }
     seen.delete(val);
     return dirty;
   }
@@ -118,17 +123,28 @@ export const hasDeepDirtyDirectValue = (
   return dirty;
 };
 
-/** Return `true` when `val` is a plain array with no extra properties, Symbols, or forbidden own keys. */
-export const isCleanDirectArray = (val: unknown): val is unknown[] =>
-  Array.isArray(val) &&
-  !hasExtraContainerProperties(val, true) &&
-  !hasForbiddenCoreOwnKeys(val);
+/** Return `true` when `val` is a dense plain array with no extra properties, Symbols, or forbidden own keys. */
+export const isCleanDirectArray = (val: unknown): val is unknown[] => {
+  if (
+    !Array.isArray(val) ||
+    hasExtraContainerProperties(val, true) ||
+    hasForbiddenCoreOwnKeys(val)
+  ) {
+    return false;
+  }
+  for (let i = 0; i < val.length; i++) {
+    if (!(i in val)) {
+      return false;
+    }
+  }
+  return true;
+};
 
-/** Direct registration preprocessor converting JSON `null` to `undefined` for optional scalar slots. */
+/** Direct registration preprocessor converting JSON `null` to `undefined`. */
 export const directNullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
 
-/** Direct registration preprocessor for numbers (`null` -> `undefined`, `-0` -> `0`, rejects strings/BigInts). */
+/** Direct registration preprocessor for numbers (`null` -> `undefined`, `-0` -> `0`, never emits sentinels). */
 export const coerceDirectOptionalNumber = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
@@ -136,21 +152,24 @@ export const coerceDirectOptionalNumber = (val: unknown): unknown => {
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
   }
-  return INVALID_CORE_CONVENIENCE_INPUT;
+  return val;
 };
 
-/** Direct registration preprocessor for string arrays (`null` -> `undefined`, rejects strings/Sets/dirty arrays). */
+/** Direct registration preprocessor for string arrays (`null` -> `undefined`, blocks dirty/sparse arrays without sentinel leaks). */
 export const coerceDirectOptionalStringArray = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
   }
+  if (!Array.isArray(val)) {
+    return val;
+  }
   if (isCleanDirectArray(val)) {
     return val;
   }
-  return INVALID_CORE_CONVENIENCE_INPUT;
+  return Object.freeze({});
 };
 
-/** Direct registration preprocessor for `conditions` rejecting Sets, Maps, dirty objects, and non-plain payloads. */
+/** Direct registration preprocessor for `conditions` rejecting Sets, Maps, dirty objects, and non-plain payloads without sentinel leaks. */
 export const coerceDirectOptionalRegistrationConditions = (
   val: unknown,
 ): unknown => {
@@ -158,7 +177,9 @@ export const coerceDirectOptionalRegistrationConditions = (
     return undefined;
   }
   if (hasDirtyConditionPayload(val, new WeakSet())) {
-    return INVALID_CORE_CONVENIENCE_INPUT;
+    return typeof val === "string" || Array.isArray(val) || isRecord(val)
+      ? false
+      : val;
   }
   return normalizeConditions(val);
 };

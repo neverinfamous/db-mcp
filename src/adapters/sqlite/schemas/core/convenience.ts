@@ -3,6 +3,7 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   WhereConditionSchema,
   normalizeConditions,
@@ -312,9 +313,11 @@ export const TruncateDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_truncate`. */
-export const TruncateValidationSchema = z.preprocess(
+export const TruncateValidationSchema = buildValidatedPreprocessSchema(
   preprocessTruncateDirectInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   TruncateDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid truncate parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_truncate`. */
@@ -335,9 +338,11 @@ export const TruncatePostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_truncate` with alias/container preprocessing. */
-export const TruncateCodeModeValidationSchema = z.preprocess(
+export const TruncateCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessTruncateInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   TruncatePostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid truncate parameters",
 );
 
 /** Validated `sqlite_truncate` input shape. */

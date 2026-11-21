@@ -536,32 +536,90 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
       amount = 1;
       unit = "days";
     }
+    const cyclicTruncate: Record<string, unknown> = { table: "orders" };
+    cyclicTruncate["self"] = cyclicTruncate;
+    const cyclicDateAdd: Record<string, unknown> = {
+      table: "orders",
+      column: "created_at",
+      amount: 1,
+      unit: "days",
+    };
+    cyclicDateAdd["conditions"] = cyclicDateAdd;
+    const sparseArr: unknown[] = [];
+    sparseArr[1] = "id";
+    const ctorOwnObj: Record<string, unknown> = {
+      table: "orders",
+      column: "created_at",
+      amount: 1,
+      unit: "days",
+    };
+    Object.defineProperty(ctorOwnObj, "constructor", {
+      value: "evil",
+      enumerable: true,
+    });
+    const prototypeOwnObj: Record<string, unknown> = {
+      table: "orders",
+      column: "created_at",
+      amount: 1,
+      unit: "days",
+    };
+    Object.defineProperty(prototypeOwnObj, "prototype", {
+      value: { polluted: true },
+      enumerable: true,
+    });
 
     const badTruncateInputs: readonly unknown[] = [
+      null,
       {},
       { table: "   " },
       { table: "orders", bogusParam: 123 },
       new Date(),
       /orders/,
+      new Error("boom"),
+      new URL("https://example.com"),
       new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
       new ArrayBuffer(4),
       new CustomInput(),
       { table: dirtyArr },
       { table: dirtySet },
+      { table: sparseArr },
       dirtyMap,
       protoObj,
+      ctorOwnObj,
+      prototypeOwnObj,
       symObj,
+      cyclicTruncate,
       { table: "orders", restartIdentity: new Date() },
     ];
     for (const bad of badTruncateInputs) {
-      expect(TruncateValidationSchema.safeParse(bad).success).toBe(false);
-      expect(TruncateCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+      const directRes = TruncateValidationSchema.safeParse(bad);
+      const cmRes = TruncateCodeModeValidationSchema.safeParse(bad);
+      expect(directRes.success).toBe(false);
+      expect(cmRes.success).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.message).not.toMatch(/received symbol/i);
+      }
+      if (!cmRes.success) {
+        expect(cmRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
-    expect(
-      TruncateSchema.safeParse({ table: "orders", bogusParam: 123 }).success,
-    ).toBe(false);
+    for (const regBad of [
+      { table: "orders", bogusParam: 123 },
+      protoObj,
+      ctorOwnObj,
+      prototypeOwnObj,
+      new URL("https://example.com"),
+    ]) {
+      const regRes = TruncateSchema.safeParse(regBad);
+      expect(regRes.success).toBe(false);
+      if (!regRes.success) {
+        expect(regRes.error.message).not.toMatch(/received symbol/i);
+      }
+    }
 
     const badDateAddInputs: readonly unknown[] = [
+      null,
       {},
       { table: "orders", column: "dt", amount: 1 },
       { table: "orders", column: "dt", unit: "days" },
@@ -584,24 +642,44 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
         column: "dt",
         amount: 1,
         unit: "days",
+        selectColumns: sparseArr,
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
         bogusParam: 123,
       },
       new Date(),
       /orders/,
+      new Error("boom"),
+      new URL("https://example.com"),
       new Uint8Array([1]),
+      new Int32Array([1, 2]),
       new ArrayBuffer(4),
       new CustomInput(),
       { table: dirtyArr, column: "dt", amount: 1, unit: "days" },
       { table: dirtySet, column: "dt", amount: 1, unit: "days" },
       dirtyMap,
       protoObj,
+      ctorOwnObj,
+      prototypeOwnObj,
       symObj,
+      cyclicDateAdd,
       {
         table: "orders",
         column: "dt",
         amount: 1,
         unit: "days",
         conditions: new Date(),
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        conditions: new URL("https://example.com"),
       },
       { table: "orders", column: "dt", amount: 1, unit: "days", where: /bad/ },
       {
@@ -613,18 +691,73 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
       },
     ];
     for (const bad of badDateAddInputs) {
-      expect(DateAddValidationSchema.safeParse(bad).success).toBe(false);
-      expect(DateAddCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+      const directRes = DateAddValidationSchema.safeParse(bad);
+      const cmRes = DateAddCodeModeValidationSchema.safeParse(bad);
+      expect(directRes.success).toBe(false);
+      expect(cmRes.success).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.message).not.toMatch(/received symbol/i);
+      }
+      if (!cmRes.success) {
+        expect(cmRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
-    expect(
-      DateAddSchema.safeParse({
+    for (const regBad of [
+      {
         table: "orders",
         column: "dt",
         amount: 1,
         unit: "days",
         bogusParam: 123,
-      }).success,
-    ).toBe(false);
+      },
+      { table: "orders", column: "dt", amount: "7", unit: "days" },
+      { table: "orders", column: "dt", amount: 1, unit: "days", limit: "10" },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        selectColumns: "id",
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        selectColumns: dirtyArr,
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        selectColumns: sparseArr,
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        conditions: new Set(["id"]),
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        conditions: '{"__proto__":{}}',
+      },
+      protoObj,
+      ctorOwnObj,
+      prototypeOwnObj,
+      new URL("https://example.com"),
+    ]) {
+      const regRes = DateAddSchema.safeParse(regBad);
+      expect(regRes.success).toBe(false);
+      if (!regRes.success) {
+        expect(regRes.error.message).not.toMatch(/received symbol/i);
+      }
+    }
   });
 });
 
@@ -855,17 +988,38 @@ describe.each(["native", "wasm"] as const)(
       });
       expect(boolStrRejected.isError).toBe(true);
 
-      const directStrict = await toolDefs.get("sqlite_truncate")?.handler(
-        { table: "dot.test", bogusParam: 123 },
-        { timestamp: new Date(), requestId: "req-trunc-strict" },
-      );
-      expect(directStrict).toMatchObject({
-        success: false,
-        code: "VALIDATION_ERROR",
-        category: "validation",
-        recoverable: false,
-        rowsAffected: 0,
+      const symTruncInput: Record<string | symbol, unknown> = {
+        table: "dot.test",
+        [Symbol("secret")]: 1,
+      };
+      const protoTruncInput: Record<string, unknown> = { table: "dot.test" };
+      Object.defineProperty(protoTruncInput, "__proto__", {
+        value: { polluted: true },
+        enumerable: true,
       });
+      for (const badTrunc of [
+        { table: "dot.test", bogusParam: 123 },
+        null,
+        new Date(),
+        new URL("https://example.com"),
+        new Int32Array([1, 2]),
+        new Set(["dot.test"]),
+        symTruncInput,
+        protoTruncInput,
+      ]) {
+        const directTruncRes = await toolDefs.get("sqlite_truncate")?.handler(
+          badTrunc,
+          { timestamp: new Date(), requestId: "req-trunc-strict" },
+        );
+        expect(directTruncRes).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+          rowsAffected: 0,
+        });
+        expect(JSON.stringify(directTruncRes)).not.toMatch(/received symbol/i);
+      }
 
       for (const sysTbl of [
         "sqlite_master",
@@ -1082,6 +1236,13 @@ describe.each(["native", "wasm"] as const)(
           table: "test_events",
           column: "event_date",
           amount: 1,
+          unit: "days",
+          limit: "10",
+        },
+        {
+          table: "test_events",
+          column: "event_date",
+          amount: 1,
           unit: "day",
         },
         {
@@ -1091,12 +1252,26 @@ describe.each(["native", "wasm"] as const)(
           unit: "days",
           selectColumns: "id",
         },
+        {
+          table: "test_events",
+          column: "event_date",
+          amount: 1,
+          unit: "days",
+          conditions: '{"__proto__":{}}',
+        },
       ]) {
         const cmRejected = await client.callTool({
           name: "sqlite_date_add",
           arguments: cmCoercionArgs,
         });
         expect(cmRejected.isError).toBe(true);
+        const cmPayload = extractToolPayload(cmRejected);
+        expect(cmPayload).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+        expect(JSON.stringify(cmPayload)).not.toMatch(/received symbol/i);
       }
 
       const emptySchemaErr = await callMcp("sqlite_date_add", {
@@ -1111,7 +1286,25 @@ describe.each(["native", "wasm"] as const)(
         code: "VALIDATION_ERROR",
       });
 
+      const symDateAddInput: Record<string | symbol, unknown> = {
+        table: "test_events",
+        column: "event_date",
+        amount: 1,
+        unit: "days",
+        [Symbol("secret")]: 1,
+      };
+      const protoDateAddInput: Record<string, unknown> = {
+        table: "test_events",
+        column: "event_date",
+        amount: 1,
+        unit: "days",
+      };
+      Object.defineProperty(protoDateAddInput, "__proto__", {
+        value: { polluted: true },
+        enumerable: true,
+      });
       const directBadCases: readonly unknown[] = [
+        null,
         {
           table: "test_events",
           column: "event_date",
@@ -1140,6 +1333,10 @@ describe.each(["native", "wasm"] as const)(
           limit: 1001,
         },
         new Date(),
+        new URL("https://example.com"),
+        new Int32Array([1, 2]),
+        symDateAddInput,
+        protoDateAddInput,
         {
           table: "test_events",
           column: "event_date",
@@ -1159,6 +1356,7 @@ describe.each(["native", "wasm"] as const)(
           category: "validation",
           recoverable: false,
         });
+        expect(JSON.stringify(res)).not.toMatch(/received symbol/i);
       }
 
       const missingTbl = await callMcp("sqlite_date_add", {
