@@ -5,6 +5,7 @@
 
 import { z } from "zod";
 import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   coerceNumberArray,
@@ -15,6 +16,7 @@ import {
   isVectorLikeValue,
 } from "./helpers-coercion.js";
 import {
+  hasBlankCanonicalOverride,
   hasInvalidVectorInputValue,
   INVALID_VECTOR_INPUT,
   isVectorTypedArrayOrBinary,
@@ -103,9 +105,11 @@ const isPlainRecordObject = (value: unknown): value is Record<string, unknown> =
   return proto === Object.prototype || proto === null;
 };
 
+const UNSAFE_NORMALIZE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 const hasUnsafeOwnKeys = (obj: object): boolean =>
   Object.getOwnPropertySymbols(obj).length > 0 ||
-  Object.prototype.hasOwnProperty.call(obj, "__proto__");
+  Object.getOwnPropertyNames(obj).some((k) => UNSAFE_NORMALIZE_KEYS.has(k));
 
 const mapToSafeRecord = (mapVal: Map<unknown, unknown>): unknown => {
   if (hasUnsafeOwnKeys(mapVal)) {
@@ -113,7 +117,7 @@ const mapToSafeRecord = (mapVal: Map<unknown, unknown>): unknown => {
   }
   const entries: [string, unknown][] = [];
   for (const [key, value] of mapVal.entries()) {
-    if (typeof key !== "string" || key === "__proto__") {
+    if (typeof key !== "string" || UNSAFE_NORMALIZE_KEYS.has(key)) {
       return INVALID_VECTOR_INPUT;
     }
     entries.push([key, value]);
@@ -314,7 +318,7 @@ const hasInvalidNormalizeMapKeys = (val: unknown): boolean => {
   }
   if (isMapInstance(val)) {
     for (const [k, v] of val.entries()) {
-      if (typeof k !== "string" || k === "__proto__") {
+      if (typeof k !== "string" || UNSAFE_NORMALIZE_KEYS.has(k)) {
         return true;
       }
       if (hasInvalidNormalizeMapKeys(v)) {
@@ -333,6 +337,25 @@ const hasInvalidNormalizeMapKeys = (val: unknown): boolean => {
   return false;
 };
 
+const hasBlankOrEmptyCanonicalVectorOverride = (val: unknown): boolean => {
+  if (hasBlankCanonicalOverride(val, VECTOR_NORMALIZE_ALIASES)) {
+    return true;
+  }
+  if (!isPlainZeroArgObject(val)) {
+    return false;
+  }
+  if (
+    "vector" in val &&
+    Array.isArray(val["vector"]) &&
+    val["vector"].length === 0
+  ) {
+    return Object.keys(VECTOR_NORMALIZE_ALIASES).some(
+      (alias) => alias in val && val[alias] !== undefined,
+    );
+  }
+  return false;
+};
+
 const preprocessStrictVectorNormalize = (
   val: unknown,
   isCodeMode: boolean,
@@ -341,7 +364,8 @@ const preprocessStrictVectorNormalize = (
   if (
     typeof candidate === "function" ||
     typeof candidate === "symbol" ||
-    isVectorTypedArrayOrBinary(candidate)
+    isVectorTypedArrayOrBinary(candidate) ||
+    hasBlankOrEmptyCanonicalVectorOverride(candidate)
   ) {
     return INVALID_VECTOR_INPUT;
   }
@@ -380,6 +404,9 @@ const preprocessStrictVectorNormalize = (
 
   const movedInitial = resolveAliasesMoved(candidate, VECTOR_NORMALIZE_ALIASES);
   const unwrapped = unwrapVectorNormalizeInput(movedInitial);
+  if (hasBlankOrEmptyCanonicalVectorOverride(unwrapped)) {
+    return INVALID_VECTOR_INPUT;
+  }
   const movedAfter = resolveAliasesMoved(unwrapped, VECTOR_NORMALIZE_ALIASES);
   if (
     isVectorTypedArrayOrBinary(movedAfter) ||
@@ -397,18 +424,21 @@ const preprocessStrictVectorNormalize = (
 /**
  * Full preprocessing + strict validation schema for sqlite_vector_normalize handlers in Code Mode.
  */
-export const VectorNormalizeValidationSchema = z.preprocess(
+export const VectorNormalizeValidationSchema = buildValidatedPreprocessSchema(
   (val) => preprocessStrictVectorNormalize(val, true),
+  INVALID_VECTOR_INPUT,
   VectorNormalizePostPreprocessSchema,
 );
 
 /**
  * Strict validation schema for Direct MCP sqlite_vector_normalize calls (no Code Mode heuristics).
  */
-export const VectorNormalizeDirectValidationSchema = z.preprocess(
-  (val) => preprocessStrictVectorNormalize(val, false),
-  VectorNormalizeDirectPostPreprocessSchema,
-);
+export const VectorNormalizeDirectValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessStrictVectorNormalize(val, false),
+    INVALID_VECTOR_INPUT,
+    VectorNormalizeDirectPostPreprocessSchema,
+  );
 
 export type VectorNormalizeInput = z.infer<
   typeof VectorNormalizePostPreprocessSchema

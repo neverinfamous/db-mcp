@@ -989,4 +989,190 @@ describe("Vector Part 5 Dual Schema, Strict Validation & Domain Audit", () => {
     expect(cmSchemaErr["success"]).toBe(false);
     expect(cmSchemaErr["code"]).toBe("VALIDATION_ERROR");
   });
+
+  it("never leaks 'received symbol' on sentinel rejections and rejects cycles, sparse arrays, own constructor/prototype keys, and blank/empty canonical overrides", async () => {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE dim_vecs (id INTEGER PRIMARY KEY, vector TEXT, dimensions INTEGER DEFAULT 3)",
+    );
+    const api = createSqliteApi(adapter.getToolDefinitions());
+
+    const cyclicDims: Record<string, unknown> = { table: "dim_vecs" };
+    cyclicDims["self"] = cyclicDims;
+
+    const cyclicNorm: Record<string, unknown> = { vector: [3, 4] };
+    cyclicNorm["self"] = cyclicNorm;
+
+    const sparseDims: unknown[] = [];
+    sparseDims[1] = "dim_vecs";
+
+    const sparseNormVec: unknown[] = [];
+    sparseNormVec[1] = 4;
+
+    const ownCtorDims: Record<string, unknown> = { table: "dim_vecs" };
+    Object.defineProperty(ownCtorDims, "constructor", {
+      value: "polluted",
+      enumerable: true,
+      configurable: true,
+    });
+
+    const ownPrototypeDims: Record<string, unknown> = { table: "dim_vecs" };
+    Object.defineProperty(ownPrototypeDims, "prototype", {
+      value: "polluted",
+      enumerable: true,
+      configurable: true,
+    });
+
+    const ownProtoKeyDims: Record<string, unknown> = { table: "dim_vecs" };
+    Object.defineProperty(ownProtoKeyDims, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+    });
+
+    const ownCtorNorm: Record<string, unknown> = { vector: [3, 4] };
+    Object.defineProperty(ownCtorNorm, "constructor", {
+      value: "polluted",
+      enumerable: true,
+      configurable: true,
+    });
+
+    const ownPrototypeNorm: Record<string, unknown> = { vector: [3, 4] };
+    Object.defineProperty(ownPrototypeNorm, "prototype", {
+      value: "polluted",
+      enumerable: true,
+      configurable: true,
+    });
+
+    const ownProtoKeyNorm: Record<string, unknown> = { vector: [3, 4] };
+    Object.defineProperty(ownProtoKeyNorm, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+    });
+
+    const symDims: Record<string | symbol, unknown> = {
+      table: "dim_vecs",
+      [Symbol("s")]: 1,
+    };
+    const symNorm: Record<string | symbol, unknown> = {
+      vector: [3, 4],
+      [Symbol("s")]: 1,
+    };
+    const dirtyDimsArr = Object.assign(["dim_vecs"], { dirty: 1 });
+    const dirtyNormVec = Object.assign([3, 4], { dirty: 1 });
+
+    const dimsSentinelPayloads: unknown[] = [
+      new Date(),
+      new CustomVectorInput(),
+      cyclicDims,
+      sparseDims,
+      ownCtorDims,
+      ownPrototypeDims,
+      ownProtoKeyDims,
+      symDims,
+      dirtyDimsArr,
+      { table: "   ", tableName: "dim_vecs" },
+      { table: "", tableName: "dim_vecs" },
+      { table: "dim_vecs", vectorColumn: "   ", col: "vector" },
+      '{"table":"dim_vecs","__proto__":{"polluted":true}}',
+    ];
+
+    for (const payload of dimsSentinelPayloads) {
+      for (const schema of [
+        VectorDimensionsValidationSchema,
+        VectorDimensionsDirectValidationSchema,
+      ]) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toMatch(/received symbol/i);
+        }
+      }
+      const directRes = await callDirect("sqlite_vector_dimensions", payload);
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(directRes["error"] ?? "")).not.toMatch(/received symbol/i);
+    }
+
+    const cmDimsSentinelPayloads: unknown[] = [
+      new Date(),
+      cyclicDims,
+      ownCtorDims,
+      ownPrototypeDims,
+      ownProtoKeyDims,
+      { table: "   ", tableName: "dim_vecs" },
+      { table: "", tableName: "dim_vecs" },
+      { table: "dim_vecs", vectorColumn: "   ", col: "vector" },
+      '{"table":"dim_vecs","__proto__":{"polluted":true}}',
+    ];
+    for (const payload of cmDimsSentinelPayloads) {
+      const cmRaw = await api.vector.dimensions(payload);
+      const cmRes = isPlainObject(cmRaw) ? cmRaw : {};
+      expect(cmRes["success"]).toBe(false);
+      expect(String(cmRes["error"] ?? "")).not.toMatch(/received symbol/i);
+    }
+
+    const normSentinelPayloads: unknown[] = [
+      new Date(),
+      new CustomVectorInput(),
+      cyclicNorm,
+      { vector: sparseNormVec },
+      ownCtorNorm,
+      ownPrototypeNorm,
+      ownProtoKeyNorm,
+      symNorm,
+      { vector: dirtyNormVec },
+      { vector: "", vec: [3, 4] },
+      { vector: "   ", vec: [3, 4] },
+      { vector: [], vec: [3, 4] },
+      new Map<string, unknown>([
+        ["constructor", "polluted"],
+        ["vector", [3, 4]],
+      ]),
+      '{"vector":[3,4],"__proto__":{"polluted":true}}',
+    ];
+
+    for (const payload of normSentinelPayloads) {
+      for (const schema of [
+        VectorNormalizeValidationSchema,
+        VectorNormalizeDirectValidationSchema,
+      ]) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toMatch(/received symbol/i);
+        }
+      }
+      const directRes = await callDirect("sqlite_vector_normalize", payload);
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(directRes["error"] ?? "")).not.toMatch(/received symbol/i);
+    }
+
+    const cmNormSentinelPayloads: unknown[] = [
+      new Date(),
+      cyclicNorm,
+      { vector: sparseNormVec },
+      ownCtorNorm,
+      ownPrototypeNorm,
+      ownProtoKeyNorm,
+      { vector: dirtyNormVec },
+      { vector: "", vec: [3, 4] },
+      { vector: "   ", vec: [3, 4] },
+      { vector: [], vec: [3, 4] },
+      new Map<string, unknown>([
+        ["constructor", "polluted"],
+        ["vector", [3, 4]],
+      ]),
+      '{"vector":[3,4],"__proto__":{"polluted":true}}',
+    ];
+    for (const payload of cmNormSentinelPayloads) {
+      const cmRaw = await api.vector.normalize(payload);
+      const cmRes = isPlainObject(cmRaw) ? cmRaw : {};
+      expect(cmRes["success"]).toBe(false);
+      expect(String(cmRes["error"] ?? "")).not.toMatch(/received symbol/i);
+    }
+  });
 });

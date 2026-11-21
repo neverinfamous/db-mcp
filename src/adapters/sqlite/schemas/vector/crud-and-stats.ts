@@ -4,8 +4,12 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { applyVectorTableScope } from "./helpers-id-meta.js";
-import { preprocessStrictVectorParams } from "./helpers-strict.js";
+import {
+  INVALID_VECTOR_INPUT,
+  preprocessStrictVectorParams,
+} from "./helpers-strict.js";
 import { unwrapVectorTupleOrMapParams } from "./helpers-unwrap.js";
 
 export * from "./count-stats-schema.js";
@@ -109,7 +113,7 @@ const DIMENSIONS_ALLOWED_BINARY_KEYS = new Set<string>();
 function createVectorDimensionsValidationSchema(
   isCodeMode: boolean,
 ): z.ZodType<z.infer<typeof VectorDimensionsPostPreprocessSchema>> {
-  return z.preprocess(
+  return buildValidatedPreprocessSchema(
     (val) =>
       preprocessStrictVectorParams(val, {
         aliasMap: VECTOR_DIMENSIONS_ALIASES,
@@ -142,6 +146,7 @@ function createVectorDimensionsValidationSchema(
           );
         },
       }),
+    INVALID_VECTOR_INPUT,
     VectorDimensionsPostPreprocessSchema,
   );
 }
