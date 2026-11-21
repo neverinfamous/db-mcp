@@ -28,6 +28,7 @@ import {
   PragmaDatabaseListSchema,
   PragmaDatabaseListValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
@@ -300,16 +301,67 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
     expect(PragmaDatabaseListValidationSchema.parse(undefined)).toEqual({});
   });
 
-  it("rejects non-plain objects, dirty containers, Symbol/__proto__, and invalid scalars", () => {
+  it("rejects non-plain objects, dirty containers, Symbol/__proto__/constructor/prototype, cycles, and invalid scalars without leaking 'received symbol'", async () => {
     const protoPayload = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
     const inheritedObj = Object.create({ table: "orders" }) as unknown;
+    const nonEnumProto = { table: "orders" };
+    Object.defineProperty(nonEnumProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtor = { table: "orders" };
+    Object.defineProperty(nonEnumCtor, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototype = { table: "orders" };
+    Object.defineProperty(nonEnumPrototype, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const cyclicObj: Record<string, unknown> = { table: "orders" };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArray: unknown[] = [];
+    cyclicArray.push(cyclicArray);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("table", cyclicMap);
+    const nonEnumCtorArray = ["orders"];
+    Object.defineProperty(nonEnumCtorArray, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorSet = new Set(["orders"]);
+    Object.defineProperty(nonEnumCtorSet, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const sparseTableArray: unknown[] = [];
+    sparseTableArray[2] = "orders";
+    const sparseBoolArray: unknown[] = [];
+    sparseBoolArray[2] = false;
 
     const nonPlainContainers: unknown[] = [
       null,
       42,
       "orders",
       true,
+      Symbol("bad"),
+      () => ({}),
+      42n,
       [],
+      sparseTableArray,
       new Set(["orders"]),
       new Map([["table", "orders"]]),
       new Date(),
@@ -317,19 +369,89 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
       new Error("boom"),
       new URL("https://example.com"),
       new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
       new ArrayBuffer(4),
       new CustomBox(),
       inheritedObj,
       { [Symbol("extra")]: "x" },
       protoPayload,
+      { table: "orders", constructor: "polluted" },
+      { table: "orders", prototype: "polluted" },
+      nonEnumProto,
+      nonEnumCtor,
+      nonEnumPrototype,
+      cyclicObj,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
       { unknownKey: "abc" },
     ];
 
+    const indexStatsTool = getAdapter()
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_index_stats");
+    const dbListTool = getAdapter()
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_pragma_database_list");
+    expect(indexStatsTool).toBeDefined();
+    expect(dbListTool).toBeDefined();
+
+    const directCtx = {
+      timestamp: new Date(),
+      requestId: "dirty-guard-test",
+    };
+    const cmCtx = {
+      timestamp: new Date(),
+      requestId: "cm-dirty-guard-test",
+      isCodeMode: true,
+    };
+
     for (const bad of nonPlainContainers) {
-      expect(IndexStatsValidationSchema.safeParse(bad).success).toBe(false);
-      expect(PragmaDatabaseListValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
+      const idxParsed = IndexStatsValidationSchema.safeParse(bad);
+      expect(idxParsed.success).toBe(false);
+      if (!idxParsed.success) {
+        expect(idxParsed.error.message).not.toMatch(/received symbol/i);
+      }
+
+      const dbParsed = PragmaDatabaseListValidationSchema.safeParse(bad);
+      expect(dbParsed.success).toBe(false);
+      if (!dbParsed.success) {
+        expect(dbParsed.error.message).not.toMatch(/received symbol/i);
+      }
+
+      const cmIdxParsed = IndexStatsCodeModeValidationSchema.safeParse(bad);
+      expect(cmIdxParsed.success).toBe(false);
+      if (!cmIdxParsed.success) {
+        expect(cmIdxParsed.error.message).not.toMatch(/received symbol/i);
+      }
+
+      const idxRes = (await indexStatsTool?.handler(
+        bad,
+        directCtx as never,
+      )) as Record<string, unknown>;
+      expect(idxRes["success"]).toBe(false);
+      expect(idxRes["code"]).toBe("VALIDATION_ERROR");
+      expect(idxRes["category"]).toBe("validation");
+      expect(idxRes["recoverable"]).toBe(false);
+      expect(String(idxRes["error"] ?? "")).not.toMatch(/received symbol/i);
+
+      const dbRes = (await dbListTool?.handler(
+        bad,
+        directCtx as never,
+      )) as Record<string, unknown>;
+      expect(dbRes["success"]).toBe(false);
+      expect(dbRes["code"]).toBe("VALIDATION_ERROR");
+      expect(dbRes["category"]).toBe("validation");
+      expect(dbRes["recoverable"]).toBe(false);
+      expect(String(dbRes["error"] ?? "")).not.toMatch(/received symbol/i);
+
+      const cmIdxRes = (await indexStatsTool?.handler(
+        bad,
+        cmCtx as never,
+      )) as Record<string, unknown>;
+      expect(cmIdxRes["success"]).toBe(false);
+      expect(cmIdxRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(cmIdxRes["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     const invalidIndexStatsFields: unknown[] = [
@@ -341,16 +463,84 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
       { excludeSystemIndexes: '""' },
       { excludeSystemIndexes: "invalid" },
       { excludeSystemIndexes: 2 },
+      { excludeSystemIndexes: Symbol("bad") },
+      { excludeSystemIndexes: () => false },
+      { excludeSystemIndexes: 0n },
+      { excludeSystemIndexes: new Date() },
+      { excludeSystemIndexes: sparseBoolArray },
+      { excludeSystemIndexes: { nested: false } },
       { includeSystemIndexes: "" },
       { includeSystemIndexes: "invalid" },
+      { includeSystemIndexes: Symbol("bad") },
+      { includeSystemIndexes: new Date() },
       { excludeSystemIndexes: Object.assign([true], { extra: true }) },
       { table: Object.assign(["orders"], { extra: true }) },
       { table: Object.assign(new Set(["orders"]), { extra: true }) },
+      { table: sparseTableArray },
+      { table: nonEnumCtorArray },
+      { table: nonEnumCtorSet },
+      { table: cyclicArray },
+      { table: cyclicSet },
+      { table: new Date() },
+      { table: new Int32Array([1]) },
+      { table: Symbol("bad") },
+      { table: () => "orders" },
       { table: { nested: "orders" } },
+      { schema: { nested: "main" } },
     ];
 
     for (const bad of invalidIndexStatsFields) {
-      expect(IndexStatsValidationSchema.safeParse(bad).success).toBe(false);
+      const parsed = IndexStatsValidationSchema.safeParse(bad);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.message).not.toMatch(/received symbol/i);
+      }
+      const res = (await indexStatsTool?.handler(
+        bad,
+        directCtx as never,
+      )) as Record<string, unknown>;
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+      expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+    }
+
+    const invalidCodeModeIndexStatsFields: unknown[] = [
+      { table: sparseTableArray },
+      { table: nonEnumCtorArray },
+      { table: nonEnumCtorSet },
+      { table: cyclicArray },
+      { table: cyclicSet },
+      { table: new Date() },
+      { table: new Int32Array([1]) },
+      { table: Symbol("bad") },
+      { table: () => "orders" },
+      { table: ["orders", "users"] },
+      { schema: { nested: "main" } },
+      { excludeSystemIndexes: sparseBoolArray },
+      { excludeSystemIndexes: new Date() },
+      { excludeSystemIndexes: { nested: false } },
+      { excludeSystemIndexes: Symbol("bad") },
+      { excludeSystemIndexes: () => false },
+      { excludeSystemIndexes: [cyclicArray] },
+      { includeSystemIndexes: [true, false] },
+      { includeSystemIndexes: new Date() },
+      { includeSystemIndexes: Symbol("bad") },
+      { includeSystemIndexes: [cyclicArray] },
+    ];
+
+    for (const badCm of invalidCodeModeIndexStatsFields) {
+      const parsed = IndexStatsCodeModeValidationSchema.safeParse(badCm);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.message).not.toMatch(/received symbol/i);
+      }
+      const res = (await indexStatsTool?.handler(
+        badCm,
+        cmCtx as never,
+      )) as Record<string, unknown>;
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+      expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
     }
   });
 
@@ -725,5 +915,243 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
         include_system: "yes",
       }),
     ).toEqual({ table: "orders", excludeSystemIndexes: false });
+  });
+
+  it("verifies full WASM (SqliteAdapter) McpServer + InMemoryTransport and Code Mode parity", async () => {
+    const wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({
+      type: "sqlite",
+      connectionString: ":memory:",
+    });
+
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT UNIQUE, status TEXT)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE UNIQUE INDEX idx_users_email_partial ON users(email) WHERE status = 'active'",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT, order_date TEXT)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_status ON orders(status)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_expr ON orders(LOWER(status))",
+    );
+    await wasmAdapter.executeWriteQuery(
+      'CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, val TEXT)',
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE test_without_rowid (k TEXT PRIMARY KEY, v INT) WITHOUT ROWID",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TEMP TABLE temp_notes (id INTEGER PRIMARY KEY, note TEXT)",
+    );
+
+    const wasmAttach = wasmAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_attach_database");
+    expect(wasmAttach).toBeDefined();
+    const attachRes = (await wasmAttach?.handler(
+      { filepath: ":memory:", alias: "aux_db" },
+      {
+        scopes: ["read", "write", "admin"],
+        timestamp: new Date(),
+        requestId: "wasm-attach",
+      } as never,
+    )) as { success?: boolean; error?: string };
+    expect(attachRes.success).toBe(true);
+
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE aux_db.aux_items (id INTEGER PRIMARY KEY, code TEXT)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE UNIQUE INDEX aux_db.idx_aux_code ON aux_items(code)",
+    );
+
+    const wasmServer = new McpServer({
+      name: "test-wasm-index-stats-db-list",
+      version: "1.0.0",
+    });
+    applyErrorPatch(wasmServer);
+    wasmAdapter.registerTools(wasmServer, ADMIN_FILTER);
+
+    const wasmClient = new Client({
+      name: "test-wasm-client",
+      version: "1.0.0",
+    });
+    const [wasmClientTransport, wasmServerTransport] =
+      InMemoryTransport.createLinkedPair();
+
+    try {
+      await Promise.all([
+        wasmServer.connect(wasmServerTransport),
+        wasmClient.connect(wasmClientTransport),
+      ]);
+
+      // 1. sqlite_pragma_database_list WASM parity
+      const dbListRes = parseMcpText(
+        await wasmClient.callTool({
+          name: "sqlite_pragma_database_list",
+          arguments: {},
+        }),
+      );
+      expect(dbListRes["success"]).toBe(true);
+      expect(
+        (dbListRes["databases"] as Array<{ name: string }>).map((d) => d.name),
+      ).toEqual(["main", "temp", "aux_db"]);
+      expect(dbListRes["configuredPath"]).toBe(":memory:");
+      expect(String(dbListRes["note"] ?? "")).toContain(
+        "WASM virtual filesystem paths",
+      );
+
+      const dbListBad = parseMcpText(
+        await wasmClient.callTool({
+          name: "sqlite_pragma_database_list",
+          arguments: { unknownKey: "abc" },
+        }),
+      );
+      expect(dbListBad["success"]).toBe(false);
+      expect(dbListBad["code"]).toBe("VALIDATION_ERROR");
+
+      // 2. sqlite_index_stats WASM parity
+      const defaultStats = parseMcpText(
+        await wasmClient.callTool({
+          name: "sqlite_index_stats",
+          arguments: {},
+        }),
+      );
+      expect(defaultStats["success"]).toBe(true);
+      const defaultIndexes = defaultStats["indexes"] as Array<{
+        name: string;
+        unique: boolean;
+        partial: boolean;
+        columns: Array<{ name: string }>;
+      }>;
+      expect(defaultIndexes.map((i) => i.name)).toEqual(
+        expect.arrayContaining([
+          "idx_users_email_partial",
+          "idx_orders_status",
+          "idx_orders_expr",
+          "idx_aux_code",
+        ]),
+      );
+      expect(defaultIndexes.map((i) => i.name)).not.toContain(
+        "sqlite_autoindex_test_without_rowid_1",
+      );
+      expect(
+        defaultIndexes.find((i) => i.name === "idx_orders_expr")?.columns[0]
+          ?.name,
+      ).toBe("<expression>");
+      expect(
+        defaultIndexes.find((i) => i.name === "idx_users_email_partial"),
+      ).toMatchObject({ unique: true, partial: true });
+
+      for (const args of [
+        { table: "test_without_rowid", excludeSystemIndexes: false },
+        { table: "test_without_rowid", includeSystemIndexes: true },
+        { table: "test_without_rowid", includeSystem: true },
+        {
+          table: "test_without_rowid",
+          excludeSystemIndexes: null,
+          includeSystemIndexes: true,
+        },
+      ]) {
+        const wrStats = parseMcpText(
+          await wasmClient.callTool({
+            name: "sqlite_index_stats",
+            arguments: args,
+          }),
+        );
+        expect(wrStats["success"]).toBe(true);
+        expect(
+          (wrStats["indexes"] as Array<{ name: string }>).map((i) => i.name),
+        ).toContain("sqlite_autoindex_test_without_rowid_1");
+      }
+
+      for (const [args, expectedCount] of [
+        [{ table: "main.orders" }, 2],
+        [{ table: "dot.test" }, 0],
+        [{ schema: "temp" }, 0],
+        [{ schema: "aux_db" }, 1],
+        [{ schema: "aux_db", table: "aux_items" }, 1],
+      ] as const) {
+        const res = parseMcpText(
+          await wasmClient.callTool({
+            name: "sqlite_index_stats",
+            arguments: args as Record<string, unknown>,
+          }),
+        );
+        expect(res["success"]).toBe(true);
+        expect(res["indexes"] as Array<unknown>).toHaveLength(expectedCount);
+      }
+
+      for (const tc of [
+        { args: { table: "nonexistent_xyz" }, code: "TABLE_NOT_FOUND" },
+        { args: { table: "aux_db" }, code: "TABLE_NOT_FOUND" },
+        { args: { table: '"main.orders"' }, code: "TABLE_NOT_FOUND" },
+        { args: { table: "no_such_db.orders" }, code: "DATABASE_NOT_FOUND" },
+        { args: { schema: "no_such_schema" }, code: "DATABASE_NOT_FOUND" },
+        { args: { schema: "main." }, code: "INVALID_IDENTIFIER" },
+        { args: { table: "" }, code: "VALIDATION_ERROR" },
+        { args: { excludeSystemIndexes: "false" }, code: "VALIDATION_ERROR" },
+        { args: { table_name: "orders" }, code: "VALIDATION_ERROR" },
+        { args: { unknownKey: "abc" }, code: "VALIDATION_ERROR" },
+      ]) {
+        const errPayload = parseMcpText(
+          await wasmClient.callTool({
+            name: "sqlite_index_stats",
+            arguments: tc.args,
+          }),
+        );
+        expect(errPayload["success"]).toBe(false);
+        expect(errPayload["code"]).toBe(tc.code);
+      }
+
+      // 3. WASM Code Mode parity
+      const wasmApi = createSqliteApi(wasmAdapter.getToolDefinitions(), {
+        timestamp: new Date(),
+        requestId: "test-wasm-cm-idx-dblist",
+        scopes: ["read", "write", "admin"],
+      }).createSandboxBindings() as {
+        admin: {
+          pragmaDatabaseList: (...args: unknown[]) => Promise<Record<string, unknown>>;
+          indexStats: (...args: unknown[]) => Promise<Record<string, unknown>>;
+        };
+      };
+
+      expect(await wasmApi.admin.pragmaDatabaseList()).toMatchObject({
+        success: true,
+      });
+      expect(await wasmApi.admin.pragmaDatabaseList(null)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+      expect(await wasmApi.admin.indexStats("aux_db")).toMatchObject({
+        success: true,
+        indexes: [
+          expect.objectContaining({ schema: "aux_db", name: "idx_aux_code" }),
+        ],
+      });
+      expect(
+        await wasmApi.admin.indexStats({
+          table_name: new Set(["test_without_rowid"]),
+          include_system_indexes: "yes",
+        }),
+      ).toMatchObject({
+        success: true,
+        indexes: expect.arrayContaining([
+          expect.objectContaining({
+            name: "sqlite_autoindex_test_without_rowid_1",
+          }),
+        ]),
+      });
+    } finally {
+      clearToolScopes();
+      await wasmClient.close().catch(() => undefined);
+      await wasmServer.close().catch(() => undefined);
+      await wasmAdapter.disconnect().catch(() => undefined);
+    }
   });
 });

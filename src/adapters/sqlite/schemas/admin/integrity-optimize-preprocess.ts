@@ -339,6 +339,9 @@ export const preprocessOptimizeInput = (rawVal: unknown): unknown => {
 
 /** Preprocess handler input for `sqlite_index_stats`: reject non-plain objects/symbols/proto and resolve aliases. */
 export const preprocessIndexStatsInput = (rawVal: unknown): unknown => {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const safeObj = preparePlainAdminObject(rawVal);
   if (!isRecord(safeObj)) {
     return safeObj;
@@ -378,5 +381,9 @@ export const preprocessIndexStatsInput = (rawVal: unknown): unknown => {
 };
 
 /** Preprocess handler input for `sqlite_pragma_database_list`: accept `undefined` as `{}` and reject non-plain objects. */
-export const preprocessPragmaDatabaseListInput = (rawVal: unknown): unknown =>
-  preparePlainAdminObject(rawVal);
+export const preprocessPragmaDatabaseListInput = (rawVal: unknown): unknown => {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  return preparePlainAdminObject(rawVal);
+};

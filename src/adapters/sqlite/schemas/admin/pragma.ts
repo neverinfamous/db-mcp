@@ -1,10 +1,14 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   analyzeDirectSchemaField,
   analyzeDirectTableField,
 } from "./backup-analyze-direct-preprocess.js";
-import { OptionalAdminString } from "./backup-analyze-preprocess.js";
+import {
+  INVALID_ADMIN_INPUT,
+  OptionalAdminString,
+} from "./backup-analyze-preprocess.js";
 import { preprocessPragmaDatabaseListInput } from "./integrity-optimize-preprocess.js";
 import {
   OptionalAdminPragmaOptimizeMask,
@@ -244,8 +248,9 @@ export const PragmaTableInfoCodeModeValidationSchema = z.preprocess(
 
 export const PragmaDatabaseListSchema = z.object({}).strict();
 
-export const PragmaDatabaseListValidationSchema = z.preprocess(
+export const PragmaDatabaseListValidationSchema = buildValidatedPreprocessSchema(
   preprocessPragmaDatabaseListInput,
+  INVALID_ADMIN_INPUT,
   PragmaDatabaseListSchema,
 );
 

@@ -190,6 +190,9 @@ export function preprocessOptimizeDirectInput(rawVal: unknown): unknown {
  * `includeSystem*` aliases.
  */
 export function preprocessIndexStatsDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
     INDEX_STATS_DIRECT_KEYS,

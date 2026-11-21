@@ -211,8 +211,9 @@ export const IndexStatsDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_index_stats`. */
-export const IndexStatsValidationSchema = z.preprocess(
+export const IndexStatsValidationSchema = buildValidatedPreprocessSchema(
   preprocessIndexStatsDirectInput,
+  INVALID_ADMIN_INPUT,
   IndexStatsDirectPostPreprocessSchema,
 );
 
@@ -243,8 +244,9 @@ export const IndexStatsPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_index_stats`. */
-export const IndexStatsCodeModeValidationSchema = z.preprocess(
+export const IndexStatsCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessIndexStatsInput,
+  INVALID_ADMIN_INPUT,
   IndexStatsPostPreprocessSchema,
 );
 
