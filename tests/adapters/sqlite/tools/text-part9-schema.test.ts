@@ -516,8 +516,16 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
     for (const payload of nonPlainPayloads) {
       expect(preprocessFtsSearchDirectParams(payload)).toBe(INVALID_FTS_SEARCH_INPUT);
       expect(preprocessFtsSearchInput(payload)).toBe(INVALID_FTS_SEARCH_INPUT);
-      expect(FtsSearchValidationSchema.safeParse(payload).success).toBe(false);
-      expect(FtsSearchCodeModeValidationSchema.safeParse(payload).success).toBe(false);
+      const directRes = FtsSearchValidationSchema.safeParse(payload);
+      expect(directRes.success).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.issues[0]?.message).not.toContain("received symbol");
+      }
+      const cmRes = FtsSearchCodeModeValidationSchema.safeParse(payload);
+      expect(cmRes.success).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.issues[0]?.message).not.toContain("received symbol");
+      }
     }
 
     const nonPlainRebuildPayloads: unknown[] = [
@@ -536,9 +544,60 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
       expect(preprocessFtsRebuildInput(payload)).toBe(
         INVALID_FTS_REBUILD_INPUT,
       );
-      expect(FtsRebuildValidationSchema.safeParse(payload).success).toBe(false);
-      expect(FtsRebuildCodeModeValidationSchema.safeParse(payload).success).toBe(false);
+      const directRes = FtsRebuildValidationSchema.safeParse(payload);
+      expect(directRes.success).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.issues[0]?.message).not.toContain("received symbol");
+      }
+      const cmRes = FtsRebuildCodeModeValidationSchema.safeParse(payload);
+      expect(cmRes.success).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.issues[0]?.message).not.toContain("received symbol");
+      }
     }
+  });
+
+  it("rejects blank canonical overrides without falling back to aliases in Direct MCP", () => {
+    for (const badSearch of [
+      { table: "", tableName: "test_articles_fts", query: "SQLite" },
+      { table: "   ", fts_table: "test_articles_fts", query: "SQLite" },
+      { table: "test_articles_fts", query: "", search: "SQLite" },
+      { table: "test_articles_fts", query: "   ", search_term: "SQLite" },
+      { table: "test_articles_fts", query: "SQLite", columns: "", cols: ["title"] },
+      { table: "test_articles_fts", query: "SQLite", columns: "   ", column_names: "title" },
+    ]) {
+      expect(
+        FtsSearchValidationSchema.safeParse(badSearch).success,
+        `Direct FtsSearchValidationSchema should reject blank canonical override ${JSON.stringify(badSearch)}`,
+      ).toBe(false);
+    }
+
+    // Blank canonical schema is preserved rather than silently falling back to alias
+    const blankSchemaSearch = FtsSearchValidationSchema.parse({
+      table: "test_articles_fts",
+      query: "SQLite",
+      schema: "",
+      database: "main",
+    });
+    expect(blankSchemaSearch.schema).toBe("");
+
+    for (const badRebuild of [
+      { table: "", tableName: "test_articles_fts" },
+      { table: "   ", fts_table: "test_articles_fts" },
+      { tableName: "", table_name: "test_articles_fts" },
+    ]) {
+      expect(
+        FtsRebuildValidationSchema.safeParse(badRebuild).success,
+        `Direct FtsRebuildValidationSchema should reject blank canonical override ${JSON.stringify(badRebuild)}`,
+      ).toBe(false);
+    }
+
+    const blankSchemaRebuild = FtsRebuildValidationSchema.parse({
+      table: "test_articles_fts",
+      schema: "",
+      database: "main",
+    });
+    expect(blankSchemaRebuild.schema).toBe("");
   });
 });
 
@@ -566,9 +625,29 @@ describe("Part 9 FTS Handler Validation Error Surface", () => {
 
     const dummyCtx = { timestamp: new Date(), requestId: "test-req" };
 
+    const cyclicSearch: Record<string, unknown> = {
+      table: "test_articles_fts",
+      query: "SQLite",
+    };
+    cyclicSearch["self"] = cyclicSearch;
+    const sparseCols: string[] = [];
+    sparseCols[1] = "title";
+    const protoSearch: Record<string, unknown> = {
+      table: "test_articles_fts",
+      query: "SQLite",
+    };
+    Object.defineProperty(protoSearch, "__proto__", {
+      value: {},
+      enumerable: true,
+    });
+
     for (const badSearch of [
       {},
       new Date(),
+      cyclicSearch,
+      protoSearch,
+      { table: "test_articles_fts", query: "SQLite", columns: sparseCols },
+      { table: "", tableName: "test_articles_fts", query: "SQLite" },
       { table: "test_articles_fts", query: "   " },
       { table: "test_articles_fts", query: "SQLite", limit: -1 },
       { table: "test_articles_fts", query: "SQLite", extraBadKey: true },
@@ -580,11 +659,19 @@ describe("Part 9 FTS Handler Validation Error Surface", () => {
       expect(res["success"]).toBe(false);
       expect(res["code"]).toBe("VALIDATION_ERROR");
       expect(res["category"]).toBe("validation");
+      expect(String(res["error"])).not.toContain("received symbol");
     }
+
+    const cyclicRebuild: Record<string, unknown> = {
+      table: "test_articles_fts",
+    };
+    cyclicRebuild["self"] = cyclicRebuild;
 
     for (const badRebuild of [
       {},
       new Date(),
+      cyclicRebuild,
+      { table: "", tableName: "test_articles_fts" },
       { table: "   " },
       { table: "test_articles_fts", extraBadKey: true },
     ]) {
@@ -595,6 +682,7 @@ describe("Part 9 FTS Handler Validation Error Surface", () => {
       expect(res["success"]).toBe(false);
       expect(res["code"]).toBe("VALIDATION_ERROR");
       expect(res["category"]).toBe("validation");
+      expect(String(res["error"])).not.toContain("received symbol");
     }
   });
 });

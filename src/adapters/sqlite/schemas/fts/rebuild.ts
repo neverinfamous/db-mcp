@@ -7,8 +7,12 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { nullToUndefined } from "../text/search-helpers.js";
-import { preprocessFtsRebuildDirectParams } from "./direct-preprocess.js";
+import {
+  INVALID_FTS_REBUILD_INPUT,
+  preprocessFtsRebuildDirectParams,
+} from "./direct-preprocess.js";
 import { preprocessFtsRebuildInput } from "./rebuild-preprocess.js";
 
 const FtsStringOptional = z.preprocess(nullToUndefined, z.string().optional());
@@ -46,14 +50,16 @@ export const FtsRebuildPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP runtime validation schema (strict plain objects, literal JSON types). */
-export const FtsRebuildValidationSchema = z.preprocess(
+export const FtsRebuildValidationSchema = buildValidatedPreprocessSchema(
   preprocessFtsRebuildDirectParams,
+  INVALID_FTS_REBUILD_INPUT,
   FtsRebuildPostPreprocessSchema,
 );
 
 /** Code Mode runtime validation schema with tuple/Map unwrapping and coercion. */
-export const FtsRebuildCodeModeValidationSchema = z.preprocess(
+export const FtsRebuildCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessFtsRebuildInput,
+  INVALID_FTS_REBUILD_INPUT,
   FtsRebuildPostPreprocessSchema,
 );
 

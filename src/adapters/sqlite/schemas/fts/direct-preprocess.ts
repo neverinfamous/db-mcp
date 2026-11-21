@@ -16,10 +16,7 @@ import {
   copySafeOwnRegexProps,
   hasDeepDirtyRegexValue,
 } from "../text/regex-direct-preprocess.js";
-import {
-  pickFtsAlias,
-  splitTopLevelCommaList,
-} from "./helpers-and-outputs.js";
+import { splitTopLevelCommaList } from "./helpers-and-outputs.js";
 
 /** Sentinel emitted when `sqlite_fts_rebuild` input contains non-plain objects or dirty containers. */
 export const INVALID_FTS_REBUILD_INPUT = Symbol("INVALID_FTS_REBUILD_INPUT");
@@ -202,6 +199,46 @@ export function normalizeDirectFtsColumnsInput(rawColumns: unknown): unknown {
   return rawColumns;
 }
 
+/**
+ * Direct MCP snake_case -> camelCase normalization without blank-string fallback:
+ * preserves explicit `""` / `"   "` camelCase values so canonical/camelCase fields
+ * are never silently overridden by snake_case aliases.
+ */
+function normalizeDirectFtsRecordKeys(
+  raw: Record<string, unknown>,
+  snakeToCamel: Readonly<Record<string, string>>,
+): Record<string, unknown> {
+  const normalized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!Object.prototype.hasOwnProperty.call(snakeToCamel, key)) {
+      normalized[key] = value;
+    }
+  }
+  for (const [key, value] of Object.entries(raw)) {
+    const camelKey = snakeToCamel[key];
+    if (camelKey === undefined) continue;
+    const existing = normalized[camelKey];
+    if (existing === undefined || existing === null) {
+      normalized[camelKey] = value;
+    }
+  }
+  return normalized;
+}
+
+/**
+ * Direct MCP alias picker: returns the first non-nullish value without skipping
+ * blank strings (`""` / `"   "`), ensuring blank canonical overrides fail
+ * validation instead of silently falling back to aliases.
+ */
+function pickDirectFtsAlias(...vals: unknown[]): unknown {
+  for (const v of vals) {
+    if (v !== undefined && v !== null) {
+      return v;
+    }
+  }
+  return vals.find((v) => v !== undefined);
+}
+
 /** Direct MCP preprocessor for `sqlite_fts_rebuild`. */
 export function preprocessFtsRebuildDirectParams(raw: unknown): unknown {
   if (
@@ -212,18 +249,18 @@ export function preprocessFtsRebuildDirectParams(raw: unknown): unknown {
     return INVALID_FTS_REBUILD_INPUT;
   }
 
-  const normalized = normalizeFtsRecordKeys(
+  const normalized = normalizeDirectFtsRecordKeys(
     copySafeOwnRegexProps(raw),
     FTS_REBUILD_SNAKE_TO_CAMEL,
   );
-  const tableVal = pickFtsAlias(
+  const tableVal = pickDirectFtsAlias(
     normalized["table"],
     normalized["tableName"],
     normalized["ftsTable"],
     normalized["name"],
     normalized["tbl"],
   );
-  const pickedSchema = pickFtsAlias(
+  const pickedSchema = pickDirectFtsAlias(
     normalized["schema"],
     normalized["database"],
     normalized["db"],
@@ -256,19 +293,19 @@ export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
     return INVALID_FTS_SEARCH_INPUT;
   }
 
-  const normalized = normalizeFtsRecordKeys(
+  const normalized = normalizeDirectFtsRecordKeys(
     copySafeOwnRegexProps(raw),
     FTS_SEARCH_SNAKE_TO_CAMEL,
   );
 
-  const tableVal = pickFtsAlias(
+  const tableVal = pickDirectFtsAlias(
     normalized["table"],
     normalized["tableName"],
     normalized["ftsTable"],
     normalized["name"],
     normalized["tbl"],
   );
-  const pickedSchema = pickFtsAlias(
+  const pickedSchema = pickDirectFtsAlias(
     normalized["schema"],
     normalized["database"],
     normalized["db"],
@@ -276,7 +313,7 @@ export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
   );
   const schemaVal = pickedSchema === null ? undefined : pickedSchema;
 
-  const queryVal = pickFtsAlias(
+  const queryVal = pickDirectFtsAlias(
     normalized["query"],
     normalized["search"],
     normalized["searchTerm"],
@@ -286,7 +323,7 @@ export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
     normalized["match"],
   );
 
-  const rawColumns = pickFtsAlias(
+  const rawColumns = pickDirectFtsAlias(
     normalized["columns"],
     normalized["cols"],
     normalized["columnNames"],
@@ -302,14 +339,14 @@ export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
 
   const cursorVal = omitNullValue(normalized["cursor"]);
   const highlightVal = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["highlight"],
       normalized["snippets"],
       normalized["includeHighlight"],
     ),
   );
   const includeRowDataVal = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["includeRowData"],
       normalized["includeRow"],
       normalized["returnRowData"],
@@ -317,7 +354,7 @@ export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
     ),
   );
   const includeFacetsVal = omitNullValue(
-    pickFtsAlias(
+    pickDirectFtsAlias(
       normalized["includeFacets"],
       normalized["facets"],
       normalized["returnFacets"],
@@ -325,7 +362,7 @@ export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
   );
   const limitVal = normalizeDirectNegZero(
     omitNullValue(
-      pickFtsAlias(
+      pickDirectFtsAlias(
         normalized["limit"],
         normalized["maxResults"],
         normalized["maxRows"],
@@ -334,7 +371,7 @@ export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
     ),
   );
   const offsetVal = normalizeDirectNegZero(
-    omitNullValue(pickFtsAlias(normalized["offset"], normalized["skip"])),
+    omitNullValue(pickDirectFtsAlias(normalized["offset"], normalized["skip"])),
   );
 
   const rest = omitFtsKeys(normalized, FTS_SEARCH_CONSUMED_KEYS);

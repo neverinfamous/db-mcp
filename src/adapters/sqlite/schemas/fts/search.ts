@@ -7,8 +7,12 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { nullToUndefined } from "../text/search-helpers.js";
-import { preprocessFtsSearchDirectParams } from "./direct-preprocess.js";
+import {
+  INVALID_FTS_SEARCH_INPUT,
+  preprocessFtsSearchDirectParams,
+} from "./direct-preprocess.js";
 import { coerceBoolean, coerceNumber } from "./helpers-and-outputs.js";
 import { preprocessFtsSearchInput } from "./search-preprocess.js";
 
@@ -255,14 +259,16 @@ export const FtsSearchPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP runtime validation schema (strict plain objects, literal JSON types). */
-export const FtsSearchValidationSchema = z.preprocess(
+export const FtsSearchValidationSchema = buildValidatedPreprocessSchema(
   preprocessFtsSearchDirectParams,
+  INVALID_FTS_SEARCH_INPUT,
   FtsSearchDirectPostPreprocessSchema,
 );
 
 /** Code Mode runtime validation schema with preprocessing, coercion, and alias resolution. */
-export const FtsSearchCodeModeValidationSchema = z.preprocess(
+export const FtsSearchCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessFtsSearchInput,
+  INVALID_FTS_SEARCH_INPUT,
   FtsSearchPostPreprocessSchema,
 );
 
