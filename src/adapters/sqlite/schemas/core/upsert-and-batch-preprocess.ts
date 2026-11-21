@@ -249,6 +249,43 @@ const prepareSafeObjectAndResolveAliases = (
   return target;
 };
 
+/** Coerce Code Mode row record while rejecting unsafe graphs/forbidden keys after JSON parsing. */
+export const coerceCodeModeRowRecord = (val: unknown): unknown => {
+  const coerced = coerceRowRecord(val);
+  if (
+    typeof coerced === "symbol" ||
+    hasUnsafeCodeModeGraph(coerced, new WeakSet())
+  ) {
+    return INVALID_CORE_UPSERT_BATCH_INPUT;
+  }
+  return coerced;
+};
+
+/** Optional Code Mode row record wrapper (`null`/`undefined` -> `undefined`). */
+export const coerceCodeModeOptionalRowRecord = (val: unknown): unknown =>
+  val === null || val === undefined ? undefined : coerceCodeModeRowRecord(val);
+
+/** Coerce Code Mode batch rows while rejecting unsafe graphs/forbidden keys after JSON parsing. */
+export const coerceCodeModeBatchRows = (val: unknown): unknown => {
+  const coerced = coerceBatchRows(val);
+  if (
+    typeof coerced === "symbol" ||
+    (Array.isArray(coerced) &&
+      coerced.some(
+        (item) =>
+          typeof item === "symbol" ||
+          hasUnsafeCodeModeGraph(item, new WeakSet()),
+      ))
+  ) {
+    return INVALID_CORE_UPSERT_BATCH_INPUT;
+  }
+  return coerced;
+};
+
+/** Optional Code Mode batch rows wrapper (`null`/`undefined` -> `undefined`). */
+export const coerceCodeModeOptionalBatchRows = (val: unknown): unknown =>
+  val === null || val === undefined ? undefined : coerceCodeModeBatchRows(val);
+
 /** Preprocess raw `sqlite_upsert` arguments for `UpsertPostPreprocessSchema`. */
 export const preprocessUpsertInput = (rawVal: unknown): unknown => {
   const prepared = prepareSafeObjectAndResolveAliases(

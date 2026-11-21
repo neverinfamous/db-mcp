@@ -12,6 +12,14 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import {
+  makeBatchOptionFields,
+  makeBatchRowsFields,
+  makeTableSchemaFields,
+  makeUpsertDataFields,
+  makeUpsertOptionFields,
+} from "./upsert-and-batch-fields.js";
 import {
   coerceDirectOptionalBatchRows,
   coerceDirectOptionalColumnList,
@@ -20,20 +28,28 @@ import {
   coerceDirectOptionalRowRecord,
   coerceDirectRequiredBatchRows,
   coerceDirectRequiredRowRecord,
+  isSafeDirectRowRecord,
+  isSafeDirectTopLevelObject,
+  normalizeDirectRegistrationNumber,
   preprocessBatchInsertDirectInput,
+  preprocessRegistrationArrayOption,
+  preprocessRegistrationBatchRows,
+  preprocessRegistrationRowRecord,
   preprocessUpsertDirectInput,
 } from "./upsert-and-batch-direct-preprocess.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
   applySchemaToTable,
   coerceBatchRows,
+  coerceCodeModeBatchRows,
+  coerceCodeModeOptionalBatchRows,
+  coerceCodeModeOptionalRowRecord,
+  coerceCodeModeRowRecord,
   coerceColumnList,
-  coerceOptionalBatchRows,
   coerceOptionalColumnList,
   coerceOptionalExpectedVersion,
   coerceOptionalOnConflict,
   coerceOptionalReturning,
-  coerceOptionalRowRecord,
   coerceReturning,
   coerceRowRecord,
   coerceSetToArray,
@@ -71,89 +87,14 @@ const DirectOptionalSchemaField = z
   })
   .optional();
 
-const rejectNonScalarObject = (val: unknown): unknown =>
-  typeof val === "object" && val !== null ? INVALID_CORE_UPSERT_BATCH_INPUT : val;
+const CoreRequiredTableField = z
+  .string()
+  .min(1, "Table name is required")
+  .refine((t) => t.trim().length > 0, {
+    message: "Table name cannot be empty",
+  });
 
-const CoreRequiredTableField = z.preprocess(
-  rejectNonScalarObject,
-  z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    }),
-);
-
-const CoreOptionalTableAliasField = z.preprocess(
-  rejectNonScalarObject,
-  z
-    .string()
-    .min(1, "Table name is required")
-    .refine((t) => t.trim().length > 0, {
-      message: "Table name cannot be empty",
-    })
-    .optional(),
-);
-
-const CoreDirectOptionalRowRecord = z.preprocess(
-  coerceDirectOptionalRowRecord,
-  z.record(z.string(), z.unknown()).optional(),
-);
-
-const CoreDirectRequiredRowRecord = z.preprocess(
-  coerceDirectRequiredRowRecord,
-  z.record(z.string(), z.unknown()),
-);
-
-const CoreOptionalRowRecord = z.preprocess(
-  coerceOptionalRowRecord,
-  z.record(z.string(), z.unknown()).optional(),
-);
-
-const CoreRequiredRowRecord = z.preprocess(
-  coerceRowRecord,
-  z.record(z.string(), z.unknown()),
-);
-
-const CoreDirectOptionalBatchRows = z.preprocess(
-  coerceDirectOptionalBatchRows,
-  z.array(z.record(z.string(), z.unknown())).optional(),
-);
-
-const CoreDirectRequiredBatchRows = z.preprocess(
-  coerceDirectRequiredBatchRows,
-  z.array(z.record(z.string(), z.unknown())),
-);
-
-const CoreOptionalBatchRows = z.preprocess(
-  coerceOptionalBatchRows,
-  z.array(z.record(z.string(), z.unknown())).optional(),
-);
-
-const CoreRequiredBatchRows = z.preprocess(
-  coerceBatchRows,
-  z.array(z.record(z.string(), z.unknown())),
-);
-
-const CoreDirectOptionalColumnList = z.preprocess(
-  coerceDirectOptionalColumnList,
-  z.union([z.array(z.string()), z.string()]).optional(),
-);
-
-const CoreOptionalColumnList = z.preprocess(
-  coerceOptionalColumnList,
-  z.union([z.array(z.string()), z.string()]).optional(),
-);
-
-const CoreDirectOptionalReturning = z.preprocess(
-  coerceDirectOptionalReturning,
-  z.union([z.boolean(), z.array(z.string())]).optional(),
-);
-
-const CoreOptionalReturning = z.preprocess(
-  coerceOptionalReturning,
-  z.union([z.boolean(), z.array(z.string())]).optional(),
-);
+const CoreOptionalTableAliasField = CoreRequiredTableField.optional();
 
 const CoreExpectedVersionNumber = z
   .number()
@@ -167,14 +108,114 @@ const CoreExpectedVersionNumber = z
     },
   );
 
-const CoreDirectOptionalExpectedVersion = z.preprocess(
-  coerceDirectOptionalExpectedVersion,
+const rowRecordSchema = z.record(z.string(), z.unknown());
+const batchRowsSchema = z.array(rowRecordSchema);
+const columnListSchema = z.union([z.array(z.string()), z.string()]);
+const returningSchema = z.union([z.boolean(), z.array(z.string())]);
+
+const buildRequiredCoreField = <TSchema extends z.ZodType>(
+  fn: (raw: unknown) => unknown,
+  inner: TSchema,
+  msg: string,
+): z.ZodType<z.output<TSchema>> =>
+  buildValidatedPreprocessSchema(
+    fn,
+    INVALID_CORE_UPSERT_BATCH_INPUT,
+    inner,
+    msg,
+  );
+
+const buildOptionalCoreField = <TSchema extends z.ZodType>(
+  fn: (raw: unknown) => unknown,
+  inner: TSchema,
+  msg: string,
+): z.ZodOptional<z.ZodType<z.output<TSchema> | undefined>> =>
+  buildValidatedPreprocessSchema(
+    fn,
+    INVALID_CORE_UPSERT_BATCH_INPUT,
+    inner.optional(),
+    msg,
+  ).optional();
+
+const RegistrationDirectOptionalRowRecord = z.preprocess(
+  preprocessRegistrationRowRecord,
+  rowRecordSchema
+    .refine((val) => isSafeDirectRowRecord(val, new WeakSet()), {
+      message:
+        "Row record must be a clean plain object of bindable SQLite values",
+    })
+    .optional(),
+);
+
+const RegistrationDirectOptionalBatchRows = z.preprocess(
+  preprocessRegistrationBatchRows,
+  z
+    .array(
+      rowRecordSchema.refine((val) => isSafeDirectRowRecord(val, new WeakSet()), {
+        message:
+          "Each row must be a clean plain object of bindable SQLite values",
+      }),
+    )
+    .optional(),
+);
+
+const RegistrationDirectOptionalColumnList = z.preprocess(
+  preprocessRegistrationArrayOption,
+  columnListSchema.optional(),
+);
+
+const RegistrationDirectOptionalReturning = z.preprocess(
+  preprocessRegistrationArrayOption,
+  returningSchema.optional(),
+);
+
+const RegistrationDirectOptionalExpectedVersion = z.preprocess(
+  normalizeDirectRegistrationNumber,
   CoreExpectedVersionNumber.optional(),
 );
 
-const CoreOptionalExpectedVersion = z.preprocess(
+const DIRECT_ROW_MSG = "Invalid row data: expected a clean plain object of bindable SQLite values";
+const CM_ROW_MSG = "Invalid row data: expected a clean plain object, Map, or JSON object string";
+const DIRECT_ROWS_MSG = "Invalid rows: expected a clean array of plain row objects";
+const CM_ROWS_MSG = "Invalid rows: expected an array, Set, single row object, or JSON string of row objects";
+
+const CoreDirectOptionalRowRecord = buildOptionalCoreField(coerceDirectOptionalRowRecord, rowRecordSchema, DIRECT_ROW_MSG);
+const CoreDirectRequiredRowRecord = buildRequiredCoreField(coerceDirectRequiredRowRecord, rowRecordSchema, DIRECT_ROW_MSG);
+const CoreOptionalRowRecord = buildOptionalCoreField(coerceCodeModeOptionalRowRecord, rowRecordSchema, CM_ROW_MSG);
+const CoreRequiredRowRecord = buildRequiredCoreField(coerceCodeModeRowRecord, rowRecordSchema, CM_ROW_MSG);
+const CoreDirectOptionalBatchRows = buildOptionalCoreField(coerceDirectOptionalBatchRows, batchRowsSchema, DIRECT_ROWS_MSG);
+const CoreDirectRequiredBatchRows = buildRequiredCoreField(coerceDirectRequiredBatchRows, batchRowsSchema, DIRECT_ROWS_MSG);
+const CoreOptionalBatchRows = buildOptionalCoreField(coerceCodeModeOptionalBatchRows, batchRowsSchema, CM_ROWS_MSG);
+const CoreRequiredBatchRows = buildRequiredCoreField(coerceCodeModeBatchRows, batchRowsSchema, CM_ROWS_MSG);
+const CoreDirectOptionalColumnList = buildOptionalCoreField(
+  coerceDirectOptionalColumnList,
+  columnListSchema,
+  "Invalid column list: expected a column name string or clean array of strings",
+);
+const CoreOptionalColumnList = buildOptionalCoreField(
+  coerceOptionalColumnList,
+  columnListSchema,
+  "Invalid column list: expected a column name string, array, or Set of strings",
+);
+const CoreDirectOptionalReturning = buildOptionalCoreField(
+  coerceDirectOptionalReturning,
+  returningSchema,
+  "Invalid returning: expected a boolean or clean array of column names",
+);
+const CoreOptionalReturning = buildOptionalCoreField(
+  coerceOptionalReturning,
+  returningSchema,
+  "Invalid returning: expected a boolean, column list string, array, or Set",
+);
+const CoreDirectOptionalExpectedVersion = buildOptionalCoreField(
+  coerceDirectOptionalExpectedVersion,
+  CoreExpectedVersionNumber,
+  "Invalid expectedVersion: expected a non-negative safe integer",
+);
+const CoreOptionalExpectedVersion = buildOptionalCoreField(
   coerceOptionalExpectedVersion,
-  CoreExpectedVersionNumber.optional(),
+  CoreExpectedVersionNumber,
+  "Invalid expectedVersion: expected a non-negative safe integer",
 );
 
 const CoreDirectOptionalOnConflict = z.preprocess(
@@ -187,256 +228,168 @@ const CoreOptionalOnConflict = z.preprocess(
   z.enum(["ABORT", "FAIL", "IGNORE", "REPLACE", "ROLLBACK"]).optional(),
 );
 
-const sharedCoreTableAndSchemaRegistrationFields = {
-  table: OptionalCoreString.describe("Table name"),
-  tableName: OptionalCoreString.describe("Alias for table"),
-  table_name: OptionalCoreString.describe("Alias for table"),
-  name: OptionalCoreString.describe("Alias for table"),
-  tbl: OptionalCoreString.describe("Alias for table"),
-  schema: OptionalCoreString.describe(
-    "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
-  ),
-  database: OptionalCoreString.describe("Alias for schema"),
-  db: OptionalCoreString.describe("Alias for schema"),
-  alias: OptionalCoreString.describe("Alias for schema"),
-};
-
-const sharedCoreTableAndSchemaDirectPostFields = {
-  table: CoreRequiredTableField.describe("Table name"),
-  tableName: CoreOptionalTableAliasField.describe("Alias for table"),
-  table_name: CoreOptionalTableAliasField.describe("Alias for table"),
-  name: CoreOptionalTableAliasField.describe("Alias for table"),
-  tbl: CoreOptionalTableAliasField.describe("Alias for table"),
-  schema: DirectOptionalSchemaField.describe(
-    "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
-  ),
-  database: DirectOptionalSchemaField.describe("Alias for schema"),
-  db: DirectOptionalSchemaField.describe("Alias for schema"),
-  alias: DirectOptionalSchemaField.describe("Alias for schema"),
-};
-
-const sharedCoreTableAndSchemaPostFields = {
-  table: CoreRequiredTableField.describe("Table name"),
-  tableName: CoreOptionalTableAliasField.describe("Alias for table"),
-  table_name: CoreOptionalTableAliasField.describe("Alias for table"),
-  name: CoreOptionalTableAliasField.describe("Alias for table"),
-  tbl: CoreOptionalTableAliasField.describe("Alias for table"),
-  schema: OptionalCoreString.describe(
-    "Optional database schema name (e.g., 'main', 'temp', or attached database alias)",
-  ),
-  database: OptionalCoreString.describe("Alias for schema"),
-  db: OptionalCoreString.describe("Alias for schema"),
-  alias: OptionalCoreString.describe("Alias for schema"),
-};
-
-const sharedDirectUpsertOptionFields = {
-  conflictColumns: CoreDirectOptionalColumnList.describe(
-    "Columns that form the unique constraint (ON CONFLICT). If omitted, falls back to INSERT OR REPLACE.",
-  ),
-  conflict_columns: CoreDirectOptionalColumnList.describe(
-    "Alias for conflictColumns",
-  ),
-  conflictColumn: CoreDirectOptionalColumnList.describe(
-    "Alias for conflictColumns",
-  ),
-  conflict_column: CoreDirectOptionalColumnList.describe(
-    "Alias for conflictColumns",
-  ),
-  onConflict: CoreDirectOptionalColumnList.describe(
-    "Alias for conflictColumns",
-  ),
-  on_conflict: CoreDirectOptionalColumnList.describe(
-    "Alias for conflictColumns",
-  ),
-  updateColumns: CoreDirectOptionalColumnList.describe(
-    "Columns to update on conflict (default: all except conflict columns). Only used if conflictColumns is provided.",
-  ),
-  update_columns: CoreDirectOptionalColumnList.describe(
-    "Alias for updateColumns",
-  ),
-  updateColumn: CoreDirectOptionalColumnList.describe(
-    "Alias for updateColumns",
-  ),
-  update_column: CoreDirectOptionalColumnList.describe(
-    "Alias for updateColumns",
-  ),
-  returning: CoreDirectOptionalReturning.describe(
-    "Columns to return, or true for all columns",
-  ),
-  expectedVersion: CoreDirectOptionalExpectedVersion.describe(
-    "Expected _version value for optimistic concurrency control (0 expects a new row insert). Requires conflictColumns and a versioned table.",
-  ),
-  expected_version: CoreDirectOptionalExpectedVersion.describe(
-    "Alias for expectedVersion",
-  ),
-  version: CoreDirectOptionalExpectedVersion.describe(
-    "Alias for expectedVersion",
-  ),
-};
-
-const sharedUpsertOptionFields = {
-  conflictColumns: CoreOptionalColumnList.describe(
-    "Columns that form the unique constraint (ON CONFLICT). If omitted, falls back to INSERT OR REPLACE.",
-  ),
-  conflict_columns: CoreOptionalColumnList.describe("Alias for conflictColumns"),
-  conflictColumn: CoreOptionalColumnList.describe("Alias for conflictColumns"),
-  conflict_column: CoreOptionalColumnList.describe("Alias for conflictColumns"),
-  onConflict: CoreOptionalColumnList.describe("Alias for conflictColumns"),
-  on_conflict: CoreOptionalColumnList.describe("Alias for conflictColumns"),
-  updateColumns: CoreOptionalColumnList.describe(
-    "Columns to update on conflict (default: all except conflict columns). Only used if conflictColumns is provided.",
-  ),
-  update_columns: CoreOptionalColumnList.describe("Alias for updateColumns"),
-  updateColumn: CoreOptionalColumnList.describe("Alias for updateColumns"),
-  update_column: CoreOptionalColumnList.describe("Alias for updateColumns"),
-  returning: CoreOptionalReturning.describe(
-    "Columns to return, or true for all columns",
-  ),
-  expectedVersion: CoreOptionalExpectedVersion.describe(
-    "Expected _version value for optimistic concurrency control (0 expects a new row insert). Requires conflictColumns and a versioned table.",
-  ),
-  expected_version: CoreOptionalExpectedVersion.describe(
-    "Alias for expectedVersion",
-  ),
-  version: CoreOptionalExpectedVersion.describe("Alias for expectedVersion"),
+const checkTopLevelRegistrationObject = (
+  val: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+): void => {
+  if (!isSafeDirectTopLevelObject(val)) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Expected a clean plain object without forbidden keys",
+    });
+  }
 };
 
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_upsert`.
  * Top-level `.strict()` ZodObject with optional fields and no `.default(...)`
- * injectors so `tools/list` exposes full JSON Schema and Direct MCP calls
- * validate literal types deterministically without Code Mode coercions.
+ * injectors or sentinel leaks so `tools/list` exposes full JSON Schema and
+ * Direct MCP validates literal types deterministically.
  */
 export const UpsertSchema = z
   .object({
-    ...sharedCoreTableAndSchemaRegistrationFields,
-    data: CoreDirectOptionalRowRecord.describe("Column-value pairs to insert"),
-    values: CoreDirectOptionalRowRecord.describe("Alias for data"),
-    row: CoreDirectOptionalRowRecord.describe("Alias for data"),
-    record: CoreDirectOptionalRowRecord.describe("Alias for data"),
-    item: CoreDirectOptionalRowRecord.describe("Alias for data"),
-    ...sharedDirectUpsertOptionFields,
+    ...makeTableSchemaFields(
+      OptionalCoreString,
+      OptionalCoreString,
+      OptionalCoreString,
+    ),
+    ...makeUpsertDataFields(
+      RegistrationDirectOptionalRowRecord,
+      RegistrationDirectOptionalRowRecord,
+    ),
+    ...makeUpsertOptionFields(
+      RegistrationDirectOptionalColumnList,
+      RegistrationDirectOptionalReturning,
+      RegistrationDirectOptionalExpectedVersion,
+    ),
   })
-  .strict();
+  .strict()
+  .superRefine(checkTopLevelRegistrationObject);
 
 /** Strict Direct MCP post-preprocess schema for `sqlite_upsert`. */
 export const UpsertDirectPostPreprocessSchema = z
   .object({
-    ...sharedCoreTableAndSchemaDirectPostFields,
-    data: CoreDirectRequiredRowRecord.describe("Column-value pairs to insert"),
-    values: CoreDirectOptionalRowRecord.describe("Alias for data"),
-    row: CoreDirectOptionalRowRecord.describe("Alias for data"),
-    record: CoreDirectOptionalRowRecord.describe("Alias for data"),
-    item: CoreDirectOptionalRowRecord.describe("Alias for data"),
-    ...sharedDirectUpsertOptionFields,
+    ...makeTableSchemaFields(
+      CoreRequiredTableField,
+      CoreOptionalTableAliasField,
+      DirectOptionalSchemaField,
+    ),
+    ...makeUpsertDataFields(
+      CoreDirectRequiredRowRecord,
+      CoreDirectOptionalRowRecord,
+    ),
+    ...makeUpsertOptionFields(
+      CoreDirectOptionalColumnList,
+      CoreDirectOptionalReturning,
+      CoreDirectOptionalExpectedVersion,
+    ),
   })
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_upsert`. */
-export const UpsertValidationSchema = z.preprocess(
+export const UpsertValidationSchema = buildValidatedPreprocessSchema(
   preprocessUpsertDirectInput,
+  INVALID_CORE_UPSERT_BATCH_INPUT,
   UpsertDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid upsert parameters",
 );
 
 /** Strict Code Mode post-preprocess schema for `sqlite_upsert`. */
 export const UpsertPostPreprocessSchema = z
   .object({
-    ...sharedCoreTableAndSchemaPostFields,
-    data: CoreRequiredRowRecord.describe("Column-value pairs to insert"),
-    values: CoreOptionalRowRecord.describe("Alias for data"),
-    row: CoreOptionalRowRecord.describe("Alias for data"),
-    record: CoreOptionalRowRecord.describe("Alias for data"),
-    item: CoreOptionalRowRecord.describe("Alias for data"),
-    ...sharedUpsertOptionFields,
+    ...makeTableSchemaFields(
+      CoreRequiredTableField,
+      CoreOptionalTableAliasField,
+      OptionalCoreString,
+    ),
+    ...makeUpsertDataFields(CoreRequiredRowRecord, CoreOptionalRowRecord),
+    ...makeUpsertOptionFields(
+      CoreOptionalColumnList,
+      CoreOptionalReturning,
+      CoreOptionalExpectedVersion,
+    ),
   })
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_upsert`. */
-export const UpsertCodeModeValidationSchema = z.preprocess(
+export const UpsertCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessUpsertInput,
+  INVALID_CORE_UPSERT_BATCH_INPUT,
   UpsertPostPreprocessSchema,
+  "Invalid parameters: expected a plain object with valid upsert parameters",
 );
-
-const sharedDirectBatchInsertOptionFields = {
-  onConflict: CoreDirectOptionalOnConflict.describe(
-    "Conflict resolution strategy (ABORT, FAIL, IGNORE, REPLACE, or ROLLBACK)",
-  ),
-  on_conflict: CoreDirectOptionalOnConflict.describe("Alias for onConflict"),
-  conflictAction: CoreDirectOptionalOnConflict.describe("Alias for onConflict"),
-  conflict_action: CoreDirectOptionalOnConflict.describe(
-    "Alias for onConflict",
-  ),
-  returning: CoreDirectOptionalReturning.describe(
-    "Columns to return, or true for all columns",
-  ),
-};
-
-const sharedBatchInsertOptionFields = {
-  onConflict: CoreOptionalOnConflict.describe(
-    "Conflict resolution strategy (ABORT, FAIL, IGNORE, REPLACE, or ROLLBACK)",
-  ),
-  on_conflict: CoreOptionalOnConflict.describe("Alias for onConflict"),
-  conflictAction: CoreOptionalOnConflict.describe("Alias for onConflict"),
-  conflict_action: CoreOptionalOnConflict.describe("Alias for onConflict"),
-  returning: CoreOptionalReturning.describe(
-    "Columns to return, or true for all columns",
-  ),
-};
 
 /**
  * [BOUNDARY] MCP SDK registration schema for `sqlite_batch_insert`.
  * Top-level `.strict()` ZodObject with optional fields and no `.default(...)`
- * injectors so `tools/list` exposes full JSON Schema and Direct MCP calls
- * validate literal types deterministically without Code Mode coercions.
+ * injectors or sentinel leaks so `tools/list` exposes full JSON Schema and
+ * Direct MCP validates literal types deterministically.
  */
 export const BatchInsertSchema = z
   .object({
-    ...sharedCoreTableAndSchemaRegistrationFields,
-    rows: CoreDirectOptionalBatchRows.describe("Array of row objects to insert"),
-    data: CoreDirectOptionalBatchRows.describe("Alias for rows"),
-    values: CoreDirectOptionalBatchRows.describe("Alias for rows"),
-    items: CoreDirectOptionalBatchRows.describe("Alias for rows"),
-    records: CoreDirectOptionalBatchRows.describe("Alias for rows"),
-    ...sharedDirectBatchInsertOptionFields,
+    ...makeTableSchemaFields(
+      OptionalCoreString,
+      OptionalCoreString,
+      OptionalCoreString,
+    ),
+    ...makeBatchRowsFields(
+      RegistrationDirectOptionalBatchRows,
+      RegistrationDirectOptionalBatchRows,
+    ),
+    ...makeBatchOptionFields(
+      CoreDirectOptionalOnConflict,
+      RegistrationDirectOptionalReturning,
+    ),
   })
-  .strict();
+  .strict()
+  .superRefine(checkTopLevelRegistrationObject);
 
 /** Strict Direct MCP post-preprocess schema for `sqlite_batch_insert`. */
 export const BatchInsertDirectPostPreprocessSchema = z
   .object({
-    ...sharedCoreTableAndSchemaDirectPostFields,
-    rows: CoreDirectRequiredBatchRows.describe("Array of row objects to insert"),
-    data: CoreDirectOptionalBatchRows.describe("Alias for rows"),
-    values: CoreDirectOptionalBatchRows.describe("Alias for rows"),
-    items: CoreDirectOptionalBatchRows.describe("Alias for rows"),
-    records: CoreDirectOptionalBatchRows.describe("Alias for rows"),
-    ...sharedDirectBatchInsertOptionFields,
+    ...makeTableSchemaFields(
+      CoreRequiredTableField,
+      CoreOptionalTableAliasField,
+      DirectOptionalSchemaField,
+    ),
+    ...makeBatchRowsFields(
+      CoreDirectRequiredBatchRows,
+      CoreDirectOptionalBatchRows,
+    ),
+    ...makeBatchOptionFields(
+      CoreDirectOptionalOnConflict,
+      CoreDirectOptionalReturning,
+    ),
   })
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_batch_insert`. */
-export const BatchInsertValidationSchema = z.preprocess(
+export const BatchInsertValidationSchema = buildValidatedPreprocessSchema(
   preprocessBatchInsertDirectInput,
+  INVALID_CORE_UPSERT_BATCH_INPUT,
   BatchInsertDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid batch insert parameters",
 );
 
 /** Strict Code Mode post-preprocess schema for `sqlite_batch_insert`. */
 export const BatchInsertPostPreprocessSchema = z
   .object({
-    ...sharedCoreTableAndSchemaPostFields,
-    rows: CoreRequiredBatchRows.describe("Array of row objects to insert"),
-    data: CoreOptionalBatchRows.describe("Alias for rows"),
-    values: CoreOptionalBatchRows.describe("Alias for rows"),
-    items: CoreOptionalBatchRows.describe("Alias for rows"),
-    records: CoreOptionalBatchRows.describe("Alias for rows"),
-    ...sharedBatchInsertOptionFields,
+    ...makeTableSchemaFields(
+      CoreRequiredTableField,
+      CoreOptionalTableAliasField,
+      OptionalCoreString,
+    ),
+    ...makeBatchRowsFields(CoreRequiredBatchRows, CoreOptionalBatchRows),
+    ...makeBatchOptionFields(CoreOptionalOnConflict, CoreOptionalReturning),
   })
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_batch_insert`. */
-export const BatchInsertCodeModeValidationSchema = z.preprocess(
+export const BatchInsertCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessBatchInsertInput,
+  INVALID_CORE_UPSERT_BATCH_INPUT,
   BatchInsertPostPreprocessSchema,
+  "Invalid parameters: expected a plain object with valid batch insert parameters",
 );
 
 export type UpsertInput = z.infer<typeof UpsertValidationSchema>;

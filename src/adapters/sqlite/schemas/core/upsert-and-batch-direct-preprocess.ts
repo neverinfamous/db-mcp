@@ -71,10 +71,24 @@ const BATCH_DIRECT_DOCUMENTED_KEYS: readonly string[] = [
 const TABLE_ALIAS_ONLY = CORE_TABLE_ALIAS_KEYS.filter((k) => k !== "table");
 const SCHEMA_ALIAS_ONLY = CORE_SCHEMA_ALIAS_KEYS.filter((k) => k !== "schema");
 
-const isCleanArray = (val: unknown): val is unknown[] =>
-  Array.isArray(val) &&
-  !hasExtraContainerProperties(val, true) &&
-  !hasForbiddenCoreOwnKeys(val);
+const isDenseCleanArray = (val: unknown): val is unknown[] => {
+  if (
+    !Array.isArray(val) ||
+    hasExtraContainerProperties(val, true) ||
+    hasForbiddenCoreOwnKeys(val)
+  ) {
+    return false;
+  }
+  for (let i = 0; i < val.length; i++) {
+    if (!(i in val)) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/** Exported dense clean-array check for registration and direct field validation. */
+export const isCleanArray = isDenseCleanArray;
 
 const UPSERT_ROW_SLOT_KEYS: ReadonlySet<string> = new Set(
   UPSERT_DIRECT_DATA_KEYS,
@@ -87,7 +101,7 @@ const BATCH_ROWS_SLOT_KEYS: ReadonlySet<string> = new Set(
  * Verify a Direct MCP row object is a clean plain zero-arg record without cycles,
  * Symbol/forbidden own keys, or non-plain/non-bindable values.
  */
-const isSafeDirectRowRecord = (
+export const isSafeDirectRowRecord = (
   val: unknown,
   seen: WeakSet<object>,
 ): val is Record<string, unknown> => {
@@ -105,6 +119,65 @@ const isSafeDirectRowRecord = (
   );
   seen.delete(val);
   return !dirty;
+};
+
+/** Verify top-level registration record is a clean plain zero-arg object without forbidden own keys. */
+export const isSafeDirectTopLevelObject = (val: unknown): boolean =>
+  isPlainZeroArgObject(val) && isRecord(val) && !hasForbiddenCoreOwnKeys(val);
+
+/** Normalize registration numeric fields (`null`/`undefined` -> `undefined`, `-0` -> `0`, never emits sentinels). */
+export const normalizeDirectRegistrationNumber = (val: unknown): unknown => {
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (typeof val === "number") {
+    return Object.is(val, -0) ? 0 : val;
+  }
+  return val;
+};
+
+/** Pre-validate a registration row record before `z.record` clones away Symbols/prototypes (never emits sentinels). */
+export const preprocessRegistrationRowRecord = (val: unknown): unknown => {
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (
+    isRecord(val) &&
+    (!isPlainZeroArgObject(val) || hasForbiddenCoreOwnKeys(val))
+  ) {
+    return null;
+  }
+  return val;
+};
+
+/** Pre-validate registration batch rows before `z.array`/`z.record` clone away extra properties/prototypes (never emits sentinels). */
+export const preprocessRegistrationBatchRows = (val: unknown): unknown => {
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (
+    Array.isArray(val) &&
+    (!isCleanArray(val) ||
+      val.some(
+        (item) =>
+          isRecord(item) &&
+          (!isPlainZeroArgObject(item) || hasForbiddenCoreOwnKeys(item)),
+      ))
+  ) {
+    return null;
+  }
+  return val;
+};
+
+/** Pre-validate registration string-array options before `z.array` clones away extra properties/sparse holes (never emits sentinels). */
+export const preprocessRegistrationArrayOption = (val: unknown): unknown => {
+  if (val === null || val === undefined) {
+    return undefined;
+  }
+  if (Array.isArray(val) && !isCleanArray(val)) {
+    return null;
+  }
+  return val;
 };
 
 const hasDirtyDirectTopLevelRecord = (

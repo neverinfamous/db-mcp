@@ -16,6 +16,7 @@ import {
   BatchInsertCodeModeValidationSchema,
   BatchInsertValidationSchema,
   WriteQueryOutputSchema,
+  type BatchInsertInput,
 } from "../../schemas/core.js";
 import {
   resolveConvenienceTableTarget,
@@ -28,6 +29,7 @@ import {
 
 import { parseTableReference, unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { normalizeBindValue as normalizeValue, getTableColumnMap, quoteWriteColumn, formatReturningColumn } from "./bind-values.js";
+import { resolveConvenienceColumn } from "./convenience-columns.js";
 
 let batchSavepointCounter = 0;
 
@@ -45,7 +47,7 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: write("Batch Insert Data"),
     handler: async (params: unknown, context: RequestContext) => {
       const isCodeMode = context.isCodeMode === true;
-      let input;
+      let input: BatchInsertInput;
       try {
         const aliasedParams = isCodeMode
           ? await resolveSwappedTableSchemaPair(
@@ -159,7 +161,15 @@ export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
         if (Array.isArray(input.returning) && input.returning.length > 0) {
           try {
             for (const c of input.returning) {
-              formatReturningColumn(c, table, schema, existingCols);
+              const formatted = formatReturningColumn(
+                c,
+                table,
+                schema,
+                existingCols,
+              );
+              if (formatted !== "*") {
+                await resolveConvenienceColumn(adapter, input.table, target, c);
+              }
             }
           } catch (error: unknown) {
             return { ...formatHandlerError(error), rowsAffected: 0 };

@@ -32,6 +32,14 @@ import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 
+function expectNoSymbolLeak(schema: z.ZodType, payload: unknown): void {
+  const parsed = schema.safeParse(payload);
+  expect(parsed.success).toBe(false);
+  if (!parsed.success) {
+    expect(parsed.error.message).not.toMatch(/received symbol/i);
+  }
+}
+
 function parseToolResponse(result: unknown): Record<string, unknown> {
   if (!isRecord(result)) {
     throw new Error("Unexpected MCP tool response shape");
@@ -327,7 +335,23 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       { table: "items", data: { id: 1 }, expectedVersion: 0n },
       { table: "items", data: { id: 1 }, custom_extra: true },
     ]) {
-      expect(UpsertValidationSchema.safeParse(cmOnlyUpsert).success).toBe(false);
+      expectNoSymbolLeak(UpsertValidationSchema, cmOnlyUpsert);
+      if (
+        typeof cmOnlyUpsert.table !== "string" ||
+        cmOnlyUpsert.schema === undefined
+      ) {
+        if (
+          typeof cmOnlyUpsert.table !== "string" ||
+          typeof cmOnlyUpsert.data !== "object" ||
+          cmOnlyUpsert.data instanceof Map ||
+          cmOnlyUpsert.conflictColumns instanceof Set ||
+          cmOnlyUpsert.returning !== undefined ||
+          cmOnlyUpsert.expectedVersion !== undefined ||
+          "custom_extra" in cmOnlyUpsert
+        ) {
+          expectNoSymbolLeak(UpsertSchema, cmOnlyUpsert);
+        }
+      }
     }
 
     const raw = {
@@ -423,9 +447,17 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       { table: "items", rows: [{ id: 1 }], returning: new Set(["id"]) },
       { table: "items", rows: [{ id: 1 }], custom_extra: 1 },
     ]) {
-      expect(BatchInsertValidationSchema.safeParse(cmOnlyBatch).success).toBe(
-        false,
-      );
+      expectNoSymbolLeak(BatchInsertValidationSchema, cmOnlyBatch);
+      if (
+        !(
+          typeof cmOnlyBatch.table === "string" &&
+          cmOnlyBatch.table.trim() === ""
+        ) &&
+        cmOnlyBatch.schema !== "" &&
+        cmOnlyBatch.conflictAction !== ""
+      ) {
+        expectNoSymbolLeak(BatchInsertSchema, cmOnlyBatch);
+      }
     }
 
     const raw = {
@@ -538,12 +570,8 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       { table: "users", data: { id: 1 }, bogusParam: true },
       { table: "users", data: { id: 1 }, conflictAction: "IGNORE" },
     ]) {
-      expect(UpsertValidationSchema.safeParse(invalidUpsert).success).toBe(
-        false,
-      );
-      expect(
-        UpsertCodeModeValidationSchema.safeParse(invalidUpsert).success,
-      ).toBe(false);
+      expectNoSymbolLeak(UpsertValidationSchema, invalidUpsert);
+      expectNoSymbolLeak(UpsertCodeModeValidationSchema, invalidUpsert);
     }
 
     for (const invalidBatch of [
@@ -571,12 +599,8 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       { table: "users", rows: [{ id: 1 }], bogusParam: true },
       { table: "users", rows: [{ id: 1 }], expectedVersion: 1 },
     ]) {
-      expect(BatchInsertValidationSchema.safeParse(invalidBatch).success).toBe(
-        false,
-      );
-      expect(
-        BatchInsertCodeModeValidationSchema.safeParse(invalidBatch).success,
-      ).toBe(false);
+      expectNoSymbolLeak(BatchInsertValidationSchema, invalidBatch);
+      expectNoSymbolLeak(BatchInsertCodeModeValidationSchema, invalidBatch);
     }
 
     // Deep cycles, non-plain values, dirty containers, Symbol/function values, and own __proto__/constructor/prototype
@@ -628,6 +652,9 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       false,
     );
 
+    const sparseConflictArr: unknown[] = [];
+    sparseConflictArr[1] = "id";
+
     for (const badDirectDeep of [
       { table: "users", data: { id: 1 }, constructor: 1 },
       { table: "users", data: { id: 1 }, prototype: 1 },
@@ -662,11 +689,10 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       },
       { table: "users", data: { id: 1, nested: { n: 1n } } },
       { table: "users", data: { id: 1 }, conflictColumns: dirtyConflictArr },
+      { table: "users", data: { id: 1 }, conflictColumns: sparseConflictArr },
     ]) {
-      expect(UpsertValidationSchema.safeParse(badDirectDeep).success).toBe(
-        false,
-      );
-      expect(UpsertSchema.safeParse(badDirectDeep).success).toBe(false);
+      expectNoSymbolLeak(UpsertValidationSchema, badDirectDeep);
+      expectNoSymbolLeak(UpsertSchema, badDirectDeep);
     }
 
     for (const badBatchDeep of [
@@ -683,11 +709,10 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       { table: "users", rows: [{ id: 1, sym: Symbol("v") }] },
       { table: "users", rows: [{ id: 1, fn: () => 1 }] },
       { table: "users", rows: [{ id: 1 }], returning: dirtyConflictArr },
+      { table: "users", rows: [{ id: 1 }], returning: sparseConflictArr },
     ]) {
-      expect(BatchInsertValidationSchema.safeParse(badBatchDeep).success).toBe(
-        false,
-      );
-      expect(BatchInsertSchema.safeParse(badBatchDeep).success).toBe(false);
+      expectNoSymbolLeak(BatchInsertValidationSchema, badBatchDeep);
+      expectNoSymbolLeak(BatchInsertSchema, badBatchDeep);
     }
 
     for (const badCodeModeGraph of [
@@ -697,11 +722,11 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       { table: "users", data: { id: 1, sym: Symbol("v") } },
       { table: "users", data: { id: 1, fn: () => 1 } },
       { table: "users", data: { id: 1, constructor: 1 } },
+      { table: "users", data: '{"constructor":1}' },
+      { table: "users", data: '{"prototype":1}' },
       { table: "users", data: new Map<string, unknown>([["self", cyclicData]]) },
     ]) {
-      expect(
-        UpsertCodeModeValidationSchema.safeParse(badCodeModeGraph).success,
-      ).toBe(false);
+      expectNoSymbolLeak(UpsertCodeModeValidationSchema, badCodeModeGraph);
     }
 
     for (const badCodeModeBatchGraph of [
@@ -710,11 +735,30 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       { table: "users", rows: [cyclicData] },
       { table: "users", rows: [{ id: 1, fn: () => 1 }] },
       { table: "users", rows: [{ id: 1, prototype: 1 }] },
+      { table: "users", rows: ['{"constructor":1}'] },
+      { table: "users", rows: ['{"prototype":1}'] },
     ]) {
-      expect(
-        BatchInsertCodeModeValidationSchema.safeParse(badCodeModeBatchGraph)
-          .success,
-      ).toBe(false);
+      expectNoSymbolLeak(
+        BatchInsertCodeModeValidationSchema,
+        badCodeModeBatchGraph,
+      );
+    }
+
+    // Post-preprocess schemas also never leak 'received symbol' on invalid scalar/container inputs
+    for (const [schema, payload] of [
+      [UpsertDirectPostPreprocessSchema, { table: { a: 1 }, data: { id: 1 } }],
+      [UpsertDirectPostPreprocessSchema, { table: "users", data: '{"id":1}' }],
+      [UpsertDirectPostPreprocessSchema, { table: "users", data: { id: 1 }, expectedVersion: "0" }],
+      [UpsertDirectPostPreprocessSchema, { table: "users", data: { id: 1 }, returning: "true" }],
+      [UpsertDirectPostPreprocessSchema, { table: "users", data: { id: 1 }, conflictColumns: 123 }],
+      [UpsertPostPreprocessSchema, { table: "users", data: new Date() }],
+      [UpsertPostPreprocessSchema, { table: "users", data: { id: 1 }, expectedVersion: true }],
+      [BatchInsertDirectPostPreprocessSchema, { table: { a: 1 }, rows: [] }],
+      [BatchInsertDirectPostPreprocessSchema, { table: "users", rows: { id: 1 } }],
+      [BatchInsertDirectPostPreprocessSchema, { table: "users", rows: [{ id: 1 }], returning: "id" }],
+      [BatchInsertPostPreprocessSchema, { table: "users", rows: new Date() }],
+    ] as const) {
+      expectNoSymbolLeak(schema, payload);
     }
 
     // Valid Direct MCP bindable BLOBs, valid Date, BigInt, and shared non-cyclic DAG references
@@ -1020,11 +1064,35 @@ describe.each(["native", "wasm"] as const)(
               returning: "id, name",
             },
           },
+          {
+            name: "sqlite_upsert",
+            arguments: {
+              table: "items",
+              data: { id: 5, name: "BadCols" },
+              conflictColumns: [123],
+            },
+          },
+          {
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "items",
+              rows: [{ id: 5, name: "BadRetArr" }],
+              returning: [123],
+            },
+          },
+          {
+            name: "sqlite_upsert",
+            arguments: {
+              table: { a: 1 },
+              data: { id: 5, name: "ObjTable" },
+            },
+          },
         ]) {
           const rawRes = await pair.client.callTool(call);
           const err = parseToolResponse(rawRes);
           expect(err["success"]).toBe(false);
           expect(err["code"]).toBe("VALIDATION_ERROR");
+          expect(String(err["error"] ?? "")).not.toMatch(/received symbol/i);
         }
 
         const directSwappedMainErr = parseToolResponse(
@@ -1130,6 +1198,51 @@ describe.each(["native", "wasm"] as const)(
         expect(emptyRowsBadRet["success"]).toBe(false);
         expect(emptyRowsBadRet["code"]).toBe("INVALID_IDENTIFIER");
 
+        const emptyRowsMissingCol = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "items",
+              rows: [],
+              returning: ["nonexistent_col"],
+            },
+          }),
+        );
+        expect(emptyRowsMissingCol["success"]).toBe(false);
+        expect(emptyRowsMissingCol["code"]).toBe("COLUMN_NOT_FOUND");
+
+        const emptyRowsRowidValid = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "items",
+              rows: [],
+              returning: ["rowid"],
+            },
+          }),
+        );
+        expect(emptyRowsRowidValid).toMatchObject({
+          success: true,
+          rowsAffected: 0,
+          rows: [],
+        });
+
+        await adapter.executeWriteQuery(
+          "CREATE TABLE nwr_empty_test (id TEXT PRIMARY KEY, val TEXT) WITHOUT ROWID",
+        );
+        const emptyRowsNoRowidErr = parseToolResponse(
+          await pair.client.callTool({
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "nwr_empty_test",
+              rows: [],
+              returning: ["rowid"],
+            },
+          }),
+        );
+        expect(emptyRowsNoRowidErr["success"]).toBe(false);
+        expect(emptyRowsNoRowidErr["code"]).toBe("COLUMN_NOT_FOUND");
+
         // Direct handler null & non-plain/cyclic runtime calls return structured VALIDATION_ERROR
         const upsertDef = adapter
           .getToolDefinitions()
@@ -1152,11 +1265,16 @@ describe.each(["native", "wasm"] as const)(
           [upsertDef, { table: "items", data: cycHandlerData }],
           [upsertDef, { table: "items", data: { id: 1, name: /re/ } }],
           [upsertDef, { table: "items", data: { id: 1, name: () => 1 } }],
+          [upsertDef, { table: "items", data: { id: 1 }, expectedVersion: "0" }],
           [batchDef, null],
           [batchDef, { table: "items", rows: [cycHandlerData] }],
           [batchDef, { table: "items", rows: [{ id: 1, name: new Map() }] }],
+          [batchDef, { table: "items", rows: { id: 1 } }],
         ] as const) {
-          const handlerRes = await def.handler(badArg, directCtx);
+          const handlerRes = (await def.handler(badArg, directCtx)) as Record<
+            string,
+            unknown
+          >;
           expect(handlerRes).toMatchObject({
             success: false,
             code: "VALIDATION_ERROR",
@@ -1164,6 +1282,38 @@ describe.each(["native", "wasm"] as const)(
             recoverable: false,
             rowsAffected: 0,
           });
+          expect(String(handlerRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+
+        const cmCtx = {
+          timestamp: new Date(),
+          requestId: "cm-hygiene",
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        };
+        for (const [def, badCmArg] of [
+          [upsertDef, null],
+          [upsertDef, new Date()],
+          [upsertDef, { table: "items", data: '{"constructor":1}' }],
+          [upsertDef, { table: "items", data: { id: 1 }, expectedVersion: true }],
+          [batchDef, null],
+          [batchDef, new Date()],
+          [batchDef, { table: "items", rows: ['{"prototype":1}'] }],
+        ] as const) {
+          const cmHandlerRes = (await def.handler(badCmArg, cmCtx)) as Record<
+            string,
+            unknown
+          >;
+          expect(cmHandlerRes).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+            rowsAffected: 0,
+          });
+          expect(String(cmHandlerRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
         }
 
         // 6. Code Mode parity
