@@ -3,9 +3,11 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import { INVALID_CORE_CONVENIENCE_INPUT } from "./convenience-preprocess.js";
 import {
   coerceDirectOptionalExpectedVersion,
   coerceDirectOptionalRowRecord,
@@ -109,9 +111,11 @@ export const EnableVersioningDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_enable_versioning`. */
-export const EnableVersioningValidationSchema = z.preprocess(
+export const EnableVersioningValidationSchema = buildValidatedPreprocessSchema(
   preprocessEnableVersioningDirectInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   EnableVersioningDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid enable_versioning parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_enable_versioning`. */
@@ -128,10 +132,13 @@ export const EnableVersioningPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_enable_versioning` with alias/container preprocessing. */
-export const EnableVersioningCodeModeValidationSchema = z.preprocess(
-  preprocessEnableVersioningInput,
-  EnableVersioningPostPreprocessSchema,
-);
+export const EnableVersioningCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessEnableVersioningInput,
+    INVALID_CORE_CONVENIENCE_INPUT,
+    EnableVersioningPostPreprocessSchema,
+    "Invalid parameters: expected a clean plain object with valid enable_versioning parameters",
+  );
 
 /** Validated `sqlite_enable_versioning` input shape. */
 export type EnableVersioningInput = z.infer<

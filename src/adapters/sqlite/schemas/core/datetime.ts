@@ -319,9 +319,11 @@ export const DateDiffDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_date_diff`. */
-export const DateDiffValidationSchema = z.preprocess(
+export const DateDiffValidationSchema = buildValidatedPreprocessSchema(
   preprocessDateDiffDirectInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   DateDiffDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid date_diff parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_date_diff`. */
@@ -356,9 +358,11 @@ export const DateDiffPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_date_diff` with alias/container preprocessing. */
-export const DateDiffCodeModeValidationSchema = z.preprocess(
+export const DateDiffCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessDateDiffInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   DateDiffPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid date_diff parameters",
 );
 
 /** Validated `sqlite_date_diff` input shape. */

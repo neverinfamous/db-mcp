@@ -167,15 +167,22 @@ export const hasDirtyConditionBindValue = (
       return true;
     }
     seen.add(val);
-    const dirty = val.some((item) =>
-      hasDirtyConditionBindValue(
-        item,
-        seen,
-        allowBindableObject && allowArrayBind,
-        false,
-        allowContainers,
-      ),
-    );
+    let dirty = false;
+    for (let i = 0; i < val.length; i++) {
+      if (
+        !(i in val) ||
+        hasDirtyConditionBindValue(
+          val[i],
+          seen,
+          allowBindableObject && allowArrayBind,
+          false,
+          allowContainers,
+        )
+      ) {
+        dirty = true;
+        break;
+      }
+    }
     seen.delete(val);
     return dirty;
   }
@@ -299,20 +306,30 @@ export const hasDirtyConditionPayload = (
       return true;
     }
     seen.add(val);
-    const dirty = val.some((item: unknown) => {
+    let dirty = false;
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val)) {
+        dirty = true;
+        break;
+      }
+      const item: unknown = val[i];
       if (typeof item !== "object" || item === null) {
-        return true;
+        dirty = true;
+        break;
       }
       if (seen.has(item)) {
-        return true;
+        dirty = true;
+        break;
       }
       if (isMapLike(item)) {
         if (!allowContainers) {
-          return true;
+          dirty = true;
+          break;
         }
         const mapped = extractDirtyCheckedMapRecord(item);
         if (mapped === null) {
-          return true;
+          dirty = true;
+          break;
         }
         seen.add(item);
         const itemDirty = hasDirtyConditionObjectItem(
@@ -321,19 +338,24 @@ export const hasDirtyConditionPayload = (
           allowContainers,
         );
         seen.delete(item);
-        return itemDirty;
+        if (itemDirty) {
+          dirty = true;
+          break;
+        }
+        continue;
       }
       if (
         Array.isArray(item) ||
         isSetLike(item) ||
         !isPlainZeroArgObject(item) ||
         !isRecord(item) ||
-        hasForbiddenCoreOwnKeys(item)
+        hasForbiddenCoreOwnKeys(item) ||
+        hasDirtyConditionObjectItem(item, seen, allowContainers)
       ) {
-        return true;
+        dirty = true;
+        break;
       }
-      return hasDirtyConditionObjectItem(item, seen, allowContainers);
-    });
+    }
     seen.delete(val);
     return dirty;
   }

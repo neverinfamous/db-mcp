@@ -177,7 +177,11 @@ export const coerceDirectOptionalRegistrationConditions = (
     return undefined;
   }
   if (hasDirtyConditionPayload(val, new WeakSet())) {
-    return typeof val === "string" || Array.isArray(val) || isRecord(val)
+    return typeof val === "string" ||
+      typeof val === "symbol" ||
+      typeof val === "function" ||
+      Array.isArray(val) ||
+      isRecord(val)
       ? false
       : val;
   }

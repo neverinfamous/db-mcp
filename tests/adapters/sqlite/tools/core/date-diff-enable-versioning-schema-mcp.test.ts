@@ -714,7 +714,45 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
       unit: "days",
     };
 
+    const sparseArr: unknown[] = [];
+    sparseArr[1] = "id";
+
+    const ctorOwnObj: Record<string, unknown> = {
+      table: "events",
+      column1: "end_ts",
+      column2: "start_ts",
+      unit: "days",
+    };
+    Object.defineProperty(ctorOwnObj, "constructor", {
+      value: "evil",
+      enumerable: true,
+    });
+
+    const prototypeOwnObj: Record<string, unknown> = {
+      table: "events",
+      column1: "end_ts",
+      column2: "start_ts",
+      unit: "days",
+    };
+    Object.defineProperty(prototypeOwnObj, "prototype", {
+      value: { polluted: true },
+      enumerable: true,
+    });
+
+    const cyclicDiff: Record<string, unknown> = {
+      table: "events",
+      column1: "end_ts",
+      column2: "start_ts",
+      unit: "days",
+    };
+    cyclicDiff["conditions"] = cyclicDiff;
+
+    const cyclicVer: Record<string, unknown> = { table: "events" };
+    cyclicVer["self"] = cyclicVer;
+
     for (const badDiff of [
+      null,
+      undefined,
       {},
       { table: "   ", column1: "end_ts", column2: "start_ts", unit: "days" },
       { table: "events", column1: "   ", column2: "start_ts", unit: "days" },
@@ -752,7 +790,21 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
         column1: "end_ts",
         column2: "start_ts",
         unit: "days",
+        limit: new Set([5]),
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
         selectColumns: ["   "],
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        selectColumns: sparseArr,
       },
       {
         table: "events",
@@ -763,8 +815,11 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
       },
       new Date(),
       /events/,
+      new Error("boom"),
+      new URL("https://example.com"),
       new CustomInput(),
       new Uint8Array([1, 2, 3]),
+      new Int32Array([1, 2, 3]),
       new ArrayBuffer(8),
       new Set(["events"]),
       ["events"],
@@ -783,20 +838,83 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
         unit: "days",
         columns: dirtyArray,
       },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        columns: sparseArr,
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        conditions: new Date(),
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        conditions: new URL("https://example.com"),
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        where: /bad/,
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        filter: '{"__proto__":{}}',
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        conditions: sparseArr,
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        conditions: [{ column: "id", operator: "IN", value: sparseArr }],
+      },
       protoObj,
+      ctorOwnObj,
+      prototypeOwnObj,
       symObj,
+      cyclicDiff,
     ]) {
+      const directDiffRes = DateDiffValidationSchema.safeParse(badDiff);
       expect(
-        DateDiffValidationSchema.safeParse(badDiff).success,
+        directDiffRes.success,
         "DateDiffValidationSchema should reject invalid input",
       ).toBe(false);
+      if (!directDiffRes.success) {
+        expect(directDiffRes.error.message).not.toMatch(/received symbol/i);
+      }
+
+      const cmDiffRes = DateDiffCodeModeValidationSchema.safeParse(badDiff);
       expect(
-        DateDiffCodeModeValidationSchema.safeParse(badDiff).success,
+        cmDiffRes.success,
         "DateDiffCodeModeValidationSchema should reject invalid input",
       ).toBe(false);
+      if (!cmDiffRes.success) {
+        expect(cmDiffRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
     for (const badVer of [
+      null,
+      undefined,
       {},
       { table: "" },
       { table: "   " },
@@ -804,42 +922,105 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
       { collection: "events" },
       new Date(),
       /events/,
+      new Error("boom"),
+      new URL("https://example.com"),
       new CustomInput(),
       new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(4),
       new Set(["events"]),
       ["events"],
       dirtyMap,
       { table: dirtySet },
       { table: dirtyArray },
+      { table: sparseArr },
       protoObj,
+      ctorOwnObj,
+      prototypeOwnObj,
       symObj,
+      cyclicVer,
     ]) {
+      const directVerRes = EnableVersioningValidationSchema.safeParse(badVer);
       expect(
-        EnableVersioningValidationSchema.safeParse(badVer).success,
+        directVerRes.success,
         "EnableVersioningValidationSchema should reject invalid input",
       ).toBe(false);
+      if (!directVerRes.success) {
+        expect(directVerRes.error.message).not.toMatch(/received symbol/i);
+      }
+
+      const cmVerRes =
+        EnableVersioningCodeModeValidationSchema.safeParse(badVer);
       expect(
-        EnableVersioningCodeModeValidationSchema.safeParse(badVer).success,
+        cmVerRes.success,
         "EnableVersioningCodeModeValidationSchema should reject invalid input",
       ).toBe(false);
+      if (!cmVerRes.success) {
+        expect(cmVerRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
-    expect(
-      DateDiffSchema.safeParse({
+    for (const regBadDiff of [
+      {
         table: "events",
         column1: "end_ts",
         column2: "start_ts",
         unit: "days",
         bogusParam: 123,
-      }).success,
-    ).toBe(false);
-
-    expect(
-      EnableVersioningSchema.safeParse({
+      },
+      {
         table: "events",
-        bogusParam: 123,
-      }).success,
-    ).toBe(false);
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        selectColumns: sparseArr,
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        conditions: '{"__proto__":{}}',
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        conditions: Symbol("secret"),
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        conditions: [{ column: "id", operator: "IN", value: sparseArr }],
+      },
+      protoObj,
+      ctorOwnObj,
+      prototypeOwnObj,
+      new URL("https://example.com"),
+    ]) {
+      const regRes = DateDiffSchema.safeParse(regBadDiff);
+      expect(regRes.success).toBe(false);
+      if (!regRes.success) {
+        expect(regRes.error.message).not.toMatch(/received symbol/i);
+      }
+    }
+
+    for (const regBadVer of [
+      { table: "events", bogusParam: 123 },
+      protoObj,
+      ctorOwnObj,
+      prototypeOwnObj,
+      new URL("https://example.com"),
+    ]) {
+      const regRes = EnableVersioningSchema.safeParse(regBadVer);
+      expect(regRes.success).toBe(false);
+      if (!regRes.success) {
+        expect(regRes.error.message).not.toMatch(/received symbol/i);
+      }
+    }
   });
 });
 
@@ -972,6 +1153,36 @@ for (const backend of ["native", "wasm"] as const) {
           expect(diffEmpty["success"]).toBe(false);
           expect(diffEmpty["code"]).toBe("VALIDATION_ERROR");
           expect(diffEmpty["recoverable"]).toBe(false);
+
+          const diffProtoFilter = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_date_diff",
+              arguments: {
+                table: "events",
+                column1: "end_ts",
+                column2: "start_ts",
+                unit: "days",
+                filter: '{"__proto__":{}}',
+              },
+            }),
+          );
+          expect(diffProtoFilter["success"]).toBe(false);
+          expect(diffProtoFilter["code"]).toBe("VALIDATION_ERROR");
+          expect(diffProtoFilter["recoverable"]).toBe(false);
+          expect(JSON.stringify(diffProtoFilter)).not.toMatch(/received symbol/i);
+
+          const diffProtoCond = await client.callTool({
+            name: "sqlite_date_diff",
+            arguments: {
+              table: "events",
+              column1: "end_ts",
+              column2: "start_ts",
+              unit: "days",
+              conditions: '{"__proto__":{}}',
+            },
+          });
+          expect(diffProtoCond.isError).toBe(true);
+          expect(JSON.stringify(diffProtoCond)).not.toMatch(/received symbol/i);
 
           const diffBlankCol = parseToolResponse(
             await client.callTool({
@@ -1311,10 +1522,39 @@ for (const backend of ["native", "wasm"] as const) {
             scopes: ["read", "write", "admin"],
           } as never;
 
+          const sparseDirectArr: unknown[] = [];
+          sparseDirectArr[1] = "id";
+          const ctorDirectOwn: Record<string, unknown> = {
+            table: "events",
+            column1: "end_ts",
+            column2: "start_ts",
+            unit: "days",
+          };
+          Object.defineProperty(ctorDirectOwn, "constructor", {
+            value: "evil",
+            enumerable: true,
+          });
+          const prototypeDirectOwn: Record<string, unknown> = {
+            table: "events",
+            column1: "end_ts",
+            column2: "start_ts",
+            unit: "days",
+          };
+          Object.defineProperty(prototypeDirectOwn, "prototype", {
+            value: { polluted: true },
+            enumerable: true,
+          });
           const directInputs: unknown[] = [
+            null,
             new Date(),
+            new URL("https://example.com"),
+            new Int32Array([1, 2]),
+            new Set(["events"]),
             { [Symbol("x")]: 1, table: "events" },
             JSON.parse('{"__proto__":{"polluted":true},"table":"events"}'),
+            ctorDirectOwn,
+            prototypeDirectOwn,
+            { table: sparseDirectArr },
             { table: "events", bogusParam: 1 },
           ];
           for (const badRaw of directInputs) {
@@ -1324,6 +1564,9 @@ for (const backend of ["native", "wasm"] as const) {
             >;
             expect(dRes["success"]).toBe(false);
             expect(dRes["code"]).toBe("VALIDATION_ERROR");
+            expect(dRes["category"]).toBe("validation");
+            expect(dRes["recoverable"]).toBe(false);
+            expect(JSON.stringify(dRes)).not.toMatch(/received symbol/i);
 
             const vRes = (await verHandler?.(badRaw, ctx)) as Record<
               string,
@@ -1331,7 +1574,81 @@ for (const backend of ["native", "wasm"] as const) {
             >;
             expect(vRes["success"]).toBe(false);
             expect(vRes["code"]).toBe("VALIDATION_ERROR");
+            expect(vRes["category"]).toBe("validation");
+            expect(vRes["recoverable"]).toBe(false);
             expect(vRes["sql"]).toBe("");
+            expect(JSON.stringify(vRes)).not.toMatch(/received symbol/i);
+          }
+
+          for (const badDiffOnly of [
+            {
+              table: "events",
+              column1: "end_ts",
+              column2: "start_ts",
+              unit: "days",
+              conditions: new Date(),
+            },
+            {
+              table: "events",
+              column1: "end_ts",
+              column2: "start_ts",
+              unit: "days",
+              filter: '{"__proto__":{}}',
+            },
+            {
+              table: "events",
+              column1: "end_ts",
+              column2: "start_ts",
+              unit: "days",
+              selectColumns: sparseDirectArr,
+            },
+            {
+              table: "events",
+              column1: "end_ts",
+              column2: "start_ts",
+              unit: "days",
+              conditions: [{ column: "id", operator: "IN", value: sparseDirectArr }],
+            },
+          ]) {
+            const dOnlyRes = (await diffHandler?.(badDiffOnly, ctx)) as Record<
+              string,
+              unknown
+            >;
+            expect(dOnlyRes["success"]).toBe(false);
+            expect(dOnlyRes["code"]).toBe("VALIDATION_ERROR");
+            expect(JSON.stringify(dOnlyRes)).not.toMatch(/received symbol/i);
+          }
+
+          const cmCtx = {
+            timestamp: new Date(),
+            requestId: "test-cm-req",
+            scopes: ["read", "write", "admin"],
+            isCodeMode: true,
+          } as never;
+          for (const badCmRaw of [
+            null,
+            new Date(),
+            new URL("https://example.com"),
+            new Int32Array([1, 2]),
+            ctorDirectOwn,
+            prototypeDirectOwn,
+          ]) {
+            const cmDiffErr = (await diffHandler?.(badCmRaw, cmCtx)) as Record<
+              string,
+              unknown
+            >;
+            expect(cmDiffErr["success"]).toBe(false);
+            expect(cmDiffErr["code"]).toBe("VALIDATION_ERROR");
+            expect(JSON.stringify(cmDiffErr)).not.toMatch(/received symbol/i);
+
+            const cmVerErr = (await verHandler?.(badCmRaw, cmCtx)) as Record<
+              string,
+              unknown
+            >;
+            expect(cmVerErr["success"]).toBe(false);
+            expect(cmVerErr["code"]).toBe("VALIDATION_ERROR");
+            expect(cmVerErr["sql"]).toBe("");
+            expect(JSON.stringify(cmVerErr)).not.toMatch(/received symbol/i);
           }
 
           // 4. Code Mode parity (positional, swapped schema/table, unit aliases, CSV/JSON strings)
