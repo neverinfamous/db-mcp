@@ -638,6 +638,20 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
         "__proto__",
         { value: { extra: 1 }, enumerable: true },
       );
+      const constructorPayload = Object.defineProperty(
+        { statements: ["SELECT 1"] },
+        "constructor",
+        { value: { extra: 1 }, enumerable: true },
+      );
+      const prototypePayload = Object.defineProperty(
+        { statements: ["SELECT 1"] },
+        "prototype",
+        { value: { extra: 1 }, enumerable: true },
+      );
+      const cyclicPayload: Record<string, unknown> = { statements: ["SELECT 1"] };
+      cyclicPayload["self"] = cyclicPayload;
+      const sparseArray = new Array<string>(2);
+      sparseArray[1] = "SELECT 1";
 
       for (const badInput of [
         new Date(),
@@ -651,27 +665,42 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
         dirtyMap,
         { statements: ["SELECT 1"], [Symbol("x")]: 1 },
         { statements: [new Date()] },
+        { statements: sparseArray },
+        sparseArray,
         { statements: ["SELECT 1"], extra: undefined },
         new Map([[Symbol("x"), ["SELECT 1"]]]),
         new Map([[{}, ["SELECT 1"]]]),
         new Map([["__proto__", {}]]),
+        new Map([["constructor", {}]]),
+        new Map([["prototype", {}]]),
         new Map<string, unknown>([
           ["statements", ["SELECT 1"]],
           ["extra", undefined],
         ]),
         protoPayload,
+        constructorPayload,
+        prototypePayload,
+        cyclicPayload,
       ]) {
-        expect(() => ExecuteInTransactionValidationSchema.parse(badInput)).toThrow();
-        expect(() =>
-          ExecuteInTransactionCodeModeValidationSchema.parse(badInput),
-        ).toThrow();
-        await expect(api.transactions.execute(badInput)).resolves.toMatchObject({
+        const directParsed = ExecuteInTransactionValidationSchema.safeParse(badInput);
+        expect(directParsed.success).toBe(false);
+        if (!directParsed.success) {
+          expect(directParsed.error.issues[0]?.message ?? "").not.toMatch(/received symbol/i);
+        }
+        const cmParsed = ExecuteInTransactionCodeModeValidationSchema.safeParse(badInput);
+        expect(cmParsed.success).toBe(false);
+        if (!cmParsed.success) {
+          expect(cmParsed.error.issues[0]?.message ?? "").not.toMatch(/received symbol/i);
+        }
+        const apiRes = (await api.transactions.execute(badInput)) as Record<string, unknown>;
+        expect(apiRes).toMatchObject({
           success: false,
           code: "VALIDATION_ERROR",
           category: "validation",
           statementsExecuted: 0,
           results: [],
         });
+        expect(String(apiRes["error"] ?? "")).not.toMatch(/received symbol/i);
       }
 
       // Direct MCP rejects Code Mode containers, positional inputs, JSON strings, and boolean coercions
@@ -700,16 +729,20 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
         { statements: ["SELECT 1"], rollbackOnError: "   ", atomic: false },
         { statements: ["SELECT 1"], extra: undefined },
       ]) {
-        expect(
-          ExecuteInTransactionValidationSchema.safeParse(directRejected).success,
-        ).toBe(false);
-        expect(await execTool.handler(directRejected, directCtx)).toMatchObject({
+        const directParsed = ExecuteInTransactionValidationSchema.safeParse(directRejected);
+        expect(directParsed.success).toBe(false);
+        if (!directParsed.success) {
+          expect(directParsed.error.issues[0]?.message ?? "").not.toMatch(/received symbol/i);
+        }
+        const directRes = (await execTool.handler(directRejected, directCtx)) as Record<string, unknown>;
+        expect(directRes).toMatchObject({
           success: false,
           code: "VALIDATION_ERROR",
           category: "validation",
           statementsExecuted: 0,
           results: [],
         });
+        expect(String(directRes["error"] ?? "")).not.toMatch(/received symbol/i);
       }
 
       // Multi-arg Code Mode must also preserve and reject non-plain / dirty args

@@ -28,6 +28,7 @@ import {
 } from "../../../codemode/normalization/groups/transactions.js";
 import { unquoteIdentifier } from "../../../utils/identifiers.js";
 import { isPlainZeroArgObject, isRecord } from "../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../utils/zod-helpers.js";
 import {
   clonePlainRecord,
   defineOwnProp,
@@ -321,15 +322,19 @@ export const preprocessCodeModeExecuteTransactionInput = (
   return unwrapped;
 };
 
-export const ExecuteInTransactionValidationSchema = z.preprocess(
-  preprocessDirectExecuteTransactionInput,
-  ExecuteInTransactionDirectPostPreprocessSchema,
-);
+export const ExecuteInTransactionValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessDirectExecuteTransactionInput,
+    INVALID_TX_INPUT,
+    ExecuteInTransactionDirectPostPreprocessSchema,
+  );
 
-export const ExecuteInTransactionCodeModeValidationSchema = z.preprocess(
-  preprocessCodeModeExecuteTransactionInput,
-  ExecuteInTransactionPostPreprocessSchema,
-);
+export const ExecuteInTransactionCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessCodeModeExecuteTransactionInput,
+    INVALID_TX_INPUT,
+    ExecuteInTransactionPostPreprocessSchema,
+  );
 
 export type ExecuteInTransactionInput = z.infer<
   typeof ExecuteInTransactionSchema
