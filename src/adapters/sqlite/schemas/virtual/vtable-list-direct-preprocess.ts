@@ -8,7 +8,9 @@
  */
 
 import { z } from "zod";
+import { isDisallowedAdminPrimitive } from "../admin/admin-input-guards.js";
 import { preprocessDirectPlainAliasRecord } from "../admin/backup-analyze-direct-preprocess.js";
+import { INVALID_ADMIN_INPUT } from "../admin/backup-analyze-preprocess.js";
 
 const LIST_VTABLE_DIRECT_PATTERN_ALIAS_MAP: Record<string, string> = {
   filter: "pattern",
@@ -96,6 +98,9 @@ export const listVtableDirectSchemaField = z
  * `snake_case` keys, and resolves documented registration aliases literally.
  */
 export function preprocessListVirtualTablesDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   return preprocessDirectPlainAliasRecord(
     rawVal,
     LIST_VTABLE_DIRECT_KEYS,

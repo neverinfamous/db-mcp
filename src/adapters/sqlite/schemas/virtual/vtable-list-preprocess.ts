@@ -4,7 +4,12 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
+import {
+  hasDirtyAdminValue,
+  isDisallowedAdminPrimitive,
+} from "../admin/admin-input-guards.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,
@@ -72,20 +77,24 @@ const LIST_VTABLE_ALIAS_MAP = {
   alias: "schema",
 } as const;
 
-export const listVtablePatternField = z.preprocess(
+export const listVtablePatternField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, false),
+  INVALID_ADMIN_INPUT,
   z.string().max(1000, "Pattern is too long").optional(),
-);
+  "Invalid pattern: expected a string",
+).optional();
 
-export const listVtableValidatedSchemaField = z.preprocess(
+export const listVtableValidatedSchemaField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Schema name cannot be empty")
     .max(100, "Schema name exceeds maximum allowed length of 100 characters")
     .optional(),
-);
+  "Invalid schema name: expected a non-empty string",
+).optional();
 
 const cleanVtableStr = (val: unknown): string =>
   typeof val === "string"
@@ -165,11 +174,17 @@ const unwrapListVtableContainer = (rawVal: unknown): unknown => {
 
 /** Normalize positional/container inputs, nullish fields, and pattern/schema aliases for `sqlite_list_virtual_tables`. */
 export const preprocessListVirtualTablesInput = (rawVal: unknown): unknown => {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === undefined) {
     return {};
   }
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
+  }
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true, false)) {
+    return INVALID_ADMIN_INPUT;
   }
   const candidate = unwrapListVtableContainer(rawVal);
   if (!isRecord(candidate)) {

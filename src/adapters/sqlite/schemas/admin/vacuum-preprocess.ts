@@ -4,7 +4,12 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
+import {
+  hasDirtyAdminValue,
+  isDisallowedAdminPrimitive,
+} from "./admin-input-guards.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,
@@ -35,19 +40,23 @@ const VACUUM_OPTIONAL_KEYS = [
   "analyze",
 ] as const;
 
-export const vacuumSchemaField = z.preprocess(
+export const vacuumSchemaField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Schema cannot be empty")
     .max(100, "Schema name exceeds maximum allowed length of 100 characters"),
+  "Invalid schema name: expected a non-empty string",
 );
 
-export const VacuumAnalyzeField = z.preprocess(
+export const VacuumAnalyzeField = buildValidatedPreprocessSchema(
   coerceOptimizeBoolean,
+  INVALID_ADMIN_INPUT,
   z.boolean().optional().default(true),
-);
+  "Invalid analyze value: expected a boolean",
+).default(true);
 
 const isSafeScalarOrCollection = (val: unknown): boolean =>
   typeof val !== "object" ||
@@ -111,11 +120,17 @@ const unwrapVacuumContainer = (rawVal: unknown): unknown => {
 
 /** Normalize positional/container inputs, nullish fields, and blank schema aliases for `sqlite_vacuum`. */
 export const preprocessVacuumInput = (rawVal: unknown): unknown => {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === undefined) {
     return {};
   }
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
+  }
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true, true)) {
+    return INVALID_ADMIN_INPUT;
   }
   const candidate = unwrapVacuumContainer(rawVal);
   if (!isRecord(candidate)) {

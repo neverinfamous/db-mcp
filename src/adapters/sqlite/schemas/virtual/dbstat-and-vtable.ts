@@ -273,8 +273,9 @@ export const ListVirtualTablesDirectPostPreprocessSchema = z
   .superRefine(rejectBlankVtablePatternOverride);
 
 /** Direct MCP handler validation schema for `sqlite_list_virtual_tables`. */
-export const ListVirtualTablesValidationSchema = z.preprocess(
+export const ListVirtualTablesValidationSchema = buildValidatedPreprocessSchema(
   preprocessListVirtualTablesDirectInput,
+  INVALID_ADMIN_INPUT,
   ListVirtualTablesDirectPostPreprocessSchema,
 );
 
@@ -304,10 +305,12 @@ export const ListVirtualTablesPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_list_virtual_tables`. */
-export const ListVirtualTablesCodeModeValidationSchema = z.preprocess(
-  preprocessListVirtualTablesInput,
-  ListVirtualTablesPostPreprocessSchema,
-);
+export const ListVirtualTablesCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessListVirtualTablesInput,
+    INVALID_ADMIN_INPUT,
+    ListVirtualTablesPostPreprocessSchema,
+  );
 
 export type DbStatInput = z.infer<typeof DbStatValidationSchema>;
 export type VacuumIntoInput = z.infer<typeof VacuumIntoSchema>;

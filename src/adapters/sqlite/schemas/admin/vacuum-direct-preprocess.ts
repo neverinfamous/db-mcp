@@ -7,7 +7,9 @@
  * semantics and documented registration aliases.
  */
 
+import { isDisallowedAdminPrimitive } from "./admin-input-guards.js";
 import { preprocessDirectPlainAliasRecord } from "./backup-analyze-direct-preprocess.js";
+import { INVALID_ADMIN_INPUT } from "./backup-analyze-preprocess.js";
 
 const VACUUM_DIRECT_SCH_ALIAS_MAP: Record<string, string> = {
   database: "schema",
@@ -33,6 +35,9 @@ const VACUUM_DIRECT_GROUPS = [
  * documented aliases literally without boolean/string/BigInt coercions.
  */
 export function preprocessVacuumDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   return preprocessDirectPlainAliasRecord(
     rawVal,
     VACUUM_DIRECT_KEYS,

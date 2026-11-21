@@ -334,16 +334,30 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       }),
     ];
     for (const bad of badInputs) {
-      expect(VacuumValidationSchema.safeParse(bad).success).toBe(false);
-      expect(VacuumCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+      const directRes = VacuumValidationSchema.safeParse(bad);
+      expect(directRes.success).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmRes = VacuumCodeModeValidationSchema.safeParse(bad);
+      expect(cmRes.success).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
     const cyclicVac: Record<string, unknown> = { schema: "main" };
     cyclicVac["self"] = cyclicVac;
-    expect(VacuumValidationSchema.safeParse(cyclicVac).success).toBe(false);
-    expect(VacuumCodeModeValidationSchema.safeParse(cyclicVac).success).toBe(
-      false,
-    );
+    const directCyclic = VacuumValidationSchema.safeParse(cyclicVac);
+    expect(directCyclic.success).toBe(false);
+    if (!directCyclic.success) {
+      expect(directCyclic.error.message).not.toMatch(/received symbol/i);
+    }
+    const cmCyclic = VacuumCodeModeValidationSchema.safeParse(cyclicVac);
+    expect(cmCyclic.success).toBe(false);
+    if (!cmCyclic.success) {
+      expect(cmCyclic.error.message).not.toMatch(/received symbol/i);
+    }
   });
 
   it("validates Direct MCP literally and preserves Code Mode aliases/containers in ListVirtualTables schemas", () => {
@@ -507,22 +521,31 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       }),
     ];
     for (const bad of badInputs) {
-      expect(ListVirtualTablesValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
-      expect(
-        ListVirtualTablesCodeModeValidationSchema.safeParse(bad).success,
-      ).toBe(false);
+      const directRes = ListVirtualTablesValidationSchema.safeParse(bad);
+      expect(directRes.success).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmRes = ListVirtualTablesCodeModeValidationSchema.safeParse(bad);
+      expect(cmRes.success).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
     const cyclicVt: Record<string, unknown> = { pattern: "test_%" };
     cyclicVt["self"] = cyclicVt;
-    expect(ListVirtualTablesValidationSchema.safeParse(cyclicVt).success).toBe(
-      false,
-    );
-    expect(
-      ListVirtualTablesCodeModeValidationSchema.safeParse(cyclicVt).success,
-    ).toBe(false);
+    const directCyclic = ListVirtualTablesValidationSchema.safeParse(cyclicVt);
+    expect(directCyclic.success).toBe(false);
+    if (!directCyclic.success) {
+      expect(directCyclic.error.message).not.toMatch(/received symbol/i);
+    }
+    const cmCyclic =
+      ListVirtualTablesCodeModeValidationSchema.safeParse(cyclicVt);
+    expect(cmCyclic.success).toBe(false);
+    if (!cmCyclic.success) {
+      expect(cmCyclic.error.message).not.toMatch(/received symbol/i);
+    }
   });
 });
 
@@ -1124,5 +1147,238 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
     })) as Record<string, unknown>;
     expect(vtAux["success"]).toBe(true);
     expect(vtAux["count"]).toBe(1);
+  });
+
+  it("rejects non-plain prototypes, dirty/sparse containers, Symbol/__proto__/constructor/prototype, disallowed primitives, and cycles without leaking 'received symbol' across Direct, Code Mode, and Native+WASM handlers", async () => {
+    if (nativeAdapter === undefined || wasmAdapter === undefined) {
+      throw new Error("Expected initialized nativeAdapter and wasmAdapter");
+    }
+
+    const makeNonEnumPropObj = (
+      prop: string,
+      base: Record<string, unknown>,
+    ): Record<string, unknown> =>
+      Object.defineProperty({ ...base }, prop, {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+
+    const nonEnumSymbolVac = { schema: "main" };
+    Object.defineProperty(nonEnumSymbolVac, Symbol("hidden"), {
+      value: "polluted",
+      enumerable: false,
+    });
+    const nonEnumSymbolVt = { pattern: "test_%" };
+    Object.defineProperty(nonEnumSymbolVt, Symbol("hidden"), {
+      value: "polluted",
+      enumerable: false,
+    });
+
+    const nonEnumCtorArr = Object.defineProperty(["main"], "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorSet = Object.defineProperty(
+      new Set(["main"]),
+      "constructor",
+      {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      },
+    );
+    const nonEnumCtorMap = Object.defineProperty(
+      new Map([["schema", "main"]]),
+      "constructor",
+      {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      },
+    );
+
+    const sparseSingleArray: unknown[] = [];
+    sparseSingleArray.length = 1;
+    const sparseStrArray: unknown[] = [];
+    sparseStrArray[2] = "main";
+
+    const cyclicObjVac: Record<string, unknown> = { schema: "main" };
+    cyclicObjVac["self"] = cyclicObjVac;
+    const cyclicObjVt: Record<string, unknown> = { pattern: "test_%" };
+    cyclicObjVt["self"] = cyclicObjVt;
+    const cyclicArray: unknown[] = [];
+    cyclicArray.push(cyclicArray);
+    const cyclicSet = new Set<unknown>();
+    cyclicSet.add(cyclicSet);
+    const cyclicMap = new Map<string, unknown>();
+    cyclicMap.set("schema", cyclicMap);
+
+    const sharedBadInputs: unknown[] = [
+      null,
+      42,
+      "main",
+      true,
+      Symbol("bad"),
+      () => ({}),
+      42n,
+      sparseSingleArray,
+      sparseStrArray,
+      new Date(),
+      /main/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new DataView(new ArrayBuffer(8)),
+      new ArrayBuffer(8),
+      new CustomBox(),
+      Object.create({ schema: "main" }),
+      nonEnumCtorArr,
+      nonEnumCtorSet,
+      nonEnumCtorMap,
+      cyclicArray,
+      cyclicSet,
+      cyclicMap,
+      new Map([
+        ["schema", "main"],
+        ["constructor", "polluted"],
+      ]),
+      new Map([
+        ["schema", "main"],
+        ["prototype", "polluted"],
+      ]),
+      new Map([
+        ["schema", "main"],
+        ["__proto__", "polluted"],
+      ]),
+      { [Symbol("extra")]: "main" },
+      { schema: cyclicArray },
+      { schema: sparseStrArray },
+      { schema: Symbol("bad") },
+      { schema: () => "main" },
+      { schema: new Uint8Array([1]) },
+      { schema: new URL("https://example.com") },
+      { schema: nonEnumCtorArr },
+      { schema: nonEnumCtorSet },
+    ];
+
+    const vacBadInputs: unknown[] = [
+      ...sharedBadInputs,
+      makeOwnProtoObject({ schema: "main" }),
+      makeNonEnumPropObj("__proto__", { schema: "main" }),
+      makeNonEnumPropObj("constructor", { schema: "main" }),
+      makeNonEnumPropObj("prototype", { schema: "main" }),
+      nonEnumSymbolVac,
+      cyclicObjVac,
+      { analyze: { nested: true } },
+      { analyze: new Date() },
+      { analyze: Symbol("bad") },
+      { analyze: () => true },
+      { analyze: cyclicObjVac },
+      { schema: "main", extra: () => "fn" },
+      { schema: "main", extra: Symbol("bad") },
+    ];
+
+    const vtBadInputs: unknown[] = [
+      ...sharedBadInputs,
+      makeOwnProtoObject({ pattern: "test_%" }),
+      makeNonEnumPropObj("__proto__", { pattern: "test_%" }),
+      makeNonEnumPropObj("constructor", { pattern: "test_%" }),
+      makeNonEnumPropObj("prototype", { pattern: "test_%" }),
+      nonEnumSymbolVt,
+      cyclicObjVt,
+      { pattern: cyclicArray },
+      { pattern: sparseStrArray },
+      { pattern: Symbol("bad") },
+      { pattern: () => "test_%" },
+      { pattern: 42n },
+      { pattern: new Uint8Array([1]) },
+      { pattern: new Date() },
+      { pattern: "test_%", extra: () => "fn" },
+      { pattern: "test_%", extra: Symbol("bad") },
+    ];
+
+    const nativeTools = nativeAdapter.getToolDefinitions();
+    const wasmTools = wasmAdapter.getToolDefinitions();
+    const nativeVac = nativeTools.find((t) => t.name === "sqlite_vacuum");
+    const wasmVac = wasmTools.find((t) => t.name === "sqlite_vacuum");
+    const nativeVt = nativeTools.find(
+      (t) => t.name === "sqlite_list_virtual_tables",
+    );
+    const wasmVt = wasmTools.find(
+      (t) => t.name === "sqlite_list_virtual_tables",
+    );
+    expect(nativeVac).toBeDefined();
+    expect(wasmVac).toBeDefined();
+    expect(nativeVt).toBeDefined();
+    expect(wasmVt).toBeDefined();
+
+    const directCtx = {
+      timestamp: new Date(),
+      requestId: "hygiene-part7-direct",
+    };
+    const cmCtx = {
+      timestamp: new Date(),
+      requestId: "hygiene-part7-cm",
+      isCodeMode: true,
+    };
+
+    for (const bad of vacBadInputs) {
+      const dParsed = VacuumValidationSchema.safeParse(bad);
+      expect(dParsed.success).toBe(false);
+      if (!dParsed.success) {
+        expect(dParsed.error.message).not.toMatch(/received symbol/i);
+      }
+      const cParsed = VacuumCodeModeValidationSchema.safeParse(bad);
+      expect(cParsed.success).toBe(false);
+      if (!cParsed.success) {
+        expect(cParsed.error.message).not.toMatch(/received symbol/i);
+      }
+      for (const tool of [nativeVac, wasmVac]) {
+        for (const ctx of [directCtx, cmCtx]) {
+          const res = (await tool?.handler(bad, ctx as never)) as Record<
+            string,
+            unknown
+          >;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["category"]).toBe("validation");
+          expect(res["recoverable"]).toBe(false);
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    for (const bad of vtBadInputs) {
+      const dParsed = ListVirtualTablesValidationSchema.safeParse(bad);
+      expect(dParsed.success).toBe(false);
+      if (!dParsed.success) {
+        expect(dParsed.error.message).not.toMatch(/received symbol/i);
+      }
+      const cParsed = ListVirtualTablesCodeModeValidationSchema.safeParse(bad);
+      expect(cParsed.success).toBe(false);
+      if (!cParsed.success) {
+        expect(cParsed.error.message).not.toMatch(/received symbol/i);
+      }
+      for (const tool of [nativeVt, wasmVt]) {
+        for (const ctx of [directCtx, cmCtx]) {
+          const res = (await tool?.handler(bad, ctx as never)) as Record<
+            string,
+            unknown
+          >;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["category"]).toBe("validation");
+          expect(res["recoverable"]).toBe(false);
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+        }
+      }
+    }
   });
 });

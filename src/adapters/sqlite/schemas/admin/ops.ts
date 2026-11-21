@@ -221,8 +221,9 @@ export const VacuumDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_vacuum`. */
-export const VacuumValidationSchema = z.preprocess(
+export const VacuumValidationSchema = buildValidatedPreprocessSchema(
   preprocessVacuumDirectInput,
+  INVALID_ADMIN_INPUT,
   VacuumDirectPostPreprocessSchema,
 );
 
@@ -241,8 +242,9 @@ export const VacuumPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_vacuum`. */
-export const VacuumCodeModeValidationSchema = z.preprocess(
+export const VacuumCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessVacuumInput,
+  INVALID_ADMIN_INPUT,
   VacuumPostPreprocessSchema,
 );
 
