@@ -8,6 +8,7 @@ import { resolveAliasesMoved } from "../../types.js";
 import { isMapInstance, isVectorLikeValue } from "./helpers-coercion.js";
 import {
   INVALID_VECTOR_INPUT,
+  hasBlankCanonicalOverride,
   hasInvalidVectorInputValue,
   isVectorSetInstance,
   isVectorTypedArrayOrBinary,
@@ -48,8 +49,41 @@ const DISTANCE_CONSUMED_SLOT_KEYS: ReadonlySet<string> = new Set([
   "extraOptions",
 ]);
 
+const UNSAFE_DISTANCE_MAP_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+const CANONICAL_ARRAY_DISTANCE_KEYS = ["vector1", "vector2", "vectors"] as const;
+
+const hasBlankOrEmptyCanonicalDistanceOverride = (val: unknown): boolean => {
+  if (hasBlankCanonicalOverride(val, VECTOR_DISTANCE_ALIASES)) {
+    return true;
+  }
+  if (!isPlainZeroArgObject(val)) {
+    return false;
+  }
+  for (const canonical of CANONICAL_ARRAY_DISTANCE_KEYS) {
+    if (
+      canonical in val &&
+      Array.isArray(val[canonical]) &&
+      val[canonical].length === 0
+    ) {
+      const hasAliasForCanonical = Object.entries(VECTOR_DISTANCE_ALIASES).some(
+        ([alias, target]) =>
+          target === canonical && alias in val && val[alias] !== undefined,
+      );
+      if (hasAliasForCanonical) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
 /**
- * Recursively reject Map instances with non-string or `__proto__` keys inside
+ * Recursively reject Map instances with non-string or unsafe prototype keys inside
  * raw or partially normalized distance inputs.
  */
 export const hasInvalidDistanceMapKeys = (val: unknown): boolean => {
@@ -69,7 +103,7 @@ export const hasInvalidDistanceMapKeys = (val: unknown): boolean => {
   }
   if (isMapInstance(val)) {
     for (const [k, v] of val as Iterable<[unknown, unknown]>) {
-      if (typeof k !== "string" || k === "__proto__") {
+      if (typeof k !== "string" || UNSAFE_DISTANCE_MAP_KEYS.has(k)) {
         return true;
       }
       if (hasInvalidDistanceMapKeys(v)) {
@@ -215,6 +249,9 @@ export const normalizeVectorDistanceInput = (
   const rawObj: Record<string, unknown> = Object.fromEntries(
     Object.entries(rootVal),
   );
+  if (hasBlankOrEmptyCanonicalDistanceOverride(rawObj)) {
+    return INVALID_VECTOR_INPUT;
+  }
   if (
     isCodeMode &&
     isMetricLikeValue(rawObj["vector1"]) &&

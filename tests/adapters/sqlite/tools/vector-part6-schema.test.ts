@@ -746,4 +746,106 @@ describe("Vector Part 6 (sqlite_vector_distance) Dual Schema, 11-Tool Sweep & Do
       distance: 0,
     });
   });
+
+  it("rejects sentinel symbol leaks, cycles, sparse arrays, unsafe keys, and blank canonical overrides without falling back to aliases", async () => {
+    const cyclicObj: Record<string, unknown> = { vector2: [0, 1] };
+    cyclicObj["vector1"] = cyclicObj;
+
+    // eslint-disable-next-line no-sparse-arrays
+    const sparseArr: unknown[] = [1, , 3];
+
+    const ctorObj: Record<string, unknown> = {
+      vector1: [1, 0],
+      vector2: [0, 1],
+    };
+    Object.defineProperty(ctorObj, "constructor", {
+      value: "polluted",
+      enumerable: true,
+      configurable: true,
+    });
+
+    const prototypeObj: Record<string, unknown> = {
+      vector1: [1, 0],
+      vector2: [0, 1],
+    };
+    Object.defineProperty(prototypeObj, "prototype", {
+      value: "polluted",
+      enumerable: true,
+      configurable: true,
+    });
+
+    const sentinelRejectInputs: unknown[] = [
+      new Date(),
+      new CustomDistanceInput(),
+      Symbol("distance"),
+      cyclicObj,
+      { vector1: sparseArr, vector2: [1, 2, 3] },
+      ctorObj,
+      prototypeObj,
+      new Map<unknown, unknown>([
+        ["constructor", "polluted"],
+        ["vector1", [1, 0]],
+        ["vector2", [0, 1]],
+      ]),
+    ];
+
+    for (const invalidInput of sentinelRejectInputs) {
+      const directParse =
+        VectorDistanceDirectValidationSchema.safeParse(invalidInput);
+      expect(directParse.success).toBe(false);
+      if (!directParse.success) {
+        expect(directParse.error.message).not.toContain("received symbol");
+      }
+
+      const codeModeParse =
+        VectorDistanceValidationSchema.safeParse(invalidInput);
+      expect(codeModeParse.success).toBe(false);
+      if (!codeModeParse.success) {
+        expect(codeModeParse.error.message).not.toContain("received symbol");
+      }
+
+      const directRes = await callDirect("sqlite_vector_distance", invalidInput);
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(directRes["error"])).not.toContain("received symbol");
+    }
+
+    // Blank or empty canonical overrides must never fall back to aliases
+    const blankCanonicalInputs: Record<string, unknown>[] = [
+      { vector1: "", v1: [1, 0], vector2: [0, 1] },
+      { vector1: "   ", v1: [1, 0], vector2: [0, 1] },
+      { vector1: [], v1: [1, 0], vector2: [0, 1] },
+      { vector2: "", v2: [0, 1], vector1: [1, 0] },
+      { vector2: "   ", v2: [0, 1], vector1: [1, 0] },
+      { vector2: [], v2: [0, 1], vector1: [1, 0] },
+      { vectors: "", pair: [[1, 0], [0, 1]] },
+      { vectors: [], pair: [[1, 0], [0, 1]] },
+      { vector1: [1, 0], vector2: [0, 1], metric: "", distanceMetric: "euclidean" },
+      { vector1: [1, 0], vector2: [0, 1], metric: "   ", type: "euclidean" },
+    ];
+
+    const api = createSqliteApi(adapter.getToolDefinitions());
+    for (const blankInput of blankCanonicalInputs) {
+      const mcpRes = await callMcp("sqlite_vector_distance", blankInput);
+      expect(
+        mcpRes.parsed["success"],
+        `Expected MCP rejection for ${JSON.stringify(blankInput)}`,
+      ).toBe(false);
+      expect(mcpRes.parsed["code"]).toBe("VALIDATION_ERROR");
+      expect(String(mcpRes.parsed["error"])).not.toContain("received symbol");
+
+      const directRes = await callDirect("sqlite_vector_distance", blankInput);
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(directRes["error"])).not.toContain("received symbol");
+
+      const cmRes = (await api.vector.distance(blankInput)) as Record<
+        string,
+        unknown
+      >;
+      expect(cmRes["success"]).toBe(false);
+      expect(cmRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(cmRes["error"])).not.toContain("received symbol");
+    }
+  });
 });

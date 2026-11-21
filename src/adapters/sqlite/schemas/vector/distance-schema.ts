@@ -7,6 +7,7 @@
 
 import { z } from "zod";
 import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { coerceNumberArray } from "./helpers-coercion.js";
 import { normalizeVectorMetric } from "./helpers-id-meta.js";
 import {
@@ -245,8 +246,9 @@ const preprocessStrictVectorDistance = (
 function createVectorDistanceValidationSchema(
   isCodeMode: boolean,
 ): z.ZodType<z.infer<typeof VectorDistancePostPreprocessSchema>> {
-  return z.preprocess(
+  return buildValidatedPreprocessSchema(
     (val) => preprocessStrictVectorDistance(val, isCodeMode),
+    INVALID_VECTOR_INPUT,
     VectorDistancePostPreprocessSchema,
   );
 }
