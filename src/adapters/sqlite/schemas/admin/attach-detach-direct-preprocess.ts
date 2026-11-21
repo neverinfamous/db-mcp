@@ -9,7 +9,9 @@
  */
 
 import { z } from "zod";
+import { isDisallowedAdminPrimitive } from "./admin-input-guards.js";
 import { preprocessDirectPlainAliasRecord } from "./backup-analyze-direct-preprocess.js";
+import { INVALID_ADMIN_INPUT } from "./backup-analyze-preprocess.js";
 
 const ATTACH_DIRECT_PATH_ALIAS_MAP: Record<string, string> = {
   filePath: "filepath",
@@ -86,6 +88,9 @@ export const attachDetachDirectAliasField = z
  * container unwrapping.
  */
 export function preprocessAttachDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === undefined) {
     return rawVal;
   }
@@ -104,6 +109,9 @@ export function preprocessAttachDirectInput(rawVal: unknown): unknown {
  * overrides, and undocumented `filepath` keys, and resolves documented aliases literally.
  */
 export function preprocessDetachDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === undefined) {
     return rawVal;
   }

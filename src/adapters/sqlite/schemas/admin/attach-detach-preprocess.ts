@@ -14,8 +14,12 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
-import { hasDirtyAdminValue } from "./admin-input-guards.js";
+import {
+  hasDirtyAdminValue,
+  isDisallowedAdminPrimitive,
+} from "./admin-input-guards.js";
 import {
   copySafePlainRecord,
   extractSafeMapRecord,
@@ -79,40 +83,43 @@ const isSafeScalarOrContainer = (val: unknown): boolean =>
   isUnknownArray(val) ||
   isSetValue(val);
 
-export const attachPathFieldSchema = z.preprocess(
-  (rawVal) => {
-    const val = unwrapScalarFieldOrRejectObject(rawVal, false);
-    if (val === INVALID_ADMIN_INPUT) {
-      return INVALID_ADMIN_INPUT;
+const preprocessAttachPathField = (rawVal: unknown): unknown => {
+  const val = unwrapScalarFieldOrRejectObject(rawVal, false);
+  if (val === INVALID_ADMIN_INPUT) {
+    return INVALID_ADMIN_INPUT;
+  }
+  if (typeof val === "object" && val !== null) {
+    return INVALID_ADMIN_INPUT;
+  }
+  if (typeof val === "string") {
+    if (val === "") {
+      return "";
     }
-    if (typeof val === "object" && val !== null) {
-      return INVALID_ADMIN_INPUT;
+    const trimmed = val.trim();
+    if (trimmed === "") {
+      return " ";
     }
-    if (typeof val === "string") {
-      if (val === "") {
-        return "";
-      }
-      const trimmed = val.trim();
-      if (trimmed === "") {
-        return " ";
-      }
-      const unquoted = String(unwrapAdminPathQuotes(trimmed));
-      if (
-        unquoted === "" &&
-        (trimmed === '""' || trimmed === "''" || trimmed === "``")
-      ) {
-        return "";
-      }
-      if (unquoted === "") {
-        return " ";
-      }
-      if (unquoted.toLowerCase() === ":memory:") {
-        return ":memory:";
-      }
-      return unquoted;
+    const unquoted = String(unwrapAdminPathQuotes(trimmed));
+    if (
+      unquoted === "" &&
+      (trimmed === '""' || trimmed === "''" || trimmed === "``")
+    ) {
+      return "";
     }
-    return val;
-  },
+    if (unquoted === "") {
+      return " ";
+    }
+    if (unquoted.toLowerCase() === ":memory:") {
+      return ":memory:";
+    }
+    return unquoted;
+  }
+  return val;
+};
+
+export const attachPathFieldSchema = buildValidatedPreprocessSchema(
+  preprocessAttachPathField,
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .max(1024, "Path exceeds maximum allowed length of 1024 characters")
@@ -121,19 +128,23 @@ export const attachPathFieldSchema = z.preprocess(
       "Database filepath cannot be whitespace-only (use '' for an unnamed temporary database or ':memory:' for in-memory)",
     )
     .transform((s) => s.trim()),
+  "Invalid filepath: expected a string",
 );
 
-export const attachedAliasFieldSchema = z.preprocess(
-  (rawVal) => {
-    const val = unwrapScalarFieldOrRejectObject(rawVal, false);
-    if (val === INVALID_ADMIN_INPUT) {
-      return INVALID_ADMIN_INPUT;
-    }
-    if (typeof val === "object" && val !== null) {
-      return INVALID_ADMIN_INPUT;
-    }
-    return typeof val === "string" ? normalizeAliasCandidate(val) : val;
-  },
+const preprocessAttachedAliasField = (rawVal: unknown): unknown => {
+  const val = unwrapScalarFieldOrRejectObject(rawVal, false);
+  if (val === INVALID_ADMIN_INPUT) {
+    return INVALID_ADMIN_INPUT;
+  }
+  if (typeof val === "object" && val !== null) {
+    return INVALID_ADMIN_INPUT;
+  }
+  return typeof val === "string" ? normalizeAliasCandidate(val) : val;
+};
+
+export const attachedAliasFieldSchema = buildValidatedPreprocessSchema(
+  preprocessAttachedAliasField,
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
@@ -142,6 +153,7 @@ export const attachedAliasFieldSchema = z.preprocess(
       /^[a-zA-Z_]\w*$/,
       "Alias must start with a letter or underscore and contain only alphanumeric characters",
     ),
+  "Invalid alias: expected a non-empty string",
 );
 
 const normalizeQuotedEmptyAlias = (
@@ -311,6 +323,9 @@ const unwrapAttachDetachContainer = (
 
 /** Normalize containers, nullish fields, quotes, and aliases for `sqlite_attach_database`. */
 export const preprocessAttachDatabaseInput = (rawVal: unknown): unknown => {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }
@@ -331,6 +346,9 @@ export const preprocessAttachDatabaseInput = (rawVal: unknown): unknown => {
 
 /** Normalize containers, nullish fields, quotes, and aliases for `sqlite_detach_database`. */
 export const preprocessDetachDatabaseInput = (rawVal: unknown): unknown => {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }

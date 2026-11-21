@@ -297,8 +297,9 @@ export const AttachDatabaseDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_attach_database`. */
-export const AttachDatabaseValidationSchema = z.preprocess(
+export const AttachDatabaseValidationSchema = buildValidatedPreprocessSchema(
   preprocessAttachDirectInput,
+  INVALID_ADMIN_INPUT,
   AttachDatabaseDirectPostPreprocessSchema,
 );
 
@@ -323,10 +324,12 @@ export const AttachDatabasePostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_attach_database`. */
-export const AttachDatabaseCodeModeValidationSchema = z.preprocess(
-  preprocessAttachDatabaseInput,
-  AttachDatabasePostPreprocessSchema,
-);
+export const AttachDatabaseCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessAttachDatabaseInput,
+    INVALID_ADMIN_INPUT,
+    AttachDatabasePostPreprocessSchema,
+  );
 
 export const DetachDatabaseSchema = z
   .object({
@@ -353,8 +356,9 @@ export const DetachDatabaseDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_detach_database`. */
-export const DetachDatabaseValidationSchema = z.preprocess(
+export const DetachDatabaseValidationSchema = buildValidatedPreprocessSchema(
   preprocessDetachDirectInput,
+  INVALID_ADMIN_INPUT,
   DetachDatabaseDirectPostPreprocessSchema,
 );
 
@@ -370,10 +374,12 @@ export const DetachDatabasePostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_detach_database`. */
-export const DetachDatabaseCodeModeValidationSchema = z.preprocess(
-  preprocessDetachDatabaseInput,
-  DetachDatabasePostPreprocessSchema,
-);
+export const DetachDatabaseCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessDetachDatabaseInput,
+    INVALID_ADMIN_INPUT,
+    DetachDatabasePostPreprocessSchema,
+  );
 
 export const BackupOutputSchema = z.object({
   success: z.boolean(),

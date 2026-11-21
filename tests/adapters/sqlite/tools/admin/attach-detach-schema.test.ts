@@ -369,6 +369,8 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       ["alias", "cyc_map"],
     ]);
     cyclicMap.set("self", cyclicMap);
+    const sparseArray: unknown[] = [];
+    sparseArray[1] = ":memory:";
 
     const badAttachInputs: unknown[] = [
       null,
@@ -451,6 +453,13 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       [new Date(), "bad_date_item"],
       { filepath: makeDirtyArray([":memory:"]), alias: "bad_field_arr" },
       { filepath: { nested: ":memory:" }, alias: "bad_field_obj" },
+      { filepath: ":memory:", alias: { nested: "bad_alias_obj" } },
+      { filepath: ":memory:", alias: "ok", schema: { nested: "bad_schema_obj" } },
+      { filepath: [":memory:", "extra"], alias: "bad_multi_arr_fp" },
+      { filepath: ":memory:", alias: ["a", "b"] },
+      sparseArray,
+      { filepath: sparseArray, alias: "sparse_fp" },
+      { filepath: ":memory:", alias: sparseArray },
       { filepath: ":memory:", alias: makeDirtySet(["bad_alias_set"]) },
       { filepath: ":memory:", alias: 42 },
       { filepath: "   ", alias: "ws_path" },
@@ -476,25 +485,68 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
     const cmCtx = { ...directCtx, isCodeMode: true };
 
     for (const input of badAttachInputs) {
-      expect(() => AttachDatabaseValidationSchema.parse(input)).toThrow();
-      expect(() =>
-        AttachDatabaseCodeModeValidationSchema.parse(input),
-      ).toThrow();
+      const directSchemaRes = AttachDatabaseValidationSchema.safeParse(input);
+      expect(directSchemaRes.success).toBe(false);
+      if (!directSchemaRes.success) {
+        expect(directSchemaRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmSchemaRes =
+        AttachDatabaseCodeModeValidationSchema.safeParse(input);
+      expect(cmSchemaRes.success).toBe(false);
+      if (!cmSchemaRes.success) {
+        expect(cmSchemaRes.error.message).not.toMatch(/received symbol/i);
+      }
       if (attachToolDef) {
-        const directRes = await attachToolDef.handler(input, directCtx);
+        const directRes = (await attachToolDef.handler(
+          input,
+          directCtx,
+        )) as Record<string, unknown>;
         expect(directRes).toMatchObject({
           success: false,
           code: "VALIDATION_ERROR",
           category: "validation",
           recoverable: false,
         });
-        const cmRes = await attachToolDef.handler(input, cmCtx);
+        expect(String(directRes["error"] ?? "")).not.toMatch(
+          /received symbol/i,
+        );
+        const cmRes = (await attachToolDef.handler(input, cmCtx)) as Record<
+          string,
+          unknown
+        >;
         expect(cmRes).toMatchObject({
           success: false,
           code: "VALIDATION_ERROR",
           category: "validation",
           recoverable: false,
         });
+        expect(String(cmRes["error"] ?? "")).not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Direct field schemas in Code Mode post-preprocess must never leak "received symbol"
+    for (const badPost of [
+      { filepath: Symbol("sym_fp"), alias: "ok" },
+      { filepath: ":memory:", alias: Symbol("sym_alias") },
+      { filepath: { nested: ":memory:" }, alias: "ok" },
+      { filepath: ":memory:", alias: { nested: "ok" } },
+    ]) {
+      const postAttach = AttachDatabasePostPreprocessSchema.safeParse(badPost);
+      expect(postAttach.success).toBe(false);
+      if (!postAttach.success) {
+        expect(postAttach.error.message).not.toMatch(/received symbol/i);
+      }
+    }
+    for (const badPostDetach of [
+      { alias: Symbol("sym_alias") },
+      { alias: { nested: "ok" } },
+      { alias: "ok", schema: Symbol("sym_schema") },
+    ]) {
+      const postDetach =
+        DetachDatabasePostPreprocessSchema.safeParse(badPostDetach);
+      expect(postDetach.success).toBe(false);
+      if (!postDetach.success) {
+        expect(postDetach.error.message).not.toMatch(/received symbol/i);
       }
     }
 
@@ -568,6 +620,10 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       [":memory:", "a", new Date()],
       { alias: makeDirtyArray(["a"]) },
       { alias: { nested: "a" } },
+      { alias: "ok", schema: { nested: "b" } },
+      { alias: ["a", "b"] },
+      sparseArray,
+      { alias: sparseArray },
       { alias: "" },
       { alias: "123bad" },
       { filepath: ":memory:" },
@@ -575,25 +631,42 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
     ];
 
     for (const input of badDetachInputs) {
-      expect(() => DetachDatabaseValidationSchema.parse(input)).toThrow();
-      expect(() =>
-        DetachDatabaseCodeModeValidationSchema.parse(input),
-      ).toThrow();
+      const directSchemaRes = DetachDatabaseValidationSchema.safeParse(input);
+      expect(directSchemaRes.success).toBe(false);
+      if (!directSchemaRes.success) {
+        expect(directSchemaRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmSchemaRes =
+        DetachDatabaseCodeModeValidationSchema.safeParse(input);
+      expect(cmSchemaRes.success).toBe(false);
+      if (!cmSchemaRes.success) {
+        expect(cmSchemaRes.error.message).not.toMatch(/received symbol/i);
+      }
       if (detachToolDef) {
-        const directRes = await detachToolDef.handler(input, directCtx);
+        const directRes = (await detachToolDef.handler(
+          input,
+          directCtx,
+        )) as Record<string, unknown>;
         expect(directRes).toMatchObject({
           success: false,
           code: "VALIDATION_ERROR",
           category: "validation",
           recoverable: false,
         });
-        const cmRes = await detachToolDef.handler(input, cmCtx);
+        expect(String(directRes["error"] ?? "")).not.toMatch(
+          /received symbol/i,
+        );
+        const cmRes = (await detachToolDef.handler(input, cmCtx)) as Record<
+          string,
+          unknown
+        >;
         expect(cmRes).toMatchObject({
           success: false,
           code: "VALIDATION_ERROR",
           category: "validation",
           recoverable: false,
         });
+        expect(String(cmRes["error"] ?? "")).not.toMatch(/received symbol/i);
       }
     }
 
