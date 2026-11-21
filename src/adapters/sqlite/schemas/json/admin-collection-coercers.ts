@@ -3,6 +3,7 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { hasForbiddenCoreOwnKeys } from "../core/queries-direct-preprocess.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
   copySafePlainRecord,
@@ -34,6 +35,11 @@ export const unwrapCleanListContainer = (
       Object.getOwnPropertySymbols(val).length > 0
     ) {
       return INVALID_JSON_CORE_INPUT;
+    }
+    for (let i = 0; i < val.length; i += 1) {
+      if (!Object.prototype.hasOwnProperty.call(val, i)) {
+        return INVALID_JSON_CORE_INPUT;
+      }
     }
     return Array.from<unknown>(val);
   }
@@ -154,6 +160,9 @@ const coerceIndexItem = (rawItem: unknown): unknown => {
   if (!isPlainZeroArgObject(sourceItem) || !isRecord(sourceItem)) {
     return rawItem;
   }
+  if (hasForbiddenCoreOwnKeys(sourceItem)) {
+    return INVALID_JSON_CORE_INPUT;
+  }
   const safe = copySafePlainRecord(sourceItem);
   if (safe === INVALID_CORE_UPSERT_BATCH_INPUT || !isRecord(safe)) {
     return INVALID_JSON_CORE_INPUT;
@@ -268,7 +277,11 @@ const coerceCollectionIndexesInner = (val: unknown, depth: number): unknown => {
   }
   const recordSource = mapRecord ?? val;
   if (typeof recordSource === "object" && recordSource !== null) {
-    if (!isPlainZeroArgObject(recordSource) || !isRecord(recordSource)) {
+    if (
+      !isPlainZeroArgObject(recordSource) ||
+      !isRecord(recordSource) ||
+      hasForbiddenCoreOwnKeys(recordSource)
+    ) {
       return INVALID_JSON_CORE_INPUT;
     }
     const safeRecord = copySafePlainRecord(recordSource);

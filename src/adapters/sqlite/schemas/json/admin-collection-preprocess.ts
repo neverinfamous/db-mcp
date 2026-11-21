@@ -12,12 +12,18 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { hasForbiddenCoreOwnKeys } from "../core/queries-direct-preprocess.js";
+import { hasUnsafeCodeModeGraph } from "../core/queries-preprocess.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
   applySchemaToTable,
   copySafePlainRecord,
   extractSafeMapRecord,
 } from "../core/upsert-and-batch-coercion.js";
+import {
+  ANALYZE_SCHEMA_ALIAS_GROUPS,
+  CREATE_COLLECTION_ALIAS_GROUPS,
+} from "./admin-collection-aliases.js";
 import {
   coerceAnalyzeSampleSize,
   coerceCreateCollectionBoolean,
@@ -28,134 +34,25 @@ import {
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 
 export {
+  ANALYZE_SCHEMA_ALIAS_GROUPS,
+  CREATE_COLLECTION_ALIAS_GROUPS,
   INVALID_JSON_CORE_INPUT,
   coerceAnalyzeSampleSize,
   coerceCreateCollectionBoolean,
   coerceCreateCollectionIndexes,
 };
 
-export const ANALYZE_SCHEMA_ALIAS_GROUPS = [
-  {
-    canonical: "table",
-    aliases: [
-      "tableName",
-      "table_name",
-      "name",
-      "tbl",
-      "collection",
-      "collectionName",
-      "collection_name",
-    ],
-  },
-  {
-    canonical: "schema",
-    aliases: ["database", "db", "alias"],
-  },
-  {
-    canonical: "column",
-    aliases: [
-      "columnName",
-      "column_name",
-      "col",
-      "field",
-      "jsonColumn",
-      "json_column",
-      "dataColumn",
-      "data_column",
-    ],
-  },
-  {
-    canonical: "sampleSize",
-    aliases: [
-      "sample_size",
-      "limit",
-      "sample",
-      "maxRows",
-      "max_rows",
-      "maxResults",
-      "max_results",
-      "topK",
-      "top_k",
-    ],
-  },
-] as const;
-
-export const CREATE_COLLECTION_ALIAS_GROUPS = [
-  {
-    canonical: "tableName",
-    aliases: [
-      "table",
-      "table_name",
-      "tbl",
-      "name",
-      "collection",
-      "collectionName",
-      "collection_name",
-    ],
-  },
-  {
-    canonical: "schema",
-    aliases: ["database", "db", "alias"],
-  },
-  {
-    canonical: "idColumn",
-    aliases: [
-      "id",
-      "idCol",
-      "id_col",
-      "id_column",
-      "pk",
-      "primaryKey",
-      "primary_key",
-    ],
-  },
-  {
-    canonical: "dataColumn",
-    aliases: [
-      "data",
-      "dataCol",
-      "data_col",
-      "data_column",
-      "column",
-      "columnName",
-      "column_name",
-      "jsonColumn",
-      "json_column",
-      "col",
-    ],
-  },
-  {
-    canonical: "timestamps",
-    aliases: [
-      "timestamp",
-      "withTimestamps",
-      "with_timestamps",
-      "includeTimestamps",
-      "include_timestamps",
-    ],
-  },
-  {
-    canonical: "indexes",
-    aliases: [
-      "index",
-      "paths",
-      "indexPaths",
-      "index_paths",
-      "indexedPaths",
-      "indexed_paths",
-      "path",
-      "jsonPath",
-      "json_path",
-    ],
-  },
-] as const;
-
 const extractPlainOrWrappedMapRecord = (
   rawVal: unknown,
   singleMapKeys: readonly string[],
   isCodeMode = false,
 ): Record<string, unknown> | symbol => {
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenCoreOwnKeys(rawVal) ||
+    hasUnsafeCodeModeGraph(rawVal, new WeakSet())
+  ) {
     return INVALID_JSON_CORE_INPUT;
   }
   const safe = copySafePlainRecord(rawVal);
@@ -282,6 +179,7 @@ export const preprocessAnalyzeJsonSchemaInput = (
 
   if (
     typeof safe["schema"] === "string" &&
+    safe["schema"].trim() !== "" &&
     typeof safe["table"] === "string" &&
     safe["table"].trim() !== ""
   ) {

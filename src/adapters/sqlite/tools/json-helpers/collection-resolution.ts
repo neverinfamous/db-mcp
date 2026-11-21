@@ -6,7 +6,7 @@
  */
 
 import {
-  CreateJsonCollectionPostPreprocessSchema,
+  CreateJsonCollectionCodeModeValidationSchema,
   CreateJsonCollectionValidationSchema,
   INVALID_JSON_CORE_INPUT,
   preprocessCreateJsonCollectionInput,
@@ -31,6 +31,30 @@ function formatQualifiedCollectionTable(schema: string, table: string): string {
     : `"${schema.replace(/"/g, '""')}"."${table.replace(/"/g, '""')}"`;
 }
 
+function foldExplicitCollectionSchema(
+  rawSchemaVal: string,
+  rawTableVal: string,
+): string {
+  const rawSchemaTrimmed = rawSchemaVal.trim();
+  const rawTableTrimmed = rawTableVal.trim();
+  const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
+  const rawTable = unquoteIdentifier(rawTableTrimmed);
+  if (rawSchemaTrimmed === "" || rawSchema.trim() === "") {
+    return `"".${rawTableTrimmed}`;
+  }
+  const parsedRef = parseTableReference(rawTableTrimmed);
+  if (parsedRef.schema === undefined) {
+    return formatQualifiedCollectionTable(rawSchema, rawTable);
+  }
+  if (
+    parsedRef.schema === "" ||
+    parsedRef.schema.toLowerCase() !== rawSchema.toLowerCase()
+  ) {
+    return `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
+  }
+  return rawTableVal;
+}
+
 export async function parseCollectionInputParams(
   adapter: SqliteAdapter,
   rawParams: unknown,
@@ -39,12 +63,30 @@ export async function parseCollectionInputParams(
   input: CreateJsonCollectionInput;
   unwrappedParams: unknown;
 }> {
-  const unwrappedParams = preprocessCreateJsonCollectionInput(
-    rawParams,
-    isCodeMode,
-  );
+  if (!isCodeMode) {
+    const directInput = CreateJsonCollectionValidationSchema.parse(rawParams);
+    const unwrappedParams: Record<string, unknown> = { ...directInput };
+    if (
+      directInput.schema !== undefined &&
+      directInput.tableName.trim() !== ""
+    ) {
+      return {
+        input: {
+          ...directInput,
+          tableName: foldExplicitCollectionSchema(
+            directInput.schema,
+            directInput.tableName,
+          ),
+        },
+        unwrappedParams,
+      };
+    }
+    return { input: directInput, unwrappedParams };
+  }
+
+  const unwrappedParams = preprocessCreateJsonCollectionInput(rawParams, true);
   if (unwrappedParams === INVALID_JSON_CORE_INPUT) {
-    CreateJsonCollectionValidationSchema.parse(unwrappedParams);
+    CreateJsonCollectionCodeModeValidationSchema.parse(unwrappedParams);
   }
   let aliasedParams: unknown = unwrappedParams;
   if (isRecord(unwrappedParams)) {
@@ -52,42 +94,15 @@ export async function parseCollectionInputParams(
     const rawTableVal = unwrappedParams["tableName"];
     if (
       typeof rawSchemaVal === "string" &&
+      rawSchemaVal.trim() !== "" &&
       typeof rawTableVal === "string" &&
       rawTableVal.trim() !== ""
     ) {
-      const rawSchemaTrimmed = rawSchemaVal.trim();
-      const rawTableTrimmed = rawTableVal.trim();
-      const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
-      const rawTable = unquoteIdentifier(rawTableTrimmed);
-      if (rawSchemaTrimmed === "" || rawSchema.trim() === "") {
-        aliasedParams = {
-          ...unwrappedParams,
-          tableName: `"".${rawTableTrimmed}`,
-        };
-      } else {
-        const parsedRef = parseTableReference(rawTableTrimmed);
-        if (parsedRef.schema === undefined) {
-          const isSimple =
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
-            /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
-          aliasedParams = {
-            ...unwrappedParams,
-            tableName: isSimple
-              ? `${rawSchema}.${rawTable}`
-              : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`,
-          };
-        } else if (
-          parsedRef.schema === "" ||
-          parsedRef.schema.toLowerCase() !== rawSchema.toLowerCase()
-        ) {
-          aliasedParams = {
-            ...unwrappedParams,
-            tableName: `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`,
-          };
-        }
-      }
+      aliasedParams = {
+        ...unwrappedParams,
+        tableName: foldExplicitCollectionSchema(rawSchemaVal, rawTableVal),
+      };
     } else if (
-      isCodeMode &&
       rawSchemaVal === undefined &&
       typeof rawTableVal === "string" &&
       rawTableVal.trim() !== "" &&
@@ -174,9 +189,8 @@ export async function parseCollectionInputParams(
       }
     }
   }
-  const input = isCodeMode
-    ? CreateJsonCollectionPostPreprocessSchema.parse(aliasedParams)
-    : CreateJsonCollectionValidationSchema.parse(aliasedParams);
+  const input =
+    CreateJsonCollectionCodeModeValidationSchema.parse(aliasedParams);
   return { input, unwrappedParams };
 }
 

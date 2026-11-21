@@ -15,6 +15,7 @@ import { createSqliteApi } from "../../../../../src/codemode/api.js";
 describe("JSON Schema Tools", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
+  let codeModeTools: Map<string, (params: unknown) => Promise<unknown>>;
 
   beforeEach(async () => {
     adapter = createTestAdapter();
@@ -33,11 +34,19 @@ describe("JSON Schema Tools", () => {
 
     // Get tools as a map for easy access
     tools = new Map();
+    codeModeTools = new Map();
     const toolDefs = adapter.getToolDefinitions();
     const context = { scopes: ["read", "write", "admin"] };
+    const codeModeContext = {
+      scopes: ["read", "write", "admin"],
+      isCodeMode: true,
+    };
 
     for (const tool of toolDefs) {
       tools.set(tool.name, (params) => tool.handler(params, context as never));
+      codeModeTools.set(tool.name, (params) =>
+        tool.handler(params, codeModeContext as never),
+      );
     }
   });
 
@@ -356,7 +365,7 @@ describe("JSON Schema Tools", () => {
 
       const okRes = (await tools.get("sqlite_create_json_collection")?.({
         table: "tx_collection",
-        index: ["$.type"],
+        index: [{ path: "$.type" }],
       })) as { success: boolean; indexCount: number };
       expect(okRes.success).toBe(true);
       expect(okRes.indexCount).toBe(1);
@@ -369,12 +378,12 @@ describe("JSON Schema Tools", () => {
       expect(docCheck.rows?.length).toBe(1);
     });
 
-    it("should handle dotted/quoted table names, index shorthand, and reject case-insensitive column or index collisions", async () => {
+    it("should handle dotted/quoted table names, index aliases, and reject case-insensitive column or index collisions", async () => {
       const dottedRes = (await tools.get("sqlite_create_json_collection")?.({
         tableName: '"dot.col_test"',
         idColumn: '"doc_id"',
         dataColumn: '"payload"',
-        indexes: "$.type",
+        indexes: [{ path: "$.type" }],
       })) as {
         success: boolean;
         sql: string[];
@@ -437,7 +446,18 @@ describe("JSON Schema Tools", () => {
         expect(res.code).toBe("INVALID_IDENTIFIER");
       }
 
-      const aliasIdxRes = (await tools.get("sqlite_create_json_collection")?.({
+      const directAliasIdxRejected = (await tools.get(
+        "sqlite_create_json_collection",
+      )?.({
+        tableName: "direct_alias_idx_bad",
+        paths: [{ jsonPath: "$.type", indexName: "idx_custom_type" }],
+      })) as { success: boolean; code: string };
+      expect(directAliasIdxRejected.success).toBe(false);
+      expect(directAliasIdxRejected.code).toBe("VALIDATION_ERROR");
+
+      const aliasIdxRes = (await codeModeTools.get(
+        "sqlite_create_json_collection",
+      )?.({
         tableName: "alias_idx_col",
         paths: [
           { jsonPath: "$.type", indexName: "idx_custom_type" },
@@ -453,14 +473,14 @@ describe("JSON Schema Tools", () => {
       // 1. Cross-table sanitized auto-index name collision ("coll_edge_1" vs "coll-edge.1")
       const firstTbl = (await tools.get("sqlite_create_json_collection")?.({
         tableName: "coll_edge_1",
-        indexes: ["$.x"],
+        indexes: [{ path: "$.x" }],
       })) as { success: boolean; sql: string[] };
       expect(firstTbl.success).toBe(true);
       expect(firstTbl.sql[1]).toContain('"idx_coll_edge_1___x"');
 
       const secondTbl = (await tools.get("sqlite_create_json_collection")?.({
         tableName: '"coll-edge.1"',
-        indexes: ["$.x"],
+        indexes: [{ path: "$.x" }],
       })) as { success: boolean; sql: string[] };
       expect(secondTbl.success).toBe(true);
       expect(secondTbl.sql[1]).toContain('"idx_coll_edge_1___x_1"');
@@ -477,8 +497,15 @@ describe("JSON Schema Tools", () => {
       expect(reservedRes.sql[1]).toContain('"idx_coll_res___x_1"');
       expect(reservedRes.sql[2]).toContain('"idx_coll_res___x"');
 
-      // 3. JSON-serialized array string and comma-separated string coercion for indexes
-      const jsonStrRes = (await tools.get("sqlite_create_json_collection")?.({
+      // 3. JSON-serialized array string and comma-separated string coercion for indexes (Code Mode only; Direct MCP rejects shorthands)
+      const directJsonStrBad = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "coll_json_str_direct_bad",
+        indexes: '["$.a", {"path": "$.b", "name": "idx_b_custom"}]',
+      })) as { success: boolean; code: string };
+      expect(directJsonStrBad.success).toBe(false);
+      expect(directJsonStrBad.code).toBe("VALIDATION_ERROR");
+
+      const jsonStrRes = (await codeModeTools.get("sqlite_create_json_collection")?.({
         tableName: "coll_json_str",
         indexes: '["$.a", {"path": "$.b", "name": "idx_b_custom"}]',
       })) as { success: boolean; indexCount: number; sql: string[] };
@@ -486,7 +513,7 @@ describe("JSON Schema Tools", () => {
       expect(jsonStrRes.indexCount).toBe(2);
       expect(jsonStrRes.sql[2]).toContain('"idx_b_custom"');
 
-      const csvStrRes = (await tools.get("sqlite_create_json_collection")?.({
+      const csvStrRes = (await codeModeTools.get("sqlite_create_json_collection")?.({
         tableName: "coll_csv_str",
         indexes: "$.alpha, $.beta",
       })) as { success: boolean; indexCount: number };
@@ -516,7 +543,18 @@ describe("JSON Schema Tools", () => {
       expect(cmRes.sql[0]).not.toContain("created_at");
 
       // 5. collectionName, indexedPaths, and broken view TABLE_EXISTS
-      const collAliasRes = (await tools.get("sqlite_create_json_collection")?.({
+      const directContainerAliasBad = (await tools.get(
+        "sqlite_create_json_collection",
+      )?.({
+        collectionName: ["coll_alias_direct_bad"],
+        idColumn: ["doc_id"],
+      })) as { success: boolean; code: string };
+      expect(directContainerAliasBad.success).toBe(false);
+      expect(directContainerAliasBad.code).toBe("VALIDATION_ERROR");
+
+      const collAliasRes = (await codeModeTools.get(
+        "sqlite_create_json_collection",
+      )?.({
         collectionName: ["coll_alias_test"],
         idColumn: ["doc_id"],
         dataColumn: '["payload"]',
@@ -540,7 +578,18 @@ describe("JSON Schema Tools", () => {
       await adapter.executeWriteQuery(
         `INSERT INTO documents (id, data) VALUES (1, '{"a": 1}'), (2, '{"a": 2}'), (3, '{"a": 3}')`,
       );
-      const analyzeAliasRes = (await tools.get("sqlite_json_analyze_schema")?.({
+      const directAnalyzeContainerBad = (await tools.get(
+        "sqlite_json_analyze_schema",
+      )?.({
+        collectionName: ["documents"],
+        field: "data",
+      })) as { success: boolean; code: string };
+      expect(directAnalyzeContainerBad.success).toBe(false);
+      expect(directAnalyzeContainerBad.code).toBe("VALIDATION_ERROR");
+
+      const analyzeAliasRes = (await codeModeTools.get(
+        "sqlite_json_analyze_schema",
+      )?.({
         collectionName: ["documents"],
         field: '["data"]',
         sampleSize: 2n,

@@ -238,10 +238,19 @@ describe("JSON Tools", () => {
 
   describe("sqlite_create_json_collection", () => {
     it("should support unquoted dotted table with swapped schema and qualified index names in Code Mode while keeping direct calls literal", async () => {
+      const directBadTs = (await tools.get("sqlite_create_json_collection")?.({
+        tableName: "coll.d2_direct_bad",
+        idColumn: "temp",
+        timestamps: "yes",
+        indexes: [{ path: "$.a", name: "idx_direct_a" }],
+      })) as { success: boolean; code: string };
+      expect(directBadTs.success).toBe(false);
+      expect(directBadTs.code).toBe("VALIDATION_ERROR");
+
       const directRes = (await tools.get("sqlite_create_json_collection")?.({
         tableName: "coll.d2_direct",
         idColumn: "temp",
-        timestamps: "yes",
+        timestamps: true,
         indexes: [{ path: "$.a", name: "idx_direct_a" }],
       })) as {
         success: boolean;

@@ -14,16 +14,22 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   ANALYZE_SCHEMA_ALIAS_GROUPS,
+  AnalyzeJsonSchemaCodeModeValidationSchema,
+  AnalyzeJsonSchemaDirectPostPreprocessSchema,
   AnalyzeJsonSchemaSchema,
   AnalyzeJsonSchemaValidationSchema,
   CREATE_COLLECTION_ALIAS_GROUPS,
+  CreateJsonCollectionCodeModeValidationSchema,
+  CreateJsonCollectionDirectPostPreprocessSchema,
   CreateJsonCollectionSchema,
   CreateJsonCollectionValidationSchema,
   INVALID_JSON_CORE_INPUT,
   coerceAnalyzeSampleSize,
   coerceCreateCollectionBoolean,
   coerceCreateCollectionIndexes,
+  preprocessAnalyzeJsonSchemaDirectInput,
   preprocessAnalyzeJsonSchemaInput,
+  preprocessCreateJsonCollectionDirectInput,
   preprocessCreateJsonCollectionInput,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
@@ -229,7 +235,7 @@ describe("Dual-Schema Registration Contracts (AnalyzeJsonSchema & CreateJsonColl
           group.canonical === "timestamps"
             ? false
             : group.canonical === "indexes"
-              ? ["$.a"]
+              ? [{ path: "$.a" }]
               : "val";
         expect(
           CreateJsonCollectionSchema.safeParse({ [alias]: sampleVal }).success,
@@ -401,9 +407,21 @@ describe("Preprocessors & Coercers: Idempotency, Precedence, and Dirty-Container
     ];
     for (const bad of invalidAnalyzeInputs) {
       expect(preprocessAnalyzeJsonSchemaInput(bad)).toBe(INVALID_JSON_CORE_INPUT);
-      expect(AnalyzeJsonSchemaValidationSchema.safeParse(bad).success).toBe(
-        false,
+      expect(preprocessAnalyzeJsonSchemaDirectInput(bad)).toBe(
+        INVALID_JSON_CORE_INPUT,
       );
+      for (const schema of [
+        AnalyzeJsonSchemaValidationSchema,
+        AnalyzeJsonSchemaCodeModeValidationSchema,
+      ]) {
+        const res = schema.safeParse(bad);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
     }
 
     const dirtyIdxArr = Object.assign(["$.a"], { extra: 1 });
@@ -427,10 +445,229 @@ describe("Preprocessors & Coercers: Idempotency, Precedence, and Dirty-Container
       { tableName: "coll", indexes: [{ path: "$.a", unknownField: 1 }] },
     ];
     for (const bad of invalidCollInputs) {
-      expect(CreateJsonCollectionValidationSchema.safeParse(bad).success).toBe(
+      for (const schema of [
+        CreateJsonCollectionValidationSchema,
+        CreateJsonCollectionCodeModeValidationSchema,
+      ]) {
+        const res = schema.safeParse(bad);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
+    }
+
+    // Extended input hygiene: non-plain prototypes, non-enumerable constructor/prototype, cycles, sparse arrays, Symbol values, and Direct-vs-Code-Mode gating
+    const cyclicTop: Record<string, unknown> = { table: "docs", column: "doc" };
+    cyclicTop["self"] = cyclicTop;
+    const cyclicCollTop: Record<string, unknown> = { tableName: "coll" };
+    cyclicCollTop["self"] = cyclicCollTop;
+    const cyclicIdxObj: Record<string, unknown> = { path: "$.a" };
+    cyclicIdxObj["self"] = cyclicIdxObj;
+    const nonEnumProto = Object.defineProperty(
+      { table: "docs", column: "doc" },
+      "constructor",
+      { value: { evil: true }, enumerable: false },
+    );
+    const nonEnumIdxProto = Object.defineProperty(
+      { path: "$.a" },
+      "prototype",
+      { value: { evil: true }, enumerable: false },
+    );
+    const sparseArr: unknown[] = ["docs"];
+    sparseArr.length = 2;
+
+    for (const extraBadAnalyze of [
+      new RegExp("a"),
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      cyclicTop,
+      nonEnumProto,
+      { table: "docs", column: "doc", prototype: 1 },
+      { table: "docs", column: "doc", sampleSize: true },
+      { table: "docs", column: "doc", sampleSize: {} },
+      { table: "docs", column: "doc", sampleSize: new Date() },
+      { table: sparseArr, column: "doc" },
+      { table: "", tableName: "docs", column: "doc" },
+      { table: "docs", schema: "   ", db: "main", column: "doc" },
+    ]) {
+      const regRes = AnalyzeJsonSchemaSchema.safeParse(extraBadAnalyze);
+      if (!regRes.success) {
+        expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+      for (const valSchema of [
+        AnalyzeJsonSchemaValidationSchema,
+        AnalyzeJsonSchemaCodeModeValidationSchema,
+      ]) {
+        const res = valSchema.safeParse(extraBadAnalyze);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
+    }
+
+    for (const valSchema of [
+      AnalyzeJsonSchemaValidationSchema,
+      AnalyzeJsonSchemaCodeModeValidationSchema,
+    ]) {
+      for (const symBad of [
+        INVALID_JSON_CORE_INPUT,
+        { table: "docs", column: "doc", sampleSize: Symbol("s") },
+      ]) {
+        const symRes = valSchema.safeParse(symBad);
+        expect(symRes.success).toBe(false);
+        if (!symRes.success) {
+          expect(
+            symRes.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    for (const extraBadColl of [
+      new RegExp("a"),
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      cyclicCollTop,
+      { tableName: "coll", constructor: 1 },
+      { tableName: "coll", prototype: 1 },
+      { tableName: "coll", timestamps: {} },
+      { tableName: "coll", timestamps: new Date() },
+      { tableName: "coll", indexes: new Date() },
+      { tableName: "coll", indexes: [cyclicIdxObj] },
+      { tableName: "coll", indexes: [nonEnumIdxProto] },
+      { tableName: "coll", indexes: [{ path: "$.a" }, undefined] },
+      { tableName: "", table: "coll" },
+      { tableName: "coll", schema: "   ", db: "main" },
+      { tableName: "coll", idColumn: "   ", pk: "cid" },
+      { tableName: "coll", dataColumn: "", data: "payload" },
+    ]) {
+      const regRes = CreateJsonCollectionSchema.safeParse(extraBadColl);
+      if (!regRes.success) {
+        expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+      for (const valSchema of [
+        CreateJsonCollectionValidationSchema,
+        CreateJsonCollectionCodeModeValidationSchema,
+      ]) {
+        const res = valSchema.safeParse(extraBadColl);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
+    }
+
+    for (const valSchema of [
+      CreateJsonCollectionValidationSchema,
+      CreateJsonCollectionCodeModeValidationSchema,
+    ]) {
+      for (const symBad of [
+        INVALID_JSON_CORE_INPUT,
+        { tableName: "coll", timestamps: Symbol("s") },
+      ]) {
+        const symRes = valSchema.safeParse(symBad);
+        expect(symRes.success).toBe(false);
+        if (!symRes.success) {
+          expect(
+            symRes.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    // Code Mode coercions rejected in Direct MCP and accepted in Code Mode
+    for (const cmAnalyzeOnly of [
+      { table: ["docs"], column: "doc" },
+      { table: "docs", column: ["doc"] },
+      { table: "docs", column: new Set(["doc"]) },
+      { table: "docs", column: "doc", sampleSize: "10" },
+      { table: "docs", column: "doc", sampleSize: 10n },
+    ]) {
+      expect(AnalyzeJsonSchemaValidationSchema.safeParse(cmAnalyzeOnly).success).toBe(
         false,
       );
+      expect(
+        AnalyzeJsonSchemaCodeModeValidationSchema.safeParse(cmAnalyzeOnly).success,
+      ).toBe(true);
     }
+
+    expect(
+      AnalyzeJsonSchemaValidationSchema.parse({
+        table: "docs",
+        column: '["doc"]',
+      }).column,
+    ).toBe('["doc"]');
+    expect(
+      AnalyzeJsonSchemaCodeModeValidationSchema.parse({
+        table: "docs",
+        column: '["doc"]',
+      }).column,
+    ).toBe("doc");
+
+    for (const cmCollOnly of [
+      { tableName: ["coll"] },
+      { tableName: "coll", idColumn: new Set(["cid"]) },
+      { tableName: "coll", dataColumn: ["payload"] },
+      { tableName: "coll", timestamps: "false" },
+      { tableName: "coll", timestamps: 0 },
+      { tableName: "coll", timestamps: 1n },
+      { tableName: "coll", indexes: "$.a" },
+      { tableName: "coll", indexes: ["$.a"] },
+      { tableName: "coll", indexes: '["$.a"]' },
+      { tableName: "coll", indexes: { "$.a": "idx_a" } },
+      { tableName: "coll", indexes: [{ jsonPath: "$.a", indexName: "idx_a" }] },
+    ]) {
+      expect(CreateJsonCollectionValidationSchema.safeParse(cmCollOnly).success).toBe(
+        false,
+      );
+      expect(
+        CreateJsonCollectionCodeModeValidationSchema.safeParse(cmCollOnly).success,
+      ).toBe(true);
+    }
+
+    expect(
+      CreateJsonCollectionValidationSchema.parse({
+        tableName: "coll",
+        dataColumn: '["payload"]',
+      }).dataColumn,
+    ).toBe('["payload"]');
+    expect(
+      CreateJsonCollectionCodeModeValidationSchema.parse({
+        tableName: "coll",
+        dataColumn: '["payload"]',
+      }).dataColumn,
+    ).toBe("payload");
+
+    expect(
+      AnalyzeJsonSchemaDirectPostPreprocessSchema.parse({
+        table: "docs",
+        column: "doc",
+      }),
+    ).toEqual({ table: "docs", column: "doc", sampleSize: 100 });
+    expect(
+      CreateJsonCollectionDirectPostPreprocessSchema.parse({
+        tableName: "coll",
+      }),
+    ).toEqual({
+      tableName: "coll",
+      idColumn: "id",
+      dataColumn: "data",
+      timestamps: true,
+    });
   });
 
   it("enforces strict coercer edges for sampleSize, timestamps, and indexes", () => {
@@ -561,8 +798,8 @@ describe.each(["native", "wasm"] as const)(
             name: "sqlite_json_analyze_schema",
             arguments: {
               collectionName: "docs",
-              column_name: '["tags"]',
-              max_results: "2",
+              column_name: "tags",
+              max_results: 2,
             },
           }),
         );
@@ -586,12 +823,18 @@ describe.each(["native", "wasm"] as const)(
           expect(res["success"]).toBe(true);
         }
 
-        // 3. sqlite_json_analyze_schema MCP structured validation & domain errors
+        // 3. sqlite_json_analyze_schema MCP structured validation & domain errors (zero "received symbol" leaks)
         for (const badCall of [
           { args: {}, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "   ", column: "doc" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { schema: "   ", table: "docs", column: "doc" }, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "docs", column: "doc", sampleSize: 0 }, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "docs", column: "doc", sampleSize: 10001 }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: "doc", sampleSize: true }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: "doc", sampleSize: {} }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: "doc", sampleSize: "2" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: ["tags"] }, expectedCode: "VALIDATION_ERROR" },
+          { args: { table: "docs", column: '["tags"]' }, expectedCode: "COLUMN_NOT_FOUND" },
           { args: { table: "docs", column: "doc", bogusParam: 1 }, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "no_such_table", column: "doc" }, expectedCode: "TABLE_NOT_FOUND" },
           { args: { table: "docs", column: "no_such_col" }, expectedCode: "COLUMN_NOT_FOUND" },
@@ -604,6 +847,7 @@ describe.each(["native", "wasm"] as const)(
           const parsed = parseToolResult(mcpRaw);
           expect(parsed["success"]).toBe(false);
           expect(parsed["code"]).toBe(badCall.expectedCode);
+          expect(String(parsed["error"] ?? "")).not.toMatch(/received symbol/i);
         }
 
         // 4. sqlite_create_json_collection MCP happy paths & aliases
@@ -614,7 +858,7 @@ describe.each(["native", "wasm"] as const)(
               collection_name: "mcp_coll_1",
               pk: "doc_id",
               data_column: "payload",
-              with_timestamps: "true",
+              with_timestamps: true,
               index_paths: [{ path: "$.title" }, { path: "$.meta.code", name: "idx_mcp_code" }],
             },
           }),
@@ -629,7 +873,7 @@ describe.each(["native", "wasm"] as const)(
               db: "temp",
               tableName: "mcp_temp_coll",
               timestamps: false,
-              indexes: "$.alpha, $.beta",
+              indexes: [{ path: "$.alpha" }, { path: "$.beta" }],
             },
           }),
         );
@@ -640,18 +884,23 @@ describe.each(["native", "wasm"] as const)(
         for (const badColl of [
           { args: {}, expectedCode: "VALIDATION_ERROR" },
           { args: { tableName: "   " }, expectedCode: "VALIDATION_ERROR" },
+          { args: { schema: "   ", tableName: "bad_blank_schema" }, expectedCode: "VALIDATION_ERROR" },
           { args: { tableName: "bad_eq", idColumn: "ID", dataColumn: "id" }, expectedCode: "VALIDATION_ERROR" },
           { args: { tableName: "bad_ts", idColumn: "created_at", timestamps: true }, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: "bad_ts_str", timestamps: "true" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: "bad_ts_obj", timestamps: {} }, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: "bad_idx_str", indexes: "$.alpha, $.beta" }, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: "bad_idx_arr_str", indexes: ["$.a"] }, expectedCode: "VALIDATION_ERROR" },
           { args: { tableName: "bad_idx_name", indexes: [{ path: "$.a", name: "" }] }, expectedCode: "VALIDATION_ERROR" },
           { args: { tableName: "bad_extra", bogusParam: 1 }, expectedCode: "VALIDATION_ERROR" },
           { args: { tableName: "mcp_coll_1" }, expectedCode: "TABLE_EXISTS" },
           { args: { tableName: "docs_view" }, expectedCode: "TABLE_EXISTS" },
-          { args: { tableName: '["temp", "mcp_tuple_bad"]' }, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: ["temp", "mcp_tuple_bad"] }, expectedCode: "VALIDATION_ERROR" },
           { args: { tableName: "bad_empty_schema_idx", indexes: [{ path: "$.a", name: "main.   " }] }, expectedCode: "INVALID_IDENTIFIER" },
           { args: { schema: "no_such_schema_xyz", tableName: "temp" }, expectedCode: "DATABASE_NOT_FOUND" },
-          { args: { tableName: "bad_path1", indexes: "name" }, expectedCode: "INVALID_JSON_PATH" },
-          { args: { tableName: "bad_path2", indexes: "$.tags[*]" }, expectedCode: "INVALID_JSON_PATH" },
-          { args: { tableName: "dup_path", indexes: ["$.a", "$.a"] }, expectedCode: "VALIDATION_ERROR" },
+          { args: { tableName: "bad_path1", indexes: [{ path: "name" }] }, expectedCode: "INVALID_JSON_PATH" },
+          { args: { tableName: "bad_path2", indexes: [{ path: "$.tags[*]" }] }, expectedCode: "INVALID_JSON_PATH" },
+          { args: { tableName: "dup_path", indexes: [{ path: "$.a" }, { path: "$.a" }] }, expectedCode: "VALIDATION_ERROR" },
           {
             args: {
               tableName: "dup_idx_name",
@@ -685,6 +934,7 @@ describe.each(["native", "wasm"] as const)(
             `Expected failure for ${JSON.stringify(badColl.args)}`,
           ).toBe(false);
           expect(parsed["code"]).toBe(badColl.expectedCode);
+          expect(String(parsed["error"] ?? "")).not.toMatch(/received symbol/i);
         }
 
         // 5b. Direct MCP calls must not run Code Mode positional/swapping/tuple heuristics
@@ -763,6 +1013,17 @@ describe.each(["native", "wasm"] as const)(
           expect(isRecord(dirtyAnalyze) ? dirtyAnalyze["code"] : undefined).toBe(
             "VALIDATION_ERROR",
           );
+          expect(
+            isRecord(dirtyAnalyze) ? String(dirtyAnalyze["error"] ?? "") : "",
+          ).not.toMatch(/received symbol/i);
+          const nullAnalyze = await analyzeHandler(null, ctx);
+          expect(isRecord(nullAnalyze) ? nullAnalyze["code"] : undefined).toBe(
+            "VALIDATION_ERROR",
+          );
+          expect(
+            isRecord(nullAnalyze) ? String(nullAnalyze["error"] ?? "") : "",
+          ).not.toMatch(/received symbol/i);
+
           const dirtyColl = await collHandler(
             {
               tableName: "coll_dirty_idx",
@@ -773,6 +1034,16 @@ describe.each(["native", "wasm"] as const)(
           expect(isRecord(dirtyColl) ? dirtyColl["code"] : undefined).toBe(
             "VALIDATION_ERROR",
           );
+          expect(
+            isRecord(dirtyColl) ? String(dirtyColl["error"] ?? "") : "",
+          ).not.toMatch(/received symbol/i);
+          const nullColl = await collHandler(null, ctx);
+          expect(isRecord(nullColl) ? nullColl["code"] : undefined).toBe(
+            "VALIDATION_ERROR",
+          );
+          expect(
+            isRecord(nullColl) ? String(nullColl["error"] ?? "") : "",
+          ).not.toMatch(/received symbol/i);
         }
 
         const sqliteApi = createSqliteApi(adapter.getToolDefinitions());
@@ -829,6 +1100,55 @@ describe.each(["native", "wasm"] as const)(
         expect(isRecord(cmAnalyzeDotted) ? cmAnalyzeDotted["success"] : undefined).toBe(
           true,
         );
+
+        const cmAnalyzeCoerced: unknown = await sqliteApi.json.analyzeSchema({
+          collectionName: "docs",
+          column_name: '["tags"]',
+          max_results: "2",
+        });
+        expect(isRecord(cmAnalyzeCoerced) ? cmAnalyzeCoerced["success"] : undefined).toBe(
+          true,
+        );
+
+        const cmCollCoerced: unknown = await sqliteApi.json.createJsonCollection({
+          tableName: "cm_coerced_coll",
+          with_timestamps: "true",
+          indexes: "$.alpha, $.beta",
+        });
+        expect(isRecord(cmCollCoerced) ? cmCollCoerced["success"] : undefined).toBe(
+          true,
+        );
+        expect(isRecord(cmCollCoerced) ? cmCollCoerced["indexCount"] : undefined).toBe(
+          2,
+        );
+
+        await adapter.executeWriteQuery(
+          'CREATE TABLE proto_key_docs (id INTEGER PRIMARY KEY, doc TEXT)',
+        );
+        await adapter.executeWriteQuery(
+          `INSERT INTO proto_key_docs (id, doc) VALUES (1, '{"toString":"safe","hasOwnProperty":true}')`,
+        );
+        const protoMcpRes = parseToolResult(
+          await pair.client.callTool({
+            name: "sqlite_json_analyze_schema",
+            arguments: { table: "proto_key_docs", column: "doc" },
+          }),
+        );
+        expect(protoMcpRes["success"]).toBe(true);
+        const protoSchema = protoMcpRes["schema"];
+        expect(isRecord(protoSchema)).toBe(true);
+        if (isRecord(protoSchema) && isRecord(protoSchema["properties"])) {
+          expect(
+            isRecord(protoSchema["properties"]["toString"])
+              ? protoSchema["properties"]["toString"]["type"]
+              : undefined,
+          ).toBe("string");
+          expect(
+            isRecord(protoSchema["properties"]["hasOwnProperty"])
+              ? protoSchema["properties"]["hasOwnProperty"]["type"]
+              : undefined,
+          ).toBe("boolean");
+        }
 
         await adapter.executeScript("DETACH DATABASE aux_mem;");
       } finally {
