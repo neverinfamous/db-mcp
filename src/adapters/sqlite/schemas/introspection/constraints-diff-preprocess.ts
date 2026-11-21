@@ -74,6 +74,37 @@ const isSetIterable = (val: unknown): val is Iterable<unknown> =>
 const isDirtyPrimitive = (val: unknown): boolean =>
   typeof val === "symbol" || typeof val === "function" || typeof val === "bigint";
 
+const isInvalidDirectArrayContainer = (
+  arr: unknown[],
+  seen: WeakSet<object>,
+): boolean =>
+  hasExtraContainerProperties(arr, true) ||
+  hasForbiddenAnalysisOwnKeys(arr) ||
+  seen.has(arr);
+
+const isDirtyDirectFlatArray = (
+  arr: unknown[],
+  seen: WeakSet<object>,
+): boolean => {
+  if (isInvalidDirectArrayContainer(arr, seen)) {
+    return true;
+  }
+  for (let i = 0; i < arr.length; i++) {
+    if (!(i in arr)) {
+      return true;
+    }
+    const item = arr[i];
+    if (
+      isDirtyPrimitive(item) ||
+      (typeof item === "number" && !Number.isFinite(item)) ||
+      (typeof item === "object" && item !== null)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const defineCleanProperty = (
   target: Record<string, unknown>,
   key: string,
@@ -121,19 +152,19 @@ export const preprocessConstraintAnalysisDirectInput = (
   ) {
     return INVALID_CONSTRAINT_DIRECT_INPUT;
   }
+  const seen = new WeakSet([rawVal]);
   const clean: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rawVal)) {
-    if (FORBIDDEN_ANALYSIS_OWN_KEYS.has(k) || isDirtyPrimitive(v)) {
+    if (
+      FORBIDDEN_ANALYSIS_OWN_KEYS.has(k) ||
+      isDirtyPrimitive(v) ||
+      (typeof v === "number" && !Number.isFinite(v))
+    ) {
       return INVALID_CONSTRAINT_DIRECT_INPUT;
     }
     if (typeof v === "object" && v !== null) {
-      if (!Array.isArray(v) || hasExtraContainerProperties(v, true)) {
+      if (!Array.isArray(v) || isDirtyDirectFlatArray(v, seen)) {
         return INVALID_CONSTRAINT_DIRECT_INPUT;
-      }
-      for (const item of v) {
-        if (isDirtyPrimitive(item) || (typeof item === "object" && item !== null)) {
-          return INVALID_CONSTRAINT_DIRECT_INPUT;
-        }
       }
     }
     if (
@@ -166,13 +197,17 @@ const sanitizeDirectJsonValue = (
     return INVALID_DIFF_DIRECT_INPUT;
   }
   if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true) || seen.has(val)) {
+    if (isInvalidDirectArrayContainer(val, seen)) {
       return INVALID_DIFF_DIRECT_INPUT;
     }
     seen.add(val);
     const out: unknown[] = [];
-    for (const item of val) {
-      const sanitized = sanitizeDirectJsonValue(item, seen);
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val)) {
+        seen.delete(val);
+        return INVALID_DIFF_DIRECT_INPUT;
+      }
+      const sanitized = sanitizeDirectJsonValue(val[i], seen);
       if (sanitized === INVALID_DIFF_DIRECT_INPUT) {
         seen.delete(val);
         return INVALID_DIFF_DIRECT_INPUT;
@@ -294,14 +329,19 @@ const sanitizeSnapshotSectionItem = (
           defineCleanProperty(cleanItem, k, sanitized);
           continue;
         }
-        if (hasExtraContainerProperties(v, true) || seen.has(v)) {
+        if (isInvalidDirectArrayContainer(v, seen)) {
           seen.delete(rawItem);
           return INVALID_DIFF_DIRECT_INPUT;
         }
         seen.add(v);
         const cleanCols: unknown[] = [];
-        for (const col of v) {
-          const sanitizedCol = sanitizeDirectColumnItem(col, seen);
+        for (let i = 0; i < v.length; i++) {
+          if (!(i in v)) {
+            seen.delete(v);
+            seen.delete(rawItem);
+            return INVALID_DIFF_DIRECT_INPUT;
+          }
+          const sanitizedCol = sanitizeDirectColumnItem(v[i], seen);
           if (sanitizedCol === INVALID_DIFF_DIRECT_INPUT) {
             seen.delete(v);
             seen.delete(rawItem);
@@ -359,14 +399,19 @@ const sanitizeDirectDiffSnapshot = (
         defineCleanProperty(cleanSnap, sk, sanitized);
         continue;
       }
-      if (hasExtraContainerProperties(sv, true) || seen.has(sv)) {
+      if (isInvalidDirectArrayContainer(sv, seen)) {
         seen.delete(rawSnap);
         return INVALID_DIFF_DIRECT_INPUT;
       }
       seen.add(sv);
       const cleanItems: unknown[] = [];
-      for (const item of sv) {
-        const sanitizedItem = sanitizeSnapshotSectionItem(sk, item, seen);
+      for (let i = 0; i < sv.length; i++) {
+        if (!(i in sv)) {
+          seen.delete(sv);
+          seen.delete(rawSnap);
+          return INVALID_DIFF_DIRECT_INPUT;
+        }
+        const sanitizedItem = sanitizeSnapshotSectionItem(sk, sv[i], seen);
         if (sanitizedItem === INVALID_DIFF_DIRECT_INPUT) {
           seen.delete(sv);
           seen.delete(rawSnap);
@@ -401,10 +446,14 @@ export const preprocessSchemaDiffDirectInput = (rawVal: unknown): unknown => {
   ) {
     return INVALID_DIFF_DIRECT_INPUT;
   }
-  const seen = new WeakSet();
+  const seen = new WeakSet([rawVal]);
   const clean: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rawVal)) {
-    if (FORBIDDEN_ANALYSIS_OWN_KEYS.has(k) || isDirtyPrimitive(v)) {
+    if (
+      FORBIDDEN_ANALYSIS_OWN_KEYS.has(k) ||
+      isDirtyPrimitive(v) ||
+      (typeof v === "number" && !Number.isFinite(v))
+    ) {
       return INVALID_DIFF_DIRECT_INPUT;
     }
     if (DIFF_ROOT_OPTIONAL_KEYS.has(k)) {
@@ -413,13 +462,8 @@ export const preprocessSchemaDiffDirectInput = (rawVal: unknown): unknown => {
       }
       if (k === "sections") {
         if (typeof v === "object") {
-          if (!Array.isArray(v) || hasExtraContainerProperties(v, true)) {
+          if (!Array.isArray(v) || isDirtyDirectFlatArray(v, seen)) {
             return INVALID_DIFF_DIRECT_INPUT;
-          }
-          for (const item of v) {
-            if (isDirtyPrimitive(item) || (typeof item === "object" && item !== null)) {
-              return INVALID_DIFF_DIRECT_INPUT;
-            }
           }
         }
         defineCleanProperty(clean, k, v);

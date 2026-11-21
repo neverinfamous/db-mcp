@@ -565,9 +565,10 @@ describe("Introspection Tools - Schema Diff", () => {
           tables: [{ name: "users", columns: [{ name: "id", defaultValue: Number.NaN }] }],
         },
         target: "current",
-      })) as { success: boolean; code?: string };
+      })) as { success: boolean; code?: string; error?: string };
       expect(nanRes.success).toBe(false);
       expect(nanRes.code).toBe("VALIDATION_ERROR");
+      expect(nanRes.error ?? "").not.toMatch(/received symbol/i);
     });
   });
 });

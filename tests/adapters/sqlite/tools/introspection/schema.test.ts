@@ -2911,6 +2911,13 @@ describe("Introspection Schema Tools", () => {
           value: { polluted: true },
           enumerable: true,
         });
+        const sparseChecks: string[] = [];
+        sparseChecks[1] = "missing_pk";
+        const dirtyChecksArr = ["missing_pk"];
+        Object.defineProperty(dirtyChecksArr, "constructor", {
+          value: "dirty",
+          enumerable: false,
+        });
         for (const dirtyInput of [
           null,
           "employees",
@@ -2921,6 +2928,9 @@ describe("Introspection Schema Tools", () => {
           { excludeSystemTables: 1n },
           { table: new Set(["employees"]) },
           { checks: new Set(["missing_pk"]) },
+          { checks: sparseChecks },
+          { checks: dirtyChecksArr },
+          { table: Number.NaN },
           symObj,
           protoObj,
         ]) {
@@ -2929,6 +2939,9 @@ describe("Introspection Schema Tools", () => {
           )) as Record<string, unknown>;
           expect(caDirty["success"]).toBe(false);
           expect(caDirty["code"]).toBe("VALIDATION_ERROR");
+          expect(String(caDirty["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
         }
 
         const circularSnap: Record<string, unknown> = {};
@@ -2946,6 +2959,24 @@ describe("Introspection Schema Tools", () => {
           value: { polluted: true },
           enumerable: true,
         });
+        const rootCycle: Record<string, unknown> = { target: "current" };
+        rootCycle["baseline"] = {
+          tables: [
+            {
+              name: "employees",
+              columns: [{ name: "id", defaultValue: rootCycle }],
+            },
+          ],
+        };
+        const sparseSections: string[] = [];
+        sparseSections[1] = "tables";
+        const sparseDefaultArr: unknown[] = [];
+        sparseDefaultArr[1] = 1;
+        const dirtySectionsArr = ["tables"];
+        Object.defineProperty(dirtySectionsArr, "constructor", {
+          value: "dirty",
+          enumerable: false,
+        });
         for (const dirtyDiffInput of [
           undefined,
           null,
@@ -2960,13 +2991,31 @@ describe("Introspection Schema Tools", () => {
             target: "current",
             sections: new Set(["tables"]),
           },
+          { baseline: "current", target: "current", sections: sparseSections },
+          {
+            baseline: "current",
+            target: "current",
+            sections: dirtySectionsArr,
+          },
           { baseline: circularSnap, target: "current" },
+          rootCycle,
           {
             baseline: {
               tables: [
                 {
                   name: "employees",
                   columns: [{ name: "id", defaultValue: 1n }],
+                },
+              ],
+            },
+            target: "current",
+          },
+          {
+            baseline: {
+              tables: [
+                {
+                  name: "employees",
+                  columns: [{ name: "id", defaultValue: sparseDefaultArr }],
                 },
               ],
             },
@@ -2980,6 +3029,9 @@ describe("Introspection Schema Tools", () => {
           )) as Record<string, unknown>;
           expect(sdDirty["success"]).toBe(false);
           expect(sdDirty["code"]).toBe("VALIDATION_ERROR");
+          expect(String(sdDirty["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
         }
 
         // Code Mode rejects non-plain objects (Date) and dirty Maps too
@@ -3002,6 +3054,7 @@ describe("Introspection Schema Tools", () => {
           )) as Record<string, unknown>;
           expect(res["success"]).toBe(false);
           expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
         }
         for (const badCmSd of [new Date(), dirtySdMap]) {
           const res = (await codeModeTools.get("sqlite_schema_diff")?.(
@@ -3009,6 +3062,7 @@ describe("Introspection Schema Tools", () => {
           )) as Record<string, unknown>;
           expect(res["success"]).toBe(false);
           expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
         }
 
         // Code Mode parity: positional check name, wildcard, aliases, Set/Map, and endpoint coercions work

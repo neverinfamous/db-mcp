@@ -1,6 +1,10 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { preprocessGraphCodeModeContainer } from "./dependencies-preprocess.js";
+import {
+  INVALID_GRAPH_DIRECT_INPUT,
+  preprocessGraphCodeModeContainer,
+} from "./dependencies-preprocess.js";
 import {
   coerceBoolean,
   normalizeSections,
@@ -8,6 +12,8 @@ import {
 } from "./snapshot.js";
 import { normalizeDiffEndpoint } from "./diff-endpoint.js";
 import {
+  INVALID_CONSTRAINT_DIRECT_INPUT,
+  INVALID_DIFF_DIRECT_INPUT,
   directIntrospectionAnalysisNullToUndefined,
   preprocessConstraintAnalysisDirectInput,
   preprocessSchemaDiffDirectInput,
@@ -128,8 +134,9 @@ export const ConstraintAnalysisDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_constraint_analysis`. */
-export const ConstraintAnalysisValidationSchema = z.preprocess(
+export const ConstraintAnalysisValidationSchema = buildValidatedPreprocessSchema(
   preprocessConstraintAnalysisDirectInput,
+  INVALID_CONSTRAINT_DIRECT_INPUT,
   ConstraintAnalysisDirectPostPreprocessSchema,
 );
 
@@ -162,10 +169,12 @@ export const ConstraintAnalysisPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_constraint_analysis`. */
-export const ConstraintAnalysisCodeModeValidationSchema = z.preprocess(
-  preprocessGraphCodeModeContainer,
-  ConstraintAnalysisPostPreprocessSchema,
-);
+export const ConstraintAnalysisCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessGraphCodeModeContainer,
+    INVALID_GRAPH_DIRECT_INPUT,
+    ConstraintAnalysisPostPreprocessSchema,
+  );
 
 export type ConstraintAnalysisInput = z.infer<typeof ConstraintAnalysisSchema>;
 
@@ -430,8 +439,9 @@ export const SchemaDiffDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_schema_diff`. */
-export const SchemaDiffValidationSchema = z.preprocess(
+export const SchemaDiffValidationSchema = buildValidatedPreprocessSchema(
   preprocessSchemaDiffDirectInput,
+  INVALID_DIFF_DIRECT_INPUT,
   SchemaDiffDirectPostPreprocessSchema,
 );
 
@@ -474,9 +484,11 @@ export const SchemaDiffPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_schema_diff`. */
-export const SchemaDiffCodeModeValidationSchema = z.preprocess(
-  preprocessGraphCodeModeContainer,
-  SchemaDiffPostPreprocessSchema,
-);
+export const SchemaDiffCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessGraphCodeModeContainer,
+    INVALID_GRAPH_DIRECT_INPUT,
+    SchemaDiffPostPreprocessSchema,
+  );
 
 export type SchemaDiffInput = z.infer<typeof SchemaDiffSchema>;

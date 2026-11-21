@@ -109,7 +109,11 @@ export async function loadConstraintVirtualAndShadowTables(
           shadowTables.add(`${v}_segments`);
           shadowTables.add(`${v}_segdir`);
           shadowTables.add(`${v}_stat`);
-        } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
+        } else if (
+          moduleName === "rtree" ||
+          moduleName === "rtree_i32" ||
+          moduleName === "geopoly"
+        ) {
           shadowTables.add(`${v}_node`);
           shadowTables.add(`${v}_parent`);
           shadowTables.add(`${v}_rowid`);
