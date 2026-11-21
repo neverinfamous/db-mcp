@@ -49,44 +49,86 @@ export function isNonPlainTxObject(val: unknown): boolean {
   return !isPlainZeroArgObject(val);
 }
 
-/** Recursively detect non-plain JS objects while permitting plain records, Arrays, Maps, and Sets. */
-export function hasNonPlainTxValue(val: unknown): boolean {
+const FORBIDDEN_OWN_KEYS = ["__proto__", "constructor", "prototype"] as const;
+
+function hasForbiddenOwnKey(val: object): boolean {
+  return FORBIDDEN_OWN_KEYS.some((key) =>
+    Object.prototype.hasOwnProperty.call(val, key),
+  );
+}
+
+/** Recursively detect non-plain JS objects, cycles, sparse arrays, Symbol keys, or forbidden prototype keys. */
+export function hasNonPlainTxValue(
+  val: unknown,
+  seen = new WeakSet(),
+): boolean {
   if (val === null || val === undefined || typeof val !== "object") {
     return false;
+  }
+  if (seen.has(val)) {
+    return true;
   }
   if (isNonPlainTxObject(val)) {
     return true;
   }
-  if (Array.isArray(val)) {
-    return (
-      hasExtraContainerProperties(val, true) ||
-      (val as unknown[]).some(hasNonPlainTxValue)
-    );
-  }
-  if (isSetLike(val)) {
-    return (
-      hasExtraContainerProperties(val, false) ||
-      Array.from(val).some(hasNonPlainTxValue)
-    );
-  }
-  if (isMapLike(val)) {
-    return (
-      hasExtraContainerProperties(val, false) ||
-      Array.from(val).some(
-        ([k, v]) =>
+  seen.add(val);
+  try {
+    if (Array.isArray(val)) {
+      if (hasExtraContainerProperties(val, true)) {
+        return true;
+      }
+      const arr = val as unknown[];
+      for (let i = 0; i < arr.length; i++) {
+        if (!(i in arr) || hasNonPlainTxValue(arr[i], seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (isSetLike(val)) {
+      if (hasExtraContainerProperties(val, false)) {
+        return true;
+      }
+      for (const item of val) {
+        if (hasNonPlainTxValue(item, seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (isMapLike(val)) {
+      if (hasExtraContainerProperties(val, false)) {
+        return true;
+      }
+      for (const [k, v] of val) {
+        if (
           typeof k === "symbol" ||
           (typeof k === "object" && k !== null) ||
-          hasNonPlainTxValue(v),
-      )
-    );
+          k === "__proto__" ||
+          k === "constructor" ||
+          k === "prototype" ||
+          hasNonPlainTxValue(v, seen)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (isRecord(val)) {
+      if (Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val)) {
+        return true;
+      }
+      for (const v of Object.values(val)) {
+        if (hasNonPlainTxValue(v, seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return true;
+  } finally {
+    seen.delete(val);
   }
-  if (isRecord(val)) {
-    return (
-      Object.getOwnPropertySymbols(val).length > 0 ||
-      Object.values(val).some(hasNonPlainTxValue)
-    );
-  }
-  return true;
 }
 
 function defineTxMergedProperty(

@@ -53,7 +53,9 @@ export const SAVEPOINT_ALIAS_KEYS = [
 export const SAVEPOINT_NAME_KEYS = ["name", ...SAVEPOINT_ALIAS_KEYS] as const;
 
 export const hasOwnProtoKey = (val: object): boolean =>
-  Object.prototype.hasOwnProperty.call(val, "__proto__");
+  Object.prototype.hasOwnProperty.call(val, "__proto__") ||
+  Object.prototype.hasOwnProperty.call(val, "constructor") ||
+  Object.prototype.hasOwnProperty.call(val, "prototype");
 
 export const defineOwnProp = (
   target: Record<string, unknown>,
@@ -162,7 +164,9 @@ const unwrapTxCollectionInput = (
       }
       if (isMapInstance(item)) {
         for (const [k] of item) {
-          if (k === "__proto__") return INVALID_TX_INPUT;
+          if (k === "__proto__" || k === "constructor" || k === "prototype") {
+            return INVALID_TX_INPUT;
+          }
         }
       }
       const unwrappedItem = isMapInstance(item)
@@ -320,7 +324,9 @@ export const preprocessStatusTransactionInput = (val: unknown): unknown => {
       if (
         typeof k === "symbol" ||
         (typeof k === "object" && k !== null) ||
-        String(k) === "__proto__"
+        String(k) === "__proto__" ||
+        String(k) === "constructor" ||
+        String(k) === "prototype"
       ) {
         return INVALID_TX_INPUT;
       }

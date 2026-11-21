@@ -550,4 +550,114 @@ describe("Transactions Part 1 (Begin & Status MCP Contract & Dual Schemas)", () 
       active: false,
     });
   });
+
+  it("should never leak sentinel symbols and should reject cycles, sparse arrays, and own constructor/prototype keys", async () => {
+    const cyclicObj: Record<string, unknown> = { mode: "deferred" };
+    cyclicObj["self"] = cyclicObj;
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    const sparseArr: unknown[] = new Array(2);
+    sparseArr[1] = "immediate";
+    const nonEnumCtor = Object.defineProperty({}, "constructor", {
+      value: {},
+      enumerable: false,
+    });
+    const nonEnumProto = Object.defineProperty({}, "prototype", {
+      value: {},
+      enumerable: false,
+    });
+
+    const sentinelCases: unknown[] = [
+      new Date(),
+      null,
+      Symbol("bad"),
+      { [Symbol("s")]: 1 },
+      JSON.parse('{"__proto__":{}}'),
+      { constructor: {} },
+      { prototype: {} },
+      nonEnumCtor,
+      nonEnumProto,
+      cyclicObj,
+      cyclicArr,
+      sparseArr,
+      new Map<unknown, unknown>([["constructor", {}]]),
+      new Map<unknown, unknown>([["prototype", {}]]),
+    ];
+
+    for (const bad of sentinelCases) {
+      const beginDirect = BeginTransactionValidationSchema.safeParse(bad);
+      expect(beginDirect.success).toBe(false);
+      if (!beginDirect.success) {
+        expect(beginDirect.error.message).not.toMatch(/received symbol/i);
+      }
+
+      const statusDirect = StatusTransactionValidationSchema.safeParse(bad);
+      expect(statusDirect.success).toBe(false);
+      if (!statusDirect.success) {
+        expect(statusDirect.error.message).not.toMatch(/received symbol/i);
+      }
+
+      const beginHandlerRes = (await directTools.get(
+        "sqlite_transaction_begin",
+      )?.(bad)) as Record<string, unknown>;
+      expect(beginHandlerRes).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+      expect(String(beginHandlerRes["error"] ?? "")).not.toMatch(
+        /received symbol/i,
+      );
+
+      const statusHandlerRes = (await directTools.get(
+        "sqlite_transaction_status",
+      )?.(bad)) as Record<string, unknown>;
+      expect(statusHandlerRes).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+      });
+      expect(String(statusHandlerRes["error"] ?? "")).not.toMatch(
+        /received symbol/i,
+      );
+    }
+
+    // Code Mode schemas must also reject cycles, sparse arrays, and forbidden own keys without leaking symbols
+    const codeModeBadCases: unknown[] = [
+      new Date(),
+      cyclicObj,
+      cyclicArr,
+      sparseArr,
+      { constructor: {} },
+      { prototype: {} },
+      nonEnumCtor,
+      nonEnumProto,
+      new Map<unknown, unknown>([["constructor", {}]]),
+      new Map<unknown, unknown>([["prototype", {}]]),
+    ];
+
+    for (const bad of codeModeBadCases) {
+      const beginCm = BeginTransactionCodeModeValidationSchema.safeParse(bad);
+      expect(beginCm.success).toBe(false);
+      if (!beginCm.success) {
+        expect(beginCm.error.message).not.toMatch(/received symbol/i);
+      }
+
+      const statusCm = StatusTransactionCodeModeValidationSchema.safeParse(bad);
+      expect(statusCm.success).toBe(false);
+      if (!statusCm.success) {
+        expect(statusCm.error.message).not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Blank canonical override in Direct MCP must not fall back to alias
+    const blankSpaceOverride = (await directTools.get(
+      "sqlite_transaction_begin",
+    )?.({ mode: "   ", type: "exclusive" })) as Record<string, unknown>;
+    expect(blankSpaceOverride).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+      category: "validation",
+    });
+  });
 });

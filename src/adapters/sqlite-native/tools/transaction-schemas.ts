@@ -17,6 +17,7 @@
 
 import { z } from "zod";
 import { unquoteIdentifier } from "../../../utils/identifiers.js";
+import { buildValidatedPreprocessSchema } from "../../../utils/zod-helpers.js";
 import {
   BEGIN_ALIAS_KEYS,
   BEGIN_MODE_KEYS,
@@ -96,22 +97,25 @@ export const BeginTransactionPostPreprocessSchema = z
   })
   .strict();
 
-export const BeginTransactionValidationSchema = z.preprocess(
+export const BeginTransactionValidationSchema = buildValidatedPreprocessSchema(
   preprocessDirectBeginTransactionInput,
+  INVALID_TX_INPUT,
   BeginTransactionPostPreprocessSchema,
 );
 
-export const BeginTransactionCodeModeValidationSchema = z.preprocess(
-  (val) =>
-    preprocessSingleStringTxSchema(
-      val,
-      "mode",
-      BEGIN_ALIAS_KEYS,
-      BEGIN_MODE_KEYS,
-      true,
-    ),
-  BeginTransactionPostPreprocessSchema,
-);
+export const BeginTransactionCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) =>
+      preprocessSingleStringTxSchema(
+        val,
+        "mode",
+        BEGIN_ALIAS_KEYS,
+        BEGIN_MODE_KEYS,
+        true,
+      ),
+    INVALID_TX_INPUT,
+    BeginTransactionPostPreprocessSchema,
+  );
 
 /**
  * [BOUNDARY] MCP SDK registration schema for zero-argument transaction
@@ -119,15 +123,18 @@ export const BeginTransactionCodeModeValidationSchema = z.preprocess(
  */
 export const StatusTransactionSchema = z.object({}).strict();
 
-export const StatusTransactionValidationSchema = z.preprocess(
+export const StatusTransactionValidationSchema = buildValidatedPreprocessSchema(
   preprocessDirectStatusTransactionInput,
+  INVALID_TX_INPUT,
   StatusTransactionSchema,
 );
 
-export const StatusTransactionCodeModeValidationSchema = z.preprocess(
-  preprocessStatusTransactionInput,
-  StatusTransactionSchema,
-);
+export const StatusTransactionCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessStatusTransactionInput,
+    INVALID_TX_INPUT,
+    StatusTransactionSchema,
+  );
 
 const SavepointRegistrationField = z.preprocess(
   (val: unknown) => (val === null ? undefined : val),
