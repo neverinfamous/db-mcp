@@ -10,7 +10,11 @@
  */
 
 import { z } from "zod";
-import { OptionalAdminString } from "../admin/backup-analyze-preprocess.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import {
+  INVALID_ADMIN_INPUT,
+  OptionalAdminString,
+} from "../admin/backup-analyze-preprocess.js";
 import { OptionalAdminBoolean } from "../admin/integrity-optimize-direct-preprocess.js";
 import {
   csvDirectDelimiterField,
@@ -116,8 +120,9 @@ export const CreateCsvTableDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_create_csv_table`. */
-export const CreateCsvTableValidationSchema = z.preprocess(
+export const CreateCsvTableValidationSchema = buildValidatedPreprocessSchema(
   preprocessCreateCsvDirectInput,
+  INVALID_ADMIN_INPUT,
   CreateCsvTableDirectPostPreprocessSchema,
 );
 
@@ -153,10 +158,12 @@ export const CreateCsvTablePostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_create_csv_table`. */
-export const CreateCsvTableCodeModeValidationSchema = z.preprocess(
-  preprocessCreateCsvInput,
-  CreateCsvTablePostPreprocessSchema,
-);
+export const CreateCsvTableCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessCreateCsvInput,
+    INVALID_ADMIN_INPUT,
+    CreateCsvTablePostPreprocessSchema,
+  );
 
 /**
  * MCP registration schema for `sqlite_analyze_csv_schema`.
@@ -220,8 +227,9 @@ export const AnalyzeCsvSchemaDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_analyze_csv_schema`. */
-export const AnalyzeCsvSchemaValidationSchema = z.preprocess(
+export const AnalyzeCsvSchemaValidationSchema = buildValidatedPreprocessSchema(
   preprocessAnalyzeCsvDirectInput,
+  INVALID_ADMIN_INPUT,
   AnalyzeCsvSchemaDirectPostPreprocessSchema,
 );
 
@@ -244,10 +252,12 @@ export const AnalyzeCsvSchemaPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_analyze_csv_schema`. */
-export const AnalyzeCsvSchemaCodeModeValidationSchema = z.preprocess(
-  preprocessAnalyzeCsvInput,
-  AnalyzeCsvSchemaPostPreprocessSchema,
-);
+export const AnalyzeCsvSchemaCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessAnalyzeCsvInput,
+    INVALID_ADMIN_INPUT,
+    AnalyzeCsvSchemaPostPreprocessSchema,
+  );
 
 export type CreateCsvTableInput = z.infer<
   typeof CreateCsvTableValidationSchema

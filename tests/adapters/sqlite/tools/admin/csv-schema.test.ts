@@ -668,12 +668,16 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
     ];
 
     for (const bad of invalidCreate) {
-      expect(CreateCsvTableValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
-      expect(
-        CreateCsvTableCodeModeValidationSchema.safeParse(bad).success,
-      ).toBe(false);
+      const directRes = CreateCsvTableValidationSchema.safeParse(bad);
+      expect(directRes.success).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmRes = CreateCsvTableCodeModeValidationSchema.safeParse(bad);
+      expect(cmRes.success).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
     const invalidAnalyze: unknown[] = [
@@ -737,12 +741,61 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
     ];
 
     for (const bad of invalidAnalyze) {
-      expect(AnalyzeCsvSchemaValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
-      expect(
-        AnalyzeCsvSchemaCodeModeValidationSchema.safeParse(bad).success,
-      ).toBe(false);
+      const directRes = AnalyzeCsvSchemaValidationSchema.safeParse(bad);
+      expect(directRes.success).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmRes = AnalyzeCsvSchemaCodeModeValidationSchema.safeParse(bad);
+      expect(cmRes.success).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.message).not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Field-level Code Mode schemas also never leak 'received symbol' on sentinel inputs
+    const fieldSentinelCases: [z.ZodType, unknown][] = [
+      [CreateCsvTablePostPreprocessSchema, {}],
+      [
+        CreateCsvTablePostPreprocessSchema,
+        { tableName: makeDirtyArray(["t"]), filePath: "/data/u.csv" },
+      ],
+      [
+        CreateCsvTablePostPreprocessSchema,
+        { tableName: "t", filePath: { nested: "/data/u.csv" } },
+      ],
+      [
+        CreateCsvTablePostPreprocessSchema,
+        { tableName: "t", filePath: "/data/u.csv", header: makeDirtySet([true]) },
+      ],
+      [
+        CreateCsvTablePostPreprocessSchema,
+        {
+          tableName: "t",
+          filePath: "/data/u.csv",
+          delimiter: makeDirtyArray([","]),
+        },
+      ],
+      [AnalyzeCsvSchemaPostPreprocessSchema, {}],
+      [
+        AnalyzeCsvSchemaPostPreprocessSchema,
+        { filePath: "/data/u.csv", sampleRows: makeDirtyArray([10]) },
+      ],
+      [
+        AnalyzeCsvSchemaPostPreprocessSchema,
+        { filePath: "/data/u.csv", header: Symbol("bad") },
+      ],
+      [
+        AnalyzeCsvSchemaPostPreprocessSchema,
+        { filePath: "/data/u.csv", delimiter: new Date() },
+      ],
+    ];
+    for (const [postSchema, payload] of fieldSentinelCases) {
+      const parsed = postSchema.safeParse(payload);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
     // Code Mode strips empty balanced quote pairs on filePath and rejects them at schema level;
@@ -1098,6 +1151,7 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
             expect(res["code"]).toBe("VALIDATION_ERROR");
             expect(res["category"]).toBe("validation");
             expect(res["recoverable"]).toBe(false);
+            expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
           }
         }
       }
@@ -1111,6 +1165,7 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
         expect(res["code"]).toBe("VALIDATION_ERROR");
         expect(res["category"]).toBe("validation");
         expect(res["recoverable"]).toBe(false);
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
       }
 
       for (const payload of analyzeDirectOnlyBad) {
@@ -1122,6 +1177,7 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
         expect(res["code"]).toBe("VALIDATION_ERROR");
         expect(res["category"]).toBe("validation");
         expect(res["recoverable"]).toBe(false);
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
       }
     }
   });

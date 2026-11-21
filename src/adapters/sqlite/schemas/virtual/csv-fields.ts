@@ -10,6 +10,7 @@ import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
 } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,
@@ -106,27 +107,33 @@ const csvSampleRowsBase = z
   .max(1000, "sampleRows cannot exceed 1000");
 
 /** Optional integer field for `sqlite_analyze_csv_schema` MCP registration and handler validation. */
-export const OptionalCsvSampleRows = z.preprocess(
+export const OptionalCsvSampleRows = buildValidatedPreprocessSchema(
   coerceCsvSampleRows,
+  INVALID_ADMIN_INPUT,
   csvSampleRowsBase.optional(),
-);
+  "Invalid sampleRows: expected an integer between 1 and 1000",
+).optional();
 
-export const csvTableNameField = z.preprocess(
+export const csvTableNameField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Table name cannot be empty")
     .max(100, "Table name exceeds maximum allowed length of 100 characters"),
+  "Invalid table name: expected a non-empty string",
 );
 
-export const csvFilePathField = z.preprocess(
+export const csvFilePathField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, true),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "File path cannot be empty")
     .max(1024, "File path exceeds maximum allowed length of 1024 characters"),
+  "Invalid file path: expected a non-empty string",
 );
 
 export const csvSchemaField = listVtableValidatedSchemaField;
@@ -185,10 +192,12 @@ const csvDelimiterBase = z
     "Delimiter cannot be whitespace-only (except tab)",
   );
 
-export const csvDelimiterField = z.preprocess(
+export const csvDelimiterField = buildValidatedPreprocessSchema(
   normalizeDelimiterValue,
+  INVALID_ADMIN_INPUT,
   csvDelimiterBase.optional(),
-);
+  "Invalid delimiter: expected a single non-quote character",
+).optional();
 
 const preprocessCsvHeader = (rawVal: unknown): unknown => {
   const unwrapped = unwrapScalarFieldOrRejectObject(rawVal, false);
@@ -202,35 +211,42 @@ const preprocessCsvHeader = (rawVal: unknown): unknown => {
   return coerced;
 };
 
-export const OptionalCsvHeader = z.preprocess(
+export const OptionalCsvHeader = buildValidatedPreprocessSchema(
   preprocessCsvHeader,
+  INVALID_ADMIN_INPUT,
   z.boolean().optional(),
-);
+  "Invalid header: expected a boolean",
+).optional();
 
-export const CsvHeaderDefaultTrueField = z.preprocess(
+export const CsvHeaderDefaultTrueField = buildValidatedPreprocessSchema(
   preprocessCsvHeader,
-  z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("First row contains column names (default: true)"),
-);
+  INVALID_ADMIN_INPUT,
+  z.boolean().optional(),
+  "Invalid header: expected a boolean",
+)
+  .optional()
+  .default(true)
+  .describe("First row contains column names (default: true)");
 
-export const CsvDelimiterDefaultCommaField = z.preprocess(
+export const CsvDelimiterDefaultCommaField = buildValidatedPreprocessSchema(
   normalizeDelimiterValue,
-  csvDelimiterBase
-    .optional()
-    .default(",")
-    .describe("Column delimiter character (default: comma)"),
-);
+  INVALID_ADMIN_INPUT,
+  csvDelimiterBase.optional(),
+  "Invalid delimiter: expected a single non-quote character",
+)
+  .optional()
+  .default(",")
+  .describe("Column delimiter character (default: comma)");
 
-export const CsvSampleRowsDefault100Field = z.preprocess(
+export const CsvSampleRowsDefault100Field = buildValidatedPreprocessSchema(
   coerceCsvSampleRows,
-  csvSampleRowsBase
-    .optional()
-    .default(100)
-    .describe("Number of rows to sample for type inference (default: 100)"),
-);
+  INVALID_ADMIN_INPUT,
+  csvSampleRowsBase.optional(),
+  "Invalid sampleRows: expected an integer between 1 and 1000",
+)
+  .optional()
+  .default(100)
+  .describe("Number of rows to sample for type inference (default: 100)");
 
 export type CsvArgItem =
   | { kind: "nullish" }
