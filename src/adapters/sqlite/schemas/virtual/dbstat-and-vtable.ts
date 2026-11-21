@@ -3,8 +3,12 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { analyzeDirectTableField } from "../admin/backup-analyze-direct-preprocess.js";
-import { OptionalAdminString } from "../admin/backup-analyze-preprocess.js";
+import {
+  INVALID_ADMIN_INPUT,
+  OptionalAdminString,
+} from "../admin/backup-analyze-preprocess.js";
 import { OptionalAdminBoolean } from "../admin/integrity-optimize-direct-preprocess.js";
 import { OptionalOptimizeBoolean } from "../admin/integrity-optimize-preprocess.js";
 import {
@@ -130,8 +134,9 @@ export const DbStatDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_dbstat`. */
-export const DbStatValidationSchema = z.preprocess(
+export const DbStatValidationSchema = buildValidatedPreprocessSchema(
   preprocessDbStatDirectInput,
+  INVALID_ADMIN_INPUT,
   DbStatDirectPostPreprocessSchema,
 );
 
@@ -170,8 +175,9 @@ export const DbStatPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_dbstat`. */
-export const DbStatCodeModeValidationSchema = z.preprocess(
+export const DbStatCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessDbStatInput,
+  INVALID_ADMIN_INPUT,
   DbStatPostPreprocessSchema,
 );
 

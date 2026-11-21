@@ -187,14 +187,15 @@ export const pragmaNameScalarField = buildValidatedPreprocessSchema(
 );
 
 /** Handler-side table identifier field unwrapping clean 1-item scalar containers and rejecting objects. */
-export const pragmaTableScalarField = z.preprocess(
-  (val) =>
-    val === undefined ? undefined : unwrapScalarFieldOrRejectObject(val, false),
+export const pragmaTableScalarField = buildValidatedPreprocessSchema(
+  (val) => unwrapScalarFieldOrRejectObject(val, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Table name cannot be empty")
     .max(100, "Table name exceeds maximum allowed length of 100 characters"),
+  "Invalid table name: expected a non-empty string",
 );
 
 const omitNullAndUndefinedKeys = (

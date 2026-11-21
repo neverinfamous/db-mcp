@@ -10,8 +10,12 @@
 
 import { z } from "zod";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { isDisallowedAdminPrimitive } from "../admin/admin-input-guards.js";
 import { preprocessDirectPlainAliasRecord } from "../admin/backup-analyze-direct-preprocess.js";
-import { nullToUndefined } from "../admin/backup-analyze-preprocess.js";
+import {
+  INVALID_ADMIN_INPUT,
+  nullToUndefined,
+} from "../admin/backup-analyze-preprocess.js";
 
 const DBSTAT_DIRECT_TBL_ALIAS_MAP: Record<string, string> = {
   tableName: "table",
@@ -97,6 +101,9 @@ export const dbstatDirectSchemaField = z
  * `includeSystem*` aliases.
  */
 export function preprocessDbStatDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
     DBSTAT_DIRECT_KEYS,

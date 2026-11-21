@@ -4,7 +4,9 @@
 
 import { z } from "zod";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
+import { isDisallowedAdminPrimitive } from "../admin/admin-input-guards.js";
 import {
   ADMIN_SCH_KEYS,
   INVALID_ADMIN_INPUT,
@@ -103,7 +105,11 @@ export const coerceDbStatLimit = (rawVal: unknown): unknown => {
   if (val === undefined || val === null) {
     return undefined;
   }
-  if (typeof val === "object") {
+  if (
+    typeof val === "symbol" ||
+    typeof val === "function" ||
+    typeof val === "object"
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   if (typeof val === "bigint") {
@@ -133,42 +139,49 @@ export const coerceDbStatLimit = (rawVal: unknown): unknown => {
 };
 
 /** Registration and validation integer field for `sqlite_dbstat` `limit` without embedded default. */
-export const OptionalDbStatLimit = z.preprocess(
+export const OptionalDbStatLimit = buildValidatedPreprocessSchema(
   coerceDbStatLimit,
+  INVALID_ADMIN_INPUT,
   z
     .number()
     .int()
     .min(1, "Limit must be at least 1")
     .max(10000, "Limit cannot exceed 10000")
     .optional(),
-);
+  "Invalid limit: expected an integer between 1 and 10000",
+).optional();
 
 /** Handler-side optional table identifier unwrapping clean 1-item containers and rejecting objects. */
-export const dbstatTableScalarField = z.preprocess(
-  (val) =>
-    val === undefined ? undefined : unwrapScalarFieldOrRejectObject(val, false),
+export const dbstatTableScalarField = buildValidatedPreprocessSchema(
+  (val) => unwrapScalarFieldOrRejectObject(val, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Table name cannot be empty")
     .max(100, "Table name exceeds maximum allowed length of 100 characters")
     .optional(),
-);
+  "Invalid table name: expected a non-empty string",
+).optional();
 
 /** Handler-side optional schema identifier preserving `sqlite_dbstat` error messages. */
-export const dbstatSchemaScalarField = z.preprocess(
-  (val) =>
-    val === undefined ? undefined : unwrapScalarFieldOrRejectObject(val, false),
+export const dbstatSchemaScalarField = buildValidatedPreprocessSchema(
+  (val) => unwrapScalarFieldOrRejectObject(val, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Schema name cannot be empty")
     .max(100, "Schema name exceeds maximum allowed length of 100 characters")
     .optional(),
-);
+  "Invalid schema name: expected a non-empty string",
+).optional();
 
 /** Preprocess handler input for `sqlite_dbstat`: reject non-plain objects and resolve aliases cleanly. */
 export function preprocessDbStatInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const safeObj = preparePlainAdminObject(rawVal);
   if (!isRecord(safeObj)) {
     return safeObj;

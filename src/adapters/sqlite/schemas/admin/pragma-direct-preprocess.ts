@@ -229,6 +229,9 @@ const PRAGMA_TABLE_INFO_DIRECT_KEYS = [
  * keys, and blank canonical overrides, and resolves documented aliases literally.
  */
 export function preprocessPragmaTableInfoDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === undefined) {
     return rawVal;
   }

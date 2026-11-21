@@ -652,13 +652,20 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
       writable: true,
     });
 
+    const sparseStrArray: unknown[] = [];
+    sparseStrArray[2] = "orders";
+
     const invalidInputs: unknown[] = [
       undefined,
       null,
       42,
       "orders",
       true,
+      Symbol("bad"),
+      () => ({}),
+      42n,
       [],
+      sparseStrArray,
       new Date(),
       /orders/,
       new Error("boom"),
@@ -684,7 +691,20 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
       cyclicMap,
       { table: cyclicObj },
       { table: cyclicArray },
+      { table: sparseStrArray },
+      { table: Symbol("bad") },
+      { table: () => "orders" },
+      { table: 42n },
+      { table: [] },
+      { table: new Set() },
+      { table: new Map([["a", "b"]]) },
       { table: "orders", schema: cyclicSet },
+      { table: "orders", schema: sparseStrArray },
+      { table: "orders", schema: Symbol("bad") },
+      { table: "orders", schema: () => "main" },
+      { table: "orders", schema: [] },
+      { table: "orders", schema: new Set() },
+      { table: "orders", schema: new Map([["a", "b"]]) },
       { table: nonEnumCtorStrArr },
       { table: "orders", schema: nonEnumCtorSet },
       { table: new Uint8Array([1]) },
@@ -711,12 +731,16 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
     };
 
     for (const bad of invalidInputs) {
-      expect(PragmaTableInfoValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
-      expect(
-        PragmaTableInfoCodeModeValidationSchema.safeParse(bad).success,
-      ).toBe(false);
+      const directParsed = PragmaTableInfoValidationSchema.safeParse(bad);
+      expect(directParsed.success).toBe(false);
+      if (!directParsed.success) {
+        expect(directParsed.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmParsed = PragmaTableInfoCodeModeValidationSchema.safeParse(bad);
+      expect(cmParsed.success).toBe(false);
+      if (!cmParsed.success) {
+        expect(cmParsed.error.message).not.toMatch(/received symbol/i);
+      }
       for (const tool of [nativeTool, wasmTool]) {
         for (const ctx of [directCtx, cmCtx]) {
           const res = (await tool?.handler(bad, ctx as never)) as Record<
@@ -727,6 +751,7 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
           expect(res["code"]).toBe("VALIDATION_ERROR");
           expect(res["category"]).toBe("validation");
           expect(res["recoverable"]).toBe(false);
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
         }
       }
     }

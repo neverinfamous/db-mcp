@@ -221,8 +221,9 @@ export const PragmaTableInfoDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_pragma_table_info`. */
-export const PragmaTableInfoValidationSchema = z.preprocess(
+export const PragmaTableInfoValidationSchema = buildValidatedPreprocessSchema(
   preprocessPragmaTableInfoDirectInput,
+  INVALID_ADMIN_INPUT,
   PragmaTableInfoDirectPostPreprocessSchema,
 );
 
@@ -247,10 +248,12 @@ export const PragmaTableInfoPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_pragma_table_info`. */
-export const PragmaTableInfoCodeModeValidationSchema = z.preprocess(
-  preprocessPragmaTableInfoInput,
-  PragmaTableInfoPostPreprocessSchema,
-);
+export const PragmaTableInfoCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessPragmaTableInfoInput,
+    INVALID_ADMIN_INPUT,
+    PragmaTableInfoPostPreprocessSchema,
+  );
 
 export const PragmaDatabaseListSchema = z.object({}).strict();
 
