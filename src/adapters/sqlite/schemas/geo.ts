@@ -1,11 +1,15 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../utils/zod-helpers.js";
 import { RowRecordSchema } from "./common.js";
 import {
   DirectOptionalSchemaField,
   directConvenienceFilterFields,
 } from "./core/count-exists.js";
 import { ErrorFieldsMixin } from "./error-mixin.js";
-import { splitQuotedCommaColumns } from "./geo-coercion-helpers.js";
+import {
+  INVALID_GEO_TABLE_INPUT,
+  splitQuotedCommaColumns,
+} from "./geo-coercion-helpers.js";
 import {
   directGeoBoundsFields,
   directGeoClusterSpecificFields,
@@ -300,9 +304,11 @@ export const GeoBoundingBoxDirectPostPreprocessSchema = z
   });
 
 /** Direct MCP handler-side validation schema for `sqlite_geo_bounding_box`. */
-export const GeoBoundingBoxValidationSchema = z.preprocess(
+export const GeoBoundingBoxValidationSchema = buildValidatedPreprocessSchema(
   preprocessGeoBoundingBoxDirectInput,
+  INVALID_GEO_TABLE_INPUT,
   GeoBoundingBoxDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid geo_bounding_box parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_geo_bounding_box`. */
@@ -318,10 +324,13 @@ export const GeoBoundingBoxPostPreprocessSchema = z
   });
 
 /** Code Mode handler-side validation schema for `sqlite_geo_bounding_box` with alias/container preprocessing. */
-export const GeoBoundingBoxCodeModeValidationSchema = z.preprocess(
-  (val) => preprocessGeoBoundingBoxInput(val, true),
-  GeoBoundingBoxPostPreprocessSchema,
-);
+export const GeoBoundingBoxCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessGeoBoundingBoxInput(val, true),
+    INVALID_GEO_TABLE_INPUT,
+    GeoBoundingBoxPostPreprocessSchema,
+    "Invalid parameters: expected a clean plain object with valid geo_bounding_box parameters",
+  );
 
 /** Validated `sqlite_geo_bounding_box` input shape. */
 export type GeoBoundingBoxInput = z.infer<
@@ -375,9 +384,11 @@ export const GeoClusterDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_geo_cluster`. */
-export const GeoClusterValidationSchema = z.preprocess(
+export const GeoClusterValidationSchema = buildValidatedPreprocessSchema(
   preprocessGeoClusterDirectInput,
+  INVALID_GEO_TABLE_INPUT,
   GeoClusterDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid geo_cluster parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_geo_cluster`. */
@@ -389,10 +400,13 @@ export const GeoClusterPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_geo_cluster` with alias/container preprocessing. */
-export const GeoClusterCodeModeValidationSchema = z.preprocess(
-  (val) => preprocessGeoClusterInput(val, true),
-  GeoClusterPostPreprocessSchema,
-);
+export const GeoClusterCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => preprocessGeoClusterInput(val, true),
+    INVALID_GEO_TABLE_INPUT,
+    GeoClusterPostPreprocessSchema,
+    "Invalid parameters: expected a clean plain object with valid geo_cluster parameters",
+  );
 
 /** Validated `sqlite_geo_cluster` input shape. */
 export type GeoClusterInput = z.infer<typeof GeoClusterPostPreprocessSchema>;

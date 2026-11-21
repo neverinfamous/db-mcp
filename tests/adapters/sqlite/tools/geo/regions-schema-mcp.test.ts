@@ -36,6 +36,14 @@ import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 
+function expectNoSymbolLeak(schema: z.ZodType, payload: unknown): void {
+  const parsed = schema.safeParse(payload);
+  expect(parsed.success).toBe(false);
+  if (!parsed.success) {
+    expect(parsed.error.message).not.toMatch(/received symbol/i);
+  }
+}
+
 function parseToolResponse(result: unknown): Record<string, unknown> {
   if (!isRecord(result)) {
     throw new Error("Unexpected MCP tool response shape");
@@ -425,6 +433,19 @@ describe("sqlite_geo_bounding_box and sqlite_geo_cluster dual schemas", () => {
     expect(Object.is(negZeroBbox.minLat, -0)).toBe(false);
     expect(Object.is(negZeroBbox.minLon, -0)).toBe(false);
     expect(Object.is(negZeroBbox.limit, -0)).toBe(false);
+
+    const negZeroBboxWithBounds = GeoBoundingBoxValidationSchema.parse({
+      table: "locations",
+      latColumn: "latitude",
+      lonColumn: "longitude",
+      minLat: -0,
+      maxLat: 1,
+      minLon: -0,
+      maxLon: 1,
+      bounds: [0, 1, 0, 1],
+    });
+    expect(Object.is(negZeroBboxWithBounds.minLat, -0)).toBe(false);
+    expect(Object.is(negZeroBboxWithBounds.minLon, -0)).toBe(false);
 
     const directClusterSamples: unknown[] = [
       {
@@ -1001,6 +1022,157 @@ describe("sqlite_geo_bounding_box and sqlite_geo_cluster dual schemas", () => {
         GeoBoundingBoxValidationSchema.safeParse(badBbox).success,
         "GeoBoundingBoxValidationSchema should reject invalid input",
       ).toBe(false);
+      expectNoSymbolLeak(GeoBoundingBoxValidationSchema, badBbox);
+    }
+
+    const sparseArr: unknown[] = [];
+    sparseArr[1] = "name";
+    const ctorOwnObj = Object.defineProperty(
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+      },
+      "constructor",
+      { value: 1, enumerable: true },
+    );
+    const prototypeOwnObj = Object.defineProperty(
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+      },
+      "prototype",
+      { value: 1, enumerable: true },
+    );
+    const cyclicBbox: Record<string, unknown> = {
+      table: "locations",
+      latColumn: "latitude",
+      lonColumn: "longitude",
+      minLat: 40,
+      maxLat: 41,
+      minLon: -75,
+      maxLon: -73,
+    };
+    cyclicBbox["bounds"] = cyclicBbox;
+
+    for (const noLeakBbox of [
+      null,
+      undefined,
+      "locations",
+      123n,
+      Symbol("top"),
+      () => "locations",
+      [],
+      new Set(["locations"]),
+      new URL("https://example.com"),
+      new Error("boom"),
+      new Int32Array([40, 41, -75, -73]),
+      Object.create(null),
+      ctorOwnObj,
+      prototypeOwnObj,
+      cyclicBbox,
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: "40, 41, -75, -73",
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: [40, 41, -75],
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: {},
+      },
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: [40, 41, -75, -73],
+        minLat: 39,
+      },
+      {
+        table: "locations",
+        coordColumns: ["latitude"],
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+      },
+      {
+        table: "locations",
+        coordColumns: ["latitude", "longitude"],
+        latColumn: "other",
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+      },
+      { ...validBboxBase, returnColumns: sparseArr },
+      { ...validBboxBase, bounds: sparseArr },
+      { ...validBboxBase, table: "", tableName: "locations" },
+      { ...validBboxBase, latColumn: "   ", lat: "latitude" },
+    ]) {
+      expectNoSymbolLeak(GeoBoundingBoxValidationSchema, noLeakBbox);
+    }
+
+    for (const noLeakCmBbox of [
+      null,
+      undefined,
+      "locations",
+      123n,
+      Symbol("top"),
+      () => "locations",
+      new Date(),
+      /locations/,
+      new CustomGeoInput(),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2, 3]),
+      new ArrayBuffer(8),
+      dirtyMap,
+      protoBbox,
+      symBbox,
+      ctorOwnObj,
+      prototypeOwnObj,
+      cyclicBbox,
+      Object.create(null),
+      {
+        table: "locations",
+        latColumn: "latitude",
+        lonColumn: "longitude",
+        bounds: dirtyTyped,
+      },
+      { ...validBboxBase, returnColumns: dirtyArray },
+      { ...validBboxBase, returnColumns: sparseArr },
+      { ...validBboxBase, coordColumns: dirtySet },
+      {
+        table: "locations",
+        coordColumns: ["latitude"],
+        minLat: 40,
+        maxLat: 41,
+        minLon: -75,
+        maxLon: -73,
+      },
+    ]) {
+      expectNoSymbolLeak(GeoBoundingBoxCodeModeValidationSchema, noLeakCmBbox);
+    }
+
+    for (const regBadBbox of [
+      { ...validBboxBase, bogusParam: 1 },
+      { ...validBboxBase, returnColumns: dirtyArray },
+      { ...validBboxBase, returnColumns: sparseArr },
+      { ...validBboxBase, conditions: dirtyArray },
+      protoBbox,
+      ctorOwnObj,
+      prototypeOwnObj,
+    ]) {
+      expectNoSymbolLeak(GeoBoundingBoxSchema, regBadBbox);
     }
 
     const validClusterBase = {
@@ -1037,6 +1209,74 @@ describe("sqlite_geo_bounding_box and sqlite_geo_cluster dual schemas", () => {
         GeoClusterValidationSchema.safeParse(badCluster).success,
         "GeoClusterValidationSchema should reject invalid input",
       ).toBe(false);
+      expectNoSymbolLeak(GeoClusterValidationSchema, badCluster);
+    }
+
+    const cyclicCluster: Record<string, unknown> = {
+      table: "locations",
+      latColumn: "latitude",
+      lonColumn: "longitude",
+    };
+    cyclicCluster["conditions"] = cyclicCluster;
+
+    for (const noLeakCluster of [
+      null,
+      undefined,
+      "locations",
+      123n,
+      Symbol("top"),
+      () => "locations",
+      [],
+      new Set(["locations"]),
+      new URL("https://example.com"),
+      new Error("boom"),
+      new Int32Array([1, 2]),
+      Object.create(null),
+      ctorOwnObj,
+      prototypeOwnObj,
+      cyclicCluster,
+      { table: "locations", coordColumns: ["latitude"] },
+      { ...validClusterBase, coordColumns: sparseArr },
+      { ...validClusterBase, table: "", tableName: "locations" },
+      { ...validClusterBase, latColumn: "   ", lat: "latitude" },
+    ]) {
+      expectNoSymbolLeak(GeoClusterValidationSchema, noLeakCluster);
+    }
+
+    for (const noLeakCmCluster of [
+      null,
+      undefined,
+      "locations",
+      123n,
+      Symbol("top"),
+      () => "locations",
+      new Date(),
+      /locations/,
+      new CustomGeoInput(),
+      new URL("https://example.com"),
+      new Uint8Array([1, 2]),
+      dirtyMap,
+      ctorOwnObj,
+      prototypeOwnObj,
+      cyclicCluster,
+      Object.create(null),
+      { ...validClusterBase, coordColumns: dirtySet },
+      { ...validClusterBase, conditions: new Date() },
+      { table: "locations", coordColumns: ["latitude"] },
+    ]) {
+      expectNoSymbolLeak(
+        GeoClusterCodeModeValidationSchema,
+        noLeakCmCluster,
+      );
+    }
+
+    for (const regBadCluster of [
+      { ...validClusterBase, bogusParam: 1 },
+      { ...validClusterBase, conditions: dirtyArray },
+      ctorOwnObj,
+      prototypeOwnObj,
+    ]) {
+      expectNoSymbolLeak(GeoClusterSchema, regBadCluster);
     }
 
     // Direct MCP preprocessing does not apply Code Mode table.latCol shifting
@@ -1626,7 +1866,74 @@ for (const backend of ["native", "wasm"] as const) {
           expect(directClusterOmittedTable["success"]).toBe(false);
           expect(directClusterOmittedTable["code"]).toBe("VALIDATION_ERROR");
 
-          // 4. Direct handler hardening checks (Symbol, __proto__, non-plain Date)
+          // 4. Direct handler & MCP sentinel-leak prevention checks
+          for (const malformedBboxArgs of [
+            {
+              table: "locations",
+              latColumn: "latitude",
+              lonColumn: "longitude",
+              bounds: "40, 41, -75, -73",
+            },
+            {
+              table: "locations",
+              latColumn: "latitude",
+              lonColumn: "longitude",
+              bounds: [40, 41, -75],
+            },
+            {
+              table: "locations",
+              latColumn: "latitude",
+              lonColumn: "longitude",
+              bounds: {},
+            },
+            {
+              table: "locations",
+              latColumn: "latitude",
+              lonColumn: "longitude",
+              bounds: [40, 41, -75, -73],
+              minLat: 39,
+            },
+            {
+              table: "locations",
+              coordColumns: ["latitude"],
+              minLat: 40,
+              maxLat: 41,
+              minLon: -75,
+              maxLon: -73,
+            },
+          ]) {
+            const mcpBboxErr = parseToolResponse(
+              await client.callTool({
+                name: "sqlite_geo_bounding_box",
+                arguments: malformedBboxArgs,
+              }),
+            );
+            expect(mcpBboxErr["success"]).toBe(false);
+            expect(mcpBboxErr["code"]).toBe("VALIDATION_ERROR");
+            expect(mcpBboxErr["category"]).toBe("validation");
+            expect(mcpBboxErr["recoverable"]).toBe(false);
+            expect(String(mcpBboxErr["error"] ?? "")).not.toMatch(
+              /received symbol/i,
+            );
+          }
+
+          const mcpClusterErr = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_geo_cluster",
+              arguments: {
+                table: "locations",
+                coordColumns: ["latitude"],
+              },
+            }),
+          );
+          expect(mcpClusterErr["success"]).toBe(false);
+          expect(mcpClusterErr["code"]).toBe("VALIDATION_ERROR");
+          expect(mcpClusterErr["category"]).toBe("validation");
+          expect(mcpClusterErr["recoverable"]).toBe(false);
+          expect(String(mcpClusterErr["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+
           const toolDefs = adapter.getToolDefinitions();
           const bboxHandler = toolDefs.find(
             (t) => t.name === "sqlite_geo_bounding_box",
@@ -1643,8 +1950,20 @@ for (const backend of ["native", "wasm"] as const) {
             scopes: ["read"],
           } as never;
 
+          const cyclicRaw: Record<string, unknown> = {
+            table: "locations",
+            latColumn: "latitude",
+            lonColumn: "longitude",
+          };
+          cyclicRaw["conditions"] = cyclicRaw;
+
           for (const badRaw of [
+            null,
+            undefined,
             new Date(),
+            new URL("https://example.com"),
+            Object.create(null),
+            cyclicRaw,
             {
               [Symbol("k")]: 1,
               table: "locations",
@@ -1653,6 +1972,15 @@ for (const backend of ["native", "wasm"] as const) {
             },
             JSON.parse(
               '{"__proto__":{"polluted":true},"table":"locations","latColumn":"latitude","lonColumn":"longitude"}',
+            ),
+            Object.defineProperty(
+              {
+                table: "locations",
+                latColumn: "latitude",
+                lonColumn: "longitude",
+              },
+              "constructor",
+              { value: 1, enumerable: true },
             ),
             {
               table: "locations",
@@ -1667,6 +1995,7 @@ for (const backend of ["native", "wasm"] as const) {
             >;
             expect(bErr["success"]).toBe(false);
             expect(bErr["code"]).toBe("VALIDATION_ERROR");
+            expect(String(bErr["error"] ?? "")).not.toMatch(/received symbol/i);
 
             const cErr = (await clusterHandler?.(badRaw, ctx)) as Record<
               string,
@@ -1674,10 +2003,41 @@ for (const backend of ["native", "wasm"] as const) {
             >;
             expect(cErr["success"]).toBe(false);
             expect(cErr["code"]).toBe("VALIDATION_ERROR");
+            expect(String(cErr["error"] ?? "")).not.toMatch(/received symbol/i);
           }
 
           // 5. Code Mode parity (isCodeMode === true keeps positional/swapped resolution)
           const api = createSqliteApi(toolDefs, ctx);
+          for (const badCmArg of [
+            new Date(),
+            cyclicRaw,
+            {
+              [Symbol("k")]: 1,
+              table: "locations",
+              latColumn: "latitude",
+              lonColumn: "longitude",
+            },
+          ]) {
+            const cmBboxErr = (await api.geo.boundingBox(badCmArg)) as Record<
+              string,
+              unknown
+            >;
+            expect(cmBboxErr["success"]).toBe(false);
+            expect(cmBboxErr["code"]).toBe("VALIDATION_ERROR");
+            expect(String(cmBboxErr["error"] ?? "")).not.toMatch(
+              /received symbol/i,
+            );
+
+            const cmClusterErr = (await api.geo.cluster(badCmArg)) as Record<
+              string,
+              unknown
+            >;
+            expect(cmClusterErr["success"]).toBe(false);
+            expect(cmClusterErr["code"]).toBe("VALIDATION_ERROR");
+            expect(String(cmClusterErr["error"] ?? "")).not.toMatch(
+              /received symbol/i,
+            );
+          }
           const cmBbox = (await api.geo.boundingBox(
             "locations",
             "latitude",

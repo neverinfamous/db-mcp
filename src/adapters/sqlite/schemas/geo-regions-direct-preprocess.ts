@@ -226,6 +226,14 @@ export const preprocessGeoBoundingBoxDirectInput = (
     return INVALID_GEO_TABLE_INPUT;
   }
 
+  normalizeNumericSlots(resolved, [
+    "minLat",
+    "maxLat",
+    "minLon",
+    "maxLon",
+    "limit",
+  ]);
+
   if ("bounds" in resolved) {
     const rawBounds = resolved["bounds"];
     Reflect.deleteProperty(resolved, "bounds");
@@ -240,13 +248,6 @@ export const preprocessGeoBoundingBoxDirectInput = (
     }
   }
 
-  normalizeNumericSlots(resolved, [
-    "minLat",
-    "maxLat",
-    "minLon",
-    "maxLon",
-    "limit",
-  ]);
   normalizeDirectFilterSlots(resolved);
   foldDirectSchemaIntoTable(resolved);
 

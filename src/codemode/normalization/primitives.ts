@@ -133,19 +133,22 @@ export function mergeZeroArgOptions(
   return merged;
 }
 
-/** Detect dirty Map containers passed to migration Code Mode methods. */
+/** Detect dirty Map containers passed to migration or geo Code Mode methods. */
 export function isDirtyMigrationMap(
   groupName: string | undefined,
   mapVal: unknown,
 ): boolean {
   if (
-    groupName !== "migration" ||
+    (groupName !== "migration" && groupName !== "geo") ||
     typeof mapVal !== "object" ||
     mapVal === null
   ) {
     return false;
   }
-  if (hasExtraContainerProperties(mapVal, false)) {
+  if (
+    hasExtraContainerProperties(mapVal, false) ||
+    Object.getOwnPropertySymbols(mapVal).length > 0
+  ) {
     return true;
   }
   for (const [k, v] of mapVal as Iterable<[unknown, unknown]>) {
@@ -161,16 +164,17 @@ export function isDirtyMigrationMap(
   return false;
 }
 
-/** Detect symbol or forbidden prototype own keys on migration objects. */
+/** Detect symbol, non-plain prototype, or forbidden prototype own keys on migration/geo objects. */
 export function hasDirtyMigrationObjectKeys(
   groupName: string | undefined,
   obj: object,
 ): boolean {
-  if (groupName !== "migration") {
+  if (groupName !== "migration" && groupName !== "geo") {
     return false;
   }
   return (
     Object.getOwnPropertySymbols(obj).length > 0 ||
+    (groupName === "geo" && !isPlainZeroArgObject(obj)) ||
     ["__proto__", "constructor", "prototype"].some((k) =>
       Object.prototype.hasOwnProperty.call(obj, k),
     )
