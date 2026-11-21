@@ -13,8 +13,12 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
-import { hasDirtyAdminValue } from "./admin-input-guards.js";
+import {
+  hasDirtyAdminValue,
+  isDisallowedAdminPrimitive,
+} from "./admin-input-guards.js";
 import {
   copySafePlainRecord,
   extractSafeMapRecord,
@@ -76,26 +80,30 @@ const VERIFY_ALIAS_MAP: Record<string, string> = Object.fromEntries(
   VERIFY_PATH_ALIASES.map((k) => [k, "backupPath"]),
 );
 
-export const restorePathField = z.preprocess(
+export const restorePathField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, true),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Source path cannot be empty")
     .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+  "Invalid source path: expected a non-empty string",
 );
 
-export const verifyPathField = z.preprocess(
+export const verifyPathField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, true),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Backup path cannot be empty")
     .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+  "Invalid backup path: expected a non-empty string",
 );
 
 /** Boolean field for `sqlite_restore` handler validation: defaults null/undefined to `false`, rejects blank strings and non-booleans. */
-export const RestoreAllowTriggersField = z.preprocess(
+export const RestoreAllowTriggersField = buildValidatedPreprocessSchema(
   (rawVal) => {
     const coerced = coerceOptimizeBoolean(rawVal);
     if (typeof coerced === "object" && coerced !== null) {
@@ -103,14 +111,14 @@ export const RestoreAllowTriggersField = z.preprocess(
     }
     return coerced;
   },
-  z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe(
-      "If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted.",
-    ),
-);
+  INVALID_ADMIN_INPUT,
+  z.boolean().optional().default(false),
+  "Invalid boolean value: expected a boolean",
+)
+  .default(false)
+  .describe(
+    "If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted.",
+  );
 
 type PairItemClassification =
   | { kind: "scalar"; value: unknown }
@@ -183,6 +191,9 @@ const extractPathToolCandidate = (
   primaryKey: "sourcePath" | "backupPath",
   allowBooleanPair: boolean,
 ): unknown => {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }

@@ -15,6 +15,7 @@ import {
 import {
   hasDirtyAdminValue,
   hasForbiddenAdminOwnKeys,
+  isDisallowedAdminPrimitive,
 } from "./admin-input-guards.js";
 import {
   omitNullishDocumentedKeys,
@@ -85,6 +86,9 @@ function preprocessDirectPathRecord(
   aliasKeys: readonly string[],
   aliasMap: Record<string, string>,
 ): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }

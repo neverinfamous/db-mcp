@@ -578,8 +578,13 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
       JSON.parse('{"__proto__":{"polluted":true}}'),
     ];
 
+    const sparseArray: unknown[] = [];
+    sparseArray[1] = "/tmp/bak.db";
+
     const dirtyRestoreInputs: unknown[] = [
       ...dirtyCommonPayloads,
+      sparseArray,
+      { sourcePath: sparseArray },
       { sourcePath: "/tmp/bak.db", constructor: "polluted" },
       { sourcePath: "/tmp/bak.db", prototype: "polluted" },
       nonEnumProtoRestore,
@@ -588,10 +593,14 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
       cyclicRestoreObj,
       { sourcePath: cyclicArray },
       { sourcePath: cyclicSet },
+      { sourcePath: {} },
+      { sourcePath: ["/tmp/a.db", "/tmp/b.db"] },
       { sourcePath: Symbol("bad") },
       { sourcePath: () => "/tmp/bak.db" },
       { sourcePath: 42n },
       { sourcePath: new Int32Array([1]) },
+      { sourcePath: "/tmp/bak.db", allowTriggers: {} },
+      { sourcePath: "/tmp/bak.db", allowTriggers: ["true", "false"] },
       { sourcePath: "/tmp/bak.db", allowTriggers: Symbol("bad") },
       { sourcePath: "/tmp/bak.db", allowTriggers: () => true },
       { sourcePath: "/tmp/bak.db", allowTriggers: cyclicArray },
@@ -599,6 +608,8 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
 
     const dirtyVerifyInputs: unknown[] = [
       ...dirtyCommonPayloads,
+      sparseArray,
+      { backupPath: sparseArray },
       { backupPath: "/tmp/bak.db", constructor: "polluted" },
       { backupPath: "/tmp/bak.db", prototype: "polluted" },
       nonEnumCtorVerify,
@@ -606,6 +617,8 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
       cyclicVerifyObj,
       { backupPath: cyclicArray },
       { backupPath: cyclicSet },
+      { backupPath: {} },
+      { backupPath: ["/tmp/a.db", "/tmp/b.db"] },
       { backupPath: Symbol("bad") },
       { backupPath: () => "/tmp/bak.db" },
       { backupPath: 42n },
@@ -620,40 +633,71 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
     expect(restoreHandler).toBeDefined();
     expect(verifyHandler).toBeDefined();
     const directCtx = { timestamp: new Date(), requestId: "dirty-guard-test" };
+    const codeModeCtx = {
+      timestamp: new Date(),
+      requestId: "dirty-guard-cm-test",
+      isCodeMode: true,
+    };
 
     for (const bad of dirtyRestoreInputs) {
-      expect(RestoreValidationSchema.safeParse(bad).success).toBe(false);
-      expect(RestoreCodeModeValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
+      const directParsed = RestoreValidationSchema.safeParse(bad);
+      expect(directParsed.success).toBe(false);
+      if (!directParsed.success) {
+        expect(
+          directParsed.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
+      const cmParsed = RestoreCodeModeValidationSchema.safeParse(bad);
+      expect(cmParsed.success).toBe(false);
+      if (!cmParsed.success) {
+        expect(
+          cmParsed.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
       if (restoreHandler) {
-        const res = (await restoreHandler(bad, directCtx)) as Record<
-          string,
-          unknown
-        >;
-        expect(res["success"]).toBe(false);
-        expect(res["code"]).toBe("VALIDATION_ERROR");
-        expect(res["category"]).toBe("validation");
-        expect(res["recoverable"]).toBe(false);
-        expect(res["sourcePath"]).toBe("");
+        for (const ctxObj of [directCtx, codeModeCtx]) {
+          const res = (await restoreHandler(bad, ctxObj)) as Record<
+            string,
+            unknown
+          >;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["category"]).toBe("validation");
+          expect(res["recoverable"]).toBe(false);
+          expect(res["sourcePath"]).toBe("");
+          expect(String(res["error"])).not.toContain("received symbol");
+        }
       }
     }
 
     for (const bad of dirtyVerifyInputs) {
-      expect(VerifyBackupValidationSchema.safeParse(bad).success).toBe(false);
-      expect(VerifyBackupCodeModeValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
+      const directParsed = VerifyBackupValidationSchema.safeParse(bad);
+      expect(directParsed.success).toBe(false);
+      if (!directParsed.success) {
+        expect(
+          directParsed.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
+      const cmParsed = VerifyBackupCodeModeValidationSchema.safeParse(bad);
+      expect(cmParsed.success).toBe(false);
+      if (!cmParsed.success) {
+        expect(
+          cmParsed.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
       if (verifyHandler) {
-        const res = (await verifyHandler(bad, directCtx)) as Record<
-          string,
-          unknown
-        >;
-        expect(res["success"]).toBe(false);
-        expect(res["code"]).toBe("VALIDATION_ERROR");
-        expect(res["category"]).toBe("validation");
-        expect(res["recoverable"]).toBe(false);
-        expect(res["backupPath"]).toBe("");
+        for (const ctxObj of [directCtx, codeModeCtx]) {
+          const res = (await verifyHandler(bad, ctxObj)) as Record<
+            string,
+            unknown
+          >;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["category"]).toBe("validation");
+          expect(res["recoverable"]).toBe(false);
+          expect(res["backupPath"]).toBe("");
+          expect(String(res["error"])).not.toContain("received symbol");
+        }
       }
     }
 

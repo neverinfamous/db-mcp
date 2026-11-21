@@ -148,8 +148,9 @@ export const RestoreDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_restore`. */
-export const RestoreValidationSchema = z.preprocess(
+export const RestoreValidationSchema = buildValidatedPreprocessSchema(
   preprocessRestoreDirectInput,
+  INVALID_ADMIN_INPUT,
   RestoreDirectPostPreprocessSchema,
 );
 
@@ -171,8 +172,9 @@ export const RestorePostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_restore`. */
-export const RestoreCodeModeValidationSchema = z.preprocess(
+export const RestoreCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessRestoreInput,
+  INVALID_ADMIN_INPUT,
   RestorePostPreprocessSchema,
 );
 
@@ -217,8 +219,9 @@ export const VerifyBackupDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_verify_backup`. */
-export const VerifyBackupValidationSchema = z.preprocess(
+export const VerifyBackupValidationSchema = buildValidatedPreprocessSchema(
   preprocessVerifyBackupDirectInput,
+  INVALID_ADMIN_INPUT,
   VerifyBackupDirectPostPreprocessSchema,
 );
 
@@ -238,8 +241,9 @@ export const VerifyBackupPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_verify_backup`. */
-export const VerifyBackupCodeModeValidationSchema = z.preprocess(
+export const VerifyBackupCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessVerifyBackupInput,
+  INVALID_ADMIN_INPUT,
   VerifyBackupPostPreprocessSchema,
 );
 
