@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { analyzeDirectSchemaField } from "./backup-analyze-direct-preprocess.js";
 import {
+  INVALID_ADMIN_INPUT,
   nullToUndefined,
   OptionalAdminString,
 } from "./backup-analyze-preprocess.js";
@@ -68,8 +70,9 @@ export const ReindexDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_reindex`. */
-export const ReindexValidationSchema = z.preprocess(
+export const ReindexValidationSchema = buildValidatedPreprocessSchema(
   preprocessReindexDirectInput,
+  INVALID_ADMIN_INPUT,
   ReindexDirectPostPreprocessSchema,
 );
 
@@ -99,8 +102,9 @@ export const ReindexPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_reindex`. */
-export const ReindexCodeModeValidationSchema = z.preprocess(
+export const ReindexCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessReindexInput,
+  INVALID_ADMIN_INPUT,
   ReindexPostPreprocessSchema,
 );
 
@@ -160,8 +164,9 @@ export const WalDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_wal`. */
-export const WalValidationSchema = z.preprocess(
+export const WalValidationSchema = buildValidatedPreprocessSchema(
   preprocessWalDirectInput,
+  INVALID_ADMIN_INPUT,
   WalDirectPostPreprocessSchema,
 );
 
@@ -182,8 +187,9 @@ export const WalPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_wal`. */
-export const WalCodeModeValidationSchema = z.preprocess(
+export const WalCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessWalInput,
+  INVALID_ADMIN_INPUT,
   WalPostPreprocessSchema,
 );
 

@@ -354,12 +354,16 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
     const cyclicMap = new Map<string, unknown>();
     cyclicMap.set("target", cyclicMap);
 
+    const sparseReindexArr: unknown[] = [];
+    sparseReindexArr[1] = "orders";
+
     const invalidInputs: unknown[] = [
       null,
       "orders",
       123,
       true,
       1n,
+      () => "orders",
       Symbol("x"),
       new Date(),
       /regex/,
@@ -368,6 +372,7 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       new Uint8Array([1, 2]),
       new Int32Array([1, 2]),
       new ArrayBuffer(8),
+      new DataView(new ArrayBuffer(8)),
       new CustomBox(),
       Object.create({ target: "orders" }),
       { target: "orders", [Symbol("s")]: 1 },
@@ -386,6 +391,9 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       dirtyArray,
       dirtySet,
       dirtyMap,
+      sparseReindexArr,
+      { target: sparseReindexArr },
+      { schema: sparseReindexArr },
       nonEnumCtorArray,
       nonEnumCtorSet,
       nonEnumCtorMap,
@@ -402,22 +410,47 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       [{ target: "orders" }, "main"],
       { target: "" },
       { target: 1n },
+      { target: () => "orders" },
+      { target: Symbol("sym_target") },
+      { schema: Symbol("sym_schema") },
       { target: new Uint8Array([1]) },
       { target: Object.assign(["orders"], { extra: 1 }) },
       { target: { nested: 1 } },
+      { schema: { nested: 1 } },
       { schema: new Date() },
       { unknownParam: true },
     ];
 
     for (const bad of invalidInputs) {
+      const directRes = ReindexValidationSchema.safeParse(bad);
       expect(
-        ReindexValidationSchema.safeParse(bad).success,
+        directRes.success,
         `Expected ReindexValidationSchema to reject ${String(bad)}`,
       ).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmRes = ReindexCodeModeValidationSchema.safeParse(bad);
       expect(
-        ReindexCodeModeValidationSchema.safeParse(bad).success,
+        cmRes.success,
         `Expected ReindexCodeModeValidationSchema to reject ${String(bad)}`,
       ).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.message).not.toMatch(/received symbol/i);
+      }
+    }
+
+    for (const badPost of [
+      { target: Symbol("sym_target") },
+      { schema: Symbol("sym_schema") },
+      { target: { nested: 1 } },
+      { schema: { nested: 1 } },
+    ]) {
+      const postRes = ReindexPostPreprocessSchema.safeParse(badPost);
+      expect(postRes.success).toBe(false);
+      if (!postRes.success) {
+        expect(postRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
   });
 
@@ -645,6 +678,9 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
     const cyclicMap = new Map<string, unknown>();
     cyclicMap.set("action", cyclicMap);
 
+    const sparseWalArr: unknown[] = [];
+    sparseWalArr[1] = "status";
+
     const invalidInputs: unknown[] = [
       undefined,
       null,
@@ -656,6 +692,7 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       123,
       true,
       1n,
+      () => "status",
       Symbol("s"),
       new Date(),
       /regex/,
@@ -664,6 +701,7 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       new Uint8Array([1, 2]),
       new Int32Array([1, 2]),
       new ArrayBuffer(8),
+      new DataView(new ArrayBuffer(8)),
       new CustomBox(),
       Object.create({ action: "status" }),
       { action: "status", [Symbol("s")]: 1 },
@@ -682,6 +720,10 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       dirtyArray,
       dirtySet,
       dirtyMap,
+      sparseWalArr,
+      { action: sparseWalArr },
+      { action: "status", schema: sparseWalArr },
+      { action: "checkpoint", checkpointMode: sparseWalArr },
       nonEnumCtorArray,
       nonEnumCtorSet,
       nonEnumCtorMap,
@@ -701,28 +743,57 @@ describe("ReindexValidationSchema & WalValidationSchema Hardening", () => {
       [{ action: "status" }, "main"],
       { action: null },
       { action: "invalid" },
+      { action: () => "status" },
+      { action: Symbol("sym_action") },
       { action: { nested: 1 } },
       { action: new Uint8Array([1]) },
       { action: Object.assign(["status"], { extra: 1 }) },
       { action: "checkpoint", checkpointMode: "INVALID" },
+      { action: "checkpoint", checkpointMode: Symbol("sym_mode") },
+      { action: "checkpoint", checkpointMode: { nested: 1 } },
       {
         action: "checkpoint",
         checkpointMode: Object.assign(["FULL"], { extra: 1 }),
       },
       { action: "status", schema: "" },
       { action: "status", schema: 1n },
+      { action: "status", schema: Symbol("sym_schema") },
+      { action: "status", schema: { nested: 1 } },
       { action: "status", unknownParam: true },
     ];
 
     for (const bad of invalidInputs) {
+      const directRes = WalValidationSchema.safeParse(bad);
       expect(
-        WalValidationSchema.safeParse(bad).success,
+        directRes.success,
         `Expected WalValidationSchema to reject ${String(bad)}`,
       ).toBe(false);
+      if (!directRes.success) {
+        expect(directRes.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmRes = WalCodeModeValidationSchema.safeParse(bad);
       expect(
-        WalCodeModeValidationSchema.safeParse(bad).success,
+        cmRes.success,
         `Expected WalCodeModeValidationSchema to reject ${String(bad)}`,
       ).toBe(false);
+      if (!cmRes.success) {
+        expect(cmRes.error.message).not.toMatch(/received symbol/i);
+      }
+    }
+
+    for (const badPost of [
+      { action: Symbol("sym_action") },
+      { action: { nested: 1 } },
+      { action: "status", schema: Symbol("sym_schema") },
+      { action: "status", schema: { nested: 1 } },
+      { action: "checkpoint", checkpointMode: Symbol("sym_mode") },
+      { action: "checkpoint", checkpointMode: { nested: 1 } },
+    ]) {
+      const postRes = WalPostPreprocessSchema.safeParse(badPost);
+      expect(postRes.success).toBe(false);
+      if (!postRes.success) {
+        expect(postRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
   });
 });
@@ -1242,24 +1313,40 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
     });
     const cyclicWal: Record<string, unknown> = { action: "status" };
     cyclicWal["self"] = cyclicWal;
+    const sparseWalHandlerArr: unknown[] = [];
+    sparseWalHandlerArr[1] = "status";
     for (const badHandlerInput of [
       nonEnumCtorWal,
       cyclicWal,
       new Uint8Array([1, 2]),
+      new DataView(new ArrayBuffer(8)),
+      new Date(),
+      Symbol("sym_wal"),
+      42n,
+      () => "status",
+      sparseWalHandlerArr,
+      { action: { nested: 1 } },
+      { action: "status", schema: { nested: 1 } },
+      { action: "checkpoint", checkpointMode: { nested: 1 } },
       null,
     ]) {
-      expect(await walTool.handler(badHandlerInput, ctx)).toMatchObject({
+      const directWalErr = await walTool.handler(badHandlerInput, ctx);
+      expect(directWalErr).toMatchObject({
         success: false,
         code: "VALIDATION_ERROR",
         category: "validation",
         recoverable: false,
       });
-      expect(await walTool.handler(badHandlerInput, cmCtx)).toMatchObject({
+      expect(JSON.stringify(directWalErr)).not.toMatch(/received symbol/i);
+
+      const cmWalErr = await walTool.handler(badHandlerInput, cmCtx);
+      expect(cmWalErr).toMatchObject({
         success: false,
         code: "VALIDATION_ERROR",
         category: "validation",
         recoverable: false,
       });
+      expect(JSON.stringify(cmWalErr)).not.toMatch(/received symbol/i);
     }
 
     const reindexTool = tools.find((t) => t.name === "sqlite_reindex");
@@ -1274,26 +1361,39 @@ describe("MCP Transport End-to-End (NativeSqliteAdapter — sqlite_reindex & sql
       });
       const cyclicReindex: Record<string, unknown> = { target: "test_orders" };
       cyclicReindex["self"] = cyclicReindex;
+      const sparseReindexHandlerArr: unknown[] = [];
+      sparseReindexHandlerArr[1] = "test_orders";
       for (const badReindexInput of [
         nonEnumCtorReindex,
         cyclicReindex,
         new Uint8Array([1, 2]),
+        new DataView(new ArrayBuffer(8)),
+        new Date(),
+        Symbol("sym_reindex"),
+        42n,
+        () => "test_orders",
+        sparseReindexHandlerArr,
+        { target: { nested: 1 } },
+        { schema: { nested: 1 } },
         null,
       ]) {
-        expect(await reindexTool.handler(badReindexInput, ctx)).toMatchObject({
+        const directReindexErr = await reindexTool.handler(badReindexInput, ctx);
+        expect(directReindexErr).toMatchObject({
           success: false,
           code: "VALIDATION_ERROR",
           category: "validation",
           recoverable: false,
         });
-        expect(await reindexTool.handler(badReindexInput, cmCtx)).toMatchObject(
-          {
-            success: false,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          },
-        );
+        expect(JSON.stringify(directReindexErr)).not.toMatch(/received symbol/i);
+
+        const cmReindexErr = await reindexTool.handler(badReindexInput, cmCtx);
+        expect(cmReindexErr).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+        expect(JSON.stringify(cmReindexErr)).not.toMatch(/received symbol/i);
       }
     }
 
@@ -1562,5 +1662,91 @@ describe("MCP Transport End-to-End (WASM SqliteAdapter — sqlite_reindex & sqli
         resourceName: 'a"b',
       }),
     });
+
+    // Verify WASM handler parity for disallowed primitives, non-plain objects, and zero "received symbol" leaks
+    if (adapter) {
+      const wasmTools = adapter.getToolDefinitions();
+      const wasmReindex = wasmTools.find((t) => t.name === "sqlite_reindex");
+      const wasmWal = wasmTools.find((t) => t.name === "sqlite_wal");
+      expect(wasmReindex).toBeDefined();
+      expect(wasmWal).toBeDefined();
+      const wasmCtx = { timestamp: new Date(), requestId: "wasm-direct" };
+      const wasmCmCtx = {
+        timestamp: new Date(),
+        requestId: "wasm-cm",
+        isCodeMode: true,
+      };
+      for (const bad of [
+        Symbol("wasm_sym"),
+        new Date(),
+        new Uint8Array([1, 2]),
+        42n,
+        null,
+      ]) {
+        if (wasmReindex) {
+          const dErr = await wasmReindex.handler(bad, wasmCtx);
+          expect(dErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
+          });
+          expect(JSON.stringify(dErr)).not.toMatch(/received symbol/i);
+
+          const cErr = await wasmReindex.handler(bad, wasmCmCtx);
+          expect(cErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
+          });
+          expect(JSON.stringify(cErr)).not.toMatch(/received symbol/i);
+        }
+        if (wasmWal) {
+          const dErr = await wasmWal.handler(bad, wasmCtx);
+          expect(dErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
+          });
+          expect(JSON.stringify(dErr)).not.toMatch(/received symbol/i);
+
+          const cErr = await wasmWal.handler(bad, wasmCmCtx);
+          expect(cErr).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+            category: "validation",
+            recoverable: false,
+          });
+          expect(JSON.stringify(cErr)).not.toMatch(/received symbol/i);
+        }
+      }
+      if (wasmReindex && wasmWal) {
+        const cmNestedReindex = await wasmReindex.handler(
+          { target: { nested: 1 } },
+          wasmCmCtx,
+        );
+        expect(cmNestedReindex).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+        expect(JSON.stringify(cmNestedReindex)).not.toMatch(/received symbol/i);
+
+        const cmNestedWal = await wasmWal.handler(
+          { action: { nested: 1 } },
+          wasmCmCtx,
+        );
+        expect(cmNestedWal).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+        expect(JSON.stringify(cmNestedWal)).not.toMatch(/received symbol/i);
+      }
+    }
   });
 });

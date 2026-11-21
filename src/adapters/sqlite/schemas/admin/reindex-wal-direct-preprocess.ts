@@ -8,10 +8,12 @@
  */
 
 import { z } from "zod";
+import { isDisallowedAdminPrimitive } from "./admin-input-guards.js";
 import {
   analyzeDirectSchemaField,
   preprocessDirectPlainAliasRecord,
 } from "./backup-analyze-direct-preprocess.js";
+import { INVALID_ADMIN_INPUT } from "./backup-analyze-preprocess.js";
 
 const REINDEX_DIRECT_TARGET_ALIAS_MAP: Record<string, string> = {
   table: "target",
@@ -64,6 +66,9 @@ export const reindexDirectTargetField = z
  * canonical overrides, and resolves documented aliases literally.
  */
 export function preprocessReindexDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   return preprocessDirectPlainAliasRecord(
     rawVal,
     REINDEX_DIRECT_KEYS,
@@ -108,6 +113,9 @@ const WAL_DIRECT_GROUPS = [
  * documented aliases literally without quote stripping or case folding.
  */
 export function preprocessWalDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === undefined) {
     return rawVal;
   }

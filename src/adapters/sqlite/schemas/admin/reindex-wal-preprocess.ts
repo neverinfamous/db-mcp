@@ -10,6 +10,7 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   hasDirtyAdminValue,
@@ -164,42 +165,58 @@ const mergeSafeRecords = (
   return result;
 };
 
-export const reindexTargetField = z.preprocess(
+export const reindexTargetField = buildValidatedPreprocessSchema(
   (rawVal) => unwrapScalarFieldOrRejectObject(rawVal, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Target cannot be empty")
     .max(100, "Target name exceeds maximum allowed length of 100 characters"),
+  "Invalid target: expected a non-empty string",
 );
 
-export const reindexSchemaField = z.preprocess(
+export const reindexSchemaField = buildValidatedPreprocessSchema(
   (rawVal) => unwrapScalarFieldOrRejectObject(rawVal, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Schema cannot be empty")
     .max(100, "Schema name exceeds maximum allowed length of 100 characters"),
+  "Invalid schema name: expected a non-empty string",
 );
 
-export const walSchemaField = z.preprocess(
+export const walSchemaField = buildValidatedPreprocessSchema(
   (rawVal) => unwrapScalarFieldOrRejectObject(rawVal, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Schema cannot be empty")
     .max(100, "Schema name exceeds maximum allowed length of 100 characters"),
+  "Invalid schema name: expected a non-empty string",
 );
 
-export const walCheckpointModeField = z.preprocess((rawVal) => {
-  const val = unwrapScalarFieldOrRejectObject(rawVal, false);
-  return typeof val === "string" ? stripEnumQuotes(val).toUpperCase() : val;
-}, z.enum(["PASSIVE", "FULL", "RESTART", "TRUNCATE"]));
+export const walCheckpointModeField = buildValidatedPreprocessSchema(
+  (rawVal) => {
+    const val = unwrapScalarFieldOrRejectObject(rawVal, false);
+    return typeof val === "string" ? stripEnumQuotes(val).toUpperCase() : val;
+  },
+  INVALID_ADMIN_INPUT,
+  z.enum(["PASSIVE", "FULL", "RESTART", "TRUNCATE"]),
+  "Invalid checkpoint mode: expected 'PASSIVE', 'FULL', 'RESTART', or 'TRUNCATE'",
+);
 
-export const walActionField = z.preprocess((rawVal) => {
-  const val = unwrapScalarFieldOrRejectObject(rawVal, false);
-  return typeof val === "string" ? stripEnumQuotes(val).toLowerCase() : val;
-}, z.enum(["status", "enable", "disable", "checkpoint"]));
+export const walActionField = buildValidatedPreprocessSchema(
+  (rawVal) => {
+    const val = unwrapScalarFieldOrRejectObject(rawVal, false);
+    return typeof val === "string" ? stripEnumQuotes(val).toLowerCase() : val;
+  },
+  INVALID_ADMIN_INPUT,
+  z.enum(["status", "enable", "disable", "checkpoint"]),
+  "Invalid WAL action: expected 'status', 'enable', 'disable', or 'checkpoint'",
+);
 
 const extractSequenceItems = (
   val: unknown,
