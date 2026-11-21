@@ -3,6 +3,7 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { nullToUndefined } from "../text/search-helpers.js";
 import { OptionalWhereConditionsSchema, WhereConditionSchema } from "../where.js";
 import {
@@ -14,7 +15,10 @@ import {
   coerceReturnColumns,
   normalizeVectorMetric,
 } from "./helpers-id-meta.js";
-import { VECTOR_BINARY_VALUE_KEYS } from "./helpers-strict.js";
+import {
+  INVALID_VECTOR_INPUT,
+  VECTOR_BINARY_VALUE_KEYS,
+} from "./helpers-strict.js";
 import { preprocessStrictVectorWhereParams } from "./helpers-where.js";
 
 export const VECTOR_SEARCH_ALIASES: Record<string, string> = {
@@ -355,7 +359,7 @@ export const VectorSearchPostPreprocessSchema = z
 function createVectorSearchValidationSchema(
   isCodeMode: boolean,
 ): z.ZodType<z.infer<typeof VectorSearchPostPreprocessSchema>> {
-  return z.preprocess(
+  return buildValidatedPreprocessSchema(
     (val) =>
       preprocessStrictVectorWhereParams(val, {
         aliasMap: VECTOR_SEARCH_ALIASES,
@@ -363,6 +367,7 @@ function createVectorSearchValidationSchema(
         allowedBinaryKeys: SEARCH_ALLOWED_BINARY_KEYS,
         isCodeMode,
       }),
+    INVALID_VECTOR_INPUT,
     VectorSearchPostPreprocessSchema,
   );
 }

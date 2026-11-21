@@ -5,7 +5,7 @@
  */
 
 import { z } from "zod";
-import { isPlainZeroArgObject } from "../../../../codemode/normalization/primitives.js";
+import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
 import { nullToUndefined } from "../text/search-helpers.js";
 import { WhereConditionSchema } from "../where.js";
 import { normalizeVectorWhereFields } from "./helpers-id-meta.js";

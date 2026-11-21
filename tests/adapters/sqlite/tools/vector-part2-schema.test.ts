@@ -1138,4 +1138,117 @@ describe("Vector Part 2 Dual Schema, Strict Validation & Domain Audit", () => {
       (cmSearchOmitted["rows"] as Record<string, unknown>[])[0]?.["id"],
     ).toBe(3);
   });
+
+  it("never leaks sentinel symbol errors and rejects cycles, sparse arrays, unsafe keys, and blank canonical overrides", () => {
+    const cyclicBatch: Record<string, unknown> = {
+      table: "cyclic_tbl",
+      items: [{ id: 1, vector: [1, 2, 3] }],
+    };
+    cyclicBatch["self"] = cyclicBatch;
+
+    const cyclicItem: Record<string, unknown> = {
+      id: 1,
+      vector: [1, 2, 3],
+    };
+    cyclicItem["metadata"] = { loop: cyclicItem };
+
+    const cyclicSearch: Record<string, unknown> = {
+      table: "cyclic_tbl",
+      queryVector: [1, 2, 3],
+    };
+    cyclicSearch["conditions"] = [{ column: "a", operator: "=", value: cyclicSearch }];
+
+    const sparseVec: number[] = [1, 2, 3];
+    delete sparseVec[1];
+
+    const sparseItems: unknown[] = [{ id: 1, vector: [1, 2, 3] }, { id: 2, vector: [4, 5, 6] }];
+    delete sparseItems[0];
+
+    const ctorBatch = Object.defineProperty(
+      { table: "tbl", items: [{ id: 1, vector: [1, 2] }] },
+      "constructor",
+      { value: "evil", enumerable: true },
+    );
+    const protoBatchItem = Object.defineProperty(
+      { id: 1, vector: [1, 2] },
+      "prototype",
+      { value: "evil", enumerable: true },
+    );
+    const ctorSearch = Object.defineProperty(
+      { table: "tbl", queryVector: [1, 2] },
+      "constructor",
+      { value: "evil", enumerable: true },
+    );
+    const protoSearch = Object.defineProperty(
+      { table: "tbl", queryVector: [1, 2] },
+      "prototype",
+      { value: "evil", enumerable: true },
+    );
+
+    const batchBadPayloads: unknown[] = [
+      new Date(),
+      cyclicBatch,
+      { table: "tbl", items: [cyclicItem] },
+      ctorBatch,
+      { table: "tbl", items: [protoBatchItem] },
+      { table: "tbl", items: sparseItems },
+      { table: "tbl", items: [{ id: 1, vector: sparseVec }] },
+      { table: "", tableName: "fallback_tbl", items: [{ id: 1, vector: [1, 2] }] },
+      { table: "   ", tableName: "fallback_tbl", items: [{ id: 1, vector: [1, 2] }] },
+      { table: "tbl", items: [{ id: "", rowId: 1, vector: [1, 2] }] },
+      {
+        table: "tbl",
+        items: [
+          {
+            id: 1,
+            vector: [1, 2],
+            metadata: '{"__proto__":{"polluted":true},"tag":"x"}',
+          },
+        ],
+      },
+    ];
+
+    for (const schema of [
+      VectorBatchStoreValidationSchema,
+      VectorBatchStoreDirectValidationSchema,
+    ]) {
+      for (const payload of batchBadPayloads) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg.toLowerCase()).not.toContain("received symbol");
+        }
+      }
+    }
+
+    const searchBadPayloads: unknown[] = [
+      new Date(),
+      cyclicSearch,
+      ctorSearch,
+      protoSearch,
+      { table: "tbl", queryVector: sparseVec },
+      { table: "", tableName: "fallback_tbl", queryVector: [1, 2] },
+      { table: "   ", tableName: "fallback_tbl", queryVector: [1, 2] },
+      {
+        table: "tbl",
+        queryVector: [1, 2],
+        conditions: '{"__proto__":{"polluted":true},"category":"tech"}',
+      },
+    ];
+
+    for (const schema of [
+      VectorSearchValidationSchema,
+      VectorSearchDirectValidationSchema,
+    ]) {
+      for (const payload of searchBadPayloads) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg.toLowerCase()).not.toContain("received symbol");
+        }
+      }
+    }
+  });
 });

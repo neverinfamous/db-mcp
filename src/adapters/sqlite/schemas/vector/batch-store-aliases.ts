@@ -5,7 +5,7 @@
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
-} from "../../../../codemode/normalization/primitives.js";
+} from "../../../../utils/type-guards.js";
 import { isMapInstance } from "./helpers-coercion.js";
 import {
   isVectorSetInstance,
@@ -106,19 +106,20 @@ function isCanonicalArrayIndex(key: string, length: number): boolean {
   );
 }
 
+const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function hasUnsafeContainerOwnProps(
   val: object,
   allowArrayIndices: boolean,
 ): boolean {
   if (
     Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.prototype.hasOwnProperty.call(val, "__proto__") ||
     hasExtraContainerProperties(val, allowArrayIndices)
   ) {
     return true;
   }
   const ownNames = Object.getOwnPropertyNames(val);
-  if (ownNames.includes("__proto__")) {
+  if (ownNames.some((k) => UNSAFE_OBJECT_KEYS.has(k))) {
     return true;
   }
   if (!allowArrayIndices) {
@@ -144,17 +145,20 @@ function hasUnsafeContainerOwnProps(
 function hasUnsafePlainOwnKeys(val: object): boolean {
   return (
     Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.prototype.hasOwnProperty.call(val, "__proto__") ||
-    Object.getOwnPropertyNames(val).includes("__proto__")
+    Object.getOwnPropertyNames(val).some((k) => UNSAFE_OBJECT_KEYS.has(k))
   );
 }
 
 /**
  * Recursively reject non-plain objects (`Date`, `RegExp`, `Error`, `URL`, class instances),
- * functions, symbols, dirty containers, `Symbol` keys, and own `"__proto__"` keys while
- * deferring binary-slot validation to canonicalized top/item field inspection.
+ * cycles, sparse arrays, functions, symbols, dirty containers, `Symbol` keys, and own
+ * `__proto__`/`constructor`/`prototype` keys while deferring binary-slot validation to
+ * canonicalized top/item field inspection.
  */
-export function hasInvalidBatchStructure(val: unknown): boolean {
+export function hasInvalidBatchStructure(
+  val: unknown,
+  seen = new WeakSet(),
+): boolean {
   if (val === null || val === undefined) {
     return false;
   }
@@ -162,7 +166,10 @@ export function hasInvalidBatchStructure(val: unknown): boolean {
   if (t === "string" || t === "number" || t === "boolean" || t === "bigint") {
     return false;
   }
-  if (t !== "object" || val === null) {
+  if (t !== "object") {
+    return true;
+  }
+  if (seen.has(val)) {
     return true;
   }
   if (isVectorTypedArrayOrBinary(val)) {
@@ -172,47 +179,57 @@ export function hasInvalidBatchStructure(val: unknown): boolean {
       Object.prototype.toString.call(val) !== "[object DataView]";
     return hasUnsafeContainerOwnProps(val, isIndexed);
   }
-  if (Array.isArray(val)) {
-    if (hasUnsafeContainerOwnProps(val, true)) {
+  seen.add(val);
+  try {
+    if (Array.isArray(val)) {
+      if (hasUnsafeContainerOwnProps(val, true)) {
+        return true;
+      }
+      for (let i = 0; i < val.length; i++) {
+        if (!(i in val) || hasInvalidBatchStructure(val[i], seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (isVectorSetInstance(val)) {
+      if (hasUnsafeContainerOwnProps(val, false)) {
+        return true;
+      }
+      for (const item of val) {
+        if (hasInvalidBatchStructure(item, seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (isMapInstance(val)) {
+      if (hasUnsafeContainerOwnProps(val, false)) {
+        return true;
+      }
+      for (const [k, v] of val.entries()) {
+        if (
+          (typeof k === "string" && UNSAFE_OBJECT_KEYS.has(k)) ||
+          hasInvalidBatchStructure(k, seen) ||
+          hasInvalidBatchStructure(v, seen)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (!isPlainZeroArgObject(val) || hasUnsafePlainOwnKeys(val)) {
       return true;
     }
-    return val.some((item) => hasInvalidBatchStructure(item));
-  }
-  if (isVectorSetInstance(val)) {
-    if (hasUnsafeContainerOwnProps(val, false)) {
-      return true;
-    }
-    for (const item of val) {
-      if (hasInvalidBatchStructure(item)) {
+    for (const v of Object.values(val)) {
+      if (hasInvalidBatchStructure(v, seen)) {
         return true;
       }
     }
     return false;
+  } finally {
+    seen.delete(val);
   }
-  if (isMapInstance(val)) {
-    if (hasUnsafeContainerOwnProps(val, false)) {
-      return true;
-    }
-    for (const [k, v] of val.entries()) {
-      if (
-        k === "__proto__" ||
-        hasInvalidBatchStructure(k) ||
-        hasInvalidBatchStructure(v)
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }
-  if (!isPlainZeroArgObject(val) || hasUnsafePlainOwnKeys(val)) {
-    return true;
-  }
-  for (const v of Object.values(val)) {
-    if (hasInvalidBatchStructure(v)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** Return a shallow copy with `undefined` consumed aliases removed. */

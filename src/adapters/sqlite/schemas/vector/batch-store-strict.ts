@@ -7,7 +7,7 @@
  * conflicting aliases, and misplaced TypedArrays/binary objects.
  */
 
-import { isPlainZeroArgObject } from "../../../../codemode/normalization/primitives.js";
+import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   BATCH_ITEM_ALIASES,
@@ -33,6 +33,7 @@ import {
 } from "./helpers-id-meta.js";
 import {
   cleanupStrictVectorRecord,
+  hasBlankCanonicalOverride,
   hasInvalidVectorInputValue,
   INVALID_VECTOR_INPUT,
   isVectorSetInstance,
@@ -127,6 +128,9 @@ export const coerceBatchStoreItem = (item: unknown): unknown => {
     }
     itemRecord = tupleItem;
   } else if (isPlainZeroArgObject(candidate)) {
+    if (hasBlankCanonicalOverride(candidate, BATCH_ITEM_ALIASES)) {
+      return INVALID_VECTOR_INPUT;
+    }
     const moved = resolveAliasesMoved(candidate, BATCH_ITEM_ALIASES);
     if (isPlainZeroArgObject(moved)) {
       itemRecord = stripUndefinedAliases(moved, BATCH_ITEM_ALIASES);
@@ -278,6 +282,7 @@ export const normalizeBatchStoreInput = (
   const candidate = tryParseJsonStructured(val);
   if (
     isVectorTypedArrayOrBinary(candidate) ||
+    hasBlankCanonicalOverride(candidate, VECTOR_BATCH_STORE_ALIASES) ||
     (typeof candidate === "object" &&
       candidate !== null &&
       hasInvalidBatchStructure(candidate))
@@ -291,6 +296,9 @@ export const normalizeBatchStoreInput = (
     "batchStore",
     "table",
   );
+  if (hasBlankCanonicalOverride(unwrapped, VECTOR_BATCH_STORE_ALIASES)) {
+    return INVALID_VECTOR_INPUT;
+  }
   const movedAfter = resolveAliasesMoved(unwrapped, VECTOR_BATCH_STORE_ALIASES);
   if (
     isVectorTypedArrayOrBinary(movedAfter) ||

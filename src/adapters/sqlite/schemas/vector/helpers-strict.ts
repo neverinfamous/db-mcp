@@ -163,7 +163,7 @@ function hasUnsafePlainObjectKeys(val: object): boolean {
   );
 }
 
-function hasBlankCanonicalOverride(
+export function hasBlankCanonicalOverride(
   val: unknown,
   aliasMap: Record<string, string>,
 ): boolean {

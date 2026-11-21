@@ -3,9 +3,11 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { nullToUndefined } from "../text/search-helpers.js";
 import { coerceNumberArray } from "./helpers-coercion.js";
 import { coerceVectorId, coerceVectorMetadata } from "./helpers-id-meta.js";
+import { INVALID_VECTOR_INPUT } from "./helpers-strict.js";
 import {
   coerceBatchStoreItem,
   coerceBatchStoreItems,
@@ -153,26 +155,32 @@ export const VectorBatchStorePostPreprocessSchema = z
         .default("vector")
         .describe("Vector column name (default: 'vector')"),
     ),
-    items: z
-      .preprocess(
-        coerceBatchStoreItems,
-        z.array(
-          z.preprocess(coerceBatchStoreItem, VectorBatchStoreItemPostSchema),
+    items: buildValidatedPreprocessSchema(
+      coerceBatchStoreItems,
+      INVALID_VECTOR_INPUT,
+      z.array(
+        buildValidatedPreprocessSchema(
+          coerceBatchStoreItem,
+          INVALID_VECTOR_INPUT,
+          VectorBatchStoreItemPostSchema,
         ),
-      )
-      .describe("Array of items to store"),
+      ),
+    ).describe("Array of items to store"),
   })
   .strict();
 
-export const VectorBatchStoreValidationSchema = z.preprocess(
+export const VectorBatchStoreValidationSchema = buildValidatedPreprocessSchema(
   (val) => normalizeBatchStoreInput(val, true),
+  INVALID_VECTOR_INPUT,
   VectorBatchStorePostPreprocessSchema,
 );
 
-export const VectorBatchStoreDirectValidationSchema = z.preprocess(
-  (val) => normalizeBatchStoreInput(val, false),
-  VectorBatchStorePostPreprocessSchema,
-);
+export const VectorBatchStoreDirectValidationSchema =
+  buildValidatedPreprocessSchema(
+    (val) => normalizeBatchStoreInput(val, false),
+    INVALID_VECTOR_INPUT,
+    VectorBatchStorePostPreprocessSchema,
+  );
 
 export type VectorBatchStoreInput = z.infer<
   typeof VectorBatchStorePostPreprocessSchema
