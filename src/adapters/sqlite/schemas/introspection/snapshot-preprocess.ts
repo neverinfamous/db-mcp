@@ -35,12 +35,55 @@ const hasForbiddenSnapshotOwnKeys = (val: object): boolean =>
     FORBIDDEN_SNAPSHOT_OWN_KEYS.has(key),
   );
 
-const isSetIterable = (val: unknown): val is Iterable<unknown> =>
-  val instanceof Set ||
-  (typeof val === "object" &&
-    val !== null &&
-    Object.prototype.toString.call(val) === "[object Set]" &&
-    Symbol.iterator in val);
+const isDirtyPrimitive = (val: unknown): boolean =>
+  typeof val === "symbol" || typeof val === "function" || typeof val === "bigint";
+
+const hasDirtyDirectArray = (
+  arr: unknown[],
+  seen: WeakSet<object>,
+): boolean => {
+  if (
+    seen.has(arr) ||
+    hasExtraContainerProperties(arr, true) ||
+    hasForbiddenSnapshotOwnKeys(arr)
+  ) {
+    return true;
+  }
+  seen.add(arr);
+  for (let i = 0; i < arr.length; i++) {
+    if (!(i in arr)) {
+      seen.delete(arr);
+      return true;
+    }
+    const item = arr[i];
+    if (
+      isDirtyPrimitive(item) ||
+      (typeof item === "number" && !Number.isFinite(item))
+    ) {
+      seen.delete(arr);
+      return true;
+    }
+    if (typeof item === "object" && item !== null) {
+      if (!Array.isArray(item) || hasDirtyDirectArray(item, seen)) {
+        seen.delete(arr);
+        return true;
+      }
+    }
+  }
+  seen.delete(arr);
+  return false;
+};
+
+const isSetIterable = (val: unknown): val is object & Iterable<unknown> => {
+  if (val instanceof Set) return true;
+  if (typeof val !== "object" || val === null) return false;
+  try {
+    Set.prototype.values.call(val);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /** Convert JSON `null` to `undefined` for optional Direct MCP registration slots. */
 export const directSnapshotNullToUndefined = (val: unknown): unknown =>
@@ -60,18 +103,18 @@ export const preprocessSchemaSnapshotDirectInput = (
   ) {
     return INVALID_SNAPSHOT_DIRECT_INPUT;
   }
+  const seen = new WeakSet([rawVal]);
   const clean: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rawVal)) {
     if (
       FORBIDDEN_SNAPSHOT_OWN_KEYS.has(k) ||
-      typeof v === "symbol" ||
-      typeof v === "function" ||
-      typeof v === "bigint"
+      isDirtyPrimitive(v) ||
+      (typeof v === "number" && !Number.isFinite(v))
     ) {
       return INVALID_SNAPSHOT_DIRECT_INPUT;
     }
     if (typeof v === "object" && v !== null) {
-      if (!Array.isArray(v) || hasExtraContainerProperties(v, true)) {
+      if (!Array.isArray(v) || hasDirtyDirectArray(v, seen)) {
         return INVALID_SNAPSHOT_DIRECT_INPUT;
       }
     }

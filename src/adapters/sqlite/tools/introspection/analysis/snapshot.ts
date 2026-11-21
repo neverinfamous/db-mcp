@@ -81,6 +81,11 @@ export async function captureSchemaSnapshot(
   const snapshot: Record<string, unknown> = {};
   const stats = { tables: 0, views: 0, indexes: 0, triggers: 0 };
 
+  const isInternalName = (n: string): boolean => {
+    const lower = n.toLowerCase();
+    return lower.startsWith("sqlite_") || lower.startsWith("_mcp_");
+  };
+
   const shadowTables = new Set<string>();
   const virtualTableNames = new Set<string>();
   if (
@@ -94,15 +99,20 @@ export async function captureSchemaSnapshot(
       );
       for (const r of sqlResult.rows ?? []) {
         const sql = rowString(r, "sql");
-        if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(stripSqlComments(sql))) {
+        const cleanedSql = sql ? stripSqlComments(sql) : "";
+        if (cleanedSql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(cleanedSql)) {
           const v = rowString(r, "name");
           virtualTableNames.add(v);
-          const moduleName = extractVirtualTableModule(sql).toLowerCase();
+          const moduleName = extractVirtualTableModule(cleanedSql).toLowerCase();
           if (moduleName.startsWith("fts")) {
             for (const s of ["_data", "_idx", "_content", "_docsize", "_config", "_segments", "_segdir", "_stat"]) {
               shadowTables.add(`${v}${s}`);
             }
-          } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
+          } else if (
+            moduleName === "rtree" ||
+            moduleName === "rtree_i32" ||
+            moduleName === "geopoly"
+          ) {
             for (const s of ["_node", "_parent", "_rowid"]) shadowTables.add(`${v}${s}`);
           }
         }
@@ -118,9 +128,15 @@ export async function captureSchemaSnapshot(
     );
     let tablesList = (tablesResult.rows ?? []).map((r) => rowString(r, "name"));
 
-    // Filter SpatiaLite system tables and FTS/R-Tree shadow tables
+    // Filter internal, SpatiaLite system tables, and FTS/R-Tree shadow tables
     tablesList = tablesList.reduce<string[]>((acc, n) => {
-      if ((excludeSystem && isSpatialiteSystemTable(n)) || shadowTables.has(n)) return acc;
+      if (
+        isInternalName(n) ||
+        (excludeSystem && isSpatialiteSystemTable(n)) ||
+        shadowTables.has(n)
+      ) {
+        return acc;
+      }
       acc.push(n);
       return acc;
     }, []);
@@ -262,11 +278,6 @@ export async function captureSchemaSnapshot(
     snapshot["tables"] = tables;
     stats.tables = tables.length;
   }
-
-  const isInternalName = (n: string): boolean => {
-    const lower = n.toLowerCase();
-    return lower.startsWith("sqlite_") || lower.startsWith("_mcp_");
-  };
 
   if (sections.includes("views")) {
     const viewsResult = await adapter.executeReadQuery(

@@ -924,6 +924,95 @@ describe("Introspection Schema Tools", () => {
         maxDepth: 2,
       });
     });
+
+    it("should score depth > 2 cascades as critical, stop propagation after SET NULL/SET DEFAULT, handle TRUNCATE, and terminate on FK cycles", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cas_l0 (id INTEGER PRIMARY KEY)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cas_l1 (id INTEGER PRIMARY KEY, l0_id INTEGER REFERENCES cas_l0(id) ON DELETE CASCADE)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cas_l2 (id INTEGER PRIMARY KEY, l1_id INTEGER REFERENCES cas_l1(id) ON DELETE CASCADE)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cas_l3 (id INTEGER PRIMARY KEY, l2_id INTEGER REFERENCES cas_l2(id) ON DELETE CASCADE)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cas_set_null (id INTEGER PRIMARY KEY, l3_id INTEGER REFERENCES cas_l3(id) ON DELETE SET NULL)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cas_after_set_null (id INTEGER PRIMARY KEY, sn_id INTEGER REFERENCES cas_set_null(id) ON DELETE CASCADE)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cas_set_default (id INTEGER PRIMARY KEY, l0_id INTEGER DEFAULT 0 REFERENCES cas_l0(id) ON DELETE SET DEFAULT)`,
+      );
+
+      const deepRes = (await tools.get("sqlite_cascade_simulator")?.({
+        table: "cas_l0",
+        operation: "TRUNCATE",
+      })) as {
+        success: boolean;
+        operation: string;
+        severity: string;
+        affectedTables: { table: string; action: string; depth: number }[];
+        stats: {
+          cascadeActions: number;
+          setNullActions: number;
+          maxDepth: number;
+        };
+      };
+      expect(deepRes.success).toBe(true);
+      expect(deepRes.operation).toBe("TRUNCATE");
+      expect(deepRes.severity).toBe("critical");
+      expect(deepRes.stats.maxDepth).toBe(4);
+      expect(deepRes.stats.cascadeActions).toBe(3);
+      expect(deepRes.stats.setNullActions).toBe(2);
+      expect(
+        deepRes.affectedTables.some((t) => t.table === "cas_after_set_null"),
+      ).toBe(false);
+      expect(
+        deepRes.affectedTables.find((t) => t.table === "cas_set_default"),
+      ).toMatchObject({ action: "SET DEFAULT", depth: 1 });
+
+      // Cyclic ON DELETE CASCADE between cyc_a and cyc_b must terminate cleanly
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cyc_b (id INTEGER PRIMARY KEY, a_id INTEGER)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cyc_a (id INTEGER PRIMARY KEY, b_id INTEGER REFERENCES cyc_b(id) ON DELETE CASCADE)`,
+      );
+      await adapter.executeWriteQuery(`DROP TABLE cyc_b`);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE cyc_b (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES cyc_a(id) ON DELETE CASCADE)`,
+      );
+
+      const cycRes = (await tools.get("sqlite_cascade_simulator")?.({
+        table: "cyc_a",
+        operation: "DELETE",
+      })) as {
+        success: boolean;
+        affectedTables: { table: string; action: string; path?: string[] }[];
+        stats: { totalTablesAffected: number; cascadeActions: number };
+      };
+      expect(cycRes.success).toBe(true);
+      expect(cycRes.stats.totalTablesAffected).toBe(2);
+      expect(cycRes.stats.cascadeActions).toBe(2);
+      expect(cycRes.affectedTables).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            table: "cyc_b",
+            action: "CASCADE DELETE",
+            path: ["cyc_a", "cyc_b"],
+          }),
+          expect.objectContaining({
+            table: "cyc_a",
+            action: "CASCADE DELETE",
+            path: ["cyc_a", "cyc_b", "cyc_a"],
+          }),
+        ]),
+      );
+    });
   });
 
   // ===========================================================================
@@ -1370,6 +1459,29 @@ describe("Introspection Schema Tools", () => {
       };
       expect(undefRes.success).toBe(true);
       expect(undefRes.snapshot?.tables?.[0]?.columns).toBeDefined();
+    });
+
+    it("should strip comments before extracting virtual table modules and exclude _MCP_* tables even with case_sensitive_like ON", async () => {
+      await adapter.executeWriteQuery(
+        `/* comment USING bogus */ CREATE VIRTUAL TABLE comment_fts USING fts5(body)`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE _MCP_CASE_INTERNAL (id INTEGER PRIMARY KEY)`,
+      );
+      await adapter.executeWriteQuery(`PRAGMA case_sensitive_like = ON`);
+
+      const snap = (await tools.get("sqlite_schema_snapshot")?.({
+        sections: ["tables"],
+      })) as {
+        success: boolean;
+        snapshot: { tables: { name: string }[] };
+      };
+      expect(snap.success).toBe(true);
+      const tableNames = snap.snapshot.tables.map((t) => t.name);
+      expect(tableNames).toContain("comment_fts");
+      expect(tableNames).not.toContain("comment_fts_data");
+      expect(tableNames).not.toContain("comment_fts_content");
+      expect(tableNames).not.toContain("_MCP_CASE_INTERNAL");
     });
   });
 
@@ -3380,7 +3492,7 @@ describe("Introspection Schema Tools", () => {
         );
         expect(ssOk["success"]).toBe(true);
 
-        // Direct handler rejects dirty objects, containers, Symbols, and __proto__
+        // Direct handler rejects dirty objects, containers, Symbols, cyclic structures, and __proto__ without symbol leaks
         const symObj: Record<PropertyKey, unknown> = {
           table: "departments",
           [Symbol("dirty")]: true,
@@ -3390,6 +3502,27 @@ describe("Introspection Schema Tools", () => {
           value: { polluted: true },
           enumerable: true,
         });
+        const ctorObj: Record<string, unknown> = { table: "departments" };
+        Object.defineProperty(ctorObj, "constructor", {
+          value: "dirty",
+          enumerable: false,
+        });
+        const prototypeObj: Record<string, unknown> = { table: "departments" };
+        Object.defineProperty(prototypeObj, "prototype", {
+          value: "dirty",
+          enumerable: false,
+        });
+        const cyclicObj: Record<string, unknown> = { table: "departments" };
+        cyclicObj["self"] = cyclicObj;
+        const cyclicArr: unknown[] = ["tables"];
+        cyclicArr.push(cyclicArr);
+        const dirtyArr = ["tables"];
+        Object.defineProperty(dirtyArr, "constructor", {
+          value: "dirty",
+          enumerable: false,
+        });
+        const sparseArr: unknown[] = ["tables"];
+        sparseArr.length = 2;
         for (const dirtyInput of [
           null,
           "departments",
@@ -3397,43 +3530,108 @@ describe("Introspection Schema Tools", () => {
           new Set(["departments"]),
           new Map([["table", "departments"]]),
           new Date(),
+          new RegExp("a"),
+          new Error("boom"),
+          new URL("https://example.com"),
+          new Uint8Array([1, 2]),
+          new ArrayBuffer(4),
+          new WeakSet(),
           { table: "departments", compact: 1n },
+          { compact: Number.NaN },
           { table: new Set(["departments"]) },
           { sections: new Set(["tables"]) },
+          { table: cyclicArr },
+          { table: dirtyArr },
+          { sections: cyclicArr },
+          { sections: dirtyArr },
+          { sections: sparseArr },
+          { sections: [Symbol("dirty")] },
+          cyclicObj,
           symObj,
           protoObj,
+          ctorObj,
+          prototypeObj,
         ]) {
           const csDirty = (await tools.get("sqlite_cascade_simulator")?.(
             dirtyInput,
           )) as Record<string, unknown>;
           expect(csDirty["success"]).toBe(false);
           expect(csDirty["code"]).toBe("VALIDATION_ERROR");
+          expect(String(csDirty["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
 
           const ssDirty = (await tools.get("sqlite_schema_snapshot")?.(
             dirtyInput,
           )) as Record<string, unknown>;
           expect(ssDirty["success"]).toBe(false);
           expect(ssDirty["code"]).toBe("VALIDATION_ERROR");
+          expect(String(ssDirty["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
         }
 
-        // Code Mode rejects non-plain objects (Date) and dirty Maps too
+        // Code Mode rejects non-plain prototypes, dirty Maps/Sets, cyclic arrays, and symbol keys without symbol leaks
         const dirtyMap = new Map<string, unknown>([["sections", ["tables"]]]);
         Object.defineProperty(dirtyMap, "extra", {
           value: 1,
           enumerable: true,
         });
-        for (const badCmInput of [new Date(), dirtyMap]) {
+        const symKeyMap = new Map<unknown, unknown>([
+          [Symbol("k"), "tables"],
+        ]);
+        const dirtySet = new Set(["tables"]);
+        Object.defineProperty(dirtySet, "extra", {
+          value: 1,
+          enumerable: true,
+        });
+        const spoofedMap: unknown = Object.create({
+          [Symbol.toStringTag]: "Map",
+          *[Symbol.iterator]() {
+            yield ["sections", ["tables"]];
+          },
+        });
+        const spoofedSet: unknown = Object.create({
+          [Symbol.toStringTag]: "Set",
+          *[Symbol.iterator]() {
+            yield "tables";
+          },
+        });
+        for (const badCmInput of [
+          null,
+          new Date(),
+          new RegExp("a"),
+          new Error("boom"),
+          new URL("https://example.com"),
+          new WeakSet(),
+          dirtyMap,
+          symKeyMap,
+          spoofedMap,
+          { sections: spoofedSet },
+          { sections: dirtySet },
+          { sections: cyclicArr },
+          { sections: new Date() },
+          symObj,
+          protoObj,
+          ctorObj,
+        ]) {
           const csBadCm = (await codeModeTools.get("sqlite_cascade_simulator")?.(
             badCmInput,
           )) as Record<string, unknown>;
           expect(csBadCm["success"]).toBe(false);
           expect(csBadCm["code"]).toBe("VALIDATION_ERROR");
+          expect(String(csBadCm["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
 
           const ssBadCm = (await codeModeTools.get("sqlite_schema_snapshot")?.(
             badCmInput,
           )) as Record<string, unknown>;
           expect(ssBadCm["success"]).toBe(false);
           expect(ssBadCm["code"]).toBe("VALIDATION_ERROR");
+          expect(String(ssBadCm["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
         }
 
         // Code Mode parity: positional, tuple, Set, Map, BigInt, string-bool, and alias inputs still work
@@ -3753,6 +3951,88 @@ describe("Introspection Schema Tools", () => {
       );
       expect(tsBadDir["success"]).toBe(false);
       expect(tsBadDir["code"]).toBe("VALIDATION_ERROR");
+    });
+
+    it("matches Native behavior for sqlite_cascade_simulator and sqlite_schema_snapshot over MCP", async () => {
+      const csDelete = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_cascade_simulator",
+          arguments: { table: "departments", operation: "DELETE" },
+        }),
+      );
+      expect(csDelete["success"]).toBe(true);
+      expect(csDelete["sourceTable"]).toBe("departments");
+      expect(csDelete["severity"]).toBe("high");
+      expect(csDelete["affectedTables"]).toEqual([
+        expect.objectContaining({
+          table: "employees",
+          action: "CASCADE DELETE",
+          path: ["departments", "employees"],
+          depth: 1,
+          estimatedRows: 0,
+        }),
+      ]);
+
+      const csCompactDrop = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_cascade_simulator",
+          arguments: {
+            table: "departments",
+            operation: "DROP",
+            compact: true,
+            includeEstimatedRows: false,
+          },
+        }),
+      );
+      expect(csCompactDrop["success"]).toBe(true);
+      expect(csCompactDrop["severity"]).toBe("medium");
+      const firstDrop = (
+        csCompactDrop["affectedTables"] as Array<Record<string, unknown>>
+      )[0];
+      expect(firstDrop?.["action"]).toBe("BLOCKED (Schema dependency)");
+      expect(firstDrop?.["path"]).toBeUndefined();
+      expect(firstDrop?.["estimatedRows"]).toBeUndefined();
+
+      const csViewErr = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_cascade_simulator",
+          arguments: { table: "v_employees" },
+        }),
+      );
+      expect(csViewErr["success"]).toBe(false);
+      expect(csViewErr["code"]).toBe("VALIDATION_ERROR");
+      expect(csViewErr["recoverable"]).toBe(false);
+
+      const csMissingErr = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_cascade_simulator",
+          arguments: { table: "nonexistent_tbl" },
+        }),
+      );
+      expect(csMissingErr["success"]).toBe(false);
+      expect(csMissingErr["code"]).toBe("TABLE_NOT_FOUND");
+
+      const ssCompact = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_schema_snapshot",
+          arguments: { sections: ["tables", "views"], compact: true },
+        }),
+      );
+      expect(ssCompact["success"]).toBe(true);
+      const ssSnap = ssCompact["snapshot"] as Record<string, unknown>;
+      const ssTables = ssSnap["tables"] as Array<Record<string, unknown>>;
+      expect(ssTables.some((t) => t["name"] === "departments")).toBe(true);
+      expect(ssTables[0]?.["columns"]).toBeUndefined();
+      expect(ssSnap["indexes"]).toBeUndefined();
+
+      const ssBadSection = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_schema_snapshot",
+          arguments: { sections: ["invalid_section"] },
+        }),
+      );
+      expect(ssBadSection["success"]).toBe(false);
+      expect(ssBadSection["code"]).toBe("VALIDATION_ERROR");
     });
   });
 });

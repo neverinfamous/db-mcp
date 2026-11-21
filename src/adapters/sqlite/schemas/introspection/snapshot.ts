@@ -1,11 +1,16 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/identifiers-quoting.js";
-import { preprocessGraphCodeModeContainer } from "./dependencies-preprocess.js";
 import {
+  INVALID_GRAPH_DIRECT_INPUT,
+  preprocessGraphCodeModeContainer,
+} from "./dependencies-preprocess.js";
+import {
+  INVALID_SNAPSHOT_DIRECT_INPUT,
   SECTION_ALIAS_MAP,
   directSnapshotNullToUndefined,
   normalizeSections,
@@ -405,8 +410,9 @@ export const SchemaSnapshotDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_schema_snapshot`. */
-export const SchemaSnapshotValidationSchema = z.preprocess(
+export const SchemaSnapshotValidationSchema = buildValidatedPreprocessSchema(
   preprocessSchemaSnapshotDirectInput,
+  INVALID_SNAPSHOT_DIRECT_INPUT,
   SchemaSnapshotDirectPostPreprocessSchema,
 );
 
@@ -441,9 +447,11 @@ export const SchemaSnapshotPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_schema_snapshot`. */
-export const SchemaSnapshotCodeModeValidationSchema = z.preprocess(
-  preprocessGraphCodeModeContainer,
-  SchemaSnapshotPostPreprocessSchema,
-);
+export const SchemaSnapshotCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessGraphCodeModeContainer,
+    INVALID_GRAPH_DIRECT_INPUT,
+    SchemaSnapshotPostPreprocessSchema,
+  );
 
 export type SchemaSnapshotInput = z.infer<typeof SchemaSnapshotSchema>;
