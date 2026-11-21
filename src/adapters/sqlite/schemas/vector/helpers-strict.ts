@@ -16,6 +16,7 @@ import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
 } from "../../../../utils/type-guards.js";
+import { isBlankIdentifierValue } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   isBigIntTypedArray,
@@ -122,18 +123,17 @@ function isCanonicalArrayIndex(key: string, length: number): boolean {
   );
 }
 
+const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function hasUnsafeContainerOwnKeys(val: object, allowArrayIndices: boolean): boolean {
-  if (
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.prototype.hasOwnProperty.call(val, "__proto__")
-  ) {
+  if (Object.getOwnPropertySymbols(val).length > 0) {
     return true;
   }
   if (hasExtraContainerProperties(val, allowArrayIndices)) {
     return true;
   }
   const ownNames = Object.getOwnPropertyNames(val);
-  if (ownNames.includes("__proto__")) {
+  if (ownNames.some((k) => UNSAFE_OBJECT_KEYS.has(k))) {
     return true;
   }
   if (!allowArrayIndices) {
@@ -159,9 +159,27 @@ function hasUnsafeContainerOwnKeys(val: object, allowArrayIndices: boolean): boo
 function hasUnsafePlainObjectKeys(val: object): boolean {
   return (
     Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.prototype.hasOwnProperty.call(val, "__proto__") ||
-    Object.getOwnPropertyNames(val).includes("__proto__")
+    Object.getOwnPropertyNames(val).some((k) => UNSAFE_OBJECT_KEYS.has(k))
   );
+}
+
+function hasBlankCanonicalOverride(
+  val: unknown,
+  aliasMap: Record<string, string>,
+): boolean {
+  if (!isPlainZeroArgObject(val)) return false;
+  for (const [alias, canonical] of Object.entries(aliasMap)) {
+    if (
+      alias !== canonical &&
+      alias in val &&
+      val[alias] !== undefined &&
+      canonical in val &&
+      isBlankIdentifierValue(val[canonical])
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export interface VectorStrictValidationOptions {
@@ -173,20 +191,19 @@ export interface VectorStrictValidationOptions {
   insideMetadata?: boolean;
   /** Keys allowed to accept binary TypedArray/Buffer/ArrayBuffer/DataView values. */
   allowedBinaryKeys?: ReadonlySet<string>;
+  /** Ancestor set for cycle detection. */
+  seen?: WeakSet<object>;
 }
 
 /**
- * Recursively reject non-plain JS objects (`Date`, `RegExp`, `Error`, `URL`,
- * class instances), dirty `Array`/`Set`/`Map`/`TypedArray` containers, `Symbol`
- * keys, own `"__proto__"` keys, and TypedArrays/binary objects on disallowed fields.
+ * Recursively reject non-plain JS objects, cycles, sparse arrays, dirty containers,
+ * `Symbol` keys, own `__proto__`/`constructor`/`prototype` keys, and disallowed binary values.
  */
 export function hasInvalidVectorInputValue(
   val: unknown,
   options: VectorStrictValidationOptions = {},
 ): boolean {
-  if (val === null || val === undefined) {
-    return false;
-  }
+  if (val === null || val === undefined) return false;
   const valType = typeof val;
   if (
     valType === "string" ||
@@ -196,125 +213,98 @@ export function hasInvalidVectorInputValue(
   ) {
     return false;
   }
-  if (valType !== "object" || val === null) {
-    // Reject functions and symbols
-    return true;
-  }
+  if (valType !== "object") return true;
 
-  const allowedBinaryKeys =
-    options.allowedBinaryKeys ?? VECTOR_BINARY_VALUE_KEYS;
+  const allowedBinaryKeys = options.allowedBinaryKeys ?? VECTOR_BINARY_VALUE_KEYS;
   const allowBinaryHere = options.allowBinaryAtCurrentNode === true;
   const insideMetadata = options.insideMetadata === true;
+  const seen = options.seen ?? new WeakSet();
+  if (seen.has(val)) return true;
 
   if (isVectorTypedArrayOrBinary(val)) {
     const isIndexed =
       ArrayBuffer.isView(val) &&
       !(val instanceof DataView) &&
       Object.prototype.toString.call(val) !== "[object DataView]";
-    if (hasUnsafeContainerOwnKeys(val, isIndexed)) {
-      return true;
-    }
-    if (allowBinaryHere) {
+    if (hasUnsafeContainerOwnKeys(val, isIndexed)) return true;
+    if (allowBinaryHere) return false;
+    return !(insideMetadata && isCleanMetadataBlob(val));
+  }
+
+  seen.add(val);
+  try {
+    if (Array.isArray(val)) {
+      if (hasUnsafeContainerOwnKeys(val, true)) return true;
+      const itemOpts: VectorStrictValidationOptions = {
+        allowedBinaryKeys,
+        allowBinaryAtCurrentNode: allowBinaryHere || options.allowTupleBinary === true,
+        insideMetadata,
+        seen,
+      };
+      for (let i = 0; i < val.length; i++) {
+        if (!(i in val) || hasInvalidVectorInputValue(val[i], itemOpts)) return true;
+      }
       return false;
     }
-    if (insideMetadata && isCleanMetadataBlob(val)) {
+
+    if (isVectorSetInstance(val)) {
+      if (hasUnsafeContainerOwnKeys(val, false)) return true;
+      const itemOpts: VectorStrictValidationOptions = {
+        allowedBinaryKeys,
+        allowBinaryAtCurrentNode: allowBinaryHere || options.allowTupleBinary === true,
+        insideMetadata,
+        seen,
+      };
+      for (const item of val) {
+        if (hasInvalidVectorInputValue(item, itemOpts)) return true;
+      }
       return false;
     }
-    return true;
-  }
 
-  if (Array.isArray(val)) {
-    if (hasUnsafeContainerOwnKeys(val, true)) {
-      return true;
-    }
-    for (const item of val) {
-      if (
-        hasInvalidVectorInputValue(item, {
-          allowedBinaryKeys,
-          allowBinaryAtCurrentNode:
-            allowBinaryHere || options.allowTupleBinary === true,
-          insideMetadata,
-        })
-      ) {
-        return true;
+    if (isMapInstance(val)) {
+      if (hasUnsafeContainerOwnKeys(val, false)) return true;
+      for (const [k, v] of val.entries()) {
+        if (
+          (typeof k === "string" && UNSAFE_OBJECT_KEYS.has(k)) ||
+          hasInvalidVectorInputValue(k, { allowedBinaryKeys, seen })
+        ) {
+          return true;
+        }
+        const keyStr = typeof k === "string" ? k : undefined;
+        if (
+          hasInvalidVectorInputValue(v, {
+            allowedBinaryKeys,
+            allowBinaryAtCurrentNode:
+              allowBinaryHere || (keyStr !== undefined && allowedBinaryKeys.has(keyStr)),
+            insideMetadata:
+              insideMetadata || (keyStr !== undefined && VECTOR_METADATA_CONTAINER_KEYS.has(keyStr)),
+            seen,
+          })
+        ) {
+          return true;
+        }
       }
+      return false;
     }
-    return false;
-  }
 
-  if (isVectorSetInstance(val)) {
-    if (hasUnsafeContainerOwnKeys(val, false)) {
-      return true;
-    }
-    for (const item of val) {
-      if (
-        hasInvalidVectorInputValue(item, {
-          allowedBinaryKeys,
-          allowBinaryAtCurrentNode:
-            allowBinaryHere || options.allowTupleBinary === true,
-          insideMetadata,
-        })
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }
+    if (!isPlainZeroArgObject(val) || hasUnsafePlainObjectKeys(val)) return true;
 
-  if (isMapInstance(val)) {
-    if (hasUnsafeContainerOwnKeys(val, false)) {
-      return true;
-    }
-    for (const [k, v] of val.entries()) {
-      if (
-        k === "__proto__" ||
-        hasInvalidVectorInputValue(k, { allowedBinaryKeys })
-      ) {
-        return true;
-      }
-      const keyStr = typeof k === "string" ? k : undefined;
+    for (const [k, v] of Object.entries(val)) {
       if (
         hasInvalidVectorInputValue(v, {
           allowedBinaryKeys,
-          allowBinaryAtCurrentNode:
-            allowBinaryHere ||
-            (keyStr !== undefined && allowedBinaryKeys.has(keyStr)),
-          insideMetadata:
-            insideMetadata ||
-            (keyStr !== undefined && VECTOR_METADATA_CONTAINER_KEYS.has(keyStr)),
+          allowBinaryAtCurrentNode: allowBinaryHere || allowedBinaryKeys.has(k),
+          insideMetadata: insideMetadata || VECTOR_METADATA_CONTAINER_KEYS.has(k),
+          seen,
         })
       ) {
         return true;
       }
     }
     return false;
+  } finally {
+    seen.delete(val);
   }
-
-  if (!isPlainZeroArgObject(val)) {
-    // Reject Date, RegExp, Error, URL, Promise, and custom class instances
-    return true;
-  }
-
-  if (hasUnsafePlainObjectKeys(val)) {
-    return true;
-  }
-
-  for (const [k, v] of Object.entries(val)) {
-    const childAllowBinary = allowBinaryHere || allowedBinaryKeys.has(k);
-    const childInsideMetadata =
-      insideMetadata || VECTOR_METADATA_CONTAINER_KEYS.has(k);
-    if (
-      hasInvalidVectorInputValue(v, {
-        allowedBinaryKeys,
-        allowBinaryAtCurrentNode: childAllowBinary,
-        insideMetadata: childInsideMetadata,
-      })
-    ) {
-      return true;
-    }
-  }
-
-  return false;
 }
 
 /**
@@ -369,22 +359,24 @@ export function preprocessStrictVectorParams(
   // resolveAliases/Object.fromEntries can drop Symbol keys, extra container
   // properties, or `__proto__` assignments.
   const candidate = tryParseJsonString(val);
-  if (isVectorTypedArrayOrBinary(candidate)) {
-    return INVALID_VECTOR_INPUT;
-  }
   if (
-    typeof candidate === "object" &&
-    candidate !== null &&
-    hasInvalidVectorInputValue(candidate, {
-      allowedBinaryKeys,
-      allowTupleBinary: true,
-    })
+    isVectorTypedArrayOrBinary(candidate) ||
+    hasBlankCanonicalOverride(candidate, options.aliasMap) ||
+    (typeof candidate === "object" &&
+      candidate !== null &&
+      hasInvalidVectorInputValue(candidate, {
+        allowedBinaryKeys,
+        allowTupleBinary: true,
+      }))
   ) {
     return INVALID_VECTOR_INPUT;
   }
 
   const movedInitial = resolveAliasesMoved(candidate, options.aliasMap);
   const unwrapped = options.unwrap(movedInitial);
+  if (hasBlankCanonicalOverride(unwrapped, options.aliasMap)) {
+    return INVALID_VECTOR_INPUT;
+  }
   const movedAfter = resolveAliasesMoved(unwrapped, options.aliasMap);
 
   // [INVARIANT] Validate unwrapped object (catches positional tuples placing a

@@ -3,6 +3,7 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { nullToUndefined } from "../text/search-helpers.js";
 import { coerceNumberArray } from "./helpers-coercion.js";
 import { coerceVectorId, coerceVectorMetadata } from "./helpers-id-meta.js";
@@ -164,7 +165,7 @@ export const VectorStorePostPreprocessSchema = z
 function createVectorStoreValidationSchema(
   isCodeMode: boolean,
 ): z.ZodType<z.infer<typeof VectorStorePostPreprocessSchema>> {
-  return z.preprocess(
+  return buildValidatedPreprocessSchema(
     (val) =>
       preprocessStrictVectorParams(val, {
         aliasMap: VECTOR_STORE_ALIASES,
@@ -185,6 +186,7 @@ function createVectorStoreValidationSchema(
           return record;
         },
       }),
+    INVALID_VECTOR_INPUT,
     VectorStorePostPreprocessSchema,
   );
 }

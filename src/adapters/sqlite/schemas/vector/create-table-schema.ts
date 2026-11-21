@@ -4,6 +4,7 @@
 
 import { z } from "zod";
 import { isPlainZeroArgObject } from "../../../../codemode/normalization/primitives.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { nullToUndefined } from "../text/search-helpers.js";
 import { coerceNumber, stripOuterQuotes } from "./helpers-coercion.js";
 import {
@@ -106,7 +107,7 @@ function moveColumnItemAliases(
   }
 }
 
-export const VectorAdditionalColumnItemSchema = z.preprocess(
+export const VectorAdditionalColumnItemSchema = buildValidatedPreprocessSchema(
   (raw: unknown) => {
     if (typeof raw === "string") {
       const trimmed = raw.trim();
@@ -152,6 +153,7 @@ export const VectorAdditionalColumnItemSchema = z.preprocess(
     }
     return raw;
   },
+  INVALID_VECTOR_INPUT,
   z
     .object({
       name: z.string(),
@@ -161,6 +163,7 @@ export const VectorAdditionalColumnItemSchema = z.preprocess(
       ),
     })
     .strict(),
+  "Invalid additionalColumns entry: expected a column definition object, 'name TYPE' string, or [name, type] tuple",
 );
 
 export const coerceVectorAdditionalColumns = (val: unknown): unknown => {
@@ -332,21 +335,25 @@ export const VectorCreateTablePostPreprocessSchema = z
         z.enum(["INTEGER", "TEXT", "ANY"]).optional().default("INTEGER"),
       )
       .describe("Type of the ID column (INTEGER, TEXT, ANY)"),
-    additionalColumns: z.preprocess(
+    additionalColumns: buildValidatedPreprocessSchema(
       coerceVectorAdditionalColumns,
+      INVALID_VECTOR_INPUT,
       z
         .array(VectorAdditionalColumnItemSchema)
         .optional()
         .default([])
         .describe("Additional columns"),
-    ),
+      "Invalid additionalColumns: expected an array of column definitions or column-type map",
+    )
+      .optional()
+      .default([]),
   })
   .strict();
 
 function createVectorCreateTableValidationSchema(
   isCodeMode: boolean,
 ): z.ZodType<z.infer<typeof VectorCreateTablePostPreprocessSchema>> {
-  return z.preprocess(
+  return buildValidatedPreprocessSchema(
     (val) =>
       preprocessStrictVectorParams(val, {
         aliasMap: VECTOR_CREATE_TABLE_ALIASES,
@@ -354,6 +361,7 @@ function createVectorCreateTableValidationSchema(
           unwrapVectorTupleOrMapParams(input, "createTable", "tableName"),
         isCodeMode,
       }),
+    INVALID_VECTOR_INPUT,
     VectorCreateTablePostPreprocessSchema,
   );
 }

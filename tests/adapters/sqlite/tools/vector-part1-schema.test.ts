@@ -14,8 +14,10 @@ import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   VectorCreateTableSchema,
   VectorCreateTableValidationSchema,
+  VectorCreateTableDirectValidationSchema,
   VectorStoreSchema,
   VectorStoreValidationSchema,
+  VectorStoreDirectValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
 import type { RequestContext, ToolDefinition } from "../../../../src/types/index.js";
 
@@ -692,5 +694,95 @@ describe("Vector Part 1 Dual Schema, Strict Validation & Domain Audit", () => {
       vector: [0.4, 0.5, 0.6],
     })) as Record<string, unknown>;
     expect(cmOmittedTable).toEqual({ success: true, id: 3, dimensions: 3 });
+  });
+
+  it("never leaks sentinel symbol errors and rejects cycles, sparse arrays, unsafe keys, and blank canonical overrides", () => {
+    const cyclicCreate: Record<string, unknown> = {
+      tableName: "cyclic_tbl",
+      dimensions: 3,
+    };
+    cyclicCreate["self"] = cyclicCreate;
+
+    const cyclicStore: Record<string, unknown> = {
+      table: "cyclic_tbl",
+      id: 1,
+      vector: [1, 2, 3],
+    };
+    cyclicStore["metadata"] = { loop: cyclicStore };
+
+    const sparseVec: number[] = [1, 2, 3];
+    delete sparseVec[1];
+
+    const ctorObj = Object.defineProperty(
+      { tableName: "tbl", dimensions: 3 },
+      "constructor",
+      { value: "evil", enumerable: true },
+    );
+    const protoKeyObj = Object.defineProperty(
+      { table: "tbl", id: 1, vector: [1, 2] },
+      "prototype",
+      { value: "evil", enumerable: true },
+    );
+
+    const createBadPayloads: unknown[] = [
+      new Date(),
+      cyclicCreate,
+      ctorObj,
+      { tableName: "", table: "fallback_tbl", dimensions: 3 },
+      { tableName: "   ", table: "fallback_tbl", dimensions: 3 },
+      {
+        tableName: "tbl",
+        dimensions: 3,
+        additionalColumns: new Date(),
+      },
+      {
+        tableName: "tbl",
+        dimensions: 3,
+        additionalColumns: '[{"__proto__":{"x":1},"name":"tag"}]',
+      },
+    ];
+
+    for (const schema of [
+      VectorCreateTableValidationSchema,
+      VectorCreateTableDirectValidationSchema,
+    ]) {
+      for (const payload of createBadPayloads) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg.toLowerCase()).not.toContain("received symbol");
+        }
+      }
+    }
+
+    const storeBadPayloads: unknown[] = [
+      new Date(),
+      cyclicStore,
+      protoKeyObj,
+      { table: "tbl", id: 1, vector: sparseVec },
+      { table: "", tableName: "fallback_tbl", id: 1, vector: [1, 2] },
+      { table: "   ", tableName: "fallback_tbl", id: 1, vector: [1, 2] },
+      {
+        table: "tbl",
+        id: 1,
+        vector: [1, 2],
+        metadata: '{"__proto__":{"polluted":true},"tag":"x"}',
+      },
+    ];
+
+    for (const schema of [
+      VectorStoreValidationSchema,
+      VectorStoreDirectValidationSchema,
+    ]) {
+      for (const payload of storeBadPayloads) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg.toLowerCase()).not.toContain("received symbol");
+        }
+      }
+    }
   });
 });
