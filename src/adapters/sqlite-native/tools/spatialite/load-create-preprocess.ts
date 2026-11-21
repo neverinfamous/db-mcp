@@ -59,6 +59,15 @@ function isNumericTypedArray(val: unknown): boolean {
   );
 }
 
+function hasSparseArrayHole(arr: unknown[]): boolean {
+  for (let i = 0; i < arr.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(arr, i)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Recursively reject non-plain objects, dirty containers, `Symbol` keys,
  * prototype-pollution keys, and cyclic structures inside Code Mode inputs.
@@ -116,7 +125,7 @@ export function hasUnsafeCreateTableCodeModeValue(
     return false;
   }
   if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
+    if (hasExtraContainerProperties(val, true) || hasSparseArrayHole(val)) {
       return true;
     }
     seen.add(val);
@@ -224,7 +233,11 @@ function preprocessLoadSpatialiteInner(
     return INVALID_SPATIAL_DIRECT_INPUT;
   }
   if (Array.isArray(val) || isSetLike(val)) {
-    if (hasExtraContainerProperties(val, Array.isArray(val))) {
+    const isArr = Array.isArray(val);
+    if (
+      hasExtraContainerProperties(val, isArr) ||
+      (isArr && hasSparseArrayHole(val))
+    ) {
       return INVALID_SPATIAL_DIRECT_INPUT;
     }
     const items = Array.from(val);

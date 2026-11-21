@@ -1,5 +1,10 @@
 import { z } from "zod";
 import {
+  buildValidatedPreprocessSchema,
+  forwardZodIssues,
+} from "../../../../utils/zod-helpers.js";
+import { directSpatialOptionalNumber } from "./index-transform-direct-preprocess.js";
+import {
   preprocessCreateSpatialTableDirectInput,
   preprocessLoadSpatialiteDirectInput,
 } from "./load-create-direct-preprocess.js";
@@ -8,8 +13,8 @@ import {
   preprocessLoadSpatialiteInput,
 } from "./load-create-preprocess.js";
 import {
-  coerceDirectSpatialNumber,
   directSpatialNullToUndefined,
+  INVALID_SPATIAL_DIRECT_INPUT,
 } from "./query-analysis-direct-preprocess.js";
 import {
   AdditionalColumnItemSchema,
@@ -30,7 +35,9 @@ const optStr = (desc: string): z.ZodType<string | undefined> =>
     .describe(desc);
 
 const optNum = (desc: string): z.ZodType<number | undefined> =>
-  z.preprocess(coerceDirectSpatialNumber, z.number().optional()).describe(desc);
+  z
+    .preprocess(directSpatialOptionalNumber, z.number().optional())
+    .describe(desc);
 
 const AdditionalColumnRegistrationSchema = z
   .object({
@@ -86,34 +93,43 @@ export const LoadSpatialiteSchema = z
   })
   .strict();
 
-export const LoadSpatialiteValidationSchema = z.preprocess(
+const LoadSpatialiteDirectPostSchema = z
+  .object({
+    forceReload: z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Force reload if already loaded"),
+  })
+  .strict();
+
+export const LoadSpatialiteValidationSchema = buildValidatedPreprocessSchema(
   preprocessLoadSpatialiteDirectInput,
-  z
-    .object({
-      forceReload: z
+  INVALID_SPATIAL_DIRECT_INPUT,
+  LoadSpatialiteDirectPostSchema,
+  "Invalid parameters: expected a clean plain object with valid spatialite_load parameters",
+);
+
+const LoadSpatialiteCodeModePostSchema = z
+  .object({
+    forceReload: z.preprocess(
+      coerceBoolean,
+      z
         .boolean()
         .optional()
         .default(false)
         .describe("Force reload if already loaded"),
-    })
-    .strict(),
-);
+    ),
+  })
+  .strict();
 
-export const LoadSpatialiteCodeModeValidationSchema = z.preprocess(
-  preprocessLoadSpatialiteInput,
-  z
-    .object({
-      forceReload: z.preprocess(
-        coerceBoolean,
-        z
-          .boolean()
-          .optional()
-          .default(false)
-          .describe("Force reload if already loaded"),
-      ),
-    })
-    .strict(),
-);
+export const LoadSpatialiteCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessLoadSpatialiteInput,
+    INVALID_SPATIAL_DIRECT_INPUT,
+    LoadSpatialiteCodeModePostSchema,
+    "Invalid parameters: expected a clean plain object with valid spatialite_load parameters",
+  );
 
 export const CreateSpatialTableSchema = z
   .object({
@@ -158,25 +174,100 @@ export const CreateSpatialTableSchema = z
   })
   .strict();
 
-export const CreateSpatialTableValidationSchema = z.preprocess(
-  preprocessCreateSpatialTableDirectInput,
-  z
-    .object({
-      tableName: NonBlankDirectString.describe(
-        "Name of the spatial table to create",
+const CreateSpatialTableDirectPostSchema = z
+  .object({
+    tableName: NonBlankDirectString.describe(
+      "Name of the spatial table to create",
+    ),
+    schema: NonBlankDirectString.optional().describe(
+      "Optional database schema qualifier",
+    ),
+    geometryColumn: NonBlankDirectString.optional()
+      .default("geom")
+      .describe("Name of the geometry column"),
+    geometryType: NonBlankDirectString.optional()
+      .default("POINT")
+      .describe(
+        "Type of geometry to store (e.g., POINT, LINESTRING, POLYGON, MULTIPOINT, MULTILINESTRING, MULTIPOLYGON, GEOMETRY)",
       ),
-      schema: NonBlankDirectString.optional().describe(
-        "Optional database schema qualifier",
-      ),
-      geometryColumn: NonBlankDirectString.optional()
+    srid: z
+      .number()
+      .int()
+      .min(-1)
+      .max(9999999)
+      .optional()
+      .default(4326)
+      .describe("Spatial Reference System ID (4326 for WGS84)"),
+    dimension: NonBlankDirectString.optional()
+      .default("XY")
+      .describe("Coordinate dimension (XY, XYZ, XYM, XYZM, 2D, 3D)"),
+    additionalColumns: z
+      .array(AdditionalColumnDirectItemSchema)
+      .optional()
+      .default([])
+      .describe("Additional non-spatial columns"),
+  })
+  .strict();
+
+export const CreateSpatialTableValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessCreateSpatialTableDirectInput,
+    INVALID_SPATIAL_DIRECT_INPUT,
+    CreateSpatialTableDirectPostSchema,
+    "Invalid parameters: expected a clean plain object with valid spatialite_create_table parameters",
+  );
+
+const CodeModeAdditionalColumnsSchema = z
+  .unknown()
+  .transform((val, ctx): z.infer<typeof AdditionalColumnItemSchema>[] => {
+    const coerced = coerceAdditionalColumns(val);
+    if (coerced === INVALID_SPATIAL_DIRECT_INPUT) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Invalid additionalColumns: contains forbidden keys or unsafe structure",
+      });
+      return z.NEVER;
+    }
+    const parsed = z
+      .array(AdditionalColumnItemSchema)
+      .optional()
+      .default([])
+      .safeParse(coerced);
+    if (!parsed.success) {
+      return forwardZodIssues(parsed.error.issues, ctx);
+    }
+    return parsed.data;
+  });
+
+const CreateSpatialTableCodeModePostSchema = z
+  .object({
+    tableName: z.string().describe("Name of the spatial table to create"),
+    schema: z
+      .string()
+      .optional()
+      .describe("Optional database schema qualifier"),
+    geometryColumn: z.preprocess(
+      coerceSingleString,
+      z
+        .string()
+        .optional()
         .default("geom")
         .describe("Name of the geometry column"),
-      geometryType: NonBlankDirectString.optional()
+    ),
+    geometryType: z.preprocess(
+      coerceSingleString,
+      z
+        .string()
+        .optional()
         .default("POINT")
         .describe(
           "Type of geometry to store (e.g., POINT, LINESTRING, POLYGON, MULTIPOINT, MULTILINESTRING, MULTIPOLYGON, GEOMETRY)",
         ),
-      srid: z
+    ),
+    srid: z.preprocess(
+      coerceNumber,
+      z
         .number()
         .int()
         .min(-1)
@@ -184,72 +275,25 @@ export const CreateSpatialTableValidationSchema = z.preprocess(
         .optional()
         .default(4326)
         .describe("Spatial Reference System ID (4326 for WGS84)"),
-      dimension: NonBlankDirectString.optional()
-        .default("XY")
-        .describe("Coordinate dimension (XY, XYZ, XYM, XYZM, 2D, 3D)"),
-      additionalColumns: z
-        .array(AdditionalColumnDirectItemSchema)
-        .optional()
-        .default([])
-        .describe("Additional non-spatial columns"),
-    })
-    .strict(),
-);
-
-export const CreateSpatialTableCodeModeValidationSchema = z.preprocess(
-  preprocessCreateSpatialTableInput,
-  z
-    .object({
-      tableName: z.string().describe("Name of the spatial table to create"),
-      schema: z
+    ),
+    dimension: z.preprocess(
+      coerceSingleString,
+      z
         .string()
         .optional()
-        .describe("Optional database schema qualifier"),
-      geometryColumn: z.preprocess(
-        coerceSingleString,
-        z
-          .string()
-          .optional()
-          .default("geom")
-          .describe("Name of the geometry column"),
-      ),
-      geometryType: z.preprocess(
-        coerceSingleString,
-        z
-          .string()
-          .optional()
-          .default("POINT")
-          .describe(
-            "Type of geometry to store (e.g., POINT, LINESTRING, POLYGON, MULTIPOINT, MULTILINESTRING, MULTIPOLYGON, GEOMETRY)",
-          ),
-      ),
-      srid: z.preprocess(
-        coerceNumber,
-        z
-          .number()
-          .int()
-          .min(-1)
-          .max(9999999)
-          .optional()
-          .default(4326)
-          .describe("Spatial Reference System ID (4326 for WGS84)"),
-      ),
-      dimension: z.preprocess(
-        coerceSingleString,
-        z
-          .string()
-          .optional()
-          .default("XY")
-          .describe("Coordinate dimension (XY, XYZ, XYM, XYZM, 2D, 3D)"),
-      ),
-      additionalColumns: z.preprocess(
-        coerceAdditionalColumns,
-        z
-          .array(AdditionalColumnItemSchema)
-          .optional()
-          .default([])
-          .describe("Additional non-spatial columns"),
-      ),
-    })
-    .strict(),
-);
+        .default("XY")
+        .describe("Coordinate dimension (XY, XYZ, XYM, XYZM, 2D, 3D)"),
+    ),
+    additionalColumns: CodeModeAdditionalColumnsSchema.optional()
+      .default([])
+      .describe("Additional non-spatial columns"),
+  })
+  .strict();
+
+export const CreateSpatialTableCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessCreateSpatialTableInput,
+    INVALID_SPATIAL_DIRECT_INPUT,
+    CreateSpatialTableCodeModePostSchema,
+    "Invalid parameters: expected a clean plain object with valid spatialite_create_table parameters",
+  );
