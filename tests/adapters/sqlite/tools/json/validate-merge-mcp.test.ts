@@ -13,15 +13,21 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  JsonMergeCodeModeValidationSchema,
+  JsonMergeDirectPostPreprocessSchema,
   JsonMergePostPreprocessSchema,
   JsonMergeSchema,
   JsonMergeValidationSchema,
+  JsonValidatePathCodeModeValidationSchema,
   JsonValidatePathPostPreprocessSchema,
   JsonValidatePathSchema,
   JsonValidatePathValidationSchema,
+  preprocessJsonMergeDirectInput,
   preprocessJsonMergeInput,
+  preprocessJsonValidatePathDirectInput,
   preprocessJsonValidatePathInput,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
+import { INVALID_JSON_CORE_INPUT } from "../../../../../src/adapters/sqlite/schemas/json/core-preprocess.js";
 import {
   JSON_MERGE_COLUMN_ALIASES,
   JSON_MERGE_CONDITIONS_ALIASES,
@@ -353,19 +359,29 @@ describe("Dual-schema MCP registration contracts (validatePath & merge)", () => 
 });
 
 describe("Preprocessor idempotency & dirty-container guards", () => {
-  it("preprocessJsonValidatePathInput is idempotent, honors canonical precedence, and rejects dirty inputs", () => {
-    const samples = [
+  it("preprocessJsonValidatePathInput is idempotent, honors canonical precedence, gates containers to Code Mode, and avoids symbol leaks", () => {
+    const directSamples = [
       { path: "  $.items[0].name  " },
       { path: "user.name" },
       { jsonPath: "$.type" },
-      { paths: ["$.a"] },
-      { paths: new Set(["$.b"]) },
       { path: null, expr: "$.fallback" },
       { path: "", expr: "$.ignored" },
     ];
-    for (const sample of samples) {
-      const once = preprocessJsonValidatePathInput(sample);
-      const twice = preprocessJsonValidatePathInput(once);
+    for (const sample of directSamples) {
+      const once = preprocessJsonValidatePathDirectInput(sample);
+      const twice = preprocessJsonValidatePathDirectInput(once);
+      expect(twice).toEqual(once);
+      expect(preprocessJsonValidatePathInput(sample, false)).toEqual(once);
+    }
+
+    const cmSamples = [
+      ...directSamples,
+      { paths: ["$.a"] },
+      { paths: new Set(["$.b"]) },
+    ];
+    for (const sample of cmSamples) {
+      const once = preprocessJsonValidatePathInput(sample, true);
+      const twice = preprocessJsonValidatePathInput(once, true);
       expect(twice).toEqual(once);
     }
 
@@ -376,13 +392,37 @@ describe("Preprocessor idempotency & dirty-container guards", () => {
       JsonValidatePathValidationSchema.parse({ path: "", jsonPath: "$.a" }),
     ).toEqual({ path: "" });
     expect(
-      JsonValidatePathValidationSchema.parse({ paths: new Set(["  $.z  "]) }),
+      JsonValidatePathValidationSchema.parse({ path: "   ", jsonPath: "$.a" }),
+    ).toEqual({ path: "   " });
+
+    // Single-element array/Set unwrapping is gated to Code Mode
+    expect(
+      JsonValidatePathValidationSchema.safeParse({ paths: ["$.a"] }).success,
+    ).toBe(false);
+    expect(
+      JsonValidatePathValidationSchema.safeParse({ paths: new Set(["  $.z  "]) })
+        .success,
+    ).toBe(false);
+    expect(
+      JsonValidatePathCodeModeValidationSchema.parse({ paths: ["  $.a  "] }),
+    ).toEqual({ path: "$.a" });
+    expect(
+      JsonValidatePathCodeModeValidationSchema.parse({
+        paths: new Set(["  $.z  "]),
+      }),
     ).toEqual({ path: "$.z" });
 
-    // Reject non-plain containers, own __proto__, symbols, missing/null path
+    // Reject non-plain containers, cycles, own __proto__/constructor/prototype, symbols, missing/null path without "received symbol"
+    class CustomBox {
+      path = "$.a";
+    }
     const dirtyArr = Object.assign(["$.a"], { extra: 1 });
     const dirtySet = Object.assign(new Set(["$.a"]), { extra: 1 });
-    const protoObj = JSON.parse('{"__proto__":{"polluted":true},"path":"$.a"}') as unknown;
+    const cyclicTop: Record<string, unknown> = { path: "$.a" };
+    cyclicTop["self"] = cyclicTop;
+    const protoObj = JSON.parse(
+      '{"__proto__":{"polluted":true},"path":"$.a"}',
+    ) as unknown;
 
     for (const invalid of [
       undefined,
@@ -390,7 +430,13 @@ describe("Preprocessor idempotency & dirty-container guards", () => {
       [],
       "$.a",
       new Date(),
+      /rx/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1]),
       new Map([["path", "$.a"]]),
+      new Set(["$.a"]),
+      new CustomBox(),
       {},
       { path: null },
       { path: undefined },
@@ -398,12 +444,30 @@ describe("Preprocessor idempotency & dirty-container guards", () => {
       { paths: dirtySet },
       { [Symbol("sym")]: 1, path: "$.a" },
       protoObj,
+      { path: "$.a", constructor: 1 },
+      { path: "$.a", prototype: 1 },
+      cyclicTop,
       { path: new Date() },
       { path: "$.a", extra: 1 },
     ]) {
-      expect(
-        JsonValidatePathValidationSchema.safeParse(invalid).success,
-      ).toBe(false);
+      for (const schema of [
+        JsonValidatePathValidationSchema,
+        JsonValidatePathCodeModeValidationSchema,
+      ]) {
+        const res = schema.safeParse(invalid);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
+      const regRes = JsonValidatePathSchema.safeParse(invalid);
+      if (!regRes.success) {
+        expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
     }
 
     // Direct post-preprocess schema has identical output contract
@@ -412,8 +476,33 @@ describe("Preprocessor idempotency & dirty-container guards", () => {
     ).toEqual({ path: "$.x" });
   });
 
-  it("preprocessJsonMergeInput is idempotent, normalizes tuples/Maps/polymorphism, and rejects dirty containers", () => {
-    const samples = [
+  it("preprocessJsonMergeInput is idempotent, gates Code Mode coercions, rejects blank overrides/dirty inputs, and never leaks received symbol", () => {
+    const directSamples = [
+      {
+        schema: "main",
+        table: "docs",
+        column: "doc",
+        mergeData: { a: 1 },
+        where: { id: 1 },
+        deepMerge: true,
+        version: 2,
+      },
+      {
+        table: "docs",
+        col: "doc",
+        patch: '{"b":2}',
+        whereClause: "WHERE id > 0",
+        conditions: "WHERE id < 10",
+      },
+    ];
+    for (const sample of directSamples) {
+      const once = preprocessJsonMergeDirectInput(sample);
+      const twice = preprocessJsonMergeDirectInput(once);
+      expect(twice).toEqual(once);
+      expect(preprocessJsonMergeInput(sample, false)).toEqual(once);
+    }
+
+    const cmSamples = [
       {
         schema: "main",
         table: "docs",
@@ -440,22 +529,59 @@ describe("Preprocessor idempotency & dirty-container guards", () => {
         deep: null,
       },
     ];
-    for (const sample of samples) {
+    for (const sample of cmSamples) {
       const once = preprocessJsonMergeInput(sample, true);
       const twice = preprocessJsonMergeInput(once, true);
       expect(twice).toEqual(once);
     }
 
-    expect(
-      JsonMergeValidationSchema.safeParse({
+    // Code Mode coercions are rejected in Direct MCP and accepted in Code Mode
+    for (const codeModeOnly of [
+      {
         table: ["docs", "main"],
         col: new Set(["doc"]),
         patch: '{"k":"v"}',
         where: { id: 5 },
         deepMerge: "1",
         version: BigInt(3),
-      }).success,
-    ).toBe(false);
+      },
+      {
+        table: "docs",
+        column: "doc",
+        mergeData: new Map([["a", 1]]),
+      },
+      {
+        table: "docs",
+        column: "doc",
+        mergeData: { a: 1 },
+        deep: "true",
+      },
+      {
+        table: "docs",
+        column: "doc",
+        mergeData: { a: 1 },
+        deep: 1,
+      },
+      {
+        table: "docs",
+        column: "doc",
+        mergeData: { a: 1 },
+        expectedVersion: "2",
+      },
+      {
+        table: "docs",
+        column: "doc",
+        mergeData: { a: 1 },
+        expectedVersion: 2n,
+      },
+    ]) {
+      expect(JsonMergeValidationSchema.safeParse(codeModeOnly).success).toBe(
+        false,
+      );
+      expect(
+        JsonMergeCodeModeValidationSchema.safeParse(codeModeOnly).success,
+      ).toBe(true);
+    }
 
     expect(
       JsonMergeValidationSchema.parse({
@@ -468,21 +594,27 @@ describe("Preprocessor idempotency & dirty-container guards", () => {
       table: "docs.main",
       column: "doc",
       mergeData: { k: "v" },
+      deep: false,
     });
 
-    const parsedTuple = JsonMergePostPreprocessSchema.parse(
-      preprocessJsonMergeInput(
-        {
-          table: ["docs", "main"],
-          col: new Set(["doc"]),
-          patch: '{"k":"v"}',
-          where: { id: 5 },
-          deepMerge: "1",
-          version: BigInt(3),
-        },
-        true,
-      ),
-    );
+    expect(
+      JsonMergeValidationSchema.parse({
+        table: "docs",
+        column: "doc",
+        mergeData: { k: "v" },
+        conditions: "WHERE id > 1",
+        whereClause: "WHERE id < 5",
+      }).whereClause,
+    ).toBe("(id < 5) AND (id > 1)");
+
+    const parsedTuple = JsonMergeCodeModeValidationSchema.parse({
+      table: ["docs", "main"],
+      col: new Set(["doc"]),
+      patch: '{"k":"v"}',
+      where: { id: 5 },
+      deepMerge: "1",
+      version: BigInt(3),
+    });
     expect(parsedTuple).toMatchObject({
       table: "main.docs",
       column: "doc",
@@ -492,31 +624,100 @@ describe("Preprocessor idempotency & dirty-container guards", () => {
       expectedVersion: 3,
     });
 
-    // Reject dirty/non-plain/invalid inputs cleanly via ValidationSchema
+    // Reject blank canonical overrides cleanly
+    for (const blankOverride of [
+      { table: "", tableName: "docs", column: "doc", mergeData: {} },
+      { table: "   ", tbl: "docs", column: "doc", mergeData: {} },
+      { table: "docs", schema: "   ", db: "main", column: "doc", mergeData: {} },
+      { table: "docs", column: "", col: "doc", mergeData: {} },
+      { table: "docs", column: "doc", mergeData: null, patch: { a: 1 } },
+      { table: "docs", column: "doc", mergeData: {}, whereClause: "   ", where: "id=1" },
+      { table: "docs", column: "doc", mergeData: {}, whereClause: "WHERE" },
+      { table: "docs", column: "doc", mergeData: {}, conditions: "WHERE", whereClause: "id=1" },
+    ]) {
+      expect(
+        JsonMergeValidationSchema.safeParse(blankOverride).success,
+        JSON.stringify(blankOverride),
+      ).toBe(false);
+    }
+
+    // Reject dirty/non-plain/cyclic/proto/invalid inputs cleanly without "received symbol"
+    class CustomMergeBox {
+      table = "docs";
+    }
     const dirtyMap = Object.assign(new Map([["a", 1]]), { extra: 1 });
     const dirtyArr = Object.assign([], { extra: 1 });
+    const cyclicTop: Record<string, unknown> = {
+      table: "docs",
+      column: "doc",
+      mergeData: {},
+    };
+    cyclicTop["self"] = cyclicTop;
+    const cyclicMerge: Record<string, unknown> = { a: 1 };
+    cyclicMerge["self"] = cyclicMerge;
     const protoTop = JSON.parse(
       '{"__proto__":{"p":1},"table":"docs","column":"doc","mergeData":{}}',
     ) as unknown;
     const protoMergeData = JSON.parse('{"__proto__":{"p":1}}') as unknown;
+    const protoMergeString = '{"__proto__":{"p":1}}';
+
+    for (const sentinel of [INVALID_JSON_CORE_INPUT]) {
+      for (const valSchema of [
+        JsonValidatePathValidationSchema,
+        JsonValidatePathCodeModeValidationSchema,
+        JsonMergeValidationSchema,
+        JsonMergeCodeModeValidationSchema,
+      ]) {
+        const res = valSchema.safeParse(sentinel);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
+    }
 
     for (const invalid of [
       undefined,
       null,
       [],
       new Date(),
+      /rx/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new Uint8Array([1]),
+      new CustomMergeBox(),
       {},
       { table: "docs", column: "doc", mergeData: dirtyMap },
       { table: "docs", column: "doc", mergeData: protoMergeData },
+      { table: "docs", column: "doc", mergeData: protoMergeString },
+      { table: "docs", column: "doc", mergeData: { nested: { constructor: 1 } } },
+      { table: "docs", column: "doc", mergeData: { nested: { prototype: 1 } } },
+      { table: "docs", column: "doc", mergeData: cyclicMerge },
+      { table: "docs", column: "doc", mergeData: { s: [1, , 3] } },
+      { table: "docs", column: "doc", mergeData: { d: new Date() } },
+      { table: "docs", column: "doc", mergeData: { u: new Uint8Array([1]) } },
+      { table: "docs", column: "doc", mergeData: { b: 1n } },
       { table: "docs", column: "doc", mergeData: [] },
       { table: "docs", column: "doc", mergeData: new Date() },
       { table: "docs", column: "doc", mergeData: "not_json" },
       { table: "docs", column: "doc", mergeData: null },
       protoTop,
+      { table: "docs", column: "doc", mergeData: {}, constructor: 1 },
+      { table: "docs", column: "doc", mergeData: {}, prototype: 1 },
+      cyclicTop,
       { [Symbol("s")]: 1, table: "docs", column: "doc", mergeData: {} },
       { table: "docs", column: "doc", mergeData: {}, conditions: [] },
+      { table: "docs", column: "doc", mergeData: {}, conditions: {} },
       { table: "docs", column: "doc", mergeData: {}, conditions: dirtyArr },
       { table: "docs", column: "doc", mergeData: {}, conditions: [new Date()] },
+      {
+        table: "docs",
+        column: "doc",
+        mergeData: {},
+        conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
+      },
       { table: "docs", column: "doc", mergeData: {}, whereClause: "   " },
       { table: "docs", column: "doc", mergeData: {}, condition: "   " },
       { table: "docs", column: "doc", mergeData: {}, deep: "not_a_bool" },
@@ -532,22 +733,39 @@ describe("Preprocessor idempotency & dirty-container guards", () => {
       },
       { table: "docs", column: "doc", mergeData: {}, extraUnknown: true },
     ]) {
-      expect(JsonMergeValidationSchema.safeParse(invalid).success).toBe(false);
+      const directRes = JsonMergeValidationSchema.safeParse(invalid);
+      expect(directRes.success).toBe(false);
+      if (!directRes.success) {
+        expect(
+          directRes.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
+      const regRes = JsonMergeSchema.safeParse(invalid);
+      if (!regRes.success) {
+        expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+          /received symbol/i,
+        );
+      }
     }
 
-    // Valid empty PostPreprocess check retains default deep=false
-    expect(
-      JsonMergePostPreprocessSchema.parse({
+    // Valid empty PostPreprocess check retains default deep=false across Direct & Code Mode
+    for (const schema of [
+      JsonMergeDirectPostPreprocessSchema,
+      JsonMergePostPreprocessSchema,
+    ]) {
+      expect(
+        schema.parse({
+          table: "docs",
+          column: "doc",
+          mergeData: {},
+        }),
+      ).toEqual({
         table: "docs",
         column: "doc",
         mergeData: {},
-      }),
-    ).toEqual({
-      table: "docs",
-      column: "doc",
-      mergeData: {},
-      deep: false,
-    });
+        deep: false,
+      });
+    }
   });
 });
 
@@ -948,11 +1166,19 @@ describe.each(["native", "wasm"] as const)(
         );
         expect(over100Deep).toMatchObject({ success: true, rowsAffected: 1 });
 
-        // Structured errors over MCP wire (no raw -32602 leaks for empty/whitespace/domain errors)
+        // Structured errors over MCP wire (no raw -32602 leaks for empty/whitespace/version/domain errors)
         for (const errArgs of [
           {},
           { table: "docs", column: "doc", mergeData: {}, conditions: [] },
           { table: "docs", column: "doc", mergeData: {}, whereClause: "   " },
+          { table: "docs", column: "doc", mergeData: {}, expectedVersion: 0 },
+          { table: "docs", column: "doc", mergeData: {}, expectedVersion: -0 },
+          { table: "docs", column: "doc", mergeData: null },
+          {
+            table: "docs",
+            column: "doc",
+            mergeData: '{"__proto__":{"p":1}}',
+          },
           {
             table: "docs",
             column: "doc",
@@ -975,6 +1201,9 @@ describe.each(["native", "wasm"] as const)(
           );
           expect(errRes["success"]).toBe(false);
           expect(typeof errRes["code"]).toBe("string");
+          expect(String(errRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
         }
 
         const viewErr = parseToolResponse(
@@ -1084,6 +1313,110 @@ describe.each(["native", "wasm"] as const)(
           cmDotted: 1,
           cmColDerived: 1,
         });
+
+        // Direct MCP vs Code Mode handler-level parity (dirty prototypes, null/undefined, WHERE merging)
+        const allTools = adapter.getToolDefinitions();
+        const validateDef = allTools.find(
+          (t) => t.name === "sqlite_json_validate_path",
+        );
+        const mergeDef = allTools.find((t) => t.name === "sqlite_json_merge");
+        expect(validateDef).toBeDefined();
+        expect(mergeDef).toBeDefined();
+        if (validateDef && mergeDef) {
+          const directCtx = {
+            timestamp: new Date(),
+            requestId: "direct-parity",
+            scopes: ["read", "write", "admin"],
+          };
+          const cmCtx = { ...directCtx, isCodeMode: true };
+
+          for (const badDirectPath of [
+            null,
+            undefined,
+            new Date(),
+            new Map([["path", "$.a"]]),
+            { paths: ["$.a"] },
+            { paths: new Set(["$.a"]) },
+            JSON.parse('{"__proto__":{"p":1},"path":"$.a"}') as unknown,
+          ]) {
+            const res = (await validateDef.handler(
+              badDirectPath,
+              directCtx,
+            )) as Record<string, unknown>;
+            expect(res["success"]).toBe(false);
+            expect(res["code"]).toBe("VALIDATION_ERROR");
+            expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+          }
+
+          const cmSetValidate = (await validateDef.handler(
+            { paths: new Set(["  $.a  "]) },
+            cmCtx,
+          )) as Record<string, unknown>;
+          expect(cmSetValidate).toEqual({
+            success: true,
+            path: "$.a",
+            valid: true,
+          });
+
+          for (const badMergeInput of [
+            null,
+            undefined,
+            new Date(),
+            new Map([["table", "docs"]]),
+            { table: "docs", column: "doc", mergeData: { a: 1 }, deep: "true" },
+            {
+              table: "docs",
+              column: "doc",
+              mergeData: { a: 1 },
+              expectedVersion: "1",
+            },
+            {
+              table: "docs",
+              column: "doc",
+              mergeData: { nested: { constructor: 1 } },
+            },
+            JSON.parse(
+              '{"__proto__":{"p":1},"table":"docs","column":"doc","mergeData":{}}',
+            ) as unknown,
+          ]) {
+            const res = (await mergeDef.handler(
+              badMergeInput,
+              directCtx,
+            )) as Record<string, unknown>;
+            expect(res["success"]).toBe(false);
+            expect(res["code"]).toBe("VALIDATION_ERROR");
+            expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+          }
+
+          const cmBadProto = (await mergeDef.handler(
+            JSON.parse(
+              '{"__proto__":{"p":1},"table":"docs","column":"doc","mergeData":{}}',
+            ) as unknown,
+            cmCtx,
+          )) as Record<string, unknown>;
+          expect(cmBadProto["success"]).toBe(false);
+          expect(cmBadProto["code"]).toBe("VALIDATION_ERROR");
+          expect(String(cmBadProto["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+
+          const whereMergeMcp = parseToolResponse(
+            await pair.client.callTool({
+              name: "sqlite_json_merge",
+              arguments: {
+                table: "docs",
+                column: "doc",
+                mergeData: { whereMerged: true },
+                conditions: "WHERE id > 0",
+                whereClause: "WHERE id < 2",
+              },
+            }),
+          );
+          expect(whereMergeMcp).toMatchObject({
+            success: true,
+            rowsAffected: 1,
+          });
+        }
       } finally {
         await pair.close();
         await cleanup();

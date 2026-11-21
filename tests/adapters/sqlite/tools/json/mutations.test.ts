@@ -879,8 +879,18 @@ describe("JSON Mutation Tools", () => {
         `INSERT INTO documents (id, data) VALUES (2, '{malformed json'), (3, X'DEADBEEF'), (4, X'CC04FFFFFFFF')`,
       );
 
+      // Direct MCP rejects array-wrapped table/column; Code Mode unwraps them
+      const directArrErr = (await tools.get("sqlite_json_merge")?.({
+        table: ["documents"],
+        field: ["data"],
+        merge_data: { shallowAdded: true },
+        deep: false,
+      })) as { success: boolean; code: string };
+      expect(directArrErr.success).toBe(false);
+      expect(directArrErr.code).toBe("VALIDATION_ERROR");
+
       // Shallow merge across all rows (valid row 1 + malformed rows 2, 3, 4)
-      const shallowRes = (await tools.get("sqlite_json_merge")?.({
+      const shallowRes = (await codeModeTools.get("sqlite_json_merge")?.({
         table: ["documents"],
         field: ["data"],
         merge_data: { shallowAdded: true },

@@ -71,12 +71,15 @@ export const JsonNormalizeColumnOutputSchema = z
 
 // JsonMergeSchema, validation schemas, and JsonMergeInput are defined in ./validate-merge.js
 export {
+  preprocessJsonMergeDirectInput,
   preprocessJsonMergeInput,
 } from "./validate-merge-preprocess.js";
 export {
   JsonMergeSchema,
+  JsonMergeDirectPostPreprocessSchema,
   JsonMergePostPreprocessSchema,
   JsonMergeValidationSchema,
+  JsonMergeCodeModeValidationSchema,
   type JsonMergeInput,
 } from "./validate-merge.js";
 

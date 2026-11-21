@@ -154,12 +154,14 @@ export const JsonSecurityScanOutputSchema = z
 
 // JsonValidatePathSchema, validation schemas, and JsonValidatePathInput are defined in ./validate-merge.js
 export {
+  preprocessJsonValidatePathDirectInput,
   preprocessJsonValidatePathInput,
 } from "./validate-merge-preprocess.js";
 export {
   JsonValidatePathSchema,
   JsonValidatePathPostPreprocessSchema,
   JsonValidatePathValidationSchema,
+  JsonValidatePathCodeModeValidationSchema,
   type JsonValidatePathInput,
 } from "./validate-merge.js";
 

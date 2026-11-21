@@ -12,6 +12,7 @@ import {
   JsonQueryCodeModeValidationSchema,
   JsonQuerySchema,
   JsonQueryValidationSchema,
+  JsonValidatePathCodeModeValidationSchema,
   JsonValidatePathSchema,
   JsonValidatePathValidationSchema,
   JsonQueryOutputSchema,
@@ -326,10 +327,13 @@ export function createJsonValidatePathTool(): ToolDefinition {
     outputSchema: JsonValidatePathOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Validate JSON Path"),
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       let input: JsonValidatePathInput;
       try {
-        input = JsonValidatePathValidationSchema.parse(params);
+        input = isCodeMode
+          ? JsonValidatePathCodeModeValidationSchema.parse(params)
+          : JsonValidatePathValidationSchema.parse(params);
       } catch (error: unknown) {
         return Promise.resolve(formatHandlerError(error));
       }

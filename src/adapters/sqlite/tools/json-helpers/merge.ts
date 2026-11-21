@@ -6,13 +6,15 @@
 
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import {
+  INVALID_JSON_CORE_INPUT,
+  JsonMergeCodeModeValidationSchema,
   JsonMergeOutputSchema,
-  JsonMergePostPreprocessSchema,
   JsonMergeSchema,
   JsonMergeValidationSchema,
   preprocessJsonMergeInput,
   type JsonMergeInput,
 } from "../../schemas/json.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
@@ -28,16 +30,13 @@ import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
-import {
-  quoteTableColumn,
-  normalizeConvenienceConditions,
-} from "../core/convenience.js";
+import { quoteTableColumn } from "../core/convenience.js";
 import { serializeJson } from "./helpers.js";
 import {
   findInvalidJsonJsValue,
-  isRowidAlias,
   resolveConditionsPolymorphism,
   resolveDottedTableColumnParam,
+  resolveNormalizedConditions,
   unwrapSingleStringFields,
 } from "../json-operations/helpers.js";
 import { validateColumnExists } from "../column-validation.js";
@@ -98,25 +97,37 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
       const queryParams: unknown[] = [];
       let input: JsonMergeInput;
       try {
-        const pre = preprocessJsonMergeInput(params, isCodeMode);
-        if (typeof pre === "symbol") {
-          input = JsonMergeValidationSchema.parse(pre);
-        } else if (isCodeMode) {
-          let aliasedParams = unwrapSingleStringFields(
-            preprocessTableParams(pre),
-            ["table", "column"],
-          );
-          aliasedParams = await resolveDottedTableColumnParam(
-            adapter,
-            aliasedParams,
-            "mergeData",
-          );
-          aliasedParams = resolveConditionsPolymorphism(aliasedParams);
-          input = JsonMergePostPreprocessSchema.parse(
-            preprocessJsonMergeInput(aliasedParams, true),
-          );
+        if (isCodeMode) {
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonMergeCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
+          } else {
+            const pre = preprocessJsonMergeInput(params, true);
+            if (typeof pre === "symbol") {
+              input = JsonMergeCodeModeValidationSchema.parse(
+                INVALID_JSON_CORE_INPUT,
+              );
+            } else {
+              let aliasedParams = unwrapSingleStringFields(
+                preprocessTableParams(pre),
+                ["table", "column"],
+              );
+              aliasedParams = await resolveDottedTableColumnParam(
+                adapter,
+                aliasedParams,
+                "mergeData",
+              );
+              aliasedParams = resolveConditionsPolymorphism(aliasedParams);
+              input = JsonMergeCodeModeValidationSchema.parse(aliasedParams);
+            }
+          }
         } else {
-          input = JsonMergeValidationSchema.parse(pre);
+          input = JsonMergeValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -151,6 +162,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           input.table,
           input.column,
+          isCodeMode,
         );
         const safeColumn = quoteSingleIdentifier(resolvedMainCol);
 
@@ -226,47 +238,13 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
         validateNoNullByteKeys(input.mergeData);
         const mergeJson = serializeJson(input.mergeData);
 
-        const resolvedColMap = new Map<string, string>();
-        if (input.conditions) {
-          for (const cond of input.conditions) {
-            if (!cond.isExpression) {
-              quoteTableColumn(cond.column, resolvedTarget.table, resolvedTarget.schema);
-              try {
-                const resolvedCondCol = await validateColumnExists(
-                  adapter,
-                  input.table,
-                  cond.column,
-                );
-                resolvedColMap.set(cond.column, resolvedCondCol);
-              } catch (colErr: unknown) {
-                if (isRowidAlias(cond.column, resolvedTarget.table, resolvedTarget.schema)) {
-                  try {
-                    const safeRowidCol = quoteTableColumn(
-                      cond.column,
-                      resolvedTarget.table,
-                      resolvedTarget.schema,
-                    );
-                    await adapter.executeReadQuery(
-                      `SELECT ${safeRowidCol} FROM ${safeTable} LIMIT 0`,
-                    );
-                  } catch {
-                    throw colErr;
-                  }
-                } else {
-                  throw colErr;
-                }
-              }
-            }
-          }
-        }
-        const normalizedConditions = input.conditions
-          ? normalizeConvenienceConditions(
-              input.conditions,
-              resolvedTarget.table,
-              resolvedColMap,
-              resolvedTarget.schema,
-            )
-          : undefined;
+        const normalizedConditions = await resolveNormalizedConditions(
+          adapter,
+          input.table,
+          resolvedTarget,
+          input.conditions,
+          isCodeMode,
+        );
 
         const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
           normalizedConditions,
@@ -276,7 +254,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
 
         if (input.expectedVersion === undefined) {
           try {
-            await validateColumnExists(adapter, input.table, "_version");
+            await validateColumnExists(adapter, input.table, "_version", isCodeMode);
             return formatHandlerError(
               new ConflictError(
                 `expectedVersion is required when updating versioned table '${input.table}'`,
@@ -293,7 +271,7 @@ export function createJsonMergeTool(adapter: SqliteAdapter): ToolDefinition {
           }
         } else {
           try {
-            await validateColumnExists(adapter, input.table, "_version");
+            await validateColumnExists(adapter, input.table, "_version", isCodeMode);
           } catch {
             throw new ValidationError(
               `expectedVersion was provided, but table '${input.table}' is not versioned (missing _version column)`,

@@ -9,291 +9,90 @@
 
 import {
   applyConditionPolymorphism,
-  isSetOrMap,
+  mergeConditionStringIntoWhereClause,
 } from "../../../../utils/conditions-polymorphism.js";
-import {
-  hasExtraContainerProperties,
-  isPlainZeroArgObject,
-  isRecord,
-} from "../../../../utils/type-guards.js";
-import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
+import { hasExtraContainerProperties, isRecord } from "../../../../utils/type-guards.js";
+import { hasDirtyConditionPayload } from "../core/condition-dirty-guards.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
   applySchemaToTable,
   coerceOptionalExpectedVersion,
-  coerceRowRecord,
-  copySafePlainRecord,
-  extractSafeMapRecord,
 } from "../core/upsert-and-batch-coercion.js";
+import { hasSparseArrayDeep, stripLeadingWhereSql } from "./core-direct-guards.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
+import {
+  JSON_MERGE_COLUMN_ALIASES,
+  JSON_MERGE_CONDITIONS_ALIASES,
+  JSON_MERGE_DATA_ALIASES,
+  JSON_MERGE_DEEP_ALIASES,
+  JSON_MERGE_SCHEMA_ALIASES,
+  JSON_MERGE_TABLE_ALIASES,
+  JSON_MERGE_VERSION_ALIASES,
+  JSON_MERGE_WHERE_ALIASES,
+  JSON_VALIDATE_PATH_ALIASES,
+  preprocessJsonMergeDirectInput,
+  preprocessJsonValidatePathDirectInput,
+} from "./validate-merge-direct-preprocess.js";
+import {
+  coerceJsonMergeDataRegistration,
+  coerceJsonMergeDataValidation,
+  coerceOptionalJsonMergeBoolean,
+  extractCleanTopLevelRecord,
+  isMapLike,
+  isSafeCodeModeMergePayload,
+  isSetLike,
+  moveAliasesIntoCanonical,
+  sanitizeFilterField,
+  unwrapSingleStringContainer,
+} from "./validate-merge-guards.js";
 
-/** Documented aliases mapped into canonical `path` for `sqlite_json_validate_path`. */
-export const JSON_VALIDATE_PATH_ALIASES = [
-  "jsonPath", "json_path", "paths", "selectPath", "select_path",
-  "targetPath", "target_path", "objectPath", "object_path",
-  "arrayPath", "array_path", "expr", "expression",
-] as const;
-
-/** Table aliases mapped into canonical `table` for `sqlite_json_merge`. */
-export const JSON_MERGE_TABLE_ALIASES = [
-  "tableName", "table_name", "name", "tbl",
-  "collection", "collectionName", "collection_name",
-] as const;
-
-/** Schema aliases mapped into canonical `schema` for `sqlite_json_merge`. */
-export const JSON_MERGE_SCHEMA_ALIASES = ["database", "db", "alias"] as const;
-
-/** Column aliases mapped into canonical `column` for `sqlite_json_merge`. */
-export const JSON_MERGE_COLUMN_ALIASES = [
-  "columnName", "column_name", "col", "field",
-  "jsonColumn", "json_column", "dataColumn", "data_column",
-] as const;
-
-/** Merge payload aliases mapped into canonical `mergeData` for `sqlite_json_merge`. */
-export const JSON_MERGE_DATA_ALIASES = [
-  "merge_data", "data", "patch", "value", "values",
-  "object", "json", "doc", "document",
-] as const;
-
-/** Condition aliases mapped into canonical `conditions` for `sqlite_json_merge`. */
-export const JSON_MERGE_CONDITIONS_ALIASES = ["condition", "filter"] as const;
-
-/** Raw WHERE clause aliases mapped into canonical `whereClause` for `sqlite_json_merge`. */
-export const JSON_MERGE_WHERE_ALIASES = ["where", "where_clause"] as const;
-
-/** Optimistic concurrency aliases mapped into canonical `expectedVersion` for `sqlite_json_merge`. */
-export const JSON_MERGE_VERSION_ALIASES = ["version", "expected_version"] as const;
-
-/** Deep-merge flag aliases mapped into canonical `deep` for `sqlite_json_merge`. */
-export const JSON_MERGE_DEEP_ALIASES = ["deepMerge", "deep_merge", "recursive"] as const;
-
-export const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
-  typeof val === "object" &&
-  val !== null &&
-  (val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]") &&
-  Symbol.iterator in val &&
-  typeof Reflect.get(val, Symbol.iterator) === "function";
-
-export const isMapLike = (val: unknown): val is object & Iterable<[unknown, unknown]> =>
-  typeof val === "object" &&
-  val !== null &&
-  (val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]") &&
-  Symbol.iterator in val &&
-  typeof Reflect.get(val, Symbol.iterator) === "function";
-
-/**
- * Move aliases into `canonical`, preserving `null`-free canonical precedence.
- * Always deletes every consumed alias key so `.strict()` schemas never see stray keys.
- */
-export const moveAliasesIntoCanonical = (
-  target: Record<string, unknown>,
-  canonical: string,
-  aliases: readonly string[],
-): void => {
-  for (const alias of aliases) {
-    if (!Object.hasOwn(target, alias)) {
-      continue;
-    }
-    const aliasVal = target[alias];
-    Reflect.deleteProperty(target, alias);
-    const current = target[canonical];
-    if (
-      (current === undefined || current === null) &&
-      aliasVal !== undefined &&
-      aliasVal !== null
-    ) {
-      target[canonical] = aliasVal;
-    }
-  }
-};
-
-/**
- * Unwrap clean single-element string Array/Set values and reject dirty containers.
- * Multi-element or non-string containers are returned as arrays for standard Zod errors.
- */
-export const unwrapSingleStringContainer = (val: unknown): unknown => {
-  if (Array.isArray(val)) {
-    if (
-      hasExtraContainerProperties(val, true) ||
-      Object.getOwnPropertySymbols(val).length > 0
-    ) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    if (val.length === 1 && typeof val[0] === "string") {
-      return val[0];
-    }
-    return val;
-  }
-  if (isSetLike(val)) {
-    if (
-      hasExtraContainerProperties(val, false) ||
-      Object.getOwnPropertySymbols(val).length > 0
-    ) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    const items = Array.from(val);
-    if (items.length === 1 && typeof items[0] === "string") {
-      return items[0];
-    }
-    return items;
-  }
-  if (isDisallowedValueObject(val)) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-  return val;
-};
-
-/** Registration preprocessor for `mergeData`: accepts plain objects, Maps, or JSON object strings (`null` -> `undefined`). */
-export const coerceJsonMergeDataRegistration = (val: unknown): unknown => {
-  if (val === undefined || val === null) {
-    return undefined;
-  }
-  const coerced = coerceRowRecord(val);
-  return coerced === INVALID_CORE_UPSERT_BATCH_INPUT
-    ? INVALID_JSON_CORE_INPUT
-    : coerced;
-};
-
-/** Validation preprocessor for `mergeData`: rejects `undefined`, `null`, arrays, dirty containers, and `__proto__` keys. */
-export const coerceJsonMergeDataValidation = (val: unknown): unknown => {
-  if (val === undefined || val === null) {
-    return val;
-  }
-  const coerced = coerceRowRecord(val);
-  return coerced === INVALID_CORE_UPSERT_BATCH_INPUT
-    ? INVALID_JSON_CORE_INPUT
-    : coerced;
-};
-
-/** Coerce optional `deep` flag inputs (`boolean`, `0`/`1` numbers/BigInts, `"true"`/`"false"`/`"1"`/`"0"`, blank/`null` -> `undefined`). */
-export const coerceOptionalJsonMergeBoolean = (val: unknown): unknown => {
-  if (val === null || val === undefined) {
-    return undefined;
-  }
-  if (typeof val === "boolean") {
-    return val;
-  }
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-    return val;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-    return val;
-  }
-  if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^["'`]+|["'`]+$/g, "")
-      .trim()
-      .toLowerCase();
-    if (lower === "") return undefined;
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
-    return val;
-  }
-  return val;
-};
-
-export const sanitizeFilterField = (val: unknown): unknown => {
-  if (
-    val === undefined ||
-    val === null ||
-    typeof val === "string" ||
-    typeof val === "number" ||
-    typeof val === "boolean" ||
-    typeof val === "bigint"
-  ) {
-    return val;
-  }
-  if (Array.isArray(val)) {
-    if (
-      hasExtraContainerProperties(val, true) ||
-      Object.getOwnPropertySymbols(val).length > 0
-    ) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    let needsClone = false;
-    for (const item of val) {
-      if (isMapLike(item)) {
-        needsClone = true;
-        break;
-      }
-      if (typeof item === "object" && item !== null) {
-        if (
-          !isPlainZeroArgObject(item) ||
-          Object.getOwnPropertySymbols(item).length > 0 ||
-          Object.hasOwn(item, "__proto__")
-        ) {
-          return INVALID_JSON_CORE_INPUT;
-        }
-      }
-    }
-    if (!needsClone) {
-      // [INVARIANT] Returning clean arrays unchanged preserves non-enumerable `_rawConditionMap`.
-      return val;
-    }
-    const sanitizedItems: unknown[] = [];
-    for (const item of val) {
-      if (isMapLike(item)) {
-        const mapped = extractSafeMapRecord(item);
-        if (typeof mapped === "symbol") {
-          return INVALID_JSON_CORE_INPUT;
-        }
-        sanitizedItems.push(mapped);
-      } else {
-        sanitizedItems.push(item);
-      }
-    }
-    return sanitizedItems;
-  }
-  if (isSetOrMap(val)) {
-    if (isMapLike(val)) {
-      const mapped = extractSafeMapRecord(val);
-      return typeof mapped === "symbol" ? INVALID_JSON_CORE_INPUT : mapped;
-    }
-    if (
-      hasExtraContainerProperties(val, false) ||
-      Object.getOwnPropertySymbols(val).length > 0
-    ) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    return sanitizeFilterField(Array.from(val as Iterable<unknown>));
-  }
-  if (isPlainZeroArgObject(val) && isRecord(val)) {
-    const safeObj = copySafePlainRecord(val);
-    return typeof safeObj === "symbol" ? INVALID_JSON_CORE_INPUT : safeObj;
-  }
-  return INVALID_JSON_CORE_INPUT;
-};
-
-export const extractCleanTopLevelRecord = (
-  rawVal: unknown,
-): Record<string, unknown> | symbol => {
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-  const copy = copySafePlainRecord(rawVal);
-  return typeof copy === "symbol" ? INVALID_JSON_CORE_INPUT : copy;
+export {
+  JSON_MERGE_COLUMN_ALIASES,
+  JSON_MERGE_CONDITIONS_ALIASES,
+  JSON_MERGE_DATA_ALIASES,
+  JSON_MERGE_DEEP_ALIASES,
+  JSON_MERGE_SCHEMA_ALIASES,
+  JSON_MERGE_TABLE_ALIASES,
+  JSON_MERGE_VERSION_ALIASES,
+  JSON_MERGE_WHERE_ALIASES,
+  JSON_VALIDATE_PATH_ALIASES,
+  coerceJsonMergeDataRegistration,
+  coerceJsonMergeDataValidation,
+  coerceOptionalJsonMergeBoolean,
+  extractCleanTopLevelRecord,
+  isMapLike,
+  isSetLike,
+  moveAliasesIntoCanonical,
+  preprocessJsonMergeDirectInput,
+  preprocessJsonValidatePathDirectInput,
+  sanitizeFilterField,
+  unwrapSingleStringContainer,
 };
 
 /**
  * [BOUNDARY] Idempotent preprocessor for `sqlite_json_validate_path`.
- * Rejects non-plain top-level inputs, dirty containers, and own `__proto__`,
- * normalizes all 13 `path` aliases, unwraps clean single-element containers,
- * and idempotently trims whitespace around valid `$`-prefixed paths.
+ * Delegates Direct MCP (`isCodeMode = false`) to `preprocessJsonValidatePathDirectInput`.
+ * In Code Mode (`isCodeMode = true`), also unwraps clean single-element containers.
  */
-export const preprocessJsonValidatePathInput = (rawVal: unknown): unknown => {
+export const preprocessJsonValidatePathInput = (
+  rawVal: unknown,
+  isCodeMode = false,
+): unknown => {
+  if (!isCodeMode) {
+    return preprocessJsonValidatePathDirectInput(rawVal);
+  }
   if (typeof rawVal === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
   const extracted = extractCleanTopLevelRecord(rawVal);
   if (typeof extracted === "symbol") {
     return INVALID_JSON_CORE_INPUT;
+  }
+
+  for (const v of Object.values(extracted)) {
+    if (hasSparseArrayDeep(v, new WeakSet([extracted]))) {
+      return INVALID_JSON_CORE_INPUT;
+    }
   }
 
   moveAliasesIntoCanonical(extracted, "path", JSON_VALIDATE_PATH_ALIASES);
@@ -317,14 +116,17 @@ export const preprocessJsonValidatePathInput = (rawVal: unknown): unknown => {
 
 /**
  * [BOUNDARY] Idempotent preprocessor for `sqlite_json_merge`.
- * Rejects non-plain top-level inputs, dirty containers, and own `__proto__`,
- * resolves all table/schema/column/mergeData/filter/version/deep aliases,
- * unpacks `[schema, table]` tuples, and normalizes polymorphism consistently.
+ * Delegates Direct MCP (`isCodeMode = false`) to `preprocessJsonMergeDirectInput`.
+ * In Code Mode (`isCodeMode = true`), unpacks `[schema, table]` tuples, Maps,
+ * JSON strings, single-element containers, and swapped schema/table shorthands.
  */
 export const preprocessJsonMergeInput = (
   rawVal: unknown,
   isCodeMode = false,
 ): unknown => {
+  if (!isCodeMode) {
+    return preprocessJsonMergeDirectInput(rawVal);
+  }
   if (typeof rawVal === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
@@ -362,7 +164,6 @@ export const preprocessJsonMergeInput = (
       return INVALID_JSON_CORE_INPUT;
     }
     if (
-      isCodeMode &&
       (extracted["schema"] === undefined || extracted["schema"] === null) &&
       Array.isArray(tableTuple) &&
       tableTuple.length === 2 &&
@@ -393,7 +194,7 @@ export const preprocessJsonMergeInput = (
   if (extracted["schema"] === null || extracted["schema"] === undefined) {
     delete extracted["schema"];
   }
-  applySchemaToTable(extracted, isCodeMode);
+  applySchemaToTable(extracted, true);
   if (
     typeof extracted["schema"] === "string" &&
     typeof extracted["table"] === "string" &&
@@ -403,8 +204,24 @@ export const preprocessJsonMergeInput = (
   }
 
   if (Object.hasOwn(extracted, "mergeData")) {
-    const coercedData = coerceJsonMergeDataValidation(extracted["mergeData"]);
+    const rawMergeData = extracted["mergeData"];
+    if (
+      rawMergeData !== undefined &&
+      rawMergeData !== null &&
+      typeof rawMergeData === "object" &&
+      !isSafeCodeModeMergePayload(rawMergeData, new WeakSet([extracted]))
+    ) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    const coercedData = coerceJsonMergeDataValidation(rawMergeData);
     if (coercedData === INVALID_JSON_CORE_INPUT) {
+      return INVALID_JSON_CORE_INPUT;
+    }
+    if (
+      coercedData !== null &&
+      typeof coercedData === "object" &&
+      !isSafeCodeModeMergePayload(coercedData, new WeakSet([extracted]))
+    ) {
       return INVALID_JSON_CORE_INPUT;
     }
     extracted["mergeData"] = coercedData;
@@ -417,6 +234,16 @@ export const preprocessJsonMergeInput = (
     delete extracted["whereClause"];
   }
   if (Object.hasOwn(extracted, "conditions")) {
+    if (
+      hasDirtyConditionPayload(
+        extracted["conditions"],
+        new WeakSet([extracted]),
+        true,
+      ) ||
+      hasSparseArrayDeep(extracted["conditions"])
+    ) {
+      return INVALID_JSON_CORE_INPUT;
+    }
     const sanitizedCond = sanitizeFilterField(extracted["conditions"]);
     if (sanitizedCond === INVALID_JSON_CORE_INPUT) {
       return INVALID_JSON_CORE_INPUT;
@@ -424,20 +251,43 @@ export const preprocessJsonMergeInput = (
     extracted["conditions"] = sanitizedCond;
   }
   if (Object.hasOwn(extracted, "whereClause")) {
+    if (
+      hasDirtyConditionPayload(
+        extracted["whereClause"],
+        new WeakSet([extracted]),
+        true,
+      ) ||
+      hasSparseArrayDeep(extracted["whereClause"])
+    ) {
+      return INVALID_JSON_CORE_INPUT;
+    }
     const sanitizedWhere = sanitizeFilterField(extracted["whereClause"]);
     if (sanitizedWhere === INVALID_JSON_CORE_INPUT) {
       return INVALID_JSON_CORE_INPUT;
     }
-    extracted["whereClause"] = sanitizedWhere;
+    extracted["whereClause"] =
+      typeof sanitizedWhere === "string"
+        ? stripLeadingWhereSql(sanitizedWhere)
+        : sanitizedWhere;
+  }
+  if (typeof extracted["conditions"] === "string") {
+    let parsedIsStructured = false;
+    try {
+      const parsed: unknown = JSON.parse(extracted["conditions"]);
+      parsedIsStructured = Array.isArray(parsed) || isRecord(parsed);
+    } catch {
+      // Plain SQL expression string flows into whereClause
+    }
+    if (!parsedIsStructured && extracted["conditions"].trim().length > 0) {
+      extracted["conditions"] = stripLeadingWhereSql(extracted["conditions"]);
+    }
   }
   applyConditionPolymorphism(extracted);
+  mergeConditionStringIntoWhereClause(extracted);
 
   if (Object.hasOwn(extracted, "deep")) {
     const rawDeep = extracted["deep"];
-    if (
-      typeof rawDeep === "object" &&
-      rawDeep !== null
-    ) {
+    if (typeof rawDeep === "object" && rawDeep !== null) {
       return INVALID_JSON_CORE_INPUT;
     }
     const coercedDeep = coerceOptionalJsonMergeBoolean(rawDeep);
