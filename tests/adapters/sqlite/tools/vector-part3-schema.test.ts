@@ -878,4 +878,108 @@ describe("Vector Part 3 Dual Schema, Strict Validation & Domain Audit", () => {
     );
     expect(cmDelSwappedTarget).toEqual({ success: true, deleted: 1 });
   });
+
+  it("never leaks 'received symbol' on sentinel rejections and rejects cycles, sparse arrays, own constructor/prototype keys, and blank canonical overrides", async () => {
+    const cyclicGet: Record<string, unknown> = { table: "tbl", id: 1 };
+    cyclicGet["self"] = cyclicGet;
+    const cyclicDelete: Record<string, unknown> = { table: "tbl", ids: [1] };
+    cyclicDelete["self"] = cyclicDelete;
+
+    const sparseIds: unknown[] = [];
+    sparseIds[0] = 1;
+    sparseIds[2] = 3;
+
+    const ctorGet = Object.defineProperty(
+      { table: "tbl", id: 1 },
+      "constructor",
+      { value: "evil", enumerable: true },
+    );
+    const protoGet = Object.defineProperty(
+      { table: "tbl", id: 1 },
+      "prototype",
+      { value: "evil", enumerable: true },
+    );
+    const ctorDelete = Object.defineProperty(
+      { table: "tbl", ids: [1] },
+      "constructor",
+      { value: "evil", enumerable: true },
+    );
+    const protoDelete = Object.defineProperty(
+      { table: "tbl", ids: [1] },
+      "prototype",
+      { value: "evil", enumerable: true },
+    );
+
+    const getBadPayloads: unknown[] = [
+      new Date(),
+      cyclicGet,
+      ctorGet,
+      protoGet,
+      { table: "tbl", ids: sparseIds },
+      { table: "", tableName: "fallback_tbl", id: 1 },
+      { table: "   ", tableName: "fallback_tbl", id: 1 },
+      { table: "tbl", id: "", rowId: 1 },
+      { table: "tbl", id: "   ", vectorId: 1 },
+      { table: "tbl", id: 1, [Symbol("bad")]: true },
+    ];
+
+    for (const schema of [
+      VectorGetValidationSchema,
+      VectorGetDirectValidationSchema,
+    ]) {
+      for (const payload of getBadPayloads) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg.toLowerCase()).not.toContain("received symbol");
+        }
+      }
+    }
+
+    const deleteBadPayloads: unknown[] = [
+      new Date(),
+      cyclicDelete,
+      ctorDelete,
+      protoDelete,
+      { table: "tbl", ids: sparseIds },
+      { table: "", tableName: "fallback_tbl", ids: [1] },
+      { table: "   ", tableName: "fallback_tbl", ids: [1] },
+      { table: "tbl", ids: "", id: [1] },
+      { table: "tbl", ids: "   ", values: [1] },
+      { table: "tbl", ids: [1], [Symbol("bad")]: true },
+    ];
+
+    for (const schema of [
+      VectorDeleteValidationSchema,
+      VectorDeleteDirectValidationSchema,
+    ]) {
+      for (const payload of deleteBadPayloads) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg.toLowerCase()).not.toContain("received symbol");
+        }
+      }
+    }
+
+    const getHandler = directTools.get("sqlite_vector_get");
+    const delHandler = directTools.get("sqlite_vector_delete");
+    expect(getHandler).toBeDefined();
+    expect(delHandler).toBeDefined();
+    if (getHandler && delHandler) {
+      const gErr = asRecord(await getHandler(new Date()));
+      expect(gErr["code"]).toBe("VALIDATION_ERROR");
+      expect(String(gErr["error"] ?? "").toLowerCase()).not.toContain(
+        "received symbol",
+      );
+
+      const dErr = asRecord(await delHandler({ table: "tbl", ids: sparseIds }));
+      expect(dErr["code"]).toBe("VALIDATION_ERROR");
+      expect(String(dErr["error"] ?? "").toLowerCase()).not.toContain(
+        "received symbol",
+      );
+    }
+  });
 });

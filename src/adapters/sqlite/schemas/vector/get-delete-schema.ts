@@ -3,9 +3,11 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { nullToUndefined } from "../text/search-helpers.js";
 import { coerceDeleteIds, coerceGetVectorId } from "./helpers-id-meta.js";
 import {
+  INVALID_VECTOR_INPUT,
   preprocessStrictVectorParams,
   VECTOR_BINARY_VALUE_KEYS,
 } from "./helpers-strict.js";
@@ -165,7 +167,7 @@ export const VectorDeletePostPreprocessSchema = z
 function createVectorDeleteValidationSchema(
   isCodeMode: boolean,
 ): z.ZodType<z.infer<typeof VectorDeletePostPreprocessSchema>> {
-  return z.preprocess(
+  return buildValidatedPreprocessSchema(
     (val) =>
       preprocessStrictVectorParams(val, {
         aliasMap: VECTOR_DELETE_ALIASES,
@@ -173,6 +175,7 @@ function createVectorDeleteValidationSchema(
         allowedBinaryKeys: DELETE_ALLOWED_BINARY_KEYS,
         isCodeMode,
       }),
+    INVALID_VECTOR_INPUT,
     VectorDeletePostPreprocessSchema,
   );
 }
@@ -284,13 +287,14 @@ export const VectorGetPostPreprocessSchema = z
 function createVectorGetValidationSchema(
   isCodeMode: boolean,
 ): z.ZodType<z.infer<typeof VectorGetPostPreprocessSchema>> {
-  return z.preprocess(
+  return buildValidatedPreprocessSchema(
     (val) =>
       preprocessStrictVectorParams(val, {
         aliasMap: VECTOR_GET_ALIASES,
         unwrap: (input) => unwrapVectorTupleOrMapParams(input, "get", "table"),
         isCodeMode,
       }),
+    INVALID_VECTOR_INPUT,
     VectorGetPostPreprocessSchema,
   );
 }
