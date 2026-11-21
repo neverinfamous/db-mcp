@@ -22,6 +22,7 @@ import {
   TopologicalSortValidationSchema,
   TopologicalSortCodeModeValidationSchema,
 } from "../../../schemas/introspection.js";
+import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
 import {
   detectCycles,
   buildForeignKeyGraph,
@@ -53,30 +54,33 @@ export function createDependencyGraphTool(
         // [INVARIANT] Gate Code Mode alias/container/boolean/tuple coercions behind
         // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
         const isCodeMode = context.isCodeMode === true;
+        const rawParams = params === undefined ? {} : params;
         const input = isCodeMode
           ? DependencyGraphCodeModeValidationSchema.parse(
-              mapStrictAliases(params === undefined ? {} : params, {
-                tableName: "table",
-                table_name: "table",
-                tbl: "table",
-                targetTable: "table",
-                target_table: "table",
-                sourceTable: "table",
-                source_table: "table",
-                name: "table",
-                target: "table",
-                excludeSystem: "excludeSystemTables",
-                exclude_system: "excludeSystemTables",
-                exclude_system_tables: "excludeSystemTables",
-                includeRows: "includeRowCounts",
-                include_rows: "includeRowCounts",
-                include_row_counts: "includeRowCounts",
-                rowCounts: "includeRowCounts",
-                row_counts: "includeRowCounts",
-                nodes_only: "nodesOnly",
-                onlyNodes: "nodesOnly",
-                only_nodes: "nodesOnly",
-              }),
+              isMappableIntrospectionContainer(rawParams)
+                ? mapStrictAliases(rawParams, {
+                    tableName: "table",
+                    table_name: "table",
+                    tbl: "table",
+                    targetTable: "table",
+                    target_table: "table",
+                    sourceTable: "table",
+                    source_table: "table",
+                    name: "table",
+                    target: "table",
+                    excludeSystem: "excludeSystemTables",
+                    exclude_system: "excludeSystemTables",
+                    exclude_system_tables: "excludeSystemTables",
+                    includeRows: "includeRowCounts",
+                    include_rows: "includeRowCounts",
+                    include_row_counts: "includeRowCounts",
+                    rowCounts: "includeRowCounts",
+                    row_counts: "includeRowCounts",
+                    nodes_only: "nodesOnly",
+                    onlyNodes: "nodesOnly",
+                    only_nodes: "nodesOnly",
+                  })
+                : rawParams,
             )
           : DependencyGraphValidationSchema.parse(params);
 
@@ -132,7 +136,7 @@ export function createDependencyGraphTool(
           if (finalNodes.length === 0) {
             return {
               success: false,
-              error: `Table '${input.table}' is excluded from results (likely because it is a system table). SQLite internal tables are always excluded. For SpatiaLite tables, pass excludeSystemTables: false to include them.`,
+              error: `Table '${input.table}' is excluded from results (likely because it is a system or shadow table). SQLite internal tables are always excluded. For SpatiaLite tables, pass excludeSystemTables: false to include them.`,
               code: "VALIDATION_ERROR",
               category: "validation",
               recoverable: false,
@@ -225,18 +229,21 @@ export function createTopologicalSortTool(
         // [INVARIANT] Gate Code Mode alias/container/boolean/synonym coercions behind
         // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
         const isCodeMode = context.isCodeMode === true;
+        const rawParams = params === undefined ? {} : params;
         const input = isCodeMode
           ? TopologicalSortCodeModeValidationSchema.parse(
-              mapStrictAliases(params === undefined ? {} : params, {
-                excludeSystem: "excludeSystemTables",
-                exclude_system: "excludeSystemTables",
-                exclude_system_tables: "excludeSystemTables",
-                dir: "direction",
-                order: "direction",
-                sortOrder: "direction",
-                sort_order: "direction",
-                mode: "direction",
-              }),
+              isMappableIntrospectionContainer(rawParams)
+                ? mapStrictAliases(rawParams, {
+                    excludeSystem: "excludeSystemTables",
+                    exclude_system: "excludeSystemTables",
+                    exclude_system_tables: "excludeSystemTables",
+                    dir: "direction",
+                    order: "direction",
+                    sortOrder: "direction",
+                    sort_order: "direction",
+                    mode: "direction",
+                  })
+                : rawParams,
             )
           : TopologicalSortValidationSchema.parse(params);
         const direction = input.direction ?? "create";

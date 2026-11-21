@@ -48,6 +48,119 @@ const hasForbiddenOwnKeys = (val: object): boolean =>
     FORBIDDEN_GRAPH_OWN_KEYS.has(key),
   );
 
+const isDirtyPrimitive = (val: unknown): boolean =>
+  typeof val === "symbol" || typeof val === "function" || typeof val === "bigint";
+
+const isSetLike = (val: unknown): val is object & Iterable<unknown> => {
+  if (val instanceof Set) return true;
+  if (typeof val !== "object" || val === null) return false;
+  try {
+    Set.prototype.values.call(val);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const isMapLike = (val: unknown): val is object & Iterable<unknown> => {
+  if (val instanceof Map) return true;
+  if (typeof val !== "object" || val === null) return false;
+  try {
+    Map.prototype.entries.call(val);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const hasDirtyDirectArray = (
+  arr: unknown[],
+  seen: WeakSet<object>,
+): boolean => {
+  if (
+    seen.has(arr) ||
+    hasExtraContainerProperties(arr, true) ||
+    hasForbiddenOwnKeys(arr)
+  ) {
+    return true;
+  }
+  seen.add(arr);
+  for (let i = 0; i < arr.length; i++) {
+    if (!(i in arr)) {
+      seen.delete(arr);
+      return true;
+    }
+    const item = arr[i];
+    if (
+      isDirtyPrimitive(item) ||
+      (typeof item === "number" && !Number.isFinite(item))
+    ) {
+      seen.delete(arr);
+      return true;
+    }
+    if (typeof item === "object" && item !== null) {
+      if (!Array.isArray(item) || hasDirtyDirectArray(item, seen)) {
+        seen.delete(arr);
+        return true;
+      }
+    }
+  }
+  seen.delete(arr);
+  return false;
+};
+
+const hasDirtyCodeModeFieldValue = (
+  val: unknown,
+  seen: WeakSet<object>,
+): boolean => {
+  if (val === null || val === undefined) return false;
+  if (typeof val === "symbol" || typeof val === "function") return true;
+  if (typeof val === "number") return !Number.isFinite(val);
+  if (typeof val !== "object") return false;
+  if (seen.has(val)) return true;
+  if (Array.isArray(val)) {
+    if (hasExtraContainerProperties(val, true) || hasForbiddenOwnKeys(val)) {
+      return true;
+    }
+    seen.add(val);
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val) || hasDirtyCodeModeFieldValue(val[i], seen)) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  if (isSetLike(val)) {
+    if (hasExtraContainerProperties(val, false) || hasForbiddenOwnKeys(val)) {
+      return true;
+    }
+    seen.add(val);
+    for (const item of val) {
+      if (hasDirtyCodeModeFieldValue(item, seen)) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  if (isPlainZeroArgObject(val) && isRecord(val)) {
+    if (hasForbiddenOwnKeys(val)) return true;
+    seen.add(val);
+    for (const v of Object.values(val)) {
+      if (hasDirtyCodeModeFieldValue(v, seen)) {
+        seen.delete(val);
+        return true;
+      }
+    }
+    seen.delete(val);
+    return false;
+  }
+  return true;
+};
+
 /** Convert JSON `null` to `undefined` for optional Direct MCP registration slots. */
 export const directGraphNullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
@@ -78,12 +191,15 @@ export const coerceGraphBoolean = (val: unknown): unknown => {
 /** Code Mode unwrapper for 1-element string containers and `[schema, table]`/`[table, schema]` tuples. */
 export const unwrapSingleStringOrSchemaTuple = (val: unknown): unknown => {
   if (val === null) return undefined;
-  const items =
-    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
-      ? Array.from(val as Iterable<unknown>)
-      : Array.isArray(val)
+  const items = isSetLike(val)
+    ? !hasExtraContainerProperties(val, false) && !hasForbiddenOwnKeys(val)
+      ? Array.from(val)
+      : undefined
+    : Array.isArray(val)
+      ? !hasExtraContainerProperties(val, true) && !hasForbiddenOwnKeys(val)
         ? val
-        : undefined;
+        : undefined
+      : undefined;
   if (items !== undefined) {
     if (items.length === 1 && typeof items[0] === "string") {
       return items[0];
@@ -148,18 +264,18 @@ const preprocessDirectGraphObject = (
   ) {
     return INVALID_GRAPH_DIRECT_INPUT;
   }
+  const seen = new WeakSet([rawVal]);
   const clean: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rawVal)) {
     if (
       FORBIDDEN_GRAPH_OWN_KEYS.has(k) ||
-      typeof v === "symbol" ||
-      typeof v === "function" ||
-      typeof v === "bigint"
+      isDirtyPrimitive(v) ||
+      (typeof v === "number" && !Number.isFinite(v))
     ) {
       return INVALID_GRAPH_DIRECT_INPUT;
     }
     if (typeof v === "object" && v !== null) {
-      if (!Array.isArray(v) || hasExtraContainerProperties(v, true)) {
+      if (!Array.isArray(v) || hasDirtyDirectArray(v, seen)) {
         return INVALID_GRAPH_DIRECT_INPUT;
       }
     }
@@ -215,12 +331,7 @@ export const isMappableIntrospectionContainer = (val: unknown): boolean => {
   if (isPlainZeroArgObject(val)) {
     return !hasForbiddenOwnKeys(val);
   }
-  if (
-    typeof val === "object" &&
-    val !== null &&
-    (val instanceof Map ||
-      Object.prototype.toString.call(val) === "[object Map]")
-  ) {
+  if (isMapLike(val)) {
     return !hasExtraContainerProperties(val, false) && !hasForbiddenOwnKeys(val);
   }
   return false;
@@ -231,21 +342,36 @@ export const preprocessGraphCodeModeContainer = (rawVal: unknown): unknown => {
   if (rawVal === undefined) {
     return {};
   }
-  if (
-    rawVal instanceof Map ||
-    Object.prototype.toString.call(rawVal) === "[object Map]"
-  ) {
-    if (hasExtraContainerProperties(rawVal as object, false)) {
+  if (isMapLike(rawVal)) {
+    if (
+      hasExtraContainerProperties(rawVal, false) ||
+      hasForbiddenOwnKeys(rawVal)
+    ) {
       return INVALID_GRAPH_DIRECT_INPUT;
     }
+    const seen = new WeakSet([rawVal]);
     const clean: Record<string, unknown> = {};
-    for (const [k, v] of (rawVal as Map<unknown, unknown>).entries()) {
-      const key = String(k);
-      if (FORBIDDEN_GRAPH_OWN_KEYS.has(key)) {
+    for (const entry of rawVal) {
+      if (!Array.isArray(entry) || entry.length < 2) {
+        continue;
+      }
+      const rawKey: unknown = entry[0];
+      const val: unknown = entry[1];
+      if (
+        typeof rawKey === "symbol" ||
+        (typeof rawKey === "object" && rawKey !== null)
+      ) {
+        return INVALID_GRAPH_DIRECT_INPUT;
+      }
+      const key = String(rawKey);
+      if (
+        FORBIDDEN_GRAPH_OWN_KEYS.has(key) ||
+        hasDirtyCodeModeFieldValue(val, seen)
+      ) {
         return INVALID_GRAPH_DIRECT_INPUT;
       }
       Object.defineProperty(clean, key, {
-        value: v,
+        value: val,
         enumerable: true,
         writable: true,
         configurable: true,
@@ -260,12 +386,12 @@ export const preprocessGraphCodeModeContainer = (rawVal: unknown): unknown => {
   ) {
     return INVALID_GRAPH_DIRECT_INPUT;
   }
+  const seen = new WeakSet([rawVal]);
   const clean: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rawVal)) {
     if (
       FORBIDDEN_GRAPH_OWN_KEYS.has(k) ||
-      typeof v === "symbol" ||
-      typeof v === "function"
+      hasDirtyCodeModeFieldValue(v, seen)
     ) {
       return INVALID_GRAPH_DIRECT_INPUT;
     }

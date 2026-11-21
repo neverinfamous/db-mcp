@@ -112,10 +112,11 @@ export async function buildForeignKeyGraph(
     );
     for (const row of sqlResult.rows ?? []) {
       const sql = rowString(row, "sql");
-      if (sql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(stripSqlComments(sql))) {
+      const cleanedSql = sql ? stripSqlComments(sql) : "";
+      if (cleanedSql && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(cleanedSql)) {
         const v = rowString(row, "name");
         virtualTableNames.add(v);
-        const moduleName = extractVirtualTableModule(sql).toLowerCase();
+        const moduleName = extractVirtualTableModule(cleanedSql).toLowerCase();
         if (moduleName.startsWith("fts")) {
           for (const s of [
             "_data",
@@ -129,7 +130,11 @@ export async function buildForeignKeyGraph(
           ]) {
             shadowTables.add(`${v}${s}`);
           }
-        } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
+        } else if (
+          moduleName === "rtree" ||
+          moduleName === "rtree_i32" ||
+          moduleName === "geopoly"
+        ) {
           for (const s of ["_node", "_parent", "_rowid"]) {
             shadowTables.add(`${v}${s}`);
           }

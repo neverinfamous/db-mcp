@@ -382,6 +382,105 @@ describe("Introspection Schema Tools", () => {
       expect(undefRes.success).toBe(true);
       expect(undefRes.nodes?.length).toBeGreaterThanOrEqual(3);
     });
+
+    it("should handle composite FKs, implicit PK FKs, commented virtual tables, shadow rejections, and empty DBs", async () => {
+      await adapter.executeWriteQuery(
+        `CREATE TABLE tenant_orgs (
+          tenant_id INTEGER NOT NULL,
+          org_code TEXT NOT NULL,
+          PRIMARY KEY (tenant_id, org_code)
+        )`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE tenant_members (
+          id INTEGER PRIMARY KEY,
+          tenant_id INTEGER NOT NULL,
+          org_code TEXT NOT NULL,
+          FOREIGN KEY (tenant_id, org_code) REFERENCES tenant_orgs(tenant_id, org_code) ON DELETE CASCADE
+        )`,
+      );
+      await adapter.executeWriteQuery(
+        `CREATE TABLE member_badges (
+          id INTEGER PRIMARY KEY,
+          member_id INTEGER REFERENCES tenant_members
+        )`,
+      );
+      await adapter.executeWriteQuery(
+        `/* leading comment USING fake */ CREATE VIRTUAL TABLE docs_fts USING fts5(title, body)`,
+      );
+
+      const dgRes = (await tools.get("sqlite_dependency_graph")?.({})) as {
+        success: boolean;
+        nodes: { table: string; rowCount?: number }[];
+        edges: {
+          from: string;
+          to: string;
+          fromColumn: string;
+          toColumn: string | null;
+          onDelete: string;
+        }[];
+      };
+      expect(dgRes.success).toBe(true);
+      expect(dgRes.nodes.map((n) => n.table)).toContain("docs_fts");
+      expect(dgRes.nodes.map((n) => n.table)).not.toContain("docs_fts_data");
+      expect(dgRes.edges).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            from: "tenant_members",
+            to: "tenant_orgs",
+            fromColumn: "tenant_id, org_code",
+            toColumn: "tenant_id, org_code",
+            onDelete: "CASCADE",
+          }),
+          expect.objectContaining({
+            from: "member_badges",
+            to: "tenant_members",
+            fromColumn: "member_id",
+            toColumn: null,
+          }),
+        ]),
+      );
+
+      const shadowErr = (await tools.get("sqlite_dependency_graph")?.({
+        table: "docs_fts_data",
+      })) as Record<string, unknown>;
+      expect(shadowErr["success"]).toBe(false);
+      expect(shadowErr["code"]).toBe("VALIDATION_ERROR");
+      expect(shadowErr["recoverable"]).toBe(false);
+      expect(String(shadowErr["error"] ?? "")).toContain("shadow table");
+
+      const emptyAdapter = createTestAdapter();
+      await emptyAdapter.connect({
+        type: "sqlite",
+        connectionString: ":memory:",
+      });
+      try {
+        const ctx = { scopes: ["read"] };
+        const emptyDg = (await emptyAdapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_dependency_graph")
+          ?.handler({}, ctx as never)) as Record<string, unknown>;
+        expect(emptyDg["success"]).toBe(true);
+        expect(emptyDg["nodes"]).toEqual([]);
+        expect(emptyDg["edges"]).toEqual([]);
+        expect(emptyDg["stats"]).toEqual({
+          totalTables: 0,
+          totalRelationships: 0,
+          rootTables: [],
+          leafTables: [],
+        });
+
+        const emptyTs = (await emptyAdapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_topological_sort")
+          ?.handler({}, ctx as never)) as Record<string, unknown>;
+        expect(emptyTs["success"]).toBe(true);
+        expect(emptyTs["order"]).toEqual([]);
+        expect(emptyTs["hasCycles"]).toBe(false);
+      } finally {
+        await emptyAdapter.disconnect();
+      }
+    });
   });
 
   // ===========================================================================
@@ -2891,16 +2990,31 @@ describe("Introspection Schema Tools", () => {
           expect.arrayContaining(["direction", "excludeSystemTables"]),
         );
 
-        // Direct MCP rejects whitespace/empty table via handler domain error (with recoverable: false)
-        const blankTableRes = parseMcpToolResponse(
+        // Direct MCP rejects whitespace/empty/quoted-empty table via handler domain error (with recoverable: false)
+        for (const badTable of ["", "   ", '""', '"   "', "''", "[]"]) {
+          const blankTableRes = parseMcpToolResponse(
+            await client.callTool({
+              name: "sqlite_dependency_graph",
+              arguments: { table: badTable },
+            }),
+          );
+          expect(blankTableRes["success"]).toBe(false);
+          expect(blankTableRes["code"]).toBe("VALIDATION_ERROR");
+          expect(blankTableRes["recoverable"]).toBe(false);
+          expect(String(blankTableRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+
+        // Direct MCP rejects blank canonical override with alias
+        const blankCanonicalRes = parseMcpToolResponse(
           await client.callTool({
             name: "sqlite_dependency_graph",
-            arguments: { table: "   " },
+            arguments: { table: "   ", tableName: "employees" },
           }),
         );
-        expect(blankTableRes["success"]).toBe(false);
-        expect(blankTableRes["code"]).toBe("VALIDATION_ERROR");
-        expect(blankTableRes["recoverable"]).toBe(false);
+        expect(blankCanonicalRes["success"]).toBe(false);
+        expect(blankCanonicalRes["code"]).toBe("VALIDATION_ERROR");
 
         // Direct MCP rejects undocumented aliases, string/numeric booleans, arrays, and direction synonyms
         for (const badDgArgs of [
@@ -2941,7 +3055,7 @@ describe("Introspection Schema Tools", () => {
           expect(res["code"]).toBe("VALIDATION_ERROR");
         }
 
-        // Direct handler rejects dirty objects, containers, Symbols, and __proto__
+        // Direct handler rejects dirty objects, containers, Symbols, cyclic structures, and __proto__ without symbol leaks
         const symObj: Record<PropertyKey, unknown> = {
           table: "employees",
           [Symbol("dirty")]: true,
@@ -2951,6 +3065,25 @@ describe("Introspection Schema Tools", () => {
           value: { polluted: true },
           enumerable: true,
         });
+        const ctorObj: Record<string, unknown> = { table: "employees" };
+        Object.defineProperty(ctorObj, "constructor", {
+          value: "dirty",
+          enumerable: false,
+        });
+        const prototypeObj: Record<string, unknown> = { table: "employees" };
+        Object.defineProperty(prototypeObj, "prototype", {
+          value: "dirty",
+          enumerable: false,
+        });
+        const cyclicObj: Record<string, unknown> = { table: "employees" };
+        cyclicObj["self"] = cyclicObj;
+        const cyclicArr: unknown[] = ["employees"];
+        cyclicArr.push(cyclicArr);
+        const dirtyArr = ["employees"];
+        Object.defineProperty(dirtyArr, "constructor", {
+          value: "dirty",
+          enumerable: false,
+        });
         for (const dirtyInput of [
           null,
           "employees",
@@ -2958,22 +3091,97 @@ describe("Introspection Schema Tools", () => {
           new Set(["employees"]),
           new Map([["table", "employees"]]),
           new Date(),
+          new RegExp("a"),
+          new Error("boom"),
+          new URL("https://example.com"),
+          new Uint8Array([1, 2]),
+          new ArrayBuffer(4),
+          new WeakSet(),
+          { table: cyclicArr },
+          { table: dirtyArr },
           { includeRowCounts: 1n },
+          { includeRowCounts: Number.NaN },
           { table: new Set(["employees"]) },
+          cyclicObj,
           symObj,
           protoObj,
+          ctorObj,
+          prototypeObj,
         ]) {
           const dgDirty = (await tools.get("sqlite_dependency_graph")?.(
             dirtyInput,
           )) as Record<string, unknown>;
           expect(dgDirty["success"]).toBe(false);
           expect(dgDirty["code"]).toBe("VALIDATION_ERROR");
+          expect(String(dgDirty["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
 
           const tsDirty = (await tools.get("sqlite_topological_sort")?.(
             dirtyInput,
           )) as Record<string, unknown>;
           expect(tsDirty["success"]).toBe(false);
           expect(tsDirty["code"]).toBe("VALIDATION_ERROR");
+          expect(String(tsDirty["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+
+        // Code Mode rejects non-plain prototypes, dirty Maps/Sets, cyclic arrays, and symbol Map keys without symbol leaks
+        const dirtyMap = new Map<string, unknown>([["table", "employees"]]);
+        Object.defineProperty(dirtyMap, "extra", { value: 1, enumerable: true });
+        const symKeyMap = new Map<unknown, unknown>([
+          [Symbol("k"), "employees"],
+        ]);
+        const dirtySet = new Set(["employees"]);
+        Object.defineProperty(dirtySet, "extra", { value: 1, enumerable: true });
+        const spoofedMap: unknown = Object.create({
+          [Symbol.toStringTag]: "Map",
+          *[Symbol.iterator]() {
+            yield ["table", "employees"];
+          },
+        });
+        const spoofedSet: unknown = Object.create({
+          [Symbol.toStringTag]: "Set",
+          *[Symbol.iterator]() {
+            yield "employees";
+          },
+        });
+        for (const badCmInput of [
+          null,
+          new Date(),
+          new RegExp("a"),
+          new Error("boom"),
+          new URL("https://example.com"),
+          new WeakSet(),
+          dirtyMap,
+          symKeyMap,
+          spoofedMap,
+          { table: spoofedSet },
+          { table: dirtySet },
+          { table: cyclicArr },
+          { table: new Date() },
+          symObj,
+          protoObj,
+          ctorObj,
+        ]) {
+          const cmDgErr = (await codeModeTools.get("sqlite_dependency_graph")?.(
+            badCmInput,
+          )) as Record<string, unknown>;
+          expect(cmDgErr["success"]).toBe(false);
+          expect(cmDgErr["code"]).toBe("VALIDATION_ERROR");
+          expect(String(cmDgErr["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+
+          const cmTsErr = (await codeModeTools.get("sqlite_topological_sort")?.(
+            badCmInput,
+          )) as Record<string, unknown>;
+          expect(cmTsErr["success"]).toBe(false);
+          expect(cmTsErr["code"]).toBe("VALIDATION_ERROR");
+          expect(String(cmTsErr["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
         }
 
         // Code Mode parity: positional, tuple, Map, BigInt, string-bool, and alias inputs still work
@@ -3445,6 +3653,106 @@ describe("Introspection Schema Tools", () => {
       expect(sdBlankName["success"]).toBe(false);
       expect(sdBlankName["code"]).toBe("VALIDATION_ERROR");
       expect(sdBlankName["recoverable"]).toBe(false);
+    });
+
+    it("matches Native behavior for sqlite_dependency_graph and sqlite_topological_sort over MCP", async () => {
+      const dgRes = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_dependency_graph",
+          arguments: {},
+        }),
+      );
+      expect(dgRes["success"]).toBe(true);
+      const nodes = Array.isArray(dgRes["nodes"])
+        ? (dgRes["nodes"] as Array<Record<string, unknown>>)
+        : [];
+      expect(nodes.map((n) => n["table"])).toEqual(
+        expect.arrayContaining(["departments", "employees", "no_pk_notes"]),
+      );
+      const edges = Array.isArray(dgRes["edges"])
+        ? (dgRes["edges"] as Array<Record<string, unknown>>)
+        : [];
+      expect(edges).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            from: "employees",
+            to: "departments",
+            fromColumn: "dept_id",
+            toColumn: "id",
+            onDelete: "CASCADE",
+          }),
+        ]),
+      );
+
+      const dgNodesOnly = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_dependency_graph",
+          arguments: {
+            table: "employees",
+            includeRowCounts: false,
+            nodesOnly: true,
+          },
+        }),
+      );
+      expect(dgNodesOnly["success"]).toBe(true);
+      expect(dgNodesOnly["edges"]).toBeUndefined();
+      expect(dgNodesOnly["nodes"]).toEqual([
+        { table: "departments" },
+        { table: "employees" },
+      ]);
+
+      const dgViewErr = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_dependency_graph",
+          arguments: { table: "v_employees" },
+        }),
+      );
+      expect(dgViewErr["success"]).toBe(false);
+      expect(dgViewErr["code"]).toBe("VALIDATION_ERROR");
+      expect(dgViewErr["recoverable"]).toBe(false);
+
+      const dgBlankErr = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_dependency_graph",
+          arguments: { table: "   " },
+        }),
+      );
+      expect(dgBlankErr["success"]).toBe(false);
+      expect(dgBlankErr["code"]).toBe("VALIDATION_ERROR");
+      expect(dgBlankErr["recoverable"]).toBe(false);
+
+      const dgMissingErr = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_dependency_graph",
+          arguments: { table: "nonexistent_tbl" },
+        }),
+      );
+      expect(dgMissingErr["success"]).toBe(false);
+      expect(dgMissingErr["code"]).toBe("TABLE_NOT_FOUND");
+
+      const tsDrop = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_topological_sort",
+          arguments: { direction: "drop" },
+        }),
+      );
+      expect(tsDrop["success"]).toBe(true);
+      expect(tsDrop["direction"]).toBe("drop");
+      const dropOrder = (
+        tsDrop["order"] as Array<Record<string, unknown>>
+      ).map((o) => o["table"]);
+      expect(dropOrder.indexOf("employees")).toBeLessThan(
+        dropOrder.indexOf("departments"),
+      );
+
+      const tsBadDir = parseMcpToolResponse(
+        await client.callTool({
+          name: "sqlite_topological_sort",
+          arguments: { direction: "invalid" },
+        }),
+      );
+      expect(tsBadDir["success"]).toBe(false);
+      expect(tsBadDir["code"]).toBe("VALIDATION_ERROR");
     });
   });
 });

@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
+  INVALID_GRAPH_DIRECT_INPUT,
   coerceGraphBoolean as coerceBoolean,
   directGraphNullToUndefined,
   normalizeCascadeOperation,
@@ -143,8 +145,9 @@ export const DependencyGraphDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_dependency_graph`. */
-export const DependencyGraphValidationSchema = z.preprocess(
+export const DependencyGraphValidationSchema = buildValidatedPreprocessSchema(
   preprocessDependencyGraphDirectInput,
+  INVALID_GRAPH_DIRECT_INPUT,
   DependencyGraphDirectPostPreprocessSchema,
 );
 
@@ -186,10 +189,12 @@ export const DependencyGraphPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_dependency_graph`. */
-export const DependencyGraphCodeModeValidationSchema = z.preprocess(
-  preprocessGraphCodeModeContainer,
-  DependencyGraphPostPreprocessSchema,
-);
+export const DependencyGraphCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessGraphCodeModeContainer,
+    INVALID_GRAPH_DIRECT_INPUT,
+    DependencyGraphPostPreprocessSchema,
+  );
 
 export type DependencyGraphInput = z.infer<typeof DependencyGraphSchema>;
 
@@ -230,8 +235,9 @@ export const TopologicalSortDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_topological_sort`. */
-export const TopologicalSortValidationSchema = z.preprocess(
+export const TopologicalSortValidationSchema = buildValidatedPreprocessSchema(
   preprocessTopologicalSortDirectInput,
+  INVALID_GRAPH_DIRECT_INPUT,
   TopologicalSortDirectPostPreprocessSchema,
 );
 
@@ -260,10 +266,12 @@ export const TopologicalSortPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_topological_sort`. */
-export const TopologicalSortCodeModeValidationSchema = z.preprocess(
-  preprocessGraphCodeModeContainer,
-  TopologicalSortPostPreprocessSchema,
-);
+export const TopologicalSortCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessGraphCodeModeContainer,
+    INVALID_GRAPH_DIRECT_INPUT,
+    TopologicalSortPostPreprocessSchema,
+  );
 
 export type TopologicalSortInput = z.infer<typeof TopologicalSortSchema>;
 
@@ -328,8 +336,9 @@ export const CascadeSimulatorDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_cascade_simulator`. */
-export const CascadeSimulatorValidationSchema = z.preprocess(
+export const CascadeSimulatorValidationSchema = buildValidatedPreprocessSchema(
   preprocessCascadeSimulatorDirectInput,
+  INVALID_GRAPH_DIRECT_INPUT,
   CascadeSimulatorDirectPostPreprocessSchema,
 );
 
@@ -379,10 +388,12 @@ export const CascadeSimulatorPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_cascade_simulator`. */
-export const CascadeSimulatorCodeModeValidationSchema = z.preprocess(
-  preprocessGraphCodeModeContainer,
-  CascadeSimulatorPostPreprocessSchema,
-);
+export const CascadeSimulatorCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessGraphCodeModeContainer,
+    INVALID_GRAPH_DIRECT_INPUT,
+    CascadeSimulatorPostPreprocessSchema,
+  );
 
 export type CascadeSimulatorInput = z.infer<typeof CascadeSimulatorSchema>;
 
