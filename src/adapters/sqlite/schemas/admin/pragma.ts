@@ -77,8 +77,9 @@ export const PragmaOptimizeDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_pragma_optimize`. */
-export const PragmaOptimizeValidationSchema = z.preprocess(
+export const PragmaOptimizeValidationSchema = buildValidatedPreprocessSchema(
   preprocessPragmaOptimizeDirectInput,
+  INVALID_ADMIN_INPUT,
   PragmaOptimizeDirectPostPreprocessSchema,
 );
 
@@ -93,10 +94,12 @@ export const PragmaOptimizePostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_pragma_optimize`. */
-export const PragmaOptimizeCodeModeValidationSchema = z.preprocess(
-  preprocessPragmaOptimizeInput,
-  PragmaOptimizePostPreprocessSchema,
-);
+export const PragmaOptimizeCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessPragmaOptimizeInput,
+    INVALID_ADMIN_INPUT,
+    PragmaOptimizePostPreprocessSchema,
+  );
 
 export const PragmaSettingsSchema = z
   .object({
@@ -149,8 +152,9 @@ export const PragmaSettingsDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_pragma_settings`. */
-export const PragmaSettingsValidationSchema = z.preprocess(
+export const PragmaSettingsValidationSchema = buildValidatedPreprocessSchema(
   preprocessPragmaSettingsDirectInput,
+  INVALID_ADMIN_INPUT,
   PragmaSettingsDirectPostPreprocessSchema,
 );
 
@@ -171,10 +175,12 @@ export const PragmaSettingsPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_pragma_settings`. */
-export const PragmaSettingsCodeModeValidationSchema = z.preprocess(
-  preprocessPragmaSettingsInput,
-  PragmaSettingsPostPreprocessSchema,
-);
+export const PragmaSettingsCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessPragmaSettingsInput,
+    INVALID_ADMIN_INPUT,
+    PragmaSettingsPostPreprocessSchema,
+  );
 
 export const PragmaTableInfoSchema = z
   .object({

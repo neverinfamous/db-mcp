@@ -1015,12 +1015,21 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
       writable: true,
     });
 
+    const sparseMaskArray: unknown[] = [];
+    sparseMaskArray[2] = 1;
+    const sparseStrArray: unknown[] = [];
+    sparseStrArray[2] = "cache_size";
+
     const nonPlainTopLevel: unknown[] = [
       null,
       42,
       "cache_size",
       true,
+      Symbol("bad"),
+      () => ({}),
+      42n,
       [],
+      sparseMaskArray,
       new Date(),
       /cache_size/,
       new Error("boom"),
@@ -1046,9 +1055,20 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
       nonEnumPrototypeOpt,
       cyclicObjOpt,
       { mask: cyclicArray },
+      { mask: sparseMaskArray },
+      { mask: Symbol("bad") },
+      { mask: () => 1 },
+      { mask: [] },
+      { mask: ["1", "2"] },
+      { mask: { nested: 1 } },
+      { mask: new Set() },
       { schema: cyclicSet },
+      { schema: sparseStrArray },
       { schema: nonEnumCtorStrArr },
       { schema: nonEnumCtorSet },
+      { schema: [] },
+      { schema: ["main", "temp"] },
+      { schema: { nested: "main" } },
       { mask: new Uint8Array([1]) },
       { schema: new URL("https://example.com") },
       { [Symbol("extra")]: 1 },
@@ -1065,9 +1085,26 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
       nonEnumSymbolSettings,
       cyclicObjSettings,
       { pragma: cyclicArray },
+      { pragma: sparseStrArray },
+      { pragma: Symbol("bad") },
+      { pragma: () => "cache_size" },
+      { pragma: [] },
+      { pragma: ["cache_size", "journal_mode"] },
+      { pragma: { nested: "cache_size" } },
       { pragma: "cache_size", value: cyclicObjSettings },
       { pragma: "cache_size", value: cyclicArray },
+      { pragma: "cache_size", value: sparseMaskArray },
+      { pragma: "cache_size", value: Symbol("bad") },
+      { pragma: "cache_size", value: () => 1 },
+      { pragma: "cache_size", value: [] },
+      { pragma: "cache_size", value: ["a", "b"] },
+      { pragma: "cache_size", value: { nested: 1 } },
+      { pragma: "cache_size", value: new Set() },
       { pragma: "cache_size", schema: cyclicSet },
+      { pragma: "cache_size", schema: sparseStrArray },
+      { pragma: "cache_size", schema: [] },
+      { pragma: "cache_size", schema: ["main", "temp"] },
+      { pragma: "cache_size", schema: { nested: "main" } },
       { pragma: nonEnumCtorStrArr },
       { pragma: "cache_size", schema: nonEnumCtorSet },
       { pragma: "cache_size", value: new RegExp("x") },
@@ -1096,42 +1133,63 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
       timestamp: new Date(),
       requestId: "hygiene-test",
     };
+    const cmCtx = {
+      timestamp: new Date(),
+      requestId: "cm-hygiene-test",
+      isCodeMode: true,
+    };
 
     for (const badOpt of invalidOptimizeInputs) {
-      expect(PragmaOptimizeValidationSchema.safeParse(badOpt).success).toBe(
-        false,
-      );
-      expect(
-        PragmaOptimizeCodeModeValidationSchema.safeParse(badOpt).success,
-      ).toBe(false);
+      const directParsed = PragmaOptimizeValidationSchema.safeParse(badOpt);
+      expect(directParsed.success).toBe(false);
+      if (!directParsed.success) {
+        expect(directParsed.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmParsed = PragmaOptimizeCodeModeValidationSchema.safeParse(badOpt);
+      expect(cmParsed.success).toBe(false);
+      if (!cmParsed.success) {
+        expect(cmParsed.error.message).not.toMatch(/received symbol/i);
+      }
       for (const tool of [nativeOptTool, wasmOptTool]) {
-        const res = (await tool?.handler(badOpt, ctx as never)) as Record<
-          string,
-          unknown
-        >;
-        expect(res["success"]).toBe(false);
-        expect(res["code"]).toBe("VALIDATION_ERROR");
-        expect(res["category"]).toBe("validation");
-        expect(res["recoverable"]).toBe(false);
+        for (const callCtx of [ctx, cmCtx]) {
+          const res = (await tool?.handler(badOpt, callCtx as never)) as Record<
+            string,
+            unknown
+          >;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["category"]).toBe("validation");
+          expect(res["recoverable"]).toBe(false);
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+        }
       }
     }
 
     for (const badSettings of invalidSettingsInputs) {
-      expect(
-        PragmaSettingsValidationSchema.safeParse(badSettings).success,
-      ).toBe(false);
-      expect(
-        PragmaSettingsCodeModeValidationSchema.safeParse(badSettings).success,
-      ).toBe(false);
+      const directParsed =
+        PragmaSettingsValidationSchema.safeParse(badSettings);
+      expect(directParsed.success).toBe(false);
+      if (!directParsed.success) {
+        expect(directParsed.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmParsed =
+        PragmaSettingsCodeModeValidationSchema.safeParse(badSettings);
+      expect(cmParsed.success).toBe(false);
+      if (!cmParsed.success) {
+        expect(cmParsed.error.message).not.toMatch(/received symbol/i);
+      }
       for (const tool of [nativeSettingsTool, wasmSettingsTool]) {
-        const res = (await tool?.handler(
-          badSettings,
-          ctx as never,
-        )) as Record<string, unknown>;
-        expect(res["success"]).toBe(false);
-        expect(res["code"]).toBe("VALIDATION_ERROR");
-        expect(res["category"]).toBe("validation");
-        expect(res["recoverable"]).toBe(false);
+        for (const callCtx of [ctx, cmCtx]) {
+          const res = (await tool?.handler(
+            badSettings,
+            callCtx as never,
+          )) as Record<string, unknown>;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["category"]).toBe("validation");
+          expect(res["recoverable"]).toBe(false);
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+        }
       }
     }
   });

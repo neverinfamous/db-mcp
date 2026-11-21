@@ -8,10 +8,12 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   hasDirtyAdminValue,
   hasForbiddenAdminOwnKeys,
+  isDisallowedAdminPrimitive,
 } from "./admin-input-guards.js";
 import {
   ADMIN_SCH_KEYS,
@@ -79,7 +81,11 @@ const coercePragmaOptimizeMask = (rawVal: unknown): unknown => {
   if (val === undefined || val === null) {
     return undefined;
   }
-  if (typeof val === "object") {
+  if (
+    typeof val === "symbol" ||
+    typeof val === "function" ||
+    typeof val === "object"
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   if (typeof val === "bigint") {
@@ -112,7 +118,11 @@ const coercePragmaValue = (rawVal: unknown): unknown => {
   if (val === undefined || val === null) {
     return undefined;
   }
-  if (typeof val === "object") {
+  if (
+    typeof val === "symbol" ||
+    typeof val === "function" ||
+    typeof val === "object"
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   if (typeof val === "bigint") {
@@ -125,9 +135,10 @@ const coercePragmaValue = (rawVal: unknown): unknown => {
   return val;
 };
 
-/** Optional integer mask field shared by MCP registration and handler validation for `sqlite_pragma_optimize`. */
-export const OptionalPragmaOptimizeMask = z.preprocess(
+/** Optional integer mask field for Code Mode handler validation on `sqlite_pragma_optimize`. */
+export const OptionalPragmaOptimizeMask = buildValidatedPreprocessSchema(
   coercePragmaOptimizeMask,
+  INVALID_ADMIN_INPUT,
   z
     .number()
     .int("Mask must be an integer")
@@ -137,29 +148,33 @@ export const OptionalPragmaOptimizeMask = z.preprocess(
       "Mask exceeds maximum 32-bit signed integer (2147483647)",
     )
     .optional(),
-);
+  "Invalid mask: expected a non-negative 32-bit integer",
+).optional();
 
-/** Optional scalar value field shared by MCP registration and handler validation for `sqlite_pragma_settings`. */
-export const OptionalPragmaValue = z.preprocess(
+/** Optional scalar value field for Code Mode handler validation on `sqlite_pragma_settings`. */
+export const OptionalPragmaValue = buildValidatedPreprocessSchema(
   coercePragmaValue,
+  INVALID_ADMIN_INPUT,
   z.union([z.string(), z.number(), z.boolean()]).optional(),
-);
+  "Invalid PRAGMA value: expected a string, number, or boolean",
+).optional();
 
 /** Handler-side schema identifier field unwrapping clean 1-item scalar containers and rejecting objects. */
-export const pragmaSchemaScalarField = z.preprocess(
-  (val) =>
-    val === undefined ? undefined : unwrapScalarFieldOrRejectObject(val, false),
+export const pragmaSchemaScalarField = buildValidatedPreprocessSchema(
+  (val) => unwrapScalarFieldOrRejectObject(val, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Schema cannot be empty")
     .max(100, "Schema name exceeds maximum allowed length of 100 characters"),
+  "Invalid schema name: expected a non-empty string",
 );
 
 /** Handler-side PRAGMA name field preserving exact empty-name validation message. */
-export const pragmaNameScalarField = z.preprocess(
-  (val) =>
-    val === undefined ? undefined : unwrapScalarFieldOrRejectObject(val, false),
+export const pragmaNameScalarField = buildValidatedPreprocessSchema(
+  (val) => unwrapScalarFieldOrRejectObject(val, false),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
@@ -168,6 +183,7 @@ export const pragmaNameScalarField = z.preprocess(
       100,
       "PRAGMA name exceeds maximum allowed length of 100 characters",
     ),
+  "Invalid PRAGMA name: expected a non-empty string",
 );
 
 /** Handler-side table identifier field unwrapping clean 1-item scalar containers and rejecting objects. */
@@ -205,6 +221,9 @@ const preparePlainPragmaCodeModeObject = (
   rawVal: unknown,
   mapUndefinedToEmpty: boolean,
 ): Record<string, unknown> | symbol => {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === undefined) {
     return mapUndefinedToEmpty ? {} : INVALID_ADMIN_INPUT;
   }

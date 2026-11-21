@@ -9,8 +9,12 @@
 
 import { z } from "zod";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { isDisallowedAdminPrimitive } from "./admin-input-guards.js";
 import { preprocessDirectPlainAliasRecord } from "./backup-analyze-direct-preprocess.js";
-import { nullToUndefined } from "./backup-analyze-preprocess.js";
+import {
+  INVALID_ADMIN_INPUT,
+  nullToUndefined,
+} from "./backup-analyze-preprocess.js";
 
 const PRAGMA_OPTIMIZE_DIRECT_SCH_ALIAS_MAP: Record<string, string> = {
   database: "schema",
@@ -136,6 +140,9 @@ function normalizeNegativeZeroField(
  * canonical overrides, and resolves documented aliases literally without string/BigInt coercions.
  */
 export function preprocessPragmaOptimizeDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
     PRAGMA_OPTIMIZE_DIRECT_KEYS,
@@ -155,6 +162,9 @@ export function preprocessPragmaOptimizeDirectInput(rawVal: unknown): unknown {
  * and resolves documented aliases literally without container or BigInt coercions.
  */
 export function preprocessPragmaSettingsDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === undefined) {
     return rawVal;
   }
