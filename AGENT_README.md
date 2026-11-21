@@ -23,7 +23,7 @@ It is a comprehensive SQLite Model Context Protocol (MCP) server. Key features i
 4. **WASM vs Native**: Features like transactions, window functions, and SpatiaLite are Native (`better-sqlite3`) only. The WASM adapter gracefully degrades (e.g., returning structured errors for unsupported admin tools). Ensure you handle these skips appropriately during testing.
 5. **No hardcoded versions**: `src/version.ts` reads from `package.json` at runtime. Both adapters `import { VERSION }`.
 6. **Code Mode Guard**: Code mode `isWriteTool()` uses fail-closed logic (`readOnlyHint === true`). Tools without annotations are blocked in readonly mode.
-7. **Instruction Generation**: When updating help resources in `src/constants/server-instructions/markdown/*.md`, run `pnpm run generate:instructions` to regenerate `server-instructions.ts`.
+7. **Instruction Generation**: When updating help resources in `src/constants/server-instructions/markdown/*.md`, run `pnpm run generate:instructions` to regenerate `src/constants/server-instructions/*.ts`.
 
 ## 🛡️ Security Directives
 - **Rate Limiting Amplification**: When deploying `db-mcp` with HTTP transport in production multi-instance environments, the `REDIS_URL` environment variable MUST be set. If omitted, `express-rate-limit` falls back to an in-memory store, exposing the deployment to rate limit amplification attacks.
@@ -32,17 +32,18 @@ It is a comprehensive SQLite Model Context Protocol (MCP) server. Key features i
 
 ## 🧪 Testing Protocol
 
-The project has a robust testing framework located in `test-server/`. Tests are split into:
-- **Code Mode Testing**: [`test-server/test-codemode/README.md`](test-server/test-codemode/README.md) - Prompts that validate tools strictly via `sqlite_execute_code`.
-- **Direct Tool Group Testing**: [`test-server/test-tool-groups/README.md`](test-server/test-tool-groups/README.md) - Prompts that validate explicit, direct MCP tool calls.
-- **Advanced Stress Testing**: [`test-server/test-advanced/README.md`](test-server/test-advanced/README.md) - Complex edge cases, boundary testing, payload optimization.
+The project has a robust testing framework located in `test-server/` (generated from `test-server/scripts/test-manifest.ts` via `test-server/scripts/generate-tests.ts`). Tests are split into:
+- **Code Mode Testing**: [`test-server/test-codemode/AGENT_README.md`](test-server/test-codemode/AGENT_README.md) - Deterministic validation strictly via `sqlite_execute_code`.
+- **Direct Tool Group Testing**: [`test-server/test-tool-groups/AGENT_README.md`](test-server/test-tool-groups/AGENT_README.md) - Explicit direct MCP tool call validation.
+- **Advanced Stress Testing**: [`test-server/test-advanced/AGENT_README.md`](test-server/test-advanced/AGENT_README.md) - Second-pass edge cases, boundary testing, payload optimization.
+- **Usability & Fuzzing**: [`test-server/test-usability/AGENT_README.md`](test-server/test-usability/AGENT_README.md) - Prompt tuning and schema/hallucination fuzzing (`test-usability/` and `test-usability-direct/`).
 
 ### Testing Directives for Agents:
 - **Pre-requisite**: Always reset the testing database (`node test-server/scripts/reset-database.mjs`) before running manual test flows.
 - **Active Connection Lock**: The MCP server holds a lock on the database. Ensure your Code Mode scripts explicitly drop any `temp_*` tables created during testing *before* running the reset script.
-- **Do not run automated suites directly**: The user must run `pnpm run test`, `pnpm run test:e2e`, `pnpm run lint`, `pnpm run typecheck` manually when prompted by you.
+- **Sequential Validation Gates**: Run `pnpm run lint`, `pnpm run typecheck`, `pnpm test`, and `pnpm run test:e2e` strictly sequentially (never concurrently).
 - **Code Over Docs**: If code deviates from standards (e.g., raw errors instead of structured, failing Zod validation), fix the code. Only update markdown instructions if the code is mathematically/logically correct but docs are wrong.
-- **Progress Tracking**: Maintain a Strict Coverage Matrix in `tmp/task.md` when executing testing prompts.
+- **Scratch Isolation**: Track session test coverage in your conversation scratch directory rather than creating temporary files inside the repository.
 
 ## 📦 Key Commands
 
@@ -54,3 +55,92 @@ The project has a robust testing framework located in `test-server/`. Tests are 
 - **E2E Tests**: `pnpm run test:e2e`
 - **Benchmarks**: `pnpm run bench`
 - **Regenerate Instructions**: `pnpm run generate:instructions`
+
+## Repository Map
+
+<!-- BEGIN: REPO_TREE -->
+```text
+db-mcp/
+├── .github/ (23 files)                    # GitHub Actions CI, Docker, CodeQL, and Dependabot workflows
+├── config/                                # Sample environment and OAuth identity templates
+│   ├── db-mcp.keycloak.example.json       # Example Keycloak OAuth 2.1 client configuration
+│   └── README.md                          # Configuration folder usage notes
+├── examples/ (8 files)                    # Observability and deployment configuration examples
+├── extensions/ (31 files)                 # SpatiaLite and SQLite native extension builds/assets
+├── releases/ (12 files)                   # Release notes archive
+├── scripts/                               # Build, doc generation, dashboard, and check utilities
+│   ├── backup-dashboard.mjs               # Exports Datadog dashboard JSON via pup CLI
+│   ├── build-native.ts                    # Cross-platform native better-sqlite3 rebuild helper
+│   ├── cleanup-ports.ts                   # Frees leftover test HTTP ports before E2E runs
+│   ├── generate-docs.ts                   # Generates tool-reference markdown from adapter metadata
+│   ├── generate-server-instructions.ts    # Compiles markdown help into server-instructions modules
+│   ├── README.md                          # Repository scripts usage documentation
+│   ├── run-checks.ts                      # Static lint, typecheck, and 500-line ceiling verifier
+│   ├── update-badges.ts                   # Updates README test and coverage badges
+│   ├── update-code-map.ts                 # Regenerates test-server/code-map.md from live registries
+│   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
+├── skills/ (81 files)                     # Bundled SEP-2640 SQLite agent skills and references
+├── src/                                   # SQLite (Native + WASM) MCP Server TypeScript source
+│   ├── adapters/ (748 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
+│   ├── audit/ (10 files)                  # Structured audit logging and snapshot tracking
+│   ├── auth/ (28 files)                   # OAuth 2.1, JWKS, and RBAC scope enforcement
+│   ├── cli/ (23 files)                    # CLI argument parsing and runtime option loaders
+│   ├── codemode/ (123 files)              # Sandboxed Code Mode runtime and SQLite API bridge
+│   ├── constants/ (33 files)              # Compiled and markdown server instructions and defaults
+│   ├── filtering/ (2 files)               # Dynamic tool-group filtering parser and registry
+│   ├── observability/ (7 files)           # OpenTelemetry metrics, tracing, and telemetry exporters
+│   ├── server/ (20 files)                 # MCP server factory, capabilities, and protocol handlers
+│   ├── transports/ (11 files)             # stdio, Streamable HTTP, and Legacy SSE transports
+│   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
+│   ├── utils/ (36 files)                  # Identifier quoting, type coercion, errors, and sanitization
+│   ├── cli.ts                             # CLI binary entrypoint
+│   ├── index.ts                           # Programmatic library and server entrypoint
+│   ├── README.md                          # Source code architecture overview
+│   └── version.ts                         # Runtime package.json version loader
+├── test-server/                           # Manual QA suites, seed datasets, and code maps
+│   ├── scripts/ (24 files)                # Test manifest SSoT, generator engine, and DB reset scripts
+│   ├── test-advanced/ (93 files)          # Second-pass edge-case and boundary test prompts
+│   ├── test-codemode/ (3 files)           # Code Mode deterministic validation prompts
+│   ├── test-tool-groups/ (93 files)       # Direct tool-group deterministic checklists
+│   ├── test-usability/ (93 files)         # Code Mode usability and hallucination fuzzing prompts
+│   ├── test-usability-direct/ (93 files)  # Direct tool invocation usability fuzzing prompts
+│   ├── AGENT_README.md                    # Core testing infrastructure guide for agents
+│   ├── code-map.md                        # Generated architectural and tool handler map
+│   ├── sample.csv                         # Sample product CSV dataset for CSV/import tests
+│   ├── test-database.sql                  # Core SQLite test schema and seed SQL
+│   ├── test-preflight.md                  # Pre-flight slim instructions and resource audit
+│   ├── test-prompts-notes.md              # Notes on prompt testing flows
+│   ├── test-resources.md                  # SQLite MCP resource URI validation checklist
+│   └── tool-reference.md                  # Complete MCP tool catalog and parameter reference
+├── tests/                                 # Automated Vitest and Playwright test suites
+│   ├── adapters/ (224 files)              # Native & WASM SQLite adapter unit/integration tests
+│   ├── audit/ (2 files)                   # Audit trail tests
+│   ├── auth/ (5 files)                    # OAuth 2.1 and RBAC scope tests
+│   ├── benchmarks/ (9 files)              # Vitest query and Code Mode performance benchmarks
+│   ├── cli/ (2 files)                     # CLI option parsing tests
+│   ├── codemode/ (5 files)                # Code Mode sandbox isolation and bridge tests
+│   ├── e2e/ (57 files)                    # Playwright MCP protocol and HTTP transport E2E specs
+│   ├── filtering/ (3 files)               # Tool-group filtering tests
+│   ├── observability/ (2 files)           # Telemetry and metrics unit tests
+│   ├── scripts/ (1 file)                  # Repository helper script unit tests
+│   ├── security/ (8 files)                # SQL injection and prompt-sanitization security tests
+│   ├── transports/ (5 files)              # HTTP/SSE/stdio transport tests
+│   ├── utils/ (11 files)                  # Utility and coercion tests
+│   ├── build-externals.test.ts            # Built bundle externals smoke test
+│   ├── cli-e2e.test.ts                    # CLI end-to-end execution test
+│   ├── README.md                          # Automated test runner overview
+│   └── stdio-mcp-e2e.test.ts              # stdio MCP protocol round-trip E2E test
+├── AGENT_README.md                        # Agent-optimized repository quick reference
+├── CHANGELOG.md                           # Version changelog
+├── DOCKER_README.md                       # Docker Hub image overview
+├── Dockerfile                             # Multi-stage container build
+├── eslint.config.js                       # ESLint flat configuration
+├── package.json                           # Dependencies, bin entrypoint, and pnpm scripts
+├── playwright.config.ts                   # Playwright E2E runner configuration
+├── README.md                              # Human-readable project documentation
+├── SECURITY.md                            # Security policy and vulnerability disclosure
+├── tsconfig.build.json                    # Production TypeScript compilation config
+├── tsconfig.json                          # TypeScript strict configuration
+└── vitest.config.ts                       # Vitest unit/coverage test configuration
+```
+<!-- END: REPO_TREE -->
