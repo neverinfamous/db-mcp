@@ -155,8 +155,9 @@ export const OptimizeDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_optimize`. */
-export const OptimizeValidationSchema = z.preprocess(
+export const OptimizeValidationSchema = buildValidatedPreprocessSchema(
   preprocessOptimizeDirectInput,
+  INVALID_ADMIN_INPUT,
   OptimizeDirectPostPreprocessSchema,
 );
 
@@ -187,8 +188,9 @@ export const OptimizePostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_optimize`. */
-export const OptimizeCodeModeValidationSchema = z.preprocess(
+export const OptimizeCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessOptimizeInput,
+  INVALID_ADMIN_INPUT,
   OptimizePostPreprocessSchema,
 );
 

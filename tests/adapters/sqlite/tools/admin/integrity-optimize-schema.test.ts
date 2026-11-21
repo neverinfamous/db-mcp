@@ -387,12 +387,23 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       writable: true,
     });
 
+    const sparseTableArray: unknown[] = [];
+    sparseTableArray[2] = "users";
+    const sparseMaxArray: unknown[] = [];
+    sparseMaxArray[2] = 10;
+    const sparseBoolArray: unknown[] = [];
+    sparseBoolArray[2] = true;
+
     const commonNonPlainTopLevel: unknown[] = [
       null,
       42,
       "users",
       true,
+      Symbol("bad"),
+      () => ({}),
+      42n,
       [],
+      sparseTableArray,
       new Set(["users"]),
       new Map([["tableName", "users"]]),
       new Date(),
@@ -429,7 +440,11 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       { maxErrors: Symbol("bad") },
       { maxErrors: () => 10 },
       { maxErrors: 10n },
+      { maxErrors: sparseMaxArray },
+      { maxErrors: new Date() },
+      { maxErrors: { nested: 1 } },
       { maxErrors: Object.assign([10], { extra: true }) },
+      { tableName: sparseTableArray },
       { tableName: Object.assign(["users"], { extra: true }) },
       { tableName: Object.assign(new Set(["users"]), { extra: true }) },
       { tableName: nonEnumCtorArray },
@@ -441,6 +456,8 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       { tableName: Symbol("bad") },
       { tableName: () => "users" },
       { tableName: { nested: "users" } },
+      { schema: ["main", "temp"] },
+      { schema: { nested: "main" } },
     ];
 
     const integrityTool = getAdapter()
@@ -457,7 +474,11 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
     };
 
     for (const bad of invalidContainers) {
-      expect(IntegrityCheckValidationSchema.safeParse(bad).success).toBe(false);
+      const parsed = IntegrityCheckValidationSchema.safeParse(bad);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.message).not.toMatch(/received symbol/i);
+      }
       const res = (await integrityTool?.handler(
         bad,
         directCtx as never,
@@ -466,6 +487,7 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       expect(res["code"]).toBe("VALIDATION_ERROR");
       expect(res["category"]).toBe("validation");
       expect(res["recoverable"]).toBe(false);
+      expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     const invalidOptimize: unknown[] = [
@@ -480,7 +502,11 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       { reindex: Symbol("bad") },
       { reindex: () => true },
       { reindex: 1n },
+      { reindex: sparseBoolArray },
+      { reindex: new Date() },
+      { reindex: { nested: true } },
       { reindex: Object.assign([true], { extra: true }) },
+      { table: sparseTableArray },
       { table: Object.assign(["orders"], { extra: true }) },
       { table: Object.assign(new Set(["orders"]), { extra: true }) },
       { table: nonEnumCtorArray },
@@ -492,10 +518,16 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       { table: Symbol("bad") },
       { table: () => "orders" },
       { table: { nested: "orders" } },
+      { schema: ["main", "temp"] },
+      { schema: { nested: "main" } },
     ];
 
     for (const bad of invalidOptimize) {
-      expect(OptimizeValidationSchema.safeParse(bad).success).toBe(false);
+      const parsed = OptimizeValidationSchema.safeParse(bad);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.message).not.toMatch(/received symbol/i);
+      }
       const res = (await optimizeTool?.handler(
         bad,
         directCtx as never,
@@ -504,10 +536,18 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       expect(res["code"]).toBe("VALIDATION_ERROR");
       expect(res["category"]).toBe("validation");
       expect(res["recoverable"]).toBe(false);
+      expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
     }
+
+    const cmCtx = {
+      timestamp: new Date(),
+      requestId: "cm-dirty-guard-test",
+      isCodeMode: true,
+    };
 
     for (const badCodeMode of [
       ...commonNonPlainTopLevel,
+      { tableName: sparseTableArray },
       { tableName: nonEnumCtorArray },
       { tableName: nonEnumCtorSet },
       { tableName: cyclicArray },
@@ -516,17 +556,32 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       { tableName: new Int32Array([1]) },
       { tableName: Symbol("bad") },
       { tableName: () => "users" },
+      { tableName: ["users", "orders"] },
+      { schema: { nested: "main" } },
+      { maxErrors: sparseMaxArray },
+      { maxErrors: new Date() },
+      { maxErrors: { nested: 1 } },
       { maxErrors: Symbol("bad") },
       { maxErrors: () => 10 },
       { maxErrors: [cyclicArray] },
     ]) {
-      expect(
-        IntegrityCheckCodeModeValidationSchema.safeParse(badCodeMode).success,
-      ).toBe(false);
+      const parsed = IntegrityCheckCodeModeValidationSchema.safeParse(badCodeMode);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmRes = (await integrityTool?.handler(
+        badCodeMode,
+        cmCtx as never,
+      )) as Record<string, unknown>;
+      expect(cmRes["success"]).toBe(false);
+      expect(cmRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(cmRes["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     for (const badCodeModeOpt of [
       ...commonNonPlainTopLevel,
+      { table: sparseTableArray },
       { table: nonEnumCtorArray },
       { table: nonEnumCtorSet },
       { table: cyclicArray },
@@ -535,13 +590,27 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       { table: new Int32Array([1]) },
       { table: Symbol("bad") },
       { table: () => "orders" },
+      { table: ["orders", "users"] },
+      { schema: { nested: "main" } },
+      { reindex: sparseBoolArray },
+      { reindex: new Date() },
+      { reindex: { nested: true } },
       { reindex: Symbol("bad") },
       { reindex: () => true },
       { reindex: [cyclicArray] },
     ]) {
-      expect(
-        OptimizeCodeModeValidationSchema.safeParse(badCodeModeOpt).success,
-      ).toBe(false);
+      const parsed = OptimizeCodeModeValidationSchema.safeParse(badCodeModeOpt);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.message).not.toMatch(/received symbol/i);
+      }
+      const cmRes = (await optimizeTool?.handler(
+        badCodeModeOpt,
+        cmCtx as never,
+      )) as Record<string, unknown>;
+      expect(cmRes["success"]).toBe(false);
+      expect(cmRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(cmRes["error"] ?? "")).not.toMatch(/received symbol/i);
     }
   });
 

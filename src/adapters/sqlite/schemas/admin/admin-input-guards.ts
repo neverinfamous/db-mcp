@@ -20,6 +20,15 @@ export const FORBIDDEN_ADMIN_OWN_KEYS = new Set<string>([
   "prototype",
 ]);
 
+/** True when a top-level value is a non-JSON primitive (`symbol`, `function`, `bigint`) disallowed as tool input. */
+export function isDisallowedAdminPrimitive(val: unknown): boolean {
+  return (
+    typeof val === "symbol" ||
+    typeof val === "function" ||
+    typeof val === "bigint"
+  );
+}
+
 /** True when an object has own Symbol keys or own `__proto__`/`constructor`/`prototype` (enumerable or non-enumerable). */
 export function hasForbiddenAdminOwnKeys(val: object): boolean {
   return (

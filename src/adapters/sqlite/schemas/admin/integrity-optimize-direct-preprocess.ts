@@ -9,8 +9,12 @@
 
 import { z } from "zod";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { isDisallowedAdminPrimitive } from "./admin-input-guards.js";
 import { preprocessDirectPlainAliasRecord } from "./backup-analyze-direct-preprocess.js";
-import { nullToUndefined } from "./backup-analyze-preprocess.js";
+import {
+  INVALID_ADMIN_INPUT,
+  nullToUndefined,
+} from "./backup-analyze-preprocess.js";
 
 const INTEGRITY_DIRECT_TBL_ALIAS_MAP: Record<string, string> = {
   table: "tableName",
@@ -143,6 +147,9 @@ export const integrityDirectMaxErrorsField = z
  * `snake_case` keys, and resolves documented aliases literally without numeric string/BigInt coercions.
  */
 export function preprocessIntegrityCheckDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   return preprocessDirectPlainAliasRecord(
     rawVal,
     INTEGRITY_DIRECT_KEYS,
@@ -161,6 +168,9 @@ export function preprocessIntegrityCheckDirectInput(rawVal: unknown): unknown {
  * `snake_case` keys, and resolves documented aliases literally without boolean coercions.
  */
 export function preprocessOptimizeDirectInput(rawVal: unknown): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   return preprocessDirectPlainAliasRecord(
     rawVal,
     OPTIMIZE_DIRECT_KEYS,

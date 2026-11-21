@@ -12,10 +12,12 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   hasDirtyAdminValue,
   hasForbiddenAdminOwnKeys,
+  isDisallowedAdminPrimitive,
 } from "./admin-input-guards.js";
 import {
   ADMIN_SCH_KEYS,
@@ -129,6 +131,13 @@ export const coerceIntegrityMaxErrors = (rawVal: unknown): unknown => {
   if (val === null) {
     return undefined;
   }
+  if (
+    typeof val === "symbol" ||
+    typeof val === "function" ||
+    (typeof val === "object" && val !== null)
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (typeof val === "bigint") {
     const num = Number(val);
     return Number.isSafeInteger(num) ? num : val;
@@ -160,6 +169,13 @@ export const coerceOptimizeBoolean = (rawVal: unknown): unknown => {
   if (val === null) {
     return undefined;
   }
+  if (
+    typeof val === "symbol" ||
+    typeof val === "function" ||
+    (typeof val === "object" && val !== null)
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (typeof val === "boolean") {
     return val;
   }
@@ -186,16 +202,20 @@ export const coerceOptimizeBoolean = (rawVal: unknown): unknown => {
 };
 
 /** Registration integer schema preserving JSON Schema bounds/descriptions while accepting `null` and coerced strings. */
-export const OptionalIntegrityMaxErrors = z.preprocess(
+export const OptionalIntegrityMaxErrors = buildValidatedPreprocessSchema(
   coerceIntegrityMaxErrors,
+  INVALID_ADMIN_INPUT,
   z.number().int().min(1).max(2147483647).optional(),
-);
+  "Invalid maxErrors: expected a positive 32-bit integer",
+).optional();
 
 /** Registration boolean schema preserving JSON Schema type/descriptions while accepting `null` and coerced scalars. */
-export const OptionalOptimizeBoolean = z.preprocess(
+export const OptionalOptimizeBoolean = buildValidatedPreprocessSchema(
   coerceOptimizeBoolean,
+  INVALID_ADMIN_INPUT,
   z.boolean().optional(),
-);
+  "Invalid boolean value: expected a boolean",
+).optional();
 
 /** Reject non-plain objects, symbols, forbidden own keys, dirty containers/cycles, and `__proto__`; map `undefined` to `{}`. */
 export const preparePlainAdminObject = (rawVal: unknown): unknown => {
@@ -264,6 +284,9 @@ const pruneBlankMaxErrorsAliases = (obj: Record<string, unknown>): void => {
 
 /** Preprocess handler input for `sqlite_integrity_check`: reject non-plain objects/symbols/proto and resolve aliases. */
 export const preprocessIntegrityCheckInput = (rawVal: unknown): unknown => {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const safeObj = preparePlainAdminObject(rawVal);
   if (!isRecord(safeObj)) {
     return safeObj;
@@ -290,6 +313,9 @@ export const preprocessIntegrityCheckInput = (rawVal: unknown): unknown => {
 
 /** Preprocess handler input for `sqlite_optimize`: reject non-plain objects/symbols/proto and resolve aliases. */
 export const preprocessOptimizeInput = (rawVal: unknown): unknown => {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const safeObj = preparePlainAdminObject(rawVal);
   if (!isRecord(safeObj)) {
     return safeObj;

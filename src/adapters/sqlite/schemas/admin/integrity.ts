@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   analyzeDirectSchemaField,
   analyzeDirectTableField,
@@ -7,6 +8,7 @@ import {
 import {
   analyzeSchemaField,
   analyzeTableField,
+  INVALID_ADMIN_INPUT,
   OptionalAdminString,
 } from "./backup-analyze-preprocess.js";
 import {
@@ -98,8 +100,9 @@ export const IntegrityCheckDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler validation schema for `sqlite_integrity_check`. */
-export const IntegrityCheckValidationSchema = z.preprocess(
+export const IntegrityCheckValidationSchema = buildValidatedPreprocessSchema(
   preprocessIntegrityCheckDirectInput,
+  INVALID_ADMIN_INPUT,
   IntegrityCheckDirectPostPreprocessSchema,
 );
 
@@ -131,8 +134,9 @@ export const IntegrityCheckPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler validation schema for `sqlite_integrity_check`. */
-export const IntegrityCheckCodeModeValidationSchema = z.preprocess(
+export const IntegrityCheckCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessIntegrityCheckInput,
+  INVALID_ADMIN_INPUT,
   IntegrityCheckPostPreprocessSchema,
 );
 
