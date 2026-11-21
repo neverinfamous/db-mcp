@@ -3,6 +3,10 @@ import {
   isArrayBuffer,
   isPlainZeroArgObject,
 } from "../../../../utils/type-guards.js";
+import {
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasForbiddenCoreOwnKeys,
+} from "../core/queries-direct-preprocess.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
 import { extractSafeMapRecord } from "../core/upsert-and-batch-coercion.js";
 import { unwrapCleanListContainer } from "./admin-collection-coercers.js";
@@ -147,16 +151,10 @@ export function isMapLike(val: unknown): val is ReadonlyMap<unknown, unknown> {
 }
 
 /**
- * Detect own symbols or own `__proto__` properties on objects and containers.
+ * Detect own symbols or own `__proto__`/`constructor`/`prototype` properties on objects and containers.
  */
 export function hasDirtyObjectMeta(obj: object): boolean {
-  if (Object.getOwnPropertySymbols(obj).length > 0) {
-    return true;
-  }
-  return (
-    Object.prototype.hasOwnProperty.call(obj, "__proto__") ||
-    Object.getOwnPropertyNames(obj).includes("__proto__")
-  );
+  return hasForbiddenCoreOwnKeys(obj);
 }
 
 function hasArrayExtraOwnProps(
@@ -189,25 +187,36 @@ function hasArrayExtraOwnProps(
   return false;
 }
 
-function isAllowedTypedOrDateBindValue(val: object): boolean {
-  if (val instanceof Date || ArrayBuffer.isView(val) || isArrayBuffer(val)) {
-    return true;
-  }
+function classifyTypedOrDateBindValue(
+  val: object,
+): "clean" | "dirty" | "not_bindable" {
   const tag = Object.prototype.toString.call(val);
-  return (
-    tag === "[object Date]" ||
-    tag === "[object ArrayBuffer]" ||
+  if (val instanceof Date || tag === "[object Date]") {
+    const validTime = !(val instanceof Date) || !Number.isNaN(val.getTime());
+    return validTime && Object.keys(val).length === 0 ? "clean" : "dirty";
+  }
+  if (ArrayBuffer.isView(val)) {
+    return hasExtraContainerProperties(val, true) ? "dirty" : "clean";
+  }
+  if (
+    isArrayBuffer(val) ||
     tag === "[object SharedArrayBuffer]" ||
     tag === "[object DataView]" ||
     /^\[object (?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(
       tag,
     )
-  );
+  ) {
+    const allowIdx = tag !== "[object ArrayBuffer]" &&
+      tag !== "[object SharedArrayBuffer]" &&
+      tag !== "[object DataView]";
+    return hasExtraContainerProperties(val, allowIdx) ? "dirty" : "clean";
+  }
+  return "not_bindable";
 }
 
 /**
  * Recursively reject symbols, functions, circular references, sparse/extra-prop arrays,
- * own `__proto__`, non-string Map keys, and disallowed class instances.
+ * own `__proto__`/`constructor`/`prototype`, non-string Map keys, and disallowed class instances.
  */
 export function hasDeepDirtyValue(
   val: unknown,
@@ -252,7 +261,7 @@ export function hasDeepDirtyValue(
     for (const [k, v] of Array.from(val)) {
       if (
         typeof k !== "string" ||
-        k === "__proto__" ||
+        FORBIDDEN_CORE_OWN_KEYS.has(k) ||
         hasDeepDirtyValue(v, context, stack)
       ) {
         stack.delete(val);
@@ -265,8 +274,11 @@ export function hasDeepDirtyValue(
   if (hasDirtyObjectMeta(val)) {
     return true;
   }
-  if (context !== "none" && isAllowedTypedOrDateBindValue(val)) {
-    return false;
+  if (context !== "none") {
+    const bindStatus = classifyTypedOrDateBindValue(val);
+    if (bindStatus !== "not_bindable") {
+      return bindStatus === "dirty";
+    }
   }
   if (!isPlainZeroArgObject(val) || isDisallowedValueObject(val)) {
     return true;

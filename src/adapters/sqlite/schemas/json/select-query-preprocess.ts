@@ -3,14 +3,20 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
+import { hasDirtyConditionPayload } from "../core/condition-dirty-guards.js";
 import { applySchemaToTable } from "../core/upsert-and-batch-coercion.js";
+import {
+  hasSparseArrayDeep,
+  stripLeadingWhereSql,
+} from "./core-direct-guards.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
+import {
+  preprocessJsonQueryDirectInput,
+  preprocessJsonSelectDirectInput,
+} from "./select-query-direct-preprocess.js";
 import { splitTopLevelCommaPaths } from "./core.js";
 import { normalizeConditions } from "../where.js";
-import {
-  isSetOrMap,
-  resolveConditionsPolymorphism,
-} from "../../../../utils/conditions-polymorphism.js";
+import { resolveConditionsPolymorphism } from "../../../../utils/conditions-polymorphism.js";
 import {
   CONDITION_CONTEXT_KEYS,
   copyOwnStringProperties,
@@ -19,15 +25,12 @@ import {
   FILTER_PATH_CONTEXT_KEYS,
   hasDeepDirtyValue,
   hasDirtyObjectMeta,
-  hasDisallowedDirectConditionContainer,
-  hasDisallowedDirectFilterPathsContainer,
   INVALID_FILTER_PATHS_VALUE,
   INVALID_PATHS_VALUE,
   isMapLike,
   isPlainRecord,
   isSetLike,
   moveAliasGroups,
-  PATH_CONTEXT_KEYS,
   QUERY_ALIAS_GROUPS,
   SELECT_ALIAS_GROUPS,
   type SelectQueryAliasGroup,
@@ -280,53 +283,23 @@ function normalizeConditionSlot(val: unknown): unknown {
   return val;
 }
 
-function applyDirectConditionStringPolymorphism(
-  target: Record<string, unknown>,
-): Record<string, unknown> {
-  if (typeof target["conditions"] !== "string") {
-    return target;
-  }
-  const rawCond = target["conditions"];
-  if (rawCond.trim().length === 0) {
-    return target;
-  }
-  try {
-    const parsed: unknown = JSON.parse(rawCond);
-    if (Array.isArray(parsed) || isRecord(parsed)) {
-      return target;
-    }
-  } catch {
-    // Plain SQL expression string in `conditions` flows into `whereClause`.
-  }
-
-  const existingWhere = target["whereClause"];
-  if (existingWhere === undefined || existingWhere === null) {
-    target["whereClause"] = rawCond;
-    Reflect.deleteProperty(target, "conditions");
-  } else if (typeof existingWhere === "string" && existingWhere.trim().length > 0) {
-    target["whereClause"] = `(${existingWhere}) AND (${rawCond})`;
-    Reflect.deleteProperty(target, "conditions");
-  }
-  return target;
-}
-
-function preprocessSelectOrQueryInput(
+function preprocessCodeModeSelectOrQueryInput(
   rawParams: unknown,
   groups: readonly SelectQueryAliasGroup[],
   isQuery: boolean,
-  isCodeMode: boolean,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT {
   if (rawParams === INVALID_JSON_CORE_INPUT) {
     return INVALID_JSON_CORE_INPUT;
   }
-  const safe = extractSafeTopLevelRecord(rawParams, isCodeMode);
+  const safe = extractSafeTopLevelRecord(rawParams, true);
   if (safe === INVALID_JSON_CORE_INPUT) {
     return INVALID_JSON_CORE_INPUT;
   }
 
   for (const [k, v] of Object.entries(safe)) {
     if (v === undefined) continue;
-    const ctx: DirtyContext = CONDITION_CONTEXT_KEYS.has(k)
+    const isCondKey = CONDITION_CONTEXT_KEYS.has(k);
+    const ctx: DirtyContext = isCondKey
       ? "condition"
       : isQuery && FILTER_PATH_CONTEXT_KEYS.has(k)
         ? "filterPaths"
@@ -334,57 +307,63 @@ function preprocessSelectOrQueryInput(
     if (hasDeepDirtyValue(v, ctx)) {
       return INVALID_JSON_CORE_INPUT;
     }
-    if (!isCodeMode) {
-      if (PATH_CONTEXT_KEYS.has(k) && isSetOrMap(v)) {
-        return INVALID_JSON_CORE_INPUT;
-      }
-      if (
-        CONDITION_CONTEXT_KEYS.has(k) &&
-        hasDisallowedDirectConditionContainer(v)
-      ) {
-        return INVALID_JSON_CORE_INPUT;
-      }
-      if (
-        isQuery &&
-        FILTER_PATH_CONTEXT_KEYS.has(k) &&
-        hasDisallowedDirectFilterPathsContainer(v)
-      ) {
-        return INVALID_JSON_CORE_INPUT;
-      }
+    if (
+      isCondKey &&
+      (hasDirtyConditionPayload(v, new WeakSet([safe]), true) ||
+        hasSparseArrayDeep(v))
+    ) {
+      return INVALID_JSON_CORE_INPUT;
     }
   }
 
   let normalized = moveAliasGroups(safe, groups);
 
-  if (isCodeMode) {
-    unpackSchemaTableTuple(normalized);
-    if (
-      !unwrapSingleStringFieldsSafe(normalized, ["table", "column", "schema"])
-    ) {
-      return INVALID_JSON_CORE_INPUT;
+  unpackSchemaTableTuple(normalized);
+  if (
+    !unwrapSingleStringFieldsSafe(normalized, ["table", "column", "schema"])
+  ) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  if (Object.prototype.hasOwnProperty.call(normalized, "conditions")) {
+    normalized["conditions"] = normalizeConditionSlot(normalized["conditions"]);
+  }
+  if (Object.prototype.hasOwnProperty.call(normalized, "whereClause")) {
+    normalized["whereClause"] = normalizeConditionSlot(
+      normalized["whereClause"],
+    );
+  }
+  if (typeof normalized["whereClause"] === "string") {
+    normalized["whereClause"] = stripLeadingWhereSql(normalized["whereClause"]);
+  }
+  if (typeof normalized["conditions"] === "string") {
+    const condStr = normalized["conditions"];
+    let parsedIsStructured = false;
+    try {
+      const parsed: unknown = JSON.parse(condStr);
+      parsedIsStructured = Array.isArray(parsed) || isRecord(parsed);
+    } catch {
+      // Plain SQL string flows into whereClause
     }
-    if (Object.prototype.hasOwnProperty.call(normalized, "conditions")) {
-      normalized["conditions"] = normalizeConditionSlot(normalized["conditions"]);
+    if (!parsedIsStructured && condStr.trim().length > 0) {
+      normalized["conditions"] = stripLeadingWhereSql(condStr);
     }
-    if (Object.prototype.hasOwnProperty.call(normalized, "whereClause")) {
-      normalized["whereClause"] = normalizeConditionSlot(
-        normalized["whereClause"],
-      );
-    }
-    const resolved = resolveConditionsPolymorphism(normalized);
-    if (!isPlainRecord(resolved)) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    normalized = resolved;
-    unpackSchemaTableTuple(normalized);
-    if (
-      !unwrapSingleStringFieldsSafe(normalized, ["table", "column", "schema"])
-    ) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    normalized = moveAliasGroups(normalized, groups);
-  } else {
-    normalized = applyDirectConditionStringPolymorphism(normalized);
+  }
+  const resolved = resolveConditionsPolymorphism(normalized);
+  if (!isPlainRecord(resolved)) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  normalized = resolved;
+  unpackSchemaTableTuple(normalized);
+  if (
+    !unwrapSingleStringFieldsSafe(normalized, ["table", "column", "schema"])
+  ) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  normalized = moveAliasGroups(normalized, groups);
+  const pathsKey = isQuery ? "selectPaths" : "paths";
+  const rawPaths = normalized[pathsKey];
+  if (typeof rawPaths === "string" && rawPaths.trim().length === 0) {
+    return INVALID_JSON_CORE_INPUT;
   }
 
   if (
@@ -393,7 +372,7 @@ function preprocessSelectOrQueryInput(
     typeof normalized["table"] === "string" &&
     normalized["table"].trim() !== ""
   ) {
-    applySchemaToTable(normalized, isCodeMode);
+    applySchemaToTable(normalized, true);
     Reflect.deleteProperty(normalized, "schema");
   } else if (
     normalized["schema"] === null ||
@@ -412,11 +391,13 @@ export function preprocessJsonSelectInput(
   rawParams: unknown,
   isCodeMode = false,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT {
-  return preprocessSelectOrQueryInput(
+  if (!isCodeMode) {
+    return preprocessJsonSelectDirectInput(rawParams);
+  }
+  return preprocessCodeModeSelectOrQueryInput(
     rawParams,
     SELECT_ALIAS_GROUPS,
     false,
-    isCodeMode,
   );
 }
 
@@ -427,10 +408,12 @@ export function preprocessJsonQueryInput(
   rawParams: unknown,
   isCodeMode = false,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT {
-  return preprocessSelectOrQueryInput(
+  if (!isCodeMode) {
+    return preprocessJsonQueryDirectInput(rawParams);
+  }
+  return preprocessCodeModeSelectOrQueryInput(
     rawParams,
     QUERY_ALIAS_GROUPS,
     true,
-    isCodeMode,
   );
 }

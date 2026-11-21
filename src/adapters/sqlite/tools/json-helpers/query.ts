@@ -8,7 +8,8 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import { getUniqueColumnNames } from "./helpers.js";
 import { parseJsonValue, isJsonbSupported } from "../../json-utils.js";
 import {
-  JsonQueryPostPreprocessSchema,
+  INVALID_JSON_CORE_INPUT,
+  JsonQueryCodeModeValidationSchema,
   JsonQuerySchema,
   JsonQueryValidationSchema,
   JsonValidatePathSchema,
@@ -19,6 +20,7 @@ import {
   type JsonQueryValidationInput,
   type JsonValidatePathInput,
 } from "../../schemas/json.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import { preprocessJsonQueryInput } from "../../schemas/json/select-query-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -67,44 +69,51 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
       let input: JsonQueryValidationInput;
       try {
         if (isCodeMode) {
-          const unwrapped = unwrapCleanJsonTupleOrMap(
-            params,
-            "query",
-            unwrapJsonTupleOrMapParams,
-          );
-          if (typeof unwrapped === "symbol") {
-            input = JsonQueryValidationSchema.parse(unwrapped);
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonQueryCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
           } else {
-            const pre = preprocessJsonQueryInput(unwrapped, true);
-            if (typeof pre === "symbol") {
-              input = JsonQueryValidationSchema.parse(pre);
-            } else {
-              const canResolveDotted =
-                (pre["table"] === undefined ||
-                  typeof pre["table"] === "string") &&
-                (pre["column"] === undefined ||
-                  typeof pre["column"] === "string") &&
-                (pre["schema"] === undefined ||
-                  typeof pre["schema"] === "string");
-              const resolvedParams = canResolveDotted
-                ? await resolveDottedTableColumnParam(
-                    adapter,
-                    pre,
-                    "selectPaths",
-                  )
-                : pre;
-              input = JsonQueryPostPreprocessSchema.parse(
-                preprocessJsonQueryInput(resolvedParams, true),
+            const unwrapped = unwrapCleanJsonTupleOrMap(
+              params,
+              "query",
+              unwrapJsonTupleOrMapParams,
+            );
+            if (typeof unwrapped === "symbol") {
+              input = JsonQueryCodeModeValidationSchema.parse(
+                INVALID_JSON_CORE_INPUT,
               );
+            } else {
+              const pre = preprocessJsonQueryInput(unwrapped, true);
+              if (typeof pre === "symbol") {
+                input = JsonQueryCodeModeValidationSchema.parse(
+                  INVALID_JSON_CORE_INPUT,
+                );
+              } else {
+                const canResolveDotted =
+                  (pre["table"] === undefined ||
+                    typeof pre["table"] === "string") &&
+                  (pre["column"] === undefined ||
+                    typeof pre["column"] === "string") &&
+                  (pre["schema"] === undefined ||
+                    typeof pre["schema"] === "string");
+                const resolvedParams = canResolveDotted
+                  ? await resolveDottedTableColumnParam(
+                      adapter,
+                      pre,
+                      "selectPaths",
+                    )
+                  : pre;
+                input = JsonQueryCodeModeValidationSchema.parse(resolvedParams);
+              }
             }
           }
         } else {
-          const pre = preprocessJsonQueryInput(params, false);
-          if (typeof pre === "symbol") {
-            input = JsonQueryValidationSchema.parse(pre);
-          } else {
-            input = JsonQueryPostPreprocessSchema.parse(pre);
-          }
+          input = JsonQueryValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -133,6 +142,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           input.table,
           input.column,
+          isCodeMode,
         );
         const safeColumn = quoteSingleIdentifier(resolvedMainCol);
 
@@ -141,6 +151,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
           resolvedTarget,
           input.conditions,
+          isCodeMode,
         );
 
         const isValidExpr = isJsonbSupported()

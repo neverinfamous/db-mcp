@@ -20,8 +20,12 @@ import type { SqliteAdapter as SqliteAdapterType } from "../../../../../src/adap
 import {
   JsonSelectSchema,
   JsonSelectValidationSchema,
+  JsonSelectCodeModeValidationSchema,
   JsonQuerySchema,
   JsonQueryValidationSchema,
+  JsonQueryCodeModeValidationSchema,
+  preprocessJsonSelectDirectInput,
+  preprocessJsonQueryDirectInput,
 } from "../../../../../src/adapters/sqlite/schemas/json.js";
 import { INVALID_JSON_CORE_INPUT } from "../../../../../src/adapters/sqlite/schemas/json/core-preprocess.js";
 import {
@@ -210,10 +214,104 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
   });
 
   describe("Preprocessor & Validation Edge Cases", () => {
-    it("rejects non-plain top-level values and preserves unknown/__proto__ keys for strict rejection", () => {
-      for (const badTop of [null, undefined, [], "str", 42, new Date()]) {
+    it("rejects non-plain top-level values, prototypes, cycles, and own __proto__/constructor/prototype without symbol leaks", () => {
+      class CustomBox {
+        table = "docs";
+        column = "doc";
+      }
+      const symObj: Record<string | symbol, unknown> = {
+        table: "docs",
+        column: "doc",
+        [Symbol("k")]: 1,
+      };
+      const cyclicTop: Record<string, unknown> = {
+        table: "docs",
+        column: "doc",
+      };
+      cyclicTop["self"] = cyclicTop;
+      const cyclicFilter: Record<string, unknown> = { a: 1 };
+      cyclicFilter["self"] = cyclicFilter;
+      const nonEnumProto = Object.defineProperty(
+        { table: "docs", column: "doc" },
+        "__proto__",
+        { value: {}, enumerable: false },
+      );
+      const nonEnumCtor = Object.defineProperty(
+        { table: "docs", column: "doc" },
+        "constructor",
+        { value: 1, enumerable: false },
+      );
+      const nonEnumPrototype = Object.defineProperty(
+        { table: "docs", column: "doc" },
+        "prototype",
+        { value: 1, enumerable: false },
+      );
+      const protoPayload: unknown = JSON.parse(
+        '{"table":"docs","column":"doc","__proto__":{"polluted":true}}',
+      );
+      const nestedFilterProto: unknown = JSON.parse(
+        '{"table":"docs","column":"doc","filterPaths":{"$.a":{"__proto__":{"bad":1}}}}',
+      );
+
+      for (const badTop of [
+        null,
+        undefined,
+        [],
+        "str",
+        42,
+        new Date(),
+        /rx/,
+        new Error("boom"),
+        new URL("https://example.com"),
+        new Set(["docs"]),
+        new Map([["table", "docs"]]),
+        new CustomBox(),
+        symObj,
+        cyclicTop,
+        nonEnumProto,
+        nonEnumCtor,
+        nonEnumPrototype,
+        protoPayload,
+        { table: "docs", column: "doc", constructor: 1 },
+        { table: "docs", column: "doc", prototype: 1 },
+      ]) {
         expect(preprocessJsonSelectInput(badTop)).toBe(INVALID_JSON_CORE_INPUT);
         expect(preprocessJsonQueryInput(badTop)).toBe(INVALID_JSON_CORE_INPUT);
+        expect(preprocessJsonSelectDirectInput(badTop)).toBe(
+          INVALID_JSON_CORE_INPUT,
+        );
+        expect(preprocessJsonQueryDirectInput(badTop)).toBe(
+          INVALID_JSON_CORE_INPUT,
+        );
+        for (const schema of [
+          JsonSelectValidationSchema,
+          JsonQueryValidationSchema,
+          JsonSelectCodeModeValidationSchema,
+          JsonQueryCodeModeValidationSchema,
+        ]) {
+          const parsed = schema.safeParse(badTop);
+          expect(parsed.success).toBe(false);
+          if (!parsed.success) {
+            expect(
+              parsed.error.issues.map((i) => i.message).join("; "),
+            ).not.toMatch(/received symbol/i);
+          }
+        }
+      }
+
+      for (const badQueryOnly of [
+        nestedFilterProto,
+        { table: "docs", column: "doc", filterPaths: { "$.a": cyclicFilter } },
+        { table: "docs", column: "doc", filterPaths: { "$.a": { constructor: 1 } } },
+        { table: "docs", column: "doc", filterPaths: { "$.a": { prototype: 1 } } },
+      ]) {
+        const res = JsonQueryValidationSchema.safeParse(badQueryOnly);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
       }
 
       const withUnknown = preprocessJsonSelectInput({
@@ -224,33 +322,22 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
       expect(withUnknown).not.toBe(INVALID_JSON_CORE_INPUT);
       const unknownParsed = JsonSelectValidationSchema.safeParse(withUnknown);
       expect(unknownParsed.success).toBe(false);
-
-      const protoPayload: unknown = JSON.parse(
-        '{"table":"docs","column":"doc","__proto__":{"polluted":true}}',
-      );
-      expect(preprocessJsonSelectInput(protoPayload)).toBe(
-        INVALID_JSON_CORE_INPUT,
-      );
-      expect(preprocessJsonQueryInput(protoPayload)).toBe(
-        INVALID_JSON_CORE_INPUT,
-      );
-      expect(JsonQueryValidationSchema.safeParse(protoPayload).success).toBe(
-        false,
-      );
     });
 
-    it("resolves canonical precedence over null/alias fields and validates bounds strictly", () => {
-      const selectAliased = preprocessJsonSelectInput({
+    it("resolves canonical precedence, gates Code Mode coercions, strips leading WHERE, and rejects blank canonical overrides", () => {
+      const directAliased = preprocessJsonSelectDirectInput({
         table: null,
         tableName: "docs",
         col: "doc",
         selectPath: "$.title",
-        where: "id > 0",
-        maxResults: "5",
-        skip: 2n,
+        where: "WHERE id > 0",
+        maxResults: 5,
+        skip: 2,
       });
-      const validSelect = JsonSelectValidationSchema.parse(selectAliased);
-      expect(validSelect).toEqual({
+      expect(preprocessJsonSelectDirectInput(directAliased)).toEqual(
+        directAliased,
+      );
+      expect(JsonSelectValidationSchema.parse(directAliased)).toEqual({
         table: "docs",
         column: "doc",
         paths: ["$.title"],
@@ -258,6 +345,68 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
         limit: 5,
         offset: 2,
       });
+
+      const cmAliased = {
+        table: null,
+        tableName: ["docs"],
+        col: new Set(["doc"]),
+        selectPath: "$.title",
+        where: "id > 0",
+        maxResults: "5",
+        skip: 2n,
+      };
+      expect(JsonSelectSchema.safeParse(cmAliased).success).toBe(false);
+      expect(JsonSelectValidationSchema.safeParse(cmAliased).success).toBe(
+        false,
+      );
+      expect(JsonSelectCodeModeValidationSchema.parse(cmAliased)).toEqual({
+        table: "docs",
+        column: "doc",
+        paths: ["$.title"],
+        whereClause: "id > 0",
+        limit: 5,
+        offset: 2,
+      });
+
+      for (const blankOverride of [
+        { table: "", tableName: "docs", column: "doc" },
+        { table: "   ", tbl: "docs", column: "doc" },
+        { table: "docs", schema: "   ", db: "main", column: "doc" },
+        { table: "docs", column: "", col: "doc" },
+        { table: "docs", column: "doc", paths: "", path: "$.title" },
+        { table: "docs", column: "doc", conditions: [], filter: { id: 1 } },
+        { table: "docs", column: "doc", conditions: {}, filter: { id: 1 } },
+        { table: "docs", column: "doc", whereClause: "", where: "id = 1" },
+        { table: "docs", column: "doc", whereClause: "WHERE" },
+        { table: "docs", column: "doc", conditions: "WHERE" },
+        { table: "docs", column: "doc", conditions: "WHERE", whereClause: "id > 0" },
+      ]) {
+        expect(
+          JsonSelectValidationSchema.safeParse(blankOverride).success,
+          JSON.stringify(blankOverride),
+        ).toBe(false);
+        expect(
+          JsonSelectCodeModeValidationSchema.safeParse(blankOverride).success,
+          `cm ${JSON.stringify(blankOverride)}`,
+        ).toBe(false);
+      }
+      expect(
+        JsonQueryValidationSchema.safeParse({
+          table: "docs",
+          column: "doc",
+          selectPaths: "",
+          path: "$.title",
+        }).success,
+      ).toBe(false);
+
+      expect(
+        JsonSelectValidationSchema.parse({
+          table: "docs",
+          column: "doc",
+          conditions: "WHERE id > 1",
+          whereClause: "WHERE id < 5",
+        }).whereClause,
+      ).toBe("(id < 5) AND (id > 1)");
 
       const canonicalWins = preprocessJsonQueryInput({
         table: "canonical_tbl",
@@ -272,12 +421,11 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
       if (canonicalWins !== INVALID_JSON_CORE_INPUT) {
         expect(canonicalWins["table"]).toBe("canonical_tbl");
       }
-      // limit: -0 normalizes to 0 and fails min(1)
       expect(JsonQueryValidationSchema.safeParse(canonicalWins).success).toBe(
         false,
       );
 
-      for (const badLimit of [0, -1, 10001, 2.5, "0x02", "", "   ", NaN]) {
+      for (const badLimit of [0, -1, 10001, 2.5, "5", "0x02", "", "   ", NaN]) {
         expect(
           JsonSelectValidationSchema.safeParse({
             table: "docs",
@@ -287,9 +435,9 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
         ).toBe(false);
       }
 
-      for (const badOffset of [-1, 1.5, "0x01", "", NaN, 2n ** 60n]) {
+      for (const badOffset of [-1, 1.5, "2", "0x01", "", NaN, 2n ** 60n]) {
         expect(
-          JsonQueryValidationSchema.safeParse({
+          JsonSelectValidationSchema.safeParse({
             table: "docs",
             column: "doc",
             offset: badOffset,
@@ -298,15 +446,38 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
       }
     });
 
-    it("rejects dirty containers for paths, conditions, filterPaths, and empty whereClause", () => {
-      for (const badPaths of [new Date(), /rx/, { a: 1 }, 123, ["a", 2]]) {
-        expect(
-          JsonSelectValidationSchema.safeParse({
-            table: "docs",
-            column: "doc",
-            paths: badPaths,
-          }).success,
-        ).toBe(false);
+    it("rejects dirty containers and non-plain prototypes without leaking received symbol in registration or validation", () => {
+      for (const badPaths of [
+        new Date(),
+        /rx/,
+        new Set(["$.a"]),
+        { a: 1 },
+        123,
+        ["a", 2],
+        "",
+        "   ",
+      ]) {
+        const reg = JsonSelectSchema.safeParse({
+          table: "docs",
+          column: "doc",
+          paths: badPaths,
+        });
+        if (!reg.success) {
+          expect(reg.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+        const val = JsonSelectValidationSchema.safeParse({
+          table: "docs",
+          column: "doc",
+          paths: badPaths,
+        });
+        expect(val.success).toBe(false);
+        if (!val.success) {
+          expect(val.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
       }
 
       const tooManyPaths = Array.from({ length: 101 }, (_, i) => `$.k${i}`);
@@ -323,19 +494,39 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
         /rx/,
         [1, 2],
         new Set(["a"]),
+        new Map([["$.a", 1]]),
         "not json",
+        '{"$.a":1}',
         123,
+        { "$.d": new Date() },
+        { "$.u": new Uint8Array([1, 2]) },
+        { "$.b": 1n },
       ]) {
-        expect(
-          JsonQueryValidationSchema.safeParse({
-            table: "docs",
-            column: "doc",
-            filterPaths: badFilterPaths,
-          }).success,
-        ).toBe(false);
+        const reg = JsonQuerySchema.safeParse({
+          table: "docs",
+          column: "doc",
+          filterPaths: badFilterPaths,
+        });
+        expect(reg.success, String(badFilterPaths)).toBe(false);
+        if (!reg.success) {
+          expect(reg.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+        const val = JsonQueryValidationSchema.safeParse({
+          table: "docs",
+          column: "doc",
+          filterPaths: badFilterPaths,
+        });
+        expect(val.success, String(badFilterPaths)).toBe(false);
+        if (!val.success) {
+          expect(val.error.issues.map((i) => i.message).join("; ")).not.toMatch(
+            /received symbol/i,
+          );
+        }
       }
 
-      for (const badCond of [[], {}, "", "   ", new Date(), 42]) {
+      for (const badCond of [[], {}, "", "   ", new Date(), 42, new Set([{ id: 1 }])]) {
         expect(
           JsonSelectValidationSchema.safeParse({
             table: "docs",
@@ -345,7 +536,7 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
         ).toBe(false);
       }
 
-      for (const badWhere of ["", "   ", 123, new Date()]) {
+      for (const badWhere of ["", "   ", "WHERE", 123, new Date()]) {
         expect(
           JsonQueryValidationSchema.safeParse({
             table: "docs",
@@ -380,6 +571,9 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
             CREATE TABLE "dot.test" (id INTEGER PRIMARY KEY, "my.col" TEXT)
           `);
           await adapter.executeWriteQuery(`
+            CREATE TABLE docs_jsonb (id INTEGER PRIMARY KEY, doc BLOB)
+          `);
+          await adapter.executeWriteQuery(`
             INSERT INTO docs (id, doc, tags) VALUES
               (1, '{"type":"article","title":"Intro","views":1250,"nested":{"level2":"deep"}}', '["sqlite","json"]'),
               (2, '{"type":"video","title":"MCP","views":5400}', '["mcp","video"]'),
@@ -391,6 +585,12 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
           await adapter.executeWriteQuery(
             `INSERT INTO "dot.test" (id, "my.col") VALUES (1, '{"dotted":true,"label":"dot"}')`,
           );
+          await adapter.executeWriteQuery(`
+            INSERT INTO docs_jsonb (id, doc) VALUES
+              (1, jsonb('{"ok":true,"disabled":false,"big":9007199254740993,"tag":"jb"}')),
+              (2, NULL),
+              (3, X'DEADBEEF')
+          `);
 
           const pair = await createMcpPair(adapter);
           try {
@@ -459,6 +659,45 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
             );
             expect(wireFilterProto["success"]).toBe(false);
             expect(wireFilterProto["code"]).toBe("VALIDATION_ERROR");
+            expect(String(wireFilterProto["error"] ?? "")).not.toMatch(
+              /received symbol/i,
+            );
+
+            for (const badWireCall of [
+              {
+                name: "sqlite_json_query",
+                arguments: {
+                  table: "docs",
+                  column: "doc",
+                  filterPaths: [1, 2],
+                },
+              },
+              {
+                name: "sqlite_json_select",
+                arguments: {
+                  table: "docs",
+                  column: "doc",
+                  paths: 123,
+                },
+              },
+              {
+                name: "sqlite_json_select",
+                arguments: {
+                  table: "docs",
+                  column: "doc",
+                  limit: "5",
+                },
+              },
+            ]) {
+              const wireErr = extractToolPayload(
+                await pair.client.callTool(badWireCall),
+              );
+              expect(wireErr["success"]).toBe(false);
+              expect(wireErr["code"]).toBe("VALIDATION_ERROR");
+              expect(String(wireErr["error"] ?? "")).not.toMatch(
+                /received symbol/i,
+              );
+            }
 
             const badFilterKey = extractToolPayload(
               await pair.client.callTool({
@@ -543,6 +782,72 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
             expect(literalDottedIdent["rows"]).toEqual([
               { dotted: true, label: "dot" },
             ]);
+
+            const whereObjectSelect = extractToolPayload(
+              await pair.client.callTool({
+                name: "sqlite_json_select",
+                arguments: {
+                  table: "docs",
+                  column: "doc",
+                  paths: ["$.title"],
+                  where: { id: 1 },
+                },
+              }),
+            );
+            expect(whereObjectSelect["success"]).toBe(true);
+            expect(whereObjectSelect["rows"]).toEqual([{ title: "Intro" }]);
+
+            const mergedWhereSelect = extractToolPayload(
+              await pair.client.callTool({
+                name: "sqlite_json_select",
+                arguments: {
+                  table: "docs",
+                  column: "doc",
+                  paths: ["$.title"],
+                  conditions: "WHERE id > 1",
+                  whereClause: "WHERE id < 3",
+                },
+              }),
+            );
+            expect(mergedWhereSelect["success"]).toBe(true);
+            expect(mergedWhereSelect["rows"]).toEqual([{ title: "MCP" }]);
+
+            const jsonbSelect = extractToolPayload(
+              await pair.client.callTool({
+                name: "sqlite_json_select",
+                arguments: {
+                  table: "docs_jsonb",
+                  column: "doc",
+                  paths: ["$.ok", "$.disabled", "$.big", "$.tag"],
+                },
+              }),
+            );
+            expect(jsonbSelect["success"]).toBe(true);
+            expect(jsonbSelect["rows"]).toEqual([
+              {
+                ok: true,
+                disabled: false,
+                big: "9007199254740993",
+                tag: "jb",
+              },
+              { ok: null, disabled: null, big: null, tag: null },
+              { ok: null, disabled: null, big: null, tag: null },
+            ]);
+
+            const jsonbQuery = extractToolPayload(
+              await pair.client.callTool({
+                name: "sqlite_json_query",
+                arguments: {
+                  table: "docs_jsonb",
+                  column: "doc",
+                  filterPaths: { "$.ok": true, "$.disabled": false },
+                  selectPaths: ["$.tag"],
+                  where: [{ column: "id", operator: "=", value: 1 }],
+                },
+              }),
+            );
+            expect(jsonbQuery["success"]).toBe(true);
+            expect(jsonbQuery["rows"]).toEqual([{ tag: "jb" }]);
 
             // 6. Nullable optional fields pass cleanly on MCP wire
             const nullableSelect = extractToolPayload(
@@ -856,6 +1161,30 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
                 args: { table: "docs", column: "doc", schema: "   " },
                 expectedCode: "VALIDATION_ERROR",
               },
+              {
+                label: "select bare WHERE clause",
+                toolName: "sqlite_json_select",
+                args: { table: "docs", column: "doc", whereClause: "WHERE" },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "query bare WHERE conditions",
+                toolName: "sqlite_json_query",
+                args: { table: "docs", column: "doc", conditions: "WHERE" },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "select blank paths string",
+                toolName: "sqlite_json_select",
+                args: { table: "docs", column: "doc", paths: "   " },
+                expectedCode: "VALIDATION_ERROR",
+              },
+              {
+                label: "query blank selectPaths string",
+                toolName: "sqlite_json_query",
+                args: { table: "docs", column: "doc", selectPaths: "" },
+                expectedCode: "VALIDATION_ERROR",
+              },
             ];
 
             for (const tc of structuredWireCases) {
@@ -873,6 +1202,9 @@ describe("sqlite_json_select & sqlite_json_query Dual-Schema & MCP Parity", () =
               );
               expect(typeof payload["recoverable"], `${tc.label} recoverable`).toBe(
                 "boolean",
+              );
+              expect(String(payload["error"] ?? "")).not.toMatch(
+                /received symbol/i,
               );
             }
 

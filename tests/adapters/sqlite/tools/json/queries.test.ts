@@ -604,13 +604,49 @@ describe("JSON Query Tools", () => {
       expect(rowidQueryRes.rows[0]).toEqual({ category: "tech", price: 200 });
     });
 
-    it("should match arrays with floats/unordered objects, 64-bit BigInts, and byte buffers in filterPaths", async () => {
+    it("should match arrays with floats/unordered objects in Direct MCP and gate 64-bit BigInts and byte buffers in filterPaths behind Code Mode", async () => {
       await adapter.executeWriteQuery(
         `INSERT INTO documents (id, data) VALUES
          (20, '{"nums": [1.0, 2], "objArr": [{"b": 2, "a": 1}], "big": 9007199254740993, "bytes": [1, 2]}')`,
       );
 
-      const arrMatch = (await tools.get("sqlite_json_query")?.({
+      const directArrMatch = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: {
+          "$.nums": [1, 2],
+          "$.objArr": [{ a: 1, b: 2 }],
+        },
+        selectPaths: '$."big", $.nums',
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(directArrMatch.success).toBe(true);
+      expect(directArrMatch.rowCount).toBe(1);
+      expect(directArrMatch.rows[0]).toEqual({
+        big: "9007199254740993",
+        nums: [1, 2],
+      });
+
+      const directBigIntReject = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: { "$.big": 9007199254740993n },
+      })) as { success: boolean; code: string };
+      expect(directBigIntReject.success).toBe(false);
+      expect(directBigIntReject.code).toBe("VALIDATION_ERROR");
+
+      const directTypedArrayReject = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: { "$.bytes": new Uint8Array([1, 2]) },
+      })) as { success: boolean; code: string };
+      expect(directTypedArrayReject.success).toBe(false);
+      expect(directTypedArrayReject.code).toBe("VALIDATION_ERROR");
+
+      const arrMatch = (await codeModeTools.get("sqlite_json_query")?.({
         table: "documents",
         column: "data",
         filterPaths: {
@@ -632,7 +668,7 @@ describe("JSON Query Tools", () => {
         nums: [1, 2],
       });
 
-      const outOfRangeBigInt = (await tools.get("sqlite_json_query")?.({
+      const outOfRangeBigInt = (await codeModeTools.get("sqlite_json_query")?.({
         table: "documents",
         column: "data",
         filterPaths: { "$.big": 9223372036854775808n },

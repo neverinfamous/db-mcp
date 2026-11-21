@@ -8,13 +8,15 @@ import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause
 import { getUniqueColumnNames } from "./helpers.js";
 import { parseJsonValue, isJsonbSupported } from "../../json-utils.js";
 import {
+  INVALID_JSON_CORE_INPUT,
+  JsonSelectCodeModeValidationSchema,
   JsonSelectOutputSchema,
-  JsonSelectPostPreprocessSchema,
   JsonSelectSchema,
   JsonSelectValidationSchema,
   unwrapCleanJsonTupleOrMap,
   type JsonSelectValidationInput,
 } from "../../schemas/json.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import { preprocessJsonSelectInput } from "../../schemas/json/select-query-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -76,40 +78,47 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
 
       try {
         if (isCodeMode) {
-          const unwrapped = unwrapCleanJsonTupleOrMap(
-            params,
-            "select",
-            unwrapJsonTupleOrMapParams,
-          );
-          if (typeof unwrapped === "symbol") {
-            input = JsonSelectValidationSchema.parse(unwrapped);
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            hasForbiddenCoreOwnKeys(params)
+          ) {
+            input = JsonSelectCodeModeValidationSchema.parse(
+              INVALID_JSON_CORE_INPUT,
+            );
           } else {
-            const pre = preprocessJsonSelectInput(unwrapped, true);
-            if (typeof pre === "symbol") {
-              input = JsonSelectValidationSchema.parse(pre);
-            } else {
-              const canResolveDotted =
-                (pre["table"] === undefined ||
-                  typeof pre["table"] === "string") &&
-                (pre["column"] === undefined ||
-                  typeof pre["column"] === "string") &&
-                (pre["schema"] === undefined ||
-                  typeof pre["schema"] === "string");
-              const resolvedParams = canResolveDotted
-                ? await resolveDottedTableColumnParam(adapter, pre, "paths")
-                : pre;
-              input = JsonSelectPostPreprocessSchema.parse(
-                preprocessJsonSelectInput(resolvedParams, true),
+            const unwrapped = unwrapCleanJsonTupleOrMap(
+              params,
+              "select",
+              unwrapJsonTupleOrMapParams,
+            );
+            if (typeof unwrapped === "symbol") {
+              input = JsonSelectCodeModeValidationSchema.parse(
+                INVALID_JSON_CORE_INPUT,
               );
+            } else {
+              const pre = preprocessJsonSelectInput(unwrapped, true);
+              if (typeof pre === "symbol") {
+                input = JsonSelectCodeModeValidationSchema.parse(
+                  INVALID_JSON_CORE_INPUT,
+                );
+              } else {
+                const canResolveDotted =
+                  (pre["table"] === undefined ||
+                    typeof pre["table"] === "string") &&
+                  (pre["column"] === undefined ||
+                    typeof pre["column"] === "string") &&
+                  (pre["schema"] === undefined ||
+                    typeof pre["schema"] === "string");
+                const resolvedParams = canResolveDotted
+                  ? await resolveDottedTableColumnParam(adapter, pre, "paths")
+                  : pre;
+                input = JsonSelectCodeModeValidationSchema.parse(resolvedParams);
+              }
             }
           }
         } else {
-          const pre = preprocessJsonSelectInput(params, false);
-          if (typeof pre === "symbol") {
-            input = JsonSelectValidationSchema.parse(pre);
-          } else {
-            input = JsonSelectPostPreprocessSchema.parse(pre);
-          }
+          input = JsonSelectValidationSchema.parse(params);
         }
       } catch (error: unknown) {
         return formatHandlerError(error);
@@ -138,6 +147,7 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           input.table,
           input.column,
+          isCodeMode,
         );
         const safeColumn = quoteSingleIdentifier(resolvedMainCol);
 
@@ -146,6 +156,7 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
           resolvedTarget,
           input.conditions,
+          isCodeMode,
         );
 
         const isValidExpr = isJsonbSupported()

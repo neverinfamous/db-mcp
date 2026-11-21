@@ -251,6 +251,7 @@ export async function resolveNormalizedConditions<
   rawTable: string,
   resolvedTarget: { table: string; safeTable: string; schema?: string },
   conditions?: T[],
+  allowSwappedSchema = true,
 ): Promise<T[] | undefined> {
   if (!conditions) return undefined;
   const resolvedColMap = new Map<string, string>();
@@ -266,6 +267,7 @@ export async function resolveNormalizedConditions<
           adapter,
           rawTable,
           cond.column,
+          allowSwappedSchema,
         );
         if (
           resolvedCondCol.toLowerCase() ===
