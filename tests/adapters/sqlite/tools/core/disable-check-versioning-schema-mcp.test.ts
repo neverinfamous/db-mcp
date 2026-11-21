@@ -46,6 +46,14 @@ import {
 import type { ToolDefinition } from "../../../../../src/types/index.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 
+function expectNoSymbolLeak(schema: z.ZodType, payload: unknown): void {
+  const parsed = schema.safeParse(payload);
+  expect(parsed.success).toBe(false);
+  if (!parsed.success) {
+    expect(parsed.error.message).not.toMatch(/received symbol/i);
+  }
+}
+
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
 ): Record<string, unknown> {
@@ -315,41 +323,83 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
       ifExists: true,
     });
 
-    // Reject unknown/collection aliases, blank tables, and dirty/non-plain inputs in both modes
+    // Reject unknown/collection aliases, blank tables, and dirty/non-plain inputs in both modes without sentinel leaks
     const dirtyArr = Object.assign(["events"], { extra: 1 });
     const dirtySet = Object.assign(new Set(["events"]), { extra: 1 });
     const dirtyMap = Object.assign(new Map([["table", "events"]]), { extra: 1 });
+    const sparseArr: unknown[] = [];
+    sparseArr[1] = "events";
     const protoPayload = JSON.parse(
       '{"__proto__":{"polluted":true},"table":"events"}',
     ) as unknown;
+    const ctorOwnObj: Record<string, unknown> = { table: "events" };
+    Object.defineProperty(ctorOwnObj, "constructor", {
+      value: "evil",
+      enumerable: true,
+    });
+    const prototypeOwnObj: Record<string, unknown> = { table: "events" };
+    Object.defineProperty(prototypeOwnObj, "prototype", {
+      value: { polluted: true },
+      enumerable: true,
+    });
+    const cyclicVer: Record<string, unknown> = { table: "events" };
+    cyclicVer["self"] = cyclicVer;
+
+    class CustomDisableInput {
+      table = "events";
+    }
 
     for (const invalidInput of [
       null,
       undefined,
       "events",
+      123n,
+      Symbol("top"),
+      () => "events",
       [],
       new Set(["events"]),
       new Date(),
+      /events/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new CustomDisableInput(),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(4),
       { table: "" },
       { table: "   " },
       { collection: "events" },
       { table: "events", bogusParam: 1 },
       { table: "events", ifExists: "maybe" },
       { table: "events", ifExists: new Date() },
+      { table: "events", ifExists: new URL("https://example.com") },
+      { table: new URL("https://example.com") },
       { table: dirtyArr },
+      { table: sparseArr },
       { table: dirtySet },
       dirtyMap,
       { [Symbol("x")]: 1, table: "events" },
       protoPayload,
+      ctorOwnObj,
+      prototypeOwnObj,
+      cyclicVer,
       Object.create(null),
     ]) {
-      expect(
-        DisableVersioningValidationSchema.safeParse(invalidInput).success,
-      ).toBe(false);
-      expect(
-        DisableVersioningCodeModeValidationSchema.safeParse(invalidInput)
-          .success,
-      ).toBe(false);
+      expectNoSymbolLeak(DisableVersioningValidationSchema, invalidInput);
+      expectNoSymbolLeak(
+        DisableVersioningCodeModeValidationSchema,
+        invalidInput,
+      );
+    }
+
+    for (const regBadDisable of [
+      { table: "events", bogusParam: 1 },
+      protoPayload,
+      ctorOwnObj,
+      prototypeOwnObj,
+      new URL("https://example.com"),
+    ]) {
+      expectNoSymbolLeak(DisableVersioningSchema, regBadDisable);
     }
   });
 
@@ -465,24 +515,69 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
         false,
       );
     }
-    expect(
-      CheckVersionSchema.safeParse({ table: ["events"], rowId: 1 }).success,
-    ).toBe(false);
-    expect(
-      CheckVersionSchema.safeParse({
-        table: "events",
-        rowId: 9007199254740993n,
-      }).success,
-    ).toBe(false);
-    expect(
-      CheckVersionSchema.safeParse({
-        table: "events",
-        idColumn: ["id"],
-        rowId: 1,
-      }).success,
-    ).toBe(false);
+    const sparseCheckArr: unknown[] = [];
+    sparseCheckArr[1] = 1;
+    const protoRegCheckObj = JSON.parse(
+      '{"__proto__":{"polluted":true},"table":"events","rowId":1}',
+    ) as unknown;
+    const ctorRegCheckObj: Record<string, unknown> = {
+      table: "events",
+      rowId: 1,
+    };
+    Object.defineProperty(ctorRegCheckObj, "constructor", {
+      value: "evil",
+      enumerable: true,
+    });
+    const prototypeRegCheckObj: Record<string, unknown> = {
+      table: "events",
+      rowId: 1,
+    };
+    Object.defineProperty(prototypeRegCheckObj, "prototype", {
+      value: { polluted: true },
+      enumerable: true,
+    });
 
-    // Code Mode retains BigInt rowId, omitted-table inference, tuples, Sets, Maps, JSON whereClause, and idempotency
+    for (const regBadCheck of [
+      { table: ["events"], rowId: 1 },
+      { table: "events", rowId: 9007199254740993n },
+      { table: "events", rowId: true },
+      { table: "events", rowId: [1] },
+      { table: "events", rowId: Symbol("secret") },
+      { table: "events", idColumn: ["id"], rowId: 1 },
+      { table: "events", conditions: '{"__proto__":{}}' },
+      { table: "events", conditions: Symbol("secret") },
+      { table: "events", conditions: sparseCheckArr },
+      {
+        table: "events",
+        conditions: [{ column: "id", operator: "IN", value: sparseCheckArr }],
+      },
+      protoRegCheckObj,
+      ctorRegCheckObj,
+      prototypeRegCheckObj,
+      new URL("https://example.com"),
+    ]) {
+      expectNoSymbolLeak(CheckVersionSchema, regBadCheck);
+    }
+
+    // Code Mode retains BigInt rowId, omitted-table inference, tuples, Sets, Maps, JSON whereClause, -0 -> 0, and idempotency
+    expect(
+      CheckVersionCodeModeValidationSchema.parse({
+        table: "events",
+        rowId: -0,
+      }),
+    ).toEqual({
+      table: "events",
+      rowId: 0,
+    });
+    expect(
+      Object.is(
+        CheckVersionCodeModeValidationSchema.parse({
+          table: "events",
+          rowId: -0,
+        }).rowId,
+        0,
+      ),
+    ).toBe(true);
     expect(
       CheckVersionCodeModeValidationSchema.parse({
         tableName: "events",
@@ -544,15 +639,38 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
       idColumn: "id",
     });
 
-    // XOR violations, invalid types, unknown keys, dirty containers in both modes
+    // XOR violations, invalid types, unknown keys, dirty containers, and sentinel-leak prevention in both modes
     const dirtySet = Object.assign(new Set(["events"]), { extra: 1 });
     const dirtyFilter = Object.assign(new Map([["id", 1]]), { extra: 1 });
     const protoFilter = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+    const cyclicCheck: Record<string, unknown> = {
+      table: "events",
+      rowId: 1,
+    };
+    cyclicCheck["conditions"] = cyclicCheck;
+
+    class CustomCheckInput {
+      table = "events";
+      rowId = 1;
+    }
 
     for (const invalidInput of [
       null,
       undefined,
       "events",
+      123n,
+      Symbol("top"),
+      () => "events",
+      [],
+      new Set(["events"]),
+      new Date(),
+      /events/,
+      new Error("boom"),
+      new URL("https://example.com"),
+      new CustomCheckInput(),
+      new Uint8Array([1, 2]),
+      new Int32Array([1, 2]),
+      new ArrayBuffer(4),
       { table: "events" },
       { table: "events", conditions: {} },
       { table: "events", conditions: [] },
@@ -564,22 +682,34 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
       { table: "events", rowId: Number.POSITIVE_INFINITY },
       { table: "events", rowId: [1] },
       { table: "events", rowId: true },
+      { table: "events", rowId: Symbol("secret") },
+      { table: "events", rowId: new URL("https://example.com") },
+      { table: "events", rowId: sparseCheckArr },
       { table: "events", rowId: 1, idColumn: "   " },
       { collection: "events", rowId: 1 },
       { table: "events", rowId: 1, bogusParam: 1 },
       { table: "events", rowId: new Date() },
       { table: dirtySet, rowId: 1 },
+      { table: sparseCheckArr, rowId: 1 },
+      { table: new URL("https://example.com"), rowId: 1 },
       { table: "events", condition: new Date() },
+      { table: "events", where: /bad/ },
+      { table: "events", filter: '{"__proto__":{}}' },
       { table: "events", conditions: dirtyFilter },
       { table: "events", conditions: protoFilter },
+      { table: "events", conditions: sparseCheckArr },
+      {
+        table: "events",
+        conditions: [{ column: "id", operator: "IN", value: sparseCheckArr }],
+      },
       { [Symbol("x")]: 1, table: "events", rowId: 1 },
+      protoRegCheckObj,
+      ctorRegCheckObj,
+      prototypeRegCheckObj,
+      cyclicCheck,
     ]) {
-      expect(CheckVersionValidationSchema.safeParse(invalidInput).success).toBe(
-        false,
-      );
-      expect(
-        CheckVersionCodeModeValidationSchema.safeParse(invalidInput).success,
-      ).toBe(false);
+      expectNoSymbolLeak(CheckVersionValidationSchema, invalidInput);
+      expectNoSymbolLeak(CheckVersionCodeModeValidationSchema, invalidInput);
     }
   });
 });
@@ -636,6 +766,15 @@ for (const backend of ["native", "wasm"] as const) {
       `);
       await adapter.executeWriteQuery(`
         INSERT INTO kv_items (k, v) VALUES ('k1', 'one')
+      `);
+      await adapter.executeWriteQuery(`
+        CREATE TABLE strict_items (
+          id INTEGER PRIMARY KEY,
+          name TEXT
+        ) STRICT
+      `);
+      await adapter.executeWriteQuery(`
+        INSERT INTO strict_items (id, name) VALUES (1, 'strict_one')
       `);
       await adapter.executeWriteQuery(`
         CREATE VIEW items_view AS SELECT id, name FROM items
@@ -735,19 +874,35 @@ for (const backend of ["native", "wasm"] as const) {
         code: "VALIDATION_ERROR",
       });
 
-      // Code Mode containers and scalar boolean coercions rejected at MCP boundary
+      // Code Mode containers, scalar coercions, and dirty inputs rejected at MCP boundary without sentinel leaks
       for (const [toolName, cmArgs] of [
         ["sqlite_disable_versioning", { table: ["items"] }],
         ["sqlite_disable_versioning", { table: "items", ifExists: "yes" }],
         ["sqlite_check_version", { table: ["items"], rowId: 1 }],
         ["sqlite_check_version", { table: "items", idColumn: ["id"], rowId: 1 }],
+        ["sqlite_check_version", { table: "items", rowId: true }],
+        ["sqlite_check_version", { table: "items", rowId: [1] }],
+        ["sqlite_check_version", { table: "items", conditions: '{"__proto__":{}}' }],
       ] as const) {
         const cmRejected = await client.callTool({
           name: toolName,
           arguments: cmArgs,
         });
         expect(cmRejected.isError).toBe(true);
+        expect(JSON.stringify(cmRejected)).not.toMatch(/received symbol/i);
       }
+
+      const checkProtoFilter = await callMcp("sqlite_check_version", {
+        table: "items",
+        filter: '{"__proto__":{}}',
+      });
+      expect(CheckVersionOutputSchema.parse(checkProtoFilter)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+      expect(JSON.stringify(checkProtoFilter)).not.toMatch(/received symbol/i);
     });
 
     it("executes sqlite_disable_versioning happy paths, aliases, system guards, and domain errors over MCP", async () => {
@@ -782,8 +937,8 @@ for (const backend of ["native", "wasm"] as const) {
         sql: "",
       });
 
-      // Enable then disable on standard, dotted, and WITHOUT ROWID tables
-      for (const tbl of ["items", "dot.test", "kv_items"]) {
+      // Enable then disable on standard, dotted, WITHOUT ROWID, and STRICT tables
+      for (const tbl of ["items", "dot.test", "kv_items", "strict_items"]) {
         const en = await callMcp("sqlite_enable_versioning", { table: tbl });
         expect(en["success"]).toBe(true);
       }
@@ -844,6 +999,13 @@ for (const backend of ["native", "wasm"] as const) {
         success: true,
       });
 
+      const disStrict = await callMcp("sqlite_disable_versioning", {
+        table: "strict_items",
+      });
+      expect(DisableVersioningOutputSchema.parse(disStrict)).toMatchObject({
+        success: true,
+      });
+
       // Reject system tables (SQLite + SpatiaLite even with ifExists), views, virtual/shadow tables
       for (const sysTbl of [
         "sqlite_master",
@@ -893,10 +1055,19 @@ for (const backend of ["native", "wasm"] as const) {
         throw new Error("Test setup not initialized");
       }
 
-      for (const tbl of ["items", "dot.test", "kv_items"]) {
+      for (const tbl of ["items", "dot.test", "kv_items", "strict_items"]) {
         const en = await callMcp("sqlite_enable_versioning", { table: tbl });
         expect(en["success"]).toBe(true);
       }
+
+      expect(
+        CheckVersionOutputSchema.parse(
+          await callMcp("sqlite_check_version", {
+            table: "strict_items",
+            rowId: 1,
+          }),
+        ),
+      ).toMatchObject({ success: true, version: 1 });
 
       expect(
         CheckVersionOutputSchema.parse(
@@ -1084,7 +1255,7 @@ for (const backend of ["native", "wasm"] as const) {
         expect(res.success).toBe(false);
       }
 
-      // Direct handler hardening checks
+      // Direct & Code Mode handler hardening checks (zero "received symbol" leaks)
       const disableHandler = toolDefs.get("sqlite_disable_versioning")?.handler;
       const checkHandler = toolDefs.get("sqlite_check_version")?.handler;
       expect(disableHandler).toBeDefined();
@@ -1095,28 +1266,96 @@ for (const backend of ["native", "wasm"] as const) {
         requestId: "test-req",
         scopes: ["read", "write", "admin"],
       } as never;
+      const cmCtx = {
+        timestamp: new Date(),
+        requestId: "test-cm-req",
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never;
+
+      const sparseHandlerArr: unknown[] = [];
+      sparseHandlerArr[1] = "items";
+      const ctorHandlerOwn: Record<string, unknown> = {
+        table: "items",
+        rowId: 1,
+      };
+      Object.defineProperty(ctorHandlerOwn, "constructor", {
+        value: "evil",
+        enumerable: true,
+      });
+      const prototypeHandlerOwn: Record<string, unknown> = {
+        table: "items",
+        rowId: 1,
+      };
+      Object.defineProperty(prototypeHandlerOwn, "prototype", {
+        value: { polluted: true },
+        enumerable: true,
+      });
+      const protoHandlerObj = JSON.parse(
+        '{"__proto__":{"polluted":true},"table":"items","rowId":1}',
+      ) as unknown;
 
       for (const badRaw of [
+        null,
+        undefined,
+        new Date(),
+        new URL("https://example.com"),
+        new Int32Array([1, 2]),
+        new Set(["items"]),
+        { [Symbol("x")]: 1, table: "items", rowId: 1 },
+        protoHandlerObj,
+        ctorHandlerOwn,
+        prototypeHandlerOwn,
         { collection: "items", rowId: 1 },
+        { table: sparseHandlerArr, rowId: 1 },
         { table: Object.assign(["main", "items"], { extra: 1 }), rowId: 1 },
         { table: Object.assign(new Set(["items"]), { extra: 1 }), rowId: 1 },
         { table: "items", rowId: 1, bogusParam: 1 },
-        new Date(),
       ]) {
-        const chkErr = (await checkHandler?.(badRaw, ctx)) as Record<
-          string,
-          unknown
-        >;
-        expect(chkErr["success"]).toBe(false);
-        expect(chkErr["code"]).toBe("VALIDATION_ERROR");
+        for (const activeCtx of [ctx, cmCtx]) {
+          const chkErr = (await checkHandler?.(badRaw, activeCtx)) as Record<
+            string,
+            unknown
+          >;
+          expect(chkErr["success"]).toBe(false);
+          expect(chkErr["code"]).toBe("VALIDATION_ERROR");
+          expect(chkErr["category"]).toBe("validation");
+          expect(chkErr["recoverable"]).toBe(false);
+          expect(JSON.stringify(chkErr)).not.toMatch(/received symbol/i);
 
-        const disErr = (await disableHandler?.(badRaw, ctx)) as Record<
-          string,
-          unknown
-        >;
-        expect(disErr["success"]).toBe(false);
-        expect(disErr["code"]).toBe("VALIDATION_ERROR");
-        expect(disErr["sql"]).toBe("");
+          const disErr = (await disableHandler?.(badRaw, activeCtx)) as Record<
+            string,
+            unknown
+          >;
+          expect(disErr["success"]).toBe(false);
+          expect(disErr["code"]).toBe("VALIDATION_ERROR");
+          expect(disErr["category"]).toBe("validation");
+          expect(disErr["recoverable"]).toBe(false);
+          expect(disErr["sql"]).toBe("");
+          expect(JSON.stringify(disErr)).not.toMatch(/received symbol/i);
+        }
+      }
+
+      for (const badCheckOnly of [
+        { table: "items", filter: '{"__proto__":{}}' },
+        { table: "items", conditions: new Date() },
+        {
+          table: "items",
+          conditions: [{ column: "id", operator: "IN", value: sparseHandlerArr }],
+        },
+        { table: "items", where: /bad/ },
+      ]) {
+        for (const activeCtx of [ctx, cmCtx]) {
+          const chkOnlyErr = (await checkHandler?.(
+            badCheckOnly,
+            activeCtx,
+          )) as Record<string, unknown>;
+          expect(chkOnlyErr["success"]).toBe(false);
+          expect(chkOnlyErr["code"]).toBe("VALIDATION_ERROR");
+          expect(chkOnlyErr["category"]).toBe("validation");
+          expect(chkOnlyErr["recoverable"]).toBe(false);
+          expect(JSON.stringify(chkOnlyErr)).not.toMatch(/received symbol/i);
+        }
       }
 
       const disCollectionErr = (await disableHandler?.(

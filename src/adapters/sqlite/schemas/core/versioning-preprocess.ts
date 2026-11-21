@@ -204,6 +204,11 @@ const finalizeRowTargetVersioningInput = (
       Reflect.deleteProperty(safe, "rowId");
     } else if (isDisallowedValueObject(safe["rowId"])) {
       return false;
+    } else if (
+      typeof safe["rowId"] === "number" &&
+      Object.is(safe["rowId"], -0)
+    ) {
+      safe["rowId"] = 0;
     }
   }
 

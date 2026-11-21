@@ -9,7 +9,6 @@
  * while resolving documented registration aliases literally.
  */
 
-import { INVALID_CORE_CONVENIENCE_INPUT } from "./convenience-preprocess.js";
 import {
   CHECK_VERSION_ALIAS_MAP,
   CONDITIONAL_UPDATE_ALIAS_MAP,
@@ -91,7 +90,7 @@ const CONDITIONAL_UPDATE_DIRECT_ALIAS_MAP = buildDirectAliasMap(
   CONDITIONAL_UPDATE_ALIAS_MAP,
 );
 
-/** Direct MCP registration preprocessor for `rowId` (`null` -> `undefined`, `-0` -> `0`, rejects BigInt/containers). */
+/** Direct MCP registration preprocessor for `rowId` (`null` -> `undefined`, `-0` -> `0`, never emits sentinels). */
 export const coerceDirectOptionalRowId = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
@@ -99,10 +98,10 @@ export const coerceDirectOptionalRowId = (val: unknown): unknown => {
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
   }
-  if (typeof val === "string") {
-    return val;
+  if (typeof val === "symbol") {
+    return false;
   }
-  return INVALID_CORE_CONVENIENCE_INPUT;
+  return val;
 };
 
 /** Direct MCP preprocessor for `sqlite_disable_versioning`. */

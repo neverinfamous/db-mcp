@@ -10,9 +10,11 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { OptionalWhereConditionsSchema } from "../where.js";
 import { RowRecordSchema } from "../common.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { INVALID_CORE_CONVENIENCE_INPUT } from "./convenience-preprocess.js";
 import {
   DirectOptionalSchemaField,
   directConvenienceFilterFields,
@@ -84,9 +86,11 @@ export const DisableVersioningDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_disable_versioning`. */
-export const DisableVersioningValidationSchema = z.preprocess(
+export const DisableVersioningValidationSchema = buildValidatedPreprocessSchema(
   preprocessDisableVersioningDirectInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   DisableVersioningDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid disable_versioning parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_disable_versioning`. */
@@ -110,10 +114,13 @@ export const DisableVersioningPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_disable_versioning` with alias/container preprocessing. */
-export const DisableVersioningCodeModeValidationSchema = z.preprocess(
-  preprocessDisableVersioningInput,
-  DisableVersioningPostPreprocessSchema,
-);
+export const DisableVersioningCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessDisableVersioningInput,
+    INVALID_CORE_CONVENIENCE_INPUT,
+    DisableVersioningPostPreprocessSchema,
+    "Invalid parameters: expected a clean plain object with valid disable_versioning parameters",
+  );
 
 /** Validated `sqlite_disable_versioning` input shape. */
 export type DisableVersioningInput = z.infer<
@@ -249,9 +256,11 @@ export const CheckVersionDirectPostPreprocessSchema = z
   });
 
 /** Direct MCP handler-side validation schema for `sqlite_check_version`. */
-export const CheckVersionValidationSchema = z.preprocess(
+export const CheckVersionValidationSchema = buildValidatedPreprocessSchema(
   preprocessCheckVersionDirectInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   CheckVersionDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid check_version parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_check_version`. */
@@ -266,10 +275,13 @@ export const CheckVersionPostPreprocessSchema = z
   });
 
 /** Code Mode handler-side validation schema for `sqlite_check_version` with alias/container preprocessing. */
-export const CheckVersionCodeModeValidationSchema = z.preprocess(
-  preprocessCheckVersionInput,
-  CheckVersionPostPreprocessSchema,
-);
+export const CheckVersionCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessCheckVersionInput,
+    INVALID_CORE_CONVENIENCE_INPUT,
+    CheckVersionPostPreprocessSchema,
+    "Invalid parameters: expected a clean plain object with valid check_version parameters",
+  );
 
 /** Validated `sqlite_check_version` input shape. */
 export type CheckVersionInput = z.infer<typeof CheckVersionPostPreprocessSchema>;
