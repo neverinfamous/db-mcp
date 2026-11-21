@@ -495,5 +495,146 @@ describe("Part 8 Dual-Schema Validation & Direct vs Code Mode Separation", () =>
       expect(ftsCodeModeSwapped["success"]).toBe(true);
       expect(ftsCodeModeSwapped["tableName"]).toBe("cm_swapped_fts");
     });
+
+    it("never leaks 'received symbol' on sentinel rejections and rejects blank canonical overrides, cycles, sparse arrays, extra container props, and own constructor/prototype keys", async () => {
+      const testAdapter = getAdapter();
+      const sentimentDef = createTextSentimentTool(testAdapter);
+      const ftsCreateDef = createFtsCreateTool(testAdapter);
+      const directCtx = makeDirectCtx("part8-hygiene-direct");
+      const cmCtx = { ...makeDirectCtx("part8-hygiene-cm"), isCodeMode: true };
+
+      // 1. Direct MCP rejects blank canonical overrides without falling back to aliases
+      const sentimentBlankCases: Record<string, unknown>[] = [
+        { table: "   ", tableName: "articles", column: "body" },
+        { table: "articles", column: "", col: "body" },
+        { table: "articles", column: "body", schema: "   ", db: "main" },
+      ];
+      for (const args of sentimentBlankCases) {
+        const res = (await sentimentDef.handler(args, directCtx)) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"], JSON.stringify({ args, res })).toBe(false);
+        expect(res["category"]).toBe("validation");
+      }
+
+      const ftsBlankCases: Record<string, unknown>[] = [
+        { tableName: "   ", ftsTable: "blank_fts", columns: ["title"] },
+        { tableName: "blank_cols_fts", columns: "   ", cols: ["title"] },
+        {
+          tableName: "blank_src_fts",
+          sourceTable: "   ",
+          source: "articles",
+          columns: ["title"],
+        },
+        {
+          tableName: "blank_schema_fts",
+          schema: "   ",
+          database: "main",
+          columns: ["title"],
+        },
+      ];
+      for (const args of ftsBlankCases) {
+        const res = (await ftsCreateDef.handler(args, directCtx)) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"], JSON.stringify({ args, res })).toBe(false);
+        expect(res["category"]).toBe("validation");
+      }
+
+      // 2. Dirty inputs never leak 'received symbol' in either Direct MCP or Code Mode
+      const cyclicSentiment: Record<string, unknown> = {
+        table: "articles",
+        column: "body",
+      };
+      cyclicSentiment["conditions"] = cyclicSentiment;
+
+      const sparseArr: unknown[] = [];
+      sparseArr[2] = "title";
+
+      const pollutedTyped = new Uint32Array([2, 3]);
+      Object.defineProperty(pollutedTyped, "extra", {
+        value: 1,
+        enumerable: true,
+      });
+
+      const ownCtor = Object.defineProperty(
+        { text: "great" },
+        "constructor",
+        { value: "evil", enumerable: true },
+      );
+      const ownProtoKey = Object.defineProperty(
+        { text: "great" },
+        "prototype",
+        { value: "evil", enumerable: true },
+      );
+
+      const dirtySet = new Set(["title"]);
+      Object.defineProperty(dirtySet, "extra", { value: 1, enumerable: true });
+
+      const dirtyMap = new Map<string, unknown>([
+        ["tableName", "dirty_fts"],
+        ["columns", ["title"]],
+      ]);
+      Object.defineProperty(dirtyMap, "extra", { value: 1, enumerable: true });
+
+      const mapWithForbiddenKey = new Map<string, unknown>([
+        ["tableName", "dirty_map_fts"],
+        ["columns", ["title"]],
+        ["constructor", "evil"],
+      ]);
+
+      const sentimentDirtyPayloads: unknown[] = [
+        new Date(),
+        Symbol("bad"),
+        cyclicSentiment,
+        { table: "articles", column: "body", conditions: sparseArr },
+        ownCtor,
+        ownProtoKey,
+        dirtyMap,
+      ];
+      for (const payload of sentimentDirtyPayloads) {
+        for (const ctx of [directCtx, cmCtx]) {
+          const res = (await sentimentDef.handler(payload, ctx)) as Record<
+            string,
+            unknown
+          >;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+        }
+      }
+
+      const cyclicFts: Record<string, unknown> = {
+        tableName: "cyclic_fts",
+        columns: ["title"],
+      };
+      cyclicFts["extra"] = cyclicFts;
+
+      const ftsDirtyPayloads: unknown[] = [
+        new Date(),
+        Symbol("bad"),
+        cyclicFts,
+        { tableName: "sparse_fts", columns: sparseArr },
+        { tableName: "typed_fts", columns: ["title"], prefix: pollutedTyped },
+        { tableName: "set_fts", columns: dirtySet },
+        ownCtor,
+        ownProtoKey,
+        dirtyMap,
+        mapWithForbiddenKey,
+      ];
+      for (const payload of ftsDirtyPayloads) {
+        for (const ctx of [directCtx, cmCtx]) {
+          const res = (await ftsCreateDef.handler(payload, ctx)) as Record<
+            string,
+            unknown
+          >;
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+        }
+      }
+    });
   });
 });

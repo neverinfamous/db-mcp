@@ -71,8 +71,6 @@ const SENTIMENT_DIRECT_ALIAS_MAP: Readonly<Record<string, string>> = {
   where_clause: "whereClause",
 };
 
-const SENTIMENT_EMPTY_FALLBACK_KEYS = new Set(["table", "column", "schema"]);
-
 const SENTIMENT_DIRECT_OPTIONAL_KEYS = [
   "table",
   "column",
@@ -100,14 +98,7 @@ function resolveSentimentDirectAliases(obj: Record<string, unknown>): void {
       aliasVal = aliasVal[0];
     }
     const canonVal = obj[canonicalKey];
-    const isCanonMissing =
-      canonVal === undefined ||
-      canonVal === null ||
-      (SENTIMENT_EMPTY_FALLBACK_KEYS.has(canonicalKey) &&
-        typeof canonVal === "string" &&
-        canonVal.trim() === "" &&
-        typeof aliasVal === "string" &&
-        aliasVal.trim() !== "");
+    const isCanonMissing = canonVal === undefined || canonVal === null;
     if (isCanonMissing && aliasVal !== undefined && aliasVal !== null) {
       obj[canonicalKey] = aliasVal;
     }

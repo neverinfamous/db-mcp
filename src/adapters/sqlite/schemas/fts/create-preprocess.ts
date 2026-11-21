@@ -6,7 +6,15 @@
  * before strict post-preprocess validation.
  */
 
-import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
+import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import {
+  FORBIDDEN_CORE_OWN_KEYS,
+  hasForbiddenCoreOwnKeys,
+} from "../core/queries-direct-preprocess.js";
 import { isNonPlainObject } from "../schema/tables-preprocess.js";
 import {
   isMapInstance,
@@ -15,7 +23,6 @@ import {
 } from "../text/regex-codemode-helpers.js";
 import { copySafeOwnRegexProps } from "../text/regex-direct-preprocess.js";
 import { isTrailingOptionsObject } from "../text/replace-trim-codemode-helpers.js";
-import { hasOwnProtoOrSymbols } from "../text/search-advanced-hybrid-codemode-helpers.js";
 import {
   FTS_CREATE_OPTIONAL_NULLABLE_KEYS,
   INVALID_FTS_CREATE_INPUT,
@@ -69,49 +76,78 @@ function isAllowedPrefixTypedArray(val: unknown): boolean {
 function hasInvalidFtsCreateValue(
   val: unknown,
   inPrefixSlot = false,
-  seen = new Set<unknown>(),
+  seen = new WeakSet(),
 ): boolean {
   if (val === null || val === undefined) return false;
   if (typeof val === "symbol" || typeof val === "function") return true;
   if (typeof val !== "object") return false;
-  if (seen.has(val)) return false;
-  seen.add(val);
-  if (hasOwnProtoOrSymbols(val)) return true;
+  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) return true;
 
   if (inPrefixSlot && isAllowedPrefixTypedArray(val)) {
-    return false;
+    return hasExtraContainerProperties(val, true);
   }
   if (isMapInstance(val)) {
-    for (const [k, v] of val.entries()) {
-      if (
-        typeof k === "symbol" ||
-        typeof k === "function" ||
-        (typeof k === "object" && k !== null) ||
-        k === "__proto__" ||
-        hasInvalidFtsCreateValue(v, String(k) === "prefix", seen)
-      ) {
-        return true;
+    if (hasExtraContainerProperties(val, false)) return true;
+    seen.add(val);
+    try {
+      for (const [k, v] of val.entries()) {
+        if (
+          typeof k === "symbol" ||
+          typeof k === "function" ||
+          (typeof k === "object" && k !== null) ||
+          FORBIDDEN_CORE_OWN_KEYS.has(String(k)) ||
+          hasInvalidFtsCreateValue(v, String(k) === "prefix", seen)
+        ) {
+          return true;
+        }
       }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (isSetInstance(val)) {
-    for (const item of val) {
-      if (hasInvalidFtsCreateValue(item, inPrefixSlot, seen)) return true;
+    if (hasExtraContainerProperties(val, false)) return true;
+    seen.add(val);
+    try {
+      for (const item of val) {
+        if (hasInvalidFtsCreateValue(item, inPrefixSlot, seen)) return true;
+      }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   if (Array.isArray(val)) {
-    return val.some((item) => hasInvalidFtsCreateValue(item, inPrefixSlot, seen));
+    if (hasExtraContainerProperties(val, true)) return true;
+    seen.add(val);
+    try {
+      for (let i = 0; i < val.length; i++) {
+        if (
+          !Object.hasOwn(val, String(i)) ||
+          hasInvalidFtsCreateValue(val[i], inPrefixSlot, seen)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      seen.delete(val);
+    }
   }
   if (isNonPlainObject(val)) {
     return true;
   }
   if (isRecord(val)) {
-    for (const [k, v] of Object.entries(val)) {
-      if (hasInvalidFtsCreateValue(v, k === "prefix", seen)) return true;
+    seen.add(val);
+    try {
+      for (const [k, v] of Object.entries(val)) {
+        if (hasInvalidFtsCreateValue(v, k === "prefix", seen)) return true;
+      }
+      return false;
+    } finally {
+      seen.delete(val);
     }
-    return false;
   }
   return false;
 }

@@ -3,6 +3,7 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   DirectRegBooleanOptional,
   DirectRegStringOptional,
@@ -198,15 +199,18 @@ export const TextSentimentPostPreprocessSchema = z
   .refine(sentimentModeRefine, SENTIMENT_MODE_ERROR);
 
 /** Direct MCP handler validation schema for `sqlite_text_sentiment`. */
-export const TextSentimentValidationSchema = z.preprocess(
+export const TextSentimentValidationSchema = buildValidatedPreprocessSchema(
   preprocessSentimentDirectParams,
+  INVALID_SENTIMENT_INPUT,
   TextSentimentDirectPostPreprocessSchema,
 );
 
 /** Code Mode handler validation schema for `sqlite_text_sentiment`. */
-export const TextSentimentCodeModeValidationSchema = z.preprocess(
-  preprocessSentimentToolInput,
-  TextSentimentPostPreprocessSchema,
-);
+export const TextSentimentCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessSentimentToolInput,
+    INVALID_SENTIMENT_INPUT,
+    TextSentimentPostPreprocessSchema,
+  );
 
 export type TextSentimentInput = z.infer<typeof TextSentimentPostPreprocessSchema>;

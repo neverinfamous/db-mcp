@@ -303,13 +303,36 @@ describe("FTS Tools", () => {
         expect(res["code"]).toBe("VALIDATION_ERROR");
       }
 
-      const dotFts = (await tools.get("sqlite_fts_create")?.({
+      // Direct MCP rejects blank canonical tableName (no fallback to table alias)
+      const directBlankDotFts = (await tools.get("sqlite_fts_create")?.({
         tableName: "",
         table: "  dot.fts  ",
         source: "  dot.src  ",
         cols: "dot.src.dot.col",
         triggers: true,
       })) as Record<string, unknown>;
+      expect(directBlankDotFts["success"]).toBe(false);
+      expect(directBlankDotFts["code"]).toBe("VALIDATION_ERROR");
+
+      // Code Mode retains empty canonical + valid alias fallback
+      const rawFtsCreate = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_fts_create");
+      expect(rawFtsCreate).toBeDefined();
+      const dotFts = (await rawFtsCreate?.handler(
+        {
+          tableName: "",
+          table: "  dot.fts  ",
+          source: "  dot.src  ",
+          cols: "dot.src.dot.col",
+          triggers: true,
+        },
+        {
+          timestamp: new Date(),
+          requestId: "test-cm-dot-fts",
+          isCodeMode: true,
+        },
+      )) as Record<string, unknown>;
       expect(dotFts["success"]).toBe(true);
 
       await adapter.executeWriteQuery(

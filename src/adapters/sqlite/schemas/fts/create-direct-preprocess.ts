@@ -89,34 +89,12 @@ const FTS_DIRECT_ALIAS_ENTRIES: readonly (readonly [string, string])[] = [
   ["triggers", "createTriggers"],
 ];
 
-const FTS_EMPTY_FALLBACK_KEYS = new Set<string>([
-  "tableName",
-  "schema",
-  "sourceTable",
-  "contentTable",
-  "tokenizer",
-  "detail",
-]);
-
 function resolveFtsDirectAliases(obj: Record<string, unknown>): void {
   for (const [aliasKey, canonicalKey] of FTS_DIRECT_ALIAS_ENTRIES) {
     if (!(aliasKey in obj)) continue;
     const aliasVal = obj[aliasKey];
     const canonVal = obj[canonicalKey];
-    const isCanonMissing =
-      canonVal === undefined ||
-      canonVal === null ||
-      (FTS_EMPTY_FALLBACK_KEYS.has(canonicalKey) &&
-        typeof canonVal === "string" &&
-        canonVal.trim() === "" &&
-        typeof aliasVal === "string" &&
-        aliasVal.trim() !== "") ||
-      (canonicalKey === "columns" &&
-        typeof canonVal === "string" &&
-        canonVal.trim() === "" &&
-        aliasVal !== undefined &&
-        aliasVal !== null &&
-        !(typeof aliasVal === "string" && aliasVal.trim() === ""));
+    const isCanonMissing = canonVal === undefined || canonVal === null;
     if (isCanonMissing && aliasVal !== undefined && aliasVal !== null) {
       obj[canonicalKey] = aliasVal;
     }

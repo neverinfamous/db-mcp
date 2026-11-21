@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { nullToUndefined } from "../text/search-helpers.js";
 import {
   FTS_CREATE_OPTIONAL_NULLABLE_KEYS,
@@ -280,14 +281,16 @@ export const FtsCreatePostPreprocessSchema = z
   .refine(ftsCreateTableNameRefine, FTS_CREATE_TABLE_NAME_ERROR);
 
 /** Direct MCP handler validation schema for `sqlite_fts_create`. */
-export const FtsCreateValidationSchema = z.preprocess(
+export const FtsCreateValidationSchema = buildValidatedPreprocessSchema(
   preprocessFtsCreateDirectParams,
+  INVALID_FTS_CREATE_INPUT,
   FtsCreateDirectPostPreprocessSchema,
 );
 
 /** Code Mode handler validation schema for `sqlite_fts_create`. */
-export const FtsCreateCodeModeValidationSchema = z.preprocess(
+export const FtsCreateCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessFtsCreateInput,
+  INVALID_FTS_CREATE_INPUT,
   FtsCreatePostPreprocessSchema,
 );
 

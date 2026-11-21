@@ -448,7 +448,8 @@ describe("Text Sentiment Tool", () => {
         expect.arrayContaining(["hate", "bad"]),
       );
 
-      const aliasRes = (await sentimentTool({
+      // Direct MCP rejects blank canonical overrides (no fallback to aliases)
+      const directBlankCanonicalRes = (await sentimentTool({
         table: "",
         tableName: "  feedback  ",
         column: "   ",
@@ -456,6 +457,25 @@ describe("Text Sentiment Tool", () => {
         maxRows: 1,
         skip: 1,
       })) as Record<string, unknown>;
+      expect(directBlankCanonicalRes["success"]).toBe(false);
+      expect(directBlankCanonicalRes["code"]).toBe("VALIDATION_ERROR");
+
+      // Code Mode retains empty canonical + valid alias fallback
+      const rawSentimentDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_text_sentiment");
+      expect(rawSentimentDef).toBeDefined();
+      const aliasRes = (await rawSentimentDef?.handler(
+        {
+          table: "",
+          tableName: "  feedback  ",
+          column: "   ",
+          col: "  msg  ",
+          maxRows: 1,
+          skip: 1,
+        },
+        { scopes: ["read", "write", "admin"], isCodeMode: true } as never,
+      )) as Record<string, unknown>;
       expect(aliasRes["success"]).toBe(true);
       expect(aliasRes["rowCount"]).toBe(1);
 
