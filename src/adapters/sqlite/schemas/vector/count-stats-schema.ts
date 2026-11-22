@@ -16,34 +16,19 @@ import {
   VectorConditionsFieldSchema,
   VectorWhereFieldSchema,
 } from "./helpers-where.js";
+import { coerceDirectOptionalInt } from "./direct-strict-guards.js";
+import {
+  VECTOR_COUNT_ALIASES,
+  VECTOR_STATS_ALIASES,
+  VectorCountDirectValidationSchema,
+  VectorStatsDirectValidationSchema,
+} from "./direct-count-stats.js";
 
-export const VECTOR_COUNT_ALIASES: Record<string, string> = {
-  tableName: "table",
-  table_name: "table",
-  name: "table",
-  tbl: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  vectorCol: "vectorColumn",
-  vector_column: "vectorColumn",
-  vecCol: "vectorColumn",
-  vec_col: "vectorColumn",
-  embeddingColumn: "vectorColumn",
-  embedding_column: "vectorColumn",
-  embeddingCol: "vectorColumn",
-  embedding_col: "vectorColumn",
-  vecColumn: "vectorColumn",
-  vec_column: "vectorColumn",
-  column: "vectorColumn",
-  col: "vectorColumn",
-  dims: "dimensions",
-  dimension: "dimensions",
-  dim: "dimensions",
-  condition: "conditions",
-  filter: "conditions",
-  where: "whereClause",
-  where_clause: "whereClause",
+export {
+  VECTOR_COUNT_ALIASES,
+  VECTOR_STATS_ALIASES,
+  VectorCountDirectValidationSchema,
+  VectorStatsDirectValidationSchema,
 };
 
 const COUNT_ALLOWED_BINARY_KEYS = new Set([
@@ -54,7 +39,7 @@ const COUNT_ALLOWED_BINARY_KEYS = new Set([
 ]);
 
 const NullableOptionalDimensions = z.preprocess(
-  coerceNumber,
+  coerceDirectOptionalInt,
   z.number().int().min(1).optional(),
 );
 
@@ -143,64 +128,23 @@ export const VectorCountPostPreprocessSchema = z
   })
   .strict();
 
-function createVectorCountValidationSchema(
-  isCodeMode: boolean,
-): z.ZodType<z.infer<typeof VectorCountPostPreprocessSchema>> {
-  return buildValidatedPreprocessSchema(
-    (val) =>
-      preprocessStrictVectorWhereParams(val, {
-        aliasMap: VECTOR_COUNT_ALIASES,
-        methodName: "count",
-        allowedBinaryKeys: COUNT_ALLOWED_BINARY_KEYS,
-        isCodeMode,
-      }),
-    INVALID_VECTOR_INPUT,
-    VectorCountPostPreprocessSchema,
-  );
-}
-
-export const VectorCountValidationSchema =
-  createVectorCountValidationSchema(true);
-
-export const VectorCountDirectValidationSchema =
-  createVectorCountValidationSchema(false);
-
-export const VECTOR_STATS_ALIASES: Record<string, string> = {
-  tableName: "table",
-  table_name: "table",
-  name: "table",
-  tbl: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  vectorCol: "vectorColumn",
-  vector_column: "vectorColumn",
-  vecCol: "vectorColumn",
-  vec_col: "vectorColumn",
-  embeddingColumn: "vectorColumn",
-  embedding_column: "vectorColumn",
-  embeddingCol: "vectorColumn",
-  embedding_col: "vectorColumn",
-  vecColumn: "vectorColumn",
-  vec_column: "vectorColumn",
-  column: "vectorColumn",
-  col: "vectorColumn",
-  sample: "sampleSize",
-  sample_size: "sampleSize",
-  limit: "sampleSize",
-  maxRows: "sampleSize",
-  max_rows: "sampleSize",
-  condition: "conditions",
-  filter: "conditions",
-  where: "whereClause",
-  where_clause: "whereClause",
-};
+export const VectorCountValidationSchema = buildValidatedPreprocessSchema(
+  (val) =>
+    preprocessStrictVectorWhereParams(val, {
+      aliasMap: VECTOR_COUNT_ALIASES,
+      methodName: "count",
+      allowedBinaryKeys: COUNT_ALLOWED_BINARY_KEYS,
+      isCodeMode: true,
+    }),
+  INVALID_VECTOR_INPUT,
+  VectorCountPostPreprocessSchema,
+);
 
 // [INVARIANT] Stats parameters have no vector/BLOB inputs; reject TypedArrays/Buffers on every field.
 const STATS_ALLOWED_BINARY_KEYS = new Set<string>();
 
 const NullableOptionalSampleSize = z.preprocess(
-  coerceNumber,
+  coerceDirectOptionalInt,
   z.number().int().min(1).max(100000).optional(),
 );
 
@@ -291,27 +235,17 @@ export const VectorStatsPostPreprocessSchema = z
   })
   .strict();
 
-function createVectorStatsValidationSchema(
-  isCodeMode: boolean,
-): z.ZodType<z.infer<typeof VectorStatsPostPreprocessSchema>> {
-  return buildValidatedPreprocessSchema(
-    (val) =>
-      preprocessStrictVectorWhereParams(val, {
-        aliasMap: VECTOR_STATS_ALIASES,
-        methodName: "stats",
-        allowedBinaryKeys: STATS_ALLOWED_BINARY_KEYS,
-        isCodeMode,
-      }),
-    INVALID_VECTOR_INPUT,
-    VectorStatsPostPreprocessSchema,
-  );
-}
-
-export const VectorStatsValidationSchema =
-  createVectorStatsValidationSchema(true);
-
-export const VectorStatsDirectValidationSchema =
-  createVectorStatsValidationSchema(false);
+export const VectorStatsValidationSchema = buildValidatedPreprocessSchema(
+  (val) =>
+    preprocessStrictVectorWhereParams(val, {
+      aliasMap: VECTOR_STATS_ALIASES,
+      methodName: "stats",
+      allowedBinaryKeys: STATS_ALLOWED_BINARY_KEYS,
+      isCodeMode: true,
+    }),
+  INVALID_VECTOR_INPUT,
+  VectorStatsPostPreprocessSchema,
+);
 
 export type VectorCountInput = z.infer<typeof VectorCountPostPreprocessSchema>;
 export type VectorStatsInput = z.infer<typeof VectorStatsPostPreprocessSchema>;

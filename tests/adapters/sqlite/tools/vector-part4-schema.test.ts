@@ -9,6 +9,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   VectorCountValidationSchema,
@@ -679,7 +680,12 @@ describe("Vector Part 4 Dual Schemas & Tools (sqlite_vector_count, sqlite_vector
     if (countDirect === undefined || statsDirect === undefined) {
       throw new Error("Expected direct count/stats handlers");
     }
+    await seedVectorTables();
+    const api = createSqliteApi(
+      adapter.getToolDefinitions() as ToolDefinition[],
+    );
 
+    // Code Mode supports tuple, Map, and JSON-string unattached schema forms and tuple equality filters
     const unattachedForms: unknown[] = [
       ["temp_vec", { schema: "nonexistent_db" }],
       new Map<string, unknown>([
@@ -689,25 +695,43 @@ describe("Vector Part 4 Dual Schemas & Tools (sqlite_vector_count, sqlite_vector
       '{"table":"temp_vec","database":"nonexistent_db"}',
     ];
     for (const form of unattachedForms) {
-      const cRes = asRecord(await countDirect(form));
-      expect(cRes["code"]).toBe("DATABASE_NOT_FOUND");
-      const sRes = asRecord(await statsDirect(form));
-      expect(sRes["code"]).toBe("DATABASE_NOT_FOUND");
+      const cmCountDb = asRecord(await api.vector.count(form));
+      expect(cmCountDb["code"]).toBe("DATABASE_NOT_FOUND");
+      const cmStatsDb = asRecord(await api.vector.stats(form));
+      expect(cmStatsDb["code"]).toBe("DATABASE_NOT_FOUND");
+
+      // Direct MCP rejects Code Mode tuple/Map/JSON-root containers strictly
+      const directCountRes = asRecord(await countDirect(form));
+      expect(directCountRes["success"]).toBe(false);
+      expect(directCountRes["code"]).toBe("VALIDATION_ERROR");
+      const directStatsRes = asRecord(await statsDirect(form));
+      expect(directStatsRes["success"]).toBe(false);
+      expect(directStatsRes["code"]).toBe("VALIDATION_ERROR");
     }
 
-    // Tuple calls with equality filter maps must unwrap cleanly without tripping _rawConditionMap checks
-    await seedVectorTables();
     const tupleFilterCount = asRecord(
-      await countDirect(["vec_items", { category: "tech" }]),
+      await api.vector.count(["vec_items", { category: "tech" }]),
     );
     expect(tupleFilterCount["success"]).toBe(true);
     expect(tupleFilterCount["count"]).toBe(2);
 
     const tupleFilterStats = asRecord(
-      await statsDirect(["vec_items", { category: "tech" }]),
+      await api.vector.stats(["vec_items", { category: "tech" }]),
     );
     expect(tupleFilterStats["success"]).toBe(true);
     expect(tupleFilterStats["sampleSize"]).toBe(2);
+
+    const directTupleFilterCount = asRecord(
+      await countDirect(["vec_items", { category: "tech" }]),
+    );
+    expect(directTupleFilterCount["success"]).toBe(false);
+    expect(directTupleFilterCount["code"]).toBe("VALIDATION_ERROR");
+
+    const directTupleFilterStats = asRecord(
+      await statsDirect(["vec_items", { category: "tech" }]),
+    );
+    expect(directTupleFilterStats["success"]).toBe(false);
+    expect(directTupleFilterStats["code"]).toBe("VALIDATION_ERROR");
   });
 
   it("supports Code Mode api.vector.count and api.vector.stats parity including _rawConditionMap", async () => {
@@ -1049,5 +1073,528 @@ describe("Vector Part 4 Dual Schemas & Tools (sqlite_vector_count, sqlite_vector
       expect(cmStatsRes["success"]).toBe(false);
       expect(String(cmStatsRes["error"] ?? "")).not.toMatch(/received symbol/i);
     }
+
+    // Direct validation schemas strictly reject null/undefined, Code Mode containers/markers,
+    // TypedArray/BigInt/quoted/array numeric values, empty filters, and empty canonical overrides
+    const rawCondMapArr = [{ column: "category", operator: "=", value: "tech" }];
+    Object.defineProperty(rawCondMapArr, "_rawConditionMap", {
+      value: { category: "tech" },
+      enumerable: false,
+      configurable: true,
+      writable: false,
+    });
+    expect(
+      VectorCountValidationSchema.safeParse({
+        table: "vec_items",
+        conditions: rawCondMapArr,
+      }).success,
+    ).toBe(true);
+    expect(
+      VectorCountDirectValidationSchema.safeParse({
+        table: "vec_items",
+        conditions: rawCondMapArr,
+      }).success,
+    ).toBe(false);
+    expect(
+      VectorStatsValidationSchema.safeParse({
+        table: "vec_items",
+        conditions: rawCondMapArr,
+      }).success,
+    ).toBe(true);
+    expect(
+      VectorStatsDirectValidationSchema.safeParse({
+        table: "vec_items",
+        conditions: rawCondMapArr,
+      }).success,
+    ).toBe(false);
+
+    const commonDirectRejects: unknown[] = [
+      null,
+      undefined,
+      ["vec_items"],
+      new Set(["vec_items"]),
+      new Map<string, unknown>([["table", "vec_items"]]),
+      '{"table":"vec_items"}',
+      { table: ["vec_items"] },
+      { table: new Set(["vec_items"]) },
+      { table: new Map([["table", "vec_items"]]) },
+      { table: "vec_items", schema: ["temp"] },
+      { table: "vec_items", vectorColumn: ["vector"] },
+      { table: "vec_items", vectorColumn: new Set(["vector"]) },
+      { table: "vec_items", conditions: [] },
+      { table: "vec_items", conditions: {} },
+      { table: "vec_items", conditions: "   " },
+      { table: "vec_items", whereClause: "" },
+      { table: "vec_items", whereClause: "   " },
+      { table: "vec_items", whereClause: { category: "tech" } },
+      { table: "vec_items", conditions: [], filter: { category: "tech" } },
+      { table: "vec_items", conditions: {}, where: { category: "tech" } },
+      { table: "vec_items", whereClause: "", where: "id = 1" },
+      {
+        table: "vec_items",
+        conditions: new Set([{ column: "category", operator: "=", value: "tech" }]),
+      },
+      { table: "vec_items", conditions: new Map([["category", "tech"]]) },
+      {
+        table: "vec_items",
+        conditions: [{ column: "category", operator: "IN", value: new Set(["tech"]) }],
+      },
+    ];
+
+    const directCountRejects: unknown[] = [
+      ...commonDirectRejects,
+      { table: "vec_items", dimensions: new Float32Array([3]) },
+      { table: "vec_items", dimensions: 3n },
+      { table: "vec_items", dimensions: [3] },
+      { table: "vec_items", dimensions: new Set([3]) },
+      { table: "vec_items", dimensions: "" },
+      { table: "vec_items", dimensions: "   " },
+      { table: "vec_items", dimensions: '"3"' },
+      { table: "vec_items", dimensions: 0 },
+      { table: "vec_items", dimensions: 1.5 },
+    ];
+    for (const payload of directCountRejects) {
+      const res = VectorCountDirectValidationSchema.safeParse(payload);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        const msg = res.error.issues.map((i) => i.message).join("; ");
+        expect(msg.toLowerCase()).not.toContain("received symbol");
+      }
+      const directRes = asRecord(await countDirect(payload));
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(directRes["error"] ?? "").toLowerCase()).not.toContain(
+        "received symbol",
+      );
+    }
+
+    const directStatsRejects: unknown[] = [
+      ...commonDirectRejects,
+      { table: "vec_items", sampleSize: new Float32Array([5]) },
+      { table: "vec_items", sampleSize: 5n },
+      { table: "vec_items", sampleSize: [5] },
+      { table: "vec_items", sampleSize: new Set([5]) },
+      { table: "vec_items", sampleSize: "" },
+      { table: "vec_items", sampleSize: "   " },
+      { table: "vec_items", sampleSize: '"5"' },
+      { table: "vec_items", sampleSize: 0 },
+      { table: "vec_items", sampleSize: 100001 },
+      { table: "vec_items", sampleSize: 1.5 },
+    ];
+    for (const payload of directStatsRejects) {
+      const res = VectorStatsDirectValidationSchema.safeParse(payload);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        const msg = res.error.issues.map((i) => i.message).join("; ");
+        expect(msg.toLowerCase()).not.toContain("received symbol");
+      }
+      const directRes = asRecord(await statsDirect(payload));
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(directRes["error"] ?? "").toLowerCase()).not.toContain(
+        "received symbol",
+      );
+    }
+
+    // McpServer rejects blank/invalid numeric strings on dimensions and sampleSize cleanly
+    const mcpEmptyDim = await callMcp("sqlite_vector_count", {
+      table: "vec_items",
+      dimensions: "",
+    });
+    expect(mcpEmptyDim.parsed["success"]).toBe(false);
+    expect(mcpEmptyDim.parsed["code"]).toBe("VALIDATION_ERROR");
+
+    const mcpEmptySample = await callMcp("sqlite_vector_stats", {
+      table: "vec_items",
+      sampleSize: "   ",
+    });
+    expect(mcpEmptySample.parsed["success"]).toBe(false);
+    expect(mcpEmptySample.parsed["code"]).toBe("VALIDATION_ERROR");
   });
+});
+
+describe("Vector Part 4 Native + WASM Parity (McpServer + InMemoryTransport)", () => {
+  const backends: Array<{
+    label: string;
+    create: () => NativeSqliteAdapter | SqliteAdapter;
+  }> = [
+    { label: "native", create: () => new NativeSqliteAdapter() },
+    { label: "wasm", create: () => new SqliteAdapter() },
+  ];
+
+  for (const backend of backends) {
+    describe(`${backend.label} backend`, () => {
+      let adapter: NativeSqliteAdapter | SqliteAdapter;
+      let mcpServer: McpServer;
+      let client: Client;
+      let callDirect: (
+        name: string,
+        params: unknown,
+      ) => Promise<Record<string, unknown>>;
+
+      async function callMcp(
+        name: string,
+        args: Record<string, unknown>,
+      ): Promise<{ isError: boolean; parsed: Record<string, unknown>; rawText: string }> {
+        const res = await client.callTool({ name, arguments: args });
+        const content = Array.isArray(res.content) ? res.content : [];
+        const first = content[0];
+        const rawText =
+          typeof first === "object" &&
+          first !== null &&
+          "type" in first &&
+          first.type === "text" &&
+          "text" in first &&
+          typeof first.text === "string"
+            ? first.text
+            : "";
+
+        let parsed: Record<string, unknown> = {};
+        if (
+          res.structuredContent !== undefined &&
+          res.structuredContent !== null &&
+          typeof res.structuredContent === "object" &&
+          !Array.isArray(res.structuredContent)
+        ) {
+          parsed = Object.fromEntries(Object.entries(res.structuredContent));
+          if (res.isError !== true && parsed["success"] !== false) {
+            assertNoUndefinedValues(res.structuredContent);
+          }
+        } else if (rawText.startsWith("{")) {
+          parsed = asRecord(JSON.parse(rawText));
+          if (res.isError !== true && parsed["success"] !== false) {
+            assertNoUndefinedValues(parsed);
+          }
+        } else {
+          parsed = { text: rawText };
+        }
+
+        return {
+          isError: res.isError === true,
+          parsed,
+          rawText,
+        };
+      }
+
+      beforeEach(async () => {
+        adapter = backend.create();
+        await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+        const ctx: RequestContext = {
+          scopes: ["read", "write", "admin"],
+          timestamp: new Date(),
+          requestId: `vector-part4-${backend.label}`,
+        };
+        const defs = new Map(
+          adapter.getToolDefinitions().map((d) => [d.name, d] as const),
+        );
+        callDirect = async (name: string, params: unknown) => {
+          const def = defs.get(name);
+          if (!def) throw new Error(`Missing tool ${name}`);
+          return asRecord(await def.handler(params, ctx));
+        };
+
+        mcpServer = new McpServer({
+          name: `test-vector-part4-${backend.label}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(mcpServer);
+        adapter.registerTools(mcpServer, {
+          raw: "vector,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["vector"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+
+        const [clientTransport, serverTransport] =
+          InMemoryTransport.createLinkedPair();
+        client = new Client({
+          name: `test-client-${backend.label}`,
+          version: "1.0.0",
+        });
+        await mcpServer.connect(serverTransport);
+        await client.connect(clientTransport);
+      });
+
+      afterEach(async () => {
+        clearToolScopes();
+        await client.close();
+        await mcpServer.close();
+        await adapter.disconnect();
+      });
+
+      it("supports main, temp, attached DBs, dotted/prefixed identifiers, JSONB/BLOB filtering, WASM DQS, WITHOUT ROWID, and structured error parity", async () => {
+        const listed = await client.listTools();
+        const countSchema = listed.tools.find(
+          (t) => t.name === "sqlite_vector_count",
+        );
+        const statsSchema = listed.tools.find(
+          (t) => t.name === "sqlite_vector_stats",
+        );
+        expect(countSchema?.inputSchema.additionalProperties).toBe(false);
+        expect(statsSchema?.inputSchema.additionalProperties).toBe(false);
+        expect(countSchema?.inputSchema.required).toBeUndefined();
+        expect(statsSchema?.inputSchema.required).toBeUndefined();
+        expect(
+          Object.keys(countSchema?.inputSchema.properties ?? {}).length,
+        ).toBe(32);
+        expect(
+          Object.keys(statsSchema?.inputSchema.properties ?? {}).length,
+        ).toBe(34);
+
+        await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_vec");
+
+        // Main table with JSON text, JSONB array, JSONB non-array, ASCII BLOB, NaN/Inf BLOB, and valid Float32 BLOB
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p4_main (id INTEGER PRIMARY KEY, vector ANY, dimensions INTEGER, category TEXT, score REAL)",
+        );
+        const nanBuf = new Uint8Array(
+          new Float32Array([Number.NaN, 1, 2]).buffer,
+        );
+        const infBuf = new Uint8Array(
+          new Float32Array([Number.POSITIVE_INFINITY, 1, 2]).buffer,
+        );
+        const validBuf = new Uint8Array(new Float32Array([1, 2, 2]).buffer);
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_p4_main (id, vector, dimensions, category, score) VALUES " +
+            "(1, '[3, 4, 0]', 3, 'json', 10.5), " +
+            "(2, jsonb('[0, 6, 8, 0]'), NULL, 'jsonb_4d', 20.5), " +
+            "(3, jsonb('{\"a\":1234}'), 3, 'jsonb_obj', 30.5), " +
+            "(4, CAST('not_a_vector' AS BLOB), 3, 'ascii_blob', 40.5), " +
+            "(5, ?, 3, 'nan_blob', 50.5), " +
+            "(6, ?, 3, 'inf_blob', 60.5), " +
+            "(7, ?, 3, 'valid_blob', 70.5)",
+          [nanBuf, infBuf, validBuf],
+        );
+
+        // Temp table with literal dotted table name & table-prefixed column
+        await adapter.executeWriteQuery(
+          'CREATE TEMP TABLE "dot.p4_temp" (id INTEGER PRIMARY KEY, "dot.p4_temp.emb" TEXT, tag TEXT)',
+        );
+        await adapter.executeWriteQuery(
+          'INSERT INTO temp."dot.p4_temp" (id, "dot.p4_temp.emb", tag) VALUES (1, \'[3, 4]\', \'a\'), (2, \'[0, 5]\', \'b\')',
+        );
+
+        // Attached DB table
+        await adapter.executeWriteQuery(
+          "CREATE TABLE aux_vec.parity_p4_aux (id INTEGER PRIMARY KEY, vector TEXT, dimensions INTEGER DEFAULT 2)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO aux_vec.parity_p4_aux (id, vector) VALUES (1, '[3, 4]'), (2, '[0, 1]')",
+        );
+
+        // WITHOUT ROWID table
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p4_no_rowid (k TEXT PRIMARY KEY, vector TEXT) WITHOUT ROWID",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_p4_no_rowid (k, vector) VALUES ('a', '[3, 4]')",
+        );
+
+        // Main counts (total valid vectors = 3: ids 1, 2, 7; 3D = 2; 4D = 1)
+        const cntAll = await callMcp("sqlite_vector_count", {
+          table: "parity_p4_main",
+          vectorColumn: "vector",
+        });
+        expect(cntAll.isError).toBe(false);
+        expect(cntAll.parsed["count"]).toBe(3);
+
+        const cnt3D = await callMcp("sqlite_vector_count", {
+          table: "parity_p4_main",
+          dimensions: 3,
+        });
+        expect(cnt3D.isError).toBe(false);
+        expect(cnt3D.parsed["count"]).toBe(2);
+
+        const cnt4D = await callMcp("sqlite_vector_count", {
+          table: "parity_p4_main",
+          dimensions: 4,
+          whereClause: "score > 15 AND score < 25",
+        });
+        expect(cnt4D.isError).toBe(false);
+        expect(cnt4D.parsed["count"]).toBe(1);
+
+        // Main stats (samples only valid 3 vectors: magnitudes 5, 10, 3)
+        const statsAll = await callMcp("sqlite_vector_stats", {
+          table: "parity_p4_main",
+        });
+        expect(statsAll.isError).toBe(false);
+        expect(statsAll.parsed["sampleSize"]).toBe(3);
+        expect("dimensions" in statsAll.parsed).toBe(false);
+        const mag = asRecord(statsAll.parsed["magnitudeStats"]);
+        expect(mag["min"]).toBeCloseTo(3, 5);
+        expect(mag["max"]).toBeCloseTo(10, 5);
+        expect(mag["avg"]).toBeCloseTo(6, 5);
+
+        // Temp literal dotted table + table-prefixed column
+        const tempCount = await callMcp("sqlite_vector_count", {
+          table: "dot.p4_temp",
+          schema: "temp",
+          vectorColumn: "dot.p4_temp.emb",
+          conditions: [{ column: "tag", operator: "=", value: "a" }],
+        });
+        expect(tempCount.isError).toBe(false);
+        expect(tempCount.parsed["count"]).toBe(1);
+
+        const tempStats = await callMcp("sqlite_vector_stats", {
+          table: "dot.p4_temp",
+          db: "temp",
+          vectorColumn: '"dot.p4_temp.emb"',
+        });
+        expect(tempStats.isError).toBe(false);
+        expect(tempStats.parsed["sampleSize"]).toBe(2);
+        expect(tempStats.parsed["dimensions"]).toBe(2);
+
+        // Attached DB via alias
+        const auxCount = await callMcp("sqlite_vector_count", {
+          table: "parity_p4_aux",
+          alias: "aux_vec",
+          dimensions: 2,
+        });
+        expect(auxCount.isError).toBe(false);
+        expect(auxCount.parsed["count"]).toBe(2);
+
+        const auxStats = await callMcp("sqlite_vector_stats", {
+          table: "parity_p4_aux",
+          database: "aux_vec",
+          sampleSize: 1,
+        });
+        expect(auxStats.isError).toBe(false);
+        expect(auxStats.parsed["sampleSize"]).toBe(1);
+        expect(auxStats.parsed["dimensions"]).toBe(2);
+
+        // WASM DQS parity: missing vectorColumn & condition column must fail COLUMN_NOT_FOUND
+        const dqsVecCount = await callMcp("sqlite_vector_count", {
+          table: "dot.p4_temp",
+          schema: "temp",
+          vectorColumn: "no_such_vec",
+        });
+        expect(dqsVecCount.parsed["success"]).toBe(false);
+        expect(dqsVecCount.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+        const dqsCondCount = await callMcp("sqlite_vector_count", {
+          table: "parity_p4_aux",
+          schema: "aux_vec",
+          conditions: [{ column: "no_such_cond", operator: "=", value: "x" }],
+        });
+        expect(dqsCondCount.parsed["success"]).toBe(false);
+        expect(dqsCondCount.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+        const dqsVecStats = await callMcp("sqlite_vector_stats", {
+          table: "parity_p4_aux",
+          schema: "aux_vec",
+          vectorColumn: "no_such_vec",
+        });
+        expect(dqsVecStats.parsed["success"]).toBe(false);
+        expect(dqsVecStats.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+        const dqsCondStats = await callMcp("sqlite_vector_stats", {
+          table: "parity_p4_aux",
+          schema: "aux_vec",
+          conditions: [{ column: "no_such_cond", operator: "=", value: "x" }],
+        });
+        expect(dqsCondStats.parsed["success"]).toBe(false);
+        expect(dqsCondStats.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+        // WITHOUT ROWID parity
+        const nrCount = await callMcp("sqlite_vector_count", {
+          table: "parity_p4_no_rowid",
+          conditions: [{ column: "rowid", operator: "=", value: 1 }],
+        });
+        expect(nrCount.parsed["success"]).toBe(false);
+        expect(nrCount.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+        const nrStats = await callMcp("sqlite_vector_stats", {
+          table: "parity_p4_no_rowid",
+          conditions: [{ column: "_rowid_", operator: "=", value: 1 }],
+        });
+        expect(nrStats.parsed["success"]).toBe(false);
+        expect(nrStats.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+        // Structured error parity (zero raw -32602 or "received symbol" leaks)
+        for (const [toolName, args, expectedCode] of [
+          [
+            "sqlite_vector_count",
+            { table: "parity_p4_main", schema: "missing_db" },
+            "DATABASE_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_count",
+            { table: "missing_tbl" },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_count",
+            { table: "parity_p4_main", schema: "" },
+            "INVALID_IDENTIFIER",
+          ],
+          [
+            "sqlite_vector_count",
+            { table: "parity_p4_main", dimensions: "" },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_vector_count",
+            { table: "parity_p4_main", conditions: [] },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_vector_count",
+            { table: "parity_p4_main", whereClause: "   " },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_vector_count",
+            { table: "parity_p4_main", whereClause: "1=1; DROP TABLE parity_p4_main" },
+            "UNSAFE_WHERE_CLAUSE",
+          ],
+          [
+            "sqlite_vector_stats",
+            { table: "parity_p4_main", database: "missing_db" },
+            "DATABASE_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_stats",
+            { table: "missing_tbl" },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_stats",
+            { table: "parity_p4_main", sampleSize: "" },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_vector_stats",
+            { table: "parity_p4_main", sampleSize: 100001 },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_vector_stats",
+            { table: "parity_p4_main", conditions: {} },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_vector_stats",
+            { table: "parity_p4_main", whereClause: "1=1; DROP TABLE parity_p4_main" },
+            "UNSAFE_WHERE_CLAUSE",
+          ],
+        ] as const) {
+          const res = await callMcp(toolName, { ...args });
+          expect(res.parsed["success"]).toBe(false);
+          expect(res.parsed["code"]).toBe(expectedCode);
+          expect(String(res.parsed["error"] ?? "").toLowerCase()).not.toContain(
+            "received symbol",
+          );
+        }
+
+        const nullCountDirect = await callDirect("sqlite_vector_count", null);
+        expect(nullCountDirect["success"]).toBe(false);
+        expect(nullCountDirect["code"]).toBe("VALIDATION_ERROR");
+
+        const nullStatsDirect = await callDirect("sqlite_vector_stats", null);
+        expect(nullStatsDirect["success"]).toBe(false);
+        expect(nullStatsDirect["code"]).toBe("VALIDATION_ERROR");
+      });
+    });
+  }
 });

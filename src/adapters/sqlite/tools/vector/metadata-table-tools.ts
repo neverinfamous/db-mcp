@@ -44,6 +44,7 @@ import {
   VectorStatsValidationSchema,
   VectorStatsDirectValidationSchema,
   VectorStatsOutputSchema,
+  extractDirectExplicitVectorSchema,
   extractExplicitVectorSchema,
   unwrapVectorTupleOrMapParams,
 } from "../../schemas/vector.js";
@@ -65,12 +66,14 @@ export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
       let explicitSchema: string | undefined;
       try {
         const isCodeMode = context.isCodeMode === true;
-        explicitSchema = extractExplicitVectorSchema(
-          params,
-          (p) => unwrapVectorTupleOrMapParams(p, "count", "table"),
-          VECTOR_COUNT_ALIASES,
-          isCodeMode,
-        );
+        explicitSchema = isCodeMode
+          ? extractExplicitVectorSchema(
+              params,
+              (p) => unwrapVectorTupleOrMapParams(p, "count", "table"),
+              VECTOR_COUNT_ALIASES,
+              true,
+            )
+          : extractDirectExplicitVectorSchema(params);
         const input = (
           isCodeMode
             ? VectorCountValidationSchema
@@ -255,12 +258,14 @@ export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
       let explicitSchema: string | undefined;
       try {
         const isCodeMode = context.isCodeMode === true;
-        explicitSchema = extractExplicitVectorSchema(
-          params,
-          (p) => unwrapVectorTupleOrMapParams(p, "stats", "table"),
-          VECTOR_STATS_ALIASES,
-          isCodeMode,
-        );
+        explicitSchema = isCodeMode
+          ? extractExplicitVectorSchema(
+              params,
+              (p) => unwrapVectorTupleOrMapParams(p, "stats", "table"),
+              VECTOR_STATS_ALIASES,
+              true,
+            )
+          : extractDirectExplicitVectorSchema(params);
         const input = (
           isCodeMode
             ? VectorStatsValidationSchema
