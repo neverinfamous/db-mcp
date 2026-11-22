@@ -140,9 +140,13 @@ export const isCleanDirectArray = (val: unknown): val is unknown[] => {
   return true;
 };
 
-/** Direct registration preprocessor converting JSON `null` to `undefined`. */
+/** Direct registration preprocessor converting JSON `null` to `undefined` and shielding Symbols from Zod type errors. */
 export const directNullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
+  val === null
+    ? undefined
+    : typeof val === "symbol"
+      ? Object.freeze({})
+      : val;
 
 /** Direct registration preprocessor for numbers (`null` -> `undefined`, `-0` -> `0`, never emits sentinels). */
 export const coerceDirectOptionalNumber = (val: unknown): unknown => {

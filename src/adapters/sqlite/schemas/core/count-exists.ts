@@ -8,6 +8,7 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   OptionalWhereConditionsSchema,
   WhereConditionSchema,
@@ -19,6 +20,7 @@ import {
   preprocessExistsDirectInput,
 } from "./convenience-direct-preprocess.js";
 import {
+  INVALID_CORE_CONVENIENCE_INPUT,
   preprocessCountInput,
   preprocessExistsInput,
 } from "./convenience-preprocess.js";
@@ -164,9 +166,11 @@ export const CountDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_count`. */
-export const CountValidationSchema = z.preprocess(
+export const CountValidationSchema = buildValidatedPreprocessSchema(
   preprocessCountDirectInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   CountDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid count parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_count`. */
@@ -201,9 +205,11 @@ export const CountPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_count` with alias/container coercions. */
-export const CountCodeModeValidationSchema = z.preprocess(
+export const CountCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessCountInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   CountPostPreprocessSchema,
+  "Invalid parameters: expected a plain object with valid count parameters",
 );
 
 /** Validated `sqlite_count` input shape. */
@@ -241,9 +247,11 @@ export const ExistsDirectPostPreprocessSchema = z
   .strict();
 
 /** Direct MCP handler-side validation schema for `sqlite_exists`. */
-export const ExistsValidationSchema = z.preprocess(
+export const ExistsValidationSchema = buildValidatedPreprocessSchema(
   preprocessExistsDirectInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   ExistsDirectPostPreprocessSchema,
+  "Invalid parameters: expected a clean plain object with valid exists parameters",
 );
 
 /** Canonical Code Mode post-preprocessing schema for `sqlite_exists`. */
@@ -267,9 +275,11 @@ export const ExistsPostPreprocessSchema = z
   .strict();
 
 /** Code Mode handler-side validation schema for `sqlite_exists` with alias/container coercions. */
-export const ExistsCodeModeValidationSchema = z.preprocess(
+export const ExistsCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessExistsInput,
+  INVALID_CORE_CONVENIENCE_INPUT,
   ExistsPostPreprocessSchema,
+  "Invalid parameters: expected a plain object with valid exists parameters",
 );
 
 /** Validated `sqlite_exists` input shape. */

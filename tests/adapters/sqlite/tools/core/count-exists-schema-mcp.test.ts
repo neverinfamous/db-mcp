@@ -37,6 +37,14 @@ import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import type { ToolDefinition } from "../../../../../src/types/index.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 
+function expectNoSymbolLeak(schema: z.ZodType, payload: unknown): void {
+  const parsed = schema.safeParse(payload);
+  expect(parsed.success).toBe(false);
+  if (!parsed.success) {
+    expect(parsed.error.message).not.toMatch(/received symbol/i);
+  }
+}
+
 function extractToolPayload(
   callResult: Awaited<ReturnType<Client["callTool"]>>,
 ): Record<string, unknown> {
@@ -468,52 +476,81 @@ describe("Count & Exists Dual-Schema Contract", () => {
       },
     ];
 
+    const ctorOwnObj = Object.defineProperty(
+      { table: "orders" },
+      "constructor",
+      { value: "evil", enumerable: true },
+    );
+    const prototypeOwnObj = Object.defineProperty(
+      { table: "orders" },
+      "prototype",
+      { value: { polluted: true }, enumerable: true },
+    );
+
     for (const bad of badCountInputs) {
-      expect(CountValidationSchema.safeParse(bad).success).toBe(false);
-      expect(CountCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+      expectNoSymbolLeak(CountValidationSchema, bad);
+      expectNoSymbolLeak(CountCodeModeValidationSchema, bad);
     }
-    expect(CountSchema.safeParse({ table: "orders", bogusParam: 123 }).success).toBe(false);
-    expect(
-      CountSchema.safeParse({
+    for (const badReg of [
+      { table: "orders", bogusParam: 123 },
+      { table: Symbol("bad") },
+      { table: "orders", distinct: Symbol("bad") },
+      {
         table: "orders",
         conditions: [{ column: "id", operator: "=", value: { constructor: 1 } }],
-      }).success,
-    ).toBe(false);
-    expect(
-      CountSchema.safeParse({
+      },
+      {
         table: "orders",
         conditions: '[{"column":"id","operator":"=","value":{"__proto__":1}}]',
-      }).success,
-    ).toBe(false);
-    expect(
-      CountSchema.safeParse({
+      },
+      {
         table: "orders",
         conditions: [{ column: "id", operator: "=", value: new Int32Array([1]) }],
-      }).success,
-    ).toBe(false);
-    expect(ExistsSchema.safeParse({ table: "orders", bogusParam: 123 }).success).toBe(false);
-    expect(
-      ExistsSchema.safeParse({
+      },
+      protoObj,
+      ctorOwnObj,
+      prototypeOwnObj,
+      new URL("https://example.com"),
+    ]) {
+      expectNoSymbolLeak(CountSchema, badReg);
+    }
+    for (const badExistsReg of [
+      { table: "orders", bogusParam: 123 },
+      { table: Symbol("bad") },
+      {
         table: "orders",
         conditions: [{ column: "id", operator: "=", value: { prototype: 1 } }],
-      }).success,
-    ).toBe(false);
-    expect(ExistsValidationSchema.safeParse(null).success).toBe(false);
-    expect(ExistsValidationSchema.safeParse(undefined).success).toBe(false);
-    expect(ExistsValidationSchema.safeParse({}).success).toBe(false);
-    expect(ExistsValidationSchema.safeParse({ table: "  " }).success).toBe(false);
-    expect(ExistsValidationSchema.safeParse(nonEnumCtorObj).success).toBe(false);
-    expect(ExistsValidationSchema.safeParse({ table: "orders", conditions: new Date() }).success).toBe(false);
-    expect(
-      ExistsValidationSchema.safeParse({
+      },
+      protoObj,
+      ctorOwnObj,
+      prototypeOwnObj,
+      new URL("https://example.com"),
+    ]) {
+      expectNoSymbolLeak(ExistsSchema, badExistsReg);
+    }
+    for (const badExists of [
+      null,
+      undefined,
+      {},
+      { table: "  " },
+      new Date(),
+      new URL("https://example.com"),
+      new Int32Array([1, 2]),
+      protoObj,
+      nonEnumCtorObj,
+      nonEnumProtoPropObj,
+      cyclicTop,
+      symObj,
+      { table: "orders", conditions: new Date() },
+      { table: "orders", where: { constructor: 1 } },
+      {
         table: "orders",
         conditions: '[{"column":"id","operator":"=","value":{"constructor":1}}]',
-      }).success,
-    ).toBe(false);
-    expect(ExistsCodeModeValidationSchema.safeParse({}).success).toBe(false);
-    expect(ExistsCodeModeValidationSchema.safeParse({ table: "  " }).success).toBe(false);
-    expect(ExistsCodeModeValidationSchema.safeParse(nonEnumProtoPropObj).success).toBe(false);
-    expect(ExistsCodeModeValidationSchema.safeParse({ table: "orders", conditions: new Date() }).success).toBe(false);
+      },
+    ]) {
+      expectNoSymbolLeak(ExistsValidationSchema, badExists);
+      expectNoSymbolLeak(ExistsCodeModeValidationSchema, badExists);
+    }
   });
 });
 
@@ -720,6 +757,63 @@ describe.each(["native", "wasm"] as const)(
         await callMcp("sqlite_exists", { table: "sqlite_schema" }),
       ).toMatchObject({ success: true, exists: true });
 
+      // Temp table and attached database schema parity over MCP
+      await adapter.executeWriteQuery(
+        `CREATE TEMP TABLE temp_audit_items (id INTEGER PRIMARY KEY, tag TEXT)`,
+      );
+      expect(
+        await callMcp("sqlite_count", {
+          table: "temp_audit_items",
+          schema: "temp",
+        }),
+      ).toMatchObject({ success: true, count: 0 });
+      expect(
+        await callMcp("sqlite_exists", {
+          table: "temp_audit_items",
+          schema: "temp",
+        }),
+      ).toMatchObject({ success: true, exists: false });
+      await adapter.executeWriteQuery(
+        `INSERT INTO temp.temp_audit_items (id, tag) VALUES (1, 't1'), (2, NULL)`,
+      );
+      expect(
+        await callMcp("sqlite_count", {
+          table: "temp_audit_items",
+          schema: "temp",
+          column: "tag",
+        }),
+      ).toMatchObject({ success: true, count: 1 });
+      expect(
+        await callMcp("sqlite_exists", {
+          table: "temp_audit_items",
+          schema: "temp",
+          conditions: [{ column: "tag", operator: "IS", value: null }],
+        }),
+      ).toMatchObject({ success: true, exists: true });
+
+      await adapter.rawQuery(`ATTACH DATABASE ':memory:' AS aux_db`);
+      await adapter.executeWriteQuery(
+        `CREATE TABLE aux_db.aux_orders (id INTEGER PRIMARY KEY, status TEXT)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO aux_db.aux_orders (id, status) VALUES (1, 'paid'), (2, 'paid')`,
+      );
+      expect(
+        await callMcp("sqlite_count", {
+          table: "aux_orders",
+          schema: "aux_db",
+          column: "status",
+          distinct: true,
+        }),
+      ).toMatchObject({ success: true, count: 1 });
+      expect(
+        await callMcp("sqlite_exists", {
+          table: "aux_orders",
+          schema: "aux_db",
+          conditions: { status: "paid" },
+        }),
+      ).toMatchObject({ success: true, exists: true });
+
       // Code Mode parity via createSqliteApi
       if (adapter === undefined) {
         throw new Error("SQLite test adapter not initialized");
@@ -811,28 +905,72 @@ describe.each(["native", "wasm"] as const)(
         code: "VALIDATION_ERROR",
         category: "validation",
       });
+      expect(JSON.stringify(dirtyJsonCondMcp)).not.toMatch(/received symbol/i);
 
-      const nullDirectCount = await toolDefs.get("sqlite_count")?.handler(
+      const dirtyAliasCondMcp = await callMcp("sqlite_count", {
+        table: "orders",
+        condition: { constructor: 1 },
+      });
+      expect(dirtyAliasCondMcp).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+      expect(String(dirtyAliasCondMcp["error"])).not.toMatch(/received symbol/i);
+
+      const dirtyAliasWhereExistsMcp = await callMcp("sqlite_exists", {
+        table: "orders",
+        where: { constructor: 1 },
+      });
+      expect(dirtyAliasWhereExistsMcp).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+      expect(String(dirtyAliasWhereExistsMcp["error"])).not.toMatch(
+        /received symbol/i,
+      );
+
+      for (const badDirect of [
         null,
-        { timestamp: new Date(), requestId: "req-null-count" },
-      );
-      expect(nullDirectCount).toMatchObject({
-        success: false,
-        code: "VALIDATION_ERROR",
-        category: "validation",
-        recoverable: false,
-      });
-
-      const nullDirectExists = await toolDefs.get("sqlite_exists")?.handler(
         undefined,
-        { timestamp: new Date(), requestId: "req-undef-exists" },
-      );
-      expect(nullDirectExists).toMatchObject({
-        success: false,
-        code: "VALIDATION_ERROR",
-        category: "validation",
-        recoverable: false,
-      });
+        new Date(),
+        new URL("https://example.com"),
+        new Int32Array([1, 2]),
+        { table: "orders", condition: new Date() },
+        { table: "orders", where: /bad/ },
+        { table: "orders", [Symbol("secret")]: 1 },
+      ]) {
+        const directCountErr = await toolDefs
+          .get("sqlite_count")
+          ?.handler(badDirect, {
+            timestamp: new Date(),
+            requestId: "req-dirty-count",
+          });
+        expect(directCountErr).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+        expect(JSON.stringify(directCountErr)).not.toMatch(/received symbol/i);
+
+        const directExistsErr = await toolDefs
+          .get("sqlite_exists")
+          ?.handler(badDirect, {
+            timestamp: new Date(),
+            requestId: "req-dirty-exists",
+          });
+        expect(directExistsErr).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+        expect(JSON.stringify(directExistsErr)).not.toMatch(/received symbol/i);
+      }
 
       const strictDirect = await toolDefs.get("sqlite_exists")?.handler(
         { table: "orders", bogusParam: 123 },

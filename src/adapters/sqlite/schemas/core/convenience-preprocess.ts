@@ -428,6 +428,9 @@ const preprocessConvenienceObject = (
         Reflect.deleteProperty(safe, "column");
       } else {
         safe["column"] = coerceOptionalCountColumn(safe["column"]);
+        if (safe["column"] === INVALID_CORE_CONVENIENCE_INPUT) {
+          return INVALID_CORE_CONVENIENCE_INPUT;
+        }
       }
     }
     if ("distinct" in safe) {
