@@ -160,21 +160,22 @@ export async function formatDefaultValue(
         "Invalid defaultValue: cannot contain null bytes",
       );
     }
-    const normalized = value.toUpperCase().trim();
+    const trimmed = value.trim();
+    const normalized = trimmed.toUpperCase();
     const isSpecialKeyword =
       /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
     const isSqlExpression =
       normalized === "DATETIME('NOW')" || normalized === "(DATETIME('NOW'))";
 
     if (isSpecialKeyword) {
-      return value;
+      return trimmed;
     } else if (isSqlExpression) {
-      return normalized.startsWith("(") ? value : `(${value})`;
+      return normalized.startsWith("(") ? trimmed : `(${trimmed})`;
     } else if (normalized.startsWith("(") && normalized.endsWith(")")) {
       try {
-        validateQuery(`SELECT 1 WHERE ${value}`, true);
-        await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE ${value}`);
-        return value;
+        validateQuery(`SELECT 1 WHERE ${trimmed}`, true);
+        await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE ${trimmed}`);
+        return trimmed;
       } catch {
         return `'${value.replace(/'/g, "''")}'`;
       }

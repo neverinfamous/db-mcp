@@ -398,8 +398,12 @@ export function enrichAlterTableError(
           formatted.error = `Cannot drop column '${droppedColTarget}' because ${type} '${name}' depends on it. Drop or update the ${type} first.`;
           formatted.code = "DROP_COLUMN_FAILED";
           formatted.suggestion = `Drop or recreate the dependent ${type} '${name}' before dropping column '${droppedColTarget}'.`;
-        } else if (type !== "index") {
-          formatted.error = `ALTER TABLE failed due to broken database schema. SQLite requires all views and triggers to be valid before altering tables, but it found a broken ${type} '${name}'. Please drop or fix the broken ${type}.`;
+        } else if (type !== "index" || !isAfterDrop) {
+          const extraHint =
+            type === "index"
+              ? " If a temporary table shares the same name, drop it or drop/recreate the index."
+              : "";
+          formatted.error = `ALTER TABLE failed due to broken database schema. SQLite requires all views, triggers, and indexes to be valid before altering tables, but it found a broken ${type} '${name}'. Please drop or fix the broken ${type}.${extraHint}`;
           formatted.code = "SCHEMA_CORRUPTION";
           formatted.suggestion = undefined;
         }

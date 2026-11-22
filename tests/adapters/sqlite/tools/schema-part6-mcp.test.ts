@@ -1160,6 +1160,79 @@ describe.each<BackendKind>(["native", "wasm"])(
           )) as { success: boolean; sql?: string };
           expect(alterCm.success).toBe(true);
           expect(alterCm.sql).toContain('RENAME COLUMN "note" TO "note_v2"');
+
+          // Whitespace-padded parenthesized default expressions still trigger SQLITE_LIMITATION
+          for (const paddedExpr of [" (random())", " (unixepoch())", " (datetime('now'))"]) {
+            const exprRes = extractToolPayload(
+              await client.callTool({
+                name: "sqlite_alter_table",
+                arguments: {
+                  table: "parity_p6_tbl",
+                  operation: "add_column",
+                  column: "bad_expr",
+                  type: "TEXT",
+                  defaultValue: paddedExpr,
+                },
+              }),
+            );
+            expect(exprRes["success"]).toBe(false);
+            expect(exprRes["code"]).toBe("SQLITE_LIMITATION");
+          }
+
+          // Padded NULL keyword trims cleanly while string literals preserve padding
+          const paddedNull = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_alter_table",
+              arguments: {
+                table: "parity_p6_tbl",
+                operation: "add_column",
+                column: "null_trimmed",
+                type: "TEXT",
+                defaultValue: " NULL ",
+              },
+            }),
+          );
+          expect(paddedNull["success"]).toBe(true);
+          expect(String(paddedNull["sql"])).toContain("DEFAULT NULL");
+          expect(String(paddedNull["sql"])).not.toContain("DEFAULT  ");
+
+          const paddedLiteral = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_alter_table",
+              arguments: {
+                table: "parity_p6_tbl",
+                operation: "add_column",
+                column: "lit_padded",
+                type: "TEXT",
+                defaultValue: "  keep  ",
+              },
+            }),
+          );
+          expect(paddedLiteral["success"]).toBe(true);
+          expect(String(paddedLiteral["sql"])).toContain("DEFAULT '  keep  '");
+
+          // Temp-table-shadowed expression index errors during ALTER TABLE classify as SCHEMA_CORRUPTION (not COLUMN_NOT_FOUND)
+          await adapter.executeWriteQuery(
+            "CREATE UNIQUE INDEX idx_parity_code_lower ON parity_p6_tbl(LOWER(code))",
+          );
+          await adapter.executeWriteQuery(
+            "CREATE TEMP TABLE parity_p6_tbl (tid INTEGER PRIMARY KEY)",
+          );
+          const shadowedRename = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_alter_table",
+              arguments: {
+                schema: "main",
+                table: "parity_p6_tbl",
+                operation: "rename_column",
+                column: "val",
+                newName: "val_v2",
+              },
+            }),
+          );
+          expect(shadowedRename["success"]).toBe(false);
+          expect(shadowedRename["code"]).toBe("SCHEMA_CORRUPTION");
+          expect(String(shadowedRename["error"])).toContain("idx_parity_code_lower");
         } finally {
           await client.close();
           await server.close();
