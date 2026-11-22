@@ -306,7 +306,7 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         }).success,
       ).toBe(false);
 
-      // Blank canonical overrides must fail validation instead of silently falling back to aliases
+      // Blank canonical overrides and malformed CSV/non-finite inputs must fail validation instead of falling back
       for (const blankOverride of [
         { table: "", tableName: "articles_fts", query: "sqlite" },
         { table: "   ", fts_table: "articles_fts", query: "sqlite" },
@@ -314,6 +314,14 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         { table: "articles_fts", query: "   ", search_term: "sqlite" },
         { table: "articles_fts", query: "sqlite", format: "   ", scoring: "rank" },
         { table: "articles_fts", query: "sqlite", columns: "", cols: ["title"] },
+        { table: "articles_fts", query: "sqlite", columns: ",", cols: ["title"] },
+        { table: "articles_fts", query: "sqlite", columns: "   ,   " },
+        { table: "articles_fts", query: "sqlite", columns: "title, , body" },
+        { table: "articles_fts", query: "sqlite", columns: "title," },
+        { table: "articles_fts", query: "sqlite", bm25Weights: "", weights: [1, 2] },
+        { table: "articles_fts", query: "sqlite", bm25Weights: "   " },
+        { table: "articles_fts", query: "sqlite", bm25Weights: [Infinity, 1] },
+        { table: "articles_fts", query: "sqlite", bm25Weights: [Number.NaN, 1] },
       ]) {
         expect(
           FtsMatchInfoValidationSchema.safeParse(blankOverride).success,
@@ -322,6 +330,8 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
       }
 
       for (const bad of [
+        null,
+        undefined,
         { table: new Date(), query: "sqlite" },
         { table: "articles_fts", query: /sqlite/ },
         { table: "articles_fts", query: "sqlite", columns: [new Uint8Array([1])] },
@@ -685,6 +695,7 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
         { table: "articles_fts", query: "   ", search_term: "sqlite" },
         { table: "articles_fts", query: "sqlite", column: "", col: "body" },
         { table: "articles_fts", query: "sqlite", column: "   ", columns: ["body"] },
+        { table: "articles_fts", query: "sqlite", column: [], col: "body" },
       ]) {
         expect(
           FtsHeadlineValidationSchema.safeParse(blankOverride).success,
@@ -693,6 +704,8 @@ describe("Text Part 10 Registration & Dual-Schema Audits", () => {
       }
 
       for (const bad of [
+        null,
+        undefined,
         { table: new Date(), query: "sqlite" },
         { table: "articles_fts", query: "sqlite", startSel: /tag/ },
         { table: "articles_fts", query: "sqlite", unknownArr: new Uint8Array([1]) },

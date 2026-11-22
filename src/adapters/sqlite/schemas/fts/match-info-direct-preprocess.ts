@@ -109,7 +109,7 @@ function normalizeDirectBm25WeightsInput(rawWeights: unknown): unknown {
   if (typeof rawWeights === "string") {
     const trimmed = rawWeights.trim();
     if (trimmed === "") {
-      return [];
+      return rawWeights;
     }
     if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
       try {

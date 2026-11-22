@@ -13,11 +13,18 @@
  *   `SHADOW_TABLE_PROTECTED`, `DATABASE_NOT_FOUND`, `INVALID_IDENTIFIER`)
  */
 
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import {
+  SqliteAdapter as WasmSqliteAdapter,
+  type SqliteAdapter,
+} from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { createFtsMatchInfoTool } from "../../../../src/adapters/sqlite/tools/text/fts-match-info.js";
 import { createFtsHeadlineTool } from "../../../../src/adapters/sqlite/tools/text/fts-headline.js";
@@ -1132,3 +1139,357 @@ describe("sqlite_text_trim & sqlite_text_replace MCP boundary, schema, and domai
     expect(trimUnknown.isError).toBe(true);
   });
 });
+
+describe.each(["native", "wasm"] as const)(
+  "Part 10 Native + WASM Parity & Input Hygiene [%s]",
+  (backend) => {
+    let parityAdapter: SqliteAdapter | undefined;
+    let parityServer: McpServer | undefined;
+    let parityClient: Client | undefined;
+    let tmpDir: string | undefined;
+
+    beforeAll(async () => {
+      tmpDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), `db-mcp-part10-${backend}-`),
+      );
+      const dbPath = path.join(tmpDir, "part10-parity.db");
+
+      const seedNative = new NativeSqliteAdapter();
+      await seedNative.connect({ type: "sqlite", filePath: dbPath });
+      try {
+        await seedNative.executeWriteQuery(`
+          CREATE TABLE parity_articles (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL
+          ) STRICT
+        `);
+        await seedNative.executeWriteQuery(`
+          INSERT INTO parity_articles (id, title, body) VALUES
+            (1, 'SQLite Parity Guide', 'Full text search and BM25 ranking over Native and WASM'),
+            (2, 'Second Document', 'Another FTS5 indexed record')
+        `);
+        await seedNative.executeWriteQuery(`
+          CREATE VIRTUAL TABLE parity_articles_fts USING fts5(
+            title,
+            body,
+            content='parity_articles',
+            content_rowid='id'
+          )
+        `);
+        await seedNative.executeWriteQuery(
+          `INSERT INTO parity_articles_fts(parity_articles_fts) VALUES ('rebuild')`,
+        );
+      } finally {
+        await seedNative.disconnect();
+      }
+
+      parityAdapter =
+        backend === "native" ? createTestAdapter() : new WasmSqliteAdapter();
+      await parityAdapter.connect({ type: "sqlite", filePath: dbPath });
+
+      parityServer = new McpServer({
+        name: `db-mcp-part10-parity-${backend}`,
+        version: "1.0.0",
+      });
+      applyErrorPatch(parityServer);
+      parityAdapter.registerTools(parityServer, {
+        raw: "text,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["text"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      await parityServer.connect(serverTransport);
+      parityClient = new Client({
+        name: `part10-parity-client-${backend}`,
+        version: "1.0.0",
+      });
+      await parityClient.connect(clientTransport);
+    });
+
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    afterAll(async () => {
+      clearToolScopes();
+      await parityClient?.close();
+      await parityServer?.close();
+      await parityAdapter?.disconnect();
+      if (tmpDir !== undefined) {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("handles Native FTS5 match_info/headline execution and WASM graceful EXTENSION_MISSING fallback", async () => {
+      if (parityClient === undefined || parityAdapter === undefined) {
+        throw new Error("Parity harness not initialized");
+      }
+      const listed = await parityClient.listTools();
+      const hasMatchInfo = listed.tools.some(
+        (t) => t.name === "sqlite_fts_match_info",
+      );
+      const hasHeadline = listed.tools.some(
+        (t) => t.name === "sqlite_fts_headline",
+      );
+
+      if (backend === "native") {
+        expect(hasMatchInfo).toBe(true);
+        expect(hasHeadline).toBe(true);
+
+        const matchOk = await callToolJson(
+          parityClient,
+          "sqlite_fts_match_info",
+          {
+            table: "parity_articles_fts",
+            query: "Native",
+            bm25Weights: [2, 1],
+          },
+        );
+        expect(matchOk.isError).toBe(false);
+        expect(matchOk.data["success"]).toBe(true);
+        expect(matchOk.data["rowCount"]).toBe(1);
+
+        const headOk = await callToolJson(parityClient, "sqlite_fts_headline", {
+          table: "parity_articles_fts",
+          query: "Native",
+          column: "body",
+          startSel: "<mark>",
+          stopSel: "</mark>",
+        });
+        expect(headOk.isError).toBe(false);
+        expect(headOk.data["success"]).toBe(true);
+        expect(headOk.data["rowCount"]).toBe(1);
+
+        for (const badArgs of [
+          { table: "parity_articles_fts", query: "Native", columns: "," },
+          { table: "parity_articles_fts", query: "Native", columns: "   ,   " },
+          {
+            table: "parity_articles_fts",
+            query: "Native",
+            columns: "title, , body",
+          },
+          { table: "parity_articles_fts", query: "Native", columns: "title," },
+          { table: "parity_articles_fts", query: "Native", bm25Weights: "" },
+          { table: "parity_articles_fts", query: "Native", bm25Weights: "   " },
+        ]) {
+          const badRes = await callToolJson(
+            parityClient,
+            "sqlite_fts_match_info",
+            badArgs,
+          );
+          expect(badRes.isError, JSON.stringify(badArgs)).toBe(false);
+          expect(badRes.data["success"], JSON.stringify(badArgs)).toBe(false);
+          expect(badRes.data["code"], JSON.stringify(badArgs)).toBe(
+            "VALIDATION_ERROR",
+          );
+        }
+      } else {
+        expect(hasMatchInfo).toBe(false);
+        expect(hasHeadline).toBe(false);
+
+        const wasmMatchTool = createFtsMatchInfoTool(parityAdapter);
+        const wasmHeadlineTool = createFtsHeadlineTool(parityAdapter);
+        const directCtx = {
+          timestamp: new Date(),
+          requestId: "wasm-fts-part10-check",
+        };
+
+        for (const [label, handler] of [
+          ["sqlite_fts_match_info", wasmMatchTool.handler],
+          ["sqlite_fts_headline", wasmHeadlineTool.handler],
+        ] as const) {
+          const invalidFirst = (await handler(null, directCtx)) as Record<
+            string,
+            unknown
+          >;
+          expect(invalidFirst["success"], label).toBe(false);
+          expect(invalidFirst["code"], label).toBe("VALIDATION_ERROR");
+        }
+
+        const matchUnavailable = (await wasmMatchTool.handler(
+          { table: "parity_articles_fts", query: "Native" },
+          directCtx,
+        )) as Record<string, unknown>;
+        expect(matchUnavailable["success"]).toBe(false);
+        expect(matchUnavailable["code"]).toBe("EXTENSION_MISSING");
+        expect(
+          isRecord(matchUnavailable["details"]) &&
+            matchUnavailable["details"]["wasmLimitation"],
+        ).toBe(true);
+
+        const headUnavailable = (await wasmHeadlineTool.handler(
+          { table: "parity_articles_fts", query: "Native" },
+          directCtx,
+        )) as Record<string, unknown>;
+        expect(headUnavailable["success"]).toBe(false);
+        expect(headUnavailable["code"]).toBe("EXTENSION_MISSING");
+        expect(
+          isRecord(headUnavailable["details"]) &&
+            headUnavailable["details"]["wasmLimitation"],
+        ).toBe(true);
+      }
+    });
+
+    it("rejects raw null/undefined, non-plain prototypes, Symbol keys, forbidden keys, cycles, and blank overrides without symbol leaks", async () => {
+      if (parityAdapter === undefined) {
+        throw new Error("Parity adapter not initialized");
+      }
+      const matchDef = createFtsMatchInfoTool(parityAdapter);
+      const headlineDef = createFtsHeadlineTool(parityAdapter);
+      const ctx = {
+        timestamp: new Date(),
+        requestId: `part10-hygiene-${backend}`,
+      };
+
+      const cyclic: Record<string, unknown> = {
+        table: "parity_articles_fts",
+        query: "Native",
+      };
+      cyclic["self"] = cyclic;
+
+      const sparseCols: string[] = [];
+      sparseCols[1] = "title";
+
+      const commonDirtyPayloads: unknown[] = [
+        null,
+        undefined,
+        new Date(),
+        /pattern/,
+        new Error("err"),
+        new URL("https://example.com"),
+        new Map([["table", "parity_articles_fts"]]),
+        new Set(["parity_articles_fts"]),
+        ["parity_articles_fts", "Native"],
+        new Uint8Array([1, 2]),
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          [Symbol("sym")]: 1,
+        },
+        Object.defineProperty(
+          { table: "parity_articles_fts", query: "Native" },
+          "__proto__",
+          { value: { admin: true }, enumerable: true, configurable: true },
+        ),
+        Object.defineProperty(
+          { table: "parity_articles_fts", query: "Native" },
+          "constructor",
+          { value: 1, enumerable: true, configurable: true },
+        ),
+        Object.defineProperty(
+          { table: "parity_articles_fts", query: "Native" },
+          "prototype",
+          { value: 1, enumerable: true, configurable: true },
+        ),
+        cyclic,
+        {
+          table: "",
+          tableName: "parity_articles_fts",
+          query: "Native",
+        },
+        {
+          table: "parity_articles_fts",
+          query: "   ",
+          search: "Native",
+        },
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          unknownExtra: null,
+        },
+      ];
+
+      const matchPayloads: unknown[] = [
+        ...commonDirtyPayloads,
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          columns: new Uint8Array([1, 2]),
+        },
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          bm25Weights: new Float32Array([1, 2]),
+        },
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          columns: sparseCols,
+        },
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          columns: ",",
+          cols: ["title"],
+        },
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          bm25Weights: "",
+          weights: [1, 2],
+        },
+      ];
+
+      const headlinePayloads: unknown[] = [
+        ...commonDirtyPayloads,
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          column: new Uint8Array([1, 2]),
+        },
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          column: "",
+          col: "body",
+        },
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          column: [],
+          col: "body",
+        },
+      ];
+
+      for (const [label, handler, payloads] of [
+        ["sqlite_fts_match_info", matchDef.handler, matchPayloads],
+        ["sqlite_fts_headline", headlineDef.handler, headlinePayloads],
+      ] as const) {
+        for (const payload of payloads) {
+          const rawRes = await handler(payload, ctx);
+          expect(isRecord(rawRes), `${label} (${backend})`).toBe(true);
+          if (!isRecord(rawRes)) continue;
+          expect(rawRes["success"], `${label} (${backend})`).toBe(false);
+          expect(rawRes["code"], `${label} (${backend})`).toBe(
+            "VALIDATION_ERROR",
+          );
+          expect(rawRes["category"], `${label} (${backend})`).toBe(
+            "validation",
+          );
+          expect(typeof rawRes["recoverable"], `${label} (${backend})`).toBe(
+            "boolean",
+          );
+          expect(String(rawRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+        const nullRes = (await handler(null, ctx)) as Record<string, unknown>;
+        expect(String(nullRes["error"] ?? "")).toContain(
+          "Invalid parameters: expected a plain object",
+        );
+        const undefRes = (await handler(undefined, ctx)) as Record<
+          string,
+          unknown
+        >;
+        expect(String(undefRes["error"] ?? "")).toContain(
+          "Invalid parameters: expected a plain object",
+        );
+      }
+    });
+  },
+);

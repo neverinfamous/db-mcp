@@ -67,7 +67,7 @@ export function createFtsMatchInfoTool(adapter: SqliteAdapter): ToolDefinition {
         const isPositionalFts =
           isCodeMode && isPositionalFtsMatchOrHeadlineInput(params);
 
-        let effectiveParams: unknown = params ?? {};
+        let effectiveParams: unknown = params;
         if (isPositionalFts) {
           if (!isPlainRecord(effectiveParams)) {
             effectiveParams = unwrapFtsMatchInfoCodeModeContainer(effectiveParams);

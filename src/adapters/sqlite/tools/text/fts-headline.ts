@@ -68,7 +68,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
         const normalizedRaw =
           isPositionalFts && !isPlainRecord(params)
             ? unwrapFtsHeadlineCodeModeContainer(params)
-            : (params ?? {});
+            : params;
 
         let input: ReturnType<typeof FtsHeadlineValidationSchema.parse>;
         try {
