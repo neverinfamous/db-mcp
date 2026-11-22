@@ -33,11 +33,12 @@ export function createWindowMovingAvgTool(
     annotations: readOnly("Window Moving Average"),
     handler: async (params: unknown, context: RequestContext) => {
       try {
+        const isCodeMode = context.isCodeMode === true;
         const { input, tableCheck, resolvedCol } =
           await resolveSharedMovingAvgInput(
             adapter,
             params,
-            context.isCodeMode === true,
+            isCodeMode,
           );
         const queryParams: unknown[] = [];
 
@@ -51,6 +52,7 @@ export function createWindowMovingAvgTool(
               tableCheck.table,
               adapter,
               input.table,
+              isCodeMode,
             )
           : "";
         const partitionSql = partitionExpr
@@ -73,6 +75,7 @@ export function createWindowMovingAvgTool(
           tableCheck.table,
           adapter,
           input.table,
+          isCodeMode,
         );
         const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${orderByExpr} ${frameClause})`;
 
@@ -84,6 +87,7 @@ export function createWindowMovingAvgTool(
             tableCheck.table,
             resolvedCol,
             tableCheck.schema,
+            isCodeMode,
           );
 
         const numericExpr = `(CASE WHEN typeof(${col}) IN ('integer', 'real') THEN ${col} WHEN typeof(${col}) = 'text' AND trim(${col}) != '' AND trim(${col}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${col} AS REAL) != 0.0 THEN CAST(${col} AS REAL) WHEN typeof(${col}) = 'text' AND trim(${col}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;
@@ -111,6 +115,7 @@ export function createWindowMovingAvgTool(
           input.table,
           tableCheck.table,
           input,
+          isCodeMode,
         );
         if (whereSql !== "") {
           sql += ` WHERE ${whereSql}`;

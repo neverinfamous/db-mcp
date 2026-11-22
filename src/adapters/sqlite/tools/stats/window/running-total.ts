@@ -33,11 +33,12 @@ export function createWindowRunningTotalTool(
     annotations: readOnly("Window Running Total"),
     handler: async (params: unknown, context: RequestContext) => {
       try {
+        const isCodeMode = context.isCodeMode === true;
         const { input, tableCheck, resolvedCol } =
           await resolveSharedRunningTotalInput(
             adapter,
             params,
-            context.isCodeMode === true,
+            isCodeMode,
           );
         const queryParams: unknown[] = [];
 
@@ -51,6 +52,7 @@ export function createWindowRunningTotalTool(
               tableCheck.table,
               adapter,
               input.table,
+              isCodeMode,
             )
           : "";
         const partitionSql = partitionExpr
@@ -61,6 +63,7 @@ export function createWindowRunningTotalTool(
           tableCheck.table,
           adapter,
           input.table,
+          isCodeMode,
         );
         const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${orderByExpr} ROWS UNBOUNDED PRECEDING)`;
 
@@ -72,6 +75,7 @@ export function createWindowRunningTotalTool(
             tableCheck.table,
             resolvedCol,
             tableCheck.schema,
+            isCodeMode,
           );
 
         const numericExpr = `(CASE WHEN typeof(${col}) IN ('integer', 'real') THEN ${col} WHEN typeof(${col}) = 'text' AND trim(${col}) != '' AND trim(${col}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${col} AS REAL) != 0.0 THEN CAST(${col} AS REAL) WHEN typeof(${col}) = 'text' AND trim(${col}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;
@@ -85,6 +89,7 @@ export function createWindowRunningTotalTool(
           input.table,
           tableCheck.table,
           input,
+          isCodeMode,
         );
         if (whereSql !== "") {
           queryParams.push(...whereParams);

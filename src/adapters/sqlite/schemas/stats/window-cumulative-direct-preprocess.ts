@@ -19,33 +19,9 @@ import {
 } from "./basic-count-direct-preprocess.js";
 import { appendOrderDirection } from "./helpers.js";
 import {
-  DIRECT_ROW_NUMBER_SCHEMA_KEYS,
-  DIRECT_ROW_NUMBER_TABLE_KEYS,
   WINDOW_DIRECTION_REGEX,
   deriveDirectRowNumberTableFromOrderBy,
 } from "./window-row-number-direct-preprocess.js";
-
-export const DIRECT_CUMULATIVE_COL_KEYS = [
-  "column",
-  "col",
-  "columnName",
-  "targetColumn",
-  "valueColumn",
-  "field",
-  "sumColumn",
-  "totalColumn",
-  "avgColumn",
-  "averageColumn",
-] as const;
-
-export const DIRECT_CUMULATIVE_ORDER_KEYS = [
-  "orderBy",
-  "order",
-  "sort",
-  "sortBy",
-  "orderColumn",
-  "sortColumn",
-] as const;
 
 export const DirectPositiveIntOptional = z.preprocess(
   statsDirectNullToUndefined,
@@ -236,46 +212,7 @@ function stripBlankCumulativeAliases(obj: Record<string, unknown>): void {
   stripBlankGroup(obj, "direction", ["orderDirection", "sortOrder", "dir"]);
 }
 
-/**
- * Extract omitted-table dotted `column` / `orderBy` context for Direct MCP
- * cumulative window tools (`running_total`, `moving_avg`).
- */
-export function extractDirectCumulativeDottedContext(raw: unknown): {
-  hasTable: boolean;
-  schemaHint: string | undefined;
-  dottedCol: string | undefined;
-  dottedOrderBy: string | undefined;
-} {
-  if (!isPlainZeroArgObject(raw) || !isRecord(raw)) {
-    return {
-      hasTable: false,
-      schemaHint: undefined,
-      dottedCol: undefined,
-      dottedOrderBy: undefined,
-    };
-  }
-  const hasTable = DIRECT_ROW_NUMBER_TABLE_KEYS.some(
-    (k) => raw[k] !== undefined && raw[k] !== null,
-  );
-  const pickString = (keys: readonly string[]): string | undefined => {
-    for (const k of keys) {
-      const v = raw[k];
-      if (v === undefined || v === null) continue;
-      return typeof v === "string" && v.trim() !== "" ? v : undefined;
-    }
-    return undefined;
-  };
-  const colStr = pickString(DIRECT_CUMULATIVE_COL_KEYS);
-  const orderStr = pickString(DIRECT_CUMULATIVE_ORDER_KEYS);
-  return {
-    hasTable,
-    schemaHint: pickString(DIRECT_ROW_NUMBER_SCHEMA_KEYS),
-    dottedCol: colStr?.includes(".") === true ? colStr : undefined,
-    dottedOrderBy: orderStr?.includes(".") === true ? orderStr : undefined,
-  };
-}
-
-function preprocessCumulativeDirectParams(
+function preprocessCumulativeDirectBase(
   raw: unknown,
   aliasMap: Readonly<Record<string, string>>,
   extraNullableFields: readonly string[],
@@ -302,6 +239,18 @@ function preprocessCumulativeDirectParams(
   stripBlankCumulativeAliases(obj);
   normalizeWherePolymorphism(obj);
 
+  for (const dk of ["orderDirection", "sortOrder", "dir"] as const) {
+    const val = obj[dk];
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (trimmed === "") {
+        Reflect.deleteProperty(obj, dk);
+      } else {
+        obj[dk] = trimmed;
+      }
+    }
+  }
+
   if (obj["direction"] !== undefined) {
     const dirVal = obj["direction"];
     if (typeof dirVal === "string") {
@@ -323,6 +272,19 @@ function preprocessCumulativeDirectParams(
     }
   }
 
+  return obj;
+}
+
+function preprocessCumulativeDirectParams(
+  raw: unknown,
+  aliasMap: Readonly<Record<string, string>>,
+  extraNullableFields: readonly string[],
+): unknown {
+  const obj = preprocessCumulativeDirectBase(raw, aliasMap, extraNullableFields);
+  if (!isRecord(obj)) {
+    return obj;
+  }
+
   if (obj["table"] === undefined && typeof obj["column"] === "string") {
     const splitCol =
       splitDottedRef(obj["column"]) ??
@@ -335,6 +297,32 @@ function preprocessCumulativeDirectParams(
   deriveDirectRowNumberTableFromOrderBy(obj);
 
   return obj;
+}
+
+/**
+ * Post-alias Direct MCP base preprocessor for `sqlite_window_running_total` /
+ * `sqlite_stats_windowRunningTotal` without prematurely splitting dotted
+ * `column` / `orderBy` strings at the last dot.
+ */
+export function preprocessWindowRunningTotalDirectBase(raw: unknown): unknown {
+  return preprocessCumulativeDirectBase(
+    raw,
+    WINDOW_RUNNING_TOTAL_DIRECT_ALIAS_MAP,
+    [],
+  );
+}
+
+/**
+ * Post-alias Direct MCP base preprocessor for `sqlite_window_moving_avg` /
+ * `sqlite_stats_windowMovingAvg` without prematurely splitting dotted
+ * `column` / `orderBy` strings at the last dot.
+ */
+export function preprocessWindowMovingAvgDirectBase(raw: unknown): unknown {
+  return preprocessCumulativeDirectBase(
+    raw,
+    WINDOW_MOVING_AVG_DIRECT_ALIAS_MAP,
+    MOVING_AVG_DIRECT_EXTRA_NULLABLE_FIELDS,
+  );
 }
 
 /** Strict Direct MCP preprocessor for `sqlite_window_running_total` / `sqlite_stats_windowRunningTotal`. */

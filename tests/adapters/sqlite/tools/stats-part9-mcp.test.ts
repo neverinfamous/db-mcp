@@ -686,4 +686,328 @@ describe("Stats Tools Part 9 (Window Running Total & Moving Average MCP Transpor
     );
     expect(getRows(maClash).map((r) => r["moving_avg"])).toEqual([1, 1.5, 2.5]);
   });
+
+  it("should reject blank/quoted-empty identifiers, swapped-schema refs, and dirty payloads while supporting dotted/embedded-quote identifiers and edge frames across native and shared/WASM", async () => {
+    const sqliteAdapter = asSqliteAdapter(adapter);
+    const statsRtTool = createWindowRunningTotalTool(sqliteAdapter);
+    const statsMaTool = createWindowMovingAvgTool(sqliteAdapter);
+    const directCtx = {
+      timestamp: new Date(),
+      requestId: "part9-hardening-direct",
+    };
+
+    await adapter.executeWriteQuery(`
+      CREATE TABLE "dot.part9" (
+        "id" INTEGER PRIMARY KEY,
+        "my.col" REAL,
+        "q""col" TEXT,
+        "running_total" REAL,
+        "moving_avg" REAL
+      )
+    `);
+    await adapter.executeWriteQuery(`
+      INSERT INTO "dot.part9" ("id", "my.col", "q""col", "running_total", "moving_avg") VALUES
+        (1, 10, 'g1', 999, 888),
+        (2, 20, 'g1', 777, 666),
+        (3, 30, 'g2', 555, 444)
+    `);
+
+    const getRows = (res: unknown): Record<string, unknown>[] => {
+      if (!isRecord(res) || !Array.isArray(res["rows"])) return [];
+      return res["rows"].filter((r): r is Record<string, unknown> => isRecord(r));
+    };
+
+    // 1. Blank canonical, quoted-empty identifiers, and invalid direction aliases rejected across Native MCP + Shared/WASM
+    for (const [toolName, args] of [
+      [
+        "sqlite_window_running_total",
+        { table: '""', column: "amount", orderBy: "id" },
+      ],
+      [
+        "sqlite_window_running_total",
+        { table: "ledger", column: "``", orderBy: "id" },
+      ],
+      [
+        "sqlite_window_running_total",
+        { table: "ledger", column: "amount", orderBy: "[]" },
+      ],
+      [
+        "sqlite_window_running_total",
+        { table: "ledger", column: "amount", orderBy: "id", partitionBy: '""' },
+      ],
+      [
+        "sqlite_window_running_total",
+        {
+          table: "ledger",
+          column: "amount",
+          orderBy: "id",
+          selectColumns: ['""'],
+        },
+      ],
+      [
+        "sqlite_window_running_total",
+        {
+          table: "ledger",
+          column: "amount",
+          orderBy: "id",
+          selectColumns: ["id"],
+          cols: ['""'],
+        },
+      ],
+      [
+        "sqlite_window_running_total",
+        {
+          table: "ledger",
+          column: "amount",
+          orderBy: "id",
+          direction: "ASC",
+          dir: "SIDEWAYS",
+        },
+      ],
+      [
+        "sqlite_window_running_total",
+        { column: "   ", col: "dot.part9.my.col", orderBy: "id" },
+      ],
+      [
+        "sqlite_window_moving_avg",
+        { table: '""', column: "amount", orderBy: "id" },
+      ],
+      [
+        "sqlite_window_moving_avg",
+        { table: "ledger", column: "``", orderBy: "id" },
+      ],
+      [
+        "sqlite_window_moving_avg",
+        { table: "ledger", column: "amount", orderBy: "[]" },
+      ],
+      [
+        "sqlite_window_moving_avg",
+        {
+          table: "ledger",
+          column: "amount",
+          orderBy: "id",
+          selectColumns: ["id"],
+          returnColumns: ["``"],
+        },
+      ],
+      [
+        "sqlite_window_moving_avg",
+        {
+          table: "ledger",
+          column: "amount",
+          orderBy: "id",
+          direction: "DESC",
+          orderDirection: '""',
+        },
+      ],
+      [
+        "sqlite_window_moving_avg",
+        { column: "my.col", orderBy: "   ", sortBy: "dot.part9.id" },
+      ],
+    ] as const) {
+      const mcpRes = await callMcp(toolName, args);
+      expect(
+        mcpRes["success"],
+        `${toolName} should reject ${JSON.stringify(args)}`,
+      ).toBe(false);
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(mcpRes["error"] ?? "")).not.toContain("received symbol");
+
+      const sharedHandler =
+        toolName === "sqlite_window_running_total" ? statsRtTool : statsMaTool;
+      const sharedRes = await sharedHandler.handler(args, directCtx);
+      expect(isRecord(sharedRes) && sharedRes["success"]).toBe(false);
+      expect(isRecord(sharedRes) ? sharedRes["code"] : "").toBe(
+        "VALIDATION_ERROR",
+      );
+      expect(
+        String(isRecord(sharedRes) ? sharedRes["error"] : ""),
+      ).not.toContain("received symbol");
+    }
+
+    // 2. Dotted table + dotted column (omitted table), embedded double quotes, and explicit output clash across Native + Shared/WASM
+    const dotRtFromCol = await callMcp("sqlite_window_running_total", {
+      col: "dot.part9.my.col",
+      orderBy: "id ASC",
+      selectColumns: ["id", "my.col", 'q"col', "running_total"],
+    });
+    expect(dotRtFromCol["success"]).toBe(true);
+    expect(dotRtFromCol["valueColumn"]).toBe("my.col");
+    expect(getRows(dotRtFromCol)).toEqual([
+      { id: 1, "my.col": 10, 'q"col': "g1", running_total: 10 },
+      { id: 2, "my.col": 20, 'q"col': "g1", running_total: 30 },
+      { id: 3, "my.col": 30, 'q"col': "g2", running_total: 60 },
+    ]);
+
+    const sharedDotRtFromCol = await statsRtTool.handler(
+      {
+        col: "dot.part9.my.col",
+        orderBy: "id ASC",
+        selectColumns: ["id", "my.col", 'q"col', "running_total"],
+      },
+      directCtx,
+    );
+    expect(
+      isRecord(sharedDotRtFromCol) && sharedDotRtFromCol["success"],
+    ).toBe(true);
+    expect(getRows(sharedDotRtFromCol)).toEqual(getRows(dotRtFromCol));
+
+    const dotMaFromOrder = await callMcp("sqlite_window_moving_avg", {
+      schema: "main",
+      column: "my.col",
+      sortBy: "dot.part9.my.col",
+      direction: "DESC",
+      windowSize: 2,
+      selectColumns: ["id", "my.col", "moving_avg"],
+    });
+    expect(dotMaFromOrder["success"]).toBe(true);
+    expect(getRows(dotMaFromOrder)).toEqual([
+      { id: 3, "my.col": 30, moving_avg: 30 },
+      { id: 2, "my.col": 20, moving_avg: 25 },
+      { id: 1, "my.col": 10, moving_avg: 15 },
+    ]);
+
+    const sharedDotMaFromOrder = await statsMaTool.handler(
+      {
+        schema: "main",
+        column: "my.col",
+        sortBy: "dot.part9.my.col",
+        direction: "DESC",
+        windowSize: 2,
+        selectColumns: ["id", "my.col", "moving_avg"],
+      },
+      directCtx,
+    );
+    expect(
+      isRecord(sharedDotMaFromOrder) && sharedDotMaFromOrder["success"],
+    ).toBe(true);
+    expect(getRows(sharedDotMaFromOrder)).toEqual(getRows(dotMaFromOrder));
+
+    // Embedded double-quote partitionBy + conditions + preceding:0/following:0 + MAX_SAFE_INTEGER windowSize
+    const maZeroFrame = await callMcp("sqlite_window_moving_avg", {
+      table: "dot.part9",
+      column: "my.col",
+      orderBy: "id ASC",
+      partitionBy: 'q"col',
+      preceding: 0,
+      following: 0,
+      conditions: [{ column: 'q"col', operator: "=", value: "g1" }],
+      whereClause: "id >= 1",
+      selectColumns: ["id", 'q"col', "my.col"],
+    });
+    expect(maZeroFrame["success"]).toBe(true);
+    expect(getRows(maZeroFrame)).toEqual([
+      { id: 1, 'q"col': "g1", "my.col": 10, moving_avg: 10 },
+      { id: 2, 'q"col': "g1", "my.col": 20, moving_avg: 20 },
+    ]);
+
+    const sharedMaZeroFrame = await statsMaTool.handler(
+      {
+        table: "dot.part9",
+        column: "my.col",
+        orderBy: "id ASC",
+        partitionBy: 'q"col',
+        preceding: 0,
+        following: 0,
+        conditions: [{ column: 'q"col', operator: "=", value: "g1" }],
+        whereClause: "id >= 1",
+        selectColumns: ["id", 'q"col', "my.col"],
+      },
+      directCtx,
+    );
+    expect(
+      isRecord(sharedMaZeroFrame) && sharedMaZeroFrame["success"],
+    ).toBe(true);
+    expect(getRows(sharedMaZeroFrame)).toEqual(getRows(maZeroFrame));
+
+    const maMaxWindow = await callMcp("sqlite_window_moving_avg", {
+      table: "dot.part9",
+      column: "my.col",
+      orderBy: "id ASC",
+      windowSize: Number.MAX_SAFE_INTEGER,
+      selectColumns: ["id", "my.col"],
+    });
+    expect(maMaxWindow["success"]).toBe(true);
+    expect(getRows(maMaxWindow).map((r) => r["moving_avg"])).toEqual([
+      10, 15, 20,
+    ]);
+
+    // 3. Swapped (table, schema) and swapped selectColumns/condition references rejected in Direct MCP across Native + Shared/WASM
+    for (const [toolName, swappedArgs, expectedCode] of [
+      [
+        "sqlite_window_running_total",
+        { table: '"ledger"."main"', column: "amount", orderBy: "id ASC" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_window_moving_avg",
+        { table: '"ledger"."main"', column: "amount", orderBy: "id ASC" },
+        "TABLE_NOT_FOUND",
+      ],
+      [
+        "sqlite_window_running_total",
+        {
+          table: "ledger",
+          column: "amount",
+          orderBy: "id",
+          selectColumns: ["id", "ledger.main"],
+        },
+        "COLUMN_NOT_FOUND",
+      ],
+      [
+        "sqlite_window_moving_avg",
+        {
+          table: "ledger",
+          column: "amount",
+          orderBy: "id",
+          conditions: [{ column: "ledger.main", operator: "=", value: 1 }],
+        },
+        "COLUMN_NOT_FOUND",
+      ],
+    ] as const) {
+      const mcpRes = await callMcp(toolName, swappedArgs);
+      expect(mcpRes["success"]).toBe(false);
+      expect(mcpRes["code"]).toBe(expectedCode);
+
+      const sharedHandler =
+        toolName === "sqlite_window_running_total" ? statsRtTool : statsMaTool;
+      const sharedRes = await sharedHandler.handler(swappedArgs, directCtx);
+      expect(isRecord(sharedRes) && sharedRes["success"]).toBe(false);
+      expect(isRecord(sharedRes) ? sharedRes["code"] : "").toBe(expectedCode);
+    }
+
+    // 4. Direct handler dirty / null / prototype payloads return structured VALIDATION_ERROR without symbol leaks
+    const nativeTools = new Map(
+      adapter.getToolDefinitions().map((t) => [t.name, t]),
+    );
+    const nativeRtTool = nativeTools.get("sqlite_window_running_total");
+    const nativeMaTool = nativeTools.get("sqlite_window_moving_avg");
+    expect(nativeRtTool).toBeDefined();
+    expect(nativeMaTool).toBeDefined();
+
+    const cyclic: Record<string, unknown> = {
+      table: "ledger",
+      column: "amount",
+      orderBy: "id",
+    };
+    cyclic["self"] = cyclic;
+
+    for (const badPayload of [
+      null,
+      undefined,
+      new Date(),
+      { table: "ledger", column: Symbol("bad"), orderBy: "id" },
+      cyclic,
+    ]) {
+      for (const tool of [nativeRtTool, nativeMaTool, statsRtTool, statsMaTool]) {
+        if (tool === undefined) continue;
+        const res = await tool.handler(badPayload, directCtx);
+        expect(isRecord(res) && res["success"]).toBe(false);
+        expect(isRecord(res) ? res["code"] : "").toBe("VALIDATION_ERROR");
+        expect(String(isRecord(res) ? res["error"] : "")).not.toContain(
+          "received symbol",
+        );
+      }
+    }
+  });
 });

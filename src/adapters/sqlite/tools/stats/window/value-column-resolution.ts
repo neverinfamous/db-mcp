@@ -246,7 +246,12 @@ export async function resolveValueColumnWindowTarget(
   tableCheck ??= await validateTableExists(adapter, input.table, isCodeMode);
   let resolvedCol: string;
   try {
-    resolvedCol = await validateColumnExists(adapter, input.table, input.column);
+    resolvedCol = await validateColumnExists(
+      adapter,
+      input.table,
+      input.column,
+      isCodeMode,
+    );
   } catch (colErr: unknown) {
     if (!isCodeMode) {
       throw colErr;
@@ -278,7 +283,7 @@ export async function resolveValueColumnWindowTarget(
       throw colErr;
     }
   }
-  await validateNumericColumn(adapter, input.table, resolvedCol);
+  await validateNumericColumn(adapter, input.table, resolvedCol, isCodeMode);
 
   return { tableCheck, resolvedCol };
 }

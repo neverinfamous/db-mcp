@@ -27,12 +27,17 @@ import {
   directTableAliasFields,
   directWhereFields,
 } from "./topn-and-distinct.js";
-import { DirectWindowDirectionSchema } from "./window-row-number-direct-preprocess.js";
+import {
+  DirectWindowDirectionSchema,
+  DirectWindowIdentifierSchema,
+  rejectBlankDirectSelectColAliases,
+} from "./window-row-number-direct-preprocess.js";
 import { coerceWindowClauseField } from "./window-row-number-codemode.js";
 import {
   DirectNonNegativeIntOptional,
   DirectPositiveIntOptional,
   WINDOW_MOVING_AVG_DIRECT_ALIAS_MAP,
+  preprocessWindowMovingAvgDirectBase,
   preprocessWindowMovingAvgDirectParams,
 } from "./window-cumulative-direct-preprocess.js";
 import {
@@ -50,6 +55,7 @@ export {
   WINDOW_MOVING_AVG_ALIAS_MAP,
   WINDOW_MOVING_AVG_DIRECT_ALIAS_MAP,
   WINDOW_MOVING_AVG_SNAKE_ALIAS_MAP,
+  preprocessWindowMovingAvgDirectBase,
   preprocessWindowMovingAvgDirectParams,
   preprocessWindowMovingAvgInput,
   preprocessWindowMovingAvgPreSplit,
@@ -137,20 +143,19 @@ export const WindowMovingAvgSchema = z
 
 export const WindowMovingAvgDirectPostPreprocessSchema =
   WindowMovingAvgSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z
-      .string()
-      .trim()
-      .min(1)
-      .describe("Numeric column to calculate moving average"),
-    orderBy: z
-      .string()
-      .trim()
-      .min(1)
-      .describe("Column(s) to order by (usually date/time)"),
+    table: DirectWindowIdentifierSchema.describe("Table name"),
+    column: DirectWindowIdentifierSchema.describe(
+      "Numeric column to calculate moving average",
+    ),
+    orderBy: DirectWindowIdentifierSchema.describe(
+      "Column(s) to order by (usually date/time)",
+    ),
     direction: DirectWindowDirectionSchema.describe(
       "Optional sort direction modifier (e.g., 'ASC', 'DESC', 'NULLS FIRST')",
     ),
+    orderDirection: DirectWindowDirectionSchema.describe("Alias for direction"),
+    sortOrder: DirectWindowDirectionSchema.describe("Alias for direction"),
+    dir: DirectWindowDirectionSchema.describe("Alias for direction"),
     windowSize: z
       .preprocess(
         statsDirectNullToUndefined,
@@ -168,16 +173,28 @@ export const WindowMovingAvgDirectPostPreprocessSchema =
     partitionBy: z
       .preprocess(
         statsDirectNullToUndefined,
-        z.string().trim().min(1).optional(),
+        DirectWindowIdentifierSchema.optional(),
       )
       .describe("Optional column(s) to partition by"),
+    selectColumns: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.array(DirectWindowIdentifierSchema).min(1).optional(),
+      )
+      .describe(
+        "Columns to include in result (default: up to 10 non-long-content columns)",
+      ),
     limit: z
       .preprocess(
         statsDirectNullToUndefined,
         z.number().int().min(1).max(1000).optional().default(20),
       )
       .describe("Maximum rows to return (1-1000, default: 20)"),
-  }).strict();
+  })
+    .strict()
+    .superRefine((data, ctx) => {
+      rejectBlankDirectSelectColAliases(data, ctx);
+    });
 
 /** Direct MCP handler validation schema for `sqlite_window_moving_avg` / `sqlite_stats_windowMovingAvg`. */
 export const WindowMovingAvgValidationSchema = buildValidatedPreprocessSchema(

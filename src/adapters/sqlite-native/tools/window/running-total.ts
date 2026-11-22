@@ -44,6 +44,7 @@ export function createRunningTotalTool(
     handler: async (params: unknown, context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
+        const isCodeMode = context.isCodeMode === true;
         const {
           input,
           tableCheck,
@@ -53,7 +54,7 @@ export function createRunningTotalTool(
         } = await resolveNativeRunningTotalTarget(
           adapter,
           params,
-          context.isCodeMode === true,
+          isCodeMode,
         );
 
         const {
@@ -65,7 +66,7 @@ export function createRunningTotalTool(
           input.table,
           input.selectColumns,
           resolvedCol,
-          { includeProjectedColumns: true },
+          { includeProjectedColumns: true, allowSwappedSchema: isCodeMode },
         );
         const partition = sanitizedPartition
           ? `PARTITION BY ${sanitizedPartition}`
@@ -92,6 +93,7 @@ export function createRunningTotalTool(
                   adapter,
                   input.table,
                   cond.column,
+                  isCodeMode,
                 );
                 if (/^(rowid|_rowid_|oid)$/i.test(resolvedCondCol)) {
                   normalizedConditions.push({

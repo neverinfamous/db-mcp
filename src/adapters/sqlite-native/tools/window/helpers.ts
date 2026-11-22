@@ -199,14 +199,20 @@ export async function validateNumericColumn(
   adapter: NativeSqliteAdapter,
   tableNameRef: string,
   columnName: string,
+  allowSwappedSchema = true,
 ): Promise<void> {
-  const tableCheck = await validateWindowTableExists(adapter, tableNameRef);
+  const tableCheck = await validateWindowTableExists(
+    adapter,
+    tableNameRef,
+    allowSwappedSchema,
+  );
   let resolvedColName: string | undefined;
   try {
     resolvedColName = await validateColumnInTable(
       adapter,
       tableNameRef,
       columnName,
+      allowSwappedSchema,
     );
   } catch {
     resolvedColName = undefined;

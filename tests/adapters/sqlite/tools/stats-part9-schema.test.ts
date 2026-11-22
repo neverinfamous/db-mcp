@@ -23,6 +23,8 @@ import {
   WindowMovingAvgSchema,
   WindowMovingAvgValidationSchema,
   WindowMovingAvgCodeModeValidationSchema,
+  preprocessWindowRunningTotalDirectBase,
+  preprocessWindowMovingAvgDirectBase,
 } from "../../../../src/adapters/sqlite/schemas/stats/advanced.js";
 import {
   RunningTotalSchema,
@@ -700,6 +702,246 @@ describe("Stats Tools Part 9 (Dual Schema & Preprocess Contract)", () => {
         expect(
           maDirect.error.issues.map((i) => i.message).join("; "),
         ).not.toContain("received symbol");
+      }
+    }
+  });
+
+  it("should reject quoted-empty identifiers, blank selectColumns aliases, invalid direction aliases, and dirty prototypes without symbol leaks", () => {
+    const blankRtDir = WindowRunningTotalValidationSchema.parse({
+      table: "sales",
+      column: "amount",
+      orderBy: "id",
+      direction: "   ",
+    });
+    expect(blankRtDir.orderBy).toBe("id");
+
+    const blankMaOrderDir = WindowMovingAvgValidationSchema.parse({
+      table: "sales",
+      column: "amount",
+      orderBy: "id",
+      orderDirection: "   ",
+      sortOrder: "  ",
+    });
+    expect(blankMaOrderDir.orderBy).toBe("id");
+
+    // Post-alias Direct base preprocessors preserve blank canonical overrides without premature dot splitting
+    expect(
+      preprocessWindowRunningTotalDirectBase({
+        column: "   ",
+        col: "sales.amount",
+        orderBy: "id",
+        direction: "DESC",
+      }),
+    ).toEqual({
+      column: "   ",
+      col: "sales.amount",
+      orderBy: "id DESC",
+    });
+
+    expect(
+      preprocessWindowMovingAvgDirectBase({
+        orderBy: "   ",
+        sortBy: "sales.id",
+        column: "amount",
+        direction: "DESC",
+      }),
+    ).toEqual({
+      orderBy: "   ",
+      sortBy: "sales.id",
+      column: "amount",
+      direction: "DESC",
+    });
+
+    for (const [label, schema, badInput] of [
+      [
+        "WindowRunningTotalValidationSchema (quoted-empty table)",
+        WindowRunningTotalValidationSchema,
+        { table: '""', column: "amount", orderBy: "id" },
+      ],
+      [
+        "WindowRunningTotalValidationSchema (quoted-empty column)",
+        WindowRunningTotalValidationSchema,
+        { table: "sales", column: "``", orderBy: "id" },
+      ],
+      [
+        "WindowRunningTotalValidationSchema (quoted-empty orderBy)",
+        WindowRunningTotalValidationSchema,
+        { table: "sales", column: "amount", orderBy: "[]" },
+      ],
+      [
+        "WindowRunningTotalValidationSchema (quoted-empty partitionBy)",
+        WindowRunningTotalValidationSchema,
+        { table: "sales", column: "amount", orderBy: "id", partitionBy: '""' },
+      ],
+      [
+        "WindowRunningTotalValidationSchema (quoted-empty selectColumns)",
+        WindowRunningTotalValidationSchema,
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          selectColumns: ["id", '""'],
+        },
+      ],
+      [
+        "WindowRunningTotalValidationSchema (quoted-empty cols alias alongside selectColumns)",
+        WindowRunningTotalValidationSchema,
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          selectColumns: ["id"],
+          cols: ['""'],
+        },
+      ],
+      [
+        "WindowRunningTotalValidationSchema (invalid dir alias alongside canonical direction)",
+        WindowRunningTotalValidationSchema,
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          direction: "ASC",
+          dir: "SIDEWAYS",
+        },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (quoted-empty table)",
+        WindowMovingAvgValidationSchema,
+        { table: '""', column: "amount", orderBy: "id" },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (quoted-empty column)",
+        WindowMovingAvgValidationSchema,
+        { table: "sales", column: "``", orderBy: "id" },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (quoted-empty orderBy)",
+        WindowMovingAvgValidationSchema,
+        { table: "sales", column: "amount", orderBy: "[]" },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (quoted-empty partitionBy)",
+        WindowMovingAvgValidationSchema,
+        { table: "sales", column: "amount", orderBy: "id", partitionBy: "[]" },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (quoted-empty selectColumns)",
+        WindowMovingAvgValidationSchema,
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          selectColumns: ['""'],
+        },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (quoted-empty returnColumns alias alongside selectColumns)",
+        WindowMovingAvgValidationSchema,
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          selectColumns: ["id"],
+          returnColumns: ["``"],
+        },
+      ],
+      [
+        "WindowMovingAvgValidationSchema (invalid orderDirection alongside canonical direction)",
+        WindowMovingAvgValidationSchema,
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "id",
+          direction: "DESC",
+          orderDirection: '""',
+        },
+      ],
+    ] as const) {
+      const res = schema.safeParse(badInput);
+      expect(res.success, `Expected ${label} to reject`).toBe(false);
+      if (!res.success) {
+        const msg = res.error.issues.map((i) => i.message).join("; ");
+        expect(msg, `${label} must not leak symbol`).not.toContain(
+          "received symbol",
+        );
+      }
+    }
+
+    class CustomBox {
+      table = "sales";
+    }
+    const symKeyObj: Record<string | symbol, unknown> = {
+      table: "sales",
+      column: "amount",
+      orderBy: "id",
+      [Symbol("dirty")]: 1,
+    };
+    const ownProtoObj = Object.create(Object.prototype) as Record<
+      string,
+      unknown
+    >;
+    ownProtoObj["table"] = "sales";
+    ownProtoObj["column"] = "amount";
+    ownProtoObj["orderBy"] = "id";
+    Object.defineProperty(ownProtoObj, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+    });
+    const sparseCols: unknown[] = [];
+    sparseCols[1] = "amount";
+
+    for (const dirty of [
+      null,
+      undefined,
+      123,
+      "sales",
+      new Error("boom"),
+      new URL("https://example.com"),
+      new CustomBox(),
+      Object.create({ table: "sales", column: "amount", orderBy: "id" }),
+      symKeyObj,
+      ownProtoObj,
+      {
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+        constructor: "polluted",
+      },
+      {
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+        prototype: "polluted",
+      },
+      {
+        table: "sales",
+        column: "amount",
+        orderBy: "id",
+        selectColumns: sparseCols,
+      },
+    ]) {
+      for (const [label, schema] of [
+        ["WindowRunningTotalValidationSchema", WindowRunningTotalValidationSchema],
+        [
+          "WindowRunningTotalCodeModeValidationSchema",
+          WindowRunningTotalCodeModeValidationSchema,
+        ],
+        ["WindowMovingAvgValidationSchema", WindowMovingAvgValidationSchema],
+        [
+          "WindowMovingAvgCodeModeValidationSchema",
+          WindowMovingAvgCodeModeValidationSchema,
+        ],
+      ] as const) {
+        const res = schema.safeParse(dirty);
+        expect(res.success, `${label} should reject dirty input`).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+            `${label} must not leak symbol`,
+          ).not.toContain("received symbol");
+        }
       }
     }
   });

@@ -16,13 +16,11 @@ import {
 } from "../basic-count-target.js";
 import { resolveValueColumnWindowTarget } from "./value-column-resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import { ValidationError } from "../../../../../utils/errors/index.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
-import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-direct-preprocess.js";
+import { isBlankIdentifierValue } from "../../../../../utils/zod-helpers.js";
 import {
-  extractDirectCumulativeDottedContext,
-  preprocessWindowMovingAvgDirectParams,
-  preprocessWindowRunningTotalDirectParams,
+  preprocessWindowMovingAvgDirectBase,
+  preprocessWindowRunningTotalDirectBase,
 } from "../../../schemas/stats/window-cumulative-direct-preprocess.js";
 import {
   WindowMovingAvgValidationSchema,
@@ -44,41 +42,53 @@ export interface PreparedCumulativePreSplit {
   rawSelectColumnsWasSingleString: boolean;
 }
 
-async function prepareDirectStatsCumulativeCandidate(
+/**
+ * Resolve omitted-`table` dotted `column` / `orderBy` references for Direct MCP
+ * cumulative window tools (`running_total`, `moving_avg`) after alias
+ * normalization without overwriting blank canonical overrides.
+ */
+export async function prepareDirectStatsCumulativeCandidate(
   adapter: SqliteAdapter,
   params: unknown,
   methodName: "windowRunningTotal",
 ): Promise<WindowRunningTotalInput>;
-async function prepareDirectStatsCumulativeCandidate(
+export async function prepareDirectStatsCumulativeCandidate(
   adapter: SqliteAdapter,
   params: unknown,
   methodName: "windowMovingAvg",
 ): Promise<WindowMovingAvgInput>;
-async function prepareDirectStatsCumulativeCandidate(
+export async function prepareDirectStatsCumulativeCandidate(
+  adapter: SqliteAdapter,
+  params: unknown,
+  methodName: "windowRunningTotal" | "windowMovingAvg",
+): Promise<WindowRunningTotalInput | WindowMovingAvgInput>;
+export async function prepareDirectStatsCumulativeCandidate(
   adapter: SqliteAdapter,
   params: unknown,
   methodName: "windowRunningTotal" | "windowMovingAvg",
 ): Promise<WindowRunningTotalInput | WindowMovingAvgInput> {
+  let candidateParams: unknown = params;
   const directPre =
     methodName === "windowMovingAvg"
-      ? preprocessWindowMovingAvgDirectParams(params)
-      : preprocessWindowRunningTotalDirectParams(params);
-  if (directPre === INVALID_STATS_INPUT) {
-    throw new ValidationError(
-      `Invalid ${methodName} parameters: expected plain object with valid values`,
-      "VALIDATION_ERROR",
-    );
-  }
-  let candidateParams: unknown = directPre;
+      ? preprocessWindowMovingAvgDirectBase(params)
+      : preprocessWindowRunningTotalDirectBase(params);
 
-  const { hasTable, schemaHint, dottedCol, dottedOrderBy } =
-    extractDirectCumulativeDottedContext(params);
+  if (isRecord(directPre) && directPre["table"] === undefined) {
+    const schemaHint =
+      typeof directPre["schema"] === "string" &&
+      directPre["schema"].trim() !== ""
+        ? directPre["schema"]
+        : undefined;
+    let resolvedFromDotted = false;
 
-  if (!hasTable && isRecord(directPre)) {
-    if (dottedCol !== undefined) {
+    if (
+      typeof directPre["column"] === "string" &&
+      directPre["column"].includes(".") &&
+      !isBlankIdentifierValue(directPre["column"])
+    ) {
       const split = await resolveDottedWithOptionalSchema(
         adapter,
-        dottedCol.trim(),
+        directPre["column"].trim(),
         schemaHint,
         false,
       );
@@ -88,16 +98,20 @@ async function prepareDirectStatsCumulativeCandidate(
           table: split.table,
           column: split.column,
         };
+        resolvedFromDotted = true;
       }
-    } else if (dottedOrderBy !== undefined && !dottedOrderBy.includes(",")) {
-      const trimmed = dottedOrderBy.trim();
+    }
+
+    if (
+      !resolvedFromDotted &&
+      typeof directPre["orderBy"] === "string" &&
+      directPre["orderBy"].includes(".") &&
+      !directPre["orderBy"].includes(",") &&
+      !isBlankIdentifierValue(directPre["orderBy"])
+    ) {
+      const trimmed = directPre["orderBy"].trim();
       const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-      const directOrderStr =
-        typeof directPre["orderBy"] === "string"
-          ? directPre["orderBy"].trim()
-          : "";
-      const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
-      const modSuffix = modMatch?.[1] ?? directModSuffix;
+      const modSuffix = modMatch?.[1];
       const baseRef = modMatch
         ? trimmed.slice(0, modMatch.index).trim()
         : trimmed;
@@ -162,8 +176,9 @@ async function resolveSharedCumulativeTargetWithSchema(
       adapter,
       input.table,
       input.column,
+      isCodeMode,
     );
-    await validateNumericColumn(adapter, input.table, resolvedCol);
+    await validateNumericColumn(adapter, input.table, resolvedCol, isCodeMode);
     return { tableCheck, resolvedCol };
   }
 
