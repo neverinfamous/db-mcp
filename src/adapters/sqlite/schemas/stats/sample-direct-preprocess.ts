@@ -5,6 +5,7 @@
 
 import { z } from "zod";
 import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
+import { isBlankIdentifierValue } from "../../../../utils/zod-helpers.js";
 import {
   INVALID_STATS_INPUT,
   copySafeOwnStatsProps,
@@ -14,7 +15,7 @@ import {
   statsDirectNullToUndefined,
   stripBlankGroup,
 } from "./basic-count-direct-preprocess.js";
-import { DIRECT_ROW_NUMBER_SCHEMA_KEYS, DIRECT_ROW_NUMBER_TABLE_KEYS } from "./window-row-number-direct-preprocess.js";
+import { DIRECT_ROW_NUMBER_TABLE_KEYS } from "./window-row-number-direct-preprocess.js";
 
 export const SamplingMethodEnumSchema = z.enum([
   "random",
@@ -219,38 +220,40 @@ function stripBlankSampleAliases(obj: Record<string, unknown>): void {
 }
 
 /**
- * Extract omitted-table dotted `strataColumn` context for Direct MCP
- * `sqlite_stats_sample`.
+ * Reject blank or quoted-empty identifier values on non-canonical table,
+ * strataColumn, and ambiguous column aliases when canonical values are set.
  */
-export function extractDirectSampleDottedContext(raw: unknown): {
-  hasTable: boolean;
-  schemaHint: string | undefined;
-  dottedStrata: string | undefined;
-} {
-  if (!isPlainZeroArgObject(raw) || !isRecord(raw)) {
-    return {
-      hasTable: false,
-      schemaHint: undefined,
-      dottedStrata: undefined,
-    };
-  }
-  const hasTable = DIRECT_ROW_NUMBER_TABLE_KEYS.some(
-    (k) => raw[k] !== undefined && raw[k] !== null,
-  );
-  const pickString = (keys: readonly string[]): string | undefined => {
-    for (const k of keys) {
-      const v = raw[k];
-      if (v === undefined || v === null) continue;
-      return typeof v === "string" && v.trim() !== "" ? v : undefined;
+export function rejectBlankDirectSampleAliases(
+  data: unknown,
+  ctx: z.RefinementCtx,
+): void {
+  if (!isRecord(data)) return;
+  for (const key of [
+    ...DIRECT_ROW_NUMBER_TABLE_KEYS.filter((k) => k !== "table"),
+    ...SAMPLE_DIRECT_STRATA_KEYS.filter((k) => k !== "strataColumn"),
+  ]) {
+    const val = data[key];
+    if (typeof val === "string" && isBlankIdentifierValue(val)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [key],
+        message: "Identifier cannot be blank",
+      });
     }
-    return undefined;
-  };
-  const strataStr = pickString(SAMPLE_DIRECT_STRATA_KEYS);
-  return {
-    hasTable,
-    schemaHint: pickString(DIRECT_ROW_NUMBER_SCHEMA_KEYS),
-    dottedStrata: strataStr?.includes(".") === true ? strataStr : undefined,
-  };
+  }
+  for (const colKey of SAMPLE_DIRECT_AMBIGUOUS_COL_KEYS) {
+    const val = data[colKey];
+    if (
+      (typeof val === "string" && isBlankIdentifierValue(val)) ||
+      (Array.isArray(val) && val.some((item) => isBlankIdentifierValue(item)))
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: [colKey],
+        message: "Column name cannot be blank",
+      });
+    }
+  }
 }
 
 /**
@@ -295,6 +298,9 @@ export function preprocessSampleDirectParams(raw: unknown): unknown {
         }
         if (obj["strataColumn"] === undefined) {
           obj["strataColumn"] = trimmed === "" ? val : trimmed;
+          Reflect.deleteProperty(obj, colKey);
+        } else if (!isBlankIdentifierValue(val)) {
+          Reflect.deleteProperty(obj, colKey);
         }
       } else {
         const hasNonBlankSelect =
@@ -309,14 +315,18 @@ export function preprocessSampleDirectParams(raw: unknown): unknown {
         }
         if (obj["selectColumns"] === undefined) {
           obj["selectColumns"] = [trimmed === "" ? val : trimmed];
+          Reflect.deleteProperty(obj, colKey);
+        } else if (!isBlankIdentifierValue(val)) {
+          Reflect.deleteProperty(obj, colKey);
         }
       }
-      Reflect.deleteProperty(obj, colKey);
     } else if (Array.isArray(val)) {
       if (obj["selectColumns"] === undefined) {
         obj["selectColumns"] = val;
+        Reflect.deleteProperty(obj, colKey);
+      } else if (!val.some((item) => isBlankIdentifierValue(item))) {
+        Reflect.deleteProperty(obj, colKey);
       }
-      Reflect.deleteProperty(obj, colKey);
     }
   }
 

@@ -18,6 +18,7 @@ import {
   StatsSampleSchema,
   StatsSampleValidationSchema,
   StatsSampleCodeModeValidationSchema,
+  preprocessWindowNtileDirectBase,
 } from "../../../../src/adapters/sqlite/schemas/stats/advanced.js";
 import {
   NtileSchema,
@@ -726,6 +727,253 @@ describe("Stats Tools Part 10 (Dual Schema, Preprocess & Group-Wide Audit)", () 
         if (!res.success) {
           expect(
             res.error.issues.map((i) => i.message).join("; "),
+          ).not.toContain("received symbol");
+        }
+      }
+    }
+  });
+
+  it("should reject quoted-empty identifiers, blank aliases, invalid direction aliases, and dirty prototypes without symbol leaks", () => {
+    expect(
+      WindowNtileValidationSchema.parse({
+        table: "products",
+        buckets: 4,
+        orderBy: "price",
+        direction: "   ",
+      }).orderBy,
+    ).toBe("price");
+
+    expect(
+      WindowNtileValidationSchema.parse({
+        table: "products",
+        buckets: 4,
+        orderBy: "price",
+        orderDirection: "   ",
+        sortOrder: "  ",
+      }).orderBy,
+    ).toBe("price");
+
+    expect(
+      WindowNtileValidationSchema.parse({
+        table: "products",
+        buckets: 4,
+        orderBy: "price",
+        direction: "DESC",
+        orderDirection: "   ",
+      }).orderBy,
+    ).toBe("price DESC");
+
+    expect(
+      preprocessWindowNtileDirectBase({
+        orderBy: "   ",
+        column: "products.price",
+        buckets: 4,
+        direction: "DESC",
+      }),
+    ).toEqual({
+      orderBy: "   ",
+      column: "products.price",
+      buckets: 4,
+      direction: "DESC",
+    });
+
+    for (const [label, schema, badInput] of [
+      [
+        "WindowNtileValidationSchema (quoted-empty table)",
+        WindowNtileValidationSchema,
+        { table: '""', buckets: 4, orderBy: "price" },
+      ],
+      [
+        "WindowNtileValidationSchema (quoted-empty orderBy)",
+        WindowNtileValidationSchema,
+        { table: "products", buckets: 4, orderBy: "``" },
+      ],
+      [
+        "WindowNtileValidationSchema (quoted-empty partitionBy)",
+        WindowNtileValidationSchema,
+        { table: "products", buckets: 4, orderBy: "price", partitionBy: "[]" },
+      ],
+      [
+        "WindowNtileValidationSchema (quoted-empty selectColumns)",
+        WindowNtileValidationSchema,
+        { table: "products", buckets: 4, orderBy: "price", selectColumns: ['""'] },
+      ],
+      [
+        "WindowNtileValidationSchema (quoted-empty cols alias alongside selectColumns)",
+        WindowNtileValidationSchema,
+        {
+          table: "products",
+          buckets: 4,
+          orderBy: "price",
+          selectColumns: ["id"],
+          cols: ['""'],
+        },
+      ],
+      [
+        "WindowNtileValidationSchema (quoted-empty tableName alias alongside table)",
+        WindowNtileValidationSchema,
+        {
+          table: "products",
+          tableName: '""',
+          buckets: 4,
+          orderBy: "price",
+        },
+      ],
+      [
+        "WindowNtileValidationSchema (quoted-empty sortBy alias alongside orderBy)",
+        WindowNtileValidationSchema,
+        {
+          table: "products",
+          buckets: 4,
+          orderBy: "price",
+          sortBy: "``",
+        },
+      ],
+      [
+        "WindowNtileValidationSchema (invalid dir alias alongside canonical direction)",
+        WindowNtileValidationSchema,
+        {
+          table: "products",
+          buckets: 4,
+          orderBy: "price",
+          direction: "ASC",
+          dir: "SIDEWAYS",
+        },
+      ],
+      [
+        "WindowNtileValidationSchema (quoted-empty orderDirection alongside direction)",
+        WindowNtileValidationSchema,
+        {
+          table: "products",
+          buckets: 4,
+          orderBy: "price",
+          direction: "DESC",
+          orderDirection: '""',
+        },
+      ],
+      [
+        "StatsSampleValidationSchema (quoted-empty table)",
+        StatsSampleValidationSchema,
+        { table: '""', sampleSize: 5 },
+      ],
+      [
+        "StatsSampleValidationSchema (quoted-empty strataColumn)",
+        StatsSampleValidationSchema,
+        { table: "orders", method: "stratified", strataColumn: '""' },
+      ],
+      [
+        "StatsSampleValidationSchema (quoted-empty selectColumns)",
+        StatsSampleValidationSchema,
+        { table: "orders", selectColumns: ["id", "``"] },
+      ],
+      [
+        "StatsSampleValidationSchema (quoted-empty cols alias alongside selectColumns)",
+        StatsSampleValidationSchema,
+        { table: "orders", selectColumns: ["id"], cols: ['""'] },
+      ],
+      [
+        "StatsSampleValidationSchema (quoted-empty column string alongside selectColumns)",
+        StatsSampleValidationSchema,
+        { table: "orders", selectColumns: ["id"], column: '""' },
+      ],
+      [
+        "StatsSampleValidationSchema (quoted-empty column array alongside selectColumns)",
+        StatsSampleValidationSchema,
+        { table: "orders", selectColumns: ["id"], column: ['""'] },
+      ],
+      [
+        "StatsSampleValidationSchema (quoted-empty column string alongside stratified strataColumn)",
+        StatsSampleValidationSchema,
+        {
+          table: "orders",
+          method: "stratified",
+          strataColumn: "status",
+          column: '""',
+        },
+      ],
+      [
+        "StatsSampleValidationSchema (quoted-empty strata alias alongside strataColumn)",
+        StatsSampleValidationSchema,
+        {
+          table: "orders",
+          method: "stratified",
+          strataColumn: "status",
+          strata: "[]",
+        },
+      ],
+      [
+        "StatsSampleValidationSchema (quoted-empty tableName alias alongside table)",
+        StatsSampleValidationSchema,
+        { table: "orders", tableName: '""', sampleSize: 3 },
+      ],
+    ] as const) {
+      const res = schema.safeParse(badInput);
+      expect(res.success, `Expected ${label} to reject`).toBe(false);
+      if (!res.success) {
+        const msg = res.error.issues.map((i) => i.message).join("; ");
+        expect(msg, `${label} must not leak symbol`).not.toContain(
+          "received symbol",
+        );
+      }
+    }
+
+    class CustomBox {
+      table = "orders";
+    }
+    const symKeyObj: Record<string | symbol, unknown> = {
+      table: "orders",
+      buckets: 4,
+      orderBy: "id",
+      [Symbol("dirty")]: 1,
+    };
+    const ownProtoObj = Object.create(Object.prototype) as Record<
+      string,
+      unknown
+    >;
+    ownProtoObj["table"] = "orders";
+    ownProtoObj["buckets"] = 4;
+    ownProtoObj["orderBy"] = "id";
+    Object.defineProperty(ownProtoObj, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+    });
+    const sparseCols: unknown[] = [];
+    sparseCols[1] = "id";
+
+    for (const dirty of [
+      null,
+      undefined,
+      123,
+      "orders",
+      new Error("boom"),
+      new URL("https://example.com"),
+      new CustomBox(),
+      Object.create({ table: "orders", buckets: 4, orderBy: "id" }),
+      symKeyObj,
+      ownProtoObj,
+      { table: "orders", buckets: 4, orderBy: "id", constructor: "polluted" },
+      { table: "orders", buckets: 4, orderBy: "id", prototype: "polluted" },
+      { table: "orders", buckets: 4, orderBy: "id", selectColumns: sparseCols },
+    ]) {
+      for (const [label, schema] of [
+        ["WindowNtileValidationSchema", WindowNtileValidationSchema],
+        [
+          "WindowNtileCodeModeValidationSchema",
+          WindowNtileCodeModeValidationSchema,
+        ],
+        ["StatsSampleValidationSchema", StatsSampleValidationSchema],
+        [
+          "StatsSampleCodeModeValidationSchema",
+          StatsSampleCodeModeValidationSchema,
+        ],
+      ] as const) {
+        const res = schema.safeParse(dirty);
+        expect(res.success, `${label} should reject dirty input`).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+            `${label} must not leak symbol`,
           ).not.toContain("received symbol");
         }
       }

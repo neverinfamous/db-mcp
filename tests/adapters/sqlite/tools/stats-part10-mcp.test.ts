@@ -477,16 +477,20 @@ describe("Stats Tools Part 10 (Window NTILE & Stats Sample MCP Transport)", () =
       ["sqlite_stats_sample", { table: "catalog", method: "stratified", sampleSize: 4 }, "VALIDATION_ERROR"],
       ["sqlite_stats_sample", { table: "catalog", method: "stratified", strataColumn: "missing_col", sampleSize: 4 }, "COLUMN_NOT_FOUND"],
       ["sqlite_stats_sample", { table: "catalog", sampleSize: 3, whereClause: "1=1; DROP TABLE catalog" }, "UNSAFE_WHERE_CLAUSE"],
+      [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, direction: "INVALID" }, "VALIDATION_ERROR"],
+      [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, dir: "SIDEWAYS" }, "VALIDATION_ERROR"],
+      [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, orderDirection: "SIDEWAYS" }, "VALIDATION_ERROR"],
+      [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, dir: "'asc'" }, "VALIDATION_ERROR"],
     ];
     for (const [toolName, args, expectedCode] of errorCases) {
-      expect((await callMcp(toolName, args))["code"]).toBe(expectedCode);
+      const errPayload = await callMcp(toolName, args);
+      expect(errPayload["code"]).toBe(expectedCode);
+      expect(String(errPayload["error"] ?? "")).not.toMatch(/received symbol/i);
     }
 
     for (const [name, args] of [
       [ntileToolName, { table: "catalog", orderBy: "id", buckets: 0 }],
       [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, bogus: 1 }],
-      [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, direction: "INVALID" }],
-      [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, dir: "'asc'" }],
       [ntileToolName, { table: "catalog", orderBy: "id", buckets: "4" }],
       [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, limit: "5" }],
       [ntileToolName, { table: "catalog", orderBy: "id", buckets: 2, selectColumns: "id, price" }],
@@ -502,14 +506,23 @@ describe("Stats Tools Part 10 (Window NTILE & Stats Sample MCP Transport)", () =
       expect(errText).not.toContain("received symbol");
     }
 
-    // Direct MCP rejects un-gated table.column splits, blank canonical overrides, and swapped schema recovery cleanly
+    // Direct MCP rejects un-gated table.column splits, blank canonical overrides, quoted-empty identifiers, and swapped schema recovery cleanly
     for (const [name, args] of [
       [ntileToolName, { table: "", tableName: "catalog", orderBy: "id", buckets: 4 }],
       [ntileToolName, { table: "catalog", orderBy: "   ", column: "id", buckets: 4 }],
       [ntileToolName, { orderBy: "", column: "catalog.id", buckets: 4 }],
+      [ntileToolName, { table: "catalog", orderBy: '""', buckets: 4 }],
+      [ntileToolName, { table: "catalog", orderBy: "id", partitionBy: "``", buckets: 4 }],
+      [ntileToolName, { table: "catalog", orderBy: "id", selectColumns: ['""'], buckets: 4 }],
+      [ntileToolName, { table: "catalog", orderBy: "id", selectColumns: ["id"], cols: ['""'], buckets: 4 }],
       ["sqlite_stats_sample", { table: "", tableName: "catalog", sampleSize: 3 }],
       ["sqlite_stats_sample", { table: "catalog", method: "stratified", strataColumn: "   ", strata: "dept" }],
       ["sqlite_stats_sample", { method: "stratified", strataColumn: "", strata: "catalog.dept" }],
+      ["sqlite_stats_sample", { table: "catalog", method: "stratified", strataColumn: '""', sampleSize: 3 }],
+      ["sqlite_stats_sample", { table: "catalog", method: "random", column: '""', sampleSize: 3 }],
+      ["sqlite_stats_sample", { table: "catalog", selectColumns: ["id"], cols: ['""'], sampleSize: 3 }],
+      ["sqlite_stats_sample", { table: "catalog", selectColumns: ["id"], column: '""', sampleSize: 3 }],
+      ["sqlite_stats_sample", { table: "catalog", selectColumns: ["id"], column: ['""'], sampleSize: 3 }],
     ] as const) {
       const blankOverrideRes = await callMcp(name, args);
       expect(blankOverrideRes["success"]).toBe(false);
@@ -518,6 +531,76 @@ describe("Stats Tools Part 10 (Window NTILE & Stats Sample MCP Transport)", () =
         /received symbol/i,
       );
     }
+
+    // Blank whitespace direction aliases are stripped cleanly in Direct MCP
+    const blankOrderDirRes = await callMcp(ntileToolName, {
+      table: "catalog",
+      orderBy: "id",
+      buckets: 2,
+      direction: "DESC",
+      orderDirection: "   ",
+      selectColumns: ["id"],
+    });
+    expect(blankOrderDirRes["success"]).toBe(true);
+    const blankOrderDirRows = Array.isArray(blankOrderDirRes["rows"])
+      ? blankOrderDirRes["rows"]
+      : [];
+    expect(isRecord(blankOrderDirRows[0]) ? blankOrderDirRows[0]["id"] : 0).toBe(8);
+
+    // Direct MCP resolves omitted-table dotted table.column and schema+dotted table across Native and Shared/WASM
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "dot.part10" (id INTEGER PRIMARY KEY, "my.col" REAL, "my.grp" TEXT)',
+    );
+    await adapter.executeWriteQuery(
+      'INSERT INTO "dot.part10" VALUES (1, 10, \'A\'), (2, 20, \'A\'), (3, 30, \'B\'), (4, 40, \'B\')',
+    );
+    const dottedDirectNtile = await callMcp(ntileToolName, {
+      orderBy: "dot.part10.my.col DESC",
+      buckets: 2,
+      selectColumns: ["id", "my.col"],
+    });
+    expect(dottedDirectNtile["success"]).toBe(true);
+    expect(dottedDirectNtile["rowCount"]).toBe(4);
+    const dottedDirectSample = await callMcp("sqlite_stats_sample", {
+      method: "stratified",
+      strataColumn: "dot.part10.my.grp",
+      sampleSize: 2,
+      seed: 1,
+      selectColumns: ["id", "my.grp"],
+    });
+    expect(dottedDirectSample["success"]).toBe(true);
+    expect(dottedDirectSample["strataColumn"]).toBe("my.grp");
+
+    const wasmDottedDirectNtile = await wasmNtileTool.handler(
+      { orderBy: "dot.part10.my.col DESC", buckets: 2, selectColumns: ["id", "my.col"] },
+      ctx,
+    );
+    expect(
+      isRecord(wasmDottedDirectNtile) ? wasmDottedDirectNtile["success"] : false,
+    ).toBe(true);
+
+    const wasmBlankColsErr = await wasmNtileTool.handler(
+      { table: "catalog", orderBy: "id", selectColumns: ["id"], cols: ['""'], buckets: 2 },
+      ctx,
+    );
+    expect(isRecord(wasmBlankColsErr) ? wasmBlankColsErr["code"] : "").toBe(
+      "VALIDATION_ERROR",
+    );
+
+    const wasmBlankOrderDir = await wasmNtileTool.handler(
+      {
+        table: "catalog",
+        orderBy: "id",
+        buckets: 2,
+        direction: "DESC",
+        orderDirection: "   ",
+        selectColumns: ["id"],
+      },
+      ctx,
+    );
+    expect(
+      isRecord(wasmBlankOrderDir) ? wasmBlankOrderDir["success"] : false,
+    ).toBe(true);
 
     expect(
       (await callMcp(ntileToolName, { table: "catalog.price", buckets: 4 }))[
@@ -546,12 +629,64 @@ describe("Stats Tools Part 10 (Window NTILE & Stats Sample MCP Transport)", () =
     ).toBe("COLUMN_NOT_FOUND");
     expect(
       (
+        await callMcp(ntileToolName, {
+          table: '"catalog"."main"',
+          buckets: 4,
+          orderBy: "id",
+        })
+      )["code"],
+    ).toBe("TABLE_NOT_FOUND");
+    expect(
+      (
         await callMcp("sqlite_stats_sample", {
           table: "main",
           selectColumns: ["catalog"],
         })
       )["code"],
     ).toBe("TABLE_NOT_FOUND");
+    expect(
+      (
+        await callMcp("sqlite_stats_sample", {
+          table: '"catalog"."main"',
+          sampleSize: 2,
+        })
+      )["code"],
+    ).toBe("TABLE_NOT_FOUND");
+
+    const explicitSchemaDottedNtile = await callMcp(ntileToolName, {
+      schema: "main",
+      table: "dot.part10",
+      orderBy: "my.col DESC",
+      buckets: 2,
+    });
+    expect(explicitSchemaDottedNtile["success"]).toBe(true);
+    expect(explicitSchemaDottedNtile["rowCount"]).toBe(4);
+
+    const wasmExplicitSchemaDottedNtile = await wasmNtileTool.handler(
+      {
+        schema: "main",
+        table: "dot.part10",
+        orderBy: "my.col DESC",
+        buckets: 2,
+      },
+      ctx,
+    );
+    expect(
+      isRecord(wasmExplicitSchemaDottedNtile)
+        ? wasmExplicitSchemaDottedNtile["success"]
+        : false,
+    ).toBe(true);
+
+    const explicitSchemaDottedSample = await callMcp("sqlite_stats_sample", {
+      schema: "main",
+      table: "dot.part10",
+      method: "stratified",
+      strataColumn: "my.grp",
+      sampleSize: 2,
+      seed: 1,
+    });
+    expect(explicitSchemaDottedSample["success"]).toBe(true);
+    expect(explicitSchemaDottedSample["strataColumn"]).toBe("my.grp");
 
     // 4. Direct vs Code Mode gating parity across native/WASM ntile and stats_sample
     const nativeNtileTool = adapter

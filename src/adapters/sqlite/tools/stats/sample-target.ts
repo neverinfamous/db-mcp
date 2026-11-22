@@ -8,10 +8,10 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { isBlankIdentifierValue } from "../../../../utils/zod-helpers.js";
 import { INVALID_STATS_INPUT } from "../../schemas/stats/basic-count-direct-preprocess.js";
 import {
   StatsSampleValidationSchema,
-  extractDirectSampleDottedContext,
   preprocessSampleDirectParams,
   type StatsSampleInput,
 } from "../../schemas/stats.js";
@@ -44,18 +44,21 @@ async function prepareDirectSampleCandidate(
   }
   let candidateParams: unknown = directPre;
 
-  const { hasTable, schemaHint, dottedStrata } =
-    extractDirectSampleDottedContext(params);
-
-  if (!hasTable && isRecord(directPre)) {
+  if (isRecord(directPre) && directPre["table"] === undefined) {
     const strataRef =
       typeof directPre["strataColumn"] === "string"
         ? directPre["strataColumn"]
-        : dottedStrata;
+        : undefined;
+    const schemaHint =
+      typeof directPre["schema"] === "string" &&
+      directPre["schema"].trim() !== ""
+        ? directPre["schema"]
+        : undefined;
     if (
       strataRef !== undefined &&
       strataRef.includes(".") &&
-      !strataRef.includes(",")
+      !strataRef.includes(",") &&
+      !isBlankIdentifierValue(strataRef)
     ) {
       const split = await resolveDottedWithOptionalSchema(
         adapter,
@@ -169,6 +172,7 @@ export async function resolveSampleInputAndTarget(
         adapter,
         input.table,
         input.strataColumn,
+        isCodeMode,
       );
     } catch (strataErr: unknown) {
       if (!isCodeMode) {

@@ -12,6 +12,12 @@ import {
 } from "../../../../../utils/index.js";
 import { ValidationError } from "../../../../../utils/errors/index.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
+import { isBlankIdentifierValue } from "../../../../../utils/zod-helpers.js";
+import { preprocessWindowNtileDirectBase } from "../../../schemas/stats/window-ntile-direct-preprocess.js";
+import {
+  WindowNtileValidationSchema,
+  type WindowNtileInput,
+} from "../../../schemas/stats/window-ntile.js";
 import { preprocessWindowRankDirectBase } from "../../../schemas/stats/window-rank-direct-preprocess.js";
 import {
   WindowRankValidationSchema,
@@ -21,24 +27,21 @@ import {
 const ORDER_MODIFIER_RE =
   /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
 
-/**
- * Resolve omitted-`table` dotted `orderBy` references for Direct MCP
- * `sqlite_window_rank` / `sqlite_stats_windowRank` after alias normalization
- * without overwriting blank canonical overrides.
- */
-export async function prepareDirectStatsRankCandidate(
+async function resolveDirectOrderOnlyCandidate(
   adapter: SqliteAdapter,
   params: unknown,
-): Promise<WindowRankInput> {
+  preprocessBase: (raw: unknown) => unknown,
+): Promise<unknown> {
   let candidateParams: unknown = params;
-  const directPre = preprocessWindowRankDirectBase(params);
+  const directPre = preprocessBase(params);
 
   if (
     isRecord(directPre) &&
     directPre["table"] === undefined &&
     typeof directPre["orderBy"] === "string" &&
     directPre["orderBy"].includes(".") &&
-    !directPre["orderBy"].includes(",")
+    !directPre["orderBy"].includes(",") &&
+    !isBlankIdentifierValue(directPre["orderBy"])
   ) {
     const trimmed = directPre["orderBy"].trim();
     const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
@@ -66,7 +69,41 @@ export async function prepareDirectStatsRankCandidate(
     }
   }
 
+  return candidateParams;
+}
+
+/**
+ * Resolve omitted-`table` dotted `orderBy` references for Direct MCP
+ * `sqlite_window_rank` / `sqlite_stats_windowRank` after alias normalization
+ * without overwriting blank canonical overrides.
+ */
+export async function prepareDirectStatsRankCandidate(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<WindowRankInput> {
+  const candidateParams = await resolveDirectOrderOnlyCandidate(
+    adapter,
+    params,
+    preprocessWindowRankDirectBase,
+  );
   return WindowRankValidationSchema.parse(candidateParams);
+}
+
+/**
+ * Resolve omitted-`table` dotted `orderBy` references for Direct MCP
+ * `sqlite_window_ntile` / `sqlite_stats_windowNtile` after alias normalization
+ * without overwriting blank canonical overrides.
+ */
+export async function prepareDirectStatsNtileCandidate(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<WindowNtileInput> {
+  const candidateParams = await resolveDirectOrderOnlyCandidate(
+    adapter,
+    params,
+    preprocessWindowNtileDirectBase,
+  );
+  return WindowNtileValidationSchema.parse(candidateParams);
 }
 
 export interface OrderOnlyWindowInput {

@@ -195,10 +195,11 @@ export {
   WindowNtilePostPreprocessSchema,
   WindowNtileValidationSchema,
   WindowNtileCodeModeValidationSchema,
-  extractDirectNtileDottedContext,
+  preprocessWindowNtileDirectBase,
   preprocessWindowNtileDirectParams,
   preprocessWindowNtileInput,
   preprocessWindowNtilePreSplit,
+  rejectBlankDirectNtileAliases,
   splitNtileDottedRef,
   type WindowNtileInput,
 } from "./window-ntile.js";

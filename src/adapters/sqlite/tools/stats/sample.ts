@@ -73,6 +73,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
                 adapter,
                 input.table,
                 colsToValidate,
+                isCodeMode,
               );
             } catch (selectErr: unknown) {
               if (
@@ -161,6 +162,7 @@ export function createSampleTool(adapter: SqliteAdapter): ToolDefinition {
             input.table,
             tableCheck.table,
             input,
+            isCodeMode,
           );
           if (whereSql !== "") {
             whereSqlStr = ` WHERE ${whereSql}`;

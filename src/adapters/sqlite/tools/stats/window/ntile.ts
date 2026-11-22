@@ -8,7 +8,10 @@ import {
   resolveExplicitStatsSchemaTarget,
 } from "../basic-count-target.js";
 import { pickSafeWindowAlias, getWindowColumnList } from "./helpers.js";
-import { resolveOrderOnlyWindowClauses } from "./resolution.js";
+import {
+  prepareDirectStatsNtileCandidate,
+  resolveOrderOnlyWindowClauses,
+} from "./resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -28,9 +31,6 @@ import {
   WindowNtileCodeModePostPreprocessSchema,
   WindowNtileCodeModeValidationSchema,
   WindowNtileSchema,
-  WindowNtileValidationSchema,
-  extractDirectNtileDottedContext,
-  preprocessWindowNtileDirectParams,
   preprocessWindowNtileInput,
   preprocessWindowNtilePreSplit,
   splitNtileDottedRef,
@@ -131,52 +131,7 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
           }
           input = WindowNtileCodeModePostPreprocessSchema.parse(expanded);
         } else {
-          const directPre = preprocessWindowNtileDirectParams(params);
-          if (directPre === INVALID_STATS_INPUT) {
-            throw new ValidationError(
-              "Invalid windowNtile parameters: expected plain object with valid values",
-              "VALIDATION_ERROR",
-            );
-          }
-          let candidateParams: unknown = directPre;
-          const { hasTable, schemaHint, dottedOrderBy } =
-            extractDirectNtileDottedContext(params);
-
-          if (
-            !hasTable &&
-            isRecord(directPre) &&
-            dottedOrderBy !== undefined &&
-            !dottedOrderBy.includes(",")
-          ) {
-            const trimmed = dottedOrderBy.trim();
-            const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-            const directOrderStr =
-              typeof directPre["orderBy"] === "string"
-                ? directPre["orderBy"].trim()
-                : "";
-            const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
-            const modSuffix = modMatch?.[1] ?? directModSuffix;
-            const baseRef = modMatch
-              ? trimmed.slice(0, modMatch.index).trim()
-              : trimmed;
-            const split = await resolveDottedWithOptionalSchema(
-              adapter,
-              baseRef,
-              schemaHint,
-              false,
-            );
-            if (split !== null) {
-              candidateParams = {
-                ...directPre,
-                table: split.table,
-                orderBy: modSuffix
-                  ? `${split.column} ${modSuffix}`
-                  : split.column,
-              };
-            }
-          }
-
-          input = WindowNtileValidationSchema.parse(candidateParams);
+          input = await prepareDirectStatsNtileCandidate(adapter, params);
         }
 
         if (input.schema !== undefined) {
@@ -248,6 +203,7 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
             tableCheck.table,
             undefined,
             tableCheck.schema,
+            isCodeMode,
           );
 
         const internalAlias = pickSafeWindowAlias(
@@ -261,6 +217,7 @@ export function createWindowNtileTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
           tableCheck.table,
           input,
+          isCodeMode,
         );
         if (whereSql !== "") {
           sql += ` WHERE ${whereSql}`;

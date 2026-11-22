@@ -3,7 +3,9 @@
  * `sqlite_stats_windowNtile`. Isolated from `src/codemode/`.
  */
 
+import type { z } from "zod";
 import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
+import { isBlankIdentifierValue } from "../../../../utils/zod-helpers.js";
 import {
   INVALID_STATS_INPUT,
   copySafeOwnStatsProps,
@@ -15,7 +17,6 @@ import {
 import { appendOrderDirection } from "./helpers.js";
 import {
   DIRECT_ROW_NUMBER_ORDER_KEYS,
-  DIRECT_ROW_NUMBER_SCHEMA_KEYS,
   DIRECT_ROW_NUMBER_TABLE_KEYS,
   WINDOW_DIRECTION_REGEX,
   deriveDirectRowNumberTableFromOrderBy,
@@ -184,46 +185,47 @@ function stripBlankNtileAliases(obj: Record<string, unknown>): void {
   stripBlankGroup(obj, "direction", ["orderDirection", "sortOrder", "dir"]);
 }
 
+export const NTILE_DIRECT_PARTITION_KEYS = [
+  "partition",
+  "partitionColumn",
+  "groupBy",
+  "groupByColumn",
+  "groupColumn",
+] as const;
+
 /**
- * Extract omitted-table dotted `orderBy` context for Direct MCP
- * `sqlite_window_ntile` / `sqlite_stats_windowNtile`.
+ * Reject blank or quoted-empty identifier strings on non-canonical table,
+ * orderBy, and partitionBy aliases when canonical values are already set.
  */
-export function extractDirectNtileDottedContext(raw: unknown): {
-  hasTable: boolean;
-  schemaHint: string | undefined;
-  dottedOrderBy: string | undefined;
-} {
-  if (!isPlainZeroArgObject(raw) || !isRecord(raw)) {
-    return {
-      hasTable: false,
-      schemaHint: undefined,
-      dottedOrderBy: undefined,
-    };
-  }
-  const hasTable = DIRECT_ROW_NUMBER_TABLE_KEYS.some(
-    (k) => raw[k] !== undefined && raw[k] !== null,
-  );
-  const pickString = (keys: readonly string[]): string | undefined => {
-    for (const k of keys) {
-      const v = raw[k];
-      if (v === undefined || v === null) continue;
-      return typeof v === "string" && v.trim() !== "" ? v : undefined;
+export function rejectBlankDirectNtileAliases(
+  data: unknown,
+  ctx: z.RefinementCtx,
+): void {
+  if (!isRecord(data)) return;
+  for (const key of [
+    ...DIRECT_ROW_NUMBER_TABLE_KEYS.filter((k) => k !== "table"),
+    ...NTILE_DIRECT_ORDER_KEYS.filter((k) => k !== "orderBy"),
+    ...NTILE_DIRECT_PARTITION_KEYS,
+  ]) {
+    const val = data[key];
+    if (typeof val === "string" && isBlankIdentifierValue(val)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [key],
+        message: "Identifier cannot be blank",
+      });
     }
-    return undefined;
-  };
-  const orderStr = pickString(NTILE_DIRECT_ORDER_KEYS);
-  return {
-    hasTable,
-    schemaHint: pickString(DIRECT_ROW_NUMBER_SCHEMA_KEYS),
-    dottedOrderBy: orderStr?.includes(".") === true ? orderStr : undefined,
-  };
+  }
 }
 
 /**
- * Strict Direct MCP preprocessor for `sqlite_window_ntile` /
- * `sqlite_stats_windowNtile`.
+ * Base Direct MCP preprocessor for `sqlite_window_ntile` /
+ * `sqlite_stats_windowNtile` (dirty guards, null deletion, blank-alias
+ * stripping, alias resolution without blank canonical overrides, `n` mapping,
+ * WHERE polymorphism, and `direction` validation/merging) without prematurely
+ * splitting dotted `orderBy` strings at the last dot.
  */
-export function preprocessWindowNtileDirectParams(raw: unknown): unknown {
+export function preprocessWindowNtileDirectBase(raw: unknown): unknown {
   if (
     !isPlainZeroArgObject(raw) ||
     !isRecord(raw) ||
@@ -241,7 +243,8 @@ export function preprocessWindowNtileDirectParams(raw: unknown): unknown {
   stripBlankNtileAliases(obj);
 
   // [INVARIANT] `n` maps to `buckets` when no explicit bucket key is present;
-  // when `buckets` (or another bucket alias) is provided, `n` resolves to `limit`.
+  // when `buckets` (or another bucket alias) is provided, `n` falls
+  // through to `WINDOW_NTILE_ALIAS_MAP` where it resolves to `limit`.
   const hasExplicitBuckets = NTILE_DIRECT_BUCKET_CANDIDATE_KEYS.some(
     (k) => obj[k] !== undefined && obj[k] !== null,
   );
@@ -253,6 +256,18 @@ export function preprocessWindowNtileDirectParams(raw: unknown): unknown {
   resolveDirectAliasesNoBlankOverride(obj, WINDOW_NTILE_DIRECT_ALIAS_MAP);
   stripBlankNtileAliases(obj);
   normalizeWherePolymorphism(obj);
+
+  for (const dk of ["orderDirection", "sortOrder", "dir"] as const) {
+    const val = obj[dk];
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (trimmed === "") {
+        Reflect.deleteProperty(obj, dk);
+      } else {
+        obj[dk] = trimmed;
+      }
+    }
+  }
 
   if (obj["direction"] !== undefined) {
     const dirVal = obj["direction"];
@@ -275,6 +290,19 @@ export function preprocessWindowNtileDirectParams(raw: unknown): unknown {
         obj["direction"] = trimmed;
       }
     }
+  }
+
+  return obj;
+}
+
+/**
+ * Strict Direct MCP preprocessor for `sqlite_window_ntile` /
+ * `sqlite_stats_windowNtile`.
+ */
+export function preprocessWindowNtileDirectParams(raw: unknown): unknown {
+  const obj = preprocessWindowNtileDirectBase(raw);
+  if (!isRecord(obj)) {
+    return obj;
   }
 
   deriveDirectRowNumberTableFromOrderBy(obj);

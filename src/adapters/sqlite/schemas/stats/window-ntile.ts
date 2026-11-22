@@ -35,12 +35,15 @@ import {
   DirectRowNumberOffsetInt,
   DirectRowNumberSelectColsSchema,
   DirectWindowDirectionSchema,
+  DirectWindowIdentifierSchema,
+  rejectBlankDirectSelectColAliases,
 } from "./window-row-number-direct-preprocess.js";
 import { coerceWindowClauseField } from "./window-row-number-codemode.js";
 import {
   WINDOW_NTILE_DIRECT_ALIAS_MAP,
-  extractDirectNtileDottedContext,
+  preprocessWindowNtileDirectBase,
   preprocessWindowNtileDirectParams,
+  rejectBlankDirectNtileAliases,
 } from "./window-ntile-direct-preprocess.js";
 import {
   WINDOW_NTILE_ALIAS_MAP,
@@ -54,10 +57,11 @@ export {
   WINDOW_NTILE_ALIAS_MAP,
   WINDOW_NTILE_DIRECT_ALIAS_MAP,
   WINDOW_NTILE_SNAKE_ALIAS_MAP,
-  extractDirectNtileDottedContext,
+  preprocessWindowNtileDirectBase,
   preprocessWindowNtileDirectParams,
   preprocessWindowNtileInput,
   preprocessWindowNtilePreSplit,
+  rejectBlankDirectNtileAliases,
   splitNtileDottedRef,
 };
 
@@ -97,12 +101,12 @@ export const WindowNtileSchema = z
     field: DirectOptString.describe("Alias for orderBy"),
     valueColumn: DirectOptString.describe("Alias for orderBy"),
     targetColumn: DirectOptString.describe("Alias for orderBy"),
-    direction: DirectWindowDirectionSchema.describe(
+    direction: DirectOptString.describe(
       "Optional sort direction modifier (e.g., 'ASC', 'DESC', 'NULLS FIRST')",
     ),
-    orderDirection: DirectWindowDirectionSchema.describe("Alias for direction"),
-    sortOrder: DirectWindowDirectionSchema.describe("Alias for direction"),
-    dir: DirectWindowDirectionSchema.describe("Alias for direction"),
+    orderDirection: DirectOptString.describe("Alias for direction"),
+    sortOrder: DirectOptString.describe("Alias for direction"),
+    dir: DirectOptString.describe("Alias for direction"),
     partitionBy: DirectOptString.describe("Optional column(s) to partition by"),
     partition: DirectOptString.describe("Alias for partitionBy"),
     partitionColumn: DirectOptString.describe("Alias for partitionBy"),
@@ -150,30 +154,47 @@ export const WindowNtileSchema = z
   .strict();
 
 export const WindowNtileDirectPostPreprocessSchema = WindowNtileSchema.extend({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: DirectWindowIdentifierSchema.describe("Table name"),
   buckets: z
     .number()
     .int()
     .min(1)
     .describe("Number of buckets (e.g., 4 for quartiles, 10 for deciles)"),
-  orderBy: z
-    .string()
-    .trim()
-    .min(1)
-    .describe("Column(s) to order by (determines bucket assignment)"),
+  orderBy: DirectWindowIdentifierSchema.describe(
+    "Column(s) to order by (determines bucket assignment)",
+  ),
   direction: DirectWindowDirectionSchema.describe(
     "Optional sort direction modifier (e.g., 'ASC', 'DESC', 'NULLS FIRST')",
   ),
+  orderDirection: DirectWindowDirectionSchema.describe("Alias for direction"),
+  sortOrder: DirectWindowDirectionSchema.describe("Alias for direction"),
+  dir: DirectWindowDirectionSchema.describe("Alias for direction"),
   partitionBy: z
-    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .preprocess(
+      statsDirectNullToUndefined,
+      DirectWindowIdentifierSchema.optional(),
+    )
     .describe("Optional column(s) to partition by"),
+  selectColumns: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.array(DirectWindowIdentifierSchema).min(1).optional(),
+    )
+    .describe(
+      "Columns to include in result (default: up to 10 non-long-content columns)",
+    ),
   limit: z
     .preprocess(
       statsDirectNullToUndefined,
       z.number().int().min(1).max(1000).optional().default(20),
     )
     .describe("Maximum rows to return (1-1000, default: 20)"),
-}).strict();
+})
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectBlankDirectSelectColAliases(data, ctx);
+    rejectBlankDirectNtileAliases(data, ctx);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_window_ntile` / `sqlite_stats_windowNtile`. */
 export const WindowNtileValidationSchema = buildValidatedPreprocessSchema(

@@ -31,7 +31,11 @@ import {
   directWhereFields,
 } from "./topn-and-distinct.js";
 import { DirectPositiveIntOptional } from "./window-cumulative-direct-preprocess.js";
-import { DirectRowNumberSelectColsSchema } from "./window-row-number-direct-preprocess.js";
+import {
+  DirectRowNumberSelectColsSchema,
+  DirectWindowIdentifierSchema,
+  rejectBlankDirectSelectColAliases,
+} from "./window-row-number-direct-preprocess.js";
 import {
   DirectSampleColumnOrSelectAliasSchema,
   DirectSampleFractionSchema,
@@ -40,8 +44,8 @@ import {
   DirectSamplingMethodSchema,
   SAMPLE_DIRECT_ALIAS_MAP,
   SamplingMethodEnumSchema,
-  extractDirectSampleDottedContext,
   preprocessSampleDirectParams,
+  rejectBlankDirectSampleAliases,
 } from "./sample-direct-preprocess.js";
 import {
   SAMPLING_METHOD_MAP,
@@ -59,12 +63,12 @@ export {
   SamplingMethodEnumSchema,
   coerceSampleColumnOrSelectAlias,
   coerceSamplingMethod,
-  extractDirectSampleDottedContext,
   parseSelectColumnsString,
   preprocessSampleDirectParams,
   preprocessSampleInput,
   preprocessSamplePreSplit,
   preprocessSampleInput as resolveSampleAliases,
+  rejectBlankDirectSampleAliases,
   splitSampleDottedRef,
 };
 
@@ -190,7 +194,7 @@ export const StatsSampleSchema = z
   .strict();
 
 export const StatsSampleDirectPostPreprocessSchema = StatsSampleSchema.extend({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: DirectWindowIdentifierSchema.describe("Table name"),
   method: z
     .preprocess(
       statsDirectNullToUndefined,
@@ -200,11 +204,27 @@ export const StatsSampleDirectPostPreprocessSchema = StatsSampleSchema.extend({
       "Sampling method: 'random' (default), 'systematic', 'stratified', 'bernoulli', or 'reservoir'",
     ),
   strataColumn: z
-    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .preprocess(
+      statsDirectNullToUndefined,
+      DirectWindowIdentifierSchema.optional(),
+    )
     .describe(
       "Column to group by for stratified sampling (required for method='stratified')",
     ),
-}).strict();
+  selectColumns: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.array(DirectWindowIdentifierSchema).min(1).optional(),
+    )
+    .describe(
+      "Columns to include in result (default: up to 10 non-long-content columns)",
+    ),
+})
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectBlankDirectSelectColAliases(data, ctx);
+    rejectBlankDirectSampleAliases(data, ctx);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_stats_sample`. */
 export const StatsSampleValidationSchema = buildValidatedPreprocessSchema(

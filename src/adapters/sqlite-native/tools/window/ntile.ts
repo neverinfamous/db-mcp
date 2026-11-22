@@ -40,11 +40,12 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
     handler: async (params: unknown, context: RequestContext) => {
       const queryParams: unknown[] = [];
       try {
+        const isCodeMode = context.isCodeMode === true;
         const { input, tableCheck, orderByExpr, sanitizedPartition } =
           await resolveNativeNtileTarget(
             adapter,
             params,
-            context.isCodeMode === true,
+            isCodeMode,
           );
 
         const {
@@ -56,7 +57,7 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
           input.table,
           input.selectColumns,
           "ntile",
-          { includeProjectedColumns: true },
+          { includeProjectedColumns: true, allowSwappedSchema: isCodeMode },
         );
         const partition = sanitizedPartition
           ? `PARTITION BY ${sanitizedPartition}`
@@ -88,6 +89,7 @@ export function createNtileTool(adapter: NativeSqliteAdapter): ToolDefinition {
                   adapter,
                   input.table,
                   cond.column,
+                  isCodeMode,
                 );
                 if (/^(rowid|_rowid_|oid)$/i.test(resolvedCondCol)) {
                   normalizedConditions.push({
