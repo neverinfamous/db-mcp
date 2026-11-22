@@ -166,8 +166,14 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           effectiveTable,
           effectiveColumn,
+          isCodeMode,
         );
-        await validateNumericColumn(adapter, effectiveTable, effectiveColumn);
+        await validateNumericColumn(
+          adapter,
+          effectiveTable,
+          effectiveColumn,
+          isCodeMode,
+        );
 
         const table = formatStatTable(effectiveTable, tableCheck);
         const column = quoteSingleIdentifier(resolvedCol);
@@ -178,6 +184,7 @@ export function createPercentileTool(adapter: SqliteAdapter): ToolDefinition {
             effectiveTable,
             tableCheck.table,
             input,
+            isCodeMode,
           );
 
         let countSql = `SELECT

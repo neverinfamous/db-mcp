@@ -540,6 +540,72 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
     });
     expect(dynCorrOk["success"]).toBe(true);
     expect(dynCorrOk["n"]).toBe(0);
+
+    // Reserved SQL keywords, embedded quotes, ties, negative/-0 values, Infinity exclusion, and INT64_MIN + (-0.5) overflow guard
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "order" ("select" REAL, "val""q" REAL)',
+    );
+    await adapter.executeWriteQuery(
+      'INSERT INTO "order" VALUES (-10.0, 100.0), (-0.0, 50.0), (-0.0, 50.0), (10.0, 0.0), (9e999, 999.0)',
+    );
+    const kwPct = await callMcp("sqlite_stats_percentile", {
+      table: "order",
+      column: "select",
+      percentiles: [-0, 50, 100],
+    });
+    assertNoUndefinedValues(kwPct);
+    expect(kwPct).toEqual({
+      success: true,
+      column: "select",
+      count: 4,
+      percentiles: [
+        { percentile: 0, value: -10 },
+        { percentile: 50, value: 0 },
+        { percentile: 100, value: 10 },
+      ],
+    });
+    expect(
+      Object.is(
+        (kwPct["percentiles"] as { percentile: number; value: number }[])[1]
+          ?.value,
+        -0,
+      ),
+    ).toBe(false);
+
+    const kwCorr = await callMcp("sqlite_stats_correlation", {
+      table: "order",
+      column1: "select",
+      column2: 'val"q',
+    });
+    assertNoUndefinedValues(kwCorr);
+    expect(kwCorr).toEqual({
+      success: true,
+      column1: "select",
+      column2: 'val"q',
+      n: 4,
+      sampleSize: 4,
+      correlation: -1,
+      strength: "very strong",
+      direction: "negative",
+    });
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE int64_edge (big_x ANY, small_y REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO int64_edge VALUES (-9223372036854775808, 1.0), (-0.5, 2.0)",
+    );
+    const int64SubunitCorr = await callMcp("sqlite_stats_correlation", {
+      table: "int64_edge",
+      column1: "big_x",
+      column2: "small_y",
+    });
+    assertNoUndefinedValues(int64SubunitCorr);
+    expect(int64SubunitCorr).toMatchObject({
+      success: true,
+      n: 2,
+      correlation: 1,
+    });
   });
 
   it("should enforce DATABASE_NOT_FOUND, INVALID_IDENTIFIER, TABLE_NOT_FOUND, COLUMN_NOT_FOUND, UNSAFE_WHERE_CLAUSE, and strict validation errors", async () => {
@@ -1075,6 +1141,51 @@ describe.each<BackendKind>(["native", "wasm"])(
             success: true,
             n: 3,
             correlation: 1,
+          });
+
+          // INT64_MIN + (-0.5) overflow guard and tight INT64_MIN cluster precision parity
+          await adapter.executeWriteQuery(
+            "CREATE TABLE int64_parity (x ANY, y REAL)",
+          );
+          await adapter.executeWriteQuery(
+            "INSERT INTO int64_parity VALUES (-9223372036854775808, 1.0), (-0.5, 2.0)",
+          );
+          const int64Subunit = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_stats_correlation",
+              arguments: {
+                table: "int64_parity",
+                column1: "x",
+                column2: "y",
+              },
+            }),
+          );
+          expect(int64Subunit).toMatchObject({
+            success: true,
+            n: 2,
+            correlation: 1,
+          });
+
+          await adapter.executeWriteQuery(
+            "CREATE TABLE int64_cluster (x INTEGER, y INTEGER)",
+          );
+          await adapter.executeWriteQuery(
+            "INSERT INTO int64_cluster VALUES (-9223372036854775808, 3), (-9223372036854775807, 2), (-9223372036854775806, 1)",
+          );
+          const int64Cluster = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_stats_correlation",
+              arguments: {
+                table: "int64_cluster",
+                column1: "x",
+                column2: "y",
+              },
+            }),
+          );
+          expect(int64Cluster).toMatchObject({
+            success: true,
+            n: 3,
+            correlation: -1,
           });
         } finally {
           await client.close();

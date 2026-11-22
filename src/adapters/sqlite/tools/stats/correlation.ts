@@ -30,6 +30,62 @@ function computePowerOf2Scale(maxAbs: number): number {
   return Math.pow(2, exp);
 }
 
+const parseIntegerText = (val: unknown): string | null =>
+  typeof val === "string" && /^-?\d+$/.test(val) ? val : null;
+
+function isConstantColumn(
+  realCount: number,
+  intMin: string | null,
+  intMax: string | null,
+  min: number,
+  max: number,
+): boolean {
+  return (
+    (realCount === 0 && intMin !== null && intMin === intMax) ||
+    (intMin === null && min === max) ||
+    (realCount > 0 &&
+      intMin !== null &&
+      intMin === intMax &&
+      min === max &&
+      Number.isInteger(min) &&
+      BigInt(min).toString() === intMin)
+  );
+}
+
+function shouldUseIntShift(
+  intMin: string | null,
+  min: number,
+  max: number,
+  maxAbs: number,
+): boolean {
+  if (
+    intMin === null ||
+    maxAbs < 4503599627370496 ||
+    maxAbs > 9223372036854775808
+  ) {
+    return false;
+  }
+  if (min >= 0) {
+    return true;
+  }
+  // Guard INT64_MIN against REAL values in (-1, 0) where CAST(val AS INTEGER) === 0 overflows (0 - INT64_MIN).
+  return max < 0 && (intMin !== "-9223372036854775808" || max <= -1);
+}
+
+function buildShiftedOrScaledExpr(
+  col: string,
+  useIntShift: boolean,
+  intMin: string | null,
+  scale: number,
+): string {
+  if (useIntShift && intMin !== null) {
+    return `(CASE WHEN typeof(${col}) = 'integer' THEN CAST(${col} - CAST(${intMin} AS INTEGER) AS REAL) WHEN typeof(${col}) = 'real' AND ${col} >= -9223372036854774784.0 AND ${col} <= 9223372036854774784.0 THEN CAST(CAST(${col} AS INTEGER) - CAST(${intMin} AS INTEGER) AS REAL) + (${col} - CAST(CAST(${col} AS INTEGER) AS REAL)) ELSE CAST(${col} AS REAL) - CAST(CAST(${intMin} AS INTEGER) AS REAL) END)`;
+  }
+  return scale !== 1
+    ? `(CAST(${col} AS REAL) / ${String(scale)})`
+    : `CAST(${col} AS REAL)`;
+}
+
 /**
  * Correlation between two columns
  */
@@ -44,12 +100,13 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     annotations: readOnly("Correlation"),
     handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
         const { input, effectiveTable, tableCheck, bareCol1, bareCol2 } =
           await resolveCorrelationInputAndColumns(
             adapter,
             params,
-            context.isCodeMode === true,
+            isCodeMode,
           );
 
         const table = formatStatTable(effectiveTable, tableCheck);
@@ -64,6 +121,7 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
             effectiveTable,
             tableCheck.table,
             input,
+            isCodeMode,
           );
         if (whereSql !== "") {
           baseWhere += ` AND (${whereSql})`;
@@ -141,50 +199,30 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
         const avgY =
           rawAvgY !== null && rawAvgY !== undefined ? Number(rawAvgY) : NaN;
 
-        const intMinX =
-          typeof avgRow["intMinX"] === "string" &&
-          /^-?\d+$/.test(avgRow["intMinX"])
-            ? avgRow["intMinX"]
-            : null;
-        const intMinY =
-          typeof avgRow["intMinY"] === "string" &&
-          /^-?\d+$/.test(avgRow["intMinY"])
-            ? avgRow["intMinY"]
-            : null;
+        const intMinX = parseIntegerText(avgRow["intMinX"]);
+        const intMinY = parseIntegerText(avgRow["intMinY"]);
         const minX = Number(avgRow["minX"] ?? 0);
         const maxX = Number(avgRow["maxX"] ?? 0);
         const minY = Number(avgRow["minY"] ?? 0);
         const maxY = Number(avgRow["maxY"] ?? 0);
-        const intMaxX =
-          typeof avgRow["intMaxX"] === "string" &&
-          /^-?\d+$/.test(avgRow["intMaxX"])
-            ? avgRow["intMaxX"]
-            : null;
-        const intMaxY =
-          typeof avgRow["intMaxY"] === "string" &&
-          /^-?\d+$/.test(avgRow["intMaxY"])
-            ? avgRow["intMaxY"]
-            : null;
+        const intMaxX = parseIntegerText(avgRow["intMaxX"]);
+        const intMaxY = parseIntegerText(avgRow["intMaxY"]);
         const realCountX = Number(avgRow["realCountX"] ?? 0);
         const realCountY = Number(avgRow["realCountY"] ?? 0);
-        const isConstX =
-          (realCountX === 0 && intMinX !== null && intMinX === intMaxX) ||
-          (intMinX === null && minX === maxX) ||
-          (realCountX > 0 &&
-            intMinX !== null &&
-            intMinX === intMaxX &&
-            minX === maxX &&
-            Number.isInteger(minX) &&
-            BigInt(minX).toString() === intMinX);
-        const isConstY =
-          (realCountY === 0 && intMinY !== null && intMinY === intMaxY) ||
-          (intMinY === null && minY === maxY) ||
-          (realCountY > 0 &&
-            intMinY !== null &&
-            intMinY === intMaxY &&
-            minY === maxY &&
-            Number.isInteger(minY) &&
-            BigInt(minY).toString() === intMinY);
+        const isConstX = isConstantColumn(
+          realCountX,
+          intMinX,
+          intMaxX,
+          minX,
+          maxX,
+        );
+        const isConstY = isConstantColumn(
+          realCountY,
+          intMinY,
+          intMaxY,
+          minY,
+          maxY,
+        );
         if (isConstX || isConstY) {
           return {
             success: true,
@@ -195,29 +233,23 @@ export function createCorrelationTool(adapter: SqliteAdapter): ToolDefinition {
             correlation: null,
           };
         }
-        const useIntShiftX =
-          intMinX !== null &&
-          maxAbsX >= 4503599627370496 &&
-          maxAbsX <= 9223372036854775808 &&
-          (minX >= 0 || maxX < 0);
-        const useIntShiftY =
-          intMinY !== null &&
-          maxAbsY >= 4503599627370496 &&
-          maxAbsY <= 9223372036854775808 &&
-          (minY >= 0 || maxY < 0);
+        const useIntShiftX = shouldUseIntShift(intMinX, minX, maxX, maxAbsX);
+        const useIntShiftY = shouldUseIntShift(intMinY, minY, maxY, maxAbsY);
 
         let varResult;
         if (useIntShiftX || useIntShiftY) {
-          const exprX = useIntShiftX
-            ? `(CASE WHEN typeof(${col1}) = 'integer' THEN CAST(${col1} - CAST(${intMinX} AS INTEGER) AS REAL) WHEN typeof(${col1}) = 'real' AND ${col1} >= -9223372036854774784.0 AND ${col1} <= 9223372036854774784.0 THEN CAST(CAST(${col1} AS INTEGER) - CAST(${intMinX} AS INTEGER) AS REAL) + (${col1} - CAST(CAST(${col1} AS INTEGER) AS REAL)) ELSE CAST(${col1} AS REAL) - CAST(CAST(${intMinX} AS INTEGER) AS REAL) END)`
-            : scaleX !== 1
-              ? `(CAST(${col1} AS REAL) / ${String(scaleX)})`
-              : `CAST(${col1} AS REAL)`;
-          const exprY = useIntShiftY
-            ? `(CASE WHEN typeof(${col2}) = 'integer' THEN CAST(${col2} - CAST(${intMinY} AS INTEGER) AS REAL) WHEN typeof(${col2}) = 'real' AND ${col2} >= -9223372036854774784.0 AND ${col2} <= 9223372036854774784.0 THEN CAST(CAST(${col2} AS INTEGER) - CAST(${intMinY} AS INTEGER) AS REAL) + (${col2} - CAST(CAST(${col2} AS INTEGER) AS REAL)) ELSE CAST(${col2} AS REAL) - CAST(CAST(${intMinY} AS INTEGER) AS REAL) END)`
-            : scaleY !== 1
-              ? `(CAST(${col2} AS REAL) / ${String(scaleY)})`
-              : `CAST(${col2} AS REAL)`;
+          const exprX = buildShiftedOrScaledExpr(
+            col1,
+            useIntShiftX,
+            intMinX,
+            scaleX,
+          );
+          const exprY = buildShiftedOrScaledExpr(
+            col2,
+            useIntShiftY,
+            intMinY,
+            scaleY,
+          );
           const shiftedVarSql = `WITH _mcp_shifted AS (
             SELECT ${exprX} AS sx, ${exprY} AS sy
             FROM ${table}

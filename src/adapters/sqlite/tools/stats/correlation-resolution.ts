@@ -185,15 +185,26 @@ export async function resolveCorrelationInputAndColumns(
     adapter,
     effectiveTable,
     [effectiveCol1, effectiveCol2],
+    isCodeMode,
   );
   const bareCol1 =
     resolvedCol1 ??
     extractBareColumnName(effectiveCol1, tableCheck.table, tableCheck.schema);
-  await validateNumericColumn(adapter, effectiveTable, effectiveCol1);
+  await validateNumericColumn(
+    adapter,
+    effectiveTable,
+    effectiveCol1,
+    isCodeMode,
+  );
   const bareCol2 =
     resolvedCol2 ??
     extractBareColumnName(effectiveCol2, tableCheck.table, tableCheck.schema);
-  await validateNumericColumn(adapter, effectiveTable, effectiveCol2);
+  await validateNumericColumn(
+    adapter,
+    effectiveTable,
+    effectiveCol2,
+    isCodeMode,
+  );
 
   input.column1 = effectiveCol1;
   input.column2 = effectiveCol2;
