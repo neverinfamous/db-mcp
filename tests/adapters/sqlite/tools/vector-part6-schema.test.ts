@@ -10,6 +10,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   VECTOR_DISTANCE_ALIASES,
@@ -815,13 +816,21 @@ describe("Vector Part 6 (sqlite_vector_distance) Dual Schema, 11-Tool Sweep & Do
       { vector1: "", v1: [1, 0], vector2: [0, 1] },
       { vector1: "   ", v1: [1, 0], vector2: [0, 1] },
       { vector1: [], v1: [1, 0], vector2: [0, 1] },
+      { vector1: {}, v1: [1, 0], vector2: [0, 1] },
       { vector2: "", v2: [0, 1], vector1: [1, 0] },
       { vector2: "   ", v2: [0, 1], vector1: [1, 0] },
       { vector2: [], v2: [0, 1], vector1: [1, 0] },
+      { vector2: {}, v2: [0, 1], vector1: [1, 0] },
       { vectors: "", pair: [[1, 0], [0, 1]] },
       { vectors: [], pair: [[1, 0], [0, 1]] },
+      { vectors: {}, pair: [[1, 0], [0, 1]] },
       { vector1: [1, 0], vector2: [0, 1], metric: "", distanceMetric: "euclidean" },
       { vector1: [1, 0], vector2: [0, 1], metric: "   ", type: "euclidean" },
+      { vector1: [1, 0], vector2: [0, 1], metric: {}, distanceMetric: "euclidean" },
+      { vector1: [1, 0], vector2: [0, 1], metric: [], distanceMetric: "euclidean" },
+      { vectors: '[{"__proto__":{"polluted":true},"vector":[1,0]},[0,1]]' },
+      { vectors: '[{"vector":[1,0],"nested":{"__proto__":{"polluted":true}}},[0,1]]' },
+      { vectors: '[{"constructor":"bad","vector":[1,0]},[0,1]]' },
     ];
 
     const api = createSqliteApi(adapter.getToolDefinitions());
@@ -847,5 +856,348 @@ describe("Vector Part 6 (sqlite_vector_distance) Dual Schema, 11-Tool Sweep & Do
       expect(cmRes["code"]).toBe("VALIDATION_ERROR");
       expect(String(cmRes["error"])).not.toContain("received symbol");
     }
+
+    for (const nullMetricConflict of [
+      { vector1: [1, 0], vector2: [0, 1], metric: null, distanceMetric: "euclidean" },
+      { vector1: [1, 0], vector2: [0, 1], metric: "euclidean", distanceMetric: null },
+    ]) {
+      expect(
+        VectorDistanceDirectValidationSchema.safeParse(nullMetricConflict).success,
+      ).toBe(false);
+      expect(
+        VectorDistanceValidationSchema.safeParse(nullMetricConflict).success,
+      ).toBe(false);
+      const directRes = await callDirect(
+        "sqlite_vector_distance",
+        nullMetricConflict,
+      );
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+      const cmRes = (await api.vector.distance(nullMetricConflict)) as Record<
+        string,
+        unknown
+      >;
+      expect(cmRes["success"]).toBe(false);
+      expect(cmRes["code"]).toBe("VALIDATION_ERROR");
+    }
   });
+
+  it("enforces strict Direct MCP container, prototype, type, null-override, and wrapped-payload hygiene while preserving valid Direct numeric TypedArrays", async () => {
+    const directStrictRejects: unknown[] = [
+      null,
+      undefined,
+      new Set([1, 2]),
+      new Set([[1, 0], [0, 1]]),
+      { vector1: new Set([1, 0]), vector2: [0, 1] },
+      { vector1: [1, 0], vector2: new Set([0, 1]) },
+      { vectors: [new Set([1, 0]), new Set([0, 1])] },
+      { vector1: [1, 0], vector2: [0, 1], metric: new Set(["euclidean"]) },
+      { vector1: [1, 0], vector2: [0, 1], metric: ["euclidean"] },
+      { vector1: new BigInt64Array([1n, 0n]), vector2: [0, 1] },
+      { vector1: new BigUint64Array([1n, 0n]), vector2: [0, 1] },
+      { vector1: [1n, 0n], vector2: [0, 1] },
+      { vector1: ["1", "0"], vector2: [0, 1] },
+      { vector1: [[1, 0]], vector2: [0, 1] },
+      { vector1: "[1, 0,]", vector2: [0, 1] },
+      { vector1: '"1", "0"', vector2: [0, 1] },
+      { vector1: { vector: ["1", "0"] }, vector2: [0, 1] },
+      { vector1: { vector: [[1, 0]] }, vector2: [0, 1] },
+      { vector1: { vector: new Set([1, 0]) }, vector2: [0, 1] },
+      { vector1: { vector: [], vec: [1, 0] }, vector2: [0, 1] },
+      { vector1: { vector: "bad", vec: [1, 0] }, vector2: [0, 1] },
+      { vector1: null, v1: [1, 0], vector2: [0, 1] },
+      { vector1: [1, 0], v1: null, vector2: [0, 1] },
+      { vector1: [1, 0], vector2: null, v2: [0, 1] },
+      { vector1: [1, 0], vector2: [0, 1], v2: null },
+      { vectors: null, pair: [[1, 0], [0, 1]] },
+      { vectors: [[1, 0], [0, 1]], pair: null },
+      { vector1: [1, 0], vector2: [0, 1], vectors: null },
+      { vector1: [new Float32Array([0, 0])], vector2: [3, 4] },
+      { vectors: new Float32Array([0, 0]) },
+    ];
+    for (const invalidDirect of directStrictRejects) {
+      const parsed =
+        VectorDistanceDirectValidationSchema.safeParse(invalidDirect);
+      expect(
+        parsed.success,
+        `Expected VectorDistanceDirectValidationSchema rejection for ${String(invalidDirect)}`,
+      ).toBe(false);
+      if (!parsed.success) {
+        const msg = parsed.error.issues.map((i) => i.message).join("; ");
+        expect(msg.toLowerCase()).not.toContain("received symbol");
+      }
+      const directRes = await callDirect("sqlite_vector_distance", invalidDirect);
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(directRes["error"] ?? "").toLowerCase()).not.toContain(
+        "received symbol",
+      );
+    }
+
+    const mcpStrictRejects: Record<string, unknown>[] = [
+      { vector1: [1, 0], vector2: [0, 1], metric: ["euclidean"] },
+      { vector1: "[1, 0,]", vector2: [0, 1] },
+      { vector1: '"1", "0"', vector2: [0, 1] },
+      { vector1: { vector: ["1", "0"] }, vector2: [0, 1] },
+      { vector1: { vector: [[1, 0]] }, vector2: [0, 1] },
+      { vector1: { vector: [], vec: [1, 0] }, vector2: [0, 1] },
+      { vector1: { vector: "bad", vec: [1, 0] }, vector2: [0, 1] },
+    ];
+    for (const invalidMcp of mcpStrictRejects) {
+      const mcpRes = await callMcp("sqlite_vector_distance", invalidMcp);
+      expect(
+        mcpRes.parsed["success"],
+        `Expected MCP rejection for ${JSON.stringify(invalidMcp)}`,
+      ).toBe(false);
+      expect(mcpRes.parsed["code"]).toBe("VALIDATION_ERROR");
+      expect(String(mcpRes.parsed["error"] ?? "").toLowerCase()).not.toContain(
+        "received symbol",
+      );
+    }
+
+    // Valid Direct MCP numeric TypedArrays, DataView, Buffer, and JSON-string vectors pair
+    const dvBuf = new ArrayBuffer(8);
+    const dv = new DataView(dvBuf);
+    dv.setFloat32(0, 3, true);
+    dv.setFloat32(4, 4, true);
+
+    expect(
+      await callDirect("sqlite_vector_distance", {
+        vector1: new Float32Array([0, 0]),
+        vector2: dv,
+        metric: "euclidean",
+      }),
+    ).toEqual({ success: true, metric: "euclidean", distance: 5 });
+
+    expect(
+      await callDirect("sqlite_vector_distance", {
+        vectors: [new Float32Array([0, 0]), new Float64Array([3, 4])],
+        metric: "euclidean",
+      }),
+    ).toEqual({ success: true, metric: "euclidean", distance: 5 });
+
+    expect(
+      await callDirect("sqlite_vector_distance", {
+        vector1: Buffer.from("[0, 0]"),
+        vector2: new Int32Array([3, 4]),
+        metric: "euclidean",
+      }),
+    ).toEqual({ success: true, metric: "euclidean", distance: 5 });
+
+    expect(
+      await callMcp("sqlite_vector_distance", {
+        vectors: '[{"vector":[3,0]},[0,4]]',
+        metric: "euclidean",
+      }),
+    ).toMatchObject({
+      isError: false,
+      parsed: { success: true, metric: "euclidean", distance: 5 },
+    });
+
+    const parsedNegZero = VectorDistanceDirectValidationSchema.parse({
+      vector1: [-0, 1],
+      vector2: "-0, 1",
+    });
+    expect(Object.is(parsedNegZero.vector1[0], -0)).toBe(false);
+    expect(Object.is(parsedNegZero.vector2[0], -0)).toBe(false);
+  });
+});
+
+describe("Vector Part 6 Native + WASM Parity (McpServer + InMemoryTransport)", () => {
+  const backends: Array<{
+    label: string;
+    create: () => NativeSqliteAdapter | SqliteAdapter;
+  }> = [
+    { label: "native", create: () => new NativeSqliteAdapter() },
+    { label: "wasm", create: () => new SqliteAdapter() },
+  ];
+
+  for (const backend of backends) {
+    describe(`${backend.label} backend`, () => {
+      let adapter: NativeSqliteAdapter | SqliteAdapter;
+      let mcpServer: McpServer;
+      let client: Client;
+      let callDirect: (
+        name: string,
+        params: unknown,
+      ) => Promise<Record<string, unknown>>;
+
+      async function callMcp(
+        name: string,
+        args: Record<string, unknown>,
+      ): Promise<{ isError: boolean; parsed: Record<string, unknown> }> {
+        const res = await client.callTool({ name, arguments: args });
+        if (isPlainObject(res.structuredContent)) {
+          if (res.isError !== true && res.structuredContent["success"] !== false) {
+            assertNoUndefinedValues(res.structuredContent);
+          }
+          return {
+            isError: res.isError === true,
+            parsed: res.structuredContent,
+          };
+        }
+        const first = Array.isArray(res.content) ? res.content[0] : undefined;
+        const text =
+          isPlainObject(first) && typeof first["text"] === "string"
+            ? first["text"]
+            : "{}";
+        const parsedRaw: unknown = JSON.parse(text);
+        const parsed = isPlainObject(parsedRaw) ? parsedRaw : {};
+        if (res.isError !== true && parsed["success"] !== false) {
+          assertNoUndefinedValues(parsed);
+        }
+        return {
+          isError: res.isError === true,
+          parsed,
+        };
+      }
+
+      beforeEach(async () => {
+        adapter = backend.create();
+        await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+        const ctx: RequestContext = {
+          scopes: ["read", "write", "admin"],
+          timestamp: new Date(),
+          requestId: `vector-part6-${backend.label}`,
+        };
+        const defs = new Map(
+          adapter.getToolDefinitions().map((d) => [d.name, d.handler]),
+        );
+        callDirect = async (name: string, params: unknown) => {
+          const handler = defs.get(name);
+          if (!handler) {
+            throw new Error(`Direct tool '${name}' not registered`);
+          }
+          const raw = await handler(params, ctx);
+          return isPlainObject(raw) ? raw : {};
+        };
+
+        mcpServer = new McpServer({
+          name: `test-vector-part6-${backend.label}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(mcpServer);
+        adapter.registerTools(mcpServer, {
+          raw: "vector,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["vector"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+
+        const [clientTransport, serverTransport] =
+          InMemoryTransport.createLinkedPair();
+        client = new Client({
+          name: `test-vector-part6-client-${backend.label}`,
+          version: "1.0.0",
+        });
+        await mcpServer.connect(serverTransport);
+        await client.connect(clientTransport);
+      });
+
+      afterEach(async () => {
+        clearToolScopes();
+        await client.close();
+        await mcpServer.close();
+        await adapter.disconnect();
+      });
+
+      it("matches Native and WASM behavior across metrics, numerical boundaries, structured domain errors, and Direct input hygiene", async () => {
+        const listed = await client.listTools();
+        const distTool = listed.tools.find(
+          (t) => t.name === "sqlite_vector_distance",
+        );
+        expect(distTool).toBeDefined();
+        expect(distTool?.inputSchema.type).toBe("object");
+        expect(distTool?.inputSchema.additionalProperties).toBe(false);
+        expect(distTool?.inputSchema.required).toBeUndefined();
+
+        expect(
+          (
+            await callMcp("sqlite_vector_distance", {
+              vector1: [1, 0, 0],
+              vector2: [-1, 0, 0],
+              metric: "cosine",
+            })
+          ).parsed,
+        ).toEqual({ success: true, metric: "cosine", distance: 2 });
+
+        expect(
+          (
+            await callMcp("sqlite_vector_distance", {
+              vectors: [
+                [0, 0],
+                [3, 4],
+              ],
+              distanceMetric: "l2_distance",
+            })
+          ).parsed,
+        ).toEqual({ success: true, metric: "euclidean", distance: 5 });
+
+        expect(
+          (
+            await callMcp("sqlite_vector_distance", {
+              vector1: [1e308, -1e308],
+              vector2: [2, 2],
+              metric: "dot",
+            })
+          ).parsed,
+        ).toEqual({ success: true, metric: "dot", distance: 0 });
+
+        expect(
+          (
+            await callMcp("sqlite_vector_distance", {
+              vector1: [Number.MIN_VALUE, 0],
+              vector2: [Number.MIN_VALUE, 0],
+              metric: "cosine",
+            })
+          ).parsed,
+        ).toEqual({ success: true, metric: "cosine", distance: 0 });
+
+        for (const [args, expectedCode] of [
+          [{ vector1: [0, 0], vector2: [1, 0], metric: "cosine" }, "ZERO_VECTOR"],
+          [{ vector1: [1, 2], vector2: [1, 2, 3] }, "DIMENSION_MISMATCH"],
+          [
+            { vector1: [1e308, 1e308], vector2: [2, 2], metric: "dot" },
+            "VECTOR_CALCULATION_ERROR",
+          ],
+          [
+            {
+              vector1: [1e308, 1e308],
+              vector2: [-1e308, -1e308],
+              metric: "euclidean",
+            },
+            "VECTOR_CALCULATION_ERROR",
+          ],
+          [{ vector1: [1, 2], vector2: [3, 4], metric: ["euclidean"] }, "VALIDATION_ERROR"],
+          [{ vector1: {}, v1: [1, 0], vector2: [0, 1] }, "VALIDATION_ERROR"],
+        ] as const) {
+          const res = await callMcp("sqlite_vector_distance", { ...args });
+          expect(res.parsed["success"]).toBe(false);
+          expect(res.parsed["code"]).toBe(expectedCode);
+          expect(String(res.parsed["error"] ?? "").toLowerCase()).not.toContain(
+            "received symbol",
+          );
+        }
+
+        for (const badDirect of [
+          null,
+          undefined,
+          new Date(),
+          new Set([1, 2]),
+          { vector1: new Set([1, 0]), vector2: [0, 1] },
+          { vector1: new BigInt64Array([1n, 0n]), vector2: [0, 1] },
+          { vector1: ["1", "0"], vector2: [0, 1] },
+          { vector1: null, v1: [1, 0], vector2: [0, 1] },
+        ] as const) {
+          const res = await callDirect("sqlite_vector_distance", badDirect);
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(String(res["error"] ?? "").toLowerCase()).not.toContain(
+            "received symbol",
+          );
+        }
+      });
+    });
+  }
 });

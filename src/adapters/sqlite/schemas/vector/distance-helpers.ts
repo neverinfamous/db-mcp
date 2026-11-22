@@ -10,6 +10,10 @@ import {
   isVectorLikeValue,
 } from "./helpers-coercion.js";
 import { normalizeVectorMetric } from "./helpers-id-meta.js";
+import {
+  hasInvalidVectorInputValue,
+  VECTOR_BINARY_VALUE_KEYS,
+} from "./helpers-strict.js";
 
 export const VECTOR_DISTANCE_ALIASES: Record<string, string> = {
   v1: "vector1", v2: "vector2",
@@ -104,7 +108,10 @@ export const extractWrappedVector = (v: unknown): unknown => {
   if (!isPlainDistanceRecord(v)) return undefined;
   const hasDistanceVectorAlias = Object.keys(v).some((k) => {
     if (k === "vector1" || k === "vector2" || k === "vectors") return true;
-    if (!(k in VECTOR_DISTANCE_ALIASES) || VECTOR_DISTANCE_ALIASES[k] === "metric") {
+    if (
+      !Object.prototype.hasOwnProperty.call(VECTOR_DISTANCE_ALIASES, k) ||
+      VECTOR_DISTANCE_ALIASES[k] === "metric"
+    ) {
       return false;
     }
     if (!GENERIC_DISTANCE_VECTOR_ALIASES.has(k)) return true;
@@ -136,10 +143,14 @@ export const extractMetricFromWrappedVector = (v: unknown): unknown => {
   return undefined;
 };
 
-export const isVectorOrWrappedVector = (v: unknown): boolean => {
+export const isVectorOrWrappedVector = (
+  v: unknown,
+  isCodeMode = true,
+): boolean => {
   if (isMetricLikeValue(v)) return false;
+  if (!isCodeMode && isSetInstance(v)) return false;
   if (isVectorLikeValue(v) || extractWrappedVector(v) !== undefined) return true;
-  if (Array.isArray(v) || isSetInstance(v)) {
+  if (isCodeMode && (Array.isArray(v) || isSetInstance(v))) {
     const arr = Array.isArray(v) ? v : Array.from(v);
     if (arr.length === 1 && extractWrappedVector(arr[0]) !== undefined) {
       return true;
@@ -157,7 +168,18 @@ export const extractVectorPairTuple = (
     candidate = Array.from(v);
   } else if (typeof v === "string" && v.trim().startsWith("[")) {
     try {
-      candidate = JSON.parse(v.trim());
+      const parsed: unknown = JSON.parse(v.trim());
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        hasInvalidVectorInputValue(parsed, {
+          allowedBinaryKeys: VECTOR_BINARY_VALUE_KEYS,
+          allowTupleBinary: true,
+        })
+      ) {
+        return undefined;
+      }
+      candidate = parsed;
     } catch {
       return undefined;
     }
@@ -168,8 +190,8 @@ export const extractVectorPairTuple = (
   if (
     Array.isArray(candidate) &&
     candidate.length === 2 &&
-    isVectorOrWrappedVector(candidate[0]) &&
-    isVectorOrWrappedVector(candidate[1])
+    isVectorOrWrappedVector(candidate[0], isCodeMode) &&
+    isVectorOrWrappedVector(candidate[1], isCodeMode)
   ) {
     return [candidate[0], candidate[1]];
   }
@@ -229,7 +251,10 @@ export const coerceDistanceOptionsRecord = (
       if (
         typeof parsed === "object" &&
         parsed !== null &&
-        Object.prototype.hasOwnProperty.call(parsed, "__proto__")
+        hasInvalidVectorInputValue(parsed, {
+          allowedBinaryKeys: VECTOR_BINARY_VALUE_KEYS,
+          allowTupleBinary: true,
+        })
       ) {
         return undefined;
       }
@@ -326,6 +351,16 @@ export const unpackDistanceSequence = (
   } else if (typeof v === "string" && v.trim().startsWith("[")) {
     try {
       const parsed: unknown = JSON.parse(v.trim());
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        hasInvalidVectorInputValue(parsed, {
+          allowedBinaryKeys: VECTOR_BINARY_VALUE_KEYS,
+          allowTupleBinary: true,
+        })
+      ) {
+        return undefined;
+      }
       candidate = parsed;
     } catch {
       return undefined;

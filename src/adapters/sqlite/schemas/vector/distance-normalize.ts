@@ -8,11 +8,11 @@ import { resolveAliasesMoved } from "../../types.js";
 import { isMapInstance, isVectorLikeValue } from "./helpers-coercion.js";
 import {
   INVALID_VECTOR_INPUT,
-  hasBlankCanonicalOverride,
   hasInvalidVectorInputValue,
   isVectorSetInstance,
   isVectorTypedArrayOrBinary,
 } from "./helpers-strict.js";
+import { hasBlankOrEmptyCanonicalOverride } from "./direct-strict-guards.js";
 import {
   VECTOR_DISTANCE_ALIASES,
   coerceDistanceOptionsRecord,
@@ -55,28 +55,30 @@ const UNSAFE_DISTANCE_MAP_KEYS = new Set([
   "prototype",
 ]);
 
-const CANONICAL_ARRAY_DISTANCE_KEYS = ["vector1", "vector2", "vectors"] as const;
+const DISTANCE_CANONICAL_KEYS = ["vector1", "vector2", "vectors", "metric"] as const;
 
 const hasBlankOrEmptyCanonicalDistanceOverride = (val: unknown): boolean => {
-  if (hasBlankCanonicalOverride(val, VECTOR_DISTANCE_ALIASES)) {
+  if (
+    hasBlankOrEmptyCanonicalOverride(
+      val,
+      VECTOR_DISTANCE_ALIASES,
+      DISTANCE_CANONICAL_KEYS,
+    )
+  ) {
     return true;
   }
-  if (!isPlainZeroArgObject(val)) {
-    return false;
-  }
-  for (const canonical of CANONICAL_ARRAY_DISTANCE_KEYS) {
-    if (
-      canonical in val &&
-      Array.isArray(val[canonical]) &&
-      val[canonical].length === 0
-    ) {
-      const hasAliasForCanonical = Object.entries(VECTOR_DISTANCE_ALIASES).some(
-        ([alias, target]) =>
-          target === canonical && alias in val && val[alias] !== undefined,
-      );
-      if (hasAliasForCanonical) {
-        return true;
-      }
+  if (!isPlainZeroArgObject(val)) return false;
+  for (const canonical of DISTANCE_CANONICAL_KEYS) {
+    if (!(canonical in val)) continue;
+    const cVal = val[canonical];
+    const aliasVals = Object.entries(VECTOR_DISTANCE_ALIASES)
+      .filter(([alias, target]) => target === canonical && alias in val)
+      .map(([alias]) => val[alias]);
+    if (cVal === null && aliasVals.some((v) => v !== undefined && v !== null)) {
+      return true;
+    }
+    if (cVal !== undefined && cVal !== null && aliasVals.some((v) => v === null)) {
+      return true;
     }
   }
   return false;

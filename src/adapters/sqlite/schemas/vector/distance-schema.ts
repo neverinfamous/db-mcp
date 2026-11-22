@@ -10,6 +10,11 @@ import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { coerceNumberArray } from "./helpers-coercion.js";
 import { normalizeVectorMetric } from "./helpers-id-meta.js";
+import { normalizeDirectVectorMetric } from "./direct-strict-guards.js";
+import {
+  VectorDistanceDirectPostPreprocessSchema,
+  VectorDistanceDirectValidationSchema,
+} from "./direct-distance.js";
 import {
   INVALID_VECTOR_INPUT,
   hasInvalidVectorInputValue,
@@ -50,7 +55,7 @@ const DistanceVectorsPairFieldSchema = z
   .optional();
 
 const DistanceMetricFieldSchema = z.preprocess(
-  normalizeVectorMetric,
+  normalizeDirectVectorMetric,
   z.enum(["cosine", "euclidean", "dot"]).optional(),
 );
 
@@ -259,11 +264,10 @@ function createVectorDistanceValidationSchema(
 export const VectorDistanceValidationSchema =
   createVectorDistanceValidationSchema(true);
 
-/**
- * Strict validation schema for Direct MCP sqlite_vector_distance calls (no Code Mode heuristics).
- */
-export const VectorDistanceDirectValidationSchema =
-  createVectorDistanceValidationSchema(false);
+export {
+  VectorDistanceDirectPostPreprocessSchema,
+  VectorDistanceDirectValidationSchema,
+};
 
 export type VectorDistanceInput = z.infer<
   typeof VectorDistancePostPreprocessSchema
