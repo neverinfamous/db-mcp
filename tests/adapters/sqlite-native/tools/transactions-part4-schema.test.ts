@@ -177,7 +177,15 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
           type?: unknown;
           additionalProperties?: unknown;
           required?: unknown;
-          properties?: Record<string, { description?: unknown; type?: unknown }>;
+          properties?: Record<
+            string,
+            {
+              description?: unknown;
+              type?: unknown;
+              anyOf?: unknown;
+              default?: unknown;
+            }
+          >;
         };
         expect(schema.type).toBe("object");
         expect(schema.additionalProperties).toBe(false);
@@ -190,6 +198,29 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
         for (const propSchema of Object.values(props)) {
           expect(typeof propSchema.description).toBe("string");
           expect(String(propSchema.description).length).toBeGreaterThan(0);
+          expect(propSchema.default).toBeUndefined();
+          expect(JSON.stringify(propSchema)).not.toContain('"type":"null"');
+        }
+
+        if (tool.name === "sqlite_transaction_execute") {
+          for (const arrayOnlyKey of ["statements", "queries"]) {
+            expect(props[arrayOnlyKey]?.type).toBe("array");
+          }
+          for (const unionKey of ["sql", "query", "statement"]) {
+            expect(props[unionKey]?.anyOf).toEqual([
+              { type: "string" },
+              { type: "array", items: { type: "string" } },
+            ]);
+          }
+          for (const boolKey of [
+            "rollbackOnError",
+            "rollback_on_error",
+            "atomic",
+            "allOrNothing",
+            "all_or_nothing",
+          ]) {
+            expect(props[boolKey]?.type).toBe("boolean");
+          }
         }
       }
     });
@@ -460,10 +491,23 @@ describe("Transactions Part 4 - rollback_to, execute & 8-tool MCP sweep", () => 
       }
 
       // Idempotency between registration schema pre-parse and handler validation
+      const preParsedSingleSql = ExecuteInTransactionSchema.parse({
+        sql: "SELECT 1",
+      });
+      expect(preParsedSingleSql).toEqual({ sql: "SELECT 1" });
+      expect(ExecuteInTransactionValidationSchema.parse(preParsedSingleSql)).toEqual({
+        statements: ["SELECT 1"],
+        rollbackOnError: true,
+      });
+
       const preParsedNullAlias = ExecuteInTransactionSchema.parse({
         statements: null,
         query: "SELECT 1",
         rollbackOnError: null,
+        atomic: false,
+      });
+      expect(preParsedNullAlias).toEqual({
+        query: "SELECT 1",
         atomic: false,
       });
       expect(ExecuteInTransactionValidationSchema.parse(preParsedNullAlias)).toEqual({

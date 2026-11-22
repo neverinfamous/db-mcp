@@ -109,21 +109,14 @@ export const parseStatementArrayInput = (val: unknown): unknown => {
 const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
 
-const coerceSingleSqlOrArrayRegistrationField = (val: unknown): unknown => {
-  if (val === undefined || val === null) {
-    return undefined;
-  }
-  return typeof val === "string" ? [val] : val;
-};
-
 const TxStatementsArrayRegistrationField = z.preprocess(
   nullToUndefined,
   z.array(z.string()).optional(),
 );
 
 const TxSqlOrArrayRegistrationField = z.preprocess(
-  coerceSingleSqlOrArrayRegistrationField,
-  z.array(z.string()).optional(),
+  nullToUndefined,
+  z.union([z.string(), z.array(z.string())]).optional(),
 );
 
 const TxBooleanRegistrationField = z.preprocess(
