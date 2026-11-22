@@ -209,7 +209,7 @@ export function coerceDirectSearchConditionsGuard(val: unknown): unknown {
     return undefined;
   }
   if (hasDeepDirtyRegexValue(val, false)) {
-    return INVALID_FUZZY_PHONETIC_INPUT;
+    return false;
   }
   return val;
 }

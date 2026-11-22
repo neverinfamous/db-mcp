@@ -331,14 +331,19 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         }).success,
       ).toBe(true);
 
-      expect(
-        FuzzyMatchSchema.safeParse({
+      for (const regSchema of [FuzzyMatchSchema, PhoneticMatchSchema]) {
+        const dirtyRegCond = regSchema.safeParse({
           table: "products",
           column: "name",
           search: "lap",
           conditions: [new Date()],
-        }).success,
-      ).toBe(false);
+        });
+        expect(dirtyRegCond.success).toBe(false);
+        if (!dirtyRegCond.success) {
+          const msg = dirtyRegCond.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toMatch(/received symbol/i);
+        }
+      }
     });
   });
 

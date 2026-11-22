@@ -72,6 +72,31 @@ function normalizeSearchCellValue(rawValue: unknown): string {
   return value.length > 32768 ? truncateSurrogateSafe(value, 32768) : value;
 }
 
+/**
+ * Validate `extraWhereSql` when a search yields zero tokens or zero phonetic codes
+ * so invalid `whereClause` columns, SQL syntax errors, or `isExpression` conditions
+ * still raise structured errors instead of silently succeeding.
+ */
+async function validateZeroMatchWhereClause(
+  adapter: SqliteAdapter,
+  table: string,
+  tableCheck: { schema: string; table: string },
+  extraWhereSql: string,
+  whereParams: unknown[],
+): Promise<void> {
+  if (extraWhereSql === "") return;
+  const validateWhereSelect = await buildRegexSelectSql(
+    adapter,
+    table,
+    tableCheck,
+    "1 AS __ok__",
+  );
+  await adapter.executeReadQuery(
+    `${validateWhereSelect} WHERE ${extraWhereSql} LIMIT 1`,
+    whereParams,
+  );
+}
+
 export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_fuzzy_match",
@@ -127,6 +152,13 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
           input.search.length === 0 ||
           (input.tokenize && searchTokens.length === 0)
         ) {
+          await validateZeroMatchWhereClause(
+            adapter,
+            table,
+            tableCheck,
+            extraWhereSql,
+            whereParams,
+          );
           return {
             success: true,
             matchCount: 0,
@@ -322,6 +354,13 @@ export function createPhoneticMatchTool(
         // If the search string contains no letters, it produces a null phonetic code.
         // Return 0 matches instead of falsely matching all numbers/symbols in the database.
         if (searchCodes.length === 0) {
+          await validateZeroMatchWhereClause(
+            adapter,
+            table,
+            tableCheck,
+            extraWhereSql,
+            whereParams,
+          );
           return {
             success: true,
             searchCode: algorithm === "soundex" ? "0000" : "",

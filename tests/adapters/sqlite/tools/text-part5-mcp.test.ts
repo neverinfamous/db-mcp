@@ -21,7 +21,12 @@ import {
   setJsonbSupported,
 } from "../../../../src/adapters/sqlite/json-utils.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
-import type { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { asSqliteAdapter } from "../../../../src/adapters/sqlite-native/adapter-capabilities.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import {
+  SqliteAdapter,
+  type SqliteAdapter as SqliteAdapterType,
+} from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 import { createTestAdapter } from "../../../utils/test-adapter.js";
@@ -999,4 +1004,344 @@ describe("Text Part 5 MCP End-to-End Integration", () => {
       }
     });
   });
+
+  describe.each(["native", "wasm"] as const)(
+    "Native + WASM parity & zero-match WHERE validation [%s]",
+    (backend) => {
+      let parityAdapter: SqliteAdapterType | undefined;
+      let parityServer: McpServer | undefined;
+      let parityClient: Client | undefined;
+
+      beforeAll(async () => {
+        parityAdapter =
+          backend === "native"
+            ? asSqliteAdapter(new NativeSqliteAdapter())
+            : new SqliteAdapter();
+        await parityAdapter.connect({ type: "sqlite", database: ":memory:" });
+        await parityAdapter.executeWriteQuery(`
+          CREATE TABLE parity_products (
+            id INTEGER PRIMARY KEY,
+            name TEXT,
+            price REAL
+          )
+        `);
+        await parityAdapter.executeWriteQuery(`
+          INSERT INTO parity_products (id, name, price) VALUES
+            (1, 'Laptop Pro 15', 1299.99),
+            (2, 'Smith Desk', 199.00)
+        `);
+        await parityAdapter.executeWriteQuery(`
+          CREATE TABLE parity_wr (
+            k TEXT PRIMARY KEY,
+            v TEXT
+          ) WITHOUT ROWID
+        `);
+        await parityAdapter.executeWriteQuery(`
+          INSERT INTO parity_wr (k, v) VALUES ('k1', 'Smartphone')
+        `);
+
+        parityServer = new McpServer({
+          name: `db-mcp-part5-parity-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(parityServer);
+        parityAdapter.registerTools(parityServer, {
+          raw: "text,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["text"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+
+        const [clientTransport, serverTransport] =
+          InMemoryTransport.createLinkedPair();
+        await parityServer.connect(serverTransport);
+        parityClient = new Client({
+          name: `part5-parity-client-${backend}`,
+          version: "1.0.0",
+        });
+        await parityClient.connect(clientTransport);
+      });
+
+      afterEach(() => {
+        clearToolScopes();
+      });
+
+      afterAll(async () => {
+        clearToolScopes();
+        if (parityClient !== undefined) await parityClient.close();
+        if (parityServer !== undefined) await parityServer.close();
+        if (parityAdapter !== undefined) await parityAdapter.disconnect();
+      });
+
+      it("executes fuzzy and phonetic matches identically over MCP", async () => {
+        const fuzzy = await callToolJson(parityClient, "sqlite_fuzzy_match", {
+          table: "parity_products",
+          column: "name",
+          search: "lptop",
+          maxDistance: 2,
+        });
+        expect(fuzzy.isError).toBe(false);
+        expect(fuzzy.data["success"]).toBe(true);
+        expect(fuzzy.data["matchCount"]).toBe(1);
+
+        const phonetic = await callToolJson(
+          parityClient,
+          "sqlite_phonetic_match",
+          {
+            table: "parity_products",
+            column: "name",
+            search: "Smyth",
+            algorithm: "metaphone",
+            includeRowData: true,
+          },
+        );
+        expect(phonetic.isError).toBe(false);
+        expect(phonetic.data["success"]).toBe(true);
+        expect(phonetic.data["matchCount"]).toBe(1);
+
+        const wrFuzzy = await callToolJson(parityClient, "sqlite_fuzzy_match", {
+          table: "parity_wr",
+          column: "v",
+          search: "Smartfone",
+          maxDistance: 2,
+        });
+        expect(wrFuzzy.isError).toBe(false);
+        expect(wrFuzzy.data["success"]).toBe(true);
+        expect(wrFuzzy.data["matchCount"]).toBe(1);
+      });
+
+      it("validates whereClause and expression conditions on zero-token and zero-code searches", async () => {
+        const errorCases: readonly [
+          "sqlite_fuzzy_match" | "sqlite_phonetic_match",
+          Record<string, unknown>,
+          string,
+        ][] = [
+          [
+            "sqlite_fuzzy_match",
+            {
+              table: "parity_products",
+              column: "name",
+              search: "",
+              whereClause: "nonexistent_col = 1",
+            },
+            "COLUMN_NOT_FOUND",
+          ],
+          [
+            "sqlite_fuzzy_match",
+            {
+              table: "parity_products",
+              column: "name",
+              search: "---",
+              tokenize: true,
+              whereClause: "nonexistent_col = 1",
+            },
+            "COLUMN_NOT_FOUND",
+          ],
+          [
+            "sqlite_fuzzy_match",
+            {
+              table: "parity_products",
+              column: "name",
+              search: "",
+              whereClause: "price >",
+            },
+            "QUERY_ERROR",
+          ],
+          [
+            "sqlite_fuzzy_match",
+            {
+              table: "parity_products",
+              column: "name",
+              search: "",
+              conditions: [
+                {
+                  column: "nonexistent_expr_col",
+                  operator: "=",
+                  value: 1,
+                  isExpression: true,
+                },
+              ],
+            },
+            "COLUMN_NOT_FOUND",
+          ],
+          [
+            "sqlite_phonetic_match",
+            {
+              table: "parity_products",
+              column: "name",
+              search: "12345",
+              whereClause: "nonexistent_col = 1",
+            },
+            "COLUMN_NOT_FOUND",
+          ],
+          [
+            "sqlite_phonetic_match",
+            {
+              table: "parity_products",
+              column: "name",
+              search: "---",
+              whereClause: "nonexistent_col = 1",
+            },
+            "COLUMN_NOT_FOUND",
+          ],
+          [
+            "sqlite_phonetic_match",
+            {
+              table: "parity_products",
+              column: "name",
+              search: "",
+              whereClause: "price >",
+            },
+            "QUERY_ERROR",
+          ],
+          [
+            "sqlite_phonetic_match",
+            {
+              table: "parity_products",
+              column: "name",
+              search: "12345",
+              conditions: [
+                {
+                  column: "nonexistent_expr_col",
+                  operator: "=",
+                  value: 1,
+                  isExpression: true,
+                },
+              ],
+            },
+            "COLUMN_NOT_FOUND",
+          ],
+        ];
+
+        for (const [toolName, args, expectedCode] of errorCases) {
+          const res = await callToolJson(parityClient, toolName, args);
+          expect(res.isError, `${toolName} (${backend})`).toBe(false);
+          expect(res.data["success"], `${toolName} (${backend})`).toBe(false);
+          expect(res.data["code"], `${toolName} (${backend})`).toBe(
+            expectedCode,
+          );
+        }
+
+        const validEmptyFuzzy = await callToolJson(
+          parityClient,
+          "sqlite_fuzzy_match",
+          {
+            table: "parity_products",
+            column: "name",
+            search: "",
+            whereClause: "price > 10",
+          },
+        );
+        expect(validEmptyFuzzy.isError).toBe(false);
+        expect(validEmptyFuzzy.data["success"]).toBe(true);
+        expect(validEmptyFuzzy.data["matchCount"]).toBe(0);
+
+        const validEmptyPhonetic = await callToolJson(
+          parityClient,
+          "sqlite_phonetic_match",
+          {
+            table: "parity_products",
+            column: "name",
+            search: "12345",
+            whereClause: "price > 10",
+          },
+        );
+        expect(validEmptyPhonetic.isError).toBe(false);
+        expect(validEmptyPhonetic.data["success"]).toBe(true);
+        expect(validEmptyPhonetic.data["matchCount"]).toBe(0);
+      });
+
+      it("rejects raw null, dirty containers, non-plain prototypes, Symbol keys, and cycles in direct handlers without symbol leaks", async () => {
+        if (parityAdapter === undefined) {
+          throw new Error("Parity adapter not initialized");
+        }
+        const toolMap = new Map(
+          parityAdapter.getToolDefinitions().map((t) => [t.name, t.handler]),
+        );
+        const fuzzyHandler = toolMap.get("sqlite_fuzzy_match");
+        const phoneticHandler = toolMap.get("sqlite_phonetic_match");
+        expect(fuzzyHandler).toBeDefined();
+        expect(phoneticHandler).toBeDefined();
+        if (!fuzzyHandler || !phoneticHandler) return;
+
+        const ctx = {
+          timestamp: new Date(),
+          requestId: `part5-hygiene-${backend}`,
+        };
+        const cyclic: Record<string, unknown> = {
+          table: "parity_products",
+          column: "name",
+          search: "laptop",
+        };
+        cyclic["conditions"] = cyclic;
+
+        const dirtyPayloads: unknown[] = [
+          null,
+          undefined,
+          new Date(),
+          new Error("err"),
+          new URL("https://example.com"),
+          new Map([["table", "parity_products"]]),
+          new Set(["parity_products"]),
+          ["parity_products", "name", "laptop"],
+          {
+            table: "parity_products",
+            column: "name",
+            search: "laptop",
+            conditions: new Uint8Array([1, 2]),
+          },
+          {
+            table: "parity_products",
+            column: "name",
+            search: "laptop",
+            [Symbol("sym")]: 1,
+          },
+          Object.defineProperty(
+            { table: "parity_products", column: "name", search: "laptop" },
+            "__proto__",
+            { value: { admin: true }, enumerable: true, configurable: true },
+          ),
+          Object.defineProperty(
+            { table: "parity_products", column: "name", search: "laptop" },
+            "constructor",
+            { value: "evil", enumerable: true, configurable: true },
+          ),
+          Object.defineProperty(
+            { table: "parity_products", column: "name", search: "laptop" },
+            "prototype",
+            { value: "evil", enumerable: true, configurable: true },
+          ),
+          cyclic,
+          {
+            table: "",
+            tableName: "parity_products",
+            column: "name",
+            search: "laptop",
+          },
+        ];
+
+        for (const [label, handler] of [
+          ["sqlite_fuzzy_match", fuzzyHandler],
+          ["sqlite_phonetic_match", phoneticHandler],
+        ] as const) {
+          for (const payload of dirtyPayloads) {
+            const rawRes = await handler(payload, ctx);
+            expect(isRecord(rawRes), `${label} (${backend}) record`).toBe(true);
+            if (!isRecord(rawRes)) continue;
+            expect(rawRes["success"], `${label} (${backend})`).toBe(false);
+            expect(rawRes["code"], `${label} (${backend})`).toBe(
+              "VALIDATION_ERROR",
+            );
+            expect(typeof rawRes["recoverable"], `${label} (${backend})`).toBe(
+              "boolean",
+            );
+            expect(String(rawRes["error"] ?? "")).not.toMatch(
+              /received symbol/i,
+            );
+          }
+        }
+      });
+    },
+  );
 });
