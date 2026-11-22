@@ -315,6 +315,16 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
                 matchedDb.toLowerCase() !==
                   normalizedExplicitSchema.toLowerCase()
               ) {
+                const explicitMaster = getMasterTableForSchema(
+                  normalizedExplicitSchema,
+                );
+                const litTblRes = await adapter.executeQuery(
+                  `SELECT 1 FROM ${explicitMaster} WHERE type='table' AND name=? COLLATE NOCASE`,
+                  [rawUnquotedView],
+                );
+                if ((litTblRes.rows?.length ?? 0) > 0) {
+                  return tableCollisionError(effectiveViewInput);
+                }
                 return formatHandlerError(
                   new ValidationError(
                     `Conflicting schema definitions: '${input.schema}' vs '${unquotedSchema}'`,
@@ -386,16 +396,17 @@ export function createDropViewTool(adapter: SqliteAdapter): ToolDefinition {
               .join(" UNION ALL ");
             const tblRes = await adapter.executeQuery(tblUnion, tblParams);
             tableExists = (tblRes.rows?.length ?? 0) > 0;
-            if (!tableExists && outerQuotedSchemaTarget !== null) {
-              const targetMaster = getMasterTableForSchema(
-                outerQuotedSchemaTarget.matchedDb,
-              );
-              const qTblRes = await adapter.executeQuery(
-                `SELECT 1 FROM ${targetMaster} WHERE type='table' AND name=? COLLATE NOCASE`,
-                [outerQuotedSchemaTarget.unquotedTable],
-              );
-              tableExists = (qTblRes.rows?.length ?? 0) > 0;
-            }
+          }
+
+          if (!tableExists && outerQuotedSchemaTarget !== null) {
+            const targetMaster = getMasterTableForSchema(
+              outerQuotedSchemaTarget.matchedDb,
+            );
+            const qTblRes = await adapter.executeQuery(
+              `SELECT 1 FROM ${targetMaster} WHERE type='table' AND name=? COLLATE NOCASE`,
+              [outerQuotedSchemaTarget.unquotedTable],
+            );
+            tableExists = (qTblRes.rows?.length ?? 0) > 0;
           }
 
           if (tableExists) {

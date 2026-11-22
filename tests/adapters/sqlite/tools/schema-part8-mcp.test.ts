@@ -507,6 +507,32 @@ describe("Schema Tools Part 8 (List Views & Drop View MCP Contract)", () => {
       expect(String(tblRes["suggestion"] ?? "")).toContain("sqlite_drop_table");
     }
 
+    await adapter.executeWriteQuery(
+      'CREATE TABLE "temp.literal_tbl_in_main" (id INTEGER PRIMARY KEY) STRICT',
+    );
+    for (const [tblTarget, schemaArg, ifExists] of [
+      ['"main.orders"', "main", false],
+      ['"main.orders"', "main", true],
+      ['"main . orders"', "main", true],
+      ['"main.dot.table"', "main", false],
+      ['"main.dot.table"', "main", true],
+      ['"temp.literal_tbl_in_main"', "main", true],
+    ] as const) {
+      const tblRes = await callMcp("sqlite_drop_view", {
+        viewName: tblTarget,
+        schema: schemaArg,
+        ifExists,
+      });
+      expect(tblRes["success"], `${tblTarget} (${schemaArg})`).toBe(false);
+      expect(tblRes["code"], `${tblTarget} (${schemaArg})`).toBe(
+        "TABLE_ALREADY_EXISTS",
+      );
+      expect(String(tblRes["error"] ?? "")).toContain(
+        "use DROP TABLE to delete table",
+      );
+      expect(String(tblRes["suggestion"] ?? "")).toContain("sqlite_drop_table");
+    }
+
     // 4. Cross-schema temp table shadowing main view: unqualified dropView drops main view, then subsequent dropView hits TABLE_ALREADY_EXISTS
     await adapter.executeWriteQuery(
       "CREATE TEMP TABLE shadowed_obj (id INTEGER)",
@@ -1146,6 +1172,21 @@ describe.each<BackendKind>(["native", "wasm"])(
           expect(directNoSwap).toMatchObject({
             success: false,
             code: "DATABASE_NOT_FOUND",
+          });
+
+          const directOuterQuotedTblCollision = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_drop_view",
+              arguments: {
+                viewName: '"main.parity_p8_orders"',
+                schema: "main",
+                ifExists: true,
+              },
+            }),
+          );
+          expect(directOuterQuotedTblCollision).toMatchObject({
+            success: false,
+            code: "TABLE_ALREADY_EXISTS",
           });
 
           const directDropBase = extractToolPayload(
