@@ -10,6 +10,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   VectorDimensionsSchema,
@@ -162,7 +163,8 @@ describe("Vector Part 5 Dual Schema, Strict Validation & Domain Audit", () => {
       }
     }
 
-    const dimsProps = Object.keys(dimsTool?.inputSchema.properties ?? {});
+    const dimsPropMap = dimsTool?.inputSchema.properties ?? {};
+    const dimsProps = Object.keys(dimsPropMap);
     expect(dimsProps).toEqual(
       expect.arrayContaining([
         "table",
@@ -190,6 +192,12 @@ describe("Vector Part 5 Dual Schema, Strict Validation & Domain Audit", () => {
       ]),
     );
     expect(dimsProps.length).toBe(22);
+    for (const propName of dimsProps) {
+      const schemaEntry = dimsPropMap[propName];
+      expect(isPlainObject(schemaEntry) ? schemaEntry["type"] : undefined).toBe(
+        "string",
+      );
+    }
 
     const normPropMap = normTool?.inputSchema.properties ?? {};
     const normProps = Object.keys(normPropMap);
@@ -914,8 +922,10 @@ describe("Vector Part 5 Dual Schema, Strict Validation & Domain Audit", () => {
     expect(directDv["success"]).toBe(true);
     expect(directDv["originalMagnitude"]).toBe(5);
 
-    // Direct mode rejects Code Mode wrappers, Maps, JSON roots, nested objects, result envelopes, strings, Sets, and unexpected schema
+    // Direct mode rejects Code Mode wrappers, Maps, JSON roots, nested objects, result envelopes, strings, Sets, BigInt TypedArrays, null overrides, and unexpected schema
     const directRejectNormalizeCases: unknown[] = [
+      null,
+      undefined,
       [{ vec: [3, 4] }],
       new Set([{ vec: [3, 4] }]),
       new Map<string, unknown>([["embedding", [3, 4]]]),
@@ -931,6 +941,10 @@ describe("Vector Part 5 Dual Schema, Strict Validation & Domain Audit", () => {
       { vector: ["3", "4"] },
       { vector: [[3, 4]] },
       { vector: new Set([3, 4]) },
+      { vector: new BigInt64Array([3n, 4n]) },
+      { vector: new BigUint64Array([3n, 4n]) },
+      { vector: null, vec: [3, 4] },
+      { vector: [3, 4], vec: null },
       { vector: [3, 4], schema: "main" },
     ];
     for (const invalidDirect of directRejectNormalizeCases) {
@@ -1174,5 +1188,458 @@ describe("Vector Part 5 Dual Schema, Strict Validation & Domain Audit", () => {
       expect(cmRes["success"]).toBe(false);
       expect(String(cmRes["error"] ?? "")).not.toMatch(/received symbol/i);
     }
+
+    // Direct dimensions validation strictly rejects null/undefined, Code Mode tuples/Set/Map/JSON roots,
+    // wrapped container field values, and null canonical/alias overrides
+    const directDimsRejects: unknown[] = [
+      null,
+      undefined,
+      ["dim_vecs"],
+      ["temp", "dim_vecs"],
+      [{ table: "dim_vecs" }],
+      new Set(["dim_vecs"]),
+      new Set([{ table: "dim_vecs" }]),
+      new Map<string, unknown>([["table", "dim_vecs"]]),
+      '{"table":"dim_vecs"}',
+      '{"table":"dim_vecs","schema":"missing_db"}',
+      { table: ["dim_vecs"] },
+      { table: ["temp", "dim_vecs"] },
+      { table: new Set(["dim_vecs"]) },
+      { table: new Map<string, unknown>([["table", "dim_vecs"]]) },
+      { table: "dim_vecs", schema: ["main"] },
+      { table: "dim_vecs", schema: new Set(["main"]) },
+      { table: "dim_vecs", vectorColumn: ["vector"] },
+      { table: "dim_vecs", vectorColumn: new Set(["vector"]) },
+      { table: null },
+      { table: null, tableName: "dim_vecs" },
+      { table: "dim_vecs", tableName: null },
+      { table: "dim_vecs", schema: null, db: "temp" },
+      { table: "dim_vecs", vectorColumn: null, col: "vector" },
+    ];
+    for (const badDirectDims of directDimsRejects) {
+      const parsed =
+        VectorDimensionsDirectValidationSchema.safeParse(badDirectDims);
+      expect(
+        parsed.success,
+        `Expected VectorDimensionsDirectValidationSchema rejection for ${String(badDirectDims)}`,
+      ).toBe(false);
+      if (!parsed.success) {
+        const msg = parsed.error.issues.map((i) => i.message).join("; ");
+        expect(msg.toLowerCase()).not.toContain("received symbol");
+      }
+      const directRes = await callDirect(
+        "sqlite_vector_dimensions",
+        badDirectDims,
+      );
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(directRes["error"] ?? "").toLowerCase()).not.toContain(
+        "received symbol",
+      );
+    }
   });
+});
+
+describe("Vector Part 5 Native + WASM Parity (McpServer + InMemoryTransport)", () => {
+  const backends: Array<{
+    label: string;
+    create: () => NativeSqliteAdapter | SqliteAdapter;
+  }> = [
+    { label: "native", create: () => new NativeSqliteAdapter() },
+    { label: "wasm", create: () => new SqliteAdapter() },
+  ];
+
+  for (const backend of backends) {
+    describe(`${backend.label} backend`, () => {
+      let adapter: NativeSqliteAdapter | SqliteAdapter;
+      let mcpServer: McpServer;
+      let client: Client;
+      let callDirect: (
+        name: string,
+        params: unknown,
+      ) => Promise<Record<string, unknown>>;
+
+      async function callMcp(
+        name: string,
+        args: Record<string, unknown>,
+      ): Promise<{ isError: boolean; parsed: Record<string, unknown> }> {
+        const res = await client.callTool({ name, arguments: args });
+        if (isPlainObject(res.structuredContent)) {
+          if (res.isError !== true && res.structuredContent["success"] !== false) {
+            assertNoUndefinedValues(res.structuredContent);
+          }
+          return {
+            isError: res.isError === true,
+            parsed: res.structuredContent,
+          };
+        }
+        const first = Array.isArray(res.content) ? res.content[0] : undefined;
+        const text =
+          isPlainObject(first) && typeof first["text"] === "string"
+            ? first["text"]
+            : "{}";
+        const parsedRaw: unknown = JSON.parse(text);
+        const parsed = isPlainObject(parsedRaw) ? parsedRaw : {};
+        if (res.isError !== true && parsed["success"] !== false) {
+          assertNoUndefinedValues(parsed);
+        }
+        return {
+          isError: res.isError === true,
+          parsed,
+        };
+      }
+
+      beforeEach(async () => {
+        adapter = backend.create();
+        await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+        const ctx: RequestContext = {
+          scopes: ["read", "write", "admin"],
+          timestamp: new Date(),
+          requestId: `vector-part5-${backend.label}`,
+        };
+        const defs = new Map(
+          adapter.getToolDefinitions().map((d) => [d.name, d] as const),
+        );
+        callDirect = async (name: string, params: unknown) => {
+          const def = defs.get(name);
+          if (!def) throw new Error(`Missing tool ${name}`);
+          const raw = await def.handler(params, ctx);
+          return isPlainObject(raw) ? raw : {};
+        };
+
+        mcpServer = new McpServer({
+          name: `test-vector-part5-${backend.label}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(mcpServer);
+        adapter.registerTools(mcpServer, {
+          raw: "vector,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["vector"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+
+        const [clientTransport, serverTransport] =
+          InMemoryTransport.createLinkedPair();
+        client = new Client({
+          name: `test-client-${backend.label}`,
+          version: "1.0.0",
+        });
+        await mcpServer.connect(serverTransport);
+        await client.connect(clientTransport);
+      });
+
+      afterEach(async () => {
+        clearToolScopes();
+        await client.close();
+        await mcpServer.close();
+        await adapter.disconnect();
+      });
+
+      it("supports main, temp, attached DBs, views, typed/JSONB/BLOB columns, corrupt prefixes, WITHOUT ROWID, WASM DQS, and structured error parity", async () => {
+        const listed = await client.listTools();
+        const dimsSchema = listed.tools.find(
+          (t) => t.name === "sqlite_vector_dimensions",
+        );
+        const normSchema = listed.tools.find(
+          (t) => t.name === "sqlite_vector_normalize",
+        );
+        expect(dimsSchema?.inputSchema.additionalProperties).toBe(false);
+        expect(normSchema?.inputSchema.additionalProperties).toBe(false);
+        expect(dimsSchema?.inputSchema.required).toBeUndefined();
+        expect(normSchema?.inputSchema.required).toBeUndefined();
+        expect(
+          Object.keys(dimsSchema?.inputSchema.properties ?? {}).length,
+        ).toBe(22);
+        expect(
+          Object.keys(normSchema?.inputSchema.properties ?? {}).length,
+        ).toBe(9);
+
+        await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_vec");
+
+        // JSONB array in main table
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p5_jsonb (id INTEGER PRIMARY KEY, vector ANY)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_p5_jsonb (id, vector) VALUES (1, jsonb('[0.1, 0.2, 0.3]'))",
+        );
+
+        // Raw Float32 BLOB + 55 corrupt prefix rows
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p5_blob (id INTEGER PRIMARY KEY, vector BLOB)",
+        );
+        const corruptRows = Array.from(
+          { length: 20 },
+          (_, i) => `(${i + 1}, CAST('not_vec' AS BLOB))`,
+        )
+          .concat(
+            Array.from({ length: 20 }, (_, i) => `(${i + 21}, '[]')`),
+          )
+          .concat(
+            Array.from({ length: 15 }, (_, i) => `(${i + 41}, '{"a":1}')`),
+          )
+          .join(",");
+        await adapter.executeWriteQuery(
+          `INSERT INTO parity_p5_blob (id, vector) VALUES ${corruptRows}`,
+        );
+        const validBlob = new Uint8Array(
+          new Float32Array([1, 2, 3, 4]).buffer,
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_p5_blob (id, vector) VALUES (56, ?)",
+          [validBlob],
+        );
+
+        // Temp literal dotted table + table-prefixed column
+        await adapter.executeWriteQuery(
+          'CREATE TEMP TABLE "dot.p5_temp" (id INTEGER PRIMARY KEY, "dot.p5_temp.emb" TEXT)',
+        );
+        await adapter.executeWriteQuery(
+          'INSERT INTO temp."dot.p5_temp" (id, "dot.p5_temp.emb") VALUES (1, \'[3, 4]\')',
+        );
+
+        // Attached DB table with dimensions column (DEFAULT 5, empty rows)
+        await adapter.executeWriteQuery(
+          "CREATE TABLE aux_vec.parity_p5_aux (id INTEGER PRIMARY KEY, vector TEXT, dimensions INTEGER DEFAULT 5)",
+        );
+
+        // Typed column FLOAT32(6) (empty)
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p5_typed (id INTEGER PRIMARY KEY, emb FLOAT32(6))",
+        );
+
+        // NULL vectors with fallback dimensions column (no DEFAULT)
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p5_null_fallback (id INTEGER PRIMARY KEY, vector TEXT, dimensions INTEGER)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_p5_null_fallback (id, vector, dimensions) VALUES (1, NULL, 7), (2, NULL, 7)",
+        );
+
+        // WITHOUT ROWID table & VIEW
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p5_no_rowid (k TEXT PRIMARY KEY, vector TEXT) WITHOUT ROWID",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_p5_no_rowid (k, vector) VALUES ('a', '[1, 2, 3]')",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE VIEW parity_p5_view AS SELECT k, vector FROM parity_p5_no_rowid",
+        );
+
+        // Mixed dimensions table
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p5_mixed (id INTEGER PRIMARY KEY, vector TEXT)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_p5_mixed (id, vector) VALUES (1, '[1, 2]'), (2, '[1, 2, 3]')",
+        );
+
+        // Raw empty table
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p5_empty (id INTEGER PRIMARY KEY, vector TEXT)",
+        );
+
+        expect(
+          (
+            await callMcp("sqlite_vector_dimensions", {
+              table: "parity_p5_jsonb",
+            })
+          ).parsed,
+        ).toEqual({ success: true, dimensions: 3 });
+
+        expect(
+          (
+            await callMcp("sqlite_vector_dimensions", {
+              table: "parity_p5_blob",
+            })
+          ).parsed,
+        ).toEqual({ success: true, dimensions: 4 });
+
+        expect(
+          (
+            await callMcp("sqlite_vector_dimensions", {
+              table: "dot.p5_temp",
+              schema: "temp",
+              vectorColumn: "dot.p5_temp.emb",
+            })
+          ).parsed,
+        ).toEqual({ success: true, dimensions: 2 });
+
+        expect(
+          (
+            await callMcp("sqlite_vector_dimensions", {
+              tableName: "parity_p5_aux",
+              alias: "aux_vec",
+            })
+          ).parsed,
+        ).toEqual({ success: true, dimensions: 5 });
+
+        expect(
+          (
+            await callMcp("sqlite_vector_dimensions", {
+              table: "parity_p5_typed",
+              col: "emb",
+            })
+          ).parsed,
+        ).toEqual({ success: true, dimensions: 6 });
+
+        expect(
+          (
+            await callMcp("sqlite_vector_dimensions", {
+              table: "parity_p5_null_fallback",
+            })
+          ).parsed,
+        ).toEqual({ success: true, dimensions: 7 });
+
+        expect(
+          (
+            await callMcp("sqlite_vector_dimensions", {
+              table: "parity_p5_no_rowid",
+            })
+          ).parsed,
+        ).toEqual({ success: true, dimensions: 3 });
+
+        expect(
+          (
+            await callMcp("sqlite_vector_dimensions", {
+              table: "parity_p5_view",
+            })
+          ).parsed,
+        ).toEqual({ success: true, dimensions: 3 });
+
+        expect(
+          (
+            await callMcp("sqlite_vector_dimensions", {
+              table: "parity_p5_mixed",
+            })
+          ).parsed,
+        ).toEqual({
+          success: true,
+          dimensions: null,
+          message: "Vectors found but they have mixed dimensions",
+        });
+
+        const emptyParsed = (
+          await callMcp("sqlite_vector_dimensions", {
+            table: "parity_p5_empty",
+          })
+        ).parsed;
+        expect(emptyParsed["success"]).toBe(true);
+        expect(emptyParsed["dimensions"]).toBeNull();
+
+        // WASM DQS parity + structured error parity
+        for (const [toolName, args, expectedCode] of [
+          [
+            "sqlite_vector_dimensions",
+            { table: "parity_p5_jsonb", schema: "missing_db" },
+            "DATABASE_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_dimensions",
+            { table: "missing_tbl" },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_dimensions",
+            { table: "dot.p5_temp", schema: "temp", vectorColumn: "no_col" },
+            "COLUMN_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_dimensions",
+            { table: "parity_p5_jsonb", schema: "" },
+            "INVALID_IDENTIFIER",
+          ],
+          [
+            "sqlite_vector_dimensions",
+            { table: "parity_p5_jsonb", vectorColumn: "   " },
+            "INVALID_IDENTIFIER",
+          ],
+          [
+            "sqlite_vector_normalize",
+            { vector: [0, 0, 0] },
+            "ZERO_VECTOR",
+          ],
+          [
+            "sqlite_vector_normalize",
+            { vector: [] },
+            "VALIDATION_ERROR",
+          ],
+        ] as const) {
+          const res = await callMcp(toolName, { ...args });
+          expect(res.parsed["success"]).toBe(false);
+          expect(res.parsed["code"]).toBe(expectedCode);
+          expect(String(res.parsed["error"] ?? "").toLowerCase()).not.toContain(
+            "received symbol",
+          );
+        }
+
+        // Normalize parity (unit, negative, 1D, overflow, subnormal, -0 -> 0)
+        expect(
+          (await callMcp("sqlite_vector_normalize", { vec: [-3, -4] })).parsed,
+        ).toEqual({
+          success: true,
+          original: [-3, -4],
+          normalized: [-0.6, -0.8],
+          originalMagnitude: 5,
+        });
+
+        const normNegZero = await callDirect("sqlite_vector_normalize", {
+          vector: [-0, 5],
+        });
+        expect(normNegZero).toEqual({
+          success: true,
+          original: [0, 5],
+          normalized: [0, 1],
+          originalMagnitude: 5,
+        });
+        const origNegZero = normNegZero["original"];
+        expect(Array.isArray(origNegZero)).toBe(true);
+        if (Array.isArray(origNegZero)) {
+          expect(Object.is(origNegZero[0], -0)).toBe(false);
+        }
+
+        const normOverflow = (
+          await callMcp("sqlite_vector_normalize", {
+            vector: [1.5e308, 1.5e308],
+          })
+        ).parsed;
+        expect(normOverflow["success"]).toBe(true);
+        expect("originalMagnitude" in normOverflow).toBe(false);
+        const normOverArr = normOverflow["normalized"];
+        expect(Array.isArray(normOverArr)).toBe(true);
+        if (Array.isArray(normOverArr)) {
+          expect(Number(normOverArr[0])).toBeCloseTo(Math.SQRT1_2, 10);
+          expect(Number(normOverArr[1])).toBeCloseTo(Math.SQRT1_2, 10);
+        }
+
+        const normSubnormal = (
+          await callMcp("sqlite_vector_normalize", {
+            vector: [Number.MIN_VALUE, Number.MIN_VALUE],
+          })
+        ).parsed;
+        expect(normSubnormal["success"]).toBe(true);
+        const normSubArr = normSubnormal["normalized"];
+        expect(Array.isArray(normSubArr)).toBe(true);
+        if (Array.isArray(normSubArr)) {
+          expect(Number(normSubArr[0])).toBeCloseTo(Math.SQRT1_2, 14);
+          expect(Number(normSubArr[1])).toBeCloseTo(Math.SQRT1_2, 14);
+        }
+
+        // Direct null/undefined parity
+        for (const toolName of [
+          "sqlite_vector_dimensions",
+          "sqlite_vector_normalize",
+        ] as const) {
+          for (const bad of [null, undefined] as const) {
+            const res = await callDirect(toolName, bad);
+            expect(res["success"]).toBe(false);
+            expect(res["code"]).toBe("VALIDATION_ERROR");
+          }
+        }
+      });
+    });
+  }
 });

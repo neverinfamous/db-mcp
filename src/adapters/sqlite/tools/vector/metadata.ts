@@ -39,6 +39,7 @@ import {
   VectorDimensionsValidationSchema,
   VectorDimensionsDirectValidationSchema,
   VECTOR_DIMENSIONS_ALIASES,
+  extractDirectExplicitVectorSchema,
   extractExplicitVectorSchema,
 } from "../../schemas/vector.js";
 import { unwrapVectorTupleOrMapParams } from "../../schemas/vector/helpers-unwrap.js";
@@ -65,12 +66,14 @@ export function createVectorDimensionsTool(
     annotations: readOnly("Vector Dimensions"),
     handler: async (params: unknown, context: RequestContext) => {
       const isCodeMode = context.isCodeMode === true;
-      const explicitSchema = extractExplicitVectorSchema(
-        params,
-        (input) => unwrapVectorTupleOrMapParams(input, "dimensions", "table"),
-        VECTOR_DIMENSIONS_ALIASES,
-        isCodeMode,
-      );
+      const explicitSchema = isCodeMode
+        ? extractExplicitVectorSchema(
+            params,
+            (input) => unwrapVectorTupleOrMapParams(input, "dimensions", "table"),
+            VECTOR_DIMENSIONS_ALIASES,
+            true,
+          )
+        : extractDirectExplicitVectorSchema(params);
       try {
         const input = (
           isCodeMode
@@ -143,7 +146,11 @@ export function createVectorDimensionsTool(
           dimensions: expectedDims,
         };
       } catch (error: unknown) {
-        return resolveVectorDatabaseNotFound(adapter, explicitSchema, error);
+        return await resolveVectorDatabaseNotFound(
+          adapter,
+          explicitSchema,
+          error,
+        );
       }
     },
   };
