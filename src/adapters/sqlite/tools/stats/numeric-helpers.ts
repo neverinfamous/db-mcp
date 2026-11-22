@@ -67,14 +67,20 @@ export async function validateNumericColumn(
   adapter: SqliteAdapter,
   tableName: string,
   columnName: string,
+  allowSwappedSchema = true,
 ): Promise<void> {
-  const resolved = await validateTableExists(adapter, tableName);
+  const resolved = await validateTableExists(
+    adapter,
+    tableName,
+    allowSwappedSchema,
+  );
   let resolvedColName: string | undefined;
   try {
     resolvedColName = await validateColumnExists(
       adapter,
       tableName,
       columnName,
+      allowSwappedSchema,
     );
   } catch {
     resolvedColName = undefined;

@@ -458,6 +458,74 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
     expect(
       isRecord(dynEmptyOk["stats"]) ? dynEmptyOk["stats"]["count"] : -1,
     ).toBe(0);
+
+    // All-NULL numeric column, all-NULL dynamic column, Inf filtering, and WITHOUT ROWID
+    await adapter.executeWriteQuery(
+      "CREATE TABLE edge_vals (num_all_null REAL, dyn_all_null, inf_mix REAL)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO edge_vals VALUES (NULL, NULL, 9e999), (NULL, NULL, -9e999), (NULL, NULL, 25.0)",
+    );
+    const allNullNum = await callMcp("sqlite_stats_basic", {
+      table: "edge_vals",
+      column: "num_all_null",
+    });
+    expect(allNullNum).toEqual({
+      success: true,
+      column: "num_all_null",
+      stats: {
+        count: 0,
+        sum: null,
+        avg: null,
+        min: null,
+        max: null,
+        range: null,
+      },
+    });
+    const allNullDyn = await callMcp("sqlite_stats_basic", {
+      table: "edge_vals",
+      column: "dyn_all_null",
+    });
+    expect(allNullDyn["success"]).toBe(true);
+    expect(
+      isRecord(allNullDyn["stats"]) ? allNullDyn["stats"]["count"] : -1,
+    ).toBe(0);
+
+    const infMixed = await callMcp("sqlite_stats_basic", {
+      table: "edge_vals",
+      column: "inf_mix",
+    });
+    expect(infMixed).toEqual({
+      success: true,
+      column: "inf_mix",
+      stats: {
+        count: 1,
+        sum: 25,
+        avg: 25,
+        min: 25,
+        max: 25,
+        range: 0,
+      },
+    });
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE no_rowid_tbl (id TEXT PRIMARY KEY, val REAL) WITHOUT ROWID",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO no_rowid_tbl (id, val) VALUES ('k1', 10), ('k2', 30)",
+    );
+    const noRowidErr = await callMcp("sqlite_stats_basic", {
+      table: "no_rowid_tbl",
+      column: "rowid",
+    });
+    expect(noRowidErr["success"]).toBe(false);
+    expect(noRowidErr["code"]).toBe("COLUMN_NOT_FOUND");
+    const noRowidCount = await callMcp("sqlite_stats_count", {
+      table: "no_rowid_tbl",
+      column: "id",
+      distinct: true,
+    });
+    expect(noRowidCount).toEqual({ success: true, count: 2, distinct: true });
   });
 
   it("should enforce DATABASE_NOT_FOUND, INVALID_IDENTIFIER, TABLE_NOT_FOUND, COLUMN_NOT_FOUND, UNSAFE_WHERE_CLAUSE, and strict validation errors", async () => {
@@ -539,6 +607,36 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
       expect(unknownDirect.success).toBe(false);
       expect(unknownDirect.code).toBe("VALIDATION_ERROR");
 
+      for (const badCondArgs of [
+        { ...baseArgs, conditions: ["bad"] },
+        { ...baseArgs, conditions: [null] },
+        { ...baseArgs, condition: ["bad"] },
+        { ...baseArgs, where: [null] },
+        { ...baseArgs, filter: [123] },
+      ]) {
+        const mcpBadCond = await client.callTool({
+          name: toolName,
+          arguments: badCondArgs,
+        });
+        if ("conditions" in badCondArgs) {
+          expect(mcpBadCond.isError).toBe(true);
+        }
+        const mcpPayload = extractToolPayload(mcpBadCond);
+        expect(mcpPayload["success"]).toBe(false);
+        expect(mcpPayload["code"]).toBe("VALIDATION_ERROR");
+        expect(String(mcpPayload["error"] ?? "")).not.toContain(
+          "received symbol",
+        );
+        expect(extractErrorText(mcpBadCond)).not.toContain("received symbol");
+
+        const directBadCond = (await directTools.get(toolName)?.(
+          badCondArgs,
+        )) as { success: boolean; code?: string; error?: string };
+        expect(directBadCond.success).toBe(false);
+        expect(directBadCond.code).toBe("VALIDATION_ERROR");
+        expect(directBadCond.error ?? "").not.toContain("received symbol");
+      }
+
       for (const nonPlain of [
         new Date(),
         /regex/,
@@ -585,10 +683,23 @@ describe("Stats Tools Part 1 (Basic Stats & Count MCP Transport)", () => {
       [{ table: "sales", column: "   ", col: "price" }, "VALIDATION_ERROR"],
       [{ table: '""', tableName: "sales", column: "price" }, "INVALID_IDENTIFIER"],
       [{ table: "sales", column: "price", schema: "   ", db: "main" }, "INVALID_IDENTIFIER"],
+      [{ table: "sales", column: "price", distinct: null }, "VALIDATION_ERROR"],
+      [{ column: "sales.price", distinct: null }, "VALIDATION_ERROR"],
     ] as const) {
       const res = await callMcp("sqlite_stats_basic", args);
       expect(res["success"], JSON.stringify(args)).toBe(false);
       expect(res["code"], JSON.stringify(args)).toBe(expectedCode);
+    }
+
+    for (const badBasicDistinct of [
+      { table: "sales", column: "price", distinct: null },
+      { column: "sales.price", distinct: null },
+    ]) {
+      const res = (await directTools.get("sqlite_stats_basic")?.(
+        badBasicDistinct,
+      )) as { success: boolean; code?: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("VALIDATION_ERROR");
     }
 
     for (const [args, expectedCode] of [
@@ -858,6 +969,57 @@ describe.each<BackendKind>(["native", "wasm"])(
             count: 2,
             distinct: true,
           });
+
+          // Attached database parity across Native + WASM (Direct MCP + Code Mode)
+          await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_p1");
+          await adapter.executeWriteQuery(
+            "CREATE TABLE aux_p1.aux_orders (id INTEGER PRIMARY KEY, tier TEXT, amount REAL)",
+          );
+          await adapter.executeWriteQuery(
+            "INSERT INTO aux_p1.aux_orders (tier, amount) VALUES ('vip', 40.0), ('vip', 60.0), ('std', 10.0)",
+          );
+
+          const auxDirectBasic = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_stats_basic",
+              arguments: {
+                schema: "aux_p1",
+                table: "aux_orders",
+                column: "amount",
+                conditions: [{ column: "tier", operator: "=", value: "vip" }],
+              },
+            }),
+          );
+          expect(auxDirectBasic).toEqual({
+            success: true,
+            column: "amount",
+            stats: { count: 2, sum: 100, avg: 50, min: 40, max: 60, range: 20 },
+          });
+
+          const auxDirectCount = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_stats_count",
+              arguments: {
+                schema: "aux_p1",
+                table: "aux_orders",
+                column: "tier",
+                distinct: true,
+              },
+            }),
+          );
+          expect(auxDirectCount).toEqual({
+            success: true,
+            count: 2,
+            distinct: true,
+          });
+
+          const auxCmBasic = (await statsApi["statsBasic"]?.(
+            "aux_p1",
+            "aux_orders",
+            "amount",
+          )) as { success: boolean; stats?: { sum: number } };
+          expect(auxCmBasic.success).toBe(true);
+          expect(auxCmBasic.stats?.sum).toBe(110);
         } finally {
           await client.close();
           await server.close();

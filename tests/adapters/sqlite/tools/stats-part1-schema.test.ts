@@ -251,18 +251,64 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
       }).schema,
     ).toBe("   ");
 
-    // Registration schemas also reject Map/Set conditions directly
+    // Registration schemas reject dirty/invalid conditions without leaking "received symbol"
+    for (const badCond of [
+      new Map([["id", 1]]),
+      new Set([{ column: "id", operator: "=", value: 1 }]),
+      new Date(),
+      Symbol("badCond"),
+      ["bad"],
+      [null],
+      [{ column: "id", operator: "=", value: new Date("invalid") }],
+      [{ column: "id", operator: "=", value: /regex/ }],
+      JSON.parse('[{"column":"id","operator":"=","value":1,"__proto__":{"polluted":true}}]'),
+      JSON.parse('{"__proto__":{"polluted":true}}'),
+      '["bad"]',
+    ]) {
+      const basicRegRes = BasicStatsSchema.safeParse({
+        table: "sales",
+        column: "price",
+        conditions: badCond,
+      });
+      expect(basicRegRes.success).toBe(false);
+      if (!basicRegRes.success) {
+        expect(basicRegRes.error.issues.map((i) => i.message).join("; ")).not.toContain(
+          "received symbol",
+        );
+      }
+
+      const countRegRes = StatsCountSchema.safeParse({
+        table: "sales",
+        conditions: badCond,
+      });
+      expect(countRegRes.success).toBe(false);
+      if (!countRegRes.success) {
+        expect(countRegRes.error.issues.map((i) => i.message).join("; ")).not.toContain(
+          "received symbol",
+        );
+      }
+    }
+
+    // BasicStats rejects distinct (including distinct: null) consistently across registration and direct validation
     expect(
       BasicStatsSchema.safeParse({
         table: "sales",
         column: "price",
-        conditions: new Map([["id", 1]]),
+        distinct: null,
       }).success,
     ).toBe(false);
     expect(
-      StatsCountSchema.safeParse({
+      BasicStatsValidationSchema.safeParse({
         table: "sales",
-        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+        column: "price",
+        distinct: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      BasicStatsValidationSchema.safeParse({
+        table: "sales",
+        column: "price",
+        conditions: [{ column: "id", operator: "=", value: new Date() }],
       }).success,
     ).toBe(false);
 
@@ -380,6 +426,11 @@ describe("Stats Tools Part 1 (Dual Schema & Preprocess Contract)", () => {
       prototypeObj,
       { table: "sales", column: "price", conditions: new Date() },
       { table: "sales", where: new RegExp("x") },
+      { table: "sales", column: "price", conditions: ["bad"] },
+      { table: "sales", column: "price", condition: ["bad"] },
+      { table: "sales", column: "price", where: [null] },
+      { table: "sales", column: "price", filter: '["bad"]' },
+      { table: "sales", column: "price", conditions: Symbol("sym") },
     ]) {
       for (const schema of [
         BasicStatsValidationSchema,

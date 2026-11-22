@@ -323,11 +323,12 @@ export async function validateColumnExists(
   adapter: SqliteAdapter,
   tableName: string,
   columnName: string,
+  allowSwappedSchema = true,
 ): Promise<string> {
   try {
-    return await baseValidateColumnExists(adapter, tableName, columnName);
+    return await baseValidateColumnExists(adapter, tableName, columnName, allowSwappedSchema);
   } catch (err: unknown) {
-    const resolved = await validateTableExists(adapter, tableName);
+    const resolved = await validateTableExists(adapter, tableName, allowSwappedSchema);
     const bareCol = extractBareColumnName(
       columnName,
       resolved.table,
@@ -347,11 +348,12 @@ export async function validateColumnsExist(
   adapter: SqliteAdapter,
   tableName: string,
   columnNames: string[],
+  allowSwappedSchema = true,
 ): Promise<string[]> {
   try {
-    return await baseValidateColumnsExist(adapter, tableName, columnNames);
+    return await baseValidateColumnsExist(adapter, tableName, columnNames, allowSwappedSchema);
   } catch (err: unknown) {
-    const resolved = await validateTableExists(adapter, tableName);
+    const resolved = await validateTableExists(adapter, tableName, allowSwappedSchema);
     const nonRowidCols: string[] = [];
     const nonRowidIndices: number[] = [];
     const finalCols = new Array<string>(columnNames.length).fill("");
@@ -380,6 +382,7 @@ export async function validateColumnsExist(
         adapter,
         tableName,
         nonRowidCols,
+        allowSwappedSchema,
       );
       for (let j = 0; j < nonRowidIndices.length; j++) {
         const idx = nonRowidIndices[j];
@@ -434,6 +437,7 @@ export async function buildStatWhereClause(
     conditions?: WhereCondition[] | undefined;
     whereClause?: string | undefined;
   },
+  allowSwappedSchema = true,
 ): Promise<{ whereSql: string; whereParams: unknown[] }> {
   const clauses: string[] = [];
   const whereParams: unknown[] = [];
@@ -447,6 +451,7 @@ export async function buildStatWhereClause(
         adapter,
         rawTableInput,
         nonExprCols,
+        allowSwappedSchema,
       );
     }
     let resolvedIdx = 0;

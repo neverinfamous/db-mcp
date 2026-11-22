@@ -126,7 +126,11 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           candidateParams = prepared.candidateParams;
           unsplitTableOrColumnInput = prepared.unsplitTableOrColumnInput;
         } else {
-          candidateParams = await resolveDirectStatsCandidate(adapter, params);
+          candidateParams = await resolveDirectStatsCandidate(
+            adapter,
+            params,
+            false,
+          );
         }
 
         const input = isCodeMode
@@ -223,8 +227,14 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           effectiveTable,
           effectiveColumn,
+          isCodeMode,
         );
-        await validateNumericColumn(adapter, effectiveTable, effectiveColumn);
+        await validateNumericColumn(
+          adapter,
+          effectiveTable,
+          effectiveColumn,
+          isCodeMode,
+        );
 
         const table = formatStatTable(effectiveTable, tableCheck);
         const column = quoteSingleIdentifier(resolvedCol);
@@ -246,6 +256,7 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
             effectiveTable,
             tableCheck.table,
             input,
+            isCodeMode,
           );
         if (whereClauseSql !== "") {
           sql += ` WHERE ${whereClauseSql}`;

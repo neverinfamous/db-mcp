@@ -30,9 +30,37 @@ export const statsDirectNullToUndefined = (v: unknown): unknown =>
   v === null ? undefined : v;
 
 /**
+ * Return `true` only when `arr` is a clean dense array (no extra container
+ * properties, sparse holes, Symbols, functions, or forbidden own keys) whose
+ * object elements each pass `hasDirtyConditionPayload(..., false)` cleanly.
+ */
+function isSimpleInvalidConditionArray(arr: readonly unknown[]): boolean {
+  if (hasExtraContainerProperties(arr, true) || hasForbiddenCoreOwnKeys(arr)) {
+    return false;
+  }
+  for (let i = 0; i < arr.length; i++) {
+    if (!Object.hasOwn(arr, String(i))) {
+      return false;
+    }
+    const item = arr[i];
+    if (typeof item === "symbol" || typeof item === "function") {
+      return false;
+    }
+    if (
+      item !== null &&
+      typeof item === "object" &&
+      hasDirtyConditionPayload(item, new WeakSet(), false)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Direct registration preprocessor for `conditions` rejecting Sets, Maps,
- * dirty objects, cycles, and non-plain payloads while preserving clean
- * condition arrays, objects, and JSON strings.
+ * dirty objects, cycles, and non-plain payloads without emitting sentinel
+ * Symbols (`"received symbol"`) into registration or post-preprocess errors.
  */
 export const coerceDirectStatsRegistrationConditions = (
   val: unknown,
@@ -40,8 +68,17 @@ export const coerceDirectStatsRegistrationConditions = (
   if (val === null || val === undefined) {
     return undefined;
   }
+  if (typeof val === "symbol" || typeof val === "function") {
+    return false;
+  }
   if (hasDirtyConditionPayload(val, new WeakSet(), false)) {
-    return INVALID_STATS_INPUT;
+    if (Array.isArray(val)) {
+      return isSimpleInvalidConditionArray(val) ? val : false;
+    }
+    if (typeof val !== "object" || !isPlainZeroArgObject(val)) {
+      return val;
+    }
+    return false;
   }
   return normalizeConditions(val);
 };
@@ -212,7 +249,7 @@ export function splitDottedRef(
   return { table: tablePart, column: columnPart };
 }
 
-const DIRECT_STATS_NULLABLE_FIELDS = [
+const DIRECT_STATS_BASE_NULLABLE_FIELDS = [
   "table",
   "tableName",
   "tbl",
@@ -227,7 +264,6 @@ const DIRECT_STATS_NULLABLE_FIELDS = [
   "field",
   "valueColumn",
   "targetColumn",
-  "distinct",
   "conditions",
   "condition",
   "filter",
@@ -386,7 +422,10 @@ export function normalizeWherePolymorphism(obj: Record<string, unknown>): void {
  * blank-alias stripping, alias mapping, and WHERE polymorphism) without
  * prematurely splitting dotted `column` strings at the last dot.
  */
-export function preprocessStatsDirectBase(raw: unknown): unknown {
+export function preprocessStatsDirectBase(
+  raw: unknown,
+  allowDistinct = true,
+): unknown {
   if (
     !isPlainZeroArgObject(raw) ||
     !isRecord(raw) ||
@@ -396,10 +435,16 @@ export function preprocessStatsDirectBase(raw: unknown): unknown {
   }
 
   const obj = copySafeOwnStatsProps(raw);
-  for (const field of DIRECT_STATS_NULLABLE_FIELDS) {
+  for (const field of DIRECT_STATS_BASE_NULLABLE_FIELDS) {
     if (obj[field] === null || obj[field] === undefined) {
       Reflect.deleteProperty(obj, field);
     }
+  }
+  if (
+    allowDistinct &&
+    (obj["distinct"] === null || obj["distinct"] === undefined)
+  ) {
+    Reflect.deleteProperty(obj, "distinct");
   }
   stripBlankStatsAliases(obj);
   resolveDirectAliasesNoBlankOverride(obj, DIRECT_STATS_ALIAS_MAP);
@@ -408,8 +453,8 @@ export function preprocessStatsDirectBase(raw: unknown): unknown {
   return obj;
 }
 
-function preprocessStatsDirect(raw: unknown): unknown {
-  const obj = preprocessStatsDirectBase(raw);
+function preprocessStatsDirect(raw: unknown, allowDistinct: boolean): unknown {
+  const obj = preprocessStatsDirectBase(raw, allowDistinct);
   if (!isRecord(obj)) {
     return obj;
   }
@@ -430,10 +475,10 @@ function preprocessStatsDirect(raw: unknown): unknown {
 
 /** Direct MCP preprocessor for `sqlite_stats_basic`. */
 export function preprocessBasicStatsDirectParams(raw: unknown): unknown {
-  return preprocessStatsDirect(raw);
+  return preprocessStatsDirect(raw, false);
 }
 
 /** Direct MCP preprocessor for `sqlite_stats_count`. */
 export function preprocessStatsCountDirectParams(raw: unknown): unknown {
-  return preprocessStatsDirect(raw);
+  return preprocessStatsDirect(raw, true);
 }

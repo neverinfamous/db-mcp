@@ -249,8 +249,9 @@ export async function resolveDottedWithOptionalSchema(
 export async function resolveDirectStatsCandidate(
   adapter: SqliteAdapter,
   params: unknown,
+  allowDistinct = false,
 ): Promise<unknown> {
-  const directPre = preprocessStatsDirectBase(params);
+  const directPre = preprocessStatsDirectBase(params, allowDistinct);
   if (
     isRecord(directPre) &&
     directPre["table"] === undefined &&

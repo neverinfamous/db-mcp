@@ -57,7 +57,11 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
             params,
           );
         } else {
-          candidateParams = await resolveDirectStatsCandidate(adapter, params);
+          candidateParams = await resolveDirectStatsCandidate(
+            adapter,
+            params,
+            true,
+          );
         }
 
         const input = isCodeMode
@@ -126,6 +130,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
               adapter,
               effectiveTable,
               normalizedInputCol,
+              isCodeMode,
             );
           } catch (colErr: unknown) {
             if (!isCodeMode) {
@@ -181,6 +186,7 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
             effectiveTable,
             tableCheck.table,
             input,
+            isCodeMode,
           );
         if (whereClauseSql !== "") {
           sql += ` WHERE ${whereClauseSql}`;
