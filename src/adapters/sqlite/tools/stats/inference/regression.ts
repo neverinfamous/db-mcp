@@ -58,6 +58,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           effectiveTable,
           tableCheck.table,
           input,
+          context.isCodeMode === true,
         );
 
         const andClause = whereSql !== "" ? ` AND (${whereSql})` : "";
@@ -290,8 +291,7 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
           Math.abs(sMaxX / rawScaleX - sx0 / rawScaleX),
           Math.abs(sMinX / rawScaleX - sx0 / rawScaleX),
         );
-        const deltaX = deltaXScaled * rawScaleX;
-        if (deltaXScaled === 0 || !Number.isFinite(deltaX) || deltaX === 0) {
+        if (deltaXScaled === 0 || !Number.isFinite(deltaXScaled)) {
           throw new DbMcpError(
             "Matrix is singular, cannot compute inverse",
             "MATH_SINGULAR",
@@ -306,13 +306,12 @@ export function createRegressionTool(adapter: SqliteAdapter): ToolDefinition {
                 Math.abs(sMaxY / rawScaleY - sy0 / rawScaleY),
                 Math.abs(sMinY / rawScaleY - sy0 / rawScaleY),
               );
-        const deltaY = deltaYScaled * rawScaleY;
 
-        const scaleX = computeSpreadPowerOf2Scale(deltaX);
+        const scaleX = computeSpreadPowerOf2Scale(deltaXScaled, rawScaleX);
         const scaleY =
-          deltaYScaled === 0 || !Number.isFinite(deltaY) || deltaY === 0
+          deltaYScaled === 0 || !Number.isFinite(deltaYScaled)
             ? 1
-            : computeSpreadPowerOf2Scale(deltaY);
+            : computeSpreadPowerOf2Scale(deltaYScaled, rawScaleY);
 
         const uExpr =
           sMaxAbsX > 1e150

@@ -272,6 +272,7 @@ describe("Stats Tools Part 6 (Dual Schema & Preprocess Contract)", () => {
     for (const blankOverrideOutlier of [
       { table: "   ", tableName: "sales", column: "price" },
       { table: "sales", column: "   ", col: "price" },
+      { column: "   ", col: "sales.price" },
       {
         table: "sales",
         column: "price",
@@ -383,6 +384,36 @@ describe("Stats Tools Part 6 (Dual Schema & Preprocess Contract)", () => {
         table: "sales",
         yColumn: "   ",
         columns: ["quantity", "price"],
+      },
+      {
+        xColumn: "   ",
+        col1: "sales.quantity",
+        yColumn: "price",
+      },
+      {
+        xColumn: "   ",
+        columns: ["sales.quantity", "price"],
+      },
+      {
+        yColumn: "   ",
+        col2: "sales.price",
+        xColumn: "quantity",
+      },
+      {
+        yColumn: "   ",
+        columns: ["quantity", "sales.price"],
+      },
+      {
+        table: "sales",
+        xColumn: "quantity",
+        yColumn: "price",
+        columns: ['""', '""'],
+      },
+      {
+        table: "sales",
+        xColumn: "quantity",
+        yColumn: "price",
+        cols: ['""', "price"],
       },
       {
         table: "sales",
@@ -693,6 +724,22 @@ describe("Stats Tools Part 6 (Dual Schema & Preprocess Contract)", () => {
         unexpectedKey: 1,
       }).success,
     ).toBe(false);
+
+    for (const topPrimitive of [null, undefined, 123, "sales"]) {
+      for (const schema of [
+        OutlierValidationSchema,
+        OutlierCodeModeValidationSchema,
+        RegressionValidationSchema,
+        RegressionCodeModeValidationSchema,
+      ]) {
+        const res = schema.safeParse(topPrimitive);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toContain("received symbol");
+        }
+      }
+    }
 
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
       undefined,

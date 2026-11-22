@@ -18,7 +18,6 @@ import {
   ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
-import { extractDirectRegressionDottedContext } from "../../../schemas/stats/outliers-reg-direct-preprocess.js";
 import {
   parseRegressionColumnsList,
   splitCommaRegressionColumns,
@@ -60,48 +59,59 @@ export async function resolveRegressionInputAndColumns(
   } else {
     const directPre = preprocessRegressionDirectBase(params);
     let candidateParams: unknown = params;
-    if (isRecord(directPre) && Array.isArray(directPre["columns"])) {
-      if (
-        directPre["columns"].length !== 2 &&
-        (directPre["xColumn"] === undefined ||
-          directPre["yColumn"] === undefined)
-      ) {
-        throw new ValidationError(
-          "'columns' must contain exactly 2 column names for regression",
-          "VALIDATION_ERROR",
-        );
-      }
-    }
-    const { hasTable, schemaHint, dottedXCol, dottedYCol } =
-      extractDirectRegressionDottedContext(params);
-    if (!hasTable && isRecord(directPre)) {
-      if (dottedXCol !== undefined) {
-        const split = await resolveDottedWithOptionalSchema(
-          adapter,
-          dottedXCol,
-          schemaHint,
-          false,
-        );
-        if (split !== null) {
-          candidateParams = {
-            ...directPre,
-            table: split.table,
-            xColumn: split.column,
-          };
+    if (isRecord(directPre)) {
+      if (Array.isArray(directPre["columns"])) {
+        if (
+          directPre["columns"].length !== 2 &&
+          (directPre["xColumn"] === undefined ||
+            directPre["yColumn"] === undefined)
+        ) {
+          throw new ValidationError(
+            "'columns' must contain exactly 2 column names for regression",
+            "VALIDATION_ERROR",
+          );
         }
-      } else if (dottedYCol !== undefined) {
-        const split = await resolveDottedWithOptionalSchema(
-          adapter,
-          dottedYCol,
-          schemaHint,
-          false,
-        );
-        if (split !== null) {
-          candidateParams = {
-            ...directPre,
-            table: split.table,
-            yColumn: split.column,
-          };
+      }
+      if (directPre["table"] === undefined) {
+        const schemaHint =
+          typeof directPre["schema"] === "string" &&
+          directPre["schema"].trim() !== ""
+            ? directPre["schema"]
+            : undefined;
+        if (
+          typeof directPre["xColumn"] === "string" &&
+          directPre["xColumn"].includes(".")
+        ) {
+          const split = await resolveDottedWithOptionalSchema(
+            adapter,
+            directPre["xColumn"],
+            schemaHint,
+            false,
+          );
+          if (split !== null) {
+            candidateParams = {
+              ...directPre,
+              table: split.table,
+              xColumn: split.column,
+            };
+          }
+        } else if (
+          typeof directPre["yColumn"] === "string" &&
+          directPre["yColumn"].includes(".")
+        ) {
+          const split = await resolveDottedWithOptionalSchema(
+            adapter,
+            directPre["yColumn"],
+            schemaHint,
+            false,
+          );
+          if (split !== null) {
+            candidateParams = {
+              ...directPre,
+              table: split.table,
+              yColumn: split.column,
+            };
+          }
         }
       }
     }
@@ -191,6 +201,7 @@ export async function resolveRegressionInputAndColumns(
     adapter,
     effectiveTable,
     [effectiveXCol, effectiveYCol],
+    isCodeMode,
   );
   const xColumnName =
     resolvedXCol ??
@@ -199,8 +210,18 @@ export async function resolveRegressionInputAndColumns(
     resolvedYCol ??
     extractBareColumnName(effectiveYCol, tableCheck.table, tableCheck.schema);
 
-  await validateNumericColumn(adapter, effectiveTable, effectiveXCol);
-  await validateNumericColumn(adapter, effectiveTable, effectiveYCol);
+  await validateNumericColumn(
+    adapter,
+    effectiveTable,
+    effectiveXCol,
+    isCodeMode,
+  );
+  await validateNumericColumn(
+    adapter,
+    effectiveTable,
+    effectiveYCol,
+    isCodeMode,
+  );
 
   return { input, effectiveTable, tableCheck, xColumnName, yColumnName };
 }

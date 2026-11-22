@@ -17,7 +17,10 @@
  */
 
 import { z } from "zod";
-import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import {
+  buildValidatedPreprocessSchema,
+  isBlankIdentifierValue,
+} from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
@@ -369,6 +372,12 @@ export const RegressionSchema = z
   })
   .strict();
 
+const DirectRegressionColumnItemSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((v) => !isBlankIdentifierValue(v), "Column name cannot be blank");
+
 export const RegressionDirectPostPreprocessSchema = RegressionSchema.extend({
   table: z.string().trim().min(1).describe("Table name"),
   xColumn: z.string().trim().min(1).describe("Independent variable column"),
@@ -376,13 +385,13 @@ export const RegressionDirectPostPreprocessSchema = RegressionSchema.extend({
   columns: z
     .preprocess(
       statsDirectNullToUndefined,
-      z.array(z.string().trim().min(1)).length(2).optional(),
+      z.array(DirectRegressionColumnItemSchema).length(2).optional(),
     )
     .describe("Two-column tuple shorthand [xColumn, yColumn]"),
   cols: z
     .preprocess(
       statsDirectNullToUndefined,
-      z.array(z.string().trim().min(1)).length(2).optional(),
+      z.array(DirectRegressionColumnItemSchema).length(2).optional(),
     )
     .describe("Alias for columns"),
   degree: z

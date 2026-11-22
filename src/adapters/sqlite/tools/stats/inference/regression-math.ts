@@ -19,11 +19,18 @@ export function computePowerOf2Scale(maxAbs: number): number {
   );
 }
 
-export function computeSpreadPowerOf2Scale(spread: number): number {
+export function computeSpreadPowerOf2Scale(
+  spread: number,
+  rawScale = 1,
+): number {
   if (!Number.isFinite(spread) || spread <= 0) return 1;
+  const rawExp =
+    Number.isFinite(rawScale) && rawScale > 0
+      ? Math.round(Math.log2(rawScale))
+      : 0;
   return Math.pow(
     2,
-    Math.max(-1022, Math.min(1023, Math.floor(Math.log2(spread)))),
+    Math.max(-1022, Math.min(1023, Math.floor(Math.log2(spread)) + rawExp)),
   );
 }
 

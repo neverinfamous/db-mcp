@@ -668,6 +668,7 @@ describe("Stats Tools Part 6 (Outliers & Regression MCP Transport)", () => {
       [{ schema: "main", table: "sales.x" }, "VALIDATION_ERROR"],
       [{ table: "   ", tableName: "sales", column: "x" }, "VALIDATION_ERROR"],
       [{ table: "sales", column: "   ", col: "x" }, "VALIDATION_ERROR"],
+      [{ column: "   ", col: "sales.x" }, "VALIDATION_ERROR"],
       [
         { table: "sales", column: "x", schema: "   ", db: "main" },
         "INVALID_IDENTIFIER",
@@ -709,6 +710,26 @@ describe("Stats Tools Part 6 (Outliers & Regression MCP Transport)", () => {
       ],
       [
         { table: "sales", yColumn: "   ", columns: ["x", "y_lin"] },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { xColumn: "   ", col1: "sales.x", yColumn: "y_lin" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { xColumn: "   ", columns: ["sales.x", "y_lin"] },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { yColumn: "   ", col2: "sales.y_lin", xColumn: "x" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { yColumn: "   ", columns: ["x", "sales.y_lin"] },
+        "VALIDATION_ERROR",
+      ],
+      [
+        { table: "sales", xColumn: "x", yColumn: "y_lin", columns: ['""', '""'] },
         "VALIDATION_ERROR",
       ],
       [
@@ -818,6 +839,10 @@ describe("Stats Tools Part 6 (Outliers & Regression MCP Transport)", () => {
     ] as const) {
       const directFn = directTools.get(toolName);
       for (const dirtyInput of [
+        null,
+        undefined,
+        123,
+        "sales",
         Object.create({ table: "sales", column: "x" }),
         new Error("boom"),
         new URL("https://example.com"),
@@ -1038,6 +1063,263 @@ describe.each<BackendKind>(["native", "wasm"])(
             sampleSize: 6,
             rSquared: 1,
           });
+
+          // Empty table, all-NULL, zero-variance/single-row, -0.0/Infinity/-Infinity/1e308/INT64 bounds,
+          // reserved keywords, embedded quotes, dotted identifiers, WITHOUT ROWID, and attached DB parity
+          await adapter.executeWriteQuery(
+            "CREATE TABLE empty_p6 (id INTEGER PRIMARY KEY, x REAL, y REAL)",
+          );
+          await adapter.executeWriteQuery(
+            "CREATE TABLE all_null_p6 (id INTEGER PRIMARY KEY, x REAL, y REAL)",
+          );
+          await adapter.executeWriteQuery(
+            "INSERT INTO all_null_p6 VALUES (1, NULL, NULL), (2, NULL, NULL)",
+          );
+          await adapter.executeWriteQuery(
+            "CREATE TABLE const_p6 (id INTEGER PRIMARY KEY, x REAL, y REAL)",
+          );
+          await adapter.executeWriteQuery(
+            "INSERT INTO const_p6 VALUES (1, 42.0, 1.0), (2, 42.0, 2.0), (3, 42.0, 3.0)",
+          );
+          await adapter.executeWriteQuery(
+            "CREATE TABLE extreme_p6 (id INTEGER PRIMARY KEY, val REAL, big INTEGER, sx REAL, sy REAL)",
+          );
+          await adapter.executeWriteQuery(
+            "INSERT INTO extreme_p6 VALUES (1, -0.0, 9223372036854775807, -1.5e308, -1.5e308), (2, 1e999, 9223372036854775807, -1.5e308, -1.5e308), (3, -1e999, 9223372036854775807, 1.5e308, 1.5e308), (4, 10.0, 9223372036854775807, NULL, NULL), (5, 10.0, 9223372036854775800, NULL, NULL), (6, 10.0, NULL, NULL, NULL), (7, 10.0, NULL, NULL, NULL)",
+          );
+          await adapter.executeWriteQuery(
+            'CREATE TABLE "order" ("select" TEXT, "weird "" col" REAL, "y "" col" REAL)',
+          );
+          await adapter.executeWriteQuery(
+            'INSERT INTO "order" VALUES (\'a\', 1.0, 3.0), (\'b\', 2.0, 5.0), (\'c\', 3.0, 7.0), (\'d\', 4.0, 9.0), (\'e\', 50.0, 101.0)',
+          );
+          await adapter.executeWriteQuery(
+            'CREATE TABLE "dot.p6" ("my.col" REAL, "y.col" REAL)',
+          );
+          await adapter.executeWriteQuery(
+            'INSERT INTO "dot.p6" VALUES (1.0, 2.0), (2.0, 4.0), (3.0, 6.0), (4.0, 8.0), (100.0, 200.0)',
+          );
+          await adapter.executeWriteQuery(
+            "CREATE TABLE wr_p6 (k TEXT PRIMARY KEY, val REAL) WITHOUT ROWID",
+          );
+          await adapter.executeWriteQuery(
+            "INSERT INTO wr_p6 VALUES ('a', 10), ('b', 11), ('c', 10), ('d', 12), ('e', 500)",
+          );
+          await adapter.executeScript(
+            "ATTACH DATABASE ':memory:' AS aux_p6_e2e",
+          );
+          await adapter.executeWriteQuery(
+            "CREATE TABLE aux_p6_e2e.readings (id INTEGER PRIMARY KEY, x REAL, y REAL)",
+          );
+          await adapter.executeWriteQuery(
+            "INSERT INTO aux_p6_e2e.readings VALUES (1, 1.0, 2.0), (2, 2.0, 4.0), (3, 3.0, 6.0), (4, 4.0, 8.0), (5, 100.0, 200.0)",
+          );
+
+          const callParityMcp = async (
+            name: string,
+            args: Record<string, unknown>,
+          ): Promise<Record<string, unknown>> =>
+            extractToolPayload(await client.callTool({ name, arguments: args }));
+
+          expect(
+            await callParityMcp("sqlite_stats_outliers", {
+              table: "empty_p6",
+              column: "x",
+            }),
+          ).toMatchObject({
+            success: false,
+            code: "STATS_INSUFFICIENT_SAMPLE",
+          });
+          expect(
+            await callParityMcp("sqlite_stats_regression", {
+              table: "empty_p6",
+              xColumn: "x",
+              yColumn: "y",
+            }),
+          ).toMatchObject({
+            success: false,
+            code: "STATS_INSUFFICIENT_SAMPLE",
+          });
+
+          expect(
+            await callParityMcp("sqlite_stats_outliers", {
+              table: "all_null_p6",
+              column: "x",
+            }),
+          ).toMatchObject({
+            success: false,
+            code: "STATS_INSUFFICIENT_SAMPLE",
+          });
+          expect(
+            await callParityMcp("sqlite_stats_regression", {
+              table: "all_null_p6",
+              xColumn: "x",
+              yColumn: "y",
+            }),
+          ).toMatchObject({
+            success: false,
+            code: "STATS_INSUFFICIENT_SAMPLE",
+          });
+
+          const constOutZ = await callParityMcp("sqlite_stats_outliers", {
+            table: "const_p6",
+            column: "x",
+            method: "zscore",
+          });
+          expect(constOutZ).toMatchObject({
+            success: true,
+            outlierCount: 0,
+            totalRows: 3,
+            stats: { mean: 42, stdDev: 0, lowerBound: 42, upperBound: 42 },
+          });
+          expect(
+            await callParityMcp("sqlite_stats_regression", {
+              table: "const_p6",
+              xColumn: "x",
+              yColumn: "y",
+            }),
+          ).toMatchObject({ success: false, code: "MATH_SINGULAR" });
+
+          const extZeroOut = await callParityMcp("sqlite_stats_outliers", {
+            table: "extreme_p6",
+            column: "val",
+            method: "iqr",
+          });
+          expect(extZeroOut).toMatchObject({
+            success: true,
+            totalRows: 5,
+            outlierCount: 1,
+            outliers: [{ value: 0, rowid: 1 }],
+          });
+          const extOutliers = Array.isArray(extZeroOut["outliers"])
+            ? extZeroOut["outliers"]
+            : [];
+          expect(
+            Object.is(
+              isRecord(extOutliers[0]) ? extOutliers[0]["value"] : -0,
+              -0,
+            ),
+          ).toBe(false);
+
+          const int64Out = await callParityMcp("sqlite_stats_outliers", {
+            table: "extreme_p6",
+            column: "big",
+            method: "iqr",
+          });
+          expect(int64Out).toMatchObject({
+            success: true,
+            totalRows: 5,
+            outlierCount: 1,
+            outliers: [{ value: 9223372036854776000, rowid: 5 }],
+          });
+
+          const spreadReg = await callParityMcp("sqlite_stats_regression", {
+            table: "extreme_p6",
+            xColumn: "sx",
+            yColumn: "sy",
+            degree: 1,
+          });
+          expect(spreadReg).toMatchObject({
+            success: true,
+            type: "linear",
+            sampleSize: 3,
+            rSquared: 1,
+          });
+          const spreadCoefs = isRecord(spreadReg["coefficients"])
+            ? spreadReg["coefficients"]
+            : {};
+          expect(Number(spreadCoefs["linear"])).toBeCloseTo(1, 5);
+
+          const kwOut = await callParityMcp("sqlite_stats_outliers", {
+            table: "order",
+            column: 'weird " col',
+            method: "iqr",
+          });
+          expect(kwOut).toMatchObject({
+            success: true,
+            outlierCount: 1,
+            outliers: [{ value: 50, rowid: 5 }],
+          });
+          const kwReg = await callParityMcp("sqlite_stats_regression", {
+            table: "order",
+            xColumn: 'weird " col',
+            yColumn: 'y " col',
+          });
+          expect(kwReg).toMatchObject({
+            success: true,
+            sampleSize: 5,
+            rSquared: 1,
+          });
+
+          const dotOutDirect = await callParityMcp("sqlite_stats_outliers", {
+            column: '"dot.p6"."my.col"',
+          });
+          expect(dotOutDirect).toMatchObject({
+            success: true,
+            outlierCount: 1,
+            outliers: [{ value: 100, rowid: 5 }],
+          });
+          const dotRegDirect = await callParityMcp("sqlite_stats_regression", {
+            xColumn: '"dot.p6"."my.col"',
+            yColumn: "y.col",
+          });
+          expect(dotRegDirect).toMatchObject({
+            success: true,
+            sampleSize: 5,
+            rSquared: 1,
+          });
+
+          const wrOut = await callParityMcp("sqlite_stats_outliers", {
+            table: "wr_p6",
+            column: "val",
+            method: "iqr",
+          });
+          expect(wrOut).toMatchObject({
+            success: true,
+            outlierCount: 1,
+            outliers: [{ value: 500 }],
+          });
+          expect(
+            await callParityMcp("sqlite_stats_outliers", {
+              table: "wr_p6",
+              column: "rowid",
+            }),
+          ).toMatchObject({ success: false, code: "COLUMN_NOT_FOUND" });
+
+          const auxOut = await callParityMcp("sqlite_stats_outliers", {
+            schema: "aux_p6_e2e",
+            table: "readings",
+            column: "x",
+          });
+          expect(auxOut).toMatchObject({
+            success: true,
+            outlierCount: 1,
+            outliers: [{ value: 100, rowid: 5 }],
+          });
+          const auxReg = await callParityMcp("sqlite_stats_regression", {
+            schema: "aux_p6_e2e",
+            table: "readings",
+            xColumn: "x",
+            yColumn: "y",
+          });
+          expect(auxReg).toMatchObject({
+            success: true,
+            sampleSize: 5,
+            rSquared: 1,
+          });
+          expect(
+            await callParityMcp("sqlite_stats_outliers", {
+              schema: "temp",
+              table: "main.parity_series",
+              column: "x",
+            }),
+          ).toMatchObject({ success: false, code: "TABLE_NOT_FOUND" });
+          expect(
+            await callParityMcp("sqlite_stats_outliers", {
+              table: "readings.aux_p6_e2e",
+              column: "x",
+            }),
+          ).toMatchObject({ success: false, code: "TABLE_NOT_FOUND" });
         } finally {
           await client.close();
           await server.close();

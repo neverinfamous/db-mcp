@@ -163,45 +163,6 @@ const REGRESSION_DIRECT_ALIAS_MAP: Readonly<Record<string, string>> = {
   type: "degree",
 };
 
-const DIRECT_TABLE_KEYS = ["table", "tableName", "tbl", "name"] as const;
-const DIRECT_SCHEMA_KEYS = ["schema", "database", "db", "alias"] as const;
-const DIRECT_OUTLIER_COL_KEYS = [
-  "column",
-  "columnName",
-  "col",
-  "field",
-  "valueColumn",
-  "targetColumn",
-] as const;
-const DIRECT_REG_X_KEYS = [
-  "xColumn",
-  "x",
-  "col1",
-  "column1",
-  "independent",
-  "xColumnName",
-  "columnName1",
-  "column1Name",
-  "field1",
-  "targetColumn1",
-  "columnX",
-  "colX",
-] as const;
-const DIRECT_REG_Y_KEYS = [
-  "yColumn",
-  "y",
-  "col2",
-  "column2",
-  "dependent",
-  "yColumnName",
-  "columnName2",
-  "column2Name",
-  "field2",
-  "targetColumn2",
-  "columnY",
-  "colY",
-] as const;
-
 const isBlankDirectString = (v: unknown): boolean =>
   typeof v === "string" && unquoteIdentifier(v.trim()).trim() === "";
 
@@ -246,89 +207,6 @@ function stripBlankRegressionAliases(rec: Record<string, unknown>): void {
     "columnY",
     "colY",
   ]);
-}
-
-/** Extract raw omitted-table dotted column hint for Direct MCP `sqlite_stats_outliers`. */
-export function extractDirectOutlierDottedContext(raw: unknown): {
-  hasTable: boolean;
-  schemaHint: string | undefined;
-  dottedCol: string | undefined;
-} {
-  if (!isPlainZeroArgObject(raw) || !isRecord(raw)) {
-    return {
-      hasTable: false,
-      schemaHint: undefined,
-      dottedCol: undefined,
-    };
-  }
-  const hasTable = DIRECT_TABLE_KEYS.some(
-    (k) => raw[k] !== undefined && raw[k] !== null,
-  );
-  const pickString = (keys: readonly string[]): string | undefined => {
-    for (const k of keys) {
-      const v = raw[k];
-      if (typeof v === "string" && v.trim() !== "") return v;
-    }
-    return undefined;
-  };
-  const col = pickString(DIRECT_OUTLIER_COL_KEYS);
-  return {
-    hasTable,
-    schemaHint: pickString(DIRECT_SCHEMA_KEYS),
-    dottedCol: col?.includes(".") === true ? col : undefined,
-  };
-}
-
-/** Extract raw omitted-table dotted column hints for Direct MCP `sqlite_stats_regression`. */
-export function extractDirectRegressionDottedContext(raw: unknown): {
-  hasTable: boolean;
-  schemaHint: string | undefined;
-  dottedXCol: string | undefined;
-  dottedYCol: string | undefined;
-} {
-  if (!isPlainZeroArgObject(raw) || !isRecord(raw)) {
-    return {
-      hasTable: false,
-      schemaHint: undefined,
-      dottedXCol: undefined,
-      dottedYCol: undefined,
-    };
-  }
-  const hasTable = DIRECT_TABLE_KEYS.some(
-    (k) => raw[k] !== undefined && raw[k] !== null,
-  );
-  const pickString = (keys: readonly string[]): string | undefined => {
-    for (const k of keys) {
-      const v = raw[k];
-      if (typeof v === "string" && v.trim() !== "") return v;
-    }
-    return undefined;
-  };
-  let xCol = pickString(DIRECT_REG_X_KEYS);
-  let yCol = pickString(DIRECT_REG_Y_KEYS);
-  const rawCols = raw["columns"] ?? raw["cols"];
-  if (Array.isArray(rawCols) && rawCols.length === 2) {
-    if (
-      xCol === undefined &&
-      typeof rawCols[0] === "string" &&
-      rawCols[0].trim() !== ""
-    ) {
-      xCol = rawCols[0];
-    }
-    if (
-      yCol === undefined &&
-      typeof rawCols[1] === "string" &&
-      rawCols[1].trim() !== ""
-    ) {
-      yCol = rawCols[1];
-    }
-  }
-  return {
-    hasTable,
-    schemaHint: pickString(DIRECT_SCHEMA_KEYS),
-    dottedXCol: xCol?.includes(".") === true ? xCol : undefined,
-    dottedYCol: yCol?.includes(".") === true ? yCol : undefined,
-  };
 }
 
 /**

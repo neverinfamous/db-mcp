@@ -18,7 +18,6 @@ import {
   ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
-import { extractDirectOutlierDottedContext } from "../../../schemas/stats/outliers-reg-direct-preprocess.js";
 import {
   OutlierCodeModeValidationSchema,
   OutlierValidationSchema,
@@ -174,22 +173,29 @@ export async function resolveOutlierInputAndTarget(
       hasExplicitMaxOutliers =
         directPre["maxOutliers"] !== undefined &&
         directPre["maxOutliers"] !== null;
-    }
-    const { hasTable, schemaHint, dottedCol } =
-      extractDirectOutlierDottedContext(params);
-    if (!hasTable && dottedCol !== undefined && isRecord(directPre)) {
-      const split = await resolveDottedWithOptionalSchema(
-        adapter,
-        dottedCol,
-        schemaHint,
-        false,
-      );
-      if (split !== null) {
-        candidateParams = {
-          ...directPre,
-          table: split.table,
-          column: split.column,
-        };
+      if (
+        directPre["table"] === undefined &&
+        typeof directPre["column"] === "string" &&
+        directPre["column"].includes(".")
+      ) {
+        const schemaHint =
+          typeof directPre["schema"] === "string" &&
+          directPre["schema"].trim() !== ""
+            ? directPre["schema"]
+            : undefined;
+        const split = await resolveDottedWithOptionalSchema(
+          adapter,
+          directPre["column"],
+          schemaHint,
+          false,
+        );
+        if (split !== null) {
+          candidateParams = {
+            ...directPre,
+            table: split.table,
+            column: split.column,
+          };
+        }
       }
     }
     input = OutlierValidationSchema.parse(candidateParams);
@@ -274,8 +280,14 @@ export async function resolveOutlierInputAndTarget(
     adapter,
     effectiveTable,
     effectiveColumn,
+    isCodeMode,
   );
-  await validateNumericColumn(adapter, effectiveTable, effectiveColumn);
+  await validateNumericColumn(
+    adapter,
+    effectiveTable,
+    effectiveColumn,
+    isCodeMode,
+  );
 
   return {
     input,

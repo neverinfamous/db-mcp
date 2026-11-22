@@ -71,6 +71,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
           effectiveTable,
           tableCheck.table,
           input,
+          context.isCodeMode === true,
         );
 
         const conditions =
