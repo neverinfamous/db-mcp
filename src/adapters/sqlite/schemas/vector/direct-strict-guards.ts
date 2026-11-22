@@ -1,0 +1,283 @@
+/**
+ * Cycle-Free Direct MCP Input-Hygiene & Schema Extraction Helpers for Vector Tools
+ *
+ * Rejects non-plain prototypes (Set, Map, Date, RegExp, Error, URL, custom classes),
+ * cycles, sparse arrays, dirty containers, Symbol keys, own `__proto__`/`constructor`/`prototype`,
+ * disallowed binary values, and blank/empty canonical overrides without importing from
+ * `codemode/` or `tools/`.
+ */
+
+import {
+  hasExtraContainerProperties,
+  isPlainZeroArgObject,
+} from "../../../../utils/type-guards.js";
+import { isBlankIdentifierValue } from "../../../../utils/zod-helpers.js";
+import { isMapInstance } from "./helpers-coercion.js";
+import { scopeVectorTableName } from "./helpers-id-meta.js";
+import {
+  hasBlankCanonicalOverride,
+  INVALID_VECTOR_INPUT,
+  isVectorSetInstance,
+  isVectorTypedArrayOrBinary,
+  VECTOR_METADATA_CONTAINER_KEYS,
+} from "./helpers-strict.js";
+
+const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const SCHEMA_ALIAS_KEYS = ["schema", "database", "db", "alias"] as const;
+
+function isCleanMetadataBlob(val: unknown): boolean {
+  return (
+    typeof val === "object" &&
+    val !== null &&
+    (Buffer.isBuffer(val) || val instanceof Uint8Array)
+  );
+}
+
+function isCanonicalArrayIndex(key: string, length: number): boolean {
+  const idx = Number(key);
+  return (
+    Number.isInteger(idx) &&
+    idx >= 0 &&
+    idx < length &&
+    String(idx) === key
+  );
+}
+
+function hasUnsafeContainerKeys(
+  val: object,
+  allowArrayIndices: boolean,
+): boolean {
+  if (
+    Object.getOwnPropertySymbols(val).length > 0 ||
+    hasExtraContainerProperties(val, allowArrayIndices)
+  ) {
+    return true;
+  }
+  const ownNames = Object.getOwnPropertyNames(val);
+  if (ownNames.some((k) => UNSAFE_OBJECT_KEYS.has(k))) {
+    return true;
+  }
+  if (!allowArrayIndices) {
+    return ownNames.length > 0;
+  }
+  const len = Array.isArray(val)
+    ? val.length
+    : "length" in val && typeof val.length === "number"
+      ? val.length
+      : 0;
+  const allowLength = Array.isArray(val);
+  for (const key of ownNames) {
+    if (allowLength && key === "length") continue;
+    if (!isCanonicalArrayIndex(key, len)) return true;
+  }
+  return false;
+}
+
+function hasUnsafePlainKeys(val: object): boolean {
+  return (
+    Object.getOwnPropertySymbols(val).length > 0 ||
+    Object.getOwnPropertyNames(val).some((k) => UNSAFE_OBJECT_KEYS.has(k))
+  );
+}
+
+export interface DirectWalkOptions {
+  allowedBinaryKeys: ReadonlySet<string>;
+  allowBinaryHere?: boolean;
+  insideMetadata?: boolean;
+  seen?: WeakSet<object>;
+}
+
+/**
+ * Recursively reject non-plain objects (including Set/Map/Date/RegExp/Error/URL),
+ * cycles, sparse arrays, dirty containers, Symbol keys, unsafe prototype keys,
+ * and disallowed binary TypedArray/Buffer/DataView/ArrayBuffer values.
+ */
+export function hasInvalidDirectInputValue(
+  val: unknown,
+  options: DirectWalkOptions,
+): boolean {
+  if (val === null || val === undefined) return false;
+  const t = typeof val;
+  if (t === "string" || t === "number" || t === "boolean" || t === "bigint") {
+    return false;
+  }
+  if (t !== "object") return true;
+
+  if (isVectorSetInstance(val) || isMapInstance(val)) {
+    return true;
+  }
+
+  const seen = options.seen ?? new WeakSet();
+  if (seen.has(val)) return true;
+
+  if (isVectorTypedArrayOrBinary(val)) {
+    const isIndexed =
+      ArrayBuffer.isView(val) &&
+      !(val instanceof DataView) &&
+      Object.prototype.toString.call(val) !== "[object DataView]";
+    if (hasUnsafeContainerKeys(val, isIndexed)) return true;
+    if (options.allowBinaryHere === true) return false;
+    return !(options.insideMetadata === true && isCleanMetadataBlob(val));
+  }
+
+  seen.add(val);
+  try {
+    if (Array.isArray(val)) {
+      if (hasUnsafeContainerKeys(val, true)) return true;
+      for (let i = 0; i < val.length; i++) {
+        if (
+          !(i in val) ||
+          hasInvalidDirectInputValue(val[i], {
+            allowedBinaryKeys: options.allowedBinaryKeys,
+            insideMetadata: options.insideMetadata === true,
+            seen,
+          })
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    if (!isPlainZeroArgObject(val) || hasUnsafePlainKeys(val)) {
+      return true;
+    }
+
+    for (const [k, v] of Object.entries(val)) {
+      if (
+        hasInvalidDirectInputValue(v, {
+          allowedBinaryKeys: options.allowedBinaryKeys,
+          allowBinaryHere:
+            options.allowBinaryHere === true ||
+            options.allowedBinaryKeys.has(k),
+          insideMetadata:
+            options.insideMetadata === true ||
+            VECTOR_METADATA_CONTAINER_KEYS.has(k),
+          seen,
+        })
+      ) {
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    seen.delete(val);
+  }
+}
+
+/**
+ * Reject blank string, empty array `[]`, or empty plain object `{}` canonical
+ * fields when a non-null/non-undefined alias for that field is also provided.
+ */
+export function hasBlankOrEmptyCanonicalOverride(
+  val: unknown,
+  aliasMap: Record<string, string>,
+  emptyCanonicalKeys: readonly string[],
+): boolean {
+  if (!isPlainZeroArgObject(val)) return false;
+  if (hasBlankCanonicalOverride(val, aliasMap)) return true;
+
+  for (const canonical of emptyCanonicalKeys) {
+    if (!(canonical in val)) continue;
+    const cVal = val[canonical];
+    const isEmptyArr = Array.isArray(cVal) && cVal.length === 0;
+    const isEmptyObj =
+      isPlainZeroArgObject(cVal) && Object.keys(cVal).length === 0;
+    const isBlankStr = isBlankIdentifierValue(cVal);
+    if (!isEmptyArr && !isEmptyObj && !isBlankStr) continue;
+
+    for (const [alias, target] of Object.entries(aliasMap)) {
+      if (
+        target === canonical &&
+        alias in val &&
+        val[alias] !== undefined &&
+        val[alias] !== null
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Scope a literal `table` or `tableName` using literal `schema` when present,
+ * preserving invalid non-string `schema` values so `.strict()` rejects them cleanly.
+ */
+export function applyDirectLiteralTableScope(
+  record: Record<string, unknown>,
+  tableKey: "tableName" | "table",
+): Record<string, unknown> {
+  const out = Object.fromEntries(Object.entries(record));
+  if (typeof out["schema"] === "string") {
+    const rawSchemaTrimmed = out["schema"].trim();
+    const currentTbl = out[tableKey];
+    if (typeof currentTbl === "string" && currentTbl.trim() !== "") {
+      out[tableKey] = scopeVectorTableName(currentTbl, rawSchemaTrimmed);
+    }
+    Reflect.deleteProperty(out, "schema");
+  } else if (out["schema"] === null || out["schema"] === undefined) {
+    Reflect.deleteProperty(out, "schema");
+  }
+  return out;
+}
+
+/**
+ * Pre-validate a raw Direct MCP payload container: returns `INVALID_VECTOR_INPUT`
+ * for functions, symbols, binary buffers, non-plain JS objects (`Date`, `RegExp`,
+ * `Error`, `URL`, custom classes), blank/empty canonical overrides, or dirty inputs;
+ * leaves `null`, `undefined`, primitives, `Array`, `Set`, and `Map` for Zod's
+ * strict object check (or returns validated plain object).
+ */
+export function validateDirectRootContainer(
+  val: unknown,
+  aliasMap: Record<string, string>,
+  emptyCanonicalKeys: readonly string[],
+  allowedBinaryKeys: ReadonlySet<string>,
+): { kind: "passthrough"; value: unknown } | { kind: "plain"; record: Record<string, unknown> } {
+  if (
+    typeof val === "function" ||
+    typeof val === "symbol" ||
+    isVectorTypedArrayOrBinary(val)
+  ) {
+    return { kind: "passthrough", value: INVALID_VECTOR_INPUT };
+  }
+  if (!isPlainZeroArgObject(val)) {
+    if (
+      typeof val === "object" &&
+      val !== null &&
+      !Array.isArray(val) &&
+      !isVectorSetInstance(val) &&
+      !isMapInstance(val)
+    ) {
+      return { kind: "passthrough", value: INVALID_VECTOR_INPUT };
+    }
+    return { kind: "passthrough", value: val };
+  }
+  if (
+    hasBlankOrEmptyCanonicalOverride(val, aliasMap, emptyCanonicalKeys) ||
+    hasInvalidDirectInputValue(val, { allowedBinaryKeys })
+  ) {
+    return { kind: "passthrough", value: INVALID_VECTOR_INPUT };
+  }
+  return { kind: "plain", record: val };
+}
+
+/**
+ * Extract an explicit non-empty `schema`/`database`/`db`/`alias` parameter from
+ * a plain Direct MCP input object without Code Mode JSON/Map/tuple unwrapping.
+ */
+export function extractDirectExplicitVectorSchema(
+  params: unknown,
+): string | undefined {
+  if (!isPlainZeroArgObject(params)) {
+    return undefined;
+  }
+  for (const key of SCHEMA_ALIAS_KEYS) {
+    const candidate = params[key];
+    if (typeof candidate === "string" && candidate.trim() !== "") {
+      return candidate.trim();
+    }
+  }
+  return undefined;
+}

@@ -263,6 +263,7 @@ export async function tryResolveSwappedAttachedStoreTarget(
 export function normalizeVectorStoreId(
   rawId: string | number,
   idColType: string | undefined,
+  isCodeMode = true,
 ): { bindId: string | number; useIntCast: boolean } {
   const upperType = (idColType ?? "").toUpperCase();
   const isTextCol =
@@ -275,7 +276,7 @@ export function normalizeVectorStoreId(
     return { bindId: String(rawId), useIntCast: false };
   }
   if (!isTextCol && typeof rawId === "string") {
-    const cleanedId = stripOuterQuotes(rawId);
+    const cleanedId = isCodeMode ? stripOuterQuotes(rawId) : rawId;
     if (/^[+-]?\d+$/.test(cleanedId)) {
       try {
         const b = BigInt(cleanedId);

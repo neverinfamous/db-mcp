@@ -24,6 +24,7 @@ import {
 import { rowString } from "../../../../utils/row-accessors.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import {
+  extractDirectExplicitVectorSchema,
   extractExplicitVectorSchema,
   unwrapVectorTupleOrMapParams,
   VECTOR_CREATE_TABLE_ALIASES,
@@ -87,12 +88,14 @@ export function createVectorCreateTableTool(
         }
 
         const hasExplicitSchemaParam =
-          extractExplicitVectorSchema(
-            params,
-            (p) => unwrapVectorTupleOrMapParams(p, "createTable", "tableName"),
-            VECTOR_CREATE_TABLE_ALIASES,
-            isCodeMode,
-          ) !== undefined;
+          (isCodeMode
+            ? extractExplicitVectorSchema(
+                params,
+                (p) => unwrapVectorTupleOrMapParams(p, "createTable", "tableName"),
+                VECTOR_CREATE_TABLE_ALIASES,
+                true,
+              )
+            : extractDirectExplicitVectorSchema(params)) !== undefined;
 
         if (
           parsed.schema !== undefined &&

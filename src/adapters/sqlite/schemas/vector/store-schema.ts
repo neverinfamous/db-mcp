@@ -194,7 +194,4 @@ function createVectorStoreValidationSchema(
 export const VectorStoreValidationSchema =
   createVectorStoreValidationSchema(true);
 
-export const VectorStoreDirectValidationSchema =
-  createVectorStoreValidationSchema(false);
-
 export type VectorStoreInput = z.infer<typeof VectorStorePostPreprocessSchema>;

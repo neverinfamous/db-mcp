@@ -10,6 +10,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   VectorCreateTableSchema,
@@ -496,7 +497,9 @@ describe("Vector Part 1 Dual Schema, Strict Validation & Domain Audit", () => {
     expect(unknownSchemaPlain["success"]).toBe(false);
     expect(unknownSchemaPlain["code"]).toBe("DATABASE_NOT_FOUND");
 
-    // Wrapped tuple / Map / JSON string explicit nonexistent schema MUST fail DATABASE_NOT_FOUND
+    // Direct MCP rejects wrapped tuple / Map / JSON string with VALIDATION_ERROR,
+    // while Code Mode unwraps them and reports DATABASE_NOT_FOUND
+    const api = createSqliteApi(adapter.getToolDefinitions() as ToolDefinition[]);
     for (const badSchemaInput of [
       [{ tableName: "t_x", dimensions: 3, schema: "nonexistent" }],
       new Map<string, unknown>([
@@ -506,12 +509,19 @@ describe("Vector Part 1 Dual Schema, Strict Validation & Domain Audit", () => {
       ]),
       '{"tableName":"t_x","dimensions":3,"schema":"nonexistent"}',
     ]) {
-      const res = (await createDirect(badSchemaInput)) as Record<
+      const directRes = (await createDirect(badSchemaInput)) as Record<
         string,
         unknown
       >;
-      expect(res["success"]).toBe(false);
-      expect(res["code"]).toBe("DATABASE_NOT_FOUND");
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+
+      const cmRes = (await api.vector.createTable(badSchemaInput)) as Record<
+        string,
+        unknown
+      >;
+      expect(cmRes["success"]).toBe(false);
+      expect(cmRes["code"]).toBe("DATABASE_NOT_FOUND");
     }
 
     // Store with unknown explicit schema MUST fail DATABASE_NOT_FOUND
@@ -574,7 +584,6 @@ describe("Vector Part 1 Dual Schema, Strict Validation & Domain Audit", () => {
     expect(nanVec["code"]).toBe("VALIDATION_ERROR");
 
     // Code Mode integration (sqlite.vector.createTable & sqlite.vector.store)
-    const api = createSqliteApi(adapter.getToolDefinitions() as ToolDefinition[]);
     const cmCreate = (await api.vector.createTable("cm_vecs", 2, {
       idType: "TEXT",
       additionalColumns: [{ name: "note", type: "TEXT" }],
@@ -784,5 +793,311 @@ describe("Vector Part 1 Dual Schema, Strict Validation & Domain Audit", () => {
         }
       }
     }
+
+    // Direct validation schemas strictly reject null/undefined, Code Mode wrappers,
+    // Map/Set/Array containers, BigInt/TypedArray on non-vector fields, quoted literals,
+    // and empty canonical overrides while keeping binary vector & metadata BLOB support
+    const directCreateRejects: unknown[] = [
+      null,
+      undefined,
+      ["tbl", 3],
+      new Set(["tbl", 3]),
+      new Map<string, unknown>([["tableName", "tbl"], ["dimensions", 3]]),
+      '{"tableName":"tbl","dimensions":3}',
+      { tableName: ["tbl"], dimensions: 3 },
+      { tableName: new Set(["tbl"]), dimensions: 3 },
+      { tableName: "tbl", schema: ["temp"], dimensions: 3 },
+      { tableName: "tbl", dimensions: new Float32Array([3]) },
+      { tableName: "tbl", dimensions: 3n },
+      { tableName: "tbl", dimensions: [3] },
+      { tableName: "tbl", dimensions: '"3"' },
+      { tableName: "tbl", dimensions: 3, idType: '"TEXT"' },
+      { tableName: "tbl", dimensions: 3, idType: " TEXT " },
+      { tableName: "tbl", dimensions: 3, additionalColumns: new Set(["tag TEXT"]) },
+      { tableName: "tbl", dimensions: 3, additionalColumns: new Map([["tag", "TEXT"]]) },
+      { tableName: "tbl", dimensions: 3, additionalColumns: [], columns: ["tag TEXT"] },
+      { tableName: "tbl", dimensions: 3, additionalColumns: {}, columns: ["tag TEXT"] },
+    ];
+    for (const payload of directCreateRejects) {
+      const res = VectorCreateTableDirectValidationSchema.safeParse(payload);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        const msg = res.error.issues.map((i) => i.message).join("; ");
+        expect(msg.toLowerCase()).not.toContain("received symbol");
+      }
+    }
+
+    const directStoreRejects: unknown[] = [
+      null,
+      undefined,
+      ["tbl", 1, [1, 2]],
+      new Set(["tbl", 1, [1, 2]]),
+      new Map<string, unknown>([["table", "tbl"], ["id", 1], ["vector", [1, 2]]]),
+      '{"table":"tbl","id":1,"vector":[1,2]}',
+      { table: ["tbl"], id: 1, vector: [1, 2] },
+      { table: new Set(["tbl"]), id: 1, vector: [1, 2] },
+      { table: "tbl", id: new Int32Array([1]), vector: [1, 2] },
+      { table: "tbl", id: 1n, vector: [1, 2] },
+      { table: "tbl", id: [1], vector: [1, 2] },
+      { table: "tbl", id: 1, vector: new Set([1, 2]) },
+      { table: "tbl", id: 1, vector: [[1, 2]] },
+      { table: "tbl", id: 1, vector: [1n, 2n] },
+      { table: "tbl", id: 1, vector: ["1", "2"] },
+      { table: "tbl", id: 1, vector: [], vec: [1, 2] },
+      { table: "tbl", id: 1, vector: [1, 2], metadata: new Map([["a", 1]]) },
+      { table: "tbl", id: 1, vector: [1, 2], metadata: "" },
+      { table: "tbl", id: 1, vector: [1, 2], metadata: { s: new Set([1]) } },
+    ];
+    for (const payload of directStoreRejects) {
+      const res = VectorStoreDirectValidationSchema.safeParse(payload);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        const msg = res.error.issues.map((i) => i.message).join("; ");
+        expect(msg.toLowerCase()).not.toContain("received symbol");
+      }
+    }
+
+    const directVecBinary = VectorStoreDirectValidationSchema.parse({
+      table: "tbl",
+      id: 1,
+      vector: new Float32Array([0.5, 1.5]),
+      metadata: { raw: new Uint8Array([1, 2, 3]) },
+    });
+    expect(directVecBinary.vector).toEqual([0.5, 1.5]);
+    expect(directVecBinary.metadata?.["raw"]).toBeInstanceOf(Uint8Array);
   });
+});
+
+describe("Vector Part 1 Native + WASM Parity (McpServer + InMemoryTransport)", () => {
+  const backends: Array<{
+    label: string;
+    create: () => NativeSqliteAdapter | SqliteAdapter;
+  }> = [
+    { label: "native", create: () => new NativeSqliteAdapter() },
+    { label: "wasm", create: () => new SqliteAdapter() },
+  ];
+
+  for (const backend of backends) {
+    describe(`${backend.label} backend`, () => {
+      let adapter: NativeSqliteAdapter | SqliteAdapter;
+      let mcpServer: McpServer;
+      let client: Client;
+      let callDirect: (name: string, params: unknown) => Promise<Record<string, unknown>>;
+
+      async function callMcp(
+        name: string,
+        args: Record<string, unknown>,
+      ): Promise<{ isError: boolean; parsed: Record<string, unknown> }> {
+        const res = await client.callTool({ name, arguments: args });
+        if (
+          res.structuredContent !== undefined &&
+          res.structuredContent !== null &&
+          typeof res.structuredContent === "object"
+        ) {
+          return {
+            isError: res.isError === true,
+            parsed: res.structuredContent as Record<string, unknown>,
+          };
+        }
+        const first = res.content[0];
+        const text =
+          first !== undefined && "text" in first && typeof first.text === "string"
+            ? first.text
+            : "{}";
+        return {
+          isError: res.isError === true,
+          parsed: JSON.parse(text) as Record<string, unknown>,
+        };
+      }
+
+      beforeEach(async () => {
+        adapter = backend.create();
+        await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+        const ctx: RequestContext = {
+          scopes: ["read", "write", "admin"],
+          timestamp: new Date(),
+          requestId: `vector-part1-${backend.label}`,
+        };
+        const defs = new Map(
+          adapter.getToolDefinitions().map((d) => [d.name, d] as const),
+        );
+        callDirect = async (name: string, params: unknown) => {
+          const def = defs.get(name);
+          if (!def) throw new Error(`Missing tool ${name}`);
+          return (await def.handler(params, ctx)) as Record<string, unknown>;
+        };
+
+        mcpServer = new McpServer({
+          name: `test-vector-part1-${backend.label}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(mcpServer);
+        adapter.registerTools(mcpServer, {
+          raw: "vector,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["vector"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+
+        const [clientTransport, serverTransport] =
+          InMemoryTransport.createLinkedPair();
+        client = new Client({
+          name: `test-client-${backend.label}`,
+          version: "1.0.0",
+        });
+        await mcpServer.connect(serverTransport);
+        await client.connect(clientTransport);
+      });
+
+      afterEach(async () => {
+        clearToolScopes();
+        await client.close();
+        await mcpServer.close();
+        await adapter.disconnect();
+      });
+
+      it("supports main, temp, attached DBs, high-dimension tables, BigInt/rowid/BLOB stores, and structured error parity", async () => {
+        const listed = await client.listTools();
+        const ctSchema = listed.tools.find(
+          (t) => t.name === "sqlite_vector_create_table",
+        );
+        const stSchema = listed.tools.find(
+          (t) => t.name === "sqlite_vector_store",
+        );
+        expect(ctSchema?.inputSchema.additionalProperties).toBe(false);
+        expect(stSchema?.inputSchema.additionalProperties).toBe(false);
+        expect(Object.keys(ctSchema?.inputSchema.properties ?? {}).length).toBe(21);
+        expect(Object.keys(stSchema?.inputSchema.properties ?? {}).length).toBe(39);
+
+        await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_vec");
+
+        // Create main, temp, attached, and high-dim tables over MCP
+        const ctMain = await callMcp("sqlite_vector_create_table", {
+          tableName: "parity_main",
+          dimensions: 3,
+          idType: "INTEGER",
+          additionalColumns: [{ name: "tag", type: "TEXT" }, { name: "blob_col", type: "BLOB" }],
+        });
+        expect(ctMain.isError).toBe(false);
+        expect(ctMain.parsed["success"]).toBe(true);
+
+        const ctTemp = await callMcp("sqlite_vector_create_table", {
+          tableName: "parity_temp",
+          schema: "temp",
+          dimensions: 2,
+          idType: "ANY",
+        });
+        expect(ctTemp.isError).toBe(false);
+        expect(ctTemp.parsed["success"]).toBe(true);
+
+        const ctAttached = await callMcp("sqlite_vector_create_table", {
+          tableName: "parity_aux",
+          schema: "aux_vec",
+          dimensions: 3,
+          idType: "TEXT",
+        });
+        expect(ctAttached.isError).toBe(false);
+        expect(ctAttached.parsed["sql"]).toContain('"aux_vec"."parity_aux"');
+
+        const ctHighDim = await callMcp("sqlite_vector_create_table", {
+          tableName: "parity_1536",
+          dimensions: 1536,
+        });
+        expect(ctHighDim.isError).toBe(false);
+        expect(ctHighDim.parsed["success"]).toBe(true);
+
+        // BigInt string ID > MAX_SAFE_INTEGER + rowid fallback + BLOB metadata
+        const stBigInt = await callMcp("sqlite_vector_store", {
+          table: "parity_main",
+          id: "9007199254740993",
+          vector: [0.1, 0.2, 0.3],
+          metadata: { tag: "big" },
+        });
+        expect(stBigInt.isError).toBe(false);
+        expect(stBigInt.parsed).toEqual({
+          success: true,
+          id: "9007199254740993",
+          dimensions: 3,
+        });
+
+        const stRowidInsert = await callMcp("sqlite_vector_store", {
+          table: "parity_main",
+          idColumn: "rowid",
+          id: 5,
+          vector: [1, 0, 0],
+          metadata: { tag: "rowid-ins" },
+        });
+        expect(stRowidInsert.isError).toBe(false);
+
+        const stRowidUpdate = await callMcp("sqlite_vector_store", {
+          table: "parity_main",
+          idColumn: "rowid",
+          id: 5,
+          vector: [0, 1, 0],
+          metadata: { tag: "rowid-upd" },
+        });
+        expect(stRowidUpdate.isError).toBe(false);
+
+        const stBlob = await callDirect("sqlite_vector_store", {
+          table: "parity_main",
+          id: 6,
+          vector: [0, 0, 1],
+          metadata: { tag: "blob", blob_col: new Uint8Array([1, 2, 3, 4]) },
+        });
+        expect(stBlob["success"]).toBe(true);
+
+        const stAux = await callMcp("sqlite_vector_store", {
+          table: "parity_aux",
+          schema: "aux_vec",
+          id: 101,
+          vector: "0.25, 0.5, 0.75",
+        });
+        expect(stAux.isError).toBe(false);
+        expect(stAux.parsed).toEqual({ success: true, id: 101, dimensions: 3 });
+
+        // Literal "'44'" string ID is NOT quote-stripped in Direct MCP
+        const stQuotedId = await callMcp("sqlite_vector_store", {
+          table: "parity_main",
+          id: "'44'",
+          vector: [1, 0, 0],
+        });
+        expect(stQuotedId.parsed["success"]).toBe(false);
+        expect(stQuotedId.parsed["code"]).toBe("DATATYPE_MISMATCH");
+
+        // Missing columns and WITHOUT ROWID table errors
+        const missingVecCol = await callMcp("sqlite_vector_store", {
+          table: "parity_main",
+          vectorColumn: "no_such_vec",
+          id: 7,
+          vector: [1, 0, 0],
+        });
+        expect(missingVecCol.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_no_rowid (id INTEGER PRIMARY KEY, vector TEXT NOT NULL) WITHOUT ROWID",
+        );
+        const noRowidErr = await callMcp("sqlite_vector_store", {
+          table: "parity_no_rowid",
+          idColumn: "rowid",
+          id: 1,
+          vector: [1, 0, 0],
+        });
+        expect(noRowidErr.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+        // Unknown key and null params return structured VALIDATION_ERROR without raw -32602
+        const unknownMcp = await callMcp("sqlite_vector_create_table", {
+          tableName: "bad_tbl",
+          dimensions: 3,
+          extraBogus: true,
+        });
+        expect(unknownMcp.isError).toBe(true);
+        expect(unknownMcp.parsed["code"]).toBe("VALIDATION_ERROR");
+
+        const nullDirect = await callDirect("sqlite_vector_store", null);
+        expect(nullDirect["success"]).toBe(false);
+        expect(nullDirect["code"]).toBe("VALIDATION_ERROR");
+      });
+    });
+  }
 });

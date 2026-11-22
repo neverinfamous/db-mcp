@@ -3,7 +3,7 @@
  */
 
 import { z } from "zod";
-import { isPlainZeroArgObject } from "../../../../codemode/normalization/primitives.js";
+import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { nullToUndefined } from "../text/search-helpers.js";
 import { coerceNumber, stripOuterQuotes } from "./helpers-coercion.js";
@@ -166,7 +166,10 @@ export const VectorAdditionalColumnItemSchema = buildValidatedPreprocessSchema(
   "Invalid additionalColumns entry: expected a column definition object, 'name TYPE' string, or [name, type] tuple",
 );
 
-export const coerceVectorAdditionalColumns = (val: unknown): unknown => {
+export const coerceVectorAdditionalColumns = (
+  val: unknown,
+  rejectCollections = false,
+): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
@@ -180,7 +183,7 @@ export const coerceVectorAdditionalColumns = (val: unknown): unknown => {
         if (hasInvalidVectorInputValue(parsed)) {
           return INVALID_VECTOR_INPUT;
         }
-        return coerceVectorAdditionalColumns(parsed);
+        return coerceVectorAdditionalColumns(parsed, rejectCollections);
       } catch {
         // Fall through to comma-split
       }
@@ -192,19 +195,23 @@ export const coerceVectorAdditionalColumns = (val: unknown): unknown => {
       val instanceof Set ||
       Object.prototype.toString.call(val) === "[object Set]"
     ) {
-      return Array.from(val as Iterable<unknown>);
+      return rejectCollections
+        ? INVALID_VECTOR_INPUT
+        : Array.from(val as Iterable<unknown>);
     }
     if (
       val instanceof Map ||
       Object.prototype.toString.call(val) === "[object Map]"
     ) {
-      return Array.from(
-        (val as Map<unknown, unknown>).entries(),
-        ([name, type]) => ({
-          name,
-          type: type ?? "TEXT",
-        }),
-      );
+      return rejectCollections
+        ? INVALID_VECTOR_INPUT
+        : Array.from(
+            (val as Map<unknown, unknown>).entries(),
+            ([name, type]) => ({
+              name,
+              type: type ?? "TEXT",
+            }),
+          );
     }
     if (!isPlainZeroArgObject(val) || hasInvalidVectorInputValue(val)) {
       return INVALID_VECTOR_INPUT;
@@ -368,9 +375,6 @@ function createVectorCreateTableValidationSchema(
 
 export const VectorCreateTableValidationSchema =
   createVectorCreateTableValidationSchema(true);
-
-export const VectorCreateTableDirectValidationSchema =
-  createVectorCreateTableValidationSchema(false);
 
 export type VectorCreateTableInput = z.infer<
   typeof VectorCreateTablePostPreprocessSchema

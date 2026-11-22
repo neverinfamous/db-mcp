@@ -7,3 +7,4 @@
 export { unwrapVectorTupleOrMapParams } from "./helpers-unwrap.js";
 export * from "./create-table-schema.js";
 export * from "./store-schema.js";
+export * from "./direct-create-store.js";

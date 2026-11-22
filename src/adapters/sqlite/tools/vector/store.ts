@@ -24,6 +24,7 @@ import { unquoteIdentifier } from "../../../../utils/index.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { normalizeBindValue } from "../core/bind-values.js";
 import {
+  extractDirectExplicitVectorSchema,
   extractExplicitVectorSchema,
   unwrapVectorTupleOrMapParams,
   VECTOR_STORE_ALIASES,
@@ -49,12 +50,14 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
       let explicitSchema: string | undefined;
       try {
         const isCodeMode = context.isCodeMode === true;
-        explicitSchema = extractExplicitVectorSchema(
-          params,
-          (p) => unwrapVectorTupleOrMapParams(p, "store", "table"),
-          VECTOR_STORE_ALIASES,
-          isCodeMode,
-        );
+        explicitSchema = isCodeMode
+          ? extractExplicitVectorSchema(
+              params,
+              (p) => unwrapVectorTupleOrMapParams(p, "store", "table"),
+              VECTOR_STORE_ALIASES,
+              true,
+            )
+          : extractDirectExplicitVectorSchema(params);
         const input = (
           isCodeMode
             ? VectorStoreValidationSchema
@@ -140,6 +143,7 @@ export function createVectorStoreTool(adapter: SqliteAdapter): ToolDefinition {
         const { bindId, useIntCast } = normalizeVectorStoreId(
           input.id,
           idColType,
+          isCodeMode,
         );
         const idValExpr = useIntCast ? "CAST(? AS INTEGER)" : "?";
 
