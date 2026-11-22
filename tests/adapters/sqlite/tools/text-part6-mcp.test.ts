@@ -15,6 +15,12 @@ import {
   isJsonbSupported,
   setJsonbSupported,
 } from "../../../../src/adapters/sqlite/json-utils.js";
+import {
+  SqliteAdapter,
+  type SqliteAdapter as SqliteAdapterType,
+} from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { asSqliteAdapter } from "../../../../src/adapters/sqlite-native/adapter-capabilities.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
@@ -785,3 +791,361 @@ describe("Text Part 6 MCP End-to-End Tests (normalize & validate)", () => {
     }
   });
 });
+
+async function callParityToolJson(
+  targetClient: Client | undefined,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<{
+  raw: Awaited<ReturnType<Client["callTool"]>>;
+  data: Record<string, unknown>;
+}> {
+  if (targetClient === undefined) {
+    throw new Error("Parity MCP client not initialized");
+  }
+  const raw = await targetClient.callTool({ name, arguments: args });
+  return { raw, data: extractJsonRecord(raw) };
+}
+
+describe.each(["native", "wasm"] as const)(
+  "Text Part 6 Native + WASM Parity & Input Hygiene [%s]",
+  (backend) => {
+    let parityAdapter: SqliteAdapterType | undefined;
+    let parityServer: McpServer | undefined;
+    let parityClient: Client | undefined;
+
+    beforeAll(async () => {
+      parityAdapter =
+        backend === "native"
+          ? asSqliteAdapter(new NativeSqliteAdapter())
+          : new SqliteAdapter();
+      await parityAdapter.connect({ type: "sqlite", database: ":memory:" });
+
+      await parityAdapter.executeWriteQuery(`
+        CREATE TABLE parity_texts (
+          id INTEGER PRIMARY KEY,
+          name TEXT,
+          email TEXT,
+          phone TEXT,
+          big_int INTEGER,
+          raw_blob BLOB
+        )
+      `);
+      await parityAdapter.executeWriteQuery(`
+        INSERT INTO parity_texts (id, name, email, phone, big_int, raw_blob) VALUES
+          (1, 'Café', 'alice@example.com', '+1 (555) 123-4567', 9007199254740993, X'68656c6c6f'),
+          (2, 'Cafe\u0301 ﬁle', 'invalid-email', NULL, -9007199254740993, NULL)
+      `);
+
+      await parityAdapter.executeWriteQuery(`
+        CREATE TABLE parity_wr (
+          k TEXT PRIMARY KEY,
+          v TEXT
+        ) WITHOUT ROWID
+      `);
+      await parityAdapter.executeWriteQuery(
+        "INSERT INTO parity_wr (k, v) VALUES ('k1', 'Café'), ('k2', 'bad')",
+      );
+
+      await parityAdapter.executeWriteQuery(`
+        CREATE VIEW parity_keyless_view AS
+        SELECT 'user_rowid' AS __mcp_rowid__, 'not-an-email' AS email
+      `);
+
+      parityServer = new McpServer({
+        name: `db-mcp-part6-parity-${backend}`,
+        version: "1.0.0",
+      });
+      applyErrorPatch(parityServer);
+      parityAdapter.registerTools(parityServer, {
+        raw: "text,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["text"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      await parityServer.connect(serverTransport);
+      parityClient = new Client({
+        name: `part6-parity-client-${backend}`,
+        version: "1.0.0",
+      });
+      await parityClient.connect(clientTransport);
+    });
+
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    afterAll(async () => {
+      clearToolScopes();
+      if (parityClient !== undefined) await parityClient.close();
+      if (parityServer !== undefined) await parityServer.close();
+      if (parityAdapter !== undefined) await parityAdapter.disconnect();
+    });
+
+    it("executes sqlite_text_normalize and sqlite_text_validate identically over MCP", async () => {
+      const normRes = await callParityToolJson(
+        parityClient,
+        "sqlite_text_normalize",
+        {
+          table: "parity_texts",
+          column: "name",
+          mode: "strip_accents",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+        },
+      );
+      expect(normRes.raw.isError).not.toBe(true);
+      expect(normRes.data["success"]).toBe(true);
+      expect(getRows(normRes.data)).toEqual([
+        { rowid: 1, original: "Café", normalized: "Cafe", matches: false },
+      ]);
+
+      const nfkcRes = await callParityToolJson(
+        parityClient,
+        "sqlite_text_normalize",
+        {
+          table: "parity_texts",
+          column: "name",
+          mode: "nfkc",
+          whereClause: "id = 2",
+        },
+      );
+      expect(nfkcRes.data["success"]).toBe(true);
+      expect(getRows(nfkcRes.data)[0]?.["normalized"]).toBe("Café file");
+
+      const blobNormRes = await callParityToolJson(
+        parityClient,
+        "sqlite_text_normalize",
+        {
+          table: "parity_texts",
+          column: "raw_blob",
+          mode: "nfc",
+        },
+      );
+      expect(blobNormRes.data["success"]).toBe(true);
+      expect(getRows(blobNormRes.data)).toEqual([
+        { rowid: 1, normalized: "hello", matches: true },
+        { rowid: 2, normalized: null, matches: true },
+      ]);
+
+      const valEmail = await callParityToolJson(
+        parityClient,
+        "sqlite_text_validate",
+        {
+          table: "parity_texts",
+          column: "email",
+          pattern: "email",
+        },
+      );
+      expect(valEmail.raw.isError).not.toBe(true);
+      expect(valEmail.data).toEqual({
+        success: true,
+        totalRows: 2,
+        validCount: 1,
+        invalidCount: 1,
+        invalidRows: [{ value: "invalid-email", rowid: 2 }],
+      });
+
+      const valPhone = await callParityToolJson(
+        parityClient,
+        "sqlite_text_validate",
+        {
+          table: "parity_texts",
+          column: "phone",
+          pattern: "phone",
+        },
+      );
+      expect(valPhone.data).toEqual({
+        success: true,
+        totalRows: 2,
+        validCount: 1,
+        invalidCount: 1,
+        invalidRows: [{ value: null, rowid: 2 }],
+      });
+
+      const valBigInt = await callParityToolJson(
+        parityClient,
+        "sqlite_text_validate",
+        {
+          table: "parity_texts",
+          column: "big_int",
+          pattern: "custom",
+          customPattern: "^-?9007199254740993$",
+        },
+      );
+      expect(valBigInt.data["validCount"]).toBe(2);
+      expect(valBigInt.data["invalidCount"]).toBe(0);
+
+      const valWr = await callParityToolJson(
+        parityClient,
+        "sqlite_text_validate",
+        {
+          table: "parity_wr",
+          column: "v",
+          pattern: "custom",
+          customPattern: "^Café$",
+        },
+      );
+      expect(valWr.data["validCount"]).toBe(1);
+      expect(valWr.data["invalidRows"]).toEqual([{ value: "bad", rowid: "k2" }]);
+
+      const valKeylessView = await callParityToolJson(
+        parityClient,
+        "sqlite_text_validate",
+        {
+          table: "parity_keyless_view",
+          column: "email",
+          pattern: "email",
+        },
+      );
+      expect(valKeylessView.data["invalidRows"]).toEqual([
+        { value: "not-an-email" },
+      ]);
+    });
+
+    it("rejects dirty registration conditions, raw null/undefined, non-plain prototypes, containers, Symbol keys, cycles, and blank canonical overrides without symbol leaks", async () => {
+      for (const [toolName, baseArgs] of [
+        [
+          "sqlite_text_normalize",
+          { table: "parity_texts", column: "name", mode: "nfc" },
+        ],
+        [
+          "sqlite_text_validate",
+          { table: "parity_texts", column: "email", pattern: "email" },
+        ],
+      ] as const) {
+        const regDirty = await callParityToolJson(parityClient, toolName, {
+          ...baseArgs,
+          conditions: [new Date()],
+        });
+        expect(regDirty.raw.isError, `${toolName} (${backend}) regDirty`).toBe(
+          true,
+        );
+        expect(regDirty.data["code"], `${toolName} (${backend})`).toBe(
+          "VALIDATION_ERROR",
+        );
+        expect(String(regDirty.data["error"] ?? "")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+
+      if (parityAdapter === undefined) {
+        throw new Error("Parity adapter not initialized");
+      }
+      const toolMap = new Map(
+        parityAdapter.getToolDefinitions().map((t) => [t.name, t.handler]),
+      );
+      const normHandler = toolMap.get("sqlite_text_normalize");
+      const valHandler = toolMap.get("sqlite_text_validate");
+      expect(normHandler).toBeDefined();
+      expect(valHandler).toBeDefined();
+      if (!normHandler || !valHandler) return;
+
+      const ctx = {
+        timestamp: new Date(),
+        requestId: `part6-hygiene-${backend}`,
+      };
+      const cyclic: Record<string, unknown> = {
+        table: "parity_texts",
+        column: "name",
+        mode: "nfc",
+        pattern: "email",
+      };
+      cyclic["conditions"] = cyclic;
+
+      const dirtyPayloads: unknown[] = [
+        null,
+        undefined,
+        new Date(),
+        new Error("err"),
+        new URL("https://example.com"),
+        new Map([["table", "parity_texts"]]),
+        new Set(["parity_texts"]),
+        ["parity_texts", "name", "nfc"],
+        {
+          table: "parity_texts",
+          column: "name",
+          mode: "nfc",
+          pattern: "email",
+          conditions: new Uint8Array([1, 2]),
+        },
+        {
+          table: "parity_texts",
+          column: "name",
+          mode: "nfc",
+          pattern: "email",
+          [Symbol("sym")]: 1,
+        },
+        Object.defineProperty(
+          {
+            table: "parity_texts",
+            column: "name",
+            mode: "nfc",
+            pattern: "email",
+          },
+          "__proto__",
+          { value: { admin: true }, enumerable: true, configurable: true },
+        ),
+        Object.defineProperty(
+          {
+            table: "parity_texts",
+            column: "name",
+            mode: "nfc",
+            pattern: "email",
+          },
+          "constructor",
+          { value: "evil", enumerable: true, configurable: true },
+        ),
+        Object.defineProperty(
+          {
+            table: "parity_texts",
+            column: "name",
+            mode: "nfc",
+            pattern: "email",
+          },
+          "prototype",
+          { value: "evil", enumerable: true, configurable: true },
+        ),
+        cyclic,
+        {
+          table: "",
+          tableName: "parity_texts",
+          column: "name",
+          mode: "nfc",
+          pattern: "email",
+        },
+        {
+          table: "parity_texts",
+          column: "   ",
+          col: "name",
+          mode: "nfc",
+          pattern: "email",
+        },
+      ];
+
+      for (const [label, handler] of [
+        ["sqlite_text_normalize", normHandler],
+        ["sqlite_text_validate", valHandler],
+      ] as const) {
+        for (const payload of dirtyPayloads) {
+          const rawRes = await handler(payload, ctx);
+          expect(isRecord(rawRes), `${label} (${backend})`).toBe(true);
+          if (!isRecord(rawRes)) continue;
+          expect(rawRes["success"], `${label} (${backend})`).toBe(false);
+          expect(rawRes["code"], `${label} (${backend})`).toBe(
+            "VALIDATION_ERROR",
+          );
+          expect(typeof rawRes["recoverable"], `${label} (${backend})`).toBe(
+            "boolean",
+          );
+          expect(String(rawRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
+    });
+  },
+);

@@ -215,7 +215,7 @@ export function coerceDirectNormalizeValidateConditionsGuard(
     return undefined;
   }
   if (hasDeepDirtyRegexValue(val, false)) {
-    return INVALID_NORMALIZE_VALIDATE_INPUT;
+    return false;
   }
   return val;
 }

@@ -218,7 +218,7 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
       ).toBe(true);
     }
 
-    // Registration schemas reject Code Mode stringified numbers and Set/Map/dirty containers
+    // Registration schemas reject Code Mode stringified numbers and Set/Map/dirty containers without leaking 'received symbol'
     for (const badReg of [
       { table: "t", column: "c", mode: "nfc", limit: "5" },
       {
@@ -228,8 +228,19 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
         conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
       },
       { table: "t", column: "c", mode: "nfc", conditions: [new Date()] },
+      {
+        table: "t",
+        column: "c",
+        mode: "nfc",
+        conditions: [{ column: "id", operator: "=", value: new Date() }],
+      },
     ]) {
-      expect(TextNormalizeSchema.safeParse(badReg).success).toBe(false);
+      const parsed = TextNormalizeSchema.safeParse(badReg);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        const msg = parsed.error.issues.map((i) => i.message).join("; ");
+        expect(msg).not.toMatch(/received symbol/i);
+      }
     }
     for (const badValReg of [
       { table: "t", column: "c", pattern: "email", maxInvalid: "5" },
@@ -241,8 +252,19 @@ describe("Text Part 6 Registration & Validation Schemas", () => {
         conditions: new Map([["id", 1]]),
       },
       { table: "t", column: "c", pattern: "email", conditions: [new Date()] },
+      {
+        table: "t",
+        column: "c",
+        pattern: "email",
+        conditions: new Set([{ column: "id", operator: "=", value: 1 }]),
+      },
     ]) {
-      expect(TextValidateSchema.safeParse(badValReg).success).toBe(false);
+      const parsed = TextValidateSchema.safeParse(badValReg);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        const msg = parsed.error.issues.map((i) => i.message).join("; ");
+        expect(msg).not.toMatch(/received symbol/i);
+      }
     }
   });
 
