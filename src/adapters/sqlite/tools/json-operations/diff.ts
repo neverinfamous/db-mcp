@@ -133,6 +133,7 @@ export function createJsonDiffTool(adapter: SqliteAdapter): ToolDefinition {
             resolvedTarget,
             input.column,
             input.conditions,
+            isCodeMode,
           );
 
         const isValidExpr = isJsonbSupported()
