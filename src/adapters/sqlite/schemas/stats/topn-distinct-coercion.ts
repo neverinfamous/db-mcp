@@ -7,7 +7,6 @@
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
-  INVALID_STATS_INPUT,
   hasDeepDirtyStatsValue,
   splitDottedRef,
 } from "./basic-count-direct-preprocess.js";
@@ -103,9 +102,9 @@ export const DISTINCT_ALIAS_MAP: Readonly<Record<string, string>> = {
 };
 
 export const coerceTopNOrderDirection = (rawVal: unknown): unknown => {
-  if (hasDeepDirtyStatsValue(rawVal, true)) return INVALID_STATS_INPUT;
+  if (hasDeepDirtyStatsValue(rawVal, true)) return false;
   const val = unwrapSingleStatsValue(rawVal);
-  if (hasDeepDirtyStatsValue(val, true)) return INVALID_STATS_INPUT;
+  if (hasDeepDirtyStatsValue(val, true)) return false;
   if (val === null) return undefined;
   if (typeof val === "string") {
     const lower = val
@@ -169,9 +168,9 @@ export function splitCsvOutsideQuotes(trimmed: string): string[] | null {
 
 export const coerceSelectColumns = (val: unknown): unknown => {
   if (val === undefined || val === null) return undefined;
-  if (hasDeepDirtyStatsValue(val, true)) return INVALID_STATS_INPUT;
+  if (hasDeepDirtyStatsValue(val, true)) return false;
   const expandSelectColItem = (item: unknown): unknown[] => {
-    if (hasDeepDirtyStatsValue(item, true)) return [INVALID_STATS_INPUT];
+    if (hasDeepDirtyStatsValue(item, true)) return [false];
     if (isSetValue(item)) {
       return Array.from(item).flatMap(expandSelectColItem);
     }

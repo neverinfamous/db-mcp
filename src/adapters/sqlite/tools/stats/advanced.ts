@@ -63,11 +63,12 @@ export function createDistinctValuesTool(
     requiredScopes: ["read"],
     annotations: readOnly("Distinct Values"),
     handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
         const resolved = await resolveTopNDistinctInputAndTarget(
           adapter,
           params,
-          context.isCodeMode === true,
+          isCodeMode,
           {
             methodName: "statsDistinct",
             limitKey: "limit",
@@ -90,6 +91,7 @@ export function createDistinctValuesTool(
           adapter,
           tableName,
           columnName,
+          isCodeMode,
         );
 
         const table = formatStatTable(tableName, tableCheck);
@@ -101,6 +103,7 @@ export function createDistinctValuesTool(
             tableName,
             tableCheck.table,
             input,
+            isCodeMode,
           );
         const whereSqlStr = whereSql !== "" ? ` WHERE ${whereSql}` : "";
         const selectExpr =

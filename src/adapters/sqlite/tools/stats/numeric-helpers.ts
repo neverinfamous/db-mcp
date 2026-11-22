@@ -178,7 +178,12 @@ export async function resolveDottedTableAndColumn(
         await validateTableExists(adapter, split.table, allowSwappedSchema);
         firstTableMatch ??= { table: split.table, column: nextCol };
         try {
-          await validateColumnExists(adapter, split.table, nextCol);
+          await validateColumnExists(
+            adapter,
+            split.table,
+            nextCol,
+            allowSwappedSchema,
+          );
           return { table: split.table, column: nextCol };
         } catch {
           // Table exists, but column may include an earlier dot segment

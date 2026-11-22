@@ -91,7 +91,7 @@ const coerceDirectSelectColsRegistration = (v: unknown): unknown => {
     return undefined;
   }
   if (hasDeepDirtyStatsValue(v, false)) {
-    return INVALID_STATS_INPUT;
+    return false;
   }
   return v;
 };

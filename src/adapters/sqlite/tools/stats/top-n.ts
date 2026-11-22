@@ -43,11 +43,12 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     annotations: readOnly("Top N Values"),
     handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
         const resolved = await resolveTopNDistinctInputAndTarget(
           adapter,
           params,
-          context.isCodeMode === true,
+          isCodeMode,
           {
             methodName: "statsTopN",
             limitKey: "n",
@@ -71,6 +72,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           tableName,
           columnName,
+          isCodeMode,
         );
         const isWildcardColumn = (col: string): boolean =>
           col === "*" ||
@@ -88,6 +90,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
               adapter,
               tableName,
               colsToValidate,
+              isCodeMode,
             );
           }
         }
@@ -297,6 +300,7 @@ export function createTopNTool(adapter: SqliteAdapter): ToolDefinition {
             tableName,
             tableCheck.table,
             input,
+            isCodeMode,
           );
         if (whereSql !== "") {
           innerSql += ` WHERE ${whereSql}`;

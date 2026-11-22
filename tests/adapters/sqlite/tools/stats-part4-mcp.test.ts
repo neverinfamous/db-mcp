@@ -966,6 +966,186 @@ describe.each<BackendKind>(["native", "wasm"])(
         expect(dottedReject["success"]).toBe(false);
         expect(dottedReject["code"]).toBe("VALIDATION_ERROR");
 
+        // Empty table, all-NULL, zero-variance/ties, Infinity/-Infinity/-0/INT64 bounds,
+        // reserved keywords, embedded quotes, dotted identifiers, and implicit rowid parity
+        await adapter.executeWriteQuery(
+          "CREATE TABLE empty_p4 (id INTEGER PRIMARY KEY, score REAL)",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE TABLE all_null_p4 (id INTEGER PRIMARY KEY, score REAL)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO all_null_p4 VALUES (1, NULL), (2, NULL)",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE TABLE extreme_p4 (id INTEGER PRIMARY KEY, val REAL, big INTEGER)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO extreme_p4 VALUES (1, -0.0, 9007199254740991), (2, 1e999, 9223372036854775807), (3, -1e999, -9223372036854775808), (4, 5.0, 9007199254740992), (5, 5.0, -9007199254740992), (6, NULL, NULL)",
+        );
+        await adapter.executeWriteQuery(
+          'CREATE TABLE "order" ("select" TEXT, "weird "" col" INTEGER)',
+        );
+        await adapter.executeWriteQuery(
+          'INSERT INTO "order" VALUES (\'b\', 10), (\'a\', 20)',
+        );
+        await adapter.executeWriteQuery(
+          'CREATE TABLE "dot.p4" ("my.col" REAL, label TEXT)',
+        );
+        await adapter.executeWriteQuery(
+          'INSERT INTO "dot.p4" VALUES (1.5, \'x\'), (3.5, \'y\')',
+        );
+
+        const emptyTop = await callMcp("sqlite_stats_top_n", {
+          table: "empty_p4",
+          column: "score",
+          n: 5,
+        });
+        expect(emptyTop).toEqual({
+          success: true,
+          column: "score",
+          direction: "desc",
+          count: 0,
+          rows: [],
+        });
+        const emptyDist = await callMcp("sqlite_stats_distinct", {
+          table: "empty_p4",
+          column: "score",
+          limit: 5,
+        });
+        expect(emptyDist).toEqual({
+          success: true,
+          column: "score",
+          distinctCount: 0,
+          values: [],
+        });
+
+        const allNullTop = await callMcp("sqlite_stats_top_n", {
+          table: "all_null_p4",
+          column: "score",
+          n: 5,
+        });
+        expect(allNullTop["success"]).toBe(true);
+        expect(allNullTop["count"]).toBe(2);
+        const allNullDist = await callMcp("sqlite_stats_distinct", {
+          table: "all_null_p4",
+          column: "score",
+          limit: 5,
+        });
+        expect(allNullDist).toEqual({
+          success: true,
+          column: "score",
+          distinctCount: 1,
+          values: [null],
+        });
+
+        const extTop = await callMcp("sqlite_stats_top_n", {
+          table: "extreme_p4",
+          column: "val",
+          n: 6,
+          orderDirection: "desc",
+          selectColumns: ["id", "val", "big"],
+        });
+        expect(extTop["success"]).toBe(true);
+        const extRows = Array.isArray(extTop["rows"]) ? extTop["rows"] : [];
+        expect(
+          extRows.map((r) => (isRecord(r) ? r["val"] : undefined)),
+        ).toEqual(["Infinity", 5, 5, 0, "-Infinity", null]);
+        expect(
+          extRows.map((r) => (isRecord(r) ? r["big"] : undefined)),
+        ).toEqual([
+          "9223372036854775807",
+          "9007199254740992",
+          "-9007199254740992",
+          9007199254740991,
+          "-9223372036854775808",
+          null,
+        ]);
+
+        const extDist = await callMcp("sqlite_stats_distinct", {
+          table: "extreme_p4",
+          column: "big",
+          limit: 10,
+        });
+        expect(extDist).toEqual({
+          success: true,
+          column: "big",
+          distinctCount: 6,
+          values: [
+            null,
+            "-9223372036854775808",
+            "-9007199254740992",
+            9007199254740991,
+            "9007199254740992",
+            "9223372036854775807",
+          ],
+        });
+
+        const kwTop = await callMcp("sqlite_stats_top_n", {
+          table: "order",
+          column: "weird \" col",
+          n: 2,
+          selectColumns: ["rowid", "select", "weird \" col"],
+        });
+        expect(kwTop["success"]).toBe(true);
+        expect(kwTop["rows"]).toEqual([
+          { rowid: 2, select: "a", 'weird " col': 20 },
+          { rowid: 1, select: "b", 'weird " col': 10 },
+        ]);
+
+        const dotTop = await callMcp("sqlite_stats_top_n", {
+          column: "dot.p4.my.col",
+          n: 1,
+        });
+        expect(dotTop["success"]).toBe(true);
+        expect(dotTop["rows"]).toEqual([{ "my.col": 3.5, label: "y" }]);
+        const dotDist = await callMcp("sqlite_stats_distinct", {
+          column: "dot.p4.my.col",
+          limit: 5,
+        });
+        expect(dotDist).toEqual({
+          success: true,
+          column: "my.col",
+          distinctCount: 2,
+          values: [1.5, 3.5],
+        });
+
+        // Swapped schema rejected in Direct MCP, and null/undefined top-level inputs fail cleanly
+        const swappedDirectTop = await callMcp("sqlite_stats_top_n", {
+          table: "items.main",
+          column: "price",
+        });
+        expect(swappedDirectTop["success"]).toBe(false);
+        expect(swappedDirectTop["code"]).toBe("TABLE_NOT_FOUND");
+        const swappedDirectDist = await callMcp("sqlite_stats_distinct", {
+          table: "items.main",
+          column: "category",
+        });
+        expect(swappedDirectDist["success"]).toBe(false);
+        expect(swappedDirectDist["code"]).toBe("TABLE_NOT_FOUND");
+
+        const handlerCtx: RequestContext = {
+          timestamp: new Date(),
+          requestId: `e2e-direct-${backend}`,
+        };
+        for (const def of adapter.getToolDefinitions()) {
+          if (
+            def.name === "sqlite_stats_top_n" ||
+            def.name === "sqlite_stats_distinct"
+          ) {
+            for (const rawBad of [null, undefined]) {
+              const res = await def.handler(rawBad, handlerCtx);
+              expect(isRecord(res) && res["success"]).toBe(false);
+              expect(isRecord(res) ? res["code"] : "").toBe(
+                "VALIDATION_ERROR",
+              );
+              expect(
+                isRecord(res) ? String(res["error"] ?? "") : "",
+              ).not.toContain("received symbol");
+            }
+          }
+        }
+
         // Code Mode parity
         const api = createSqliteApi(adapter.getToolDefinitions(), {
           timestamp: new Date(),
@@ -985,6 +1165,13 @@ describe.each<BackendKind>(["native", "wasm"])(
           const cmDist = await distinctFn("items.category", 2);
           expect(isRecord(cmDist) && cmDist["success"]).toBe(true);
           expect(isRecord(cmDist) ? cmDist["distinctCount"] : 0).toBe(3);
+
+          const cmSwapped = await topNFn({
+            table: "items.main",
+            column: "price",
+            n: 1,
+          });
+          expect(isRecord(cmSwapped) && cmSwapped["success"]).toBe(true);
         }
       } finally {
         await client.close();

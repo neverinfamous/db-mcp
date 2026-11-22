@@ -19,6 +19,7 @@ import {
   DistinctValuesSchema,
   DistinctValuesValidationSchema,
   TopNCodeModeValidationSchema,
+  TopNPostPreprocessSchema,
   TopNSchema,
   TopNValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/stats.js";
@@ -477,20 +478,80 @@ describe("Stats Tools Part 4 (Dual Schema & Preprocess Contract)", () => {
         unexpectedKey: 1,
       }).success,
     ).toBe(false);
+    const setSelectRegRes = TopNSchema.safeParse({
+      table: "sales",
+      column: "price",
+      selectColumns: new Set(["id"]),
+    });
+    expect(setSelectRegRes.success).toBe(false);
+    if (!setSelectRegRes.success) {
+      expect(
+        setSelectRegRes.error.issues.map((i) => i.message).join("; "),
+      ).not.toContain("received symbol");
+    }
     expect(
-      TopNSchema.safeParse({
+      TopNPostPreprocessSchema.safeParse({
         table: "sales",
         column: "price",
-        selectColumns: dirtyArr,
+        selectColumns: new Set(["id"]),
       }).success,
-    ).toBe(false);
-    expect(
-      TopNSchema.safeParse({
+    ).toBe(true);
+
+    for (const badSelect of [
+      dirtyArr,
+      sparseCols,
+      new Date(),
+      [Symbol("bad")],
+    ]) {
+      const regRes = TopNSchema.safeParse({
         table: "sales",
         column: "price",
-        selectColumns: sparseCols,
-      }).success,
-    ).toBe(false);
+        selectColumns: badSelect,
+      });
+      expect(regRes.success).toBe(false);
+      if (!regRes.success) {
+        const msg = regRes.error.issues.map((i) => i.message).join("; ");
+        expect(msg).not.toContain("received symbol");
+      }
+      const postRes = TopNPostPreprocessSchema.safeParse({
+        table: "sales",
+        column: "price",
+        selectColumns: badSelect,
+      });
+      expect(postRes.success).toBe(false);
+      if (!postRes.success) {
+        const msg = postRes.error.issues.map((i) => i.message).join("; ");
+        expect(msg).not.toContain("received symbol");
+      }
+    }
+    const postDirErr = TopNPostPreprocessSchema.safeParse({
+      table: "sales",
+      column: "price",
+      orderDirection: new Date(),
+    });
+    expect(postDirErr.success).toBe(false);
+    if (!postDirErr.success) {
+      expect(postDirErr.error.issues.map((i) => i.message).join("; ")).not.toContain(
+        "received symbol",
+      );
+    }
+    for (const topPrimitive of [null, undefined, 123, "sales"]) {
+      const topDirectNull = TopNValidationSchema.safeParse(topPrimitive);
+      expect(topDirectNull.success).toBe(false);
+      if (!topDirectNull.success) {
+        expect(
+          topDirectNull.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
+      const distDirectNull =
+        DistinctValuesValidationSchema.safeParse(topPrimitive);
+      expect(distDirectNull.success).toBe(false);
+      if (!distDirectNull.success) {
+        expect(
+          distDirectNull.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
+    }
 
     const distinctSym = {
       table: "sales",
