@@ -315,6 +315,26 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       column = "category";
     }
     const dirtyArr = Object.assign(["price"], { extra: true });
+    const sparseCols: unknown[] = [];
+    sparseCols[1] = "price";
+    const sparseConds: unknown[] = [];
+    sparseConds[1] = { column: "id", operator: "=", value: 1 };
+    const cyclicObj: Record<string, unknown> = {
+      table: "sales",
+      columns: ["price"],
+    };
+    cyclicObj["conditions"] = cyclicObj;
+    const ctorObj = {
+      table: "sales",
+      column: "category",
+      constructor: "polluted",
+    };
+    const prototypeObj = {
+      table: "sales",
+      column: "category",
+      prototype: "polluted",
+    };
+    const dirtySet = Object.assign(new Set(["sales"]), { extra: true });
     const dirtyMap = Object.assign(
       new Map<string, unknown>([
         ["table", "sales"],
@@ -342,14 +362,22 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", where: /x/ },
       { table: "sales", columns: new Date() },
       { table: "sales", columns: [new Date()] },
+      { table: "sales", conditions: sparseConds },
       { table: "sales", [Symbol("k")]: 1 },
       Object.defineProperty(
         { table: "sales" },
         "__proto__",
         { value: { polluted: true }, enumerable: true, configurable: true },
       ),
+      { table: "sales", constructor: "polluted" },
+      { table: "sales", prototype: "polluted" },
+      cyclicObj,
       new CustomBox(),
+      Object.create({ table: "sales" }),
+      new Error("boom"),
+      new URL("https://example.com"),
       { table: "sales", columns: dirtyArr },
+      dirtySet,
       dirtyMap,
       [Symbol("bad")],
     ]) {
@@ -379,6 +407,41 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
         unexpectedKey: 1,
       }).success,
     ).toBe(false);
+    for (const badCols of [
+      dirtyArr,
+      sparseCols,
+      new Date(),
+      new Set(["price"]),
+      [Symbol("bad")],
+    ]) {
+      const regRes = SummaryStatsSchema.safeParse({
+        table: "sales",
+        columns: badCols,
+      });
+      expect(regRes.success).toBe(false);
+      if (!regRes.success) {
+        expect(regRes.error.issues.map((i) => i.message).join("; ")).not.toContain(
+          "received symbol",
+        );
+      }
+    }
+    for (const topPrimitive of [null, undefined, 123, "sales"]) {
+      const sumDirectPrim =
+        SummaryStatsValidationSchema.safeParse(topPrimitive);
+      expect(sumDirectPrim.success).toBe(false);
+      if (!sumDirectPrim.success) {
+        expect(
+          sumDirectPrim.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
+      const freqDirectPrim = FrequencyValidationSchema.safeParse(topPrimitive);
+      expect(freqDirectPrim.success).toBe(false);
+      if (!freqDirectPrim.success) {
+        expect(
+          freqDirectPrim.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
+    }
 
     for (const badFreq of [
       {},
@@ -397,9 +460,21 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
       [new Date()],
       { table: "sales", column: "category", conditions: new Date() },
       { table: "sales", column: "category", filter: new Uint8Array([1]) },
+      { table: "sales", column: "category", conditions: sparseConds },
       symKeyObj,
       ownProtoObj,
+      ctorObj,
+      prototypeObj,
+      {
+        table: "sales",
+        column: "category",
+        conditions: cyclicObj,
+      },
       new CustomBox(),
+      Object.create({ table: "sales", column: "category" }),
+      new Error("boom"),
+      new URL("https://example.com"),
+      dirtySet,
       dirtyMap,
       [Symbol("bad")],
     ]) {
@@ -429,5 +504,22 @@ describe("Stats Tools Part 5 (Dual Schema & Preprocess Contract)", () => {
         unexpectedKey: 1,
       }).success,
     ).toBe(false);
+
+    // Shared (non-cyclic) DAG condition references remain valid
+    const sharedCond = { column: "id", operator: "=", value: 1 };
+    expect(
+      SummaryStatsValidationSchema.safeParse({
+        table: "sales",
+        columns: ["price"],
+        conditions: [sharedCond, sharedCond],
+      }).success,
+    ).toBe(true);
+    expect(
+      FrequencyValidationSchema.safeParse({
+        table: "sales",
+        column: "category",
+        conditions: [sharedCond, sharedCond],
+      }).success,
+    ).toBe(true);
   });
 });

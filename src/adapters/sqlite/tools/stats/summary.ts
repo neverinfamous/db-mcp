@@ -35,11 +35,12 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     annotations: readOnly("Summary Stats"),
     handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
         const resolvedTarget = await resolveSummaryTargetAndColumns(
           adapter,
           params,
-          context.isCodeMode === true,
+          isCodeMode,
         );
         const {
           input,
@@ -56,6 +57,7 @@ export function createSummaryStatsTool(adapter: SqliteAdapter): ToolDefinition {
           tableName,
           tableCheck.table,
           input,
+          isCodeMode,
         );
 
         if (resolvedCols.length === 0) {

@@ -249,7 +249,12 @@ export async function resolveSummaryTargetAndColumns(
     );
     const validatedCols =
       explicitColsToValidate.length > 0
-        ? await validateColumnsExist(adapter, tableName, explicitColsToValidate)
+        ? await validateColumnsExist(
+            adapter,
+            tableName,
+            explicitColsToValidate,
+            isCodeMode,
+          )
         : [];
     const seenWildcardCols = new Set<string>(
       validatedCols.map((c) => c.toLowerCase()),

@@ -684,6 +684,26 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
     expect(isRecord(cmFreqSwap) && cmFreqSwap["success"]).toBe(true);
 
     const dirtyArr = Object.assign(["price"], { extra: true });
+    const dirtySet = Object.assign(new Set(["products"]), { extra: true });
+    const dirtyMap = Object.assign(
+      new Map([
+        ["table", "products"],
+        ["column", "category"],
+      ]),
+      { extra: true },
+    );
+    const sparseConds: unknown[] = [];
+    sparseConds[1] = { column: "id", operator: "=", value: 1 };
+    const cyclicSum: Record<string, unknown> = {
+      table: "products",
+      columns: ["price"],
+    };
+    cyclicSum["conditions"] = cyclicSum;
+    const cyclicFreq: Record<string, unknown> = {
+      table: "products",
+      column: "category",
+    };
+    cyclicFreq["conditions"] = cyclicFreq;
     const ownProtoSum: Record<string, unknown> = {
       table: "products",
       columns: ["price"],
@@ -705,8 +725,17 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
 
     for (const dirty of [
       new Date(),
+      Object.create({ table: "products", columns: ["price"] }),
+      new Error("boom"),
+      new URL("https://example.com"),
+      dirtySet,
+      dirtyMap,
       { table: "products", columns: dirtyArr },
+      { table: "products", columns: ["price"], conditions: sparseConds },
+      cyclicSum,
       ownProtoSum,
+      { table: "products", columns: ["price"], constructor: "polluted" },
+      { table: "products", columns: ["price"], prototype: "polluted" },
       { table: "products", columns: ["price"], [Symbol("k")]: 1 },
     ]) {
       const directErr = await directTools.get("sqlite_stats_summary")?.(dirty);
@@ -728,7 +757,16 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
     for (const dirty of [
       new Date(),
       /regex/,
+      Object.create({ table: "products", column: "category" }),
+      new Error("boom"),
+      new URL("https://example.com"),
+      dirtySet,
+      dirtyMap,
+      { table: "products", column: "category", conditions: sparseConds },
+      cyclicFreq,
       ownProtoFreq,
+      { table: "products", column: "category", constructor: "polluted" },
+      { table: "products", column: "category", prototype: "polluted" },
       { table: "products", column: "category", [Symbol("k")]: 1 },
     ]) {
       const directErr = await directTools.get("sqlite_stats_frequency")?.(
@@ -748,6 +786,9 @@ describe("Stats Tools Part 5 (Summary & Frequency MCP Transport)", () => {
         isRecord(cmErr) ? String(cmErr["error"] ?? "") : "",
       ).not.toContain("received symbol");
     }
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
   });
 });
 
@@ -858,6 +899,233 @@ describe.each<BackendKind>(["native", "wasm"])(
         });
         expect(gatedReject["success"]).toBe(false);
         expect(gatedReject["code"]).toBe("VALIDATION_ERROR");
+
+        // Empty table, all-NULL, zero-variance/ties, Infinity/-Infinity/-0/1e308/INT64 bounds,
+        // reserved keywords, embedded quotes, dotted identifiers, attached DB, and swapped-schema/null gating
+        await adapter.executeWriteQuery(
+          "CREATE TABLE empty_p5 (id INTEGER PRIMARY KEY, score REAL, label TEXT)",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE TABLE all_null_p5 (id INTEGER PRIMARY KEY, score REAL)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO all_null_p5 VALUES (1, NULL), (2, NULL)",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE TABLE extreme_p5 (id INTEGER PRIMARY KEY, val REAL, big INTEGER, huge REAL)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO extreme_p5 VALUES (1, -0.0, 9007199254740991, 1e308), (2, 1e999, 9223372036854775807, 1e308), (3, -1e999, -9223372036854775808, NULL), (4, 5.0, 9007199254740992, NULL), (5, 5.0, -9007199254740992, NULL), (6, NULL, NULL, NULL)",
+        );
+        await adapter.executeWriteQuery(
+          'CREATE TABLE "order" ("select" TEXT, "weird "" col" INTEGER)',
+        );
+        await adapter.executeWriteQuery(
+          'INSERT INTO "order" VALUES (\'b\', 10), (\'a\', 20), (\'a\', 30)',
+        );
+        await adapter.executeWriteQuery(
+          'CREATE TABLE "dot.p5" ("my.col" REAL, label TEXT)',
+        );
+        await adapter.executeWriteQuery(
+          'INSERT INTO "dot.p5" VALUES (1.5, \'x\'), (3.5, \'y\')',
+        );
+        await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_p5_e2e");
+        await adapter.executeWriteQuery(
+          "CREATE TABLE aux_p5_e2e.readings (id INTEGER PRIMARY KEY, val REAL)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO aux_p5_e2e.readings VALUES (1, 10.0), (2, 30.0)",
+        );
+
+        const emptySum = await callMcp("sqlite_stats_summary", {
+          table: "empty_p5",
+          columns: ["score", "label"],
+        });
+        expect(emptySum).toEqual({
+          success: true,
+          table: "empty_p5",
+          summaries: [
+            { column: "score", count: 0, avg: null, min: null, max: null },
+            { column: "label", error: "Not numeric" },
+          ],
+        });
+        const emptyFreq = await callMcp("sqlite_stats_frequency", {
+          table: "empty_p5",
+          column: "score",
+          limit: 5,
+        });
+        expect(emptyFreq).toEqual({
+          success: true,
+          column: "score",
+          distinctValues: 0,
+          distribution: [],
+        });
+
+        const allNullSum = await callMcp("sqlite_stats_summary", {
+          table: "all_null_p5",
+          columns: ["score"],
+        });
+        expect(allNullSum).toEqual({
+          success: true,
+          table: "all_null_p5",
+          summaries: [
+            { column: "score", count: 0, avg: null, min: null, max: null },
+          ],
+        });
+        const allNullFreq = await callMcp("sqlite_stats_frequency", {
+          table: "all_null_p5",
+          column: "score",
+          limit: 5,
+        });
+        expect(allNullFreq).toEqual({
+          success: true,
+          column: "score",
+          distinctValues: 1,
+          distribution: [{ value: null, frequency: 2 }],
+        });
+
+        const extSum = await callMcp("sqlite_stats_summary", {
+          table: "extreme_p5",
+          columns: ["val", "big", "huge"],
+        });
+        expect(extSum["success"]).toBe(true);
+        const extSummaries = Array.isArray(extSum["summaries"])
+          ? extSum["summaries"]
+          : [];
+        expect(extSummaries).toHaveLength(3);
+        expect(extSummaries[0]).toMatchObject({
+          column: "val",
+          count: 3,
+          min: 0,
+          max: 5,
+        });
+        expect(
+          Object.is(
+            isRecord(extSummaries[0]) ? extSummaries[0]["min"] : -0,
+            -0,
+          ),
+        ).toBe(false);
+        expect(extSummaries[1]).toMatchObject({
+          column: "big",
+          count: 5,
+          min: "-9223372036854775808",
+          max: "9223372036854775807",
+        });
+        expect(extSummaries[2]).toEqual({
+          column: "huge",
+          count: 2,
+          avg: 1e308,
+          min: 1e308,
+          max: 1e308,
+        });
+
+        const extFreq = await callMcp("sqlite_stats_frequency", {
+          table: "extreme_p5",
+          column: "val",
+          limit: 10,
+        });
+        expect(extFreq["success"]).toBe(true);
+        expect(extFreq["distinctValues"]).toBe(5);
+        const extDist = Array.isArray(extFreq["distribution"])
+          ? extFreq["distribution"]
+          : [];
+        expect(extDist[0]).toEqual({ value: 5, frequency: 2 });
+        const distValues = new Set(
+          extDist.map((d) => (isRecord(d) ? d["value"] : undefined)),
+        );
+        expect(distValues).toEqual(
+          new Set([5, 0, "Infinity", "-Infinity", null]),
+        );
+
+        const kwSum = await callMcp("sqlite_stats_summary", {
+          table: "order",
+          columns: ["rowid", "select", 'weird " col'],
+        });
+        expect(kwSum).toEqual({
+          success: true,
+          table: "order",
+          summaries: [
+            { column: "rowid", count: 3, avg: 2, min: 1, max: 3 },
+            { column: "select", error: "Not numeric" },
+            { column: 'weird " col', count: 3, avg: 20, min: 10, max: 30 },
+          ],
+        });
+        const kwFreq = await callMcp("sqlite_stats_frequency", {
+          table: "order",
+          column: "select",
+          limit: 5,
+        });
+        expect(kwFreq).toEqual({
+          success: true,
+          column: "select",
+          distinctValues: 2,
+          distribution: [
+            { value: "a", frequency: 2 },
+            { value: "b", frequency: 1 },
+          ],
+        });
+
+        const dotSum = await callMcp("sqlite_stats_summary", {
+          columns: ["dot.p5.my.col"],
+        });
+        expect(dotSum).toEqual({
+          success: true,
+          table: "dot.p5",
+          summaries: [{ column: "my.col", count: 2, avg: 2.5, min: 1.5, max: 3.5 }],
+        });
+        const dotFreq = await callMcp("sqlite_stats_frequency", {
+          column: "dot.p5.my.col",
+          limit: 5,
+        });
+        expect(dotFreq["success"]).toBe(true);
+        expect(dotFreq["column"]).toBe("my.col");
+        expect(dotFreq["distinctValues"]).toBe(2);
+
+        const auxSum = await callMcp("sqlite_stats_summary", {
+          schema: "aux_p5_e2e",
+          table: "readings",
+          columns: ["val"],
+        });
+        expect(auxSum).toEqual({
+          success: true,
+          table: "aux_p5_e2e.readings",
+          summaries: [{ column: "val", count: 2, avg: 20, min: 10, max: 30 }],
+        });
+
+        const swappedDirectSum = await callMcp("sqlite_stats_summary", {
+          table: "items.main",
+          columns: ["price"],
+        });
+        expect(swappedDirectSum["success"]).toBe(false);
+        expect(swappedDirectSum["code"]).toBe("TABLE_NOT_FOUND");
+        const swappedDirectFreq = await callMcp("sqlite_stats_frequency", {
+          table: "items.main",
+          column: "category",
+        });
+        expect(swappedDirectFreq["success"]).toBe(false);
+        expect(swappedDirectFreq["code"]).toBe("TABLE_NOT_FOUND");
+
+        const handlerCtx: RequestContext = {
+          timestamp: new Date(),
+          requestId: `e2e-direct-${backend}`,
+        };
+        for (const def of adapter.getToolDefinitions()) {
+          if (
+            def.name === "sqlite_stats_summary" ||
+            def.name === "sqlite_stats_frequency"
+          ) {
+            for (const rawBad of [null, undefined]) {
+              const res = await def.handler(rawBad, handlerCtx);
+              expect(isRecord(res) && res["success"]).toBe(false);
+              expect(isRecord(res) ? res["code"] : "").toBe(
+                "VALIDATION_ERROR",
+              );
+              expect(
+                isRecord(res) ? String(res["error"] ?? "") : "",
+              ).not.toContain("received symbol");
+            }
+          }
+        }
 
         const api = createSqliteApi(adapter.getToolDefinitions(), {
           timestamp: new Date(),

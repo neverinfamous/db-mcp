@@ -148,11 +148,12 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
     requiredScopes: ["read"],
     annotations: readOnly("Frequency"),
     handler: async (params: unknown, context: RequestContext) => {
+      const isCodeMode = context.isCodeMode === true;
       try {
         const resolved = await resolveTopNDistinctInputAndTarget(
           adapter,
           params,
-          context.isCodeMode === true,
+          isCodeMode,
           {
             methodName: "statsFrequency",
             limitKey: "limit",
@@ -174,6 +175,7 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           tableName,
           columnName,
+          isCodeMode,
         );
 
         const table = formatStatTable(tableName, tableCheck);
@@ -188,6 +190,7 @@ export function createFrequencyTool(adapter: SqliteAdapter): ToolDefinition {
             tableName,
             tableCheck.table,
             input,
+            isCodeMode,
           );
         let whereSqlStr = "";
         if (whereSql !== "") {

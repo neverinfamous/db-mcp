@@ -261,9 +261,10 @@ export function preprocessSummaryCodeModeInput(raw: unknown): unknown {
   for (const key of Object.keys(preObj)) {
     if (!SUMMARY_NON_SCALAR_KEYS.has(key)) {
       const unwrappedField = unwrapSingleStatsValue(preObj[key]);
-      preObj[key] = hasDeepDirtyStatsValue(unwrappedField, true)
-        ? INVALID_STATS_INPUT
-        : unwrappedField;
+      if (hasDeepDirtyStatsValue(unwrappedField, true)) {
+        return INVALID_STATS_INPUT;
+      }
+      preObj[key] = unwrappedField;
     }
   }
 
