@@ -8,10 +8,7 @@
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { asSqliteAdapter } from "../../adapter-capabilities.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import {
-  extractDirectRowNumberDottedContext,
-  preprocessWindowRowNumberDirectParams,
-} from "../../../sqlite/schemas/stats/window-row-number-direct-preprocess.js";
+import { preprocessWindowRowNumberDirectBase } from "../../../sqlite/schemas/stats/window-row-number-direct-preprocess.js";
 import type { WindowRowNumberInput } from "../../../sqlite/schemas/stats/window-row-number.js";
 import {
   resolveDottedWithOptionalSchema,
@@ -47,41 +44,38 @@ async function prepareDirectNativeRowNumberCandidate(
   params: unknown,
 ): Promise<WindowRowNumberInput> {
   let candidateParams: unknown = params;
-
-  const { hasTable, schemaHint, dottedOrderBy } =
-    extractDirectRowNumberDottedContext(params);
+  const directPre = preprocessWindowRowNumberDirectBase(params);
 
   if (
-    !hasTable &&
-    dottedOrderBy !== undefined &&
-    !dottedOrderBy.includes(",")
+    isRecord(directPre) &&
+    directPre["table"] === undefined &&
+    typeof directPre["orderBy"] === "string" &&
+    directPre["orderBy"].includes(".") &&
+    !directPre["orderBy"].includes(",")
   ) {
-    const directPre = preprocessWindowRowNumberDirectParams(params);
-    if (isRecord(directPre)) {
-      const trimmed = dottedOrderBy.trim();
-      const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-      const directOrderStr =
-        typeof directPre["orderBy"] === "string"
-          ? directPre["orderBy"].trim()
-          : "";
-      const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
-      const modSuffix = modMatch?.[1] ?? directModSuffix;
-      const baseRef = modMatch
-        ? trimmed.slice(0, modMatch.index).trim()
-        : trimmed;
-      const split = await resolveDottedWithOptionalSchema(
-        asSqliteAdapter(adapter),
-        baseRef,
-        schemaHint,
-        false,
-      );
-      if (split !== null) {
-        candidateParams = {
-          ...directPre,
-          table: split.table,
-          orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
-        };
-      }
+    const trimmed = directPre["orderBy"].trim();
+    const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
+    const modSuffix = modMatch?.[1];
+    const baseRef = modMatch
+      ? trimmed.slice(0, modMatch.index).trim()
+      : trimmed;
+    const schemaHint =
+      typeof directPre["schema"] === "string" &&
+      directPre["schema"].trim() !== ""
+        ? directPre["schema"]
+        : undefined;
+    const split = await resolveDottedWithOptionalSchema(
+      asSqliteAdapter(adapter),
+      baseRef,
+      schemaHint,
+      false,
+    );
+    if (split !== null) {
+      candidateParams = {
+        ...directPre,
+        table: split.table,
+        orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
+      };
     }
   }
 
@@ -167,6 +161,7 @@ export async function resolveNativeRowNumberTarget(
       adapter,
       effectiveTable,
       effectiveOrderBy,
+      isCodeMode,
     );
   } catch (orderErr: unknown) {
     if (!isCodeMode) {
@@ -193,6 +188,7 @@ export async function resolveNativeRowNumberTarget(
         adapter,
         effectiveTable,
         effectivePartitionBy,
+        isCodeMode,
       );
     } catch (partErr: unknown) {
       if (!isCodeMode) {

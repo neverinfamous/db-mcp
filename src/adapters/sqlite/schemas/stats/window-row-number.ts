@@ -13,7 +13,10 @@
  */
 
 import { z } from "zod";
-import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import {
+  buildValidatedPreprocessSchema,
+  isBlankIdentifierValue,
+} from "../../../../utils/zod-helpers.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
   INVALID_STATS_INPUT,
@@ -33,6 +36,7 @@ import {
   DirectRowNumberOffsetInt,
   DirectRowNumberSelectColsSchema,
   DirectWindowDirectionSchema,
+  preprocessWindowRowNumberDirectBase,
   preprocessWindowRowNumberDirectParams,
 } from "./window-row-number-direct-preprocess.js";
 import {
@@ -49,6 +53,7 @@ export {
   WINDOW_ROW_NUMBER_ALIAS_MAP,
   WINDOW_ROW_NUMBER_SNAKE_ALIAS_MAP,
   coerceWindowClauseField,
+  preprocessWindowRowNumberDirectBase,
   preprocessWindowRowNumberDirectParams,
   preprocessWindowRowNumberInput,
   preprocessWindowRowNumberInput as preprocessWindowRowNumberCodeModeInput,
@@ -137,30 +142,67 @@ export const WindowRowNumberSchema = z
   })
   .strict();
 
+const DirectWindowIdentifierSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((v) => !isBlankIdentifierValue(v), "Identifier cannot be blank");
+
+const DIRECT_SELECT_COL_ALIAS_KEYS = [
+  "columns",
+  "includeColumns",
+  "select",
+  "returnColumns",
+  "cols",
+  "fields",
+  "columnNames",
+  "selectColumn",
+] as const;
+
 export const WindowRowNumberDirectPostPreprocessSchema =
   WindowRowNumberSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    orderBy: z
-      .string()
-      .trim()
-      .min(1)
-      .describe("Column(s) to order by (determines sequential row_number)"),
+    table: DirectWindowIdentifierSchema.describe("Table name"),
+    orderBy: DirectWindowIdentifierSchema.describe(
+      "Column(s) to order by (determines sequential row_number)",
+    ),
     direction: DirectWindowDirectionSchema.describe(
       "Optional sort direction modifier (e.g., 'ASC', 'DESC', 'NULLS FIRST')",
     ),
     partitionBy: z
       .preprocess(
         statsDirectNullToUndefined,
-        z.string().trim().min(1).optional(),
+        DirectWindowIdentifierSchema.optional(),
       )
       .describe("Optional column(s) to partition row numbering by"),
+    selectColumns: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.array(DirectWindowIdentifierSchema).min(1).optional(),
+      )
+      .describe(
+        "Columns to include in result (default: up to 10 non-long-content columns)",
+      ),
     limit: z
       .preprocess(
         statsDirectNullToUndefined,
         z.number().int().min(1).max(1000).optional().default(20),
       )
       .describe("Maximum rows to return (1-1000, default: 20)"),
-  }).strict();
+  })
+    .strict()
+    .superRefine((data, ctx) => {
+      const rec = data as Record<string, unknown>;
+      for (const aliasKey of DIRECT_SELECT_COL_ALIAS_KEYS) {
+        const val = rec[aliasKey];
+        if (Array.isArray(val) && val.some((c) => isBlankIdentifierValue(c))) {
+          ctx.addIssue({
+            code: "custom",
+            path: [aliasKey],
+            message: "Column name cannot be blank",
+          });
+        }
+      }
+    });
 
 /** Direct MCP handler validation schema for `sqlite_window_row_number` / `sqlite_stats_windowRowNumber`. */
 export const WindowRowNumberValidationSchema = buildValidatedPreprocessSchema(

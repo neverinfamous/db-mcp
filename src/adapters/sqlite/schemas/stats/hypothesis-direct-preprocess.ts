@@ -139,7 +139,7 @@ const HYPOTHESIS_DIRECT_NULLABLE_FIELDS = [
 ] as const;
 
 const isBlankDirectString = (v: unknown): boolean =>
-  typeof v === "string" && v.trim() === "";
+  typeof v === "string" && unquoteIdentifier(v.trim()).trim() === "";
 
 function stripBlankHypothesisAliases(obj: Record<string, unknown>): void {
   stripBlankGroup(obj, "table", ["tableName", "tbl", "name"]);
@@ -199,62 +199,12 @@ export const DirectHypothesisColumnsTupleSchema = z.preprocess(
 );
 
 /**
- * Extract omitted-table dotted column hints for Direct MCP `sqlite_stats_hypothesis`.
+ * Normalize clean Direct MCP `sqlite_stats_hypothesis` inputs (dirty-input
+ * guards, null deletion, blank-alias stripping, alias mapping without blank
+ * canonical overrides, 2-column tuple unpacking, and WHERE polymorphism)
+ * without prematurely splitting dotted column strings at the last dot.
  */
-export function extractDirectHypothesisDottedContext(raw: unknown): {
-  hasTable: boolean;
-  schemaHint: string | undefined;
-  dottedCol: string | undefined;
-  dottedCol2: string | undefined;
-  dottedGroupCol: string | undefined;
-} {
-  if (!isPlainZeroArgObject(raw) || !isRecord(raw)) {
-    return {
-      hasTable: false,
-      schemaHint: undefined,
-      dottedCol: undefined,
-      dottedCol2: undefined,
-      dottedGroupCol: undefined,
-    };
-  }
-  const hasTable = DIRECT_HYPOTHESIS_TABLE_KEYS.some(
-    (k) => raw[k] !== undefined && raw[k] !== null,
-  );
-  const pickString = (keys: readonly string[]): string | undefined => {
-    for (const k of keys) {
-      const v = raw[k];
-      if (typeof v === "string" && v.trim() !== "") return v;
-    }
-    return undefined;
-  };
-  let col = pickString(DIRECT_HYPOTHESIS_COL_KEYS);
-  let col2 = pickString(DIRECT_HYPOTHESIS_COL2_KEYS);
-  let groupCol = pickString(DIRECT_HYPOTHESIS_GROUP_KEYS);
-  const rawCols = raw["columns"] ?? raw["cols"];
-  if (Array.isArray(rawCols) && rawCols.length === 2) {
-    if (col === undefined && typeof rawCols[0] === "string" && rawCols[0].trim() !== "") {
-      col = rawCols[0];
-    }
-    if (col2 === undefined && typeof rawCols[1] === "string" && rawCols[1].trim() !== "") {
-      col2 = rawCols[1];
-    }
-    if (groupCol === undefined && typeof rawCols[1] === "string" && rawCols[1].trim() !== "") {
-      groupCol = rawCols[1];
-    }
-  }
-  return {
-    hasTable,
-    schemaHint: pickString(DIRECT_HYPOTHESIS_SCHEMA_KEYS),
-    dottedCol: col?.includes(".") === true ? col : undefined,
-    dottedCol2: col2?.includes(".") === true ? col2 : undefined,
-    dottedGroupCol: groupCol?.includes(".") === true ? groupCol : undefined,
-  };
-}
-
-/**
- * Strict Direct MCP preprocessor for `sqlite_stats_hypothesis`.
- */
-export function preprocessHypothesisDirectParams(raw: unknown): unknown {
+export function preprocessHypothesisDirectBase(raw: unknown): unknown {
   if (
     !isPlainZeroArgObject(raw) ||
     !isRecord(raw) ||
@@ -314,6 +264,18 @@ export function preprocessHypothesisDirectParams(raw: unknown): unknown {
 
   if (typeof obj["expectedMean"] === "number" && Object.is(obj["expectedMean"], -0)) {
     obj["expectedMean"] = 0;
+  }
+
+  return obj;
+}
+
+/**
+ * Strict Direct MCP preprocessor for `sqlite_stats_hypothesis`.
+ */
+export function preprocessHypothesisDirectParams(raw: unknown): unknown {
+  const obj = preprocessHypothesisDirectBase(raw);
+  if (!isRecord(obj)) {
+    return obj;
   }
 
   // Derive table from qualified `table.column` ONLY when `table` was genuinely omitted.

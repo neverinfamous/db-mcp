@@ -8,6 +8,10 @@ import { ValidationError } from "../../../../utils/errors/index.js";
 import { quoteTableColumn } from "../../../sqlite/tools/core/convenience.js";
 import { extractBareColumnName } from "../../../sqlite/tools/stats/helpers.js";
 import {
+  tryResolveSingleOrderByColumn,
+  tryResolveSinglePartitionByColumn,
+} from "../../../sqlite/tools/stats/window/single-column-clause.js";
+import {
   ROWID_ALIASES,
   validateColumnInTable,
   validateWindowTableExists,
@@ -24,7 +28,13 @@ export async function validateOrderByColumns(
   adapter: NativeSqliteAdapter,
   table: string,
   orderBy: string,
+  allowSwappedSchema = true,
 ): Promise<string> {
+  const directSingle = await tryResolveSingleOrderByColumn(orderBy, (col) =>
+    validateColumnInTable(adapter, table, col, allowSwappedSchema),
+  );
+  if (directSingle !== null) return directSingle;
+
   const masked = orderBy.replace(
     /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
     "col",
@@ -106,7 +116,12 @@ export async function validateOrderByColumns(
           );
         }
         try {
-          await validateColumnInTable(adapter, table, multiWordCandidate);
+          await validateColumnInTable(
+            adapter,
+            table,
+            multiWordCandidate,
+            allowSwappedSchema,
+          );
           colCandidate = multiWordCandidate;
           restTokens = suffix;
           break;
@@ -143,7 +158,12 @@ export async function validateOrderByColumns(
       }
     }
 
-    const resolvedCol = await validateColumnInTable(adapter, table, colCandidate);
+    const resolvedCol = await validateColumnInTable(
+      adapter,
+      table,
+      colCandidate,
+      allowSwappedSchema,
+    );
     const quotedCol = quoteSingleIdentifier(resolvedCol);
     sanitizedParts.push(
       restTokens.length > 0 ? `${quotedCol} ${restTokens.join(" ")}` : quotedCol,
@@ -167,7 +187,14 @@ export async function validatePartitionByColumns(
   adapter: NativeSqliteAdapter,
   table: string,
   partitionBy: string,
+  allowSwappedSchema = true,
 ): Promise<string> {
+  const directSingle = await tryResolveSinglePartitionByColumn(
+    partitionBy,
+    (col) => validateColumnInTable(adapter, table, col, allowSwappedSchema),
+  );
+  if (directSingle !== null) return directSingle;
+
   const masked = partitionBy.replace(
     /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
     "col",
@@ -221,7 +248,12 @@ export async function validatePartitionByColumns(
       );
     }
 
-    const resolvedCol = await validateColumnInTable(adapter, table, col);
+    const resolvedCol = await validateColumnInTable(
+      adapter,
+      table,
+      col,
+      allowSwappedSchema,
+    );
     sanitizedCols.push(quoteSingleIdentifier(resolvedCol));
   }
 
@@ -236,9 +268,14 @@ export async function resolveSelectColumns(
   table: string,
   selectColumns: string[] | undefined,
   rankCol?: string,
-  options?: { includeProjectedColumns?: boolean },
+  options?: { includeProjectedColumns?: boolean; allowSwappedSchema?: boolean },
 ): Promise<{ columnList: string; hint?: string; projectedColumns?: string[] }> {
-  const tableCheck = await validateWindowTableExists(adapter, table);
+  const allowSwapped = options?.allowSwappedSchema ?? true;
+  const tableCheck = await validateWindowTableExists(
+    adapter,
+    table,
+    allowSwapped,
+  );
   const resolvedTable = tableCheck.table;
   const resolvedSchema = tableCheck.schema ?? null;
 
@@ -271,7 +308,12 @@ export async function resolveSelectColumns(
         }
         continue;
       }
-      const resolvedCol = await validateColumnInTable(adapter, table, trimmed);
+      const resolvedCol = await validateColumnInTable(
+        adapter,
+        table,
+        trimmed,
+        allowSwapped,
+      );
       const lowerCol = resolvedCol.toLowerCase();
       if (seenCols.has(lowerCol)) continue;
       addProjectedCol(resolvedCol);

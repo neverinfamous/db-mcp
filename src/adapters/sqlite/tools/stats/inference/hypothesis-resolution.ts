@@ -12,11 +12,8 @@ import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { unquoteIdentifier } from "../../../../../utils/index.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
 import {
-  extractDirectHypothesisDottedContext,
-  preprocessHypothesisDirectParams,
-} from "../../../schemas/stats/hypothesis-direct-preprocess.js";
-import {
   HypothesisValidationSchema,
+  preprocessHypothesisDirectBase,
   type HypothesisInput,
 } from "../../../schemas/stats.js";
 import {
@@ -50,21 +47,41 @@ const matchesResolvedTable = (
   return prefix === target ? val.slice(dotIdx + 1) : undefined;
 };
 
+const normTableName = (t: string): string =>
+  unquoteIdentifier(t.trim()).trim().toLowerCase();
+
 async function prepareDirectHypothesisCandidate(
   adapter: SqliteAdapter,
   params: unknown,
 ): Promise<{ input: HypothesisInput; rawExpectedMeanInput: unknown }> {
-  const directPre = preprocessHypothesisDirectParams(params);
+  const directPre = preprocessHypothesisDirectBase(params);
   const rawExpectedMeanInput = isRecord(directPre)
     ? directPre["expectedMean"]
     : undefined;
   let candidateParams: unknown = params;
 
-  const { hasTable, schemaHint, dottedCol, dottedCol2, dottedGroupCol } =
-    extractDirectHypothesisDottedContext(params);
+  if (isRecord(directPre) && directPre["table"] === undefined) {
+    const schemaHint =
+      typeof directPre["schema"] === "string" &&
+      directPre["schema"].trim() !== ""
+        ? directPre["schema"]
+        : undefined;
+    const dottedCol =
+      typeof directPre["column"] === "string" &&
+      directPre["column"].includes(".")
+        ? directPre["column"]
+        : undefined;
+    const dottedCol2 =
+      typeof directPre["column2"] === "string" &&
+      directPre["column2"].includes(".")
+        ? directPre["column2"]
+        : undefined;
+    const dottedGroupCol =
+      typeof directPre["groupColumn"] === "string" &&
+      directPre["groupColumn"].includes(".")
+        ? directPre["groupColumn"]
+        : undefined;
 
-  if (!hasTable && isRecord(directPre)) {
-    const copy: Record<string, unknown> = { ...directPre };
     const firstDotted = dottedCol ?? dottedCol2 ?? dottedGroupCol;
     if (firstDotted !== undefined) {
       const split = await resolveDottedWithOptionalSchema(
@@ -74,6 +91,7 @@ async function prepareDirectHypothesisCandidate(
         false,
       );
       if (split !== null) {
+        const copy: Record<string, unknown> = { ...directPre };
         copy["table"] = split.table;
         if (dottedCol !== undefined) {
           const splitCol1 = await resolveDottedWithOptionalSchema(
@@ -82,7 +100,10 @@ async function prepareDirectHypothesisCandidate(
             schemaHint,
             false,
           );
-          if (splitCol1 !== null && splitCol1.table === split.table) {
+          if (
+            splitCol1 !== null &&
+            normTableName(splitCol1.table) === normTableName(split.table)
+          ) {
             copy["column"] = splitCol1.column;
           }
         }
@@ -93,7 +114,10 @@ async function prepareDirectHypothesisCandidate(
             schemaHint,
             false,
           );
-          if (splitCol2 !== null && splitCol2.table === split.table) {
+          if (
+            splitCol2 !== null &&
+            normTableName(splitCol2.table) === normTableName(split.table)
+          ) {
             copy["column2"] = splitCol2.column;
           } else {
             const stripped = matchesResolvedTable(dottedCol2, split.table);
@@ -107,7 +131,10 @@ async function prepareDirectHypothesisCandidate(
             schemaHint,
             false,
           );
-          if (splitGrp !== null && splitGrp.table === split.table) {
+          if (
+            splitGrp !== null &&
+            normTableName(splitGrp.table) === normTableName(split.table)
+          ) {
             copy["groupColumn"] = splitGrp.column;
           } else {
             const stripped = matchesResolvedTable(dottedGroupCol, split.table);
@@ -227,6 +254,7 @@ export async function resolveHypothesisInputAndTarget(
     adapter,
     effectiveTable,
     colsToValidate,
+    isCodeMode,
   );
   const resolvedColumn = resolvedCols[0] ?? effectiveColumn;
   const resolvedColumn2 =

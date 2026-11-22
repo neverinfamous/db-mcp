@@ -261,7 +261,13 @@ export async function resolveOrderOnlyWindowClauses(
 
   let orderByExpr: string;
   try {
-    orderByExpr = await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table);
+    orderByExpr = await sanitizeOrderByExpr(
+      input.orderBy,
+      tableCheck.table,
+      adapter,
+      input.table,
+      isCodeMode,
+    );
   } catch (orderErr: unknown) {
     const canSwapOrder = isCodeMode && parseTableReference(input.table).schema === undefined;
     if (canSwapOrder && input.partitionBy !== undefined && input.partitionBy.trim() !== "") {
@@ -277,7 +283,13 @@ export async function resolveOrderOnlyWindowClauses(
       input.table = found.resolvedTable;
       input.orderBy = rawPart;
       input.partitionBy = undefined;
-      orderByExpr = await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table);
+      orderByExpr = await sanitizeOrderByExpr(
+        input.orderBy,
+        tableCheck.table,
+        adapter,
+        input.table,
+        isCodeMode,
+      );
     } else {
       throw orderErr;
     }
@@ -286,7 +298,13 @@ export async function resolveOrderOnlyWindowClauses(
   let partitionExpr = "";
   if (input.partitionBy) {
     try {
-      partitionExpr = await sanitizePartitionBy(input.partitionBy, tableCheck.table, adapter, input.table);
+      partitionExpr = await sanitizePartitionBy(
+        input.partitionBy,
+        tableCheck.table,
+        adapter,
+        input.table,
+        isCodeMode,
+      );
     } catch (partErr: unknown) {
       const cleanPartSchema = unquoteIdentifier(input.partitionBy.trim());
       const canSwapPart = isCodeMode && parseTableReference(input.table).schema === undefined;
@@ -297,7 +315,13 @@ export async function resolveOrderOnlyWindowClauses(
         tableCheck = check;
         input.table = swappedFromPartition;
         input.partitionBy = undefined;
-        orderByExpr = await sanitizeOrderByExpr(input.orderBy, tableCheck.table, adapter, input.table);
+        orderByExpr = await sanitizeOrderByExpr(
+          input.orderBy,
+          tableCheck.table,
+          adapter,
+          input.table,
+          isCodeMode,
+        );
       } else {
         throw partErr;
       }

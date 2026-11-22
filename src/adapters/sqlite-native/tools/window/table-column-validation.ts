@@ -236,8 +236,13 @@ export async function validateColumnInTable(
   adapter: NativeSqliteAdapter,
   table: string,
   column: string,
+  allowSwappedSchema = true,
 ): Promise<string> {
-  const tableCheck = await validateWindowTableExists(adapter, table);
+  const tableCheck = await validateWindowTableExists(
+    adapter,
+    table,
+    allowSwappedSchema,
+  );
   const resolvedTable = tableCheck.table;
   const resolvedSchema = tableCheck.schema ?? null;
 

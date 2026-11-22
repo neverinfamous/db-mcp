@@ -33,6 +33,35 @@ import {
 } from "../../../../src/adapters/sqlite-native/tools/window/schemas.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 
+function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      assertNoDefaultOrNullSchema(node[i], `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (!isRecord(node)) {
+    return;
+  }
+  expect(
+    "default" in node,
+    `Schema node at ${path} must not define a default`,
+  ).toBe(false);
+  expect(
+    node["type"] === "null",
+    `Schema node at ${path} must not allow null type`,
+  ).toBe(false);
+  if (Array.isArray(node["type"])) {
+    expect(
+      node["type"].includes("null"),
+      `Schema node at ${path} must not include null type`,
+    ).toBe(false);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    assertNoDefaultOrNullSchema(value, `${path}.${key}`);
+  }
+}
+
 describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
   it("should expose full MCP JSON Schema properties, descriptions, additionalProperties: false, and no default clobbering", () => {
     expect(HypothesisSchema._zod.def.type).toBe("object");
@@ -44,6 +73,7 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
     );
 
     const hypJson = z.toJSONSchema(HypothesisSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(hypJson);
     expect(hypJson.type).toBe("object");
     expect(hypJson.additionalProperties).toBe(false);
     expect(hypJson.required).toBeUndefined();
@@ -71,6 +101,7 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
     }
 
     const rnJson = z.toJSONSchema(WindowRowNumberSchema, { io: "input" });
+    assertNoDefaultOrNullSchema(rnJson);
     expect(rnJson.type).toBe("object");
     expect(rnJson.additionalProperties).toBe(false);
     expect(rnJson.required).toBeUndefined();
@@ -441,5 +472,230 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
         );
       }
     }
+  });
+
+  it("should reject blank canonical/alias overrides, dirty containers, prototype pollution keys, cycles, and top-level primitives in both modes", () => {
+    for (const blankHyp of [
+      { table: "   ", tableName: "sales", column: "price", testType: "ttest_one" },
+      { table: "sales", column: "   ", col: "price", testType: "ttest_one" },
+      { column: "   ", col: "sales.price", testType: "ttest_one" },
+      {
+        column: "   ",
+        columns: ["sales.price", "sales.quantity"],
+        testType: "ttest_two",
+      },
+      {
+        column2: "   ",
+        col2: "sales.quantity",
+        column: "price",
+        table: "sales",
+        testType: "ttest_two",
+      },
+      {
+        groupColumn: "   ",
+        groupBy: "sales.category",
+        column: "price",
+        table: "sales",
+        testType: "chi_square",
+      },
+      { table: "sales", column: "price", testType: "   ", test: "ttest_one" },
+      { table: "sales", column: '""', testType: "ttest_one" },
+      { table: "sales", columns: ['""', "price"], testType: "ttest_two" },
+      {
+        table: "sales",
+        column: "price",
+        column2: "quantity",
+        cols: ['""', "quantity"],
+        testType: "ttest_two",
+      },
+      { table: '""', column: "price", testType: "ttest_one" },
+    ]) {
+      expect(
+        HypothesisValidationSchema.safeParse(blankHyp).success,
+        `Expected HypothesisValidationSchema to reject ${JSON.stringify(blankHyp)}`,
+      ).toBe(false);
+    }
+
+    expect(
+      HypothesisValidationSchema.parse({
+        table: "sales",
+        column: "price",
+        testType: "ttest_one",
+        schema: "   ",
+        db: "main",
+      }).schema,
+    ).toBe("   ");
+
+    for (const blankRn of [
+      { table: "   ", tableName: "sales", orderBy: "price" },
+      { table: "sales", orderBy: "   ", col: "price" },
+      { orderBy: "   ", col: "sales.price" },
+      { orderBy: "   ", orderColumn: "sales.price", direction: "DESC" },
+      {
+        table: "sales",
+        orderBy: "price",
+        partitionBy: "   ",
+        groupBy: "category",
+      },
+      { table: "sales", orderBy: '""' },
+      { table: '""', orderBy: "price" },
+      { table: "sales", orderBy: "price", partitionBy: '""' },
+      { table: "sales", orderBy: "price", selectColumns: ['""'] },
+      {
+        table: "sales",
+        orderBy: "price",
+        selectColumns: ["id"],
+        cols: ['""'],
+      },
+    ]) {
+      expect(
+        WindowRowNumberValidationSchema.safeParse(blankRn).success,
+        `Expected WindowRowNumberValidationSchema to reject ${JSON.stringify(blankRn)}`,
+      ).toBe(false);
+    }
+
+    expect(
+      WindowRowNumberValidationSchema.parse({
+        table: "sales",
+        orderBy: "price",
+        schema: "   ",
+        db: "main",
+      }).schema,
+    ).toBe("   ");
+
+    const symKeyObj = {
+      table: "sales",
+      column: "price",
+      testType: "ttest_one",
+      orderBy: "price",
+      [Symbol("k")]: 1,
+    };
+    const ownProtoObj: Record<string, unknown> = {
+      table: "sales",
+      column: "price",
+      testType: "ttest_one",
+      orderBy: "price",
+    };
+    Object.defineProperty(ownProtoObj, "__proto__", {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+    });
+    class CustomBox {
+      table = "sales";
+      column = "price";
+      orderBy = "price";
+    }
+    const dirtyArr = Object.assign(["sales", "price"], { extra: true });
+    const dirtySet = Object.assign(new Set(["sales", "price"]), { extra: true });
+    const dirtyMap = Object.assign(
+      new Map<string, unknown>([
+        ["table", "sales"],
+        ["column", "price"],
+      ]),
+      { extra: true },
+    );
+    const sparseConds: unknown[] = [];
+    sparseConds[1] = { column: "id", operator: "=", value: 1 };
+    const sparseCols: unknown[] = [];
+    sparseCols[1] = "price";
+    const cyclicObj: Record<string, unknown> = {
+      table: "sales",
+      column: "price",
+      testType: "ttest_one",
+      orderBy: "price",
+    };
+    cyclicObj["conditions"] = cyclicObj;
+
+    const dirtyPayloads: unknown[] = [
+      null,
+      undefined,
+      123,
+      "sales",
+      new Error("boom"),
+      new URL("https://example.com"),
+      new CustomBox(),
+      Object.create({ table: "sales", column: "price", orderBy: "price" }),
+      dirtyArr,
+      dirtySet,
+      dirtyMap,
+      symKeyObj,
+      ownProtoObj,
+      {
+        table: "sales",
+        column: "price",
+        testType: "ttest_one",
+        orderBy: "price",
+        constructor: "polluted",
+      },
+      {
+        table: "sales",
+        column: "price",
+        testType: "ttest_one",
+        orderBy: "price",
+        prototype: "polluted",
+      },
+      {
+        table: "sales",
+        column: "price",
+        testType: "ttest_one",
+        orderBy: "price",
+        conditions: sparseConds,
+      },
+      {
+        table: "sales",
+        columns: sparseCols,
+        testType: "ttest_two",
+        orderBy: "price",
+        selectColumns: sparseCols,
+      },
+      cyclicObj,
+    ];
+
+    for (const bad of dirtyPayloads) {
+      for (const [label, schema] of [
+        ["HypothesisValidationSchema", HypothesisValidationSchema],
+        [
+          "HypothesisCodeModeValidationSchema",
+          HypothesisCodeModeValidationSchema,
+        ],
+        ["WindowRowNumberValidationSchema", WindowRowNumberValidationSchema],
+        [
+          "WindowRowNumberCodeModeValidationSchema",
+          WindowRowNumberCodeModeValidationSchema,
+        ],
+      ] as const) {
+        const res = schema.safeParse(bad);
+        expect(res.success, `${label} should reject dirty input`).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg, `${label} must not leak symbol`).not.toContain(
+            "received symbol",
+          );
+        }
+      }
+    }
+
+    // Shared non-cyclic DAG conditions remain valid
+    const sharedCond = { column: "id", operator: "=", value: 1 };
+    expect(
+      HypothesisValidationSchema.safeParse({
+        table: "sales",
+        column: "price",
+        testType: "ttest_one",
+        conditions: [sharedCond, sharedCond],
+      }).success,
+    ).toBe(true);
+    expect(
+      WindowRowNumberValidationSchema.safeParse({
+        table: "sales",
+        orderBy: "price",
+        conditions: [sharedCond, sharedCond],
+      }).success,
+    ).toBe(true);
+
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
+      undefined,
+    );
   });
 });

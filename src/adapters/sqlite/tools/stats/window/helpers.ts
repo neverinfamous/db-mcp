@@ -10,32 +10,32 @@ import {
   unquoteIdentifier,
 } from "../../../../../utils/index.js";
 import { ValidationError } from "../../../../../utils/errors/index.js";
+import {
+  pickSafeWindowAlias,
+  tryResolveSingleOrderByColumn,
+  tryResolveSinglePartitionByColumn,
+} from "./single-column-clause.js";
+
+export { pickSafeWindowAlias };
 
 export const VALID_ORDER_MODIFIERS =
   /^(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))$/;
 export const ROWID_ALIASES = new Set(["rowid", "_rowid_", "oid"]);
-
-export function pickSafeWindowAlias(
-  baseAlias: string,
-  projectedColumns?: string[],
-): string {
-  const usedLower = new Set(
-    (projectedColumns ?? []).map((c) => c.toLowerCase()),
-  );
-  let candidate = baseAlias;
-  let suffix = 2;
-  while (usedLower.has(candidate.toLowerCase())) {
-    candidate = `${baseAlias}${suffix++}`;
-  }
-  return candidate;
-}
 
 export async function sanitizePartitionBy(
   partitionBy: string,
   resolvedTableName?: string,
   adapter?: SqliteAdapter,
   table?: string,
+  allowSwappedSchema = true,
 ): Promise<string> {
+  if (adapter !== undefined && table !== undefined) {
+    const directSingle = await tryResolveSinglePartitionByColumn(
+      partitionBy,
+      (col) => validateColumnExists(adapter, table, col, allowSwappedSchema),
+    );
+    if (directSingle !== null) return directSingle;
+  }
   const masked = partitionBy.replace(
     /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
     "col",
@@ -77,14 +77,25 @@ export async function sanitizePartitionBy(
     }
     if (adapter !== undefined && table !== undefined) {
       try {
-        const resolvedCol = await validateColumnExists(adapter, table, col);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          table,
+          col,
+          allowSwappedSchema,
+        );
         sanitized.push(quoteSingleIdentifier(resolvedCol));
         continue;
       } catch (err: unknown) {
         if (columns.length === 1 && /^["'`[].*["'`\]]$/.test(col)) {
           const inner = unquoteIdentifier(col).trim();
           if (inner !== "" && inner !== col) {
-            return sanitizePartitionBy(inner, resolvedTableName, adapter, table);
+            return sanitizePartitionBy(
+              inner,
+              resolvedTableName,
+              adapter,
+              table,
+              allowSwappedSchema,
+            );
           }
         }
         throw err;
@@ -118,7 +129,14 @@ export async function sanitizeOrderByExpr(
   resolvedTableName?: string,
   adapter?: SqliteAdapter,
   table?: string,
+  allowSwappedSchema = true,
 ): Promise<string> {
+  if (adapter !== undefined && table !== undefined) {
+    const directSingle = await tryResolveSingleOrderByColumn(orderBy, (col) =>
+      validateColumnExists(adapter, table, col, allowSwappedSchema),
+    );
+    if (directSingle !== null) return directSingle;
+  }
   const masked = orderBy.replace(
     /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
     "col",
@@ -183,7 +201,12 @@ export async function sanitizeOrderByExpr(
           );
         }
         try {
-          await validateColumnExists(adapter, table, multiWordCandidate);
+          await validateColumnExists(
+            adapter,
+            table,
+            multiWordCandidate,
+            allowSwappedSchema,
+          );
           colCandidate = multiWordCandidate;
           restTokens = suffix;
           break;
@@ -225,6 +248,7 @@ export async function sanitizeOrderByExpr(
           adapter,
           table,
           colCandidate,
+          allowSwappedSchema,
         );
         sanitizedColName = quoteSingleIdentifier(resolvedCol);
       } catch (err: unknown) {
@@ -235,7 +259,13 @@ export async function sanitizeOrderByExpr(
         ) {
           const inner = unquoteIdentifier(colCandidate).trim();
           if (inner !== "" && inner !== colCandidate) {
-            return sanitizeOrderByExpr(inner, resolvedTableName, adapter, table);
+            return sanitizeOrderByExpr(
+              inner,
+              resolvedTableName,
+              adapter,
+              table,
+              allowSwappedSchema,
+            );
           }
         }
         throw err;
@@ -271,6 +301,7 @@ export async function getWindowColumnList(
   resolvedTableName?: string,
   rankCol?: string,
   resolvedSchema?: string,
+  allowSwappedSchema = true,
 ): Promise<{ columnList: string; hint?: string; projectedColumns?: string[] }> {
   let columnList: string;
   let hint: string | undefined;
@@ -311,7 +342,12 @@ export async function getWindowColumnList(
         continue;
       }
       if (resolvedTableName !== undefined) {
-        const resolvedCol = await validateColumnExists(adapter, table, trimmed);
+        const resolvedCol = await validateColumnExists(
+          adapter,
+          table,
+          trimmed,
+          allowSwappedSchema,
+        );
         const lowerCol = resolvedCol.toLowerCase();
         if (seenCols.has(lowerCol)) continue;
         addProjectedCol(resolvedCol);

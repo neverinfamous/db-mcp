@@ -26,14 +26,11 @@ import {
 import { isRecord } from "../../../../../utils/type-guards.js";
 import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-direct-preprocess.js";
 import {
-  extractDirectRowNumberDottedContext,
-  preprocessWindowRowNumberDirectParams,
-} from "../../../schemas/stats/window-row-number-direct-preprocess.js";
-import {
   WindowRowNumberCodeModePostPreprocessSchema,
   WindowRowNumberCodeModeValidationSchema,
   WindowRowNumberSchema,
   WindowRowNumberValidationSchema,
+  preprocessWindowRowNumberDirectBase,
   preprocessWindowRowNumberInput,
   preprocessWindowRowNumberPreSplit,
   splitRowNumberDottedRef,
@@ -140,43 +137,30 @@ export function createWindowRowNumberTool(
           input = WindowRowNumberCodeModePostPreprocessSchema.parse(expanded);
         } else {
           let candidateParams: unknown = params;
-          const { hasTable, schemaHint, dottedOrderBy } =
-            extractDirectRowNumberDottedContext(params);
-
+          const directPre = preprocessWindowRowNumberDirectBase(params);
           if (
-            !hasTable &&
-            dottedOrderBy !== undefined &&
-            !dottedOrderBy.includes(",")
+            isRecord(directPre) &&
+            directPre["table"] === undefined &&
+            typeof directPre["orderBy"] === "string" &&
+            directPre["orderBy"].includes(".") &&
+            !directPre["orderBy"].includes(",")
           ) {
-            const directPre = preprocessWindowRowNumberDirectParams(params);
-            if (isRecord(directPre)) {
-              const directOrderStr =
-                typeof directPre["orderBy"] === "string"
-                  ? directPre["orderBy"].trim()
-                  : "";
-              const directModMatch =
-                /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
-                  directOrderStr,
-                );
-              const hasExplicitMod =
-                /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i.test(
-                  dottedOrderBy.trim(),
-                );
-              const split = await splitOrderRefWithDb(
-                dottedOrderBy,
-                schemaHint,
-                false,
-              );
-              if (split !== null) {
-                candidateParams = {
-                  ...directPre,
-                  table: split.table,
-                  orderBy:
-                    !hasExplicitMod && directModMatch?.[1] !== undefined
-                      ? `${split.column} ${directModMatch[1]}`
-                      : split.column,
-                };
-              }
+            const schemaHint =
+              typeof directPre["schema"] === "string" &&
+              directPre["schema"].trim() !== ""
+                ? directPre["schema"]
+                : undefined;
+            const split = await splitOrderRefWithDb(
+              directPre["orderBy"],
+              schemaHint,
+              false,
+            );
+            if (split !== null) {
+              candidateParams = {
+                ...directPre,
+                table: split.table,
+                orderBy: split.column,
+              };
             }
           }
           input = WindowRowNumberValidationSchema.parse(candidateParams);
@@ -275,6 +259,7 @@ export function createWindowRowNumberTool(
             tableCheck.table,
             undefined,
             tableCheck.schema,
+            isCodeMode,
           );
 
         const internalAlias = pickSafeWindowAlias(
@@ -288,6 +273,7 @@ export function createWindowRowNumberTool(
           input.table,
           tableCheck.table,
           input,
+          isCodeMode,
         );
         if (whereSql !== "") {
           sql += ` WHERE ${whereSql}`;

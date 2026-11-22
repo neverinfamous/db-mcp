@@ -282,6 +282,7 @@ export {
   WindowRowNumberPostPreprocessSchema,
   WindowRowNumberValidationSchema,
   WindowRowNumberCodeModeValidationSchema,
+  preprocessWindowRowNumberDirectBase,
   preprocessWindowRowNumberDirectParams,
   preprocessWindowRowNumberInput,
   preprocessWindowRowNumberCodeModeInput,

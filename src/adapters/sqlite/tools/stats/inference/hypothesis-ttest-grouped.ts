@@ -28,6 +28,7 @@ export interface GroupedTwoSampleParams {
   whereSql: string;
   conditions: string;
   whereParams: unknown[];
+  isCodeMode?: boolean;
 }
 
 export async function runGroupedOrCrossAliasedTwoSampleTTest(
@@ -47,6 +48,7 @@ export async function runGroupedOrCrossAliasedTwoSampleTTest(
     whereSql,
     conditions,
     whereParams,
+    isCodeMode = true,
   } = params;
 
   const groupRowsRes = await adapter.executeReadQuery(
@@ -133,7 +135,12 @@ export async function runGroupedOrCrossAliasedTwoSampleTTest(
   if (distinctGroups.length > 2) {
     let isNumericGroupCol: boolean;
     try {
-      await validateNumericColumn(adapter, effectiveTable, resolvedGroup);
+      await validateNumericColumn(
+        adapter,
+        effectiveTable,
+        resolvedGroup,
+        isCodeMode,
+      );
       await assertGroupByDynamicNumericColumn(
         adapter,
         effectiveTable,

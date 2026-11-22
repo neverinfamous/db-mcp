@@ -3,7 +3,10 @@
  */
 
 import { z } from "zod";
-import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import {
+  buildValidatedPreprocessSchema,
+  isBlankIdentifierValue,
+} from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
@@ -24,6 +27,7 @@ import {
 import {
   DirectHypothesisNumberOptionalSchema,
   DirectHypothesisTestTypeOptionalSchema,
+  preprocessHypothesisDirectBase,
   preprocessHypothesisDirectParams,
 } from "./hypothesis-direct-preprocess.js";
 import {
@@ -35,6 +39,7 @@ import {
 } from "./hypothesis-preprocess.js";
 
 export {
+  preprocessHypothesisDirectBase,
   preprocessHypothesisDirectParams,
   preprocessHypothesisInput,
   preprocessHypothesisPreSplit,
@@ -169,23 +174,29 @@ function applyHypothesisColumnValidation(
     testType: "ttest_one" | "ttest_two" | "chi_square";
     column?: string | undefined;
     columns?: string[] | undefined;
+    cols?: string[] | undefined;
   },
   ctx: z.RefinementCtx,
 ): void {
-  if (data.columns !== undefined) {
-    if (data.testType === "ttest_one") {
-      ctx.addIssue({
-        code: "custom",
-        path: ["columns"],
-        message:
-          "The 'columns' tuple shorthand is only supported for 'ttest_two' and 'chi_square'; use 'column' for 'ttest_one'",
-      });
-    } else if (data.columns.length !== 2) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["columns"],
-        message: "'columns' must contain exactly 2 non-empty column names",
-      });
+  for (const [fieldName, arr] of [
+    ["columns", data.columns],
+    ["cols", data.cols],
+  ] as const) {
+    if (arr !== undefined) {
+      if (data.testType === "ttest_one") {
+        ctx.addIssue({
+          code: "custom",
+          path: [fieldName],
+          message:
+            "The 'columns' tuple shorthand is only supported for 'ttest_two' and 'chi_square'; use 'column' for 'ttest_one'",
+        });
+      } else if (arr.length !== 2) {
+        ctx.addIssue({
+          code: "custom",
+          path: [fieldName],
+          message: `'${fieldName}' must contain exactly 2 non-empty column names`,
+        });
+      }
     }
   }
   if (data.column === undefined && data.columns === undefined) {
@@ -197,30 +208,51 @@ function applyHypothesisColumnValidation(
   }
 }
 
+const DirectHypothesisIdentifierSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((v) => !isBlankIdentifierValue(v), "Identifier cannot be blank");
+
 export const HypothesisDirectPostPreprocessSchema = HypothesisSchema.extend({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: DirectHypothesisIdentifierSchema.describe("Table name"),
   testType: z
     .enum(["ttest_one", "ttest_two", "chi_square"])
     .describe("Test type: 'ttest_one', 'ttest_two', or 'chi_square'"),
   column: z
-    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .preprocess(
+      statsDirectNullToUndefined,
+      DirectHypothesisIdentifierSchema.optional(),
+    )
     .describe("Primary column for analysis"),
   column2: z
-    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .preprocess(
+      statsDirectNullToUndefined,
+      DirectHypothesisIdentifierSchema.optional(),
+    )
     .describe("Second numeric column for two-column ttest_two"),
   groupColumn: z
-    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .preprocess(
+      statsDirectNullToUndefined,
+      DirectHypothesisIdentifierSchema.optional(),
+    )
     .describe(
       "Grouping column for chi_square or 2-group independent ttest_two",
     ),
   columns: z
     .preprocess(
       statsDirectNullToUndefined,
-      z.array(z.string().trim().min(1)).optional(),
+      z.array(DirectHypothesisIdentifierSchema).optional(),
     )
     .describe(
       "Column tuple shorthand ([column1, column2] or [column, groupColumn])",
     ),
+  cols: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.array(DirectHypothesisIdentifierSchema).optional(),
+    )
+    .describe("Alias for columns"),
 })
   .strict()
   .superRefine(applyHypothesisColumnValidation)

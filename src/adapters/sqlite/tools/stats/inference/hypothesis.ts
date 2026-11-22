@@ -40,6 +40,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Hypothesis Testing"),
     handler: async (params: unknown, context: RequestContext) => {
       try {
+        const isCodeMode = context.isCodeMode === true;
         const {
           input,
           rawExpectedMeanInput,
@@ -54,7 +55,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
         } = await resolveHypothesisInputAndTarget(
           adapter,
           params,
-          context.isCodeMode === true,
+          isCodeMode,
         );
 
         const safeTable = formatStatTable(effectiveTable, tableCheck);
@@ -70,12 +71,18 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
 
         // Only validate numeric column for t-tests — chi-square operates on categorical data
         if (input.testType !== "chi_square") {
-          await validateNumericColumn(adapter, effectiveTable, resolvedColumn);
+          await validateNumericColumn(
+            adapter,
+            effectiveTable,
+            resolvedColumn,
+            isCodeMode,
+          );
           if (input.testType === "ttest_two" && resolvedColumn2 !== undefined) {
             await validateNumericColumn(
               adapter,
               effectiveTable,
               resolvedColumn2,
+              isCodeMode,
             );
           }
         }
@@ -85,6 +92,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
           effectiveTable,
           tableCheck.table,
           input,
+          isCodeMode,
         );
 
         const conditions = whereSql !== "" ? ` AND (${whereSql})` : "";
@@ -184,6 +192,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
               whereSql,
               conditions,
               whereParams,
+              isCodeMode,
             });
           }
 
