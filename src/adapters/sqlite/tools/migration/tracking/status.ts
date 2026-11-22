@@ -60,7 +60,7 @@ export function createMigrationStatusTool(
         }
 
         const latestResult = await adapter.executeReadQuery(
-          `SELECT version, applied_at FROM "main"."${MIGRATIONS_TABLE}" WHERE lower(trim(status)) IN ('applied', 'recorded') ORDER BY COALESCE(julianday(applied_at), -1) DESC, applied_at DESC, id DESC LIMIT 1`,
+          `SELECT version, applied_at FROM "main"."${MIGRATIONS_TABLE}" WHERE lower(trim(status, ' ' || char(9) || char(10) || char(13))) IN ('applied', 'recorded') ORDER BY COALESCE(julianday(applied_at), -1) DESC, applied_at DESC, id DESC LIMIT 1`,
         );
         const latest = latestResult.rows?.[0];
 

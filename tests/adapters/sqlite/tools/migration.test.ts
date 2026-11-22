@@ -216,10 +216,12 @@ describe("Migration Tools", () => {
 
       const nullInit = (await tools.get("sqlite_migration_init")?.(null)) as {
         success: boolean;
-        tableCreated: boolean;
+        code: string;
+        error?: string;
       };
-      expect(nullInit.success).toBe(true);
-      expect(nullInit.tableCreated).toBe(false);
+      expect(nullInit.success).toBe(false);
+      expect(nullInit.code).toBe("VALIDATION_ERROR");
+      expect(nullInit.error ?? "").not.toMatch(/received symbol/i);
 
       const badDirectInit = (await tools.get("sqlite_migration_init")?.({
         extra: true,
@@ -562,7 +564,8 @@ describe("Migration Tools", () => {
 
       // Direct vs Code Mode schemas and Code Mode Map/positional API parity
       expect(MigrationInitValidationSchema.parse(undefined)).toEqual({});
-      expect(MigrationInitValidationSchema.parse(null)).toEqual({});
+      expect(() => MigrationInitValidationSchema.parse(null)).toThrow();
+      expect(MigrationInitCodeModeValidationSchema.parse(null)).toEqual({});
       expect(() => MigrationInitValidationSchema.parse(new Date())).toThrow();
       expect(
         MigrationInitCodeModeValidationSchema.parse(new Map()),
@@ -878,6 +881,17 @@ describe("Migration Tools", () => {
           "compact" in historyJsonSchema.properties,
       ).toBe(true);
       expect(
+        (historyJsonSchema.properties?.["sourceSystem"] as {
+          type?: unknown;
+          minLength?: unknown;
+          maxLength?: unknown;
+        }),
+      ).toMatchObject({
+        type: "string",
+        minLength: 1,
+        maxLength: 50,
+      });
+      expect(
         (historyJsonSchema.properties?.["limit"] as { type?: unknown })?.type,
       ).toBe("integer");
       expect(
@@ -922,6 +936,17 @@ describe("Migration Tools", () => {
             "compact" in historyProps,
         ).toBe(true);
         expect(
+          (historyProps?.["sourceSystem"] as {
+            type?: unknown;
+            minLength?: unknown;
+            maxLength?: unknown;
+          }),
+        ).toMatchObject({
+          type: "string",
+          minLength: 1,
+          maxLength: 50,
+        });
+        expect(
           (historyProps?.["limit"] as { type?: unknown })?.type,
         ).toBe("integer");
         expect(
@@ -961,10 +986,12 @@ describe("Migration Tools", () => {
           offset: 0,
         });
 
-        // SDK Direct MCP strictly rejects aliases, string coercions, fuzzy statuses, and extra fields
+        // SDK Direct MCP strictly rejects aliases, string coercions, fuzzy statuses, blank sourceSystem, and extra fields
         for (const badSdkArgs of [
           { status: "rolledBack" },
           { status: "applied " },
+          { sourceSystem: "" },
+          { sourceSystem: "   " },
           { limit: "10" },
           { offset: "0" },
           { compact: "true" },
@@ -1008,14 +1035,36 @@ describe("Migration Tools", () => {
       expect(undefRes.success).toBe(true);
       expect(undefRes.total).toBe(1);
 
-      const nullRes = (await tools.get("sqlite_migration_history")?.(
+      const undefStatusRes = (await tools.get("sqlite_migration_status")?.(
+        undefined,
+      )) as {
+        success: boolean;
+        initialized: boolean;
+      };
+      expect(undefStatusRes.success).toBe(true);
+      expect(undefStatusRes.initialized).toBe(true);
+
+      const nullHistErr = (await tools.get("sqlite_migration_history")?.(
         null,
       )) as {
         success: boolean;
-        total: number;
+        code: string;
+        error?: string;
       };
-      expect(nullRes.success).toBe(true);
-      expect(nullRes.total).toBe(1);
+      expect(nullHistErr.success).toBe(false);
+      expect(nullHistErr.code).toBe("VALIDATION_ERROR");
+      expect(nullHistErr.error ?? "").not.toMatch(/received symbol/i);
+
+      const nullStatusErr = (await tools.get("sqlite_migration_status")?.(
+        null,
+      )) as {
+        success: boolean;
+        code: string;
+        error?: string;
+      };
+      expect(nullStatusErr.success).toBe(false);
+      expect(nullStatusErr.code).toBe("VALIDATION_ERROR");
+      expect(nullStatusErr.error ?? "").not.toMatch(/received symbol/i);
 
       const preParsed = MigrationHistorySchema.parse({
         status: "applied",
@@ -1036,7 +1085,7 @@ describe("Migration Tools", () => {
       expect(preParsedRes.records[0]).not.toHaveProperty("migrationHash");
       expect(preParsedRes.records[0]).not.toHaveProperty("sourceSystem");
 
-      // Direct MCP handler rejects containers, Date, primitives, symbols, own __proto__, and non-plain objects
+      // Direct MCP handler rejects null, containers, Date/RegExp/Error/URL/WeakMap/TypedArray, cycles, blank sourceSystem, symbols, own __proto__, and non-plain objects
       const symHist: Record<PropertyKey, unknown> = {
         limit: 5,
         [Symbol("dirty")]: true,
@@ -1056,10 +1105,18 @@ describe("Migration Tools", () => {
         value: "evil",
         enumerable: false,
       });
+      const cyclicHist: Record<string, unknown> = { status: "applied" };
+      cyclicHist["self"] = cyclicHist;
 
       for (const badDirectHist of [
+        null,
         new Date(),
+        new RegExp("a"),
+        new Error("boom"),
+        new URL("https://example.com"),
+        new WeakMap(),
         new WeakSet(),
+        new Uint8Array([1, 2]),
         new Set([{ compact: true }]),
         new Map([["limit", 5]]),
         [5],
@@ -1069,12 +1126,18 @@ describe("Migration Tools", () => {
         protoHist,
         ctorHist,
         inheritedHist,
+        cyclicHist,
         { limit: new WeakSet() },
         { limit: 5n },
+        { limit: Number.NaN },
+        { limit: Number.POSITIVE_INFINITY },
+        { limit: -0 },
         { offset: 1n },
         { limit: "5" },
         { compact: "true" },
         { status: "rolledBack" },
+        { sourceSystem: "" },
+        { sourceSystem: "   " },
         { source_system: "agent" },
       ]) {
         const err = (await tools.get("sqlite_migration_history")?.(
@@ -1102,10 +1165,18 @@ describe("Migration Tools", () => {
         string,
         unknown
       >;
+      const cyclicStatus: Record<string, unknown> = {};
+      cyclicStatus["self"] = cyclicStatus;
 
       for (const badDirectStatus of [
+        null,
         new Date(),
+        new RegExp("a"),
+        new Error("boom"),
+        new URL("https://example.com"),
+        new WeakMap(),
         new WeakSet(),
+        new Uint8Array([1, 2]),
         new Set(),
         new Set([1]),
         new Map(),
@@ -1116,7 +1187,9 @@ describe("Migration Tools", () => {
         protoStatus,
         ctorStatus,
         inheritedStatus,
+        cyclicStatus,
         { extra: new WeakSet() },
+        { extra: 1n },
         { extra: true },
       ]) {
         const err = (await tools.get("sqlite_migration_status")?.(
@@ -1127,7 +1200,7 @@ describe("Migration Tools", () => {
         expect(err.error ?? "").not.toMatch(/received symbol/i);
       }
 
-      // Code Mode accepts Map/Set containers, aliases, BigInt, string coercions, and rejects dirty containers without leaking sentinel symbols
+      // Code Mode accepts Map/Set containers, top-level null, aliases, BigInt, string coercions, and rejects dirty/spoofed containers and blank canonical overrides without leaking sentinel symbols
       const cmHistMap = (await codeModeTools.get("sqlite_migration_history")?.(
         new Map<string, unknown>([
           ["origin", "agent"],
@@ -1184,10 +1257,24 @@ describe("Migration Tools", () => {
         dirty: true,
       });
       const dirtyStatusMap = Object.assign(new Map(), { dirty: true });
+      const spoofedMap = {
+        [Symbol.toStringTag]: "Map",
+        *[Symbol.iterator]() {
+          yield ["limit", 5];
+        },
+      };
+      const spoofedSet = {
+        [Symbol.toStringTag]: "Set",
+        *[Symbol.iterator]() {
+          yield { compact: true };
+        },
+      };
       for (const badCmStatus of [
         new WeakSet(),
         new Date(),
         dirtyStatusMap,
+        spoofedMap,
+        spoofedSet,
         new Set([new Set()]),
       ]) {
         const cmStatusBadErr = (await codeModeTools.get(
@@ -1200,9 +1287,13 @@ describe("Migration Tools", () => {
 
       for (const badCmHist of [
         dirtyHistSet,
+        spoofedMap,
+        spoofedSet,
         new WeakSet(),
         { limit: "", maxResults: 5 },
         { offset: "   ", skip: 2 },
+        { sourceSystem: "", origin: "agent" },
+        { sourceSystem: "   ", source_system: "agent" },
         { status: Symbol("x") },
       ]) {
         const cmHistBadErr = (await codeModeTools.get(
@@ -1223,7 +1314,14 @@ describe("Migration Tools", () => {
 
       // Schema exports validate Direct vs Code Mode split cleanly
       expect(() =>
+        MigrationHistoryValidationSchema.parse(null),
+      ).toThrow();
+      expect(MigrationHistoryCodeModeValidationSchema.parse(null)).toEqual({});
+      expect(() =>
         MigrationHistoryValidationSchema.parse({ maxResults: 5 }),
+      ).toThrow();
+      expect(() =>
+        MigrationHistoryValidationSchema.parse({ sourceSystem: "   " }),
       ).toThrow();
       expect(
         MigrationHistoryCodeModeValidationSchema.parse(
@@ -1233,6 +1331,8 @@ describe("Migration Tools", () => {
           ]),
         ),
       ).toEqual({ limit: 5, compact: true });
+      expect(() => MigrationStatusValidationSchema.parse(null)).toThrow();
+      expect(MigrationStatusCodeModeValidationSchema.parse(null)).toEqual({});
       expect(() =>
         MigrationStatusValidationSchema.parse(new Set()),
       ).toThrow();
@@ -2494,6 +2594,43 @@ describe("Migration Tools", () => {
         (badStatusExtra.content[0] as { type: string; text: string })?.text ??
           "",
       ).toContain("VALIDATION_ERROR");
+
+      for (const blankSrc of ["", "   "]) {
+        const badHistBlankSrc = await client.callTool({
+          name: "sqlite_migration_history",
+          arguments: { sourceSystem: blankSrc },
+        });
+        expect(badHistBlankSrc.isError).toBe(true);
+        expect(
+          (badHistBlankSrc.content[0] as { type: string; text: string })
+            ?.text ?? "",
+        ).toContain("VALIDATION_ERROR");
+      }
+
+      // Tab/newline-padded status values match consistently across status and history
+      await wasmAdapter.executeQuery(
+        `INSERT INTO "main"."_mcp_migrations" (version, migration_sql, migration_hash, source_system, applied_at, status)
+         VALUES ('3.0.2-wasm-tab', 'CREATE TABLE wasm_tab (id INT)', 'hash_wasm_tab', 'cli', '2026-02-03T10:00:00Z', char(9) || 'APPLIED' || char(10))`,
+      );
+      const tabStatus = await client.callTool({
+        name: "sqlite_migration_status",
+        arguments: {},
+      });
+      expect(tabStatus.isError).toBeUndefined();
+      expect(tabStatus.structuredContent).toMatchObject({
+        success: true,
+        latestVersion: "3.0.2-wasm-tab",
+        counts: { total: 3, applied: 1, recorded: 1, rolledBack: 1, failed: 0 },
+      });
+      const tabHist = await client.callTool({
+        name: "sqlite_migration_history",
+        arguments: { status: "applied" },
+      });
+      expect(tabHist.isError).toBeUndefined();
+      expect(tabHist.structuredContent).toMatchObject({
+        success: true,
+        total: 1,
+      });
     });
   });
 });

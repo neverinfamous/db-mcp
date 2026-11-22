@@ -57,10 +57,12 @@ export function createMigrationHistoryTool(
         if (input.status !== undefined) {
           if (input.status === "rolled_back") {
             conditions.push(
-              "lower(trim(status)) IN ('rolled_back', 'rolledback', 'rolled-back', 'rolled back')",
+              "lower(trim(status, ' ' || char(9) || char(10) || char(13))) IN ('rolled_back', 'rolledback', 'rolled-back', 'rolled back')",
             );
           } else {
-            conditions.push("lower(trim(status)) = ?");
+            conditions.push(
+              "lower(trim(status, ' ' || char(9) || char(10) || char(13))) = ?",
+            );
             queryParams.push(input.status);
           }
         }

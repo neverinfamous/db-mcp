@@ -23,6 +23,15 @@ const HISTORY_STATUS_VALUES = [
   "failed",
 ] as const;
 
+const sourceSystemFilterFieldSchema = z
+  .string()
+  .min(1, "Source system filter cannot be empty")
+  .max(50, "Source system filter must be 50 characters or less")
+  .refine(
+    (val) => val.trim().length > 0,
+    "Source system filter cannot be empty",
+  );
+
 const HISTORY_OPTIONAL_KNOWN_KEYS = new Set([
   "status",
   "sourceSystem",
@@ -94,10 +103,7 @@ export const MigrationHistorySchema = z
     sourceSystem: z
       .preprocess(
         directMigrationNullToUndefined,
-        z
-          .string()
-          .max(50, "Source system filter must be 50 characters or less")
-          .optional(),
+        sourceSystemFilterFieldSchema.optional(),
       )
       .describe("Filter by source system"),
     limit: z
@@ -123,10 +129,7 @@ export const MigrationHistorySchema = z
 const MigrationHistoryDirectPostPreprocessSchema = z
   .object({
     status: z.enum(HISTORY_STATUS_VALUES).optional(),
-    sourceSystem: z
-      .string()
-      .max(50, "Source system filter must be 50 characters or less")
-      .optional(),
+    sourceSystem: sourceSystemFilterFieldSchema.optional(),
     limit: z.number().int().min(1).max(1000).optional(),
     offset: z
       .number()
@@ -151,10 +154,7 @@ const MigrationHistoryCodeModeBaseSchema = z
       coerceEnumValues(HISTORY_STATUS_VALUES),
       z.enum(HISTORY_STATUS_VALUES).optional(),
     ),
-    sourceSystem: z
-      .string()
-      .max(50, "Source system filter must be 50 characters or less")
-      .optional(),
+    sourceSystem: sourceSystemFilterFieldSchema.optional(),
     limit: z.preprocess(
       coerceNumber,
       z.number().int().min(1).max(1000).optional(),

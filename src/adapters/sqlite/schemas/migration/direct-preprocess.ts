@@ -87,19 +87,35 @@ export const defineCleanMigrationProperty = (
   });
 };
 
-const isMapLike = (val: unknown): val is object & Iterable<[unknown, unknown]> =>
-  val instanceof Map ||
-  (typeof val === "object" &&
-    val !== null &&
-    Object.prototype.toString.call(val) === "[object Map]" &&
-    Symbol.iterator in val);
+const isMapLike = (val: unknown): val is object & Iterable<[unknown, unknown]> => {
+  if (val instanceof Map) {
+    return true;
+  }
+  if (typeof val !== "object" || val === null) {
+    return false;
+  }
+  try {
+    Map.prototype.entries.call(val);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
-const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
-  val instanceof Set ||
-  (typeof val === "object" &&
-    val !== null &&
-    Object.prototype.toString.call(val) === "[object Set]" &&
-    Symbol.iterator in val);
+const isSetLike = (val: unknown): val is object & Iterable<unknown> => {
+  if (val instanceof Set) {
+    return true;
+  }
+  if (typeof val !== "object" || val === null) {
+    return false;
+  }
+  try {
+    Set.prototype.values.call(val);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const mapToCleanRecord = (
   mapVal: object & Iterable<[unknown, unknown]>,
@@ -165,13 +181,13 @@ export const preprocessMigrationZeroArgDirectInput = (
   rawVal: unknown,
   invalidSentinel: symbol = INVALID_MIGRATION_INIT_DIRECT_INPUT,
 ): unknown => {
-  if (rawVal === undefined || rawVal === null) {
+  if (rawVal === undefined) {
     return {};
   }
-  if (typeof rawVal !== "object") {
+  if (typeof rawVal !== "object" || rawVal === null) {
     return invalidSentinel;
   }
-  return copyCleanPlainObject(rawVal, invalidSentinel, false);
+  return copyCleanPlainObject(rawVal, invalidSentinel, true);
 };
 
 /** Direct MCP preprocessor for `sqlite_migration_init`. */
@@ -257,10 +273,10 @@ export const preprocessMigrationStatusCodeModeInput = (
 export const preprocessMigrationHistoryDirectInput = (
   rawVal: unknown,
 ): unknown => {
-  if (rawVal === undefined || rawVal === null) {
+  if (rawVal === undefined) {
     return {};
   }
-  if (typeof rawVal !== "object") {
+  if (typeof rawVal !== "object" || rawVal === null) {
     return INVALID_MIGRATION_HISTORY_DIRECT_INPUT;
   }
   const clean = copyCleanPlainObject(
