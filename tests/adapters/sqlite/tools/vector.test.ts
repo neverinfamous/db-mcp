@@ -929,10 +929,20 @@ describe("Vector Tools", () => {
       expect(delCsv.success).toBe(true);
       expect(delCsv.deleted).toBe(2);
 
-      const delBracket = (await tools.get("sqlite_vector_delete")?.({
+      const directBadBracket = (await tools.get("sqlite_vector_delete")?.({
         table: "any_pk_vecs",
         ids: "[500,]",
-      })) as { success: boolean; deleted: number };
+      })) as { success: boolean; code?: string };
+      expect(directBadBracket.success).toBe(false);
+      expect(directBadBracket.code).toBe("VALIDATION_ERROR");
+
+      const cmApiForBracket = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const delBracket = (await cmApiForBracket.vector["delete"]?.(
+        "any_pk_vecs",
+        "[500,]",
+      )) as { success: boolean; deleted: number };
       expect(delBracket.success).toBe(true);
       expect(delBracket.deleted).toBe(1);
 

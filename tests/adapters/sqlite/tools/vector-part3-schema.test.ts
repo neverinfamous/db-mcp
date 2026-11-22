@@ -10,6 +10,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import {
   VectorDeleteSchema,
@@ -431,8 +432,14 @@ describe("Vector Part 3 Dual Schema, Strict Validation & Domain Audit", () => {
     });
     expect(emptyDelMissingDb.parsed["code"]).toBe("DATABASE_NOT_FOUND");
 
+    // Wrapped tuple / Map / JSON string are rejected with VALIDATION_ERROR in Direct MCP
+    // and unwrapped to report DATABASE_NOT_FOUND in Code Mode
+    const cmBadDbApi = createSqliteApi(
+      adapter.getToolDefinitions() as ToolDefinition[],
+    );
     if (getHandler && delHandler) {
       for (const variant of [
+        [{ table: "any_tbl", schema: "missing_db", id: 1 }],
         new Map<string, unknown>([
           ["table", "any_tbl"],
           ["db", "missing_db"],
@@ -441,11 +448,15 @@ describe("Vector Part 3 Dual Schema, Strict Validation & Domain Audit", () => {
         JSON.stringify({ table: "any_tbl", database: "missing_db", id: 1 }),
       ]) {
         expect(asRecord(await getHandler(variant))["code"]).toBe(
-          "DATABASE_NOT_FOUND",
+          "VALIDATION_ERROR",
         );
+        expect(
+          asRecord(await cmBadDbApi.vector.get(variant))["code"],
+        ).toBe("DATABASE_NOT_FOUND");
       }
 
       for (const variant of [
+        [{ table: "any_tbl", schema: "missing_db", ids: [1] }],
         new Map<string, unknown>([
           ["table", "any_tbl"],
           ["alias", "missing_db"],
@@ -454,8 +465,11 @@ describe("Vector Part 3 Dual Schema, Strict Validation & Domain Audit", () => {
         JSON.stringify({ table: "any_tbl", schema: "missing_db", ids: [1] }),
       ]) {
         expect(asRecord(await delHandler(variant))["code"]).toBe(
-          "DATABASE_NOT_FOUND",
+          "VALIDATION_ERROR",
         );
+        expect(
+          asRecord(await cmBadDbApi.vector.delete(variant))["code"],
+        ).toBe("DATABASE_NOT_FOUND");
       }
     }
 
@@ -981,5 +995,480 @@ describe("Vector Part 3 Dual Schema, Strict Validation & Domain Audit", () => {
         "received symbol",
       );
     }
+
+    // Direct validation schemas strictly reject null/undefined, Code Mode wrappers,
+    // Map/Set/Array containers, BigInt/TypedArray on IDs, malformed JSON/CSV ids,
+    // and empty canonical overrides while keeping strict scalar/array IDs & safe CSV/JSON ids
+    const directGetRejects: unknown[] = [
+      null,
+      undefined,
+      ["tbl", 1],
+      new Set(["tbl", 1]),
+      new Map<string, unknown>([
+        ["table", "tbl"],
+        ["id", 1],
+      ]),
+      '{"table":"tbl","id":1}',
+      { table: ["tbl"], id: 1 },
+      { table: new Set(["tbl"]), id: 1 },
+      { table: new Map([["table", "tbl"]]), id: 1 },
+      { table: "tbl", schema: ["temp"], id: 1 },
+      { table: "tbl", idColumn: ["id"], id: 1 },
+      { table: "tbl", vectorColumn: new Set(["vector"]), id: 1 },
+      { table: "tbl", id: [1] },
+      { table: "tbl", id: 1n },
+      { table: "tbl", id: new Set(["doc_a"]) },
+      { table: "tbl", id: new Uint8Array([9]) },
+      { table: "tbl", id: new Int32Array([10]) },
+      { table: "tbl", id: Number.NaN },
+      { table: "tbl", id: Number.POSITIVE_INFINITY },
+      { table: "tbl", ids: [] },
+      { table: "tbl", ids: [1, 2] },
+      { table: "tbl", ids: [[1]] },
+      { table: "tbl", ids: [1n] },
+      { table: "tbl", rowIds: new Set(["doc_a"]) },
+      { table: "tbl", vectorIds: new Uint8Array([9]) },
+    ];
+    for (const payload of directGetRejects) {
+      const res = VectorGetDirectValidationSchema.safeParse(payload);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        const msg = res.error.issues.map((i) => i.message).join("; ");
+        expect(msg.toLowerCase()).not.toContain("received symbol");
+      }
+    }
+
+    const directDeleteRejects: unknown[] = [
+      null,
+      undefined,
+      ["tbl", [1]],
+      new Set(["tbl", [1]]),
+      new Map<string, unknown>([
+        ["table", "tbl"],
+        ["ids", [1]],
+      ]),
+      '{"table":"tbl","ids":[1]}',
+      { table: ["tbl"], ids: [1] },
+      { table: new Set(["tbl"]), ids: [1] },
+      { table: new Map([["table", "tbl"]]), ids: [1] },
+      { table: "tbl", schema: ["temp"], ids: [1] },
+      { table: "tbl", idColumn: ["id"], ids: [1] },
+      { table: "tbl", ids: 1n },
+      { table: "tbl", ids: [1n] },
+      { table: "tbl", ids: new Set(["a", "b"]) },
+      { table: "tbl", ids: new Int32Array([1, 2]) },
+      { table: "tbl", values: new Uint8Array([3, 4]) },
+      { table: "tbl", ids: [[1, 2]] },
+      { table: "tbl", ids: [true] },
+      { table: "tbl", ids: [null] },
+      { table: "tbl", ids: [Number.POSITIVE_INFINITY] },
+      { table: "tbl", ids: Number.NaN },
+      { table: "tbl", ids: "" },
+      { table: "tbl", ids: "   " },
+      { table: "tbl", ids: "[500,]" },
+      { table: "tbl", ids: "[1, 2" },
+      { table: "tbl", ids: "['a']" },
+      { table: "tbl", ids: "300, 400," },
+      { table: "tbl", ids: '"1", "2"' },
+      { table: "tbl", ids: [], id: [1] },
+    ];
+    for (const payload of directDeleteRejects) {
+      const res = VectorDeleteDirectValidationSchema.safeParse(payload);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        const msg = res.error.issues.map((i) => i.message).join("; ");
+        expect(msg.toLowerCase()).not.toContain("received symbol");
+      }
+    }
+
+    // Valid Direct MCP ID forms & precision preservation
+    expect(
+      VectorGetDirectValidationSchema.parse({ table: "t", ids: [-0] }).id,
+    ).toBe(0);
+    expect(
+      VectorGetDirectValidationSchema.parse({ table: "t", rowIds: ["doc_a"] })
+        .id,
+    ).toBe("doc_a");
+    expect(
+      VectorDeleteDirectValidationSchema.parse({
+        table: "t",
+        ids: "[9007199254740993]",
+      }).ids,
+    ).toEqual(["9007199254740993"]);
+    expect(
+      VectorDeleteDirectValidationSchema.parse({
+        table: "t",
+        ids: "300, 400",
+      }).ids,
+    ).toEqual([300, 400]);
+    expect(
+      VectorDeleteDirectValidationSchema.parse({
+        table: "t",
+        ids: "Smith, John",
+      }).ids,
+    ).toEqual(["Smith, John"]);
+    expect(
+      VectorDeleteDirectValidationSchema.parse({
+        table: "t",
+        id: -0,
+      }).ids,
+    ).toEqual([0]);
   });
+});
+
+describe("Vector Part 3 Native + WASM Parity (McpServer + InMemoryTransport)", () => {
+  const backends: Array<{
+    label: string;
+    create: () => NativeSqliteAdapter | SqliteAdapter;
+  }> = [
+    { label: "native", create: () => new NativeSqliteAdapter() },
+    { label: "wasm", create: () => new SqliteAdapter() },
+  ];
+
+  for (const backend of backends) {
+    describe(`${backend.label} backend`, () => {
+      let adapter: NativeSqliteAdapter | SqliteAdapter;
+      let mcpServer: McpServer;
+      let client: Client;
+      let callDirect: (
+        name: string,
+        params: unknown,
+      ) => Promise<Record<string, unknown>>;
+
+      async function callMcp(
+        name: string,
+        args: Record<string, unknown>,
+      ): Promise<{ isError: boolean; parsed: Record<string, unknown> }> {
+        const res = await client.callTool({ name, arguments: args });
+        if (
+          res.structuredContent !== undefined &&
+          res.structuredContent !== null &&
+          typeof res.structuredContent === "object"
+        ) {
+          return {
+            isError: res.isError === true,
+            parsed: asRecord(res.structuredContent),
+          };
+        }
+        const first = res.content[0];
+        const text =
+          first !== undefined && "text" in first && typeof first.text === "string"
+            ? first.text
+            : "{}";
+        return {
+          isError: res.isError === true,
+          parsed: asRecord(JSON.parse(text)),
+        };
+      }
+
+      beforeEach(async () => {
+        adapter = backend.create();
+        await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+        const ctx: RequestContext = {
+          scopes: ["read", "write", "admin"],
+          timestamp: new Date(),
+          requestId: `vector-part3-${backend.label}`,
+        };
+        const defs = new Map(
+          adapter.getToolDefinitions().map((d) => [d.name, d] as const),
+        );
+        callDirect = async (name: string, params: unknown) => {
+          const def = defs.get(name);
+          if (!def) throw new Error(`Missing tool ${name}`);
+          return asRecord(await def.handler(params, ctx));
+        };
+
+        mcpServer = new McpServer({
+          name: `test-vector-part3-${backend.label}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(mcpServer);
+        adapter.registerTools(mcpServer, {
+          raw: "vector,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["vector"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+
+        const [clientTransport, serverTransport] =
+          InMemoryTransport.createLinkedPair();
+        client = new Client({
+          name: `test-client-${backend.label}`,
+          version: "1.0.0",
+        });
+        await mcpServer.connect(serverTransport);
+        await client.connect(clientTransport);
+      });
+
+      afterEach(async () => {
+        clearToolScopes();
+        await client.close();
+        await mcpServer.close();
+        await adapter.disconnect();
+      });
+
+      it("supports main, temp, attached DBs, BigInt/BLOB/rowid/DQS, WITHOUT ROWID, and structured error parity", async () => {
+        const listed = await client.listTools();
+        const getSchema = listed.tools.find(
+          (t) => t.name === "sqlite_vector_get",
+        );
+        const delSchema = listed.tools.find(
+          (t) => t.name === "sqlite_vector_delete",
+        );
+        expect(getSchema?.inputSchema.additionalProperties).toBe(false);
+        expect(delSchema?.inputSchema.additionalProperties).toBe(false);
+        expect(getSchema?.inputSchema.required).toBeUndefined();
+        expect(delSchema?.inputSchema.required).toBeUndefined();
+        expect(
+          Object.keys(getSchema?.inputSchema.properties ?? {}).length,
+        ).toBe(39);
+        expect(
+          Object.keys(delSchema?.inputSchema.properties ?? {}).length,
+        ).toBe(27);
+
+        await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_vec");
+
+        // Main table with INTEGER PK, BLOB metadata, unsafe 64-bit metadata, and NULL vector row
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p3_main (id INTEGER PRIMARY KEY, vector ANY, big_meta INTEGER, raw_blob BLOB, note TEXT)",
+        );
+        const f32Vec = new Uint8Array(new Float32Array([0.5, 1.5, 2.5]).buffer);
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_p3_main (id, vector, big_meta, raw_blob, note) VALUES (0, '[1, 0, 0]', 9007199254740995, ?, 'zero'), (9007199254740992, '[0, 1, 0]', 10, NULL, 'keep64'), (9007199254740993, ?, 20, NULL, 'blob64'), (4, NULL, 30, NULL, 'null_vec')",
+          [new Uint8Array([9, 8, 7]), f32Vec],
+        );
+
+        // Temp table with TEXT PK (including comma string ID and column-colliding ID)
+        await adapter.executeWriteQuery(
+          "CREATE TEMP TABLE parity_p3_temp (doc_id TEXT PRIMARY KEY, emb TEXT NOT NULL, tag TEXT)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO temp.parity_p3_temp (doc_id, emb, tag) VALUES ('Smith, John', '[1, 0]', 'comma'), ('tag', '[0, 1]', 'collide'), ('extra', '[1, 1]', 'drop')",
+        );
+
+        // Attached DB table with ANY PK
+        await adapter.executeWriteQuery(
+          "CREATE TABLE aux_vec.parity_p3_aux (id ANY PRIMARY KEY, vector TEXT NOT NULL)",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO aux_vec.parity_p3_aux (id, vector) VALUES (300, '[1, 0]'), (400, '[0, 1]')",
+        );
+
+        // WITHOUT ROWID table
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p3_no_rowid (id INTEGER PRIMARY KEY, vector TEXT NOT NULL) WITHOUT ROWID",
+        );
+        await adapter.executeWriteQuery(
+          "INSERT INTO parity_p3_no_rowid (id, vector) VALUES (1, '[1, 0]')",
+        );
+
+        // Get: -0 -> 0, unsafe 64-bit metadata recovery, BLOB metadata
+        const getZero = await callMcp("sqlite_vector_get", {
+          table: "parity_p3_main",
+          id: -0,
+        });
+        expect(getZero.isError).toBe(false);
+        expect(getZero.parsed["id"]).toBe(0);
+        expect(getZero.parsed["vector"]).toEqual([1, 0, 0]);
+        const zeroMeta = asRecord(getZero.parsed["metadata"]);
+        expect(zeroMeta["big_meta"]).toBe("9007199254740995");
+        expect(zeroMeta["raw_blob"]).toBeDefined();
+
+        // Get: 64-bit unsafe ID + Float32Array BLOB vector
+        const getBlob64 = await callMcp("sqlite_vector_get", {
+          table: "parity_p3_main",
+          id: "9007199254740993",
+        });
+        expect(getBlob64.isError).toBe(false);
+        expect(getBlob64.parsed["id"]).toBe("9007199254740993");
+        expect(getBlob64.parsed["vector"]).toEqual([0.5, 1.5, 2.5]);
+
+        // Get: quoted "'0'" is NOT quote-stripped in Direct MCP
+        const getQuoted = await callMcp("sqlite_vector_get", {
+          table: "parity_p3_main",
+          id: "'0'",
+        });
+        expect(getQuoted.parsed["success"]).toBe(false);
+        expect(getQuoted.parsed["code"]).toBe("VECTOR_NOT_FOUND");
+
+        // Get: temp schema + TEXT PK with comma + custom columns
+        const getTemp = await callMcp("sqlite_vector_get", {
+          table: "parity_p3_temp",
+          schema: "temp",
+          idColumn: "doc_id",
+          vectorColumn: "emb",
+          id: "Smith, John",
+        });
+        expect(getTemp.isError).toBe(false);
+        expect(getTemp.parsed["vector"]).toEqual([1, 0]);
+
+        // Get: attached DB via db alias + rowid
+        const getAux = await callMcp("sqlite_vector_get", {
+          table: "parity_p3_aux",
+          db: "aux_vec",
+          idColumn: "rowid",
+          id: 1,
+        });
+        expect(getAux.isError).toBe(false);
+        expect(getAux.parsed["vector"]).toEqual([1, 0]);
+
+        // Get: NULL vector column returns VALIDATION_ERROR
+        const getNullVec = await callMcp("sqlite_vector_get", {
+          table: "parity_p3_main",
+          id: 4,
+        });
+        expect(getNullVec.parsed["success"]).toBe(false);
+        expect(getNullVec.parsed["code"]).toBe("VALIDATION_ERROR");
+
+        // WASM DQS parity: missing idColumn with colliding id value must return COLUMN_NOT_FOUND
+        const getDqsIdCol = await callMcp("sqlite_vector_get", {
+          table: "parity_p3_temp",
+          schema: "temp",
+          idColumn: "no_such_id",
+          vectorColumn: "emb",
+          id: "no_such_id",
+        });
+        expect(getDqsIdCol.parsed["success"]).toBe(false);
+        expect(getDqsIdCol.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+        const getDqsVecCol = await callMcp("sqlite_vector_get", {
+          table: "parity_p3_temp",
+          schema: "temp",
+          idColumn: "doc_id",
+          vectorColumn: "no_such_vec",
+          id: "tag",
+        });
+        expect(getDqsVecCol.parsed["success"]).toBe(false);
+        expect(getDqsVecCol.parsed["code"]).toBe("VALIDATION_ERROR");
+
+        const delDqsIdCol = await callMcp("sqlite_vector_delete", {
+          table: "parity_p3_temp",
+          schema: "temp",
+          idColumn: "no_such_id",
+          ids: ["no_such_id"],
+        });
+        expect(delDqsIdCol.parsed["success"]).toBe(false);
+        expect(delDqsIdCol.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+        // WITHOUT ROWID parity
+        const noRowidGet = await callMcp("sqlite_vector_get", {
+          table: "parity_p3_no_rowid",
+          idColumn: "rowid",
+          id: 1,
+        });
+        expect(noRowidGet.parsed["success"]).toBe(false);
+        expect(noRowidGet.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+        for (const noRowidIds of [[], [1]] as const) {
+          const noRowidDel = await callMcp("sqlite_vector_delete", {
+            table: "parity_p3_no_rowid",
+            idColumn: "rowid",
+            ids: [...noRowidIds],
+          });
+          expect(noRowidDel.parsed["success"]).toBe(false);
+          expect(noRowidDel.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+        }
+
+        // Delete: 64-bit unsafe integer via JSON array string deletes only 9007199254740993
+        const del64 = await callMcp("sqlite_vector_delete", {
+          table: "parity_p3_main",
+          ids: "[9007199254740993]",
+        });
+        expect(del64.isError).toBe(false);
+        expect(del64.parsed).toEqual({ success: true, deleted: 1 });
+
+        const checkKeep64 = await callMcp("sqlite_vector_get", {
+          table: "parity_p3_main",
+          id: "9007199254740992",
+        });
+        expect(checkKeep64.isError).toBe(false);
+        expect(checkKeep64.parsed["vector"]).toEqual([0, 1, 0]);
+
+        // Delete: temp schema literal comma ID & colliding ID
+        const delTemp = await callMcp("sqlite_vector_delete", {
+          table: "parity_p3_temp",
+          schema: "temp",
+          idColumn: "doc_id",
+          ids: ["Smith, John", "tag"],
+        });
+        expect(delTemp.isError).toBe(false);
+        expect(delTemp.parsed).toEqual({ success: true, deleted: 2 });
+
+        // Delete: attached DB via numeric CSV string
+        const delAuxCsv = await callMcp("sqlite_vector_delete", {
+          table: "parity_p3_aux",
+          schema: "aux_vec",
+          ids: "300, 400",
+        });
+        expect(delAuxCsv.isError).toBe(false);
+        expect(delAuxCsv.parsed).toEqual({ success: true, deleted: 2 });
+
+        // Delete: empty ids on valid table -> { success: true, deleted: 0 }
+        const delEmpty = await callMcp("sqlite_vector_delete", {
+          table: "parity_p3_aux",
+          schema: "aux_vec",
+          ids: [],
+        });
+        expect(delEmpty.isError).toBe(false);
+        expect(delEmpty.parsed).toEqual({ success: true, deleted: 0 });
+
+        // Structured error parity (zero raw -32602 leaks)
+        for (const [toolName, args, expectedCode] of [
+          [
+            "sqlite_vector_get",
+            { table: "parity_p3_main", schema: "missing_db", id: 0 },
+            "DATABASE_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_get",
+            { table: "missing_tbl", id: 0 },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_get",
+            { table: "parity_p3_main", idColumn: "id", vectorColumn: "id", id: 0 },
+            "INVALID_IDENTIFIER",
+          ],
+          [
+            "sqlite_vector_get",
+            { table: "parity_p3_main", id: 0, extraKey: 1 },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_vector_delete",
+            { table: "parity_p3_main", schema: "missing_db", ids: [] },
+            "DATABASE_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_delete",
+            { table: "missing_tbl", ids: [1] },
+            "TABLE_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_delete",
+            { table: "parity_p3_main", ids: [], id: [1] },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_vector_delete",
+            { table: "parity_p3_main", ids: "[500,]" },
+            "VALIDATION_ERROR",
+          ],
+        ] as const) {
+          const res = await callMcp(toolName, { ...args });
+          expect(res.parsed["success"]).toBe(false);
+          expect(res.parsed["code"]).toBe(expectedCode);
+        }
+
+        const nullGetDirect = await callDirect("sqlite_vector_get", null);
+        expect(nullGetDirect["success"]).toBe(false);
+        expect(nullGetDirect["code"]).toBe("VALIDATION_ERROR");
+
+        const nullDelDirect = await callDirect("sqlite_vector_delete", null);
+        expect(nullDelDirect["success"]).toBe(false);
+        expect(nullDelDirect["code"]).toBe("VALIDATION_ERROR");
+      });
+    });
+  }
 });

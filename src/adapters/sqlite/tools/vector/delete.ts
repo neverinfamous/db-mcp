@@ -23,6 +23,7 @@ import {
 } from "../../../../utils/index.js";
 import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
+  extractDirectExplicitVectorSchema,
   extractExplicitVectorSchema,
   unwrapVectorTupleOrMapParams,
   VECTOR_DELETE_ALIASES,
@@ -48,12 +49,14 @@ export function createVectorDeleteTool(adapter: SqliteAdapter): ToolDefinition {
       let explicitSchema: string | undefined;
       try {
         const isCodeMode = context.isCodeMode === true;
-        explicitSchema = extractExplicitVectorSchema(
-          params,
-          (p) => unwrapVectorTupleOrMapParams(p, "delete", "table"),
-          VECTOR_DELETE_ALIASES,
-          isCodeMode,
-        );
+        explicitSchema = isCodeMode
+          ? extractExplicitVectorSchema(
+              params,
+              (p) => unwrapVectorTupleOrMapParams(p, "delete", "table"),
+              VECTOR_DELETE_ALIASES,
+              true,
+            )
+          : extractDirectExplicitVectorSchema(params);
         const input = (
           isCodeMode
             ? VectorDeleteValidationSchema

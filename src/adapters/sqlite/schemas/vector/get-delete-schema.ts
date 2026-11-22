@@ -13,67 +13,18 @@ import {
 } from "./helpers-strict.js";
 import { unwrapVectorTupleOrMapParams } from "./helpers-unwrap.js";
 
-export const VECTOR_DELETE_ALIASES: Record<string, string> = {
-  tableName: "table",
-  table_name: "table",
-  name: "table",
-  tbl: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  idCol: "idColumn",
-  id_col: "idColumn",
-  id_column: "idColumn",
-  pk: "idColumn",
-  primaryKey: "idColumn",
-  primary_key: "idColumn",
-  id: "ids",
-  rowId: "ids",
-  row_id: "ids",
-  rowIds: "ids",
-  row_ids: "ids",
-  vectorId: "ids",
-  vector_id: "ids",
-  vectorIds: "ids",
-  vector_ids: "ids",
-  values: "ids",
-};
+import {
+  VECTOR_DELETE_ALIASES,
+  VECTOR_GET_ALIASES,
+  VectorDeleteDirectValidationSchema,
+  VectorGetDirectValidationSchema,
+} from "./direct-get-delete.js";
 
-export const VECTOR_GET_ALIASES: Record<string, string> = {
-  tableName: "table",
-  table_name: "table",
-  name: "table",
-  tbl: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  idCol: "idColumn",
-  id_col: "idColumn",
-  id_column: "idColumn",
-  pk: "idColumn",
-  primaryKey: "idColumn",
-  primary_key: "idColumn",
-  vectorCol: "vectorColumn",
-  vector_column: "vectorColumn",
-  vecCol: "vectorColumn",
-  vec_col: "vectorColumn",
-  embeddingColumn: "vectorColumn",
-  embedding_column: "vectorColumn",
-  embeddingCol: "vectorColumn",
-  embedding_col: "vectorColumn",
-  vecColumn: "vectorColumn",
-  vec_column: "vectorColumn",
-  column: "vectorColumn",
-  col: "vectorColumn",
-  ids: "id",
-  rowId: "id",
-  row_id: "id",
-  rowIds: "id",
-  row_ids: "id",
-  vectorId: "id",
-  vector_id: "id",
-  vectorIds: "id",
-  vector_ids: "id",
+export {
+  VECTOR_DELETE_ALIASES,
+  VECTOR_GET_ALIASES,
+  VectorDeleteDirectValidationSchema,
+  VectorGetDirectValidationSchema,
 };
 
 const NullableOptionalString = z.preprocess(
@@ -164,27 +115,17 @@ export const VectorDeletePostPreprocessSchema = z
   })
   .strict();
 
-function createVectorDeleteValidationSchema(
-  isCodeMode: boolean,
-): z.ZodType<z.infer<typeof VectorDeletePostPreprocessSchema>> {
-  return buildValidatedPreprocessSchema(
-    (val) =>
-      preprocessStrictVectorParams(val, {
-        aliasMap: VECTOR_DELETE_ALIASES,
-        unwrap: (input) => unwrapVectorTupleOrMapParams(input, "delete", "table"),
-        allowedBinaryKeys: DELETE_ALLOWED_BINARY_KEYS,
-        isCodeMode,
-      }),
-    INVALID_VECTOR_INPUT,
-    VectorDeletePostPreprocessSchema,
-  );
-}
-
-export const VectorDeleteValidationSchema =
-  createVectorDeleteValidationSchema(true);
-
-export const VectorDeleteDirectValidationSchema =
-  createVectorDeleteValidationSchema(false);
+export const VectorDeleteValidationSchema = buildValidatedPreprocessSchema(
+  (val) =>
+    preprocessStrictVectorParams(val, {
+      aliasMap: VECTOR_DELETE_ALIASES,
+      unwrap: (input) => unwrapVectorTupleOrMapParams(input, "delete", "table"),
+      allowedBinaryKeys: DELETE_ALLOWED_BINARY_KEYS,
+      isCodeMode: true,
+    }),
+  INVALID_VECTOR_INPUT,
+  VectorDeletePostPreprocessSchema,
+);
 
 /**
  * Pure registration schema for `sqlite_vector_get` (`tools/list`).
@@ -284,25 +225,16 @@ export const VectorGetPostPreprocessSchema = z
   })
   .strict();
 
-function createVectorGetValidationSchema(
-  isCodeMode: boolean,
-): z.ZodType<z.infer<typeof VectorGetPostPreprocessSchema>> {
-  return buildValidatedPreprocessSchema(
-    (val) =>
-      preprocessStrictVectorParams(val, {
-        aliasMap: VECTOR_GET_ALIASES,
-        unwrap: (input) => unwrapVectorTupleOrMapParams(input, "get", "table"),
-        isCodeMode,
-      }),
-    INVALID_VECTOR_INPUT,
-    VectorGetPostPreprocessSchema,
-  );
-}
-
-export const VectorGetValidationSchema = createVectorGetValidationSchema(true);
-
-export const VectorGetDirectValidationSchema =
-  createVectorGetValidationSchema(false);
+export const VectorGetValidationSchema = buildValidatedPreprocessSchema(
+  (val) =>
+    preprocessStrictVectorParams(val, {
+      aliasMap: VECTOR_GET_ALIASES,
+      unwrap: (input) => unwrapVectorTupleOrMapParams(input, "get", "table"),
+      isCodeMode: true,
+    }),
+  INVALID_VECTOR_INPUT,
+  VectorGetPostPreprocessSchema,
+);
 
 export type VectorDeleteInput = z.infer<typeof VectorDeletePostPreprocessSchema>;
 export type VectorGetInput = z.infer<typeof VectorGetPostPreprocessSchema>;

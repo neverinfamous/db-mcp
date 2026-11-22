@@ -37,6 +37,7 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import {
+  extractDirectExplicitVectorSchema,
   extractExplicitVectorSchema,
   unwrapVectorTupleOrMapParams,
   VECTOR_GET_ALIASES,
@@ -64,12 +65,14 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
       let explicitSchema: string | undefined;
       try {
         const isCodeMode = context.isCodeMode === true;
-        explicitSchema = extractExplicitVectorSchema(
-          params,
-          (p) => unwrapVectorTupleOrMapParams(p, "get", "table"),
-          VECTOR_GET_ALIASES,
-          isCodeMode,
-        );
+        explicitSchema = isCodeMode
+          ? extractExplicitVectorSchema(
+              params,
+              (p) => unwrapVectorTupleOrMapParams(p, "get", "table"),
+              VECTOR_GET_ALIASES,
+              true,
+            )
+          : extractDirectExplicitVectorSchema(params);
         const input = (
           isCodeMode
             ? VectorGetValidationSchema
