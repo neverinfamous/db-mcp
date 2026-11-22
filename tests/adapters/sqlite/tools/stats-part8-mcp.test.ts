@@ -805,4 +805,195 @@ describe("Stats Tools Part 8 (Window Rank & Lag/Lead MCP Transport)", () => {
       expect(String(res["error"] ?? "")).not.toContain("received symbol");
     }
   });
+
+  it("should reject blank-canonical/quoted-empty identifiers and handle dotted, embedded-quote, collision, int64 lag, and swapped-schema parity", async () => {
+    const sqliteAdapter = asSqliteAdapter(adapter);
+    const statsRankTool = createWindowRankTool(sqliteAdapter);
+    const statsLagTool = createWindowLagLeadTool(sqliteAdapter);
+    const directCtx = {
+      timestamp: new Date(),
+      requestId: "part8-hardening-direct",
+    };
+
+    await adapter.executeWriteQuery(`
+      CREATE TABLE "dot.part8" (
+        "id" INTEGER PRIMARY KEY,
+        "my.col" INTEGER,
+        "q""col" TEXT,
+        "rank" TEXT,
+        "lag_value" TEXT
+      )
+    `);
+    await adapter.executeWriteQuery(`
+      INSERT INTO "dot.part8" ("id", "my.col", "q""col", "rank", "lag_value") VALUES
+        (1, 30, 'a', 'orig_r1', 'orig_l1'),
+        (2, 10, 'b', 'orig_r2', 'orig_l2'),
+        (3, 20, 'c', 'orig_r3', 'orig_l3')
+    `);
+
+    // 1. Blank canonical & quoted-empty identifier rejections across Native MCP + Shared/WASM
+    for (const [toolName, args] of [
+      ["sqlite_window_rank", { table: '""', orderBy: "score" }],
+      ["sqlite_window_rank", { table: "ranked_sales", orderBy: "``" }],
+      [
+        "sqlite_window_rank",
+        { table: "ranked_sales", orderBy: "score", partitionBy: "[]" },
+      ],
+      [
+        "sqlite_window_rank",
+        { table: "ranked_sales", orderBy: "score", selectColumns: ['""'] },
+      ],
+      [
+        "sqlite_window_rank",
+        {
+          table: "ranked_sales",
+          orderBy: "score",
+          selectColumns: ["id"],
+          cols: ['""'],
+        },
+      ],
+      [
+        "sqlite_window_rank",
+        { orderBy: "   ", column: "ranked_sales.score", direction: "DESC" },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        { table: '""', column: "score", orderBy: "id" },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        { table: "ranked_sales", column: "``", orderBy: "id" },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        { table: "ranked_sales", column: "score", orderBy: "[]" },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        {
+          table: "ranked_sales",
+          column: "score",
+          orderBy: "id",
+          selectColumns: ['""'],
+        },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        {
+          table: "ranked_sales",
+          column: "score",
+          orderBy: "id",
+          selectColumns: ["id"],
+          returnColumns: ["``"],
+        },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        { column: "   ", col: "ranked_sales.score", orderBy: "id" },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        { column: "score", orderBy: "   ", sortBy: "ranked_sales.id" },
+      ],
+    ] as const) {
+      const mcpRes = await callMcp(toolName, args);
+      expect(mcpRes["success"], `${toolName} should reject ${JSON.stringify(args)}`).toBe(false);
+      expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+
+      const sharedHandler =
+        toolName === "sqlite_window_rank" ? statsRankTool : statsLagTool;
+      const sharedRes = await sharedHandler.handler(args, directCtx);
+      expect(isRecord(sharedRes) && sharedRes["success"]).toBe(false);
+      expect(isRecord(sharedRes) ? sharedRes["code"] : "").toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+
+    // 2. Dotted column on dotted table when table is omitted + embedded double quotes + output alias collision
+    const dotRankRes = await callMcp("sqlite_window_rank", {
+      orderBy: "dot.part8.my.col DESC",
+      selectColumns: ["id", "my.col", 'q"col', "rank"],
+    });
+    expect(dotRankRes["success"]).toBe(true);
+    const dotRankRows = Array.isArray(dotRankRes["rows"])
+      ? dotRankRes["rows"]
+      : [];
+    expect(dotRankRows).toEqual([
+      { id: 1, "my.col": 30, 'q"col': "a", rank: 1 },
+      { id: 3, "my.col": 20, 'q"col': "c", rank: 2 },
+      { id: 2, "my.col": 10, 'q"col': "b", rank: 3 },
+    ]);
+
+    const dotLagFromOrderRes = await callMcp("sqlite_window_lag_lead", {
+      column: "my.col",
+      orderBy: "dot.part8.my.col ASC",
+      defaultValue: false,
+      selectColumns: ["id", "my.col", "lag_value"],
+    });
+    expect(dotLagFromOrderRes["success"]).toBe(true);
+    const dotLagRows = Array.isArray(dotLagFromOrderRes["rows"])
+      ? dotLagFromOrderRes["rows"]
+      : [];
+    expect(dotLagRows).toEqual([
+      { id: 2, "my.col": 10, lag_value: 0 },
+      { id: 3, "my.col": 20, lag_value: 10 },
+      { id: 1, "my.col": 30, lag_value: 20 },
+    ]);
+
+    const sharedDotLag = await statsLagTool.handler(
+      {
+        column: "my.col",
+        orderBy: "dot.part8.my.col ASC",
+        defaultValue: false,
+        selectColumns: ["id", "my.col", "lag_value"],
+      },
+      directCtx,
+    );
+    expect(isRecord(sharedDotLag) && sharedDotLag["success"]).toBe(true);
+    expect(isRecord(sharedDotLag) ? sharedDotLag["rows"] : []).toEqual(
+      dotLagRows,
+    );
+
+    // 3. >53-bit integer preservation inside lag_value
+    const bigLagRes = await callMcp("sqlite_window_lag_lead", {
+      table: "ranked_sales",
+      column: "big_id",
+      orderBy: "id ASC",
+      whereClause: "dept = 'east'",
+      selectColumns: ["id", "big_id"],
+    });
+    expect(bigLagRes["success"]).toBe(true);
+    const bigRows = Array.isArray(bigLagRes["rows"]) ? bigLagRes["rows"] : [];
+    expect(isRecord(bigRows[1]) ? bigRows[1]["lag_value"] : null).toBe(
+      "9007199254740993",
+    );
+
+    // 4. Swapped (table, schema) references rejected in Direct MCP across Native + Shared/WASM
+    for (const [toolName, swappedArgs] of [
+      [
+        "sqlite_window_rank",
+        { table: '"ranked_sales"."main"', orderBy: "score DESC" },
+      ],
+      [
+        "sqlite_window_lag_lead",
+        {
+          table: '"ranked_sales"."main"',
+          column: "score",
+          orderBy: "id ASC",
+        },
+      ],
+    ] as const) {
+      const mcpRes = await callMcp(toolName, swappedArgs);
+      expect(mcpRes["success"]).toBe(false);
+      expect(mcpRes["code"]).toBe("TABLE_NOT_FOUND");
+
+      const sharedHandler =
+        toolName === "sqlite_window_rank" ? statsRankTool : statsLagTool;
+      const sharedRes = await sharedHandler.handler(swappedArgs, directCtx);
+      expect(isRecord(sharedRes) && sharedRes["success"]).toBe(false);
+      expect(isRecord(sharedRes) ? sharedRes["code"] : "").toBe(
+        "TABLE_NOT_FOUND",
+      );
+    }
+  });
 });

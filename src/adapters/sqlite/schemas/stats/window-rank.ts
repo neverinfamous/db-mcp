@@ -33,10 +33,13 @@ import {
   DirectRowNumberOffsetInt,
   DirectRowNumberSelectColsSchema,
   DirectWindowDirectionSchema,
+  DirectWindowIdentifierSchema,
+  rejectBlankDirectSelectColAliases,
 } from "./window-row-number-direct-preprocess.js";
 import { coerceWindowClauseField } from "./window-row-number-codemode.js";
 import {
   DirectRankTypeOptionalSchema,
+  preprocessWindowRankDirectBase,
   preprocessWindowRankDirectParams,
 } from "./window-rank-direct-preprocess.js";
 import {
@@ -54,6 +57,7 @@ export {
   WINDOW_RANK_SNAKE_ALIAS_MAP,
   WINDOW_RANK_TYPE_MAP,
   coerceWindowRankType,
+  preprocessWindowRankDirectBase,
   preprocessWindowRankDirectParams,
   preprocessWindowRankInput,
   preprocessWindowRankPreSplit,
@@ -147,12 +151,10 @@ export const WindowRankSchema = z
   .strict();
 
 export const WindowRankDirectPostPreprocessSchema = WindowRankSchema.extend({
-  table: z.string().trim().min(1).describe("Table name"),
-  orderBy: z
-    .string()
-    .trim()
-    .min(1)
-    .describe("Column(s) to order by (determines rank)"),
+  table: DirectWindowIdentifierSchema.describe("Table name"),
+  orderBy: DirectWindowIdentifierSchema.describe(
+    "Column(s) to order by (determines rank)",
+  ),
   direction: DirectWindowDirectionSchema.describe(
     "Optional sort direction modifier (e.g., 'ASC', 'DESC', 'NULLS FIRST')",
   ),
@@ -168,15 +170,30 @@ export const WindowRankDirectPostPreprocessSchema = WindowRankSchema.extend({
       "Rank function type: 'rank' (default), 'dense_rank', 'percent_rank', or 'cume_dist'",
     ),
   partitionBy: z
-    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .preprocess(
+      statsDirectNullToUndefined,
+      DirectWindowIdentifierSchema.optional(),
+    )
     .describe("Optional column(s) to partition by"),
+  selectColumns: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.array(DirectWindowIdentifierSchema).min(1).optional(),
+    )
+    .describe(
+      "Columns to include in result (default: up to 10 non-long-content columns)",
+    ),
   limit: z
     .preprocess(
       statsDirectNullToUndefined,
       z.number().int().min(1).max(1000).optional().default(20),
     )
     .describe("Maximum rows to return (1-1000, default: 20)"),
-}).strict();
+})
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectBlankDirectSelectColAliases(data, ctx);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_window_rank` / `sqlite_stats_windowRank`. */
 export const WindowRankValidationSchema = buildValidatedPreprocessSchema(

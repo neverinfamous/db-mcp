@@ -269,6 +269,7 @@ export {
   WindowRankPostPreprocessSchema,
   WindowRankValidationSchema,
   WindowRankCodeModeValidationSchema,
+  preprocessWindowRankDirectBase,
   preprocessWindowRankDirectParams,
   preprocessWindowRankInput,
   preprocessWindowRankPreSplit,

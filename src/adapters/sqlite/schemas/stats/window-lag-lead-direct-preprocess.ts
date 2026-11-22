@@ -18,29 +18,9 @@ import {
 } from "./basic-count-direct-preprocess.js";
 import { appendOrderDirection } from "./helpers.js";
 import {
-  DIRECT_ROW_NUMBER_SCHEMA_KEYS,
-  DIRECT_ROW_NUMBER_TABLE_KEYS,
   WINDOW_DIRECTION_REGEX,
   deriveDirectRowNumberTableFromOrderBy,
 } from "./window-row-number-direct-preprocess.js";
-
-const DIRECT_LAG_LEAD_COL_KEYS = [
-  "column",
-  "col",
-  "columnName",
-  "targetColumn",
-  "valueColumn",
-  "field",
-] as const;
-
-const DIRECT_LAG_LEAD_ORDER_KEYS = [
-  "orderBy",
-  "order",
-  "sort",
-  "sortBy",
-  "orderColumn",
-  "sortColumn",
-] as const;
 
 export const DirectLagLeadOperationSchema = z.preprocess(
   statsDirectNullToUndefined,
@@ -222,49 +202,13 @@ function stripBlankLagLeadAliases(obj: Record<string, unknown>): void {
 }
 
 /**
- * Extract omitted-table dotted `column` / `orderBy` context for Direct MCP
- * `sqlite_window_lag_lead` / `sqlite_stats_windowLagLead`.
+ * Base Direct MCP preprocessor for `sqlite_window_lag_lead` /
+ * `sqlite_stats_windowLagLead` (dirty guards, null deletion, blank-alias
+ * stripping, alias resolution without blank canonical overrides, WHERE
+ * polymorphism, and `direction`/`orderDirection` disambiguation) without
+ * prematurely splitting dotted `column`/`orderBy` strings at the last dot.
  */
-export function extractDirectLagLeadDottedContext(raw: unknown): {
-  hasTable: boolean;
-  schemaHint: string | undefined;
-  dottedCol: string | undefined;
-  dottedOrderBy: string | undefined;
-} {
-  if (!isPlainZeroArgObject(raw) || !isRecord(raw)) {
-    return {
-      hasTable: false,
-      schemaHint: undefined,
-      dottedCol: undefined,
-      dottedOrderBy: undefined,
-    };
-  }
-  const hasTable = DIRECT_ROW_NUMBER_TABLE_KEYS.some(
-    (k) => raw[k] !== undefined && raw[k] !== null,
-  );
-  const pickString = (keys: readonly string[]): string | undefined => {
-    for (const k of keys) {
-      const v = raw[k];
-      if (v === undefined || v === null) continue;
-      return typeof v === "string" && v.trim() !== "" ? v : undefined;
-    }
-    return undefined;
-  };
-  const colStr = pickString(DIRECT_LAG_LEAD_COL_KEYS);
-  const orderStr = pickString(DIRECT_LAG_LEAD_ORDER_KEYS);
-  return {
-    hasTable,
-    schemaHint: pickString(DIRECT_ROW_NUMBER_SCHEMA_KEYS),
-    dottedCol: colStr?.includes(".") === true ? colStr : undefined,
-    dottedOrderBy: orderStr?.includes(".") === true ? orderStr : undefined,
-  };
-}
-
-/**
- * Strict Direct MCP preprocessor for `sqlite_window_lag_lead` /
- * `sqlite_stats_windowLagLead`.
- */
-export function preprocessWindowLagLeadDirectParams(raw: unknown): unknown {
+export function preprocessWindowLagLeadDirectBase(raw: unknown): unknown {
   if (
     !isPlainZeroArgObject(raw) ||
     !isRecord(raw) ||
@@ -337,6 +281,19 @@ export function preprocessWindowLagLeadDirectParams(raw: unknown): unknown {
         obj["orderDirection"] = trimmed;
       }
     }
+  }
+
+  return obj;
+}
+
+/**
+ * Strict Direct MCP preprocessor for `sqlite_window_lag_lead` /
+ * `sqlite_stats_windowLagLead`.
+ */
+export function preprocessWindowLagLeadDirectParams(raw: unknown): unknown {
+  const obj = preprocessWindowLagLeadDirectBase(raw);
+  if (!isRecord(obj)) {
+    return obj;
   }
 
   if (obj["table"] === undefined && typeof obj["column"] === "string") {

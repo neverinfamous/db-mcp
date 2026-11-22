@@ -13,10 +13,7 @@
  */
 
 import { z } from "zod";
-import {
-  buildValidatedPreprocessSchema,
-  isBlankIdentifierValue,
-} from "../../../../utils/zod-helpers.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
   INVALID_STATS_INPUT,
@@ -36,8 +33,10 @@ import {
   DirectRowNumberOffsetInt,
   DirectRowNumberSelectColsSchema,
   DirectWindowDirectionSchema,
+  DirectWindowIdentifierSchema,
   preprocessWindowRowNumberDirectBase,
   preprocessWindowRowNumberDirectParams,
+  rejectBlankDirectSelectColAliases,
 } from "./window-row-number-direct-preprocess.js";
 import {
   WINDOW_ROW_NUMBER_ALIAS_MAP,
@@ -142,23 +141,6 @@ export const WindowRowNumberSchema = z
   })
   .strict();
 
-const DirectWindowIdentifierSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .refine((v) => !isBlankIdentifierValue(v), "Identifier cannot be blank");
-
-const DIRECT_SELECT_COL_ALIAS_KEYS = [
-  "columns",
-  "includeColumns",
-  "select",
-  "returnColumns",
-  "cols",
-  "fields",
-  "columnNames",
-  "selectColumn",
-] as const;
-
 export const WindowRowNumberDirectPostPreprocessSchema =
   WindowRowNumberSchema.extend({
     table: DirectWindowIdentifierSchema.describe("Table name"),
@@ -191,17 +173,7 @@ export const WindowRowNumberDirectPostPreprocessSchema =
   })
     .strict()
     .superRefine((data, ctx) => {
-      const rec = data as Record<string, unknown>;
-      for (const aliasKey of DIRECT_SELECT_COL_ALIAS_KEYS) {
-        const val = rec[aliasKey];
-        if (Array.isArray(val) && val.some((c) => isBlankIdentifierValue(c))) {
-          ctx.addIssue({
-            code: "custom",
-            path: [aliasKey],
-            message: "Column name cannot be blank",
-          });
-        }
-      }
+      rejectBlankDirectSelectColAliases(data, ctx);
     });
 
 /** Direct MCP handler validation schema for `sqlite_window_row_number` / `sqlite_stats_windowRowNumber`. */

@@ -8,7 +8,10 @@ import {
   resolveExplicitStatsSchemaTarget,
 } from "../basic-count-target.js";
 import { pickSafeWindowAlias, getWindowColumnList } from "./helpers.js";
-import { resolveOrderOnlyWindowClauses } from "./resolution.js";
+import {
+  prepareDirectStatsRankCandidate,
+  resolveOrderOnlyWindowClauses,
+} from "./resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -25,14 +28,9 @@ import { isRecord } from "../../../../../utils/type-guards.js";
 import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-direct-preprocess.js";
 import { isUnsetIdent } from "../../../schemas/stats/percentile-corr-coercion.js";
 import {
-  extractDirectRankDottedContext,
-  preprocessWindowRankDirectParams,
-} from "../../../schemas/stats/window-rank-direct-preprocess.js";
-import {
   WindowRankCodeModePostPreprocessSchema,
   WindowRankCodeModeValidationSchema,
   WindowRankSchema,
-  WindowRankValidationSchema,
   preprocessWindowRankInput,
   preprocessWindowRankPreSplit,
   splitRowNumberDottedRef,
@@ -143,43 +141,7 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
           }
           input = WindowRankCodeModePostPreprocessSchema.parse(expanded);
         } else {
-          let candidateParams: unknown = params;
-          const { hasTable, schemaHint, dottedOrderBy } =
-            extractDirectRankDottedContext(params);
-
-          if (
-            !hasTable &&
-            dottedOrderBy !== undefined &&
-            !dottedOrderBy.includes(",")
-          ) {
-            const directPre = preprocessWindowRankDirectParams(params);
-            if (isRecord(directPre)) {
-              const directOrderStr =
-                typeof directPre["orderBy"] === "string"
-                  ? directPre["orderBy"].trim()
-                  : "";
-              const directModMatch = ORDER_MODIFIER_RE.exec(directOrderStr);
-              const hasExplicitMod = ORDER_MODIFIER_RE.test(
-                dottedOrderBy.trim(),
-              );
-              const split = await splitOrderRefWithDb(
-                dottedOrderBy,
-                schemaHint,
-                false,
-              );
-              if (split !== null) {
-                candidateParams = {
-                  ...directPre,
-                  table: split.table,
-                  orderBy:
-                    !hasExplicitMod && directModMatch?.[1] !== undefined
-                      ? `${split.column} ${directModMatch[1]}`
-                      : split.column,
-                };
-              }
-            }
-          }
-          input = WindowRankValidationSchema.parse(candidateParams);
+          input = await prepareDirectStatsRankCandidate(adapter, params);
         }
 
         if (input.schema !== undefined) {
@@ -250,6 +212,7 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
             tableCheck.table,
             undefined,
             tableCheck.schema,
+            isCodeMode,
           );
 
         const internalAlias = pickSafeWindowAlias(
@@ -264,6 +227,7 @@ export function createWindowRankTool(adapter: SqliteAdapter): ToolDefinition {
           input.table,
           tableCheck.table,
           input,
+          isCodeMode,
         );
         if (whereSql !== "") {
           sql += ` WHERE ${whereSql}`;

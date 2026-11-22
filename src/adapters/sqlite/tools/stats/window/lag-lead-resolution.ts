@@ -13,10 +13,7 @@ import {
 import { sanitizeOrderByExpr, sanitizePartitionBy } from "./helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
-import {
-  extractDirectLagLeadDottedContext,
-  preprocessWindowLagLeadDirectParams,
-} from "../../../schemas/stats/window-lag-lead-direct-preprocess.js";
+import { preprocessWindowLagLeadDirectBase } from "../../../schemas/stats/window-lag-lead-direct-preprocess.js";
 import {
   WindowLagLeadValidationSchema,
   type WindowLagLeadInput,
@@ -39,61 +36,65 @@ export interface ResolvedWindowLagLeadTarget {
   partitionExpr: string;
 }
 
-async function prepareDirectStatsLagLeadCandidate(
+export async function prepareDirectStatsLagLeadCandidate(
   adapter: SqliteAdapter,
   params: unknown,
 ): Promise<WindowLagLeadInput> {
   let candidateParams: unknown = params;
+  const directPre = preprocessWindowLagLeadDirectBase(params);
 
-  const { hasTable, schemaHint, dottedCol, dottedOrderBy } =
-    extractDirectLagLeadDottedContext(params);
+  if (isRecord(directPre) && directPre["table"] === undefined) {
+    const schemaHint =
+      typeof directPre["schema"] === "string" &&
+      directPre["schema"].trim() !== ""
+        ? directPre["schema"]
+        : undefined;
+    let resolvedFromDotted = false;
 
-  if (
-    !hasTable &&
-    (dottedCol !== undefined ||
-      (dottedOrderBy !== undefined && !dottedOrderBy.includes(",")))
-  ) {
-    const directPre = preprocessWindowLagLeadDirectParams(params);
-    if (isRecord(directPre)) {
-      if (dottedCol !== undefined) {
-        const split = await resolveDottedWithOptionalSchema(
-          adapter,
-          dottedCol.trim(),
-          schemaHint,
-          false,
-        );
-        if (split !== null) {
-          candidateParams = {
-            ...directPre,
-            table: split.table,
-            column: split.column,
-          };
-        }
-      } else if (dottedOrderBy !== undefined && !dottedOrderBy.includes(",")) {
-        const trimmed = dottedOrderBy.trim();
-        const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-        const directOrderStr =
-          typeof directPre["orderBy"] === "string"
-            ? directPre["orderBy"].trim()
-            : "";
-        const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
-        const modSuffix = modMatch?.[1] ?? directModSuffix;
-        const baseRef = modMatch
-          ? trimmed.slice(0, modMatch.index).trim()
-          : trimmed;
-        const split = await resolveDottedWithOptionalSchema(
-          adapter,
-          baseRef,
-          schemaHint,
-          false,
-        );
-        if (split !== null) {
-          candidateParams = {
-            ...directPre,
-            table: split.table,
-            orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
-          };
-        }
+    if (
+      typeof directPre["column"] === "string" &&
+      directPre["column"].includes(".")
+    ) {
+      const split = await resolveDottedWithOptionalSchema(
+        adapter,
+        directPre["column"].trim(),
+        schemaHint,
+        false,
+      );
+      if (split !== null) {
+        candidateParams = {
+          ...directPre,
+          table: split.table,
+          column: split.column,
+        };
+        resolvedFromDotted = true;
+      }
+    }
+
+    if (
+      !resolvedFromDotted &&
+      typeof directPre["orderBy"] === "string" &&
+      directPre["orderBy"].includes(".") &&
+      !directPre["orderBy"].includes(",")
+    ) {
+      const trimmed = directPre["orderBy"].trim();
+      const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
+      const modSuffix = modMatch?.[1];
+      const baseRef = modMatch
+        ? trimmed.slice(0, modMatch.index).trim()
+        : trimmed;
+      const split = await resolveDottedWithOptionalSchema(
+        adapter,
+        baseRef,
+        schemaHint,
+        false,
+      );
+      if (split !== null) {
+        candidateParams = {
+          ...directPre,
+          table: split.table,
+          orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
+        };
       }
     }
   }
@@ -174,7 +175,12 @@ export async function resolveWindowLagLeadTarget(
 
   let resolvedCol: string;
   try {
-    resolvedCol = await validateColumnExists(adapter, input.table, input.column);
+    resolvedCol = await validateColumnExists(
+      adapter,
+      input.table,
+      input.column,
+      isCodeMode,
+    );
   } catch (colErr: unknown) {
     if (!isCodeMode) {
       throw colErr;
@@ -196,6 +202,7 @@ export async function resolveWindowLagLeadTarget(
           tableCheck.table,
           adapter,
           input.table,
+          isCodeMode,
         )
       : "";
   const orderByExpr = await sanitizeOrderByExpr(
@@ -203,6 +210,7 @@ export async function resolveWindowLagLeadTarget(
     tableCheck.table,
     adapter,
     input.table,
+    isCodeMode,
   );
 
   return {

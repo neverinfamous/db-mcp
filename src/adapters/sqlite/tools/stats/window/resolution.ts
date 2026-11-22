@@ -2,6 +2,7 @@ import {
   validateTableExists,
   splitDottedTableColumn,
 } from "../helpers.js";
+import { resolveDottedWithOptionalSchema } from "../basic-count-target.js";
 import { sanitizeOrderByExpr, sanitizePartitionBy } from "./helpers.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import {
@@ -10,6 +11,63 @@ import {
   unquoteIdentifier,
 } from "../../../../../utils/index.js";
 import { ValidationError } from "../../../../../utils/errors/index.js";
+import { isRecord } from "../../../../../utils/type-guards.js";
+import { preprocessWindowRankDirectBase } from "../../../schemas/stats/window-rank-direct-preprocess.js";
+import {
+  WindowRankValidationSchema,
+  type WindowRankInput,
+} from "../../../schemas/stats/window-rank.js";
+
+const ORDER_MODIFIER_RE =
+  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
+
+/**
+ * Resolve omitted-`table` dotted `orderBy` references for Direct MCP
+ * `sqlite_window_rank` / `sqlite_stats_windowRank` after alias normalization
+ * without overwriting blank canonical overrides.
+ */
+export async function prepareDirectStatsRankCandidate(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<WindowRankInput> {
+  let candidateParams: unknown = params;
+  const directPre = preprocessWindowRankDirectBase(params);
+
+  if (
+    isRecord(directPre) &&
+    directPre["table"] === undefined &&
+    typeof directPre["orderBy"] === "string" &&
+    directPre["orderBy"].includes(".") &&
+    !directPre["orderBy"].includes(",")
+  ) {
+    const trimmed = directPre["orderBy"].trim();
+    const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
+    const modSuffix = modMatch?.[1];
+    const baseRef = modMatch
+      ? trimmed.slice(0, modMatch.index).trim()
+      : trimmed;
+    const schemaHint =
+      typeof directPre["schema"] === "string" &&
+      directPre["schema"].trim() !== ""
+        ? directPre["schema"]
+        : undefined;
+    const split = await resolveDottedWithOptionalSchema(
+      adapter,
+      baseRef,
+      schemaHint,
+      false,
+    );
+    if (split !== null) {
+      candidateParams = {
+        ...directPre,
+        table: split.table,
+        orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
+      };
+    }
+  }
+
+  return WindowRankValidationSchema.parse(candidateParams);
+}
 
 export interface OrderOnlyWindowInput {
   table: string;

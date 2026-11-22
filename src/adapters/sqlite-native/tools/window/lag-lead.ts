@@ -41,6 +41,7 @@ export function createLagLeadTool(
     requiredScopes: ["read"],
     handler: async (params: unknown, context: RequestContext) => {
       try {
+        const isCodeMode = context.isCodeMode === true;
         const queryParams: unknown[] = [];
         const {
           input,
@@ -52,7 +53,7 @@ export function createLagLeadTool(
         } = await resolveNativeLagLeadTarget(
           adapter,
           params,
-          context.isCodeMode === true,
+          isCodeMode,
         );
 
         const {
@@ -64,7 +65,7 @@ export function createLagLeadTool(
           input.table,
           input.selectColumns,
           resolvedCol,
-          { includeProjectedColumns: true },
+          { includeProjectedColumns: true, allowSwappedSchema: isCodeMode },
         );
         const partition = sanitizedPartition
           ? `PARTITION BY ${sanitizedPartition}`
@@ -106,6 +107,7 @@ export function createLagLeadTool(
                   adapter,
                   input.table,
                   cond.column,
+                  isCodeMode,
                 );
                 if (/^(rowid|_rowid_|oid)$/i.test(resolvedCondCol)) {
                   normalizedConditions.push({

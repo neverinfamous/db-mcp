@@ -25,6 +25,8 @@ import {
   WindowLagLeadSchema,
   WindowLagLeadValidationSchema,
   WindowLagLeadCodeModeValidationSchema,
+  preprocessWindowRankDirectBase,
+  preprocessWindowLagLeadDirectBase,
 } from "../../../../src/adapters/sqlite/schemas/stats/advanced.js";
 import {
   RankSchema,
@@ -672,5 +674,113 @@ describe("Stats Tools Part 8 (Dual Schema & Preprocess Contract)", () => {
       sortOrder: "  ",
     });
     expect(blankLagOrderDir.orderBy).toBe("id");
+
+    // Post-alias Direct base preprocessors preserve blank canonical overrides and quoted-empty rejection
+    expect(
+      preprocessWindowRankDirectBase({
+        orderBy: "   ",
+        column: "sales.price",
+        direction: "DESC",
+      }),
+    ).toEqual({
+      orderBy: "   ",
+      column: "sales.price",
+      direction: "DESC",
+    });
+
+    expect(
+      preprocessWindowLagLeadDirectBase({
+        column: "",
+        col: "sales.price",
+        orderBy: "id",
+      }),
+    ).toEqual({
+      column: "",
+      col: "sales.price",
+      orderBy: "id",
+    });
+
+    for (const [label, schema, badBlankIdent] of [
+      [
+        "WindowRankValidationSchema (quoted-empty table)",
+        WindowRankValidationSchema,
+        { table: '""', orderBy: "price" },
+      ],
+      [
+        "WindowRankValidationSchema (quoted-empty orderBy)",
+        WindowRankValidationSchema,
+        { table: "sales", orderBy: "``" },
+      ],
+      [
+        "WindowRankValidationSchema (quoted-empty partitionBy)",
+        WindowRankValidationSchema,
+        { table: "sales", orderBy: "price", partitionBy: "[]" },
+      ],
+      [
+        "WindowRankValidationSchema (quoted-empty selectColumns)",
+        WindowRankValidationSchema,
+        { table: "sales", orderBy: "price", selectColumns: ["id", '""'] },
+      ],
+      [
+        "WindowRankValidationSchema (quoted-empty cols alias alongside selectColumns)",
+        WindowRankValidationSchema,
+        {
+          table: "sales",
+          orderBy: "price",
+          selectColumns: ["id"],
+          cols: ['""'],
+        },
+      ],
+      [
+        "WindowLagLeadValidationSchema (quoted-empty table)",
+        WindowLagLeadValidationSchema,
+        { table: '""', column: "price", orderBy: "id" },
+      ],
+      [
+        "WindowLagLeadValidationSchema (quoted-empty column)",
+        WindowLagLeadValidationSchema,
+        { table: "sales", column: "``", orderBy: "id" },
+      ],
+      [
+        "WindowLagLeadValidationSchema (quoted-empty orderBy)",
+        WindowLagLeadValidationSchema,
+        { table: "sales", column: "price", orderBy: "[]" },
+      ],
+      [
+        "WindowLagLeadValidationSchema (quoted-empty partitionBy)",
+        WindowLagLeadValidationSchema,
+        { table: "sales", column: "price", orderBy: "id", partitionBy: '""' },
+      ],
+      [
+        "WindowLagLeadValidationSchema (quoted-empty selectColumns)",
+        WindowLagLeadValidationSchema,
+        {
+          table: "sales",
+          column: "price",
+          orderBy: "id",
+          selectColumns: ['""'],
+        },
+      ],
+      [
+        "WindowLagLeadValidationSchema (quoted-empty returnColumns alias alongside selectColumns)",
+        WindowLagLeadValidationSchema,
+        {
+          table: "sales",
+          column: "price",
+          orderBy: "id",
+          selectColumns: ["id"],
+          returnColumns: ["``"],
+        },
+      ],
+    ] as const) {
+      const res = schema.safeParse(badBlankIdent);
+      expect(res.success, `Expected ${label} to reject`).toBe(false);
+      if (!res.success) {
+        const msg = res.error.issues.map((i) => i.message).join("; ");
+        expect(msg, `${label} must not leak symbol`).not.toContain(
+          "received symbol",
+        );
+      }
+    }
   });
 });

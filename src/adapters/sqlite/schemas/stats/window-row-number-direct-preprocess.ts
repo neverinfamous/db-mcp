@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { unquoteIdentifier } from "../../../../utils/index.js";
 import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
+import { isBlankIdentifierValue } from "../../../../utils/zod-helpers.js";
 import {
   INVALID_STATS_INPUT,
   copySafeOwnStatsProps,
@@ -238,6 +239,44 @@ export const DirectWindowDirectionSchema = z.preprocess(
     )
     .optional(),
 );
+
+export const DirectWindowIdentifierSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((v) => !isBlankIdentifierValue(v), "Identifier cannot be blank");
+
+export const DIRECT_SELECT_COL_ALIAS_KEYS = [
+  "columns",
+  "includeColumns",
+  "select",
+  "returnColumns",
+  "cols",
+  "fields",
+  "columnNames",
+  "selectColumn",
+] as const;
+
+/**
+ * Reject blank or quoted-empty elements in non-canonical `selectColumns` aliases
+ * when both `selectColumns` and an alias are supplied in Direct MCP.
+ */
+export function rejectBlankDirectSelectColAliases(
+  data: unknown,
+  ctx: z.RefinementCtx,
+): void {
+  if (!isRecord(data)) return;
+  for (const aliasKey of DIRECT_SELECT_COL_ALIAS_KEYS) {
+    const val = data[aliasKey];
+    if (Array.isArray(val) && val.some((c) => isBlankIdentifierValue(c))) {
+      ctx.addIssue({
+        code: "custom",
+        path: [aliasKey],
+        message: "Column name cannot be blank",
+      });
+    }
+  }
+}
 
 /**
  * Base Direct MCP preprocessor for `sqlite_window_row_number` /

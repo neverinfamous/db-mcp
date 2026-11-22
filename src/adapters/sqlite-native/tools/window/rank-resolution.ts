@@ -7,17 +7,9 @@
 
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { asSqliteAdapter } from "../../adapter-capabilities.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import type { WindowRankInput } from "../../../sqlite/schemas/stats/window-rank.js";
-import {
-  extractDirectRankDottedContext,
-  preprocessWindowRankDirectParams,
-} from "../../../sqlite/schemas/stats/window-rank-direct-preprocess.js";
-import {
-  resolveDottedWithOptionalSchema,
-  resolveExplicitStatsSchemaTarget,
-} from "../../../sqlite/tools/stats/basic-count-target.js";
-import { RankValidationSchema } from "./schemas.js";
+import { resolveExplicitStatsSchemaTarget } from "../../../sqlite/tools/stats/basic-count-target.js";
+import { prepareDirectStatsRankCandidate } from "../../../sqlite/tools/stats/window/resolution.js";
 import {
   validateOrderByColumns,
   validatePartitionByColumns,
@@ -38,55 +30,6 @@ export interface ResolvedNativeRankTarget {
   sanitizedPartition: string;
 }
 
-const ORDER_MODIFIER_RE =
-  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
-
-async function prepareDirectNativeRankCandidate(
-  adapter: NativeSqliteAdapter,
-  params: unknown,
-): Promise<WindowRankInput> {
-  let candidateParams: unknown = params;
-
-  const { hasTable, schemaHint, dottedOrderBy } =
-    extractDirectRankDottedContext(params);
-
-  if (
-    !hasTable &&
-    dottedOrderBy !== undefined &&
-    !dottedOrderBy.includes(",")
-  ) {
-    const directPre = preprocessWindowRankDirectParams(params);
-    if (isRecord(directPre)) {
-      const trimmed = dottedOrderBy.trim();
-      const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-      const directOrderStr =
-        typeof directPre["orderBy"] === "string"
-          ? directPre["orderBy"].trim()
-          : "";
-      const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
-      const modSuffix = modMatch?.[1] ?? directModSuffix;
-      const baseRef = modMatch
-        ? trimmed.slice(0, modMatch.index).trim()
-        : trimmed;
-      const split = await resolveDottedWithOptionalSchema(
-        asSqliteAdapter(adapter),
-        baseRef,
-        schemaHint,
-        false,
-      );
-      if (split !== null) {
-        candidateParams = {
-          ...directPre,
-          table: split.table,
-          orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
-        };
-      }
-    }
-  }
-
-  return RankValidationSchema.parse(candidateParams);
-}
-
 export async function resolveNativeRankTarget(
   adapter: NativeSqliteAdapter,
   params: unknown,
@@ -103,7 +46,7 @@ export async function resolveNativeRankTarget(
     input = prepared.input;
     unsplitTableCandidate = prepared.unsplitTableCandidate;
   } else {
-    input = await prepareDirectNativeRankCandidate(adapter, params);
+    input = await prepareDirectStatsRankCandidate(sqliteAdapter, params);
   }
 
   let tableCheck: { schema?: string; table: string };
@@ -159,6 +102,7 @@ export async function resolveNativeRankTarget(
       adapter,
       input.table,
       input.orderBy,
+      isCodeMode,
     );
   } catch (orderErr: unknown) {
     if (!isCodeMode) {
@@ -182,6 +126,7 @@ export async function resolveNativeRankTarget(
         adapter,
         input.table,
         input.partitionBy,
+        isCodeMode,
       );
     } catch (partErr: unknown) {
       if (!isCodeMode) {

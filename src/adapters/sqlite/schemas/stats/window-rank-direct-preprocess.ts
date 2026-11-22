@@ -16,19 +16,9 @@ import {
 } from "./basic-count-direct-preprocess.js";
 import { appendOrderDirection } from "./helpers.js";
 import {
-  DIRECT_ROW_NUMBER_ORDER_KEYS,
-  DIRECT_ROW_NUMBER_SCHEMA_KEYS,
-  DIRECT_ROW_NUMBER_TABLE_KEYS,
   WINDOW_DIRECTION_REGEX,
   deriveDirectRowNumberTableFromOrderBy,
 } from "./window-row-number-direct-preprocess.js";
-
-export const DIRECT_RANK_ORDER_KEYS = [
-  ...DIRECT_ROW_NUMBER_ORDER_KEYS,
-  "valueColumn",
-  "targetColumn",
-  "rankColumn",
-] as const;
 
 export const DirectRankTypeOptionalSchema = z.preprocess(
   statsDirectNullToUndefined,
@@ -190,45 +180,13 @@ function stripBlankRankAliases(obj: Record<string, unknown>): void {
 }
 
 /**
- * Extract omitted-table dotted `orderBy` context for Direct MCP
- * `sqlite_window_rank` / `sqlite_stats_windowRank`.
+ * Base Direct MCP preprocessor for `sqlite_window_rank` /
+ * `sqlite_stats_windowRank` (dirty guards, null deletion, blank-alias
+ * stripping, alias resolution without blank canonical overrides, WHERE
+ * polymorphism, and `direction` validation/merging) without prematurely
+ * splitting dotted `orderBy` strings at the last dot.
  */
-export function extractDirectRankDottedContext(raw: unknown): {
-  hasTable: boolean;
-  schemaHint: string | undefined;
-  dottedOrderBy: string | undefined;
-} {
-  if (!isPlainZeroArgObject(raw) || !isRecord(raw)) {
-    return {
-      hasTable: false,
-      schemaHint: undefined,
-      dottedOrderBy: undefined,
-    };
-  }
-  const hasTable = DIRECT_ROW_NUMBER_TABLE_KEYS.some(
-    (k) => raw[k] !== undefined && raw[k] !== null,
-  );
-  const pickString = (keys: readonly string[]): string | undefined => {
-    for (const k of keys) {
-      const v = raw[k];
-      if (v === undefined || v === null) continue;
-      return typeof v === "string" && v.trim() !== "" ? v : undefined;
-    }
-    return undefined;
-  };
-  const orderStr = pickString(DIRECT_RANK_ORDER_KEYS);
-  return {
-    hasTable,
-    schemaHint: pickString(DIRECT_ROW_NUMBER_SCHEMA_KEYS),
-    dottedOrderBy: orderStr?.includes(".") === true ? orderStr : undefined,
-  };
-}
-
-/**
- * Strict Direct MCP preprocessor for `sqlite_window_rank` /
- * `sqlite_stats_windowRank`.
- */
-export function preprocessWindowRankDirectParams(raw: unknown): unknown {
+export function preprocessWindowRankDirectBase(raw: unknown): unknown {
   if (
     !isPlainZeroArgObject(raw) ||
     !isRecord(raw) ||
@@ -266,6 +224,19 @@ export function preprocessWindowRankDirectParams(raw: unknown): unknown {
         obj["direction"] = trimmed;
       }
     }
+  }
+
+  return obj;
+}
+
+/**
+ * Strict Direct MCP preprocessor for `sqlite_window_rank` /
+ * `sqlite_stats_windowRank`.
+ */
+export function preprocessWindowRankDirectParams(raw: unknown): unknown {
+  const obj = preprocessWindowRankDirectBase(raw);
+  if (!isRecord(obj)) {
+    return obj;
   }
 
   deriveDirectRowNumberTableFromOrderBy(obj);

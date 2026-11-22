@@ -7,17 +7,9 @@
 
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { asSqliteAdapter } from "../../adapter-capabilities.js";
-import { isRecord } from "../../../../utils/type-guards.js";
 import type { WindowLagLeadInput } from "../../../sqlite/schemas/stats/window-lag-lead.js";
-import {
-  extractDirectLagLeadDottedContext,
-  preprocessWindowLagLeadDirectParams,
-} from "../../../sqlite/schemas/stats/window-lag-lead-direct-preprocess.js";
-import {
-  resolveDottedWithOptionalSchema,
-  resolveExplicitStatsSchemaTarget,
-} from "../../../sqlite/tools/stats/basic-count-target.js";
-import { LagLeadValidationSchema } from "./schemas.js";
+import { resolveExplicitStatsSchemaTarget } from "../../../sqlite/tools/stats/basic-count-target.js";
+import { prepareDirectStatsLagLeadCandidate } from "../../../sqlite/tools/stats/window/lag-lead-resolution.js";
 import {
   validateColumnInTable,
   validateOrderByColumns,
@@ -40,72 +32,6 @@ export interface ResolvedNativeLagLeadTarget {
   sanitizedPartition: string;
 }
 
-const ORDER_MODIFIER_RE =
-  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
-
-async function prepareDirectNativeLagLeadCandidate(
-  adapter: NativeSqliteAdapter,
-  params: unknown,
-): Promise<WindowLagLeadInput> {
-  let candidateParams: unknown = params;
-
-  const { hasTable, schemaHint, dottedCol, dottedOrderBy } =
-    extractDirectLagLeadDottedContext(params);
-
-  if (
-    !hasTable &&
-    (dottedCol !== undefined ||
-      (dottedOrderBy !== undefined && !dottedOrderBy.includes(",")))
-  ) {
-    const directPre = preprocessWindowLagLeadDirectParams(params);
-    if (isRecord(directPre)) {
-      const sqliteAdapter = asSqliteAdapter(adapter);
-      if (dottedCol !== undefined) {
-        const split = await resolveDottedWithOptionalSchema(
-          sqliteAdapter,
-          dottedCol.trim(),
-          schemaHint,
-          false,
-        );
-        if (split !== null) {
-          candidateParams = {
-            ...directPre,
-            table: split.table,
-            column: split.column,
-          };
-        }
-      } else if (dottedOrderBy !== undefined && !dottedOrderBy.includes(",")) {
-        const trimmed = dottedOrderBy.trim();
-        const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-        const directOrderStr =
-          typeof directPre["orderBy"] === "string"
-            ? directPre["orderBy"].trim()
-            : "";
-        const directModSuffix = ORDER_MODIFIER_RE.exec(directOrderStr)?.[1];
-        const modSuffix = modMatch?.[1] ?? directModSuffix;
-        const baseRef = modMatch
-          ? trimmed.slice(0, modMatch.index).trim()
-          : trimmed;
-        const split = await resolveDottedWithOptionalSchema(
-          sqliteAdapter,
-          baseRef,
-          schemaHint,
-          false,
-        );
-        if (split !== null) {
-          candidateParams = {
-            ...directPre,
-            table: split.table,
-            orderBy: modSuffix ? `${split.column} ${modSuffix}` : split.column,
-          };
-        }
-      }
-    }
-  }
-
-  return LagLeadValidationSchema.parse(candidateParams);
-}
-
 export async function resolveNativeLagLeadTarget(
   adapter: NativeSqliteAdapter,
   params: unknown,
@@ -126,7 +52,7 @@ export async function resolveNativeLagLeadTarget(
     unsplitMissingField = prepared.unsplitMissingField;
     rawSelectColumnsWasSingleString = prepared.rawSelectColumnsWasSingleString;
   } else {
-    input = await prepareDirectNativeLagLeadCandidate(adapter, params);
+    input = await prepareDirectStatsLagLeadCandidate(sqliteAdapter, params);
   }
 
   const normalizedDirection = input.direction.toLowerCase();
@@ -186,6 +112,7 @@ export async function resolveNativeLagLeadTarget(
       adapter,
       input.table,
       input.column,
+      isCodeMode,
     );
   } catch (colErr: unknown) {
     if (!isCodeMode) {
@@ -205,6 +132,7 @@ export async function resolveNativeLagLeadTarget(
     adapter,
     input.table,
     input.orderBy,
+    isCodeMode,
   );
   const sanitizedPartition =
     input.partitionBy !== undefined && input.partitionBy !== ""
@@ -212,6 +140,7 @@ export async function resolveNativeLagLeadTarget(
           adapter,
           input.table,
           input.partitionBy,
+          isCodeMode,
         )
       : "";
 

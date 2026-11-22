@@ -34,12 +34,15 @@ import {
   DirectRowNumberOffsetInt,
   DirectRowNumberSelectColsSchema,
   DirectWindowDirectionSchema,
+  DirectWindowIdentifierSchema,
+  rejectBlankDirectSelectColAliases,
 } from "./window-row-number-direct-preprocess.js";
 import { coerceWindowClauseField } from "./window-row-number-codemode.js";
 import {
   DirectLagLeadDefaultValueSchema,
   DirectLagLeadDirectionSchema,
   DirectLagLeadOperationSchema,
+  preprocessWindowLagLeadDirectBase,
   preprocessWindowLagLeadDirectParams,
 } from "./window-lag-lead-direct-preprocess.js";
 import {
@@ -62,6 +65,7 @@ export {
   coerceLagLeadDefaultValue,
   coerceLagLeadOperation,
   isLagLeadOrderModifier,
+  preprocessWindowLagLeadDirectBase,
   preprocessWindowLagLeadDirectParams,
   preprocessWindowLagLeadInput,
   preprocessWindowLagLeadPreSplit,
@@ -175,13 +179,11 @@ export const WindowLagLeadSchema = z
 
 export const WindowLagLeadDirectPostPreprocessSchema =
   WindowLagLeadSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z
-      .string()
-      .trim()
-      .min(1)
-      .describe("Column to retrieve LAG (previous) or LEAD (next) value from"),
-    orderBy: z.string().trim().min(1).describe("Column(s) to order by"),
+    table: DirectWindowIdentifierSchema.describe("Table name"),
+    column: DirectWindowIdentifierSchema.describe(
+      "Column to retrieve LAG (previous) or LEAD (next) value from",
+    ),
+    orderBy: DirectWindowIdentifierSchema.describe("Column(s) to order by"),
     direction: z
       .preprocess(
         statsDirectNullToUndefined,
@@ -200,15 +202,30 @@ export const WindowLagLeadDirectPostPreprocessSchema =
       )
       .describe("Number of rows to look back or ahead (default: 1)"),
     partitionBy: z
-      .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+      .preprocess(
+        statsDirectNullToUndefined,
+        DirectWindowIdentifierSchema.optional(),
+      )
       .describe("Optional column(s) to partition by"),
+    selectColumns: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.array(DirectWindowIdentifierSchema).min(1).optional(),
+      )
+      .describe(
+        "Columns to include in result (default: up to 10 non-long-content columns)",
+      ),
     limit: z
       .preprocess(
         statsDirectNullToUndefined,
         z.number().int().min(1).max(1000).optional().default(20),
       )
       .describe("Maximum rows to return (1-1000, default: 20)"),
-  }).strict();
+  })
+    .strict()
+    .superRefine((data, ctx) => {
+      rejectBlankDirectSelectColAliases(data, ctx);
+    });
 
 /** Direct MCP handler validation schema for `sqlite_window_lag_lead` / `sqlite_stats_windowLagLead`. */
 export const WindowLagLeadValidationSchema = buildValidatedPreprocessSchema(

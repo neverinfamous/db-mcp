@@ -138,6 +138,7 @@ export {
   WindowLagLeadPostPreprocessSchema,
   WindowLagLeadValidationSchema,
   WindowLagLeadCodeModeValidationSchema,
+  preprocessWindowLagLeadDirectBase,
   preprocessWindowLagLeadDirectParams,
   preprocessWindowLagLeadInput,
   preprocessWindowLagLeadPreSplit,

@@ -62,9 +62,9 @@ export async function validateOrderByColumns(
         /\S+\s+(?:asc|desc|nulls)\b/i.test(unquotedWhole))
     ) {
       try {
-        await validateColumnInTable(adapter, table, orderBy.trim());
+        await validateColumnInTable(adapter, table, orderBy.trim(), allowSwappedSchema);
       } catch {
-        return validateOrderByColumns(adapter, table, unquotedWhole);
+        return validateOrderByColumns(adapter, table, unquotedWhole, allowSwappedSchema);
       }
     }
   }
@@ -222,9 +222,9 @@ export async function validatePartitionByColumns(
     const unquotedWhole = unquoteIdentifier(partitionBy.trim()).trim();
     if (unquotedWhole !== "" && unquotedWhole.includes(",")) {
       try {
-        await validateColumnInTable(adapter, table, partitionBy.trim());
+        await validateColumnInTable(adapter, table, partitionBy.trim(), allowSwappedSchema);
       } catch {
-        return validatePartitionByColumns(adapter, table, unquotedWhole);
+        return validatePartitionByColumns(adapter, table, unquotedWhole, allowSwappedSchema);
       }
     }
   }

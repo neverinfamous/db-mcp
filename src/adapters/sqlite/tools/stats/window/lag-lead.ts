@@ -29,6 +29,7 @@ export function createWindowLagLeadTool(
     annotations: readOnly("Window Lag/Lead"),
     handler: async (params: unknown, context: RequestContext) => {
       try {
+        const isCodeMode = context.isCodeMode === true;
         const queryParams: unknown[] = [];
         const {
           input,
@@ -39,7 +40,7 @@ export function createWindowLagLeadTool(
         } = await resolveWindowLagLeadTarget(
           adapter,
           params,
-          context.isCodeMode === true,
+          isCodeMode,
         );
 
         const table = formatStatTable(input.table, tableCheck);
@@ -57,6 +58,7 @@ export function createWindowLagLeadTool(
             tableCheck.table,
             resolvedCol,
             tableCheck.schema,
+            isCodeMode,
           );
 
         const col = quoteSingleIdentifier(resolvedCol);
@@ -79,6 +81,7 @@ export function createWindowLagLeadTool(
           input.table,
           tableCheck.table,
           input,
+          isCodeMode,
         );
         if (whereSql !== "") {
           sql += ` WHERE ${whereSql}`;
