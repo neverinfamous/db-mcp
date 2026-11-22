@@ -62,7 +62,7 @@ export function createFtsCreateTool(adapter: SqliteAdapter): ToolDefinition {
           isCodeMode
             ? FtsCreateCodeModeValidationSchema
             : FtsCreateValidationSchema
-        ).parse(params ?? {});
+        ).parse(params);
 
         if (!isFts5Available(adapter)) {
           return formatHandlerError(createFts5UnavailableError());

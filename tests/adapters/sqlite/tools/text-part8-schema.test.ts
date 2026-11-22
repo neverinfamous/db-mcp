@@ -11,10 +11,12 @@ import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import {
   FtsCreateCodeModeValidationSchema,
+  FtsCreateSchema,
   FtsCreateValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/fts.js";
 import {
   TextSentimentCodeModeValidationSchema,
+  TextSentimentSchema,
   TextSentimentValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/text.js";
 import { createTextSentimentTool } from "../../../../src/adapters/sqlite/tools/text/sentiment.js";
@@ -585,11 +587,26 @@ describe("Part 8 Dual-Schema Validation & Direct vs Code Mode Separation", () =>
         ["constructor", "evil"],
       ]);
 
+      const ownProtoProp = Object.defineProperty(
+        { text: "great" },
+        "__proto__",
+        { value: { admin: true }, enumerable: true, configurable: true },
+      );
+
       const sentimentDirtyPayloads: unknown[] = [
+        null,
+        undefined,
         new Date(),
+        /dirty/,
+        new Error("err"),
+        new URL("https://example.com"),
+        { table: "articles", column: "body", conditions: new Uint8Array([1, 2]) },
+        { table: "articles", column: "body", [Symbol("sym")]: 1 },
+        { table: "articles", column: "body", unknownExtra: null },
         Symbol("bad"),
         cyclicSentiment,
         { table: "articles", column: "body", conditions: sparseArr },
+        ownProtoProp,
         ownCtor,
         ownProtoKey,
         dirtyMap,
@@ -602,9 +619,37 @@ describe("Part 8 Dual-Schema Validation & Direct vs Code Mode Separation", () =>
           >;
           expect(res["success"]).toBe(false);
           expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(typeof res["recoverable"]).toBe("boolean");
           expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
         }
       }
+
+      const sentimentDirectOnlyRejected: unknown[] = [
+        new Set(["articles"]),
+        new Map([["table", "articles"]]),
+        ["articles", "body"],
+        { table: "articles", column: "body", unknownExtra: undefined },
+      ];
+      for (const payload of sentimentDirectOnlyRejected) {
+        const res = (await sentimentDef.handler(payload, directCtx)) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(typeof res["recoverable"]).toBe("boolean");
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+      }
+
+      // Raw null is rejected directly without being masked as {}
+      const directNullSentiment = (await sentimentDef.handler(
+        null,
+        directCtx,
+      )) as Record<string, unknown>;
+      expect(directNullSentiment["code"]).toBe("VALIDATION_ERROR");
+      expect(String(directNullSentiment["error"] ?? "")).toMatch(
+        /expected a plain object/i,
+      );
 
       const cyclicFts: Record<string, unknown> = {
         tableName: "cyclic_fts",
@@ -613,12 +658,20 @@ describe("Part 8 Dual-Schema Validation & Direct vs Code Mode Separation", () =>
       cyclicFts["extra"] = cyclicFts;
 
       const ftsDirtyPayloads: unknown[] = [
+        null,
+        undefined,
         new Date(),
+        /dirty/,
+        new Error("err"),
+        new URL("https://example.com"),
+        { tableName: "sym_fts", columns: ["title"], [Symbol("sym")]: 1 },
+        { tableName: "null_extra_fts", columns: ["title"], unknownExtra: null },
         Symbol("bad"),
         cyclicFts,
         { tableName: "sparse_fts", columns: sparseArr },
         { tableName: "typed_fts", columns: ["title"], prefix: pollutedTyped },
         { tableName: "set_fts", columns: dirtySet },
+        ownProtoProp,
         ownCtor,
         ownProtoKey,
         dirtyMap,
@@ -632,8 +685,59 @@ describe("Part 8 Dual-Schema Validation & Direct vs Code Mode Separation", () =>
           >;
           expect(res["success"]).toBe(false);
           expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(typeof res["recoverable"]).toBe("boolean");
           expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
         }
+      }
+
+      const ftsDirectOnlyRejected: unknown[] = [
+        new Set(["title"]),
+        new Map([["tableName", "map_fts"]]),
+        ["fts_arr", ["title"]],
+        { tableName: "u8_fts", columns: ["title"], prefix: new Uint8Array([2]) },
+        {
+          tableName: "undef_extra_fts",
+          columns: ["title"],
+          unknownExtra: undefined,
+        },
+      ];
+      for (const payload of ftsDirectOnlyRejected) {
+        const res = (await ftsCreateDef.handler(payload, directCtx)) as Record<
+          string,
+          unknown
+        >;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(typeof res["recoverable"]).toBe("boolean");
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+      }
+
+      const directNullFts = (await ftsCreateDef.handler(
+        null,
+        directCtx,
+      )) as Record<string, unknown>;
+      expect(directNullFts["code"]).toBe("VALIDATION_ERROR");
+      expect(String(directNullFts["error"] ?? "")).toMatch(
+        /expected a plain object/i,
+      );
+
+      // Registration schemas reject dirty conditions/arrays cleanly without 'received symbol'
+      const regSentBad = TextSentimentSchema.safeParse({
+        text: "great",
+        conditions: [new Date()],
+      });
+      expect(regSentBad.success).toBe(false);
+      if (!regSentBad.success) {
+        expect(regSentBad.error.message).not.toMatch(/received symbol/i);
+      }
+
+      const regFtsBad = FtsCreateSchema.safeParse({
+        tableName: "reg_bad_fts",
+        columns: [new Date()],
+      });
+      expect(regFtsBad.success).toBe(false);
+      if (!regFtsBad.success) {
+        expect(regFtsBad.error.message).not.toMatch(/received symbol/i);
       }
     });
   });

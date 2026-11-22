@@ -7,10 +7,19 @@
  * and non-plain JS object guards over `McpServer` + `Client` + `InMemoryTransport`.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  SqliteAdapter,
+  type SqliteAdapter as SqliteAdapterType,
+} from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { asSqliteAdapter } from "../../../../src/adapters/sqlite-native/adapter-capabilities.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createFtsCreateTool } from "../../../../src/adapters/sqlite/tools/text/fts-create.js";
 import { createTextSentimentTool } from "../../../../src/adapters/sqlite/tools/text/sentiment.js";
 import {
@@ -653,3 +662,456 @@ describe("Text Part 8 MCP Protocol & Schema Tests", () => {
     });
   });
 });
+
+async function callParityToolJson(
+  targetClient: Client | undefined,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<{
+  raw: Awaited<ReturnType<Client["callTool"]>>;
+  data: Record<string, unknown>;
+}> {
+  if (targetClient === undefined) {
+    throw new Error("Parity MCP client not initialized");
+  }
+  const raw = await targetClient.callTool({ name, arguments: args });
+  return { raw, data: extractJsonRecord(raw) };
+}
+
+describe.each(["native", "wasm"] as const)(
+  "Text Part 8 Native + WASM Parity & Input Hygiene [%s]",
+  (backend) => {
+    let parityAdapter: SqliteAdapterType | undefined;
+    let parityServer: McpServer | undefined;
+    let parityClient: Client | undefined;
+    let tmpDir: string | undefined;
+
+    beforeAll(async () => {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `db-mcp-part8-${backend}-`));
+      const dbPath = path.join(tmpDir, "part8-parity.db");
+
+      const seedNative = new NativeSqliteAdapter();
+      await seedNative.connect({ type: "sqlite", filePath: dbPath });
+      try {
+        await seedNative.executeWriteQuery(`
+          CREATE TABLE parity_reviews (
+            id INTEGER PRIMARY KEY,
+            body TEXT,
+            big_id INTEGER,
+            raw_blob BLOB
+          )
+        `);
+        await seedNative.executeWriteQuery(`
+          INSERT INTO parity_reviews (id, body, big_id, raw_blob) VALUES
+            (1, 'Amazing fast service', 9007199254740993, X'616d617a696e67'),
+            (2, 'Terrible slow bug', -9007199254740993, NULL),
+            (3, NULL, 10, NULL)
+        `);
+        await seedNative.executeWriteQuery(`
+          CREATE TABLE parity_wr (
+            k TEXT PRIMARY KEY,
+            v TEXT
+          ) WITHOUT ROWID
+        `);
+        await seedNative.executeWriteQuery(
+          "INSERT INTO parity_wr (k, v) VALUES ('k1', 'Excellent brilliant result')",
+        );
+        await seedNative.executeWriteQuery(`
+          CREATE VIEW parity_view AS
+          SELECT 'Great view output' AS msg
+        `);
+        await seedNative.executeWriteQuery(`
+          CREATE TABLE "dot.reviews" (
+            id INTEGER PRIMARY KEY,
+            "my.msg" TEXT
+          )
+        `);
+        await seedNative.executeWriteQuery(
+          `INSERT INTO "dot.reviews" (id, "my.msg") VALUES (1, 'Awesome dotted review')`,
+        );
+      } finally {
+        await seedNative.disconnect();
+      }
+
+      parityAdapter =
+        backend === "native"
+          ? asSqliteAdapter(new NativeSqliteAdapter())
+          : new SqliteAdapter();
+      await parityAdapter.connect({ type: "sqlite", filePath: dbPath });
+
+      parityServer = new McpServer({
+        name: `db-mcp-part8-parity-${backend}`,
+        version: "1.0.0",
+      });
+      applyErrorPatch(parityServer);
+      parityAdapter.registerTools(parityServer, {
+        raw: "text,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["text"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      await parityServer.connect(serverTransport);
+      parityClient = new Client({
+        name: `part8-parity-client-${backend}`,
+        version: "1.0.0",
+      });
+      await parityClient.connect(clientTransport);
+    });
+
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    afterAll(async () => {
+      clearToolScopes();
+      if (parityClient !== undefined) await parityClient.close();
+      if (parityServer !== undefined) await parityServer.close();
+      if (parityAdapter !== undefined) await parityAdapter.disconnect();
+      if (tmpDir !== undefined) {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("executes sqlite_text_sentiment identically across Native and WASM over MCP", async () => {
+      const standalone = await callParityToolJson(
+        parityClient,
+        "sqlite_text_sentiment",
+        {
+          text: "Wonderful design but slow setup",
+          returnWords: true,
+        },
+      );
+      expect(standalone.raw.isError).not.toBe(true);
+      expect(standalone.data["success"]).toBe(true);
+      expect(standalone.data["sentiment"]).toBe("neutral");
+      expect(standalone.data["matchedPositive"]).toEqual(["wonderful"]);
+      expect(standalone.data["matchedNegative"]).toEqual(["slow"]);
+
+      const blobRes = await callParityToolJson(
+        parityClient,
+        "sqlite_text_sentiment",
+        {
+          table: "parity_reviews",
+          column: "raw_blob",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          returnWords: true,
+        },
+      );
+      expect(blobRes.data["success"]).toBe(true);
+      const blobRows = blobRes.data["results"] as Array<Record<string, unknown>>;
+      expect(blobRows[0]?.["sentiment"]).toBe("positive");
+      expect(blobRows[0]?.["matchedPositive"]).toEqual(["amazing"]);
+
+      const kvCondRes = await callParityToolJson(
+        parityClient,
+        "sqlite_text_sentiment",
+        {
+          table: "parity_reviews",
+          column: "body",
+          conditions: { id: 2 },
+          returnWords: true,
+        },
+      );
+      expect(kvCondRes.data["success"]).toBe(true);
+      expect(kvCondRes.data["rowCount"]).toBe(1);
+      const kvRows = kvCondRes.data["results"] as Array<Record<string, unknown>>;
+      expect(kvRows[0]?.["sentiment"]).toBe("negative");
+
+      const wrRes = await callParityToolJson(
+        parityClient,
+        "sqlite_text_sentiment",
+        {
+          table: "parity_wr",
+          column: "v",
+          returnWords: true,
+        },
+      );
+      expect(wrRes.data["success"]).toBe(true);
+      const wrRows = wrRes.data["results"] as Array<Record<string, unknown>>;
+      expect(wrRows[0]?.["rowid"]).toBe("k1");
+      expect(wrRows[0]?.["sentiment"]).toBe("positive");
+
+      const viewRes = await callParityToolJson(
+        parityClient,
+        "sqlite_text_sentiment",
+        {
+          table: "parity_view",
+          column: "msg",
+        },
+      );
+      expect(viewRes.data["success"]).toBe(true);
+      const viewRows = viewRes.data["results"] as Array<Record<string, unknown>>;
+      expect(viewRows[0]?.["rowid"]).toBe(0);
+      expect(viewRows[0]?.["sentiment"]).toBe("positive");
+
+      const dottedColOnly = await callParityToolJson(
+        parityClient,
+        "sqlite_text_sentiment",
+        {
+          column: "main.dot.reviews.my.msg",
+          returnWords: true,
+        },
+      );
+      expect(dottedColOnly.data["success"]).toBe(true);
+      expect(dottedColOnly.data["rowCount"]).toBe(1);
+
+      const errChecks: Array<[Record<string, unknown>, string]> = [
+        [
+          { schema: "missing_db", table: "parity_reviews", column: "body" },
+          "DATABASE_NOT_FOUND",
+        ],
+        [
+          { table: "missing_tbl", column: "body" },
+          "TABLE_NOT_FOUND",
+        ],
+        [
+          { table: "parity_reviews", column: "missing_col" },
+          "COLUMN_NOT_FOUND",
+        ],
+        [
+          { schema: "   ", table: "parity_reviews", column: "body" },
+          "INVALID_IDENTIFIER",
+        ],
+        [
+          {
+            table: "parity_reviews",
+            column: "body",
+            whereClause: "1=1; DROP TABLE parity_reviews",
+          },
+          "UNSAFE_WHERE_CLAUSE",
+        ],
+        [
+          { text: "great", table: "parity_reviews", column: "body" },
+          "VALIDATION_ERROR",
+        ],
+      ];
+      for (const [args, expectedCode] of errChecks) {
+        const errRes = await callParityToolJson(
+          parityClient,
+          "sqlite_text_sentiment",
+          args,
+        );
+        expect(errRes.raw.isError).not.toBe(true);
+        expect(errRes.data["success"]).toBe(false);
+        expect(errRes.data["code"]).toBe(expectedCode);
+        expect(typeof errRes.data["recoverable"]).toBe("boolean");
+      }
+    });
+
+    it("handles sqlite_fts_create Native temp-schema trigger sync and WASM graceful fallback", async () => {
+      if (parityClient === undefined || parityAdapter === undefined) {
+        throw new Error("Parity harness not initialized");
+      }
+      const listed = await parityClient.listTools();
+      const hasFtsCreate = listed.tools.some(
+        (t) => t.name === "sqlite_fts_create",
+      );
+
+      if (backend === "native") {
+        expect(hasFtsCreate).toBe(true);
+        await parityAdapter.executeWriteQuery(
+          `CREATE TEMP TABLE temp_src (id INTEGER PRIMARY KEY, title TEXT, body TEXT)`,
+        );
+        await parityAdapter.executeWriteQuery(
+          `INSERT INTO temp_src (title, body) VALUES ('Initial Row', 'Baseline indexed content')`,
+        );
+
+        const created = await callParityToolJson(
+          parityClient,
+          "sqlite_fts_create",
+          {
+            schema: "temp",
+            tableName: "temp_parity_fts",
+            sourceTable: "temp_src",
+            columns: ["title", "body"],
+            createTriggers: true,
+          },
+        );
+        expect(created.raw.isError).not.toBe(true);
+        expect(created.data["success"]).toBe(true);
+        expect(created.data["triggersCreated"]).toEqual([
+          "temp.temp_parity_fts_ai",
+          "temp.temp_parity_fts_ad",
+          "temp.temp_parity_fts_au",
+        ]);
+
+        await parityAdapter.executeWriteQuery(
+          `INSERT INTO temp_src (title, body) VALUES ('Live Sync', 'Synced via temp trigger')`,
+        );
+        const inserted = await parityAdapter.executeReadQuery(
+          `SELECT COUNT(*) AS cnt FROM temp.temp_parity_fts WHERE temp_parity_fts MATCH 'Synced'`,
+        );
+        expect(inserted.rows?.[0]?.["cnt"]).toBe(1);
+
+        await parityAdapter.executeWriteQuery(
+          `UPDATE temp_src SET body = 'Updated temp content' WHERE title = 'Live Sync'`,
+        );
+        const updated = await parityAdapter.executeReadQuery(
+          `SELECT COUNT(*) AS cnt FROM temp.temp_parity_fts WHERE temp_parity_fts MATCH 'Updated'`,
+        );
+        expect(updated.rows?.[0]?.["cnt"]).toBe(1);
+
+        await parityAdapter.executeWriteQuery(
+          `DELETE FROM temp_src WHERE title = 'Live Sync'`,
+        );
+        const deleted = await parityAdapter.executeReadQuery(
+          `SELECT COUNT(*) AS cnt FROM temp.temp_parity_fts WHERE temp_parity_fts MATCH 'Updated'`,
+        );
+        expect(deleted.rows?.[0]?.["cnt"]).toBe(0);
+
+        const trigram = await callParityToolJson(
+          parityClient,
+          "sqlite_fts_create",
+          {
+            schema: "temp",
+            tableName: "temp_trigram_fts",
+            columns: "body",
+            tokenizer: "trigram",
+            detail: "none",
+            columnsize: 0,
+          },
+        );
+        expect(trigram.data["success"]).toBe(true);
+      } else {
+        expect(hasFtsCreate).toBe(false);
+
+        const wasmFtsTool = createFtsCreateTool(parityAdapter);
+        const directCtx = { timestamp: new Date(), requestId: "wasm-fts-check" };
+
+        const invalidFirst = (await wasmFtsTool.handler(
+          null,
+          directCtx,
+        )) as Record<string, unknown>;
+        expect(invalidFirst["success"]).toBe(false);
+        expect(invalidFirst["code"]).toBe("VALIDATION_ERROR");
+
+        const unavailable = (await wasmFtsTool.handler(
+          {
+            schema: "temp",
+            tableName: "wasm_no_fts",
+            columns: ["title"],
+          },
+          directCtx,
+        )) as Record<string, unknown>;
+        expect(unavailable["success"]).toBe(false);
+        expect(unavailable["code"]).toBe("EXTENSION_MISSING");
+        expect(
+          isRecord(unavailable["details"]) &&
+            unavailable["details"]["wasmLimitation"],
+        ).toBe(true);
+      }
+    });
+
+    it("rejects dirty registration inputs, raw null/undefined, non-plain prototypes, Symbol keys, cycles, and blank canonical overrides without symbol leaks", async () => {
+      const regDirty = await callParityToolJson(
+        parityClient,
+        "sqlite_text_sentiment",
+        {
+          table: "parity_reviews",
+          column: "body",
+          conditions: [new Date()],
+        },
+      );
+      expect(regDirty.raw.isError).toBe(true);
+      expect(regDirty.data["code"]).toBe("VALIDATION_ERROR");
+      expect(String(regDirty.data["error"] ?? "")).not.toMatch(
+        /received symbol/i,
+      );
+
+      if (parityAdapter === undefined) {
+        throw new Error("Parity adapter not initialized");
+      }
+      const sentimentDef = createTextSentimentTool(parityAdapter);
+      const ftsCreateDef = createFtsCreateTool(parityAdapter);
+      const ctx = {
+        timestamp: new Date(),
+        requestId: `part8-hygiene-${backend}`,
+      };
+      const cyclic: Record<string, unknown> = {
+        table: "parity_reviews",
+        column: "body",
+        tableName: "cyclic_fts",
+        columns: ["body"],
+      };
+      cyclic["conditions"] = cyclic;
+
+      const dirtyPayloads: unknown[] = [
+        null,
+        undefined,
+        new Date(),
+        /pattern/,
+        new Error("err"),
+        new URL("https://example.com"),
+        new Map([["table", "parity_reviews"]]),
+        new Set(["parity_reviews"]),
+        ["parity_reviews", "body"],
+        {
+          table: "parity_reviews",
+          column: "body",
+          tableName: "u8_fts",
+          columns: ["body"],
+          conditions: new Uint8Array([1, 2]),
+          prefix: new Uint8Array([2]),
+        },
+        {
+          table: "parity_reviews",
+          column: "body",
+          tableName: "sym_fts",
+          columns: ["body"],
+          [Symbol("sym")]: 1,
+        },
+        Object.defineProperty(
+          {
+            table: "parity_reviews",
+            column: "body",
+            tableName: "proto_fts",
+            columns: ["body"],
+          },
+          "__proto__",
+          { value: { admin: true }, enumerable: true, configurable: true },
+        ),
+        cyclic,
+        {
+          table: "",
+          tableName: "parity_reviews",
+          column: "body",
+          columns: ["body"],
+          unknownExtra: null,
+        },
+        {
+          table: "parity_reviews",
+          column: "   ",
+          col: "body",
+          tableName: "   ",
+          ftsTable: "valid_fts",
+          columns: ["body"],
+        },
+      ];
+
+      for (const [label, handler] of [
+        ["sqlite_text_sentiment", sentimentDef.handler],
+        ["sqlite_fts_create", ftsCreateDef.handler],
+      ] as const) {
+        for (const payload of dirtyPayloads) {
+          const rawRes = await handler(payload, ctx);
+          expect(isRecord(rawRes), `${label} (${backend})`).toBe(true);
+          if (!isRecord(rawRes)) continue;
+          expect(rawRes["success"], `${label} (${backend})`).toBe(false);
+          expect(rawRes["code"], `${label} (${backend})`).toBe(
+            "VALIDATION_ERROR",
+          );
+          expect(typeof rawRes["recoverable"], `${label} (${backend})`).toBe(
+            "boolean",
+          );
+          expect(String(rawRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
+    });
+  },
+);

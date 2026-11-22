@@ -210,7 +210,10 @@ export function preprocessFtsCreateDirectParams(raw: unknown): unknown {
   resolveFtsDirectAliases(obj);
 
   for (const [k, v] of Object.entries(obj)) {
-    if (v === null || v === undefined) {
+    if (
+      FTS_CREATE_OPTIONAL_NULLABLE_KEYS.has(k) &&
+      (v === null || v === undefined)
+    ) {
       Reflect.deleteProperty(obj, k);
     }
   }

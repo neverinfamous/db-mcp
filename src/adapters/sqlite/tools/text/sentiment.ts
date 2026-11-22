@@ -114,7 +114,7 @@ export function createTextSentimentTool(
             ? TextSentimentCodeModeValidationSchema
             : TextSentimentValidationSchema
         ).parse(
-          params ?? {},
+          params,
         );
 
         interface AnalyzeTextReturn {
