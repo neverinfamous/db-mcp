@@ -17,12 +17,15 @@ import {
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import {
-  createTestAdapter,
-  type TestAdapter,
-} from "../../../utils/test-adapter.js";
+  SqliteAdapter,
+  type SqliteAdapter as SqliteAdapterType,
+} from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 
-let adapter: TestAdapter;
+type BackendKind = "native" | "wasm";
+
+let adapter: SqliteAdapterType;
 let mcpServer: McpServer;
 let client: Client;
 
@@ -67,10 +70,18 @@ function getResults(data: Record<string, unknown>): Record<string, unknown>[] {
   return results.filter(isRecord);
 }
 
-describe("Text Part 4 MCP End-to-End Tests (case & substring)", () => {
-  beforeAll(async () => {
-    adapter = createTestAdapter();
-    await adapter.connect({ type: "sqlite", database: ":memory:" });
+describe.each(["native", "wasm"] as const)(
+  "Text Part 4 MCP End-to-End Tests (case & substring) [%s]",
+  (backend: BackendKind) => {
+    let hasJsonb = false;
+
+    beforeAll(async () => {
+      adapter =
+        backend === "native"
+          ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+          : new SqliteAdapter();
+      await adapter.connect({ type: "sqlite", database: ":memory:" });
+      hasJsonb = isJsonbSupported();
 
     await adapter.executeWriteQuery(`
       CREATE TABLE mcp_users (
@@ -110,7 +121,9 @@ describe("Text Part 4 MCP End-to-End Tests (case & substring)", () => {
       )
     `);
     await adapter.executeWriteQuery(
-      "INSERT INTO mcp_blobs (id, raw_blob, jdoc, big_int) VALUES (1, X'68656c6c6f', jsonb('{\"k\":\"Val\"}'), 9007199254740993)",
+      hasJsonb
+        ? "INSERT INTO mcp_blobs (id, raw_blob, jdoc, big_int) VALUES (1, X'68656c6c6f', jsonb('{\"k\":\"Val\"}'), 9007199254740993)"
+        : "INSERT INTO mcp_blobs (id, raw_blob, jdoc, big_int) VALUES (1, X'68656c6c6f', CAST('{\"k\":\"Val\"}' AS BLOB), 9007199254740993)",
     );
 
     await adapter.executeWriteQuery(`
@@ -882,5 +895,166 @@ describe("Text Part 4 MCP End-to-End Tests (case & substring)", () => {
       },
     });
     expect(badExtra.isError).toBe(true);
+    const badExtraData = extractJsonRecord(badExtra);
+    expect(badExtraData["code"]).toBe("VALIDATION_ERROR");
+
+    // Blank canonical string overrides must NOT fall back to aliases on Direct MCP
+    const blankOverridePayloads: readonly [
+      "sqlite_text_case" | "sqlite_text_substring",
+      Record<string, unknown>,
+      string,
+    ][] = [
+      [
+        "sqlite_text_case",
+        { table: "mcp_users", column: "username", mode: "", caseMode: "lower" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_text_case",
+        { table: "mcp_users", column: "username", mode: "   ", case_mode: "upper" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_text_case",
+        { table: "", tableName: "mcp_users", column: "username", mode: "upper" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_text_case",
+        { table: "mcp_users", column: "   ", col: "username", mode: "upper" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_text_case",
+        { table: "mcp_users", column: "username", mode: "upper", schema: "", db: "main" },
+        "INVALID_IDENTIFIER",
+      ],
+      [
+        "sqlite_text_case",
+        {
+          table: "mcp_users",
+          column: "username",
+          mode: "upper",
+          whereClause: "   ",
+          where: "id = 1",
+        },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_text_substring",
+        { table: "", tableName: "mcp_users", column: "username", start: 1 },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_text_substring",
+        { table: "mcp_users", column: "   ", col: "username", start: 1 },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_text_substring",
+        {
+          table: "mcp_users",
+          column: "username",
+          start: 1,
+          schema: "   ",
+          db: "main",
+        },
+        "INVALID_IDENTIFIER",
+      ],
+      [
+        "sqlite_text_substring",
+        {
+          table: "mcp_users",
+          column: "username",
+          start: 1,
+          conditions: "   ",
+          filter: { id: 1 },
+        },
+        "VALIDATION_ERROR",
+      ],
+    ];
+    for (const [toolName, args, expectedCode] of blankOverridePayloads) {
+      const res = await callToolJson(toolName, args);
+      expect(res.raw.isError, `${toolName} ${JSON.stringify(args)}`).not.toBe(
+        true,
+      );
+      expect(res.data["success"], `${toolName} ${JSON.stringify(args)}`).toBe(
+        false,
+      );
+      expect(res.data["code"], `${toolName} ${JSON.stringify(args)}`).toBe(
+        expectedCode,
+      );
+    }
+  });
+
+  it("rejects raw null, non-plain prototypes, Symbol keys, forbidden own keys, and cycles without symbol leaks in direct handlers", async () => {
+    const toolMap = new Map(
+      adapter.getToolDefinitions().map((t) => [t.name, t.handler]),
+    );
+    const caseHandler = toolMap.get("sqlite_text_case");
+    const subHandler = toolMap.get("sqlite_text_substring");
+    expect(caseHandler).toBeDefined();
+    expect(subHandler).toBeDefined();
+    if (!caseHandler || !subHandler) return;
+
+    const ctx = { timestamp: new Date(), requestId: `part4-hygiene-${backend}` };
+    const cyclic: Record<string, unknown> = {
+      table: "mcp_users",
+      column: "username",
+      mode: "upper",
+      start: 1,
+    };
+    cyclic["conditions"] = cyclic;
+
+    const dirtyInputs: unknown[] = [
+      null,
+      undefined,
+      new Date(),
+      new Error("err"),
+      new URL("https://example.com"),
+      new Map([["table", "mcp_users"]]),
+      new Set(["mcp_users"]),
+      ["mcp_users", "username", "upper"],
+      {
+        table: "mcp_users",
+        column: "username",
+        mode: "upper",
+        start: 1,
+        conditions: new Uint8Array([1, 2]),
+      },
+      {
+        table: "mcp_users",
+        column: "username",
+        mode: "upper",
+        start: 1,
+        [Symbol("sym")]: 1,
+      },
+      Object.defineProperty(
+        { table: "mcp_users", column: "username", mode: "upper", start: 1 },
+        "__proto__",
+        { value: { admin: true }, enumerable: true, configurable: true },
+      ),
+      Object.defineProperty(
+        { table: "mcp_users", column: "username", mode: "upper", start: 1 },
+        "constructor",
+        { value: "evil", enumerable: true, configurable: true },
+      ),
+      cyclic,
+    ];
+
+    for (const [label, handler] of [
+      ["sqlite_text_case", caseHandler],
+      ["sqlite_text_substring", subHandler],
+    ] as const) {
+      for (const dirty of dirtyInputs) {
+        const res = (await handler(dirty, ctx)) as Record<string, unknown>;
+        expect(res["success"], `${label} (${backend})`).toBe(false);
+        expect(res["code"], `${label} (${backend})`).toBe("VALIDATION_ERROR");
+        expect(typeof res["recoverable"], `${label} (${backend})`).toBe(
+          "boolean",
+        );
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+      }
+    }
   });
 });

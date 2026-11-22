@@ -148,7 +148,6 @@ const TRIM_DIRECT_OPTIONAL_NULLABLE_KEYS = [
 function resolveReplaceTrimDirectAliases(
   obj: Record<string, unknown>,
   aliasMap: Readonly<Record<string, string>>,
-  allowBlankCanonicalFallbackKeys?: ReadonlySet<string>,
 ): void {
   for (const [aliasKey, canonicalKey] of Object.entries(aliasMap)) {
     if (!(aliasKey in obj)) continue;
@@ -162,17 +161,11 @@ function resolveReplaceTrimDirectAliases(
       aliasVal = aliasVal[0];
     }
     const canonVal = obj[canonicalKey];
-    const allowBlankFallback =
-      allowBlankCanonicalFallbackKeys?.has(canonicalKey) === true;
-    const isCanonMissing =
-      canonVal === undefined ||
-      canonVal === null ||
-      (allowBlankFallback &&
-        typeof canonVal === "string" &&
-        canonVal.trim() === "" &&
-        typeof aliasVal === "string" &&
-        aliasVal.trim() !== "");
-    if (isCanonMissing && aliasVal !== undefined && aliasVal !== null) {
+    if (
+      (canonVal === undefined || canonVal === null) &&
+      aliasVal !== undefined &&
+      aliasVal !== null
+    ) {
       obj[canonicalKey] = aliasVal;
     }
     Reflect.deleteProperty(obj, aliasKey);
@@ -237,7 +230,6 @@ export interface DirectTransformPreprocessConfig {
   optionalNullableKeys: readonly string[];
   requiredKeys: readonly string[];
   normalizeNegZeroKeys?: readonly string[];
-  allowBlankCanonicalFallbackKeys?: ReadonlySet<string>;
 }
 
 /**
@@ -257,11 +249,7 @@ export function preprocessDirectTransformToolInput(
   }
 
   const obj = copySafeOwnRegexProps(raw);
-  resolveReplaceTrimDirectAliases(
-    obj,
-    config.aliasMap,
-    config.allowBlankCanonicalFallbackKeys,
-  );
+  resolveReplaceTrimDirectAliases(obj, config.aliasMap);
   normalizeDirectWherePolymorphism(obj);
 
   if (obj["table"] === undefined && typeof obj["column"] === "string") {

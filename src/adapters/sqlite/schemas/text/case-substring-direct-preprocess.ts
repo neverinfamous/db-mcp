@@ -114,8 +114,6 @@ const SUBSTRING_DIRECT_OPTIONAL_NULLABLE_KEYS = [
   "offset",
 ] as const;
 
-const CASE_BLANK_CANONICAL_FALLBACK_KEYS = new Set(["mode"]);
-
 /**
  * Direct MCP preprocessor for `sqlite_text_case`.
  */
@@ -126,7 +124,6 @@ export function preprocessCaseDirectParams(raw: unknown): unknown {
     optionalNullableKeys: CASE_DIRECT_OPTIONAL_NULLABLE_KEYS,
     requiredKeys: ["table", "column", "mode"],
     normalizeNegZeroKeys: ["limit", "offset"],
-    allowBlankCanonicalFallbackKeys: CASE_BLANK_CANONICAL_FALLBACK_KEYS,
   });
 }
 

@@ -353,7 +353,7 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
     const nullFallback = TextCaseValidationSchema.parse({
       table: "test_users",
       column: "username",
-      mode: "",
+      mode: null,
       caseMode: "lower",
       limit: null,
       maxRows: 3,
@@ -371,6 +371,51 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
       offset: 1,
       conditions: [{ column: "status", operator: "=", value: "active" }],
     });
+
+    // Blank canonical string overrides must NOT fall back to aliases in Direct MCP
+    for (const blankMode of ["", "   "] as const) {
+      const preservedBlankMode = TextCaseValidationSchema.parse({
+        table: "test_users",
+        column: "username",
+        mode: blankMode,
+        caseMode: "lower",
+      });
+      expect(preservedBlankMode.mode).toBe(blankMode);
+    }
+    for (const badBlankOverride of [
+      { table: "", tableName: "test_users", column: "username", mode: "upper" },
+      { table: "   ", tbl: "test_users", column: "username", mode: "upper" },
+      { table: "test_users", column: "", col: "username", mode: "upper" },
+      { table: "test_users", column: "   ", columnName: "username", mode: "upper" },
+      {
+        table: "test_users",
+        column: "username",
+        mode: "upper",
+        whereClause: "   ",
+        where: "id = 1",
+      },
+      {
+        table: "test_users",
+        column: "username",
+        mode: "upper",
+        conditions: "   ",
+        filter: { id: 1 },
+      },
+    ]) {
+      expect(
+        TextCaseValidationSchema.safeParse(badBlankOverride).success,
+        JSON.stringify(badBlankOverride),
+      ).toBe(false);
+    }
+    const blankCaseSchema = TextCaseValidationSchema.parse({
+      table: "test_users",
+      column: "username",
+      mode: "upper",
+      schema: "",
+      db: "main",
+    });
+    expect(blankCaseSchema.schema).toBe("");
+    expect(blankCaseSchema.table).toBe("test_users");
 
     const precedenceParsed = TextCaseValidationSchema.parse({
       table: "test_users",
@@ -540,6 +585,42 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
       length: -2,
     });
     expect(negLengthParsed.length).toBe(-2);
+
+    // Blank canonical string overrides must NOT fall back to aliases in Direct MCP
+    for (const badBlankSub of [
+      { table: "", tableName: "test_users", column: "username", start: 1 },
+      { table: "   ", tbl: "test_users", column: "username", start: 1 },
+      { table: "test_users", column: "", col: "username", start: 1 },
+      { table: "test_users", column: "   ", field: "username", start: 1 },
+      {
+        table: "test_users",
+        column: "username",
+        start: 1,
+        whereClause: "   ",
+        where: "id = 1",
+      },
+      {
+        table: "test_users",
+        column: "username",
+        start: 1,
+        conditions: "   ",
+        filter: { id: 1 },
+      },
+    ]) {
+      expect(
+        TextSubstringValidationSchema.safeParse(badBlankSub).success,
+        JSON.stringify(badBlankSub),
+      ).toBe(false);
+    }
+    const blankSubSchema = TextSubstringValidationSchema.parse({
+      table: "test_users",
+      column: "username",
+      start: 1,
+      schema: "   ",
+      db: "main",
+    });
+    expect(blankSubSchema.schema).toBe("   ");
+    expect(blankSubSchema.table).toBe("test_users");
 
     const first = TextSubstringValidationSchema.parse({
       schema: "temp",
@@ -781,13 +862,31 @@ describe("Text Part 4 Registration & Validation Schemas", () => {
   it("emits human-readable validation errors instead of leaking sentinel symbols on dirty inputs", () => {
     const universalDirtyInputs: unknown[] = [
       new Date(),
+      new Error("boom"),
+      new URL("https://example.com"),
       Symbol("bad"),
       null,
+      undefined,
       { table: "test_users", column: Symbol("bad"), mode: "upper", start: 1 },
+      { table: "test_users", column: "username", mode: "upper", start: 1, [Symbol("k")]: 1 },
+      Object.defineProperty(
+        { table: "test_users", column: "username", mode: "upper", start: 1 },
+        "prototype",
+        { value: { polluted: true }, enumerable: true, configurable: true },
+      ),
     ];
+    const cyclicDirty: Record<string, unknown> = {
+      table: "test_users",
+      column: "username",
+      mode: "upper",
+      start: 1,
+    };
+    cyclicDirty["conditions"] = cyclicDirty;
+    universalDirtyInputs.push(cyclicDirty);
     const directOnlyDirtyInputs: unknown[] = [
       new Map([["table", "test_users"]]),
       new Set(["test_users"]),
+      ["test_users", "username", "upper"],
     ];
     const allSchemas = [
       TextCaseValidationSchema,
