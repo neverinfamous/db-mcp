@@ -1028,10 +1028,10 @@ describe("Statistics GroupBy & Histogram Edge Cases", () => {
     const gbBlankAliases = (await tools.get("sqlite_stats_group_by")?.({
       table: "sales",
       tableName: "   ",
-      column: "price",
-      valueColumn: "",
-      groupBy: "category",
-      groupByColumn: "  ",
+      valueColumn: "price",
+      column: "",
+      groupByColumn: "category",
+      groupBy: "  ",
       stat: "sum",
       statistic: "",
     })) as { success: boolean; rowCount: number };

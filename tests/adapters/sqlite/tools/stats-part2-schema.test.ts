@@ -225,6 +225,26 @@ describe("Stats Tools Part 2 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", groupByColumn: "category", orderBy: "VALUE" },
       { table: "sales", groupByColumn: "category", valueColumn: 1 },
       { table: ["sales"], groupByColumn: "category" },
+      { table: "   ", tableName: "sales", groupByColumn: "category" },
+      {
+        table: "sales",
+        valueColumn: "   ",
+        col: "price",
+        groupByColumn: "category",
+      },
+      { table: "sales", groupByColumn: "   ", groupBy: "category" },
+      {
+        table: "sales",
+        groupByColumn: "category",
+        orderBy: "   ",
+        sort: "value",
+      },
+      {
+        table: "sales",
+        groupByColumn: "category",
+        orderDirection: "   ",
+        sort: "asc",
+      },
       new Map<string, unknown>([
         ["tableName", "sales"],
         ["groupBy", "category"],
@@ -247,6 +267,9 @@ describe("Stats Tools Part 2 (Dual Schema & Preprocess Contract)", () => {
       { table: "sales", column: "price", buckets: "4" },
       { table: "sales", column: "price", numBuckets: 5n },
       { table: ["sales"], column: "price" },
+      { table: "   ", tableName: "sales", column: "price" },
+      { table: "sales", column: "   ", col: "price" },
+      { column: "   ", col: "sales.price" },
       new Set(["sales", "price", 4]),
       { table: "sales", column: "price", where: new Set(["id = 1"]) },
     ]) {
@@ -254,6 +277,21 @@ describe("Stats Tools Part 2 (Dual Schema & Preprocess Contract)", () => {
         false,
       );
     }
+
+    expect(
+      GroupByStatsSchema.safeParse({
+        table: "sales",
+        groupByColumn: "category",
+        conditions: new Map([["id", 1]]),
+      }).success,
+    ).toBe(false);
+    expect(
+      HistogramSchema.safeParse({
+        table: "sales",
+        column: "price",
+        conditions: new Set(["id = 1"]),
+      }).success,
+    ).toBe(false);
 
     // Code Mode schemas retain snake_case, Map/Set/tuples, scalar coercions, and dotted table splitting
     expect(
@@ -328,10 +366,18 @@ describe("Stats Tools Part 2 (Dual Schema & Preprocess Contract)", () => {
     });
   });
 
-  it("should reject non-plain JS objects, dirty containers, Symbols, and own __proto__ in both Direct and Code Mode", () => {
+  it("should reject non-plain JS objects, dirty containers, Symbols, cycles, and own __proto__ without received symbol leaks", () => {
     const dirtyArr = Object.assign(["sales", "price"], { extra: 1 });
     const dirtySet = Object.assign(new Set(["sales"]), { extra: 1 });
     const dirtyMap = Object.assign(new Map([["table", "sales"]]), { extra: 1 });
+    const sparseArr: unknown[] = [];
+    sparseArr[1] = { column: "id", operator: "=", value: 1 };
+    const cyclicObj: Record<string, unknown> = {
+      table: "sales",
+      column: "price",
+      groupByColumn: "category",
+    };
+    cyclicObj["conditions"] = cyclicObj;
     const symObj: Record<string | symbol, unknown> = {
       table: "sales",
       column: "price",
@@ -342,6 +388,8 @@ describe("Stats Tools Part 2 (Dual Schema & Preprocess Contract)", () => {
     ) as unknown;
 
     for (const badInput of [
+      null,
+      undefined,
       new Date(),
       /regex/,
       new Uint8Array([1, 2, 3]),
@@ -353,8 +401,22 @@ describe("Stats Tools Part 2 (Dual Schema & Preprocess Contract)", () => {
       dirtyArr,
       dirtySet,
       dirtyMap,
+      { table: "sales", column: "price", groupByColumn: "category", conditions: sparseArr },
+      cyclicObj,
       symObj,
       protoObj,
+      {
+        table: "sales",
+        column: "price",
+        groupByColumn: "category",
+        constructor: "polluted",
+      },
+      {
+        table: "sales",
+        column: "price",
+        groupByColumn: "category",
+        prototype: "polluted",
+      },
       {
         table: "sales",
         groupByColumn: "category",
@@ -366,16 +428,18 @@ describe("Stats Tools Part 2 (Dual Schema & Preprocess Contract)", () => {
         where: new RegExp("x"),
       },
     ]) {
-      expect(GroupByStatsValidationSchema.safeParse(badInput).success).toBe(
-        false,
-      );
-      expect(
-        GroupByStatsCodeModeValidationSchema.safeParse(badInput).success,
-      ).toBe(false);
-      expect(HistogramValidationSchema.safeParse(badInput).success).toBe(false);
-      expect(
-        HistogramCodeModeValidationSchema.safeParse(badInput).success,
-      ).toBe(false);
+      for (const schema of [
+        GroupByStatsValidationSchema,
+        GroupByStatsCodeModeValidationSchema,
+        HistogramValidationSchema,
+        HistogramCodeModeValidationSchema,
+      ]) {
+        const res = schema.safeParse(badInput);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.message).not.toMatch(/received symbol/i);
+        }
+      }
     }
 
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(

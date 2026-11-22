@@ -673,16 +673,23 @@ describe("Stats Tools Part 2 (Group By & Histogram MCP Transport)", () => {
         "VALIDATION_ERROR",
       ],
       [{ table: "sales", groupByColumn: "category", limit: "2" }, "VALIDATION_ERROR"],
+      [{ valueColumn: "sales.main.price", groupByColumn: "category", stat: "sum" }, "COLUMN_NOT_FOUND"],
+      [{ groupByColumn: "sales.main.category" }, "COLUMN_NOT_FOUND"],
+      [{ table: "   ", tableName: "sales", groupByColumn: "category" }, "VALIDATION_ERROR"],
+      [{ table: '""', tableName: "sales", groupByColumn: "category" }, "INVALID_IDENTIFIER"],
+      [{ table: "sales", valueColumn: "   ", col: "price", groupByColumn: "category" }, "VALIDATION_ERROR"],
+      [{ table: "sales", groupByColumn: "   ", by: "category" }, "VALIDATION_ERROR"],
+      [{ table: "sales", valueColumn: "price", groupByColumn: "category", stat: "   ", agg: "sum" }, "VALIDATION_ERROR"],
+      [{ table: "sales", groupByColumn: "category", orderBy: "   ", sort: "value" }, "VALIDATION_ERROR"],
+      [{ table: "sales", groupByColumn: "category", orderDirection: "   ", sort: "asc" }, "VALIDATION_ERROR"],
+      [{ table: "sales", groupByColumn: "category", schema: "   ", db: "main" }, "INVALID_IDENTIFIER"],
     ] as const) {
-      const res = (await directTools.get("sqlite_stats_group_by")?.(args)) as {
-        success: boolean;
-        code?: string;
-      };
+      const res = await callMcp("sqlite_stats_group_by", args);
       const argLabel = JSON.stringify(args, (_k, v: unknown) =>
         typeof v === "bigint" ? `${v.toString()}n` : v,
       );
-      expect(res.success, argLabel).toBe(false);
-      expect(res.code, argLabel).toBe(expectedCode);
+      expect(res["success"], argLabel).toBe(false);
+      expect(res["code"], argLabel).toBe(expectedCode);
     }
 
     for (const [args, expectedCode] of [
@@ -694,21 +701,62 @@ describe("Stats Tools Part 2 (Group By & Histogram MCP Transport)", () => {
       [{ schema: "sales", table: "main", column: "price" }, "DATABASE_NOT_FOUND"],
       [{ schema: "main", table: "sales.price" }, "VALIDATION_ERROR"],
       [{ schema: "main", table: "sales.price", column: "price" }, "TABLE_NOT_FOUND"],
+      [{ column: "sales.main.price" }, "COLUMN_NOT_FOUND"],
       [{ table_name: "sales", column_name: "price" }, "VALIDATION_ERROR"],
       [{ table: ["sales"], column: "price" }, "VALIDATION_ERROR"],
       [{ table: "sales", column: "price", buckets: "2" }, "VALIDATION_ERROR"],
-      [{ table: "sales", column: "price", buckets: 2n }, "VALIDATION_ERROR"],
+      [{ table: "   ", tableName: "sales", column: "price" }, "VALIDATION_ERROR"],
+      [{ table: '""', tableName: "sales", column: "price" }, "INVALID_IDENTIFIER"],
+      [{ table: "sales", column: "   ", col: "price" }, "VALIDATION_ERROR"],
+      [{ column: "   ", col: "sales.price" }, "VALIDATION_ERROR"],
+      [{ table: "sales", column: "price", schema: "   ", db: "main" }, "INVALID_IDENTIFIER"],
     ] as const) {
-      const res = (await directTools.get("sqlite_stats_histogram")?.(args)) as {
-        success: boolean;
-        code?: string;
-      };
-      const argLabel = JSON.stringify(args, (_k, v: unknown) =>
-        typeof v === "bigint" ? `${v.toString()}n` : v,
-      );
-      expect(res.success, argLabel).toBe(false);
-      expect(res.code, argLabel).toBe(expectedCode);
+      const res = await callMcp("sqlite_stats_histogram", args);
+      const argLabel = JSON.stringify(args);
+      expect(res["success"], argLabel).toBe(false);
+      expect(res["code"], argLabel).toBe(expectedCode);
     }
+
+    const directBigIntBuckets = (await directTools.get("sqlite_stats_histogram")?.({
+      table: "sales",
+      column: "price",
+      buckets: 2n,
+    })) as { success: boolean; code?: string };
+    expect(directBigIntBuckets.success).toBe(false);
+    expect(directBigIntBuckets.code).toBe("VALIDATION_ERROR");
+
+    for (const blankSortArgs of [
+      { table: "sales", groupByColumn: "category", orderBy: "   ", sort: "value" },
+      { table: "sales", groupByColumn: "category", orderDirection: "   ", sort: "asc" },
+    ]) {
+      const res = (await directTools.get("sqlite_stats_group_by")?.(
+        blankSortArgs,
+      )) as { success: boolean; code?: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("VALIDATION_ERROR");
+    }
+
+    // Literal dotted column `"main.price"` resolves without swapped-schema interference in Direct MCP
+    await adapter.executeWriteQuery(
+      'CREATE TABLE lit_dots (id INTEGER PRIMARY KEY, "main.cat" TEXT, "main.price" REAL)',
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO lit_dots VALUES (1, 'A', 10.0), (2, 'A', 20.0)",
+    );
+    const litGb = await callMcp("sqlite_stats_group_by", {
+      valueColumn: "lit_dots.main.price",
+      groupByColumn: "main.cat",
+      stat: "sum",
+    });
+    expect(litGb["success"]).toBe(true);
+    expect(litGb["results"]).toEqual([{ "main.cat": "A", _mcp_stat_value: 30 }]);
+
+    const litHist = await callMcp("sqlite_stats_histogram", {
+      column: "lit_dots.main.price",
+      buckets: 2,
+    });
+    expect(litHist["success"]).toBe(true);
+    expect(litHist["column"]).toBe("main.price");
 
     const directMapCond = (await directTools.get("sqlite_stats_group_by")?.({
       table: "sales",
@@ -740,6 +788,24 @@ describe("Stats Tools Part 2 (Group By & Histogram MCP Transport)", () => {
     const protoHist = JSON.parse(
       '{"table":"sales","column":"price","__proto__":{"polluted":true}}',
     ) as unknown;
+    const ctorInput = {
+      table: "sales",
+      column: "price",
+      groupByColumn: "category",
+      constructor: "polluted",
+    };
+    const prototypeInput = {
+      table: "sales",
+      column: "price",
+      groupByColumn: "category",
+      prototype: "polluted",
+    };
+    const cyclicInput: Record<string, unknown> = {
+      table: "sales",
+      column: "price",
+      groupByColumn: "category",
+    };
+    cyclicInput["conditions"] = cyclicInput;
 
     const groupByDef = adapter
       .getToolDefinitions()
@@ -754,6 +820,8 @@ describe("Stats Tools Part 2 (Group By & Histogram MCP Transport)", () => {
     ] as const) {
       const directFn = directTools.get(toolName);
       for (const dirtyInput of [
+        null,
+        undefined,
         Object.create({ table: "sales", column: "price" }),
         new Error("boom"),
         new URL("https://example.com"),
@@ -762,20 +830,26 @@ describe("Stats Tools Part 2 (Group By & Histogram MCP Transport)", () => {
         dirtyMap,
         symObj,
         protoInput,
+        ctorInput,
+        prototypeInput,
+        cyclicInput,
       ]) {
         const directRes = (await directFn?.(dirtyInput)) as {
           success: boolean;
           code?: string;
+          error?: string;
         };
         expect(directRes.success).toBe(false);
         expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toMatch(/received symbol/i);
 
         const cmRes = (await def?.handler(dirtyInput, {
           scopes: ["read", "write", "admin"],
           isCodeMode: true,
-        } as never)) as { success: boolean; code?: string };
+        } as never)) as { success: boolean; code?: string; error?: string };
         expect(cmRes.success).toBe(false);
         expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(cmRes.error ?? "").not.toMatch(/received symbol/i);
       }
     }
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(

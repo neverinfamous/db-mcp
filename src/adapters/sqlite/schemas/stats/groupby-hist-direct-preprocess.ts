@@ -15,7 +15,7 @@ import {
   copySafeOwnStatsProps,
   hasDeepDirtyStatsValue,
   normalizeWherePolymorphism,
-  resolveDirectAliases,
+  resolveDirectAliasesNoBlankOverride,
   splitDottedRef,
   stripBlankGroup,
 } from "./basic-count-direct-preprocess.js";
@@ -159,24 +159,6 @@ const HISTOGRAM_DIRECT_ALIAS_MAP: Readonly<Record<string, string>> = {
   count: "buckets",
 };
 
-const DIRECT_TABLE_KEYS = ["table", "tableName", "tbl", "name"] as const;
-const DIRECT_SCHEMA_KEYS = ["schema", "database", "db", "alias"] as const;
-const DIRECT_COL_KEYS = [
-  "valueColumn",
-  "column",
-  "columnName",
-  "col",
-  "field",
-  "targetColumn",
-] as const;
-const DIRECT_GROUP_KEYS = [
-  "groupByColumn",
-  "groupBy",
-  "groupColumn",
-  "by",
-  "group",
-] as const;
-
 function stripBlankGroupByAliases(rec: Record<string, unknown>): void {
   stripBlankGroup(rec, "table", ["tableName", "tbl", "name"]);
   stripBlankGroup(rec, "schema", ["database", "db", "alias"]);
@@ -214,11 +196,7 @@ function stripBlankHistogramAliases(rec: Record<string, unknown>): void {
 }
 
 function isUnsetValue(v: unknown): boolean {
-  return (
-    v === undefined ||
-    v === null ||
-    (typeof v === "string" && v.trim() === "")
-  );
+  return v === undefined || v === null;
 }
 
 function disambiguateDirectSortAndOrder(obj: Record<string, unknown>): void {
@@ -243,43 +221,12 @@ function disambiguateDirectSortAndOrder(obj: Record<string, unknown>): void {
   }
 }
 
-/** Extract raw omitted-table dotted column hints for Direct MCP multi-dot resolution. */
-export function extractDirectDottedColumnContext(raw: unknown): {
-  hasTable: boolean;
-  schemaHint: string | undefined;
-  dottedValueCol: string | undefined;
-  dottedGroupCol: string | undefined;
-} {
-  if (!isPlainZeroArgObject(raw) || !isRecord(raw)) {
-    return {
-      hasTable: false,
-      schemaHint: undefined,
-      dottedValueCol: undefined,
-      dottedGroupCol: undefined,
-    };
-  }
-  const hasTable = DIRECT_TABLE_KEYS.some(
-    (k) => raw[k] !== undefined && raw[k] !== null,
-  );
-  const pickString = (keys: readonly string[]): string | undefined => {
-    for (const k of keys) {
-      const v = raw[k];
-      if (typeof v === "string" && v.trim() !== "") return v;
-    }
-    return undefined;
-  };
-  const valCol = pickString(DIRECT_COL_KEYS);
-  const grpCol = pickString(DIRECT_GROUP_KEYS);
-  return {
-    hasTable,
-    schemaHint: pickString(DIRECT_SCHEMA_KEYS),
-    dottedValueCol: valCol?.includes(".") === true ? valCol : undefined,
-    dottedGroupCol: grpCol?.includes(".") === true ? grpCol : undefined,
-  };
-}
-
-/** Direct MCP preprocessor for `sqlite_stats_group_by`. */
-export function preprocessGroupByStatsDirectParams(raw: unknown): unknown {
+/**
+ * Normalize clean Direct MCP `sqlite_stats_group_by` inputs (dirty-input guards,
+ * null deletion, blank-alias stripping, alias mapping without blank canonical
+ * overrides, and WHERE polymorphism) without prematurely splitting dotted columns.
+ */
+export function preprocessGroupByStatsDirectBase(raw: unknown): unknown {
   if (
     !isPlainZeroArgObject(raw) ||
     !isRecord(raw) ||
@@ -296,9 +243,18 @@ export function preprocessGroupByStatsDirectParams(raw: unknown): unknown {
   }
   stripBlankGroupByAliases(obj);
   disambiguateDirectSortAndOrder(obj);
-  resolveDirectAliases(obj, GROUP_BY_DIRECT_ALIAS_MAP);
+  resolveDirectAliasesNoBlankOverride(obj, GROUP_BY_DIRECT_ALIAS_MAP);
   stripBlankGroupByAliases(obj);
   normalizeWherePolymorphism(obj);
+  return obj;
+}
+
+/** Direct MCP preprocessor for `sqlite_stats_group_by`. */
+export function preprocessGroupByStatsDirectParams(raw: unknown): unknown {
+  const obj = preprocessGroupByStatsDirectBase(raw);
+  if (!isRecord(obj)) {
+    return obj;
+  }
 
   // Derive table from qualified column only when `table` was genuinely omitted
   if (obj["table"] === undefined) {
@@ -325,8 +281,12 @@ export function preprocessGroupByStatsDirectParams(raw: unknown): unknown {
   return obj;
 }
 
-/** Direct MCP preprocessor for `sqlite_stats_histogram`. */
-export function preprocessHistogramDirectParams(raw: unknown): unknown {
+/**
+ * Normalize clean Direct MCP `sqlite_stats_histogram` inputs (dirty-input guards,
+ * null deletion, blank-alias stripping, alias mapping without blank canonical
+ * overrides, and WHERE polymorphism) without prematurely splitting dotted columns.
+ */
+export function preprocessHistogramDirectBase(raw: unknown): unknown {
   if (
     !isPlainZeroArgObject(raw) ||
     !isRecord(raw) ||
@@ -342,9 +302,18 @@ export function preprocessHistogramDirectParams(raw: unknown): unknown {
     }
   }
   stripBlankHistogramAliases(obj);
-  resolveDirectAliases(obj, HISTOGRAM_DIRECT_ALIAS_MAP);
+  resolveDirectAliasesNoBlankOverride(obj, HISTOGRAM_DIRECT_ALIAS_MAP);
   stripBlankHistogramAliases(obj);
   normalizeWherePolymorphism(obj);
+  return obj;
+}
+
+/** Direct MCP preprocessor for `sqlite_stats_histogram`. */
+export function preprocessHistogramDirectParams(raw: unknown): unknown {
+  const obj = preprocessHistogramDirectBase(raw);
+  if (!isRecord(obj)) {
+    return obj;
+  }
 
   // Derive table from qualified `table.column` only when `table` was genuinely omitted
   if (obj["table"] === undefined && typeof obj["column"] === "string") {

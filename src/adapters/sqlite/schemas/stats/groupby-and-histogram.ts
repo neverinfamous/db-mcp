@@ -16,15 +16,22 @@
  */
 
 import { z } from "zod";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
-import { statsDirectNullToUndefined } from "./basic-count-direct-preprocess.js";
+import {
+  INVALID_STATS_INPUT,
+  coerceDirectStatsRegistrationConditions,
+  statsDirectNullToUndefined,
+} from "./basic-count-direct-preprocess.js";
 import {
   statsNullToUndefined,
   unwrapSingleStatsValue,
 } from "./basic-count-codemode-preprocess.js";
 import {
+  preprocessGroupByStatsDirectBase,
   preprocessGroupByStatsDirectParams,
+  preprocessHistogramDirectBase,
   preprocessHistogramDirectParams,
 } from "./groupby-hist-direct-preprocess.js";
 import {
@@ -41,9 +48,11 @@ import {
 } from "./groupby-hist-preprocess.js";
 
 export {
+  preprocessGroupByStatsDirectBase,
   preprocessGroupByStatsDirectParams,
   preprocessGroupByStatsCodeModeInput,
   preprocessGroupByStatsInput,
+  preprocessHistogramDirectBase,
   preprocessHistogramDirectParams,
   preprocessHistogramCodeModeInput,
   preprocessHistogramInput,
@@ -169,7 +178,10 @@ const codeModeTableAliasFields = {
 
 const statsWhereFields = {
   conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .preprocess(
+      coerceDirectStatsRegistrationConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   condition: z.unknown().optional().describe("Alias for conditions"),
   filter: z.unknown().optional().describe("Alias for conditions"),
@@ -234,111 +246,121 @@ export const GroupByStatsSchema = z
   })
   .strict();
 
+export const GroupByStatsDirectPostPreprocessSchema = GroupByStatsSchema.extend({
+  table: z
+    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .describe("Table name"),
+  valueColumn: z
+    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .describe("Column for statistical value (required except for 'count')"),
+  column: z
+    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .describe("Alias for valueColumn"),
+  groupByColumn: z
+    .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
+    .describe("Column to group by"),
+  orderBy: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.enum(["value", "group"]).optional().default("group"),
+    )
+    .describe(
+      "Sort by 'group' name or statistical 'value' (default: 'group')",
+    ),
+  orderDirection: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.enum(["asc", "desc"]).optional().default("desc"),
+    )
+    .describe("Order direction: 'asc' or 'desc' (default: 'desc')"),
+  limit: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.number().int().min(1).max(1000).optional().default(100),
+    )
+    .describe("Maximum number of groups to return (default: 100)"),
+}).strict();
+
 /** Direct MCP handler validation schema for `sqlite_stats_group_by`. */
-export const GroupByStatsValidationSchema = z.preprocess(
+export const GroupByStatsValidationSchema = buildValidatedPreprocessSchema(
   preprocessGroupByStatsDirectParams,
-  GroupByStatsSchema.extend({
-    table: z
-      .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
-      .describe("Table name"),
-    valueColumn: z
-      .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
-      .describe("Column for statistical value (required except for 'count')"),
-    column: z
-      .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
-      .describe("Alias for valueColumn"),
-    groupByColumn: z
-      .preprocess(statsDirectNullToUndefined, z.string().trim().min(1).optional())
-      .describe("Column to group by"),
-    orderBy: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.enum(["value", "group"]).optional().default("group"),
-      )
-      .describe(
-        "Sort by 'group' name or statistical 'value' (default: 'group')",
-      ),
-    orderDirection: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.enum(["asc", "desc"]).optional().default("desc"),
-      )
-      .describe("Order direction: 'asc' or 'desc' (default: 'desc')"),
-    limit: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.number().int().min(1).max(1000).optional().default(100),
-      )
-      .describe("Maximum number of groups to return (default: 100)"),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  GroupByStatsDirectPostPreprocessSchema,
 );
 
-/** Code Mode handler validation schema for `sqlite_stats_group_by`. */
-export const GroupByStatsCodeModeValidationSchema = z.preprocess(
-  preprocessGroupByStatsCodeModeInput,
-  GroupByStatsSchema.extend({
-    ...codeModeTableAliasFields,
-    table: CodeModeGroupIdent.describe("Table name"),
-    valueColumn: CodeModeValueCol.describe(
-      "Column for statistical value (required except for 'count')",
+export const GroupByStatsCodeModePostPreprocessSchema = GroupByStatsSchema.extend({
+  ...codeModeTableAliasFields,
+  table: CodeModeGroupIdent.describe("Table name"),
+  valueColumn: CodeModeValueCol.describe(
+    "Column for statistical value (required except for 'count')",
+  ),
+  column: CodeModeValueCol.describe("Alias for valueColumn"),
+  columnName: CodeModeValueCol.describe("Alias for valueColumn"),
+  col: CodeModeValueCol.describe("Alias for valueColumn"),
+  field: CodeModeValueCol.describe("Alias for valueColumn"),
+  targetColumn: CodeModeValueCol.describe("Alias for valueColumn"),
+  groupByColumn: CodeModeGroupIdent.describe("Column to group by"),
+  groupBy: CodeModeGroupIdent.describe("Alias for groupByColumn"),
+  groupColumn: CodeModeGroupIdent.describe("Alias for groupByColumn"),
+  by: CodeModeGroupIdent.describe("Alias for groupByColumn"),
+  group: CodeModeGroupIdent.describe("Alias for groupByColumn"),
+  stat: z
+    .preprocess(statsNullOrBlankToUndefined, z.string().optional())
+    .describe(
+      "Statistic type: 'sum', 'avg', 'min', 'max', or 'count' (default: 'count')",
     ),
-    column: CodeModeValueCol.describe("Alias for valueColumn"),
-    columnName: CodeModeValueCol.describe("Alias for valueColumn"),
-    col: CodeModeValueCol.describe("Alias for valueColumn"),
-    field: CodeModeValueCol.describe("Alias for valueColumn"),
-    targetColumn: CodeModeValueCol.describe("Alias for valueColumn"),
-    groupByColumn: CodeModeGroupIdent.describe("Column to group by"),
-    groupBy: CodeModeGroupIdent.describe("Alias for groupByColumn"),
-    groupColumn: CodeModeGroupIdent.describe("Alias for groupByColumn"),
-    by: CodeModeGroupIdent.describe("Alias for groupByColumn"),
-    group: CodeModeGroupIdent.describe("Alias for groupByColumn"),
-    stat: z
-      .preprocess(statsNullOrBlankToUndefined, z.string().optional())
-      .describe(
-        "Statistic type: 'sum', 'avg', 'min', 'max', or 'count' (default: 'count')",
-      ),
-    statistic: CodeModeOptString.describe("Alias for stat"),
-    agg: CodeModeOptString.describe("Alias for stat"),
-    aggregate: CodeModeOptString.describe("Alias for stat"),
-    aggregation: CodeModeOptString.describe("Alias for stat"),
-    operation: CodeModeOptString.describe("Alias for stat"),
-    fn: CodeModeOptString.describe("Alias for stat"),
-    func: CodeModeOptString.describe("Alias for stat"),
-    orderBy: z
-      .preprocess(
-        coerceGroupByOrderBy,
-        z.enum(["value", "group"]).optional().default("group"),
-      )
-      .describe(
-        "Sort by 'group' name or statistical 'value' (default: 'group')",
-      ),
-    sort: CodeModeOrderOrDirEnum.describe("Alias for orderBy or orderDirection"),
-    sortBy: CodeModeOrderByEnum.describe("Alias for orderBy"),
-    orderDirection: z
-      .preprocess(
-        coerceStatsOrderDirection,
-        z.enum(["asc", "desc"]).optional().default("desc"),
-      )
-      .describe("Order direction: 'asc' or 'desc' (default: 'desc')"),
-    direction: CodeModeDirectionEnum.describe("Alias for orderDirection"),
-    order: CodeModeOrderOrDirEnum.describe("Alias for orderDirection or orderBy"),
-    sortOrder: CodeModeDirectionEnum.describe("Alias for orderDirection"),
-    dir: CodeModeDirectionEnum.describe("Alias for orderDirection"),
-    limit: z
-      .preprocess(
-        coerceStatsNumber,
-        z.number().int().min(1).max(1000).optional().default(100),
-      )
-      .describe("Maximum number of groups to return (default: 100)"),
-    maxGroups: CodeModeLimitInt.describe("Alias for limit"),
-    maxResults: CodeModeLimitInt.describe("Alias for limit"),
-    maxRows: CodeModeLimitInt.describe("Alias for limit"),
-    max: CodeModeLimitInt.describe("Alias for limit"),
-    n: CodeModeLimitInt.describe("Alias for limit"),
-    top: CodeModeLimitInt.describe("Alias for limit"),
-    whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
-  }).strict(),
-);
+  statistic: CodeModeOptString.describe("Alias for stat"),
+  agg: CodeModeOptString.describe("Alias for stat"),
+  aggregate: CodeModeOptString.describe("Alias for stat"),
+  aggregation: CodeModeOptString.describe("Alias for stat"),
+  operation: CodeModeOptString.describe("Alias for stat"),
+  fn: CodeModeOptString.describe("Alias for stat"),
+  func: CodeModeOptString.describe("Alias for stat"),
+  orderBy: z
+    .preprocess(
+      coerceGroupByOrderBy,
+      z.enum(["value", "group"]).optional().default("group"),
+    )
+    .describe(
+      "Sort by 'group' name or statistical 'value' (default: 'group')",
+    ),
+  sort: CodeModeOrderOrDirEnum.describe("Alias for orderBy or orderDirection"),
+  sortBy: CodeModeOrderByEnum.describe("Alias for orderBy"),
+  orderDirection: z
+    .preprocess(
+      coerceStatsOrderDirection,
+      z.enum(["asc", "desc"]).optional().default("desc"),
+    )
+    .describe("Order direction: 'asc' or 'desc' (default: 'desc')"),
+  direction: CodeModeDirectionEnum.describe("Alias for orderDirection"),
+  order: CodeModeOrderOrDirEnum.describe("Alias for orderDirection or orderBy"),
+  sortOrder: CodeModeDirectionEnum.describe("Alias for orderDirection"),
+  dir: CodeModeDirectionEnum.describe("Alias for orderDirection"),
+  limit: z
+    .preprocess(
+      coerceStatsNumber,
+      z.number().int().min(1).max(1000).optional().default(100),
+    )
+    .describe("Maximum number of groups to return (default: 100)"),
+  maxGroups: CodeModeLimitInt.describe("Alias for limit"),
+  maxResults: CodeModeLimitInt.describe("Alias for limit"),
+  maxRows: CodeModeLimitInt.describe("Alias for limit"),
+  max: CodeModeLimitInt.describe("Alias for limit"),
+  n: CodeModeLimitInt.describe("Alias for limit"),
+  top: CodeModeLimitInt.describe("Alias for limit"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
+  whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
+}).strict();
+
+/** Code Mode handler validation schema for `sqlite_stats_group_by`. */
+export const GroupByStatsCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessGroupByStatsCodeModeInput,
+    INVALID_STATS_INPUT,
+    GroupByStatsCodeModePostPreprocessSchema,
+  );
 
 export const HistogramSchema = z
   .object({
@@ -363,54 +385,63 @@ export const HistogramSchema = z
   })
   .strict();
 
+export const HistogramDirectPostPreprocessSchema = HistogramSchema.extend({
+  table: z.string().trim().min(1).describe("Table name"),
+  column: z.string().trim().min(1).describe("Numeric column"),
+  buckets: z
+    .preprocess(
+      statsDirectNullToUndefined,
+      z.number().int().min(1).max(100).optional().default(10),
+    )
+    .describe("Number of buckets (default: 10)"),
+}).strict();
+
 /** Direct MCP handler validation schema for `sqlite_stats_histogram`. */
-export const HistogramValidationSchema = z.preprocess(
+export const HistogramValidationSchema = buildValidatedPreprocessSchema(
   preprocessHistogramDirectParams,
-  HistogramSchema.extend({
-    table: z.string().trim().min(1).describe("Table name"),
-    column: z.string().trim().min(1).describe("Numeric column"),
-    buckets: z
-      .preprocess(
-        statsDirectNullToUndefined,
-        z.number().int().min(1).max(100).optional().default(10),
-      )
-      .describe("Number of buckets (default: 10)"),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  HistogramDirectPostPreprocessSchema,
 );
 
+export const HistogramCodeModePostPreprocessSchema = HistogramSchema.extend({
+  ...codeModeTableAliasFields,
+  table: z
+    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .describe("Table name"),
+  column: z
+    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .describe("Numeric column"),
+  columnName: CodeModeOptString.describe("Alias for column"),
+  col: CodeModeOptString.describe("Alias for column"),
+  field: CodeModeOptString.describe("Alias for column"),
+  valueColumn: CodeModeOptString.describe("Alias for column"),
+  targetColumn: CodeModeOptString.describe("Alias for column"),
+  buckets: z
+    .preprocess(
+      coerceStatsNumber,
+      z.number().int().min(1).max(100).optional().default(10),
+    )
+    .describe("Number of buckets (default: 10)"),
+  numBuckets: CodeModeBucketsInt.describe("Alias for buckets"),
+  bins: CodeModeBucketsInt.describe("Alias for buckets"),
+  nbins: CodeModeBucketsInt.describe("Alias for buckets"),
+  bucketCount: CodeModeBucketsInt.describe("Alias for buckets"),
+  binCount: CodeModeBucketsInt.describe("Alias for buckets"),
+  tiles: CodeModeBucketsInt.describe("Alias for buckets"),
+  groups: CodeModeBucketsInt.describe("Alias for buckets"),
+  n: CodeModeBucketsInt.describe("Alias for buckets"),
+  count: CodeModeBucketsInt.describe("Alias for buckets"),
+  conditions: z
+    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .describe("Optional WHERE conditions"),
+  whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
+}).strict();
+
 /** Code Mode handler validation schema for `sqlite_stats_histogram`. */
-export const HistogramCodeModeValidationSchema = z.preprocess(
+export const HistogramCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessHistogramCodeModeInput,
-  HistogramSchema.extend({
-    ...codeModeTableAliasFields,
-    table: z
-      .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
-      .describe("Table name"),
-    column: z
-      .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
-      .describe("Numeric column"),
-    columnName: CodeModeOptString.describe("Alias for column"),
-    col: CodeModeOptString.describe("Alias for column"),
-    field: CodeModeOptString.describe("Alias for column"),
-    valueColumn: CodeModeOptString.describe("Alias for column"),
-    targetColumn: CodeModeOptString.describe("Alias for column"),
-    buckets: z
-      .preprocess(
-        coerceStatsNumber,
-        z.number().int().min(1).max(100).optional().default(10),
-      )
-      .describe("Number of buckets (default: 10)"),
-    numBuckets: CodeModeBucketsInt.describe("Alias for buckets"),
-    bins: CodeModeBucketsInt.describe("Alias for buckets"),
-    nbins: CodeModeBucketsInt.describe("Alias for buckets"),
-    bucketCount: CodeModeBucketsInt.describe("Alias for buckets"),
-    binCount: CodeModeBucketsInt.describe("Alias for buckets"),
-    tiles: CodeModeBucketsInt.describe("Alias for buckets"),
-    groups: CodeModeBucketsInt.describe("Alias for buckets"),
-    n: CodeModeBucketsInt.describe("Alias for buckets"),
-    count: CodeModeBucketsInt.describe("Alias for buckets"),
-    whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
-  }).strict(),
+  INVALID_STATS_INPUT,
+  HistogramCodeModePostPreprocessSchema,
 );
 
 export type GroupByStatsInput = z.infer<typeof GroupByStatsValidationSchema>;

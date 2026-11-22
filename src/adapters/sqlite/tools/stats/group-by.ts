@@ -42,6 +42,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
     annotations: readOnly("Group By Stats"),
     handler: async (params: unknown, context: RequestContext) => {
       try {
+        const isCodeMode = context.isCodeMode === true;
         const {
           input,
           statType,
@@ -55,7 +56,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
         } = await resolveGroupByInputAndTarget(
           adapter,
           params,
-          context.isCodeMode === true,
+          isCodeMode,
         );
 
         const table = formatStatTable(effectiveTable, tableCheck);
@@ -88,6 +89,7 @@ export function createGroupByStatsTool(adapter: SqliteAdapter): ToolDefinition {
             effectiveTable,
             tableCheck.table,
             input,
+            isCodeMode,
           );
         const orderDirection =
           effectiveOrderDirection === "asc" ? "ASC" : "DESC";

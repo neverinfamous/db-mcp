@@ -31,9 +31,12 @@ export {
 
 export {
   HistogramSchema,
+  HistogramDirectPostPreprocessSchema,
   HistogramValidationSchema,
+  HistogramCodeModePostPreprocessSchema,
   HistogramCodeModeValidationSchema,
   StatsHistogramOutputSchema,
+  preprocessHistogramDirectBase,
   preprocessHistogramDirectParams,
   preprocessHistogramCodeModeInput,
   preprocessHistogramInput,

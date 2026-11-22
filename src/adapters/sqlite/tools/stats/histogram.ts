@@ -28,13 +28,12 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-import { extractDirectDottedColumnContext } from "../../schemas/stats/groupby-hist-direct-preprocess.js";
 import {
   StatsHistogramOutputSchema,
   HistogramSchema,
   HistogramValidationSchema,
   HistogramCodeModeValidationSchema,
-  preprocessHistogramDirectParams,
+  preprocessHistogramDirectBase,
 } from "../../schemas/stats.js";
 import { rowNumber } from "../../../../utils/row-accessors.js";
 
@@ -66,15 +65,18 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           candidateParams = prepared.candidateParams;
           unsplitTableOrColumnInput = prepared.unsplitTableOrColumnInput;
         } else {
-          const directPre = preprocessHistogramDirectParams(params);
-          candidateParams = directPre;
-          const { hasTable, schemaHint, dottedValueCol } =
-            extractDirectDottedColumnContext(params);
-          if (!hasTable && dottedValueCol !== undefined && isRecord(directPre)) {
+          const directPre = preprocessHistogramDirectBase(params);
+          if (
+            isRecord(directPre) &&
+            directPre["table"] === undefined &&
+            typeof directPre["column"] === "string" &&
+            directPre["column"].includes(".")
+          ) {
             const split = await resolveDottedWithOptionalSchema(
               adapter,
-              dottedValueCol,
-              schemaHint,
+              directPre["column"],
+              directPre["schema"],
+              false,
             );
             if (split !== null) {
               candidateParams = {
@@ -162,8 +164,14 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
           adapter,
           effectiveTable,
           effectiveColumn,
+          isCodeMode,
         );
-        await validateNumericColumn(adapter, effectiveTable, effectiveColumn);
+        await validateNumericColumn(
+          adapter,
+          effectiveTable,
+          effectiveColumn,
+          isCodeMode,
+        );
 
         const table = formatStatTable(effectiveTable, tableCheck);
         const column = quoteSingleIdentifier(resolvedCol);
@@ -174,6 +182,7 @@ export function createHistogramTool(adapter: SqliteAdapter): ToolDefinition {
             effectiveTable,
             tableCheck.table,
             input,
+            isCodeMode,
           );
 
         let minMaxSql = `SELECT 

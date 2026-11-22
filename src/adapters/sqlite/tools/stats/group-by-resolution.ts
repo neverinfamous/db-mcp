@@ -26,11 +26,10 @@ import {
   INVALID_STATS_INPUT,
   hasDeepDirtyStatsValue,
 } from "../../schemas/stats/basic-count-direct-preprocess.js";
-import { extractDirectDottedColumnContext } from "../../schemas/stats/groupby-hist-direct-preprocess.js";
 import {
   GroupByStatsValidationSchema,
   GroupByStatsCodeModeValidationSchema,
-  preprocessGroupByStatsDirectParams,
+  preprocessGroupByStatsDirectBase,
   preprocessGroupByStatsCodeModeInput,
   type GroupByStatsInput,
 } from "../../schemas/stats.js";
@@ -64,16 +63,19 @@ async function prepareGroupByCandidate(
   unsplitTableOrColumnInput: string | undefined;
 }> {
   if (!isCodeMode) {
-    const directPre = preprocessGroupByStatsDirectParams(params);
-    let candidateParams: unknown = directPre;
-    const { hasTable, schemaHint, dottedValueCol, dottedGroupCol } =
-      extractDirectDottedColumnContext(params);
-    if (!hasTable && isRecord(directPre)) {
-      if (dottedValueCol !== undefined) {
+    const directPre = preprocessGroupByStatsDirectBase(params);
+    let candidateParams: unknown = params;
+    if (isRecord(directPre) && directPre["table"] === undefined) {
+      const schemaHint = directPre["schema"];
+      if (
+        typeof directPre["valueColumn"] === "string" &&
+        directPre["valueColumn"].includes(".")
+      ) {
         const split = await resolveDottedWithOptionalSchema(
           adapter,
-          dottedValueCol,
+          directPre["valueColumn"],
           schemaHint,
+          false,
         );
         if (split !== null) {
           candidateParams = {
@@ -82,11 +84,15 @@ async function prepareGroupByCandidate(
             valueColumn: split.column,
           };
         }
-      } else if (dottedGroupCol !== undefined) {
+      } else if (
+        typeof directPre["groupByColumn"] === "string" &&
+        directPre["groupByColumn"].includes(".")
+      ) {
         const split = await resolveDottedWithOptionalSchema(
           adapter,
-          dottedGroupCol,
+          directPre["groupByColumn"],
           schemaHint,
+          false,
         );
         if (split !== null) {
           candidateParams = {
@@ -342,6 +348,7 @@ export async function resolveGroupByInputAndTarget(
       adapter,
       effectiveTable,
       colsToValidate,
+      isCodeMode,
     );
   } catch (colErr: unknown) {
     if (!isCodeMode) {
@@ -378,7 +385,7 @@ export async function resolveGroupByInputAndTarget(
         },
       );
     }
-    await validateNumericColumn(adapter, effectiveTable, valueCol);
+    await validateNumericColumn(adapter, effectiveTable, valueCol, isCodeMode);
   }
 
   const resolvedGroupByCol = resolvedCols[0] ?? effectiveGroupByCol;

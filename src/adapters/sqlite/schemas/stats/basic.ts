@@ -64,9 +64,12 @@ export {
 
 export {
   GroupByStatsSchema,
+  GroupByStatsDirectPostPreprocessSchema,
   GroupByStatsValidationSchema,
+  GroupByStatsCodeModePostPreprocessSchema,
   GroupByStatsCodeModeValidationSchema,
   StatsGroupByOutputSchema,
+  preprocessGroupByStatsDirectBase,
   preprocessGroupByStatsDirectParams,
   preprocessGroupByStatsCodeModeInput,
   preprocessGroupByStatsInput,
