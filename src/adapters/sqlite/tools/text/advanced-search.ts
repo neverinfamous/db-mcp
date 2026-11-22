@@ -26,6 +26,27 @@ import { levenshtein, soundex } from "./formatting.js";
 import { isJsonbSupported } from "../../json-utils.js";
 import { resolveAdvancedSearchContext } from "./advanced-search-resolution.js";
 
+function formatSearchTermSummary(term: string): string {
+  return term.length > 100 ? truncateSurrogateSafe(term, 100, "...") : term;
+}
+
+function buildEmptySearchResult(
+  searchTerm: string,
+  techniques: string[],
+  includeFacets: boolean,
+): Record<string, unknown> {
+  return {
+    success: true,
+    searchTerm: formatSearchTermSummary(searchTerm),
+    techniques,
+    matchCount: 0,
+    matches: [],
+    ...(includeFacets
+      ? { facets: Object.fromEntries(techniques.map((t) => [t, 0])) }
+      : {}),
+  };
+}
+
 function computeFuzzySimilarity(
   a: string,
   b: string,
@@ -96,16 +117,11 @@ export function createAdvancedSearchTool(
               whereParams,
             );
           }
-          return {
-            success: true,
-            searchTerm: input.searchTerm,
+          return buildEmptySearchResult(
+            input.searchTerm,
             techniques,
-            matchCount: 0,
-            matches: [],
-            ...(input.includeFacets
-              ? { facets: Object.fromEntries(techniques.map((t) => [t, 0])) }
-              : {}),
-          };
+            input.includeFacets,
+          );
         }
 
         const queryParams: unknown[] = [...whereParams];
@@ -123,16 +139,11 @@ export function createAdvancedSearchTool(
         const result = await adapter.executeReadQuery(query, queryParams);
 
         if (!result.rows || result.rows.length === 0) {
-          return {
-            success: true,
-            searchTerm: input.searchTerm,
+          return buildEmptySearchResult(
+            input.searchTerm,
             techniques,
-            matchCount: 0,
-            matches: [],
-            ...(input.includeFacets
-              ? { facets: Object.fromEntries(techniques.map((t) => [t, 0])) }
-              : {}),
-          };
+            input.includeFacets,
+          );
         }
 
         const rawSearchLower = input.searchTerm.toLowerCase();
@@ -345,10 +356,7 @@ export function createAdvancedSearchTool(
 
         return {
           success: true,
-          searchTerm:
-            input.searchTerm.length > 100
-              ? truncateSurrogateSafe(input.searchTerm, 100, "...")
-              : input.searchTerm,
+          searchTerm: formatSearchTermSummary(input.searchTerm),
           techniques,
           matchCount: allMatches.length,
           matches: limited,

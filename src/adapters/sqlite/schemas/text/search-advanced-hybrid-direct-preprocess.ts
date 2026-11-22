@@ -279,7 +279,7 @@ export function coerceDirectAdvancedHybridConditionsGuard(
     return undefined;
   }
   if (hasDeepDirtyRegexValue(val, false)) {
-    return INVALID_ADVANCED_HYBRID_INPUT;
+    return false;
   }
   return val;
 }

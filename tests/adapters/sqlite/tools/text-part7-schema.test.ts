@@ -293,6 +293,38 @@ describe("Text Part 7 Dual-Schema & Isolation Guards", () => {
           extraUnknown: 123,
         }).success,
       ).toBe(false);
+
+      // Dirty registration conditions must never leak "received symbol"
+      for (const dirtyCond of [
+        new Date(),
+        [new Date()],
+        new Set(["x"]),
+        new Map([["id", 1]]),
+        [Symbol("bad")],
+      ]) {
+        const advDirtyCond = AdvancedSearchSchema.safeParse({
+          table: "test_products",
+          column: "name",
+          searchTerm: "Laptop",
+          conditions: dirtyCond,
+        });
+        expect(advDirtyCond.success).toBe(false);
+        if (!advDirtyCond.success) {
+          const msg = advDirtyCond.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toMatch(/received symbol/i);
+        }
+
+        const hybDirtyCond = HybridSearchSchema.safeParse({
+          table: "test_embeddings",
+          query: "SQLite",
+          conditions: dirtyCond,
+        });
+        expect(hybDirtyCond.success).toBe(false);
+        if (!hybDirtyCond.success) {
+          const msg = hybDirtyCond.error.issues.map((i) => i.message).join("; ");
+          expect(msg).not.toMatch(/received symbol/i);
+        }
+      }
     });
   });
 

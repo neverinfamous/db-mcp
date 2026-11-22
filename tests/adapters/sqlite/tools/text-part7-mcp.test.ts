@@ -7,10 +7,19 @@
  * and explicit `schema` resolution over `McpServer` + `Client` + `InMemoryTransport`.
  */
 
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  SqliteAdapter,
+  type SqliteAdapter as SqliteAdapterType,
+} from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { asSqliteAdapter } from "../../../../src/adapters/sqlite-native/adapter-capabilities.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createAdvancedSearchTool } from "../../../../src/adapters/sqlite/tools/text/advanced-search.js";
 import { createHybridSearchTool } from "../../../../src/adapters/sqlite/tools/text/hybrid-search.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
@@ -894,3 +903,348 @@ describe("Text Part 7 MCP End-to-End Tests (advanced_search & hybrid_search)", (
     expect((hybValidTyped as { success: boolean }).success).toBe(true);
   });
 });
+
+async function callParityToolJson(
+  targetClient: Client | undefined,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<{
+  raw: Awaited<ReturnType<Client["callTool"]>>;
+  data: Record<string, unknown>;
+}> {
+  if (targetClient === undefined) {
+    throw new Error("Parity MCP client not initialized");
+  }
+  const raw = await targetClient.callTool({ name, arguments: args });
+  return { raw, data: extractJsonRecord(raw) };
+}
+
+describe.each(["native", "wasm"] as const)(
+  "Text Part 7 Native + WASM Parity & Input Hygiene [%s]",
+  (backend) => {
+    let parityAdapter: SqliteAdapterType | undefined;
+    let parityServer: McpServer | undefined;
+    let parityClient: Client | undefined;
+    let tmpDir: string | undefined;
+
+    beforeAll(async () => {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `db-mcp-part7-${backend}-`));
+      const ftsDbPath = path.join(tmpDir, "part7-fts.db");
+
+      const seedNative = new NativeSqliteAdapter();
+      await seedNative.connect({ type: "sqlite", filePath: ftsDbPath });
+      try {
+        await seedNative.executeWriteQuery(`
+          CREATE TABLE parity_products (
+            id INTEGER PRIMARY KEY,
+            name TEXT,
+            price REAL
+          )
+        `);
+        await seedNative.executeWriteQuery(`
+          INSERT INTO parity_products (id, name, price) VALUES
+            (1, 'Laptop Pro 15', 1499.0),
+            (2, 'Wireless Mouse', 49.0),
+            (3, NULL, 19.0),
+            (4, 'Stephen Keyboard', 129.0)
+        `);
+        await seedNative.executeWriteQuery(`
+          CREATE TABLE parity_wr (
+            k TEXT PRIMARY KEY,
+            v TEXT
+          ) WITHOUT ROWID
+        `);
+        await seedNative.executeWriteQuery(
+          "INSERT INTO parity_wr (k, v) VALUES ('k1', 'Smartphone Pro')",
+        );
+        await seedNative.executeWriteQuery(`
+          CREATE TABLE parity_hyb (
+            id INTEGER PRIMARY KEY,
+            title TEXT,
+            score REAL,
+            embedding TEXT
+          )
+        `);
+        await seedNative.executeWriteQuery(`
+          INSERT INTO parity_hyb (id, title, score, embedding) VALUES
+            (1, 'SQLite Vector Guide', 9.5, '[1.0, 0.0, 0.0]'),
+            (2, 'Database Optimization', 8.0, '[0.0, 1.0, 0.0]')
+        `);
+        await seedNative.executeWriteQuery(`
+          CREATE VIRTUAL TABLE parity_hyb_fts USING fts5(
+            title,
+            content='parity_hyb',
+            content_rowid='id'
+          )
+        `);
+        await seedNative.executeWriteQuery(
+          "INSERT INTO parity_hyb_fts(parity_hyb_fts) VALUES ('rebuild')",
+        );
+      } finally {
+        await seedNative.disconnect();
+      }
+
+      parityAdapter =
+        backend === "native"
+          ? asSqliteAdapter(new NativeSqliteAdapter())
+          : new SqliteAdapter();
+      await parityAdapter.connect({ type: "sqlite", filePath: ftsDbPath });
+
+      parityServer = new McpServer({
+        name: `db-mcp-part7-parity-${backend}`,
+        version: "1.0.0",
+      });
+      applyErrorPatch(parityServer);
+      parityAdapter.registerTools(parityServer, {
+        raw: "text,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["text"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      await parityServer.connect(serverTransport);
+      parityClient = new Client({
+        name: `part7-parity-client-${backend}`,
+        version: "1.0.0",
+      });
+      await parityClient.connect(clientTransport);
+    });
+
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    afterAll(async () => {
+      clearToolScopes();
+      if (parityClient !== undefined) await parityClient.close();
+      if (parityServer !== undefined) await parityServer.close();
+      if (parityAdapter !== undefined) await parityAdapter.disconnect();
+      if (tmpDir !== undefined) {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("executes sqlite_advanced_search and vector sqlite_hybrid_search identically over MCP", async () => {
+      const adv = await callParityToolJson(
+        parityClient,
+        "sqlite_advanced_search",
+        {
+          table: "parity_products",
+          column: "name",
+          searchTerm: "laptob",
+          techniques: ["exact", "fuzzy", "phonetic"],
+          fuzzyThreshold: 0.4,
+          includeFacets: true,
+        },
+      );
+      expect(adv.raw.isError).not.toBe(true);
+      expect(adv.data["success"]).toBe(true);
+      expect(adv.data["matchCount"]).toBe(1);
+      expect(adv.data["facets"]).toEqual({ exact: 0, fuzzy: 1, phonetic: 1 });
+
+      const advWr = await callParityToolJson(
+        parityClient,
+        "sqlite_advanced_search",
+        {
+          table: "parity_wr",
+          column: "v",
+          searchTerm: "Smartfone",
+          techniques: ["fuzzy"],
+          fuzzyThreshold: 0.4,
+        },
+      );
+      expect(advWr.data["success"]).toBe(true);
+      expect(getRecordsArray(advWr.data, "matches")[0]?.["rowid"]).toBe("k1");
+
+      const advLongWhitespace = await callParityToolJson(
+        parityClient,
+        "sqlite_advanced_search",
+        {
+          table: "parity_products",
+          column: "name",
+          searchTerm: " ".repeat(150),
+        },
+      );
+      expect(advLongWhitespace.data["success"]).toBe(true);
+      expect(advLongWhitespace.data["matchCount"]).toBe(0);
+      expect(String(advLongWhitespace.data["searchTerm"])).toBe(
+        " ".repeat(100) + "...",
+      );
+
+      const hybVecOnly = await callParityToolJson(
+        parityClient,
+        "sqlite_hybrid_search",
+        {
+          table: "parity_hyb",
+          vectorColumn: "embedding",
+          queryVector: [1.0, 0.0, 0.0],
+          metric: "cosine",
+          conditions: [{ column: "score", operator: ">", value: 7.0 }],
+        },
+      );
+      expect(hybVecOnly.raw.isError).not.toBe(true);
+      expect(hybVecOnly.data["success"]).toBe(true);
+      expect(hybVecOnly.data["matchCount"]).toBe(2);
+      expect(getRecordsArray(hybVecOnly.data, "results")[0]?.["rowid"]).toBe(1);
+
+      const hybFts = await callParityToolJson(
+        parityClient,
+        "sqlite_hybrid_search",
+        {
+          table: "parity_hyb",
+          ftsTable: "parity_hyb_fts",
+          query: "SQLite",
+          vectorColumn: "embedding",
+          queryVector: [1.0, 0.0, 0.0],
+        },
+      );
+      if (backend === "native") {
+        expect(hybFts.data["success"]).toBe(true);
+        expect(getRecordsArray(hybFts.data, "results")[0]?.["ftsRank"]).toBe(1);
+      } else {
+        expect(hybFts.data["success"]).toBe(false);
+        expect(hybFts.data["code"]).toBe("EXTENSION_MISSING");
+        expect(
+          isRecord(hybFts.data["details"]) &&
+            hybFts.data["details"]["wasmLimitation"],
+        ).toBe(true);
+      }
+    });
+
+    it("rejects dirty registration conditions, raw null/undefined, non-plain prototypes, Symbol keys, cycles, and blank canonical overrides without symbol leaks", async () => {
+      for (const [toolName, baseArgs] of [
+        [
+          "sqlite_advanced_search",
+          { table: "parity_products", column: "name", searchTerm: "Laptop" },
+        ],
+        [
+          "sqlite_hybrid_search",
+          {
+            table: "parity_hyb",
+            vectorColumn: "embedding",
+            queryVector: [1.0, 0.0, 0.0],
+          },
+        ],
+      ] as const) {
+        const regDirty = await callParityToolJson(parityClient, toolName, {
+          ...baseArgs,
+          conditions: [new Date()],
+        });
+        expect(regDirty.raw.isError, `${toolName} (${backend}) regDirty`).toBe(
+          true,
+        );
+        expect(regDirty.data["code"], `${toolName} (${backend})`).toBe(
+          "VALIDATION_ERROR",
+        );
+        expect(String(regDirty.data["error"] ?? "")).not.toMatch(
+          /received symbol/i,
+        );
+      }
+
+      if (parityAdapter === undefined) {
+        throw new Error("Parity adapter not initialized");
+      }
+      const toolMap = new Map(
+        parityAdapter.getToolDefinitions().map((t) => [t.name, t.handler]),
+      );
+      const advHandler = toolMap.get("sqlite_advanced_search");
+      const hybHandler = toolMap.get("sqlite_hybrid_search");
+      expect(advHandler).toBeDefined();
+      expect(hybHandler).toBeDefined();
+      if (!advHandler || !hybHandler) return;
+
+      const ctx = {
+        timestamp: new Date(),
+        requestId: `part7-hygiene-${backend}`,
+      };
+      const cyclic: Record<string, unknown> = {
+        table: "parity_products",
+        column: "name",
+        searchTerm: "Laptop",
+        vectorColumn: "embedding",
+        queryVector: [1.0, 0.0, 0.0],
+      };
+      cyclic["conditions"] = cyclic;
+
+      const dirtyPayloads: unknown[] = [
+        null,
+        undefined,
+        new Date(),
+        new Error("err"),
+        new URL("https://example.com"),
+        new Map([["table", "parity_products"]]),
+        new Set(["parity_products"]),
+        ["parity_products", "name", "Laptop"],
+        {
+          table: "parity_products",
+          column: "name",
+          searchTerm: "Laptop",
+          vectorColumn: "embedding",
+          queryVector: [1.0, 0.0, 0.0],
+          conditions: new Uint8Array([1, 2]),
+        },
+        {
+          table: "parity_products",
+          column: "name",
+          searchTerm: "Laptop",
+          vectorColumn: "embedding",
+          queryVector: [1.0, 0.0, 0.0],
+          [Symbol("sym")]: 1,
+        },
+        Object.defineProperty(
+          {
+            table: "parity_products",
+            column: "name",
+            searchTerm: "Laptop",
+            vectorColumn: "embedding",
+            queryVector: [1.0, 0.0, 0.0],
+          },
+          "__proto__",
+          { value: { admin: true }, enumerable: true, configurable: true },
+        ),
+        cyclic,
+        {
+          table: "",
+          tableName: "parity_products",
+          column: "name",
+          searchTerm: "Laptop",
+          vectorColumn: "embedding",
+          queryVector: [1.0, 0.0, 0.0],
+        },
+        {
+          table: "parity_products",
+          column: "   ",
+          col: "name",
+          searchTerm: "Laptop",
+          vectorColumn: "   ",
+          vecCol: "embedding",
+          queryVector: [1.0, 0.0, 0.0],
+        },
+      ];
+
+      for (const [label, handler] of [
+        ["sqlite_advanced_search", advHandler],
+        ["sqlite_hybrid_search", hybHandler],
+      ] as const) {
+        for (const payload of dirtyPayloads) {
+          const rawRes = await handler(payload, ctx);
+          expect(isRecord(rawRes), `${label} (${backend})`).toBe(true);
+          if (!isRecord(rawRes)) continue;
+          expect(rawRes["success"], `${label} (${backend})`).toBe(false);
+          expect(rawRes["code"], `${label} (${backend})`).toBe(
+            "VALIDATION_ERROR",
+          );
+          expect(typeof rawRes["recoverable"], `${label} (${backend})`).toBe(
+            "boolean",
+          );
+          expect(String(rawRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
+    });
+  },
+);
