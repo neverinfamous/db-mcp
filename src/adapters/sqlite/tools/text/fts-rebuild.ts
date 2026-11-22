@@ -45,7 +45,7 @@ export function createFtsRebuildTool(adapter: SqliteAdapter): ToolDefinition {
           isCodeMode
             ? FtsRebuildCodeModeValidationSchema
             : FtsRebuildValidationSchema
-        ).parse(params ?? {});
+        ).parse(params);
         rawTableName = input.table;
 
         // Upfront FTS5 availability check

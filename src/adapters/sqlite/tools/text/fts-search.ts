@@ -69,7 +69,7 @@ export function createFtsSearchTool(adapter: SqliteAdapter): ToolDefinition {
         const isPositionalFts = isCodeMode && isPositionalFtsSearchInput(params);
         let input: ReturnType<typeof FtsSearchValidationSchema.parse>;
         try {
-          input = validationSchema.parse(params ?? {});
+          input = validationSchema.parse(params);
         } catch (parseErr: unknown) {
           if (
             isPositionalFts &&

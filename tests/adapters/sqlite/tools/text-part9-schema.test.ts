@@ -565,6 +565,12 @@ describe("Part 9 FTS Search & Rebuild Dual-Schema Contract", () => {
       { table: "test_articles_fts", query: "   ", search_term: "SQLite" },
       { table: "test_articles_fts", query: "SQLite", columns: "", cols: ["title"] },
       { table: "test_articles_fts", query: "SQLite", columns: "   ", column_names: "title" },
+      { table: "test_articles_fts", query: "SQLite", columns: ",", cols: ["title"] },
+      { table: "test_articles_fts", query: "SQLite", columns: "   ,   " },
+      { table: "test_articles_fts", query: "SQLite", columns: "title, , body" },
+      { table: "test_articles_fts", query: "SQLite", columns: "title," },
+      { table: "test_articles_fts", query: "SQLite", unknownExtra: null },
+      { table: "test_articles_fts", query: "SQLite", unknownExtra: undefined },
     ]) {
       expect(
         FtsSearchValidationSchema.safeParse(badSearch).success,
@@ -642,14 +648,32 @@ describe("Part 9 FTS Handler Validation Error Surface", () => {
     });
 
     for (const badSearch of [
+      null,
+      undefined,
       {},
       new Date(),
+      /pattern/,
+      new Error("err"),
+      new URL("https://example.com"),
       cyclicSearch,
       protoSearch,
+      Object.defineProperty(
+        { table: "test_articles_fts", query: "SQLite" },
+        "constructor",
+        { value: 1, enumerable: true },
+      ),
+      Object.defineProperty(
+        { table: "test_articles_fts", query: "SQLite" },
+        "prototype",
+        { value: 1, enumerable: true },
+      ),
       { table: "test_articles_fts", query: "SQLite", columns: sparseCols },
+      { table: "test_articles_fts", query: "SQLite", columns: "," },
+      { table: "test_articles_fts", query: "SQLite", columns: "title, , body" },
       { table: "", tableName: "test_articles_fts", query: "SQLite" },
       { table: "test_articles_fts", query: "   " },
       { table: "test_articles_fts", query: "SQLite", limit: -1 },
+      { table: "test_articles_fts", query: "SQLite", unknownExtra: null },
       { table: "test_articles_fts", query: "SQLite", extraBadKey: true },
     ]) {
       const res = (await searchHandler!(badSearch, dummyCtx)) as Record<
@@ -659,7 +683,11 @@ describe("Part 9 FTS Handler Validation Error Surface", () => {
       expect(res["success"]).toBe(false);
       expect(res["code"]).toBe("VALIDATION_ERROR");
       expect(res["category"]).toBe("validation");
+      expect(typeof res["recoverable"]).toBe("boolean");
       expect(String(res["error"])).not.toContain("received symbol");
+      if (badSearch === null || badSearch === undefined) {
+        expect(String(res["error"])).toContain("expected a plain object");
+      }
     }
 
     const cyclicRebuild: Record<string, unknown> = {
@@ -668,11 +696,27 @@ describe("Part 9 FTS Handler Validation Error Surface", () => {
     cyclicRebuild["self"] = cyclicRebuild;
 
     for (const badRebuild of [
+      null,
+      undefined,
       {},
       new Date(),
+      /pattern/,
+      new Error("err"),
+      new URL("https://example.com"),
       cyclicRebuild,
+      Object.defineProperty(
+        { table: "test_articles_fts" },
+        "__proto__",
+        { value: {}, enumerable: true },
+      ),
+      Object.defineProperty(
+        { table: "test_articles_fts" },
+        "constructor",
+        { value: 1, enumerable: true },
+      ),
       { table: "", tableName: "test_articles_fts" },
       { table: "   " },
+      { table: "test_articles_fts", unknownExtra: null },
       { table: "test_articles_fts", extraBadKey: true },
     ]) {
       const res = (await rebuildHandler!(badRebuild, dummyCtx)) as Record<
@@ -682,7 +726,11 @@ describe("Part 9 FTS Handler Validation Error Surface", () => {
       expect(res["success"]).toBe(false);
       expect(res["code"]).toBe("VALIDATION_ERROR");
       expect(res["category"]).toBe("validation");
+      expect(typeof res["recoverable"]).toBe("boolean");
       expect(String(res["error"])).not.toContain("received symbol");
+      if (badRebuild === null || badRebuild === undefined) {
+        expect(String(res["error"])).toContain("expected a plain object");
+      }
     }
   });
 });

@@ -7,10 +7,19 @@
  * shadow/SpatiaLite protection, and explicit `schema` validation over `McpServer` + `InMemoryTransport`.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  SqliteAdapter,
+  type SqliteAdapter as SqliteAdapterType,
+} from "../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { asSqliteAdapter } from "../../../../src/adapters/sqlite-native/adapter-capabilities.js";
+import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { createFtsSearchTool } from "../../../../src/adapters/sqlite/tools/text/fts-search.js";
 import { createFtsRebuildTool } from "../../../../src/adapters/sqlite/tools/text/fts-rebuild.js";
@@ -748,6 +757,329 @@ describe("Part 9 FTS Search & Rebuild MCP End-to-End", () => {
       )) as Record<string, unknown>;
       expect(cmCsvArrayCoerce["success"]).toBe(true);
       expect(cmCsvArrayCoerce["rowCount"]).toBeGreaterThan(0);
+
+      // Direct MCP rejects malformed blank CSV columns instead of filtering into empty array
+      for (const badCsvCols of [",", "   ,   ", "title, , body", "title,"]) {
+        const badCsvRes = await callMcpTool("sqlite_fts_search", {
+          table: "articles_fts",
+          query: "SQLite",
+          columns: badCsvCols,
+        });
+        expect(badCsvRes.payload["success"]).toBe(false);
+        expect(badCsvRes.payload["code"]).toBe("VALIDATION_ERROR");
+      }
     });
   });
 });
+
+async function callParityToolJson(
+  clientInstance: Client,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<{
+  raw: Awaited<ReturnType<Client["callTool"]>>;
+  data: Record<string, unknown>;
+}> {
+  const raw = await clientInstance.callTool({ name, arguments: args });
+  if (isRecord(raw.structuredContent)) {
+    return { raw, data: raw.structuredContent };
+  }
+  const content = Array.isArray(raw.content) ? raw.content : [];
+  for (const item of content) {
+    if (
+      isRecord(item) &&
+      item["type"] === "text" &&
+      typeof item["text"] === "string"
+    ) {
+      const parsed: unknown = JSON.parse(item["text"]);
+      if (isRecord(parsed)) {
+        return { raw, data: parsed };
+      }
+    }
+  }
+  return { raw, data: {} };
+}
+
+describe.each(["native", "wasm"] as const)(
+  "Part 9 Native + WASM Parity & Input Hygiene [%s]",
+  (backend) => {
+    let parityAdapter: SqliteAdapterType | undefined;
+    let parityServer: McpServer | undefined;
+    let parityClient: Client | undefined;
+    let tmpDir: string | undefined;
+
+    beforeAll(async () => {
+      tmpDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), `db-mcp-part9-${backend}-`),
+      );
+      const dbPath = path.join(tmpDir, "part9-parity.db");
+
+      const seedNative = new NativeSqliteAdapter();
+      await seedNative.connect({ type: "sqlite", filePath: dbPath });
+      try {
+        await seedNative.executeWriteQuery(`
+          CREATE TABLE parity_articles (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL
+          )
+        `);
+        await seedNative.executeWriteQuery(`
+          INSERT INTO parity_articles (id, title, body) VALUES
+            (1, 'SQLite Parity Guide', 'Full text search over Native and WASM'),
+            (2, 'Second Document', 'Another FTS5 indexed record')
+        `);
+        await seedNative.executeWriteQuery(`
+          CREATE VIRTUAL TABLE parity_articles_fts USING fts5(
+            title,
+            body,
+            content='parity_articles',
+            content_rowid='id'
+          )
+        `);
+        await seedNative.executeWriteQuery(
+          `INSERT INTO parity_articles_fts(parity_articles_fts) VALUES ('rebuild')`,
+        );
+      } finally {
+        await seedNative.disconnect();
+      }
+
+      parityAdapter =
+        backend === "native"
+          ? asSqliteAdapter(new NativeSqliteAdapter())
+          : new SqliteAdapter();
+      await parityAdapter.connect({ type: "sqlite", filePath: dbPath });
+
+      parityServer = new McpServer({
+        name: `db-mcp-part9-parity-${backend}`,
+        version: "1.0.0",
+      });
+      applyErrorPatch(parityServer);
+      parityAdapter.registerTools(parityServer, {
+        raw: "text,-codemode",
+        rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+        enabledGroups: new Set(["text"]),
+        excludedTools: new Set(),
+        includedTools: new Set(),
+      });
+
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      await parityServer.connect(serverTransport);
+      parityClient = new Client({
+        name: `part9-parity-client-${backend}`,
+        version: "1.0.0",
+      });
+      await parityClient.connect(clientTransport);
+    });
+
+    afterEach(() => {
+      clearToolScopes();
+    });
+
+    afterAll(async () => {
+      clearToolScopes();
+      if (parityClient !== undefined) await parityClient.close();
+      if (parityServer !== undefined) await parityServer.close();
+      if (parityAdapter !== undefined) await parityAdapter.disconnect();
+      if (tmpDir !== undefined) {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
+    it("handles Native FTS5 execution/rebuild and WASM graceful EXTENSION_MISSING fallback", async () => {
+      if (parityClient === undefined || parityAdapter === undefined) {
+        throw new Error("Parity harness not initialized");
+      }
+      const listed = await parityClient.listTools();
+      const hasSearch = listed.tools.some(
+        (t) => t.name === "sqlite_fts_search",
+      );
+      const hasRebuild = listed.tools.some(
+        (t) => t.name === "sqlite_fts_rebuild",
+      );
+
+      if (backend === "native") {
+        expect(hasSearch).toBe(true);
+        expect(hasRebuild).toBe(true);
+
+        const searchOk = await callParityToolJson(
+          parityClient,
+          "sqlite_fts_search",
+          {
+            table: "parity_articles_fts",
+            query: "Native",
+            highlight: true,
+            includeFacets: true,
+          },
+        );
+        expect(searchOk.raw.isError).not.toBe(true);
+        expect(searchOk.data["success"]).toBe(true);
+        expect(searchOk.data["rowCount"]).toBe(1);
+
+        const rebuildOk = await callParityToolJson(
+          parityClient,
+          "sqlite_fts_rebuild",
+          { table: "parity_articles_fts" },
+        );
+        expect(rebuildOk.raw.isError).not.toBe(true);
+        expect(rebuildOk.data["success"]).toBe(true);
+        expect(rebuildOk.data["tableName"]).toBe("parity_articles_fts");
+      } else {
+        expect(hasSearch).toBe(false);
+        expect(hasRebuild).toBe(false);
+
+        const wasmSearchTool = createFtsSearchTool(parityAdapter);
+        const wasmRebuildTool = createFtsRebuildTool(parityAdapter);
+        const directCtx = {
+          timestamp: new Date(),
+          requestId: "wasm-fts-part9-check",
+        };
+
+        for (const [label, handler] of [
+          ["sqlite_fts_search", wasmSearchTool.handler],
+          ["sqlite_fts_rebuild", wasmRebuildTool.handler],
+        ] as const) {
+          const invalidFirst = (await handler(null, directCtx)) as Record<
+            string,
+            unknown
+          >;
+          expect(invalidFirst["success"], label).toBe(false);
+          expect(invalidFirst["code"], label).toBe("VALIDATION_ERROR");
+        }
+
+        const searchUnavailable = (await wasmSearchTool.handler(
+          { table: "parity_articles_fts", query: "Native" },
+          directCtx,
+        )) as Record<string, unknown>;
+        expect(searchUnavailable["success"]).toBe(false);
+        expect(searchUnavailable["code"]).toBe("EXTENSION_MISSING");
+        expect(
+          isRecord(searchUnavailable["details"]) &&
+            searchUnavailable["details"]["wasmLimitation"],
+        ).toBe(true);
+
+        const rebuildUnavailable = (await wasmRebuildTool.handler(
+          { table: "parity_articles_fts" },
+          directCtx,
+        )) as Record<string, unknown>;
+        expect(rebuildUnavailable["success"]).toBe(false);
+        expect(rebuildUnavailable["code"]).toBe("EXTENSION_MISSING");
+        expect(
+          isRecord(rebuildUnavailable["details"]) &&
+            rebuildUnavailable["details"]["wasmLimitation"],
+        ).toBe(true);
+      }
+    });
+
+    it("rejects raw null/undefined, non-plain prototypes, Symbol keys, forbidden keys, cycles, and blank overrides without symbol leaks", async () => {
+      if (parityAdapter === undefined) {
+        throw new Error("Parity adapter not initialized");
+      }
+      const searchDef = createFtsSearchTool(parityAdapter);
+      const rebuildDef = createFtsRebuildTool(parityAdapter);
+      const ctx = {
+        timestamp: new Date(),
+        requestId: `part9-hygiene-${backend}`,
+      };
+
+      const cyclic: Record<string, unknown> = {
+        table: "parity_articles_fts",
+        query: "Native",
+      };
+      cyclic["self"] = cyclic;
+
+      const sparseCols: string[] = [];
+      sparseCols[1] = "title";
+
+      const dirtyPayloads: unknown[] = [
+        null,
+        undefined,
+        new Date(),
+        /pattern/,
+        new Error("err"),
+        new URL("https://example.com"),
+        new Map([["table", "parity_articles_fts"]]),
+        new Set(["parity_articles_fts"]),
+        ["parity_articles_fts", "Native"],
+        new Uint8Array([1, 2]),
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          columns: new Uint8Array([1, 2]),
+        },
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          [Symbol("sym")]: 1,
+        },
+        Object.defineProperty(
+          { table: "parity_articles_fts", query: "Native" },
+          "__proto__",
+          { value: { admin: true }, enumerable: true, configurable: true },
+        ),
+        Object.defineProperty(
+          { table: "parity_articles_fts", query: "Native" },
+          "constructor",
+          { value: 1, enumerable: true, configurable: true },
+        ),
+        Object.defineProperty(
+          { table: "parity_articles_fts", query: "Native" },
+          "prototype",
+          { value: 1, enumerable: true, configurable: true },
+        ),
+        cyclic,
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          columns: sparseCols,
+        },
+        {
+          table: "",
+          tableName: "parity_articles_fts",
+          query: "Native",
+        },
+        {
+          table: "parity_articles_fts",
+          query: "   ",
+          search: "Native",
+        },
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          columns: ",",
+          cols: ["title"],
+        },
+        {
+          table: "parity_articles_fts",
+          query: "Native",
+          unknownExtra: null,
+        },
+      ];
+
+      for (const [label, handler] of [
+        ["sqlite_fts_search", searchDef.handler],
+        ["sqlite_fts_rebuild", rebuildDef.handler],
+      ] as const) {
+        for (const payload of dirtyPayloads) {
+          const rawRes = await handler(payload, ctx);
+          expect(isRecord(rawRes), `${label} (${backend})`).toBe(true);
+          if (!isRecord(rawRes)) continue;
+          expect(rawRes["success"], `${label} (${backend})`).toBe(false);
+          expect(rawRes["code"], `${label} (${backend})`).toBe(
+            "VALIDATION_ERROR",
+          );
+          expect(rawRes["category"], `${label} (${backend})`).toBe(
+            "validation",
+          );
+          expect(typeof rawRes["recoverable"], `${label} (${backend})`).toBe(
+            "boolean",
+          );
+          expect(String(rawRes["error"] ?? "")).not.toMatch(
+            /received symbol/i,
+          );
+        }
+      }
+    });
+  },
+);

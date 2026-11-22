@@ -190,7 +190,7 @@ export function normalizeDirectFtsColumnsInput(rawColumns: unknown): unknown {
     if (trimmed.includes(",")) {
       const splitParts = splitTopLevelCommaList(trimmed);
       if (splitParts.length > 1) {
-        return splitParts.filter((s) => s.length > 0);
+        return splitParts;
       }
     }
     return [rawColumns];
