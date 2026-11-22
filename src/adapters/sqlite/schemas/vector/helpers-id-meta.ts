@@ -174,7 +174,7 @@ export const coerceDeleteIds = (val: unknown): unknown => {
   return val;
 };
 
-const splitQuoteAwareReturnColumns = (s: string): string[] | null => {
+export const splitQuoteAwareReturnColumns = (s: string): string[] | null => {
   const parts: string[] = [];
   let current = "";
   let quoteChar: string | null = null;

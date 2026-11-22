@@ -12,8 +12,17 @@ import {
   isPlainZeroArgObject,
 } from "../../../../utils/type-guards.js";
 import { isBlankIdentifierValue } from "../../../../utils/zod-helpers.js";
-import { isMapInstance } from "./helpers-coercion.js";
-import { scopeVectorTableName } from "./helpers-id-meta.js";
+import {
+  coerceNumberArray,
+  isBinaryBufferOrView,
+  isMapInstance,
+  isNumericTypedArray,
+} from "./helpers-coercion.js";
+import {
+  normalizeVectorMetric,
+  scopeVectorTableName,
+  splitQuoteAwareReturnColumns,
+} from "./helpers-id-meta.js";
 import {
   hasBlankCanonicalOverride,
   INVALID_VECTOR_INPUT,
@@ -21,6 +30,10 @@ import {
   isVectorTypedArrayOrBinary,
   VECTOR_METADATA_CONTAINER_KEYS,
 } from "./helpers-strict.js";
+
+export const STRICT_NUMERIC_TOKEN_RE =
+  /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+export const STRICT_DECIMAL_INT_RE = /^[+-]?\d+$/;
 
 const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SCHEMA_ALIAS_KEYS = ["schema", "database", "db", "alias"] as const;
@@ -43,7 +56,7 @@ function isCanonicalArrayIndex(key: string, length: number): boolean {
   );
 }
 
-function hasUnsafeContainerKeys(
+export function hasUnsafeContainerKeys(
   val: object,
   allowArrayIndices: boolean,
 ): boolean {
@@ -73,7 +86,7 @@ function hasUnsafeContainerKeys(
   return false;
 }
 
-function hasUnsafePlainKeys(val: object): boolean {
+export function hasUnsafePlainKeys(val: object): boolean {
   return (
     Object.getOwnPropertySymbols(val).length > 0 ||
     Object.getOwnPropertyNames(val).some((k) => UNSAFE_OBJECT_KEYS.has(k))
@@ -281,3 +294,149 @@ export function extractDirectExplicitVectorSchema(
   }
   return undefined;
 }
+
+/** Normalize `-0` scalar IDs without coercing BigInt, Array, or TypedArray values. */
+export const coerceDirectScalarId = (val: unknown): unknown =>
+  typeof val === "number" && Object.is(val, -0) ? 0 : val;
+
+/** Coerce strict Direct MCP vector values (number[], JSON/CSV string, clean TypedArray/Buffer). */
+export const coerceDirectVectorValues = (val: unknown): unknown => {
+  if (Array.isArray(val)) {
+    return val.map((item: unknown) =>
+      typeof item === "number" && Object.is(item, -0) ? 0 : item,
+    );
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return val;
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+          Array.isArray(parsed) &&
+          parsed.every(
+            (el: unknown) => typeof el === "number" && Number.isFinite(el),
+          )
+        ) {
+          return parsed.map((el: number) => (Object.is(el, -0) ? 0 : el));
+        }
+      } catch {
+        return val;
+      }
+      return val;
+    }
+    if (trimmed.includes(",") && !trimmed.startsWith("{")) {
+      const parts = trimmed.split(",").map((s) => s.trim());
+      if (parts.some((p) => p.length === 0)) return val;
+      const nums: number[] = [];
+      for (const part of parts) {
+        if (!STRICT_NUMERIC_TOKEN_RE.test(part)) return val;
+        const n = Number(part);
+        if (!Number.isFinite(n)) return val;
+        nums.push(Object.is(n, -0) ? 0 : n);
+      }
+      return nums;
+    }
+    return val;
+  }
+  if (isNumericTypedArray(val) || isBinaryBufferOrView(val)) {
+    return coerceNumberArray(val);
+  }
+  return val;
+};
+
+/** Parse JSON object metadata string strictly in Direct MCP, rejecting blank strings & unsafe keys. */
+export function parseDirectMetadataString(raw: string): unknown {
+  const trimmed = raw.trim();
+  if (trimmed === "") return raw;
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (
+        isPlainZeroArgObject(parsed) &&
+        !hasInvalidDirectInputValue(parsed, {
+          allowedBinaryKeys: new Set(),
+          insideMetadata: true,
+        })
+      ) {
+        return parsed;
+      }
+      if (isPlainZeroArgObject(parsed)) {
+        return INVALID_VECTOR_INPUT;
+      }
+    } catch {
+      return raw;
+    }
+  }
+  return raw;
+}
+
+/** Strict Direct MCP optional integer coercion (`null` -> `undefined`, decimal integer strings only). */
+export const coerceDirectOptionalInt = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "number") return Object.is(val, -0) ? 0 : val;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "" || !STRICT_DECIMAL_INT_RE.test(trimmed)) return val;
+    const n = Number(trimmed);
+    return Object.is(n, -0) ? 0 : n;
+  }
+  return val;
+};
+
+/** Strict Direct MCP optional finite number coercion (`null` -> `undefined`, decimal float strings only). */
+export const coerceDirectOptionalNumber = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "number") return Object.is(val, -0) ? 0 : val;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "" || !STRICT_NUMERIC_TOKEN_RE.test(trimmed)) return val;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? (Object.is(n, -0) ? 0 : n) : val;
+  }
+  return val;
+};
+
+/** Strict Direct MCP optional boolean coercion (`null` -> `undefined`, boolean or `"true"`/`"false"` only). */
+export const coerceDirectOptionalBoolean = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
+  }
+  return val;
+};
+
+/** Strict Direct MCP metric coercion (`null` -> `undefined`, string metrics only). */
+export const normalizeDirectVectorMetric = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (typeof val !== "string") return val;
+  return normalizeVectorMetric(val);
+};
+
+/** Strict Direct MCP returnColumns coercion (`null` -> `undefined`, `string[]` / JSON array / quote-aware CSV). */
+export const coerceDirectReturnColumns = (val: unknown): unknown => {
+  if (val === null) return undefined;
+  if (Array.isArray(val)) return val;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed === "") return val;
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        return val;
+      }
+    }
+    if (val.includes(",")) {
+      const parts = splitQuoteAwareReturnColumns(val);
+      if (parts !== null && parts.length > 0) {
+        return parts;
+      }
+    }
+    return [val];
+  }
+  return val;
+};

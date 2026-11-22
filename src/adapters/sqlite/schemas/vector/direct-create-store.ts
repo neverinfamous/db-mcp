@@ -11,11 +11,6 @@ import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
-  coerceNumberArray,
-  isBinaryBufferOrView,
-  isNumericTypedArray,
-} from "./helpers-coercion.js";
-import {
   cleanupStrictVectorRecord,
   INVALID_VECTOR_INPUT,
 } from "./helpers-strict.js";
@@ -27,16 +22,16 @@ import {
 import { VECTOR_STORE_ALIASES } from "./store-schema.js";
 import {
   applyDirectLiteralTableScope,
+  coerceDirectScalarId,
+  coerceDirectVectorValues,
   extractDirectExplicitVectorSchema,
   hasInvalidDirectInputValue,
+  parseDirectMetadataString,
+  STRICT_DECIMAL_INT_RE,
   validateDirectRootContainer,
 } from "./direct-strict-guards.js";
 
 export { extractDirectExplicitVectorSchema };
-
-const STRICT_NUMERIC_TOKEN_RE =
-  /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
-const STRICT_DECIMAL_INT_RE = /^[+-]?\d+$/;
 
 const DIRECT_STORE_BINARY_KEYS: ReadonlySet<string> = new Set([
   "vector",
@@ -132,79 +127,6 @@ export const VectorCreateTableDirectValidationSchema =
     VectorCreateTableDirectPostPreprocessSchema,
   );
 
-const coerceDirectStoreId = (val: unknown): unknown =>
-  typeof val === "number" && Object.is(val, -0) ? 0 : val;
-
-const coerceDirectStoreVector = (val: unknown): unknown => {
-  if (Array.isArray(val)) {
-    return val.map((item: unknown) =>
-      typeof item === "number" && Object.is(item, -0) ? 0 : item,
-    );
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (trimmed === "") return val;
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (
-          Array.isArray(parsed) &&
-          parsed.every(
-            (el: unknown) => typeof el === "number" && Number.isFinite(el),
-          )
-        ) {
-          return parsed.map((el: number) => (Object.is(el, -0) ? 0 : el));
-        }
-      } catch {
-        return val;
-      }
-      return val;
-    }
-    if (trimmed.includes(",") && !trimmed.startsWith("{")) {
-      const parts = trimmed.split(",").map((s) => s.trim());
-      if (parts.some((p) => p.length === 0)) return val;
-      const nums: number[] = [];
-      for (const part of parts) {
-        if (!STRICT_NUMERIC_TOKEN_RE.test(part)) return val;
-        const n = Number(part);
-        if (!Number.isFinite(n)) return val;
-        nums.push(Object.is(n, -0) ? 0 : n);
-      }
-      return nums;
-    }
-    return val;
-  }
-  if (isNumericTypedArray(val) || isBinaryBufferOrView(val)) {
-    return coerceNumberArray(val);
-  }
-  return val;
-};
-
-function parseDirectStoreMetadataString(raw: string): unknown {
-  const trimmed = raw.trim();
-  if (trimmed === "") return raw;
-  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (
-        isPlainZeroArgObject(parsed) &&
-        !hasInvalidDirectInputValue(parsed, {
-          allowedBinaryKeys: new Set(),
-          insideMetadata: true,
-        })
-      ) {
-        return parsed;
-      }
-      if (isPlainZeroArgObject(parsed)) {
-        return INVALID_VECTOR_INPUT;
-      }
-    } catch {
-      return raw;
-    }
-  }
-  return raw;
-}
-
 function preprocessDirectStoreParams(val: unknown): unknown {
   const checked = validateDirectRootContainer(
     val,
@@ -225,7 +147,7 @@ function preprocessDirectStoreParams(val: unknown): unknown {
   if (out["metadata"] === null) {
     Reflect.deleteProperty(out, "metadata");
   } else if (typeof out["metadata"] === "string") {
-    const parsedMeta = parseDirectStoreMetadataString(out["metadata"]);
+    const parsedMeta = parseDirectMetadataString(out["metadata"]);
     if (parsedMeta === INVALID_VECTOR_INPUT) {
       return INVALID_VECTOR_INPUT;
     }
@@ -246,11 +168,11 @@ export const VectorStoreDirectPostPreprocessSchema = z
       z.string().optional().default("vector").describe("Vector column name"),
     ),
     id: z.preprocess(
-      coerceDirectStoreId,
+      coerceDirectScalarId,
       z.union([z.string(), z.number()]).describe("Row identifier"),
     ),
     vector: z.preprocess(
-      coerceDirectStoreVector,
+      coerceDirectVectorValues,
       z.array(z.number()).min(1).describe("Vector data as array of numbers"),
     ),
     metadata: z

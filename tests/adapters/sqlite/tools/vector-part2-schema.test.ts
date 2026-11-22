@@ -695,7 +695,8 @@ describe("Vector Part 2 Dual Schema, Strict Validation & Domain Audit", () => {
     expect(emptySearch.parsed["count"]).toBe(0);
     expect(emptySearch.parsed["rows"]).toEqual([]);
 
-    // DATABASE_NOT_FOUND across batch_store (non-empty & empty) & search (plain, tuple, Map, JSON)
+    // DATABASE_NOT_FOUND on plain objects in Direct MCP, while wrapped tuple / Map / JSON string
+    // are rejected with VALIDATION_ERROR in Direct MCP and report DATABASE_NOT_FOUND in Code Mode
     for (const badDbPayload of [
       {
         schema: "nonexistent_db",
@@ -707,6 +708,16 @@ describe("Vector Part 2 Dual Schema, Strict Validation & Domain Audit", () => {
         table: "domain_batch",
         items: [],
       },
+    ]) {
+      const res = await callDirect("sqlite_vector_batch_store", badDbPayload);
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("DATABASE_NOT_FOUND");
+    }
+
+    const cmBadDbApi = createSqliteApi(
+      adapter.getToolDefinitions() as ToolDefinition[],
+    );
+    for (const wrappedBadDbBatch of [
       [
         {
           schema: "nonexistent_db",
@@ -721,13 +732,29 @@ describe("Vector Part 2 Dual Schema, Strict Validation & Domain Audit", () => {
       ]),
       '{"alias":"nonexistent_db","table":"domain_batch","items":[]}',
     ]) {
-      const res = await callDirect("sqlite_vector_batch_store", badDbPayload);
-      expect(res["success"]).toBe(false);
-      expect(res["code"]).toBe("DATABASE_NOT_FOUND");
+      const directRes = await callDirect(
+        "sqlite_vector_batch_store",
+        wrappedBadDbBatch,
+      );
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+
+      const cmRes = (await cmBadDbApi.vector.batchStore(
+        wrappedBadDbBatch,
+      )) as Record<string, unknown>;
+      expect(cmRes["success"]).toBe(false);
+      expect(cmRes["code"]).toBe("DATABASE_NOT_FOUND");
     }
 
+    const plainBadDbSearch = await callDirect("sqlite_vector_search", {
+      schema: "nonexistent_db",
+      table: "domain_batch",
+      queryVector: [1, 0, 0],
+    });
+    expect(plainBadDbSearch["success"]).toBe(false);
+    expect(plainBadDbSearch["code"]).toBe("DATABASE_NOT_FOUND");
+
     for (const badDbSearch of [
-      { schema: "nonexistent_db", table: "domain_batch", queryVector: [1, 0, 0] },
       [
         {
           schema: "nonexistent_db",
@@ -742,9 +769,16 @@ describe("Vector Part 2 Dual Schema, Strict Validation & Domain Audit", () => {
       ]),
       '{"db":"nonexistent_db","table":"domain_batch","queryVector":[1,0,0]}',
     ]) {
-      const res = await callDirect("sqlite_vector_search", badDbSearch);
-      expect(res["success"]).toBe(false);
-      expect(res["code"]).toBe("DATABASE_NOT_FOUND");
+      const directRes = await callDirect("sqlite_vector_search", badDbSearch);
+      expect(directRes["success"]).toBe(false);
+      expect(directRes["code"]).toBe("VALIDATION_ERROR");
+
+      const cmRes = (await cmBadDbApi.vector.search(badDbSearch)) as Record<
+        string,
+        unknown
+      >;
+      expect(cmRes["success"]).toBe(false);
+      expect(cmRes["code"]).toBe("DATABASE_NOT_FOUND");
     }
 
     // Seed initial row for atomicity verification
@@ -1250,5 +1284,632 @@ describe("Vector Part 2 Dual Schema, Strict Validation & Domain Audit", () => {
         }
       }
     }
+
+    // Direct validation schemas strictly reject null/undefined, Code Mode wrappers,
+    // Map/Set/Array containers, BigInt/TypedArray on non-vector fields, quoted scalars,
+    // empty filters/projections, and empty canonical overrides while keeping binary coercion
+    const rawCondMapArr = [{ column: "category", operator: "=", value: "tech" }];
+    Object.defineProperty(rawCondMapArr, "_rawConditionMap", {
+      value: { category: "tech" },
+      enumerable: false,
+      configurable: true,
+      writable: false,
+    });
+    expect(
+      VectorSearchValidationSchema.safeParse({
+        table: "tbl",
+        queryVector: [1, 2],
+        conditions: rawCondMapArr,
+      }).success,
+    ).toBe(true);
+    expect(
+      VectorSearchDirectValidationSchema.safeParse({
+        table: "tbl",
+        queryVector: [1, 2],
+        conditions: rawCondMapArr,
+      }).success,
+    ).toBe(false);
+
+    const directBatchRejects: unknown[] = [
+      null,
+      undefined,
+      ["tbl", [{ id: 1, vector: [1, 2] }]],
+      new Set(["tbl", [{ id: 1, vector: [1, 2] }]]),
+      new Map<string, unknown>([
+        ["table", "tbl"],
+        ["items", [{ id: 1, vector: [1, 2] }]],
+      ]),
+      '{"table":"tbl","items":[{"id":1,"vector":[1,2]}]}',
+      { table: ["tbl"], items: [] },
+      { table: new Set(["tbl"]), items: [] },
+      { table: new Map([["table", "tbl"]]), items: [] },
+      { table: "tbl", schema: ["temp"], items: [] },
+      { table: "tbl", idColumn: ["id"], items: [] },
+      { table: "tbl", vectorColumn: new Set(["vector"]), items: [] },
+      { table: "tbl", items: new Set([{ id: 1, vector: [1, 2] }]) },
+      { table: "tbl", items: new Map([[1, [1, 2]]]) },
+      { table: "tbl", items: { id: 1, vector: [1, 2] } },
+      { table: "tbl", items: [1, [1, 2]] },
+      { table: "tbl", items: {}, rows: [{ id: 1, vector: [1, 2] }] },
+      { table: "tbl", items: [], rows: [{ id: 1, vector: [1, 2] }] },
+      { table: "tbl", items: [{ id: new Int32Array([1]), vector: [1, 2] }] },
+      { table: "tbl", items: [{ id: 1n, vector: [1, 2] }] },
+      { table: "tbl", items: [{ id: [1], vector: [1, 2] }] },
+      { table: "tbl", items: [{ id: 1, vector: new Set([1, 2]) }] },
+      { table: "tbl", items: [{ id: 1, vector: [[1, 2]] }] },
+      { table: "tbl", items: [{ id: 1, vector: [1n, 2n] }] },
+      { table: "tbl", items: [{ id: 1, vector: ["1", "2"] }] },
+      { table: "tbl", items: [{ id: 1, vector: '"1", "2"' }] },
+      { table: "tbl", items: [{ id: 1, vector: "1, 2," }] },
+      { table: "tbl", items: [{ id: 1, vector: [], vec: [1, 2] }] },
+      { table: "tbl", items: [{ id: 1, vector: [1, 2], metadata: "" }] },
+      {
+        table: "tbl",
+        items: [{ id: 1, vector: [1, 2], metadata: {}, meta: { a: 1 } }],
+      },
+      {
+        table: "tbl",
+        items: [{ id: 1, vector: [1, 2], metadata: new Map([["a", 1]]) }],
+      },
+      {
+        table: "tbl",
+        items: [{ id: 1, vector: [1, 2], metadata: { s: new Set([1]) } }],
+      },
+    ];
+    for (const payload of directBatchRejects) {
+      const res = VectorBatchStoreDirectValidationSchema.safeParse(payload);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        const msg = res.error.issues.map((i) => i.message).join("; ");
+        expect(msg.toLowerCase()).not.toContain("received symbol");
+      }
+    }
+
+    const directSearchRejects: unknown[] = [
+      null,
+      undefined,
+      ["tbl", [1, 2]],
+      new Set(["tbl", [1, 2]]),
+      new Map<string, unknown>([
+        ["table", "tbl"],
+        ["queryVector", [1, 2]],
+      ]),
+      '{"table":"tbl","queryVector":[1,2]}',
+      { table: ["tbl"], queryVector: [1, 2] },
+      { table: new Set(["tbl"]), queryVector: [1, 2] },
+      { table: "tbl", schema: ["temp"], queryVector: [1, 2] },
+      { table: "tbl", vectorColumn: ["vec"], queryVector: [1, 2] },
+      { table: "tbl", queryVector: new Set([1, 2]) },
+      { table: "tbl", queryVector: [[1, 2]] },
+      { table: "tbl", queryVector: [1n, 2n] },
+      { table: "tbl", queryVector: ["1", "2"] },
+      { table: "tbl", queryVector: '"1", "2"' },
+      { table: "tbl", queryVector: "1, 2," },
+      { table: "tbl", queryVector: [], vector: [1, 2] },
+      { table: "tbl", queryVector: [1, 2], metric: ["cosine"] },
+      { table: "tbl", queryVector: [1, 2], metric: new Set(["cosine"]) },
+      { table: "tbl", queryVector: [1, 2], limit: [5] },
+      { table: "tbl", queryVector: [1, 2], limit: 5n },
+      { table: "tbl", queryVector: [1, 2], limit: "" },
+      { table: "tbl", queryVector: [1, 2], limit: '"5"' },
+      { table: "tbl", queryVector: [1, 2], minSimilarity: "" },
+      { table: "tbl", queryVector: [1, 2], maxDistance: "   " },
+      { table: "tbl", queryVector: [1, 2], includeVector: 1 },
+      { table: "tbl", queryVector: [1, 2], includeVector: "yes" },
+      { table: "tbl", queryVector: [1, 2], includeVector: [true] },
+      { table: "tbl", queryVector: [1, 2], returnColumns: new Set(["id"]) },
+      { table: "tbl", queryVector: [1, 2], returnColumns: 123 },
+      { table: "tbl", queryVector: [1, 2], returnColumns: [] },
+      { table: "tbl", queryVector: [1, 2], returnColumns: "" },
+      {
+        table: "tbl",
+        queryVector: [1, 2],
+        returnColumns: [],
+        select: ["id"],
+      },
+      { table: "tbl", queryVector: [1, 2], conditions: [] },
+      { table: "tbl", queryVector: [1, 2], conditions: {} },
+      { table: "tbl", queryVector: [1, 2], conditions: "   " },
+      { table: "tbl", queryVector: [1, 2], whereClause: "" },
+      { table: "tbl", queryVector: [1, 2], whereClause: "   " },
+      { table: "tbl", queryVector: [1, 2], whereClause: { a: 1 } },
+      {
+        table: "tbl",
+        queryVector: [1, 2],
+        conditions: [],
+        filter: { a: 1 },
+      },
+      {
+        table: "tbl",
+        queryVector: [1, 2],
+        conditions: {},
+        where: { a: 1 },
+      },
+      {
+        table: "tbl",
+        queryVector: [1, 2],
+        whereClause: "",
+        where: "id = 1",
+      },
+      { table: "tbl", queryVector: [1, 2], conditions: new Set([{ column: "a", operator: "=", value: 1 }]) },
+      { table: "tbl", queryVector: [1, 2], conditions: new Map([["a", 1]]) },
+      {
+        table: "tbl",
+        queryVector: [1, 2],
+        conditions: [{ column: "a", operator: "IN", value: new Set([1, 2]) }],
+      },
+    ];
+    for (const payload of directSearchRejects) {
+      const res = VectorSearchDirectValidationSchema.safeParse(payload);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        const msg = res.error.issues.map((i) => i.message).join("; ");
+        expect(msg.toLowerCase()).not.toContain("received symbol");
+      }
+    }
+
+    // Direct validation preserves clean TypedArray/DataView vectors & BLOB metadata
+    const directF32 = new Float32Array([0.5, 1.5]);
+    const directBatchBinary = VectorBatchStoreDirectValidationSchema.parse({
+      table: "tbl",
+      items: [
+        {
+          id: 1,
+          vector: new DataView(directF32.buffer),
+          extra: { raw: new Uint8Array([1, 2, 3]) },
+        },
+        { id: 2, vector: "0.25, 0.75" },
+      ],
+    });
+    expect(directBatchBinary.items[0]?.vector).toEqual([0.5, 1.5]);
+    expect(directBatchBinary.items[0]?.metadata?.["raw"]).toBeInstanceOf(
+      Uint8Array,
+    );
+    expect(directBatchBinary.items[1]?.vector).toEqual([0.25, 0.75]);
+
+    const directSearchBinary = VectorSearchDirectValidationSchema.parse({
+      table: "tbl",
+      queryVector: new Float32Array([0.5, 1.5]),
+      limit: "3",
+      minSimilarity: "0.25",
+      includeVector: "true",
+    });
+    expect(directSearchBinary.queryVector).toEqual([0.5, 1.5]);
+    expect(directSearchBinary.limit).toBe(3);
+    expect(directSearchBinary.minSimilarity).toBe(0.25);
+    expect(directSearchBinary.includeVector).toBe(true);
   });
+});
+
+describe("Vector Part 2 Native + WASM Parity (McpServer + InMemoryTransport)", () => {
+  const backends: Array<{
+    label: string;
+    create: () => NativeSqliteAdapter | SqliteAdapter;
+  }> = [
+    { label: "native", create: () => new NativeSqliteAdapter() },
+    { label: "wasm", create: () => new SqliteAdapter() },
+  ];
+
+  for (const backend of backends) {
+    describe(`${backend.label} backend`, () => {
+      let adapter: NativeSqliteAdapter | SqliteAdapter;
+      let mcpServer: McpServer;
+      let client: Client;
+      let callDirect: (
+        name: string,
+        params: unknown,
+      ) => Promise<Record<string, unknown>>;
+
+      async function callMcp(
+        name: string,
+        args: Record<string, unknown>,
+      ): Promise<{ isError: boolean; parsed: Record<string, unknown> }> {
+        const res = await client.callTool({ name, arguments: args });
+        if (
+          res.structuredContent !== undefined &&
+          res.structuredContent !== null &&
+          typeof res.structuredContent === "object"
+        ) {
+          return {
+            isError: res.isError === true,
+            parsed: res.structuredContent as Record<string, unknown>,
+          };
+        }
+        const first = res.content[0];
+        const text =
+          first !== undefined && "text" in first && typeof first.text === "string"
+            ? first.text
+            : "{}";
+        return {
+          isError: res.isError === true,
+          parsed: JSON.parse(text) as Record<string, unknown>,
+        };
+      }
+
+      beforeEach(async () => {
+        adapter = backend.create();
+        await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+        const ctx: RequestContext = {
+          scopes: ["read", "write", "admin"],
+          timestamp: new Date(),
+          requestId: `vector-part2-${backend.label}`,
+        };
+        const defs = new Map(
+          adapter.getToolDefinitions().map((d) => [d.name, d] as const),
+        );
+        callDirect = async (name: string, params: unknown) => {
+          const def = defs.get(name);
+          if (!def) throw new Error(`Missing tool ${name}`);
+          return (await def.handler(params, ctx)) as Record<string, unknown>;
+        };
+
+        mcpServer = new McpServer({
+          name: `test-vector-part2-${backend.label}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(mcpServer);
+        adapter.registerTools(mcpServer, {
+          raw: "vector,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["vector"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+
+        const [clientTransport, serverTransport] =
+          InMemoryTransport.createLinkedPair();
+        client = new Client({
+          name: `test-client-${backend.label}`,
+          version: "1.0.0",
+        });
+        await mcpServer.connect(serverTransport);
+        await client.connect(clientTransport);
+      });
+
+      afterEach(async () => {
+        clearToolScopes();
+        await client.close();
+        await mcpServer.close();
+        await adapter.disconnect();
+      });
+
+      it("supports main, temp, attached DBs, atomicity, BigInt/rowid/BLOB, and structured error parity", async () => {
+        const listed = await client.listTools();
+        const batchSchema = listed.tools.find(
+          (t) => t.name === "sqlite_vector_batch_store",
+        );
+        const searchSchema = listed.tools.find(
+          (t) => t.name === "sqlite_vector_search",
+        );
+        expect(batchSchema?.inputSchema.additionalProperties).toBe(false);
+        expect(searchSchema?.inputSchema.additionalProperties).toBe(false);
+        expect(batchSchema?.inputSchema.required).toBeUndefined();
+        expect(searchSchema?.inputSchema.required).toBeUndefined();
+        expect(
+          Object.keys(batchSchema?.inputSchema.properties ?? {}).length,
+        ).toBe(36);
+        expect(
+          Object.keys(searchSchema?.inputSchema.properties ?? {}).length,
+        ).toBe(75);
+
+        await adapter.executeScript("ATTACH DATABASE ':memory:' AS aux_vec");
+
+        await callMcp("sqlite_vector_create_table", {
+          tableName: "parity_batch_main",
+          dimensions: 3,
+          idType: "INTEGER",
+          additionalColumns: [
+            { name: "category", type: "TEXT" },
+            { name: "score", type: "INTEGER" },
+            { name: "blob_col", type: "BLOB" },
+          ],
+        });
+        await callMcp("sqlite_vector_create_table", {
+          tableName: "parity_batch_temp",
+          schema: "temp",
+          dimensions: 3,
+          idType: "INTEGER",
+        });
+        await callMcp("sqlite_vector_create_table", {
+          tableName: "parity_batch_aux",
+          schema: "aux_vec",
+          dimensions: 3,
+          idType: "INTEGER",
+          additionalColumns: [{ name: "tag", type: "TEXT" }],
+        });
+        await callMcp("sqlite_vector_create_table", {
+          tableName: "parity_batch_1536",
+          dimensions: 1536,
+          idType: "INTEGER",
+        });
+
+        // Batch store with BigInt string ID, heterogeneous metadata, and BLOB via callDirect
+        const bsMain = await callMcp("sqlite_vector_batch_store", {
+          table: "parity_batch_main",
+          items: [
+            {
+              id: 1,
+              vector: [1, 0, 0],
+              metadata: { category: "tech", score: 15 },
+            },
+            {
+              id: "9007199254740993",
+              vector: "[0.9, 0.1, 0]",
+              metadata: { category: "tech" },
+            },
+            [3, [0, 1, 0], { category: "bio", score: 25 }],
+          ],
+        });
+        expect(bsMain.isError).toBe(false);
+        expect(bsMain.parsed).toEqual({
+          success: true,
+          stored: 3,
+          dimensions: 3,
+        });
+
+        const bsBlob = await callDirect("sqlite_vector_batch_store", {
+          table: "parity_batch_main",
+          items: [
+            {
+              id: 4,
+              vector: new Float32Array([0, 0, 1]),
+              metadata: {
+                category: "blob",
+                blob_col: new Uint8Array([1, 2, 3, 4]),
+              },
+            },
+          ],
+        });
+        expect(bsBlob["success"]).toBe(true);
+
+        // High-dimension 1536 batch store + search
+        const unit1536A = Array.from({ length: 1536 }, (_, idx) =>
+          idx === 0 ? 1 : 0,
+        );
+        const unit1536B = Array.from({ length: 1536 }, (_, idx) =>
+          idx === 1 ? 1 : 0,
+        );
+        const bsHighDim = await callMcp("sqlite_vector_batch_store", {
+          table: "parity_batch_1536",
+          items: [
+            { id: 1, vector: unit1536A },
+            { id: 2, vector: unit1536B },
+          ],
+        });
+        expect(bsHighDim.isError).toBe(false);
+        expect(bsHighDim.parsed).toEqual({
+          success: true,
+          stored: 2,
+          dimensions: 1536,
+        });
+        const searchHighDim = await callMcp("sqlite_vector_search", {
+          table: "parity_batch_1536",
+          queryVector: unit1536A,
+          limit: 1,
+        });
+        expect(searchHighDim.isError).toBe(false);
+        expect(
+          (searchHighDim.parsed["rows"] as Record<string, unknown>[])[0]?.["id"],
+        ).toBe(1);
+
+        // temp & attached schema batch store + search
+        const bsTemp = await callMcp("sqlite_vector_batch_store", {
+          table: "parity_batch_temp",
+          schema: "temp",
+          items: [{ id: 10, vector: [1, 0, 0] }],
+        });
+        expect(bsTemp.parsed).toEqual({
+          success: true,
+          stored: 1,
+          dimensions: 3,
+        });
+
+        const bsAux = await callMcp("sqlite_vector_batch_store", {
+          table: "parity_batch_aux",
+          schema: "aux_vec",
+          items: { "20": [0, 1, 0] },
+        });
+        expect(bsAux.parsed).toEqual({
+          success: true,
+          stored: 1,
+          dimensions: 3,
+        });
+
+        const searchAux = await callMcp("sqlite_vector_search", {
+          table: "parity_batch_aux",
+          schema: "aux_vec",
+          queryVector: [0, 1, 0],
+          returnColumns: ["rowid", "id"],
+        });
+        expect(searchAux.isError).toBe(false);
+        expect(
+          (searchAux.parsed["rows"] as Record<string, unknown>[])[0]?.["id"],
+        ).toBe(20);
+        expect(
+          (searchAux.parsed["rows"] as Record<string, unknown>[])[0]?.["rowid"],
+        ).toBe(20);
+
+        // Mid-batch missing metadata column must fail COLUMN_NOT_FOUND with ZERO partial writes (both Native & WASM)
+        const preCountRes = await adapter.executeReadQuery(
+          "SELECT COUNT(*) AS cnt FROM parity_batch_main",
+        );
+        const preCount = Number(preCountRes.rows?.[0]?.["cnt"]);
+        const midBatchBadMeta = await callMcp("sqlite_vector_batch_store", {
+          table: "parity_batch_main",
+          items: [
+            {
+              id: 99,
+              vector: [1, 0, 0],
+              metadata: { category: "should_not_commit" },
+            },
+            {
+              id: 100,
+              vector: [0, 1, 0],
+              metadata: { no_such_col: "boom" },
+            },
+          ],
+        });
+        expect(midBatchBadMeta.parsed["success"]).toBe(false);
+        expect(midBatchBadMeta.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+        const postCountRes = await adapter.executeReadQuery(
+          "SELECT COUNT(*) AS cnt FROM parity_batch_main",
+        );
+        expect(Number(postCountRes.rows?.[0]?.["cnt"])).toBe(preCount);
+
+        // Literal "'44'" string ID is NOT quote-stripped in Direct MCP batch_store
+        const bsQuotedId = await callMcp("sqlite_vector_batch_store", {
+          table: "parity_batch_main",
+          items: [{ id: "'44'", vector: [1, 0, 0] }],
+        });
+        expect(bsQuotedId.parsed["success"]).toBe(false);
+        expect(bsQuotedId.parsed["code"]).toBe("DATATYPE_MISMATCH");
+
+        // Search BigInt ID recovery, < / > filters, metrics, and returnColumns
+        const searchMain = await callMcp("sqlite_vector_search", {
+          table: "parity_batch_main",
+          queryVector: [0.9, 0.1, 0],
+          conditions: [{ column: "category", operator: "=", value: "tech" }],
+          returnColumns: ["id", "category", "score"],
+          includeVector: "true",
+          limit: "2",
+        });
+        expect(searchMain.isError).toBe(false);
+        expect(searchMain.parsed["count"]).toBe(2);
+        const topRow = (
+          searchMain.parsed["rows"] as Record<string, unknown>[]
+        )[0];
+        expect(topRow?.["id"]).toBe("9007199254740993");
+        expect(Array.isArray(topRow?.["vector"])).toBe(true);
+
+        const searchWhereLtGt = await callMcp("sqlite_vector_search", {
+          table: "parity_batch_main",
+          queryVector: [1, 0, 0],
+          whereClause: "score > 10 AND score < 20",
+        });
+        expect(searchWhereLtGt.isError).toBe(false);
+        expect(searchWhereLtGt.parsed["count"]).toBe(1);
+        expect(
+          (searchWhereLtGt.parsed["rows"] as Record<string, unknown>[])[0]?.[
+            "id"
+          ],
+        ).toBe(1);
+
+        // WITHOUT ROWID table parity
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_p2_no_rowid (id INTEGER PRIMARY KEY, vector TEXT NOT NULL) WITHOUT ROWID",
+        );
+        for (const noRowidBatch of [
+          {
+            table: "parity_p2_no_rowid",
+            idColumn: "rowid",
+            items: [],
+          },
+          {
+            table: "parity_p2_no_rowid",
+            idColumn: "rowid",
+            items: [{ id: 1, vector: [1, 0, 0] }],
+          },
+        ]) {
+          const res = await callMcp("sqlite_vector_batch_store", noRowidBatch);
+          expect(res.parsed["success"]).toBe(false);
+          expect(res.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+        }
+        const noRowidSearch = await callMcp("sqlite_vector_search", {
+          table: "parity_p2_no_rowid",
+          queryVector: [1, 0, 0],
+          returnColumns: ["rowid"],
+        });
+        expect(noRowidSearch.parsed["success"]).toBe(false);
+        expect(noRowidSearch.parsed["code"]).toBe("COLUMN_NOT_FOUND");
+
+        // Structured error parity (zero raw -32602 leaks)
+        for (const [toolName, args, expectedCode] of [
+          [
+            "sqlite_vector_batch_store",
+            { table: "parity_batch_main", items: [], unknownKey: true },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_vector_batch_store",
+            { table: "parity_batch_main", schema: "nonexistent_db", items: [] },
+            "DATABASE_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_batch_store",
+            {
+              table: "parity_batch_main",
+              items: [{ id: 1, vector: [1, 0, 0], metadata: { _version: 2 } }],
+            },
+            "INVALID_METADATA",
+          ],
+          [
+            "sqlite_vector_search",
+            { table: "parity_batch_main", queryVector: [1, 0, 0], limit: "" },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_vector_search",
+            {
+              table: "parity_batch_main",
+              queryVector: [1, 0, 0],
+              conditions: [],
+            },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_vector_search",
+            {
+              table: "parity_batch_main",
+              queryVector: [1, 0, 0],
+              whereClause: "   ",
+            },
+            "VALIDATION_ERROR",
+          ],
+          [
+            "sqlite_vector_search",
+            { table: "parity_batch_main", queryVector: [0, 0, 0] },
+            "ZERO_VECTOR",
+          ],
+          [
+            "sqlite_vector_search",
+            { table: "parity_batch_main", queryVector: [1, 0] },
+            "DIMENSION_MISMATCH",
+          ],
+          [
+            "sqlite_vector_search",
+            {
+              table: "parity_batch_main",
+              schema: "nonexistent_db",
+              queryVector: [1, 0, 0],
+            },
+            "DATABASE_NOT_FOUND",
+          ],
+          [
+            "sqlite_vector_search",
+            {
+              table: "parity_batch_main",
+              queryVector: [1, 0, 0],
+              whereClause: "1=1; DROP TABLE parity_batch_main",
+            },
+            "UNSAFE_WHERE_CLAUSE",
+          ],
+        ] as const) {
+          const res = await callMcp(toolName, { ...args });
+          expect(res.parsed["success"]).toBe(false);
+          expect(res.parsed["code"]).toBe(expectedCode);
+        }
+
+        const nullBatchDirect = await callDirect(
+          "sqlite_vector_batch_store",
+          null,
+        );
+        expect(nullBatchDirect["success"]).toBe(false);
+        expect(nullBatchDirect["code"]).toBe("VALIDATION_ERROR");
+
+        const nullSearchDirect = await callDirect("sqlite_vector_search", null);
+        expect(nullSearchDirect["success"]).toBe(false);
+        expect(nullSearchDirect["code"]).toBe("VALIDATION_ERROR");
+      });
+    });
+  }
 });

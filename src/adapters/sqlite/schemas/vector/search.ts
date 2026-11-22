@@ -20,72 +20,18 @@ import {
   VECTOR_BINARY_VALUE_KEYS,
 } from "./helpers-strict.js";
 import { preprocessStrictVectorWhereParams } from "./helpers-where.js";
+import {
+  VECTOR_SEARCH_ALIASES,
+  VectorSearchDirectValidationSchema,
+} from "./direct-search.js";
+import {
+  coerceDirectOptionalBoolean,
+  coerceDirectOptionalInt,
+  coerceDirectOptionalNumber,
+  normalizeDirectVectorMetric,
+} from "./direct-strict-guards.js";
 
-export const VECTOR_SEARCH_ALIASES: Record<string, string> = {
-  tableName: "table",
-  table_name: "table",
-  name: "table",
-  tbl: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  vectorCol: "vectorColumn",
-  vector_column: "vectorColumn",
-  vecCol: "vectorColumn",
-  vec_col: "vectorColumn",
-  embeddingColumn: "vectorColumn",
-  embedding_column: "vectorColumn",
-  embeddingCol: "vectorColumn",
-  embedding_col: "vectorColumn",
-  vecColumn: "vectorColumn",
-  vec_column: "vectorColumn",
-  column: "vectorColumn",
-  col: "vectorColumn",
-  vector: "queryVector",
-  vec: "queryVector",
-  embedding: "queryVector",
-  query_vector: "queryVector",
-  query: "queryVector",
-  distanceMetric: "metric",
-  similarityMetric: "metric",
-  distance_metric: "metric",
-  similarity_metric: "metric",
-  topK: "limit",
-  top_k: "limit",
-  k: "limit",
-  top: "limit",
-  maxResults: "limit",
-  max_results: "limit",
-  maxRows: "limit",
-  max_rows: "limit",
-  selectColumns: "returnColumns",
-  select_columns: "returnColumns",
-  return_columns: "returnColumns",
-  columns: "returnColumns",
-  cols: "returnColumns",
-  fields: "returnColumns",
-  columnNames: "returnColumns",
-  column_names: "returnColumns",
-  select: "returnColumns",
-  condition: "conditions",
-  filter: "conditions",
-  where: "whereClause",
-  where_clause: "whereClause",
-  min_similarity: "minSimilarity",
-  similarityThreshold: "minSimilarity",
-  similarity_threshold: "minSimilarity",
-  threshold: "minSimilarity",
-  max_distance: "maxDistance",
-  distanceThreshold: "maxDistance",
-  distance_threshold: "maxDistance",
-  maxDist: "maxDistance",
-  max_dist: "maxDistance",
-  include_vector: "includeVector",
-  returnVector: "includeVector",
-  return_vector: "includeVector",
-  withVector: "includeVector",
-  with_vector: "includeVector",
-};
+export { VECTOR_SEARCH_ALIASES, VectorSearchDirectValidationSchema };
 
 const SEARCH_ALLOWED_BINARY_KEYS: ReadonlySet<string> = new Set([
   ...VECTOR_BINARY_VALUE_KEYS,
@@ -103,17 +49,17 @@ const SearchVectorFieldSchema = z.union([
 ]);
 
 const NullableOptionalMetric = z.preprocess(
-  normalizeVectorMetric,
+  normalizeDirectVectorMetric,
   z.enum(["cosine", "euclidean", "dot"]).optional(),
 );
 
 const NullableOptionalLimit = z.preprocess(
-  coerceNumber,
+  coerceDirectOptionalInt,
   z.number().int().min(1).max(100).optional(),
 );
 
 const NullableOptionalNumber = z.preprocess(
-  coerceNumber,
+  coerceDirectOptionalNumber,
   z.number().optional(),
 );
 
@@ -145,7 +91,7 @@ const SearchReturnColumnsFieldSchema = z.preprocess(
 );
 
 const NullableOptionalBoolean = z.preprocess(
-  (val: unknown) => (val === null ? undefined : coerceBoolean(val)),
+  coerceDirectOptionalBoolean,
   z.boolean().optional(),
 );
 
@@ -356,27 +302,17 @@ export const VectorSearchPostPreprocessSchema = z
   })
   .strict();
 
-function createVectorSearchValidationSchema(
-  isCodeMode: boolean,
-): z.ZodType<z.infer<typeof VectorSearchPostPreprocessSchema>> {
-  return buildValidatedPreprocessSchema(
-    (val) =>
-      preprocessStrictVectorWhereParams(val, {
-        aliasMap: VECTOR_SEARCH_ALIASES,
-        methodName: "search",
-        allowedBinaryKeys: SEARCH_ALLOWED_BINARY_KEYS,
-        isCodeMode,
-      }),
-    INVALID_VECTOR_INPUT,
-    VectorSearchPostPreprocessSchema,
-  );
-}
-
-export const VectorSearchValidationSchema =
-  createVectorSearchValidationSchema(true);
-
-export const VectorSearchDirectValidationSchema =
-  createVectorSearchValidationSchema(false);
+export const VectorSearchValidationSchema = buildValidatedPreprocessSchema(
+  (val) =>
+    preprocessStrictVectorWhereParams(val, {
+      aliasMap: VECTOR_SEARCH_ALIASES,
+      methodName: "search",
+      allowedBinaryKeys: SEARCH_ALLOWED_BINARY_KEYS,
+      isCodeMode: true,
+    }),
+  INVALID_VECTOR_INPUT,
+  VectorSearchPostPreprocessSchema,
+);
 
 export type VectorSearchInput = z.infer<
   typeof VectorSearchPostPreprocessSchema

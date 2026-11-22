@@ -32,6 +32,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { normalizeBindValue } from "../core/bind-values.js";
 import {
+  extractDirectExplicitVectorSchema,
   extractExplicitVectorSchema,
   unwrapVectorTupleOrMapParams,
   VECTOR_BATCH_STORE_ALIASES,
@@ -70,12 +71,14 @@ export function createVectorBatchStoreTool(
       let explicitSchema: string | undefined;
       try {
         const isCodeMode = context.isCodeMode === true;
-        explicitSchema = extractExplicitVectorSchema(
-          params,
-          (p) => unwrapVectorTupleOrMapParams(p, "batchStore", "table"),
-          VECTOR_BATCH_STORE_ALIASES,
-          isCodeMode,
-        );
+        explicitSchema = isCodeMode
+          ? extractExplicitVectorSchema(
+              params,
+              (p) => unwrapVectorTupleOrMapParams(p, "batchStore", "table"),
+              VECTOR_BATCH_STORE_ALIASES,
+              true,
+            )
+          : extractDirectExplicitVectorSchema(params);
         const input = (
           isCodeMode
             ? VectorBatchStoreValidationSchema
@@ -304,6 +307,7 @@ export function createVectorBatchStoreTool(
           const { bindId, useIntCast } = normalizeVectorStoreId(
             item.id,
             idColType,
+            isCodeMode,
           );
           const idKey = String(bindId);
           const minGroupIdx = lastGroupIndexById.get(idKey) ?? 0;
@@ -327,6 +331,16 @@ export function createVectorBatchStoreTool(
             dims: item.vector.length,
             metaVals: parsedMeta.map((m) => m.bindVal),
           });
+        }
+
+        if (resolvedMetaColCache.size > 0) {
+          await verifyVectorColumnsExist(
+            adapter,
+            resolvedTable,
+            Array.from(resolvedMetaColCache.values(), (qCol) => ({
+              rawCol: unquoteIdentifier(qCol),
+            })),
+          );
         }
 
         const isTxnSupported = adapter.getCapabilities().transactions;

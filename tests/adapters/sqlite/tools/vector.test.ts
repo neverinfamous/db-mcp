@@ -788,12 +788,12 @@ describe("Vector Tools", () => {
       expect(searchStarCols.rows[0]?.["label"]).toBe("third");
       expect(searchStarCols.rows[0]?.["score"]).toBe(10);
 
-      // Search with single condition object omitting operator and 64-bit BigInt ID preservation
+      // Search with single condition object omitting operator and 64-bit integer ID preservation
       await tools.get("sqlite_vector_batch_store")?.({
         table: "order_vec_tbl",
         items: [
           {
-            id: 9007199254740993n,
+            id: "9007199254740993",
             vector: [0, 1, 0],
             metadata: { label: "bigint_search", score: 99 },
           },
@@ -810,6 +810,20 @@ describe("Vector Tools", () => {
       };
       expect(searchBigInt.success).toBe(true);
       expect(searchBigInt.rows[0]?.["id"]).toBe("9007199254740993");
+
+      // Code Mode supports JS BigInt IDs in vector.batchStore
+      const api = createSqliteApi(adapter.getToolDefinitions(), {
+        scopes: ["read", "write", "admin"],
+      } as never);
+      const cmBigIntBatch = (await api.vector["batchStore"]?.("order_vec_tbl", [
+        {
+          id: 9007199254740994n,
+          vector: [0, 1, 0],
+          metadata: { label: "bigint_cm", score: 100 },
+        },
+      ])) as { success: boolean; stored: number };
+      expect(cmBigIntBatch.success).toBe(true);
+      expect(cmBigIntBatch.stored).toBe(1);
     });
   });
 

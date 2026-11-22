@@ -14,11 +14,13 @@ import {
   normalizeBatchStoreInput,
   VECTOR_BATCH_STORE_ALIASES,
 } from "./batch-store-strict.js";
+import { VectorBatchStoreDirectValidationSchema } from "./direct-batch-store.js";
 
 export {
   coerceBatchStoreItems,
   normalizeBatchStoreInput,
   VECTOR_BATCH_STORE_ALIASES,
+  VectorBatchStoreDirectValidationSchema,
 };
 
 const NullableOptionalString = z.preprocess(
@@ -174,13 +176,6 @@ export const VectorBatchStoreValidationSchema = buildValidatedPreprocessSchema(
   INVALID_VECTOR_INPUT,
   VectorBatchStorePostPreprocessSchema,
 );
-
-export const VectorBatchStoreDirectValidationSchema =
-  buildValidatedPreprocessSchema(
-    (val) => normalizeBatchStoreInput(val, false),
-    INVALID_VECTOR_INPUT,
-    VectorBatchStorePostPreprocessSchema,
-  );
 
 export type VectorBatchStoreInput = z.infer<
   typeof VectorBatchStorePostPreprocessSchema
