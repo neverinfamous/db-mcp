@@ -39,6 +39,14 @@ import {
   normalizeAdminIndexStatsSingleArg,
   normalizeAdminPragmaDatabaseListSingleArg,
 } from "../groups/admin/index-stats-helpers.js";
+import {
+  isAdminPragmaOptimizeMethod,
+  normalizeAdminPragmaOptimizeSingleArg,
+} from "../groups/admin/pragma-optimize-helpers.js";
+import {
+  isAdminPragmaSettingsMethod,
+  normalizeAdminPragmaSettingsSingleArg,
+} from "../groups/admin/pragma-settings-helpers.js";
 import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
 import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
 
@@ -110,6 +118,12 @@ export function normalizeSingleArg(
   }
   if (isAdminIndexStatsMethod(methodName, scopedKey)) {
     return normalizeAdminIndexStatsSingleArg(arg, methodName, scopedKey);
+  }
+  if (isAdminPragmaOptimizeMethod(methodName, scopedKey)) {
+    return normalizeAdminPragmaOptimizeSingleArg(arg, methodName, scopedKey);
+  }
+  if (isAdminPragmaSettingsMethod(methodName, scopedKey)) {
+    return normalizeAdminPragmaSettingsSingleArg(arg);
   }
   if (
     arg !== null &&

@@ -10,6 +10,7 @@ import {
 } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
+import { moveCodeModeAliases } from "./backup-analyze-conflict-helpers.js";
 import {
   hasDirtyAdminValue,
   hasForbiddenAdminOwnKeys,
@@ -344,7 +345,7 @@ export function preprocessPragmaOptimizeInput(rawVal: unknown): unknown {
     PRAGMA_OPTIMIZE_OPTIONAL_KEYS,
   );
   const stripped = stripBlankAliasGroups(clean, [ADMIN_SCH_KEYS]);
-  const resolved = resolveAliasesMoved(stripped, {
+  const resolved = moveCodeModeAliases(stripped, {
     database: "schema",
     db: "schema",
     alias: "schema",
@@ -369,7 +370,7 @@ export function preprocessPragmaSettingsInput(rawVal: unknown): unknown {
     PRAGMA_NAME_KEYS,
     ADMIN_SCH_KEYS,
   ]);
-  const resolved = resolveAliasesMoved(
+  const resolved = moveCodeModeAliases(
     stripped,
     PRAGMA_SETTINGS_NON_VALUE_ALIASES,
   );

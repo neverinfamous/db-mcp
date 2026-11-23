@@ -8,6 +8,14 @@ import {
   isAdminIndexStatsMethod,
   normalizeAdminIndexStatsArgs,
 } from "./index-stats-helpers.js";
+import {
+  isAdminPragmaOptimizeMethod,
+  normalizeAdminPragmaOptimizeArgs,
+} from "./pragma-optimize-helpers.js";
+import {
+  isAdminPragmaSettingsMethod,
+  normalizeAdminPragmaSettingsArgs,
+} from "./pragma-settings-helpers.js";
 import { assertNoReindexPositionalOptionsConflict } from "./reindex-wal-helpers.js";
 
 export function normalizeAdminIndexStats(
@@ -334,98 +342,11 @@ export function normalizeAdminAnalyzeAndPragma(
       }
     }
   }
-  if (
-    (methodName === "pragmaOptimize" ||
-      scopedKey === "admin.pragmaOptimize") &&
-    args.length >= 1 &&
-    typeof args[0] === "string" &&
-    args[0].trim() !== "" &&
-    !/^-?\d+(?:\.\d+)?$/.test(args[0].trim()) &&
-    !/^0[xbo]/i.test(args[0].trim()) &&
-    !(
-      args.length >= 2 &&
-      isRecord(args[1]) &&
-      !("mask" in args[1]) &&
-      ("schema" in args[1] ||
-        "database" in args[1] ||
-        "db" in args[1] ||
-        "alias" in args[1])
-    )
-  ) {
-    effectiveParamMapping = ["schema", "mask"];
+  if (isAdminPragmaOptimizeMethod(methodName, scopedKey)) {
+    return normalizeAdminPragmaOptimizeArgs(args);
   }
-  if (
-    (methodName === "pragmaSettings" ||
-      methodName === "pragma" ||
-      scopedKey === "admin.pragmaSettings" ||
-      scopedKey === "admin.pragma") &&
-    args.length >= 2 &&
-    typeof args[0] === "string"
-  ) {
-    const cleanArg0 = args[0]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim()
-      .toLowerCase();
-    const cleanArg1 =
-      typeof args[1] === "string"
-        ? args[1]
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim()
-            .toLowerCase()
-        : "";
-    const writablePragmas = new Set([
-      "journal_mode",
-      "synchronous",
-      "temp_store",
-      "mmap_size",
-      "page_size",
-      "busy_timeout",
-      "cache_size",
-      "wal_autocheckpoint",
-      "foreign_keys",
-    ]);
-    if (["main", "temp"].includes(cleanArg0)) {
-      effectiveParamMapping = ["schema", "pragma", "value"];
-    } else if (args.length === 2 && ["main", "temp"].includes(cleanArg1)) {
-      effectiveParamMapping = ["pragma", "schema"];
-    } else if (
-      args.length === 2 &&
-      isRecord(args[1]) &&
-      ("pragma" in args[1] || "name" in args[1] || "setting" in args[1]) &&
-      !(
-        "schema" in args[1] ||
-        "database" in args[1] ||
-        "db" in args[1] ||
-        "alias" in args[1]
-      )
-    ) {
-      effectiveParamMapping = ["schema", "pragma", "value"];
-    } else if (
-      args.length >= 3 &&
-      typeof args[1] === "string" &&
-      cleanArg1 !== "" &&
-      (typeof args[2] === "number" ||
-        typeof args[2] === "boolean" ||
-        typeof args[2] === "bigint" ||
-        (typeof args[2] === "string" &&
-          ((writablePragmas.has(cleanArg1) && !writablePragmas.has(cleanArg0)) ||
-            /^-?\d+(?:\.\d+)?$/.test(args[2].trim()))) ||
-        (isRecord(args[2]) &&
-          !(
-            "pragma" in args[2] ||
-            "name" in args[2] ||
-            "setting" in args[2] ||
-            "schema" in args[2] ||
-            "database" in args[2] ||
-            "db" in args[2] ||
-            "alias" in args[2]
-          ) &&
-          !(writablePragmas.has(cleanArg0) && !writablePragmas.has(cleanArg1))))
-    ) {
-      effectiveParamMapping = ["schema", "pragma", "value"];
-    }
+  if (isAdminPragmaSettingsMethod(methodName, scopedKey)) {
+    return normalizeAdminPragmaSettingsArgs(args);
   }
   state.args = args;
   state.effectiveParamMapping = effectiveParamMapping;

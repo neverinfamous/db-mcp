@@ -28,6 +28,8 @@ import {
   type SqliteAdapter,
 } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { asSqliteAdapter } from "../../../../../src/adapters/sqlite-native/adapter-capabilities.js";
+import { wrapReadonlyGuards } from "../../../../../src/adapters/sqlite/tools/codemode-readonly-guards.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
@@ -1457,6 +1459,411 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
       );
       expect(busyWrite["success"]).toBe(true);
       expect(busyWrite["newValue"]).toBe(2500);
+    }
+  });
+
+  it("enforces Code Mode normalization parity for single-arg, snake_case collisions, positional overrides, dirty containers, prototypes, Symbols, quoted-empty aliases, and readonly guards on Native and WASM", async () => {
+    const nativeClient = requirePair(nativeMcp).client;
+    const wasmClient = requirePair(wasmMcp).client;
+
+    // Direct MCP quoted-empty and escaped embedded-quote checks across Native and WASM
+    for (const client of [nativeClient, wasmClient]) {
+      for (const badOptDirect of [
+        { schema: '""', database: "main" },
+        { schema: "main", database: '""' },
+      ]) {
+        expect(
+          parseToolResponse(
+            await client.callTool({
+              name: "sqlite_pragma_optimize",
+              arguments: badOptDirect,
+            }),
+          ),
+        ).toMatchObject({ success: false, code: "VALIDATION_ERROR" });
+      }
+      for (const badSettingsDirect of [
+        { pragma: '""', name: "cache_size" },
+        { pragma: "cache_size", name: '""' },
+        { pragma: "cache_size", schema: '""', db: "main" },
+        { pragma: "cache_size", schema: "main", db: '""' },
+        { pragma: "cache_size", newValue: -2000, new_value: -4000 },
+        { pragma: "cache_size", newValue: "", new_value: -2000 },
+      ]) {
+        expect(
+          parseToolResponse(
+            await client.callTool({
+              name: "sqlite_pragma_settings",
+              arguments: badSettingsDirect,
+            }),
+          ),
+        ).toMatchObject({ success: false, code: "VALIDATION_ERROR" });
+      }
+
+      expect(
+        parseToolResponse(
+          await client.callTool({
+            name: "sqlite_pragma_optimize",
+            arguments: { schema: 'a"b' },
+          }),
+        ),
+      ).toMatchObject({
+        success: false,
+        code: "DATABASE_NOT_FOUND",
+        details: expect.objectContaining({ resourceName: 'a"b' }),
+      });
+      expect(
+        parseToolResponse(
+          await client.callTool({
+            name: "sqlite_pragma_settings",
+            arguments: { pragma: "cache_size", schema: 'a"b' },
+          }),
+        ),
+      ).toMatchObject({
+        success: false,
+        code: "DATABASE_NOT_FOUND",
+        details: expect.objectContaining({ resourceName: 'a"b' }),
+      });
+    }
+
+    const sparseLen1: unknown[] = [];
+    sparseLen1.length = 1;
+    const sparseMulti: unknown[] = [];
+    sparseMulti[2] = "cache_size";
+    const dirtyArrOpt = Object.assign([1], { extra: true });
+    const dirtySetOpt = Object.assign(new Set([1]), { extra: true });
+    const dirtyMapOpt = Object.assign(new Map([["mask", 1]]), { extra: true });
+    const dirtyArrSettings = Object.assign(["cache_size"], { extra: true });
+    const dirtySetSettings = Object.assign(new Set(["cache_size"]), {
+      extra: true,
+    });
+    const dirtyMapSettings = Object.assign(
+      new Map([["pragma", "cache_size"]]),
+      { extra: true },
+    );
+    const nonEnumProtoOpt = { mask: 1 };
+    Object.defineProperty(nonEnumProtoOpt, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorOpt = { mask: 1 };
+    Object.defineProperty(nonEnumCtorOpt, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototypeOpt = { mask: 1 };
+    Object.defineProperty(nonEnumPrototypeOpt, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumProtoSettings = { pragma: "cache_size" };
+    Object.defineProperty(nonEnumProtoSettings, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorSettings = { pragma: "cache_size" };
+    Object.defineProperty(nonEnumCtorSettings, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototypeSettings = { pragma: "cache_size" };
+    Object.defineProperty(nonEnumPrototypeSettings, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const protoJsonOpt = JSON.parse(
+      '{"mask":1,"__proto__":{"polluted":true}}',
+    ) as unknown;
+    const protoJsonSettings = JSON.parse(
+      '{"pragma":"cache_size","__proto__":{"polluted":true}}',
+    ) as unknown;
+    const cyclicOpt: Record<string, unknown> = { mask: 1 };
+    cyclicOpt["self"] = cyclicOpt;
+    const cyclicSettings: Record<string, unknown> = { pragma: "cache_size" };
+    cyclicSettings["self"] = cyclicSettings;
+
+    // Attach aux_code on both Native and WASM to test Code Mode positional disambiguation
+    await nativeClient.callTool({
+      name: "sqlite_attach_database",
+      arguments: { path: ":memory:", alias: "aux_code" },
+    });
+    await wasmAdapter.rawQuery("ATTACH DATABASE ':memory:' AS aux_code");
+
+    try {
+      for (const adapter of [
+        asSqliteAdapter(nativeAdapter),
+        wasmAdapter,
+      ]) {
+        const tools = adapter.getToolDefinitions();
+        const api = createSqliteApi(tools, {
+          timestamp: new Date(),
+          requestId: "cm-pragma-hardening-parity",
+          scopes: ["read", "write", "admin"],
+        });
+        const admin = api.admin as Record<
+          string,
+          (...args: unknown[]) => Promise<Record<string, unknown>>
+        >;
+        const optFn = admin["pragmaOptimize"];
+        const setFn = admin["pragmaSettings"];
+        const pragmaAliasFn = admin["pragma"];
+        if (!optFn || !setFn || !pragmaAliasFn) {
+          throw new Error("Missing admin.pragmaOptimize / pragmaSettings / pragma");
+        }
+
+        // 1. Invalid Code Mode pragmaOptimize calls (dirty containers, prototypes, Symbols, conflicts, overrides)
+        const badOptCases: unknown[][] = [
+          [new URL("https://example.com")],
+          [new Error("boom")],
+          [new Date()],
+          [/main/],
+          [new CustomBox()],
+          [Object.create({ mask: 1 })],
+          [{ [Symbol("s")]: 1 }],
+          [{ mask: 1, [Symbol("s")]: 1 }],
+          [protoJsonOpt],
+          [nonEnumProtoOpt],
+          [nonEnumCtorOpt],
+          [nonEnumPrototypeOpt],
+          [cyclicOpt],
+          [sparseLen1],
+          [sparseMulti],
+          [dirtyArrOpt],
+          [dirtySetOpt],
+          [dirtyMapOpt],
+          [new Map([[Symbol("k"), 1]])],
+          [new Map<unknown, unknown>([[123, 1]])],
+          [new Map([["__proto__", 1]])],
+          [new Map([["mask", 1], ["constructor", "bad"]])],
+          [{ schema: '""', database: "main" }],
+          [{ schema: "main", database: '""' }],
+          [1, { mask: 65534 }],
+          [1, { mask: "" }],
+          ["main", { schema: "temp" }],
+          ["main", { db: "temp" }],
+          ["main", { schema: '""' }],
+          ["main", { mask: 1, schema: "temp" }],
+          [{ mask: 1 }, { mask: 65534 }],
+          [{ schema: "main" }, { schema: "temp" }],
+          [1, 2],
+          ["main", "temp"],
+          [1, "main", "extra"],
+          [[1, { mask: 65534 }]],
+          ["0x01"],
+          ["", "main"],
+          [1, new Error("boom")],
+          [1, Object.create({ schema: "main" })],
+          [1, { [Symbol("s")]: 1 }],
+          [1, nonEnumCtorOpt],
+        ];
+        for (const [idx, badOptArgs] of badOptCases.entries()) {
+          expect(
+            await optFn(...badOptArgs),
+            `pragmaOptimize bad case #${String(idx)}`,
+          ).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+        }
+
+        // 2. Invalid Code Mode pragmaSettings / pragma alias calls
+        for (const badSetArgs of [
+          [new URL("https://example.com")],
+          [new Error("boom")],
+          [new Date()],
+          [/cache_size/],
+          [new CustomBox()],
+          [Object.create({ pragma: "cache_size" })],
+          [{ [Symbol("s")]: 1 }],
+          [{ pragma: "cache_size", [Symbol("s")]: 1 }],
+          [protoJsonSettings],
+          [nonEnumProtoSettings],
+          [nonEnumCtorSettings],
+          [nonEnumPrototypeSettings],
+          [cyclicSettings],
+          [sparseLen1],
+          [sparseMulti],
+          [dirtyArrSettings],
+          [dirtySetSettings],
+          [dirtyMapSettings],
+          [new Map<unknown, unknown>([[Symbol("k"), "cache_size"]])],
+          [new Map<unknown, unknown>([[123, "cache_size"]])],
+          [new Map([["__proto__", "cache_size"]])],
+          [{ pragma: "cache_size", newValue: -2000, new_value: -4000 }],
+          [{ pragma: "cache_size", new_value: -4000, newValue: -2000 }],
+          [{ pragma: "cache_size", newValue: "", new_value: -2000 }],
+          [{ pragma: "cache_size", new_value: -2000, newValue: "" }],
+          [{ pragma: "cache_size", newValue: -2000, new_value: '""' }],
+          [{ pragma: "cache_size", newValue: '""', new_value: -2000 }],
+          [{ pragma: '""', name: "cache_size" }],
+          [{ pragma: "cache_size", name: '""' }],
+          [{ pragma: "cache_size", schema: '""', db: "main" }],
+          [{ pragma: "cache_size", schema: "main", db: '""' }],
+          ["cache_size", { pragma: "journal_mode" }],
+          ["cache_size", { name: "journal_mode" }],
+          ["cache_size", { setting: "journal_mode" }],
+          ["cache_size", { pragma: '""' }],
+          [{ pragma: "cache_size" }, "journal_mode"],
+          ["cache_size", -2000, { value: -4000 }],
+          ["cache_size", -2000, { newValue: -4000 }],
+          ["cache_size", -2000, { new_value: -4000 }],
+          ["cache_size", -2000, { val: -4000 }],
+          ["cache_size", -2000, { value: "" }],
+          ["cache_size", "main", { schema: "temp" }],
+          ["main", "cache_size", { db: "temp" }],
+          ["aux_code", "journal_mode", { pragma: "cache_size" }],
+          ["cache_size", { newValue: -2000, new_value: -4000 }],
+          [{ pragma: "cache_size" }, { pragma: "journal_mode" }],
+          [{ pragma: "cache_size", value: -2000 }, { value: "" }],
+          ["cache_size", -2000, "main", "extra"],
+          [["cache_size", { pragma: "journal_mode" }]],
+          ["cache_size", sparseLen1],
+          ["cache_size", new Error("boom")],
+          ["cache_size", Object.create({ value: -2000 })],
+          ["cache_size", { [Symbol("s")]: 1 }],
+          ["cache_size", nonEnumCtorSettings],
+        ]) {
+          expect(await setFn(...badSetArgs)).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+          expect(await pragmaAliasFn(...badSetArgs)).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+          });
+        }
+
+        // 3. Valid Code Mode container, positional, merged-record, and matching-alias calls succeed
+        expect(await optFn([])).toMatchObject({ success: true });
+        expect(await optFn(["main"])).toMatchObject({ success: true });
+        expect(await optFn([1, "main"])).toMatchObject({
+          success: true,
+          queries: expect.any(Array),
+        });
+        expect(await optFn(new Set(["main", 1]))).toMatchObject({
+          success: true,
+          queries: expect.any(Array),
+        });
+        expect(await optFn(new Map([["mask", 1]]))).toMatchObject({
+          success: true,
+          queries: expect.any(Array),
+        });
+        expect(await optFn({ mask: 1 }, "main")).toMatchObject({
+          success: true,
+          queries: expect.any(Array),
+        });
+        expect(await optFn({ mask: 1n }, { mask: "1", schema: "main" })).toMatchObject({
+          success: true,
+          queries: expect.any(Array),
+        });
+
+        expect(await setFn(["cache_size", "temp"])).toMatchObject({
+          success: true,
+          pragma: "temp.cache_size",
+        });
+        expect(await pragmaAliasFn(new Set(["main", "cache_size"]))).toMatchObject({
+          success: true,
+          pragma: "main.cache_size",
+        });
+        expect(
+          await setFn({
+            pragma: "cache_size",
+            newValue: 1000n,
+            new_value: 1000,
+          }),
+        ).toMatchObject({ success: true, newValue: 1000 });
+        expect(
+          await setFn({ pragma: "cache_size", newValue: -0, new_value: 0 }),
+        ).toMatchObject({ success: true, newValue: 0 });
+        expect(
+          await setFn("aux_code", "cache_size", -1500n),
+        ).toMatchObject({
+          success: true,
+          pragma: "aux_code.cache_size",
+          newValue: -1500,
+        });
+        expect(
+          await setFn("cache_size", "main", -2000),
+        ).toMatchObject({
+          success: true,
+          pragma: "main.cache_size",
+          newValue: -2000,
+        });
+        expect(
+          await setFn("aux_code", "cache_size", { newValue: -1200 }),
+        ).toMatchObject({
+          success: true,
+          pragma: "aux_code.cache_size",
+          newValue: -1200,
+        });
+        expect(
+          await setFn({ pragma: "cache_size" }, -1800, "main"),
+        ).toMatchObject({
+          success: true,
+          pragma: "main.cache_size",
+          newValue: -1800,
+        });
+        expect(
+          await setFn({ pragma: "cache_size" }, "main", -1900),
+        ).toMatchObject({
+          success: true,
+          pragma: "main.cache_size",
+          newValue: -1900,
+        });
+
+        // 4. Readonly guards work accurately across normalized signatures
+        const roBindings = api.createSandboxBindings();
+        wrapReadonlyGuards(api, tools, roBindings, adapter);
+        const roAdmin = roBindings["admin"] as Record<
+          string,
+          (...args: unknown[]) => Promise<Record<string, unknown>>
+        >;
+        expect(
+          await roAdmin["pragmaOptimize"]?.(new Set([1, "main"])),
+        ).toMatchObject({ success: true, queries: expect.any(Array) });
+        expect(
+          await roAdmin["pragmaOptimize"]?.(0xfffe, "main"),
+        ).toMatchObject({
+          success: false,
+          code: "CODEMODE_READONLY_VIOLATION",
+        });
+        expect(
+          await roAdmin["pragmaSettings"]?.(["main", "cache_size"]),
+        ).toMatchObject({ success: true, pragma: "main.cache_size" });
+        expect(
+          await roAdmin["pragma"]?.("aux_code", "cache_size", -1000),
+        ).toMatchObject({
+          success: false,
+          code: "CODEMODE_READONLY_VIOLATION",
+        });
+        expect(
+          await roAdmin["pragmaSettings"]?.({
+            pragma: "cache_size",
+            newValue: -2000,
+            new_value: -4000,
+          }),
+        ).toMatchObject({
+          success: false,
+          code: "CODEMODE_READONLY_VIOLATION",
+        });
+      }
+    } finally {
+      await nativeClient.callTool({
+        name: "sqlite_detach_database",
+        arguments: { alias: "aux_code" },
+      });
+      await wasmAdapter.rawQuery("DETACH DATABASE aux_code");
     }
   });
 });
