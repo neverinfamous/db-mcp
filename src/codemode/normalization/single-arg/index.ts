@@ -76,7 +76,12 @@ export function normalizeSingleArg(
       `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
     );
   }
-  const adminSingleArg = tryNormalizeAdminSingleArg(arg, methodName, scopedKey);
+  const adminSingleArg = tryNormalizeAdminSingleArg(
+    arg,
+    methodName,
+    scopedKey,
+    groupName,
+  );
   if (adminSingleArg.handled) {
     return adminSingleArg.value;
   }

@@ -3,27 +3,37 @@
  * for `sqlite_reindex` and `sqlite_wal`.
  */
 
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import {
   ADMIN_SCH_KEYS,
-  ADMIN_TBL_KEYS,
   INVALID_ADMIN_INPUT,
   unwrapAdminScalarItem,
 } from "./backup-analyze-preprocess.js";
 import type { PragmaAliasConflictGroup } from "./pragma-preprocess.js";
+import {
+  defineSafeReindexWalProp,
+  normAction,
+  normMode,
+  normSch,
+  normTrim,
+  REINDEX_SCHEMA_ALIAS_KEYS,
+  REINDEX_TARGET_ALIAS_KEYS,
+  REINDEX_TARGET_KEYS,
+  stripEnumQuotes,
+  valuesEqualForReindexWalKey,
+  WAL_ACTION_KEYS,
+  WAL_MODE_KEYS,
+} from "./reindex-wal-container.js";
 
-export const REINDEX_TARGET_KEYS = [...ADMIN_TBL_KEYS, "collation"] as const;
-const REINDEX_TARGET_ALIAS_KEYS = REINDEX_TARGET_KEYS.filter(
-  (k) => k !== "target",
-);
-const SCHEMA_ALIAS_KEYS = ["database", "db", "alias"] as const;
-
-export const WAL_ACTION_KEYS = ["action", "operation"] as const;
-export const WAL_MODE_KEYS = [
-  "checkpointMode",
-  "checkpoint_mode",
-  "mode",
-] as const;
+export {
+  normAction,
+  normMode,
+  normSch,
+  normTrim,
+  REINDEX_TARGET_KEYS,
+  stripEnumQuotes,
+  WAL_ACTION_KEYS,
+  WAL_MODE_KEYS,
+};
 
 export const REINDEX_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
   {
@@ -31,7 +41,11 @@ export const REINDEX_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
     aliasKeys: REINDEX_TARGET_ALIAS_KEYS,
     label: "target",
   },
-  { canonicalKey: "schema", aliasKeys: SCHEMA_ALIAS_KEYS, label: "schema" },
+  {
+    canonicalKey: "schema",
+    aliasKeys: REINDEX_SCHEMA_ALIAS_KEYS,
+    label: "schema",
+  },
 ];
 
 export const WAL_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
@@ -41,20 +55,12 @@ export const WAL_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
     aliasKeys: ["checkpoint_mode", "mode"],
     label: "checkpointMode",
   },
-  { canonicalKey: "schema", aliasKeys: SCHEMA_ALIAS_KEYS, label: "schema" },
+  {
+    canonicalKey: "schema",
+    aliasKeys: REINDEX_SCHEMA_ALIAS_KEYS,
+    label: "schema",
+  },
 ];
-
-export const stripEnumQuotes = (val: string): string =>
-  val
-    .trim()
-    .replace(/^["'`[]|["'`\]]$/g, "")
-    .trim();
-
-export const normTrim = (s: string): string => s.trim();
-export const normSch = (s: string): string =>
-  unquoteIdentifier(stripEnumQuotes(s)).trim();
-export const normAction = (s: string): string => stripEnumQuotes(s).toLowerCase();
-export const normMode = (s: string): string => stripEnumQuotes(s).toUpperCase();
 
 export const REINDEX_MERGE_GROUPS = [
   { key: "target", keys: REINDEX_TARGET_KEYS, norm: normTrim },
@@ -67,6 +73,33 @@ export const WAL_MERGE_GROUPS = [
   { key: "schema", keys: ADMIN_SCH_KEYS, norm: normSch },
 ] as const;
 
+const pruneWithinOptsBlankGroups = (
+  obj: Record<string, unknown>,
+  groups: readonly { keys: readonly string[] }[],
+): Record<string, unknown> => {
+  const copy: Record<string, unknown> = { ...obj };
+  for (const grp of groups) {
+    const hasNonBlank = grp.keys.some((k) => {
+      if (!Object.hasOwn(copy, k)) return false;
+      const u = unwrapAdminScalarItem(copy[k]);
+      return typeof u === "string" && u.trim() !== "";
+    });
+    if (!hasNonBlank) continue;
+    for (const k of grp.keys) {
+      if (!Object.hasOwn(copy, k)) continue;
+      const u = unwrapAdminScalarItem(copy[k]);
+      if (
+        copy[k] === null ||
+        copy[k] === undefined ||
+        (typeof u === "string" && u.trim() === "")
+      ) {
+        Reflect.deleteProperty(copy, k);
+      }
+    }
+  }
+  return copy;
+};
+
 export const mergePositionalOptsChecked = (
   base: Record<string, unknown>,
   opts: Record<string, unknown>,
@@ -76,48 +109,23 @@ export const mergePositionalOptsChecked = (
     norm: (s: string) => string;
   }[],
 ): Record<string, unknown> | typeof INVALID_ADMIN_INPUT => {
-  const next: Record<string, unknown> = { ...opts };
+  const prunedOpts = pruneWithinOptsBlankGroups(opts, groups);
+  const next: Record<string, unknown> = { ...prunedOpts };
   for (const [k, posVal] of Object.entries(base)) {
     if (posVal === undefined || posVal === null) continue;
     const grp = groups.find((g) => g.key === k);
-    const posUnwrapped = unwrapAdminScalarItem(posVal);
-    const posStr =
-      typeof posUnwrapped === "string" && posUnwrapped.trim() !== ""
-        ? grp
-          ? grp.norm(posUnwrapped)
-          : posUnwrapped.trim()
-        : undefined;
     if (grp !== undefined) {
       for (const aliasKey of grp.keys) {
-        const optVal = opts[aliasKey];
+        if (!Object.hasOwn(prunedOpts, aliasKey)) continue;
+        const optVal = prunedOpts[aliasKey];
         if (optVal === undefined || optVal === null) continue;
-        const optUnwrapped = unwrapAdminScalarItem(optVal);
-        if (typeof optUnwrapped === "string" && optUnwrapped.trim() === "") {
-          continue;
-        }
-        const optStr =
-          typeof optUnwrapped === "string"
-            ? grp.norm(optUnwrapped)
-            : undefined;
-        if (
-          !Object.is(posVal, optVal) &&
-          (posStr === undefined || optStr === undefined || posStr !== optStr)
-        ) {
+        if (!valuesEqualForReindexWalKey(k, posVal, optVal)) {
           return INVALID_ADMIN_INPUT;
         }
       }
     }
-    if (
-      next[k] === undefined ||
-      next[k] === null ||
-      (typeof next[k] === "string" && next[k].trim() === "")
-    ) {
-      Object.defineProperty(next, k, {
-        value: posVal,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+    if (!Object.hasOwn(next, k) || next[k] === undefined || next[k] === null) {
+      defineSafeReindexWalProp(next, k, posVal);
     }
   }
   return next;
@@ -133,7 +141,7 @@ export const deduplicateNormalizedAliases = (
   if (typeof canon !== "string" || canon.trim() === "") return;
   const normCanon = norm(canon);
   for (const k of keys) {
-    if (k === canonicalKey || !(k in obj)) continue;
+    if (k === canonicalKey || !Object.hasOwn(obj, k)) continue;
     const aliasVal = unwrapAdminScalarItem(obj[k]);
     if (typeof aliasVal === "string" && norm(aliasVal) === normCanon) {
       Reflect.deleteProperty(obj, k);

@@ -24,7 +24,8 @@ import {
   isAdminDbstatMethod,
   normalizeAdminDbstatArgs,
 } from "./dbstat-helpers.js";
-import { assertNoReindexPositionalOptionsConflict } from "./reindex-wal-helpers.js";
+import { normalizeAdminReindexArgs } from "./reindex-wal-helpers.js";
+import { isAdminReindexMethod } from "./reindex-wal-single-helpers.js";
 
 export function normalizeAdminIndexStats(
   state: PositionalNormalizationState,
@@ -121,6 +122,9 @@ export function normalizeAdminDbstatAndReindex(
   if (isAdminDbstatMethod(methodName, scopedKey)) {
     return normalizeAdminDbstatArgs(state.args);
   }
+  if (isAdminReindexMethod(methodName, scopedKey, _groupName)) {
+    return normalizeAdminReindexArgs(state.args);
+  }
   return undefined;
 }
 
@@ -130,58 +134,7 @@ export function normalizeAdminAnalyzeAndPragma(
   scopedKey: string | undefined,
   groupName?: string,
 ): Record<string, unknown> | undefined {
-  let { args, effectiveParamMapping } = state;
-  if (
-    (methodName === "reindex" || scopedKey === "admin.reindex") &&
-    args.length >= 2 &&
-    typeof args[1] === "string"
-  ) {
-    if (isRecord(args[0])) {
-      args = [...args.slice(1), args[0]];
-    } else if (args[0] === undefined || args[0] === null) {
-      const cleanSecond = args[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      if (!["main", "temp"].includes(cleanSecond)) {
-        effectiveParamMapping = ["schema", "target"];
-      }
-    }
-  }
-  if (
-    (methodName === "reindex" || scopedKey === "admin.reindex") &&
-    args.length >= 2 &&
-    typeof args[0] === "string"
-  ) {
-    const cleanArg0 = args[0]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim();
-    const arg0IsKnownSchema = ["main", "temp"].includes(
-      cleanArg0.toLowerCase(),
-    );
-    if (typeof args[1] === "string") {
-      const cleanArg1 = args[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      const arg1IsKnownSchema = ["main", "temp"].includes(
-        cleanArg1.toLowerCase(),
-      );
-      if (
-        (arg0IsKnownSchema && !arg1IsKnownSchema) ||
-        (!arg1IsKnownSchema && !cleanArg0.includes(".") && cleanArg1.includes("."))
-      ) {
-        effectiveParamMapping = ["schema", "target"];
-      }
-    } else if (isRecord(args[1])) {
-      if (arg0IsKnownSchema) {
-        effectiveParamMapping = ["schema", "target"];
-      }
-    }
-    assertNoReindexPositionalOptionsConflict(args, effectiveParamMapping);
-  }
+  const { args } = state;
   if (isAdminAnalyzeMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminAnalyzeArgs(args);
   }
@@ -194,7 +147,5 @@ export function normalizeAdminAnalyzeAndPragma(
   if (isAdminPragmaSettingsMethod(methodName, scopedKey)) {
     return normalizeAdminPragmaSettingsArgs(args);
   }
-  state.args = args;
-  state.effectiveParamMapping = effectiveParamMapping;
   return undefined;
 }

@@ -75,6 +75,12 @@ import {
   normalizeAdminDumpSingleArg,
   normalizeAdminVacuumIntoSingleArg,
 } from "./vacuum-into-dump-helpers.js";
+import {
+  isAdminReindexMethod,
+  isAdminWalMethod,
+  normalizeAdminReindexSingleArg,
+  normalizeAdminWalSingleArg,
+} from "./reindex-wal-single-helpers.js";
 
 /**
  * Dispatch dedicated admin methods that bypass generic single-arg container
@@ -84,6 +90,7 @@ export function tryNormalizeAdminSingleArg(
   arg: unknown,
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): { handled: true; value: unknown } | { handled: false } {
   if (
     isAdminIntegrityCheckMethod(methodName, scopedKey) ||
@@ -213,6 +220,18 @@ export function tryNormalizeAdminSingleArg(
     return {
       handled: true,
       value: normalizeAdminDumpSingleArg(arg),
+    };
+  }
+  if (isAdminReindexMethod(methodName, scopedKey, groupName)) {
+    return {
+      handled: true,
+      value: normalizeAdminReindexSingleArg(arg),
+    };
+  }
+  if (isAdminWalMethod(methodName, scopedKey, groupName)) {
+    return {
+      handled: true,
+      value: normalizeAdminWalSingleArg(arg),
     };
   }
   return { handled: false };
