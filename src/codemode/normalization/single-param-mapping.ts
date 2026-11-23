@@ -7,7 +7,10 @@ import {
   isAdminDetachMethod,
   normalizeAdminDetachArgs,
 } from "./groups/admin/attach-detach-helpers.js";
-import { normalizeAdminBackupArgs } from "./groups/admin/backup-analyze-helpers.js";
+import {
+  isAdminBackupMethod,
+  normalizeAdminBackupArgs,
+} from "./groups/admin/backup-analyze-helpers.js";
 import {
   isAdminVerifyBackupMethod,
   normalizeAdminVerifyBackupArgs,
@@ -32,7 +35,7 @@ export function normalizeStringParamMapping(
   methodName: string,
   scopedKey: string | undefined,
 ): Record<string, unknown> {
-  if (methodName === "backup" || scopedKey === "admin.backup") {
+  if (isAdminBackupMethod(methodName, scopedKey)) {
     return normalizeAdminBackupArgs(args);
   }
   if (isAdminVerifyBackupMethod(methodName, scopedKey)) {

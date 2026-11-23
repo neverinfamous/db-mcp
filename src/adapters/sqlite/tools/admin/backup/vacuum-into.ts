@@ -56,10 +56,14 @@ export function resolveSafeOutputPath(
       ),
     };
   }
+  const unresolvedTarget = nodePath.resolve(targetPath);
+  const rawLstats = fsSync.lstatSync(unresolvedTarget, {
+    throwIfNoEntry: false,
+  });
   const lstats = fsSync.lstatSync(pathCheck.resolvedPath, {
     throwIfNoEntry: false,
   });
-  if (lstats?.isSymbolicLink()) {
+  if (rawLstats?.isSymbolicLink() || lstats?.isSymbolicLink()) {
     return {
       error: formatHandlerError(
         new PermissionError(

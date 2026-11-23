@@ -16,8 +16,10 @@ import {
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
+  FORBIDDEN_ADMIN_OWN_KEYS,
   hasDirtyAdminValue,
   hasForbiddenAdminOwnKeys,
+  isDisallowedAdminPrimitive,
 } from "./admin-input-guards.js";
 import {
   ADMIN_SCH_KEYS,
@@ -30,6 +32,22 @@ import {
   moveCodeModeAliases,
   omitNullishKnownAdminKeys,
 } from "./backup-analyze-conflict-helpers.js";
+import {
+  ANALYZE_ALL_KEYS_SET,
+  BACKUP_ALL_KEYS_SET,
+  cleanAnalyzeSchemaToken,
+  hasSparseArrayHole,
+  isCleanStringKeyMap,
+  isMapContainer,
+  isSetContainer,
+  mapContainerToPlainRecord,
+  mergeBackupAnalyzeOptionRecords,
+  normalizeBackupAnalyzeObjectRecord,
+} from "./backup-analyze-container.js";
+import {
+  resolveAnalyzePositionalsAndOptions,
+  resolveBackupPositionalsAndOptions,
+} from "./backup-analyze-positional.js";
 
 export {
   ADMIN_SCH_KEYS,
@@ -282,14 +300,11 @@ export const extractSafeMapRecord = (
     if (
       typeof k === "symbol" ||
       (typeof k === "object" && k !== null) ||
-      k === "__proto__"
+      FORBIDDEN_ADMIN_OWN_KEYS.has(String(k))
     ) {
       return INVALID_ADMIN_INPUT;
     }
     const keyStr = String(k);
-    if (keyStr === "__proto__") {
-      return INVALID_ADMIN_INPUT;
-    }
     Object.defineProperty(copy, keyStr, {
       value: v,
       enumerable: true,
@@ -311,71 +326,91 @@ export const backupPathField = buildValidatedPreprocessSchema(
   "Invalid target path: expected a non-empty string",
 );
 
+const unwrapBackupAnalyzeSequenceItem = (
+  item: unknown,
+  allKeysSet: ReadonlySet<string>,
+): { kind: "pos"; value: unknown } | { kind: "rec"; value: Record<string, unknown> } | undefined => {
+  if (typeof item !== "object" || item === null) {
+    return { kind: "pos", value: item };
+  }
+  if (isMapContainer(item)) {
+    return isCleanStringKeyMap(item)
+      ? { kind: "rec", value: normalizeBackupAnalyzeObjectRecord(mapContainerToPlainRecord(item), allKeysSet) }
+      : undefined;
+  }
+  if (isPlainZeroArgObject(item) && !hasForbiddenAdminOwnKeys(item)) {
+    const safe = copySafePlainRecord(item);
+    return isRecord(safe)
+      ? { kind: "rec", value: normalizeBackupAnalyzeObjectRecord(safe, allKeysSet) }
+      : undefined;
+  }
+  return undefined;
+};
+
+const unwrapBackupAnalyzeContainer = (
+  rawVal: unknown,
+  mode: "backup" | "analyze",
+): Record<string, unknown> | symbol => {
+  const allKeysSet = mode === "backup" ? BACKUP_ALL_KEYS_SET : ANALYZE_ALL_KEYS_SET;
+  if (isMapContainer(rawVal)) {
+    if (!isCleanStringKeyMap(rawVal)) return INVALID_ADMIN_INPUT;
+    return normalizeBackupAnalyzeObjectRecord(mapContainerToPlainRecord(rawVal), allKeysSet);
+  }
+  if (isUnknownArray(rawVal) || isSetContainer(rawVal)) {
+    const isArr = isUnknownArray(rawVal);
+    if (hasExtraContainerProperties(rawVal, isArr) || (isArr && hasSparseArrayHole(rawVal))) {
+      return INVALID_ADMIN_INPUT;
+    }
+    const items = isArr ? rawVal : Array.from(rawVal);
+    if (items.length === 0) return mode === "analyze" ? {} : INVALID_ADMIN_INPUT;
+    if (items.some((x) => x === null || x === undefined)) return INVALID_ADMIN_INPUT;
+    if (items.length === 1) {
+      const first: unknown = items[0];
+      if (isUnknownArray(first) || isSetContainer(first)) return INVALID_ADMIN_INPUT;
+      if (typeof first !== "object" || first === null) {
+        if (mode === "analyze" && typeof first === "string" && ["main", "temp"].includes(cleanAnalyzeSchemaToken(first).toLowerCase())) {
+          return { schema: first };
+        }
+        return mode === "backup" ? { targetPath: first } : { table: first };
+      }
+      const single = unwrapBackupAnalyzeSequenceItem(first, allKeysSet);
+      return single?.kind === "rec" ? single.value : INVALID_ADMIN_INPUT;
+    }
+    const records: Record<string, unknown>[] = [];
+    const positionals: unknown[] = [];
+    for (const item of items) {
+      const parsed = unwrapBackupAnalyzeSequenceItem(item, allKeysSet);
+      if (parsed === undefined) return INVALID_ADMIN_INPUT;
+      if (parsed.kind === "rec") records.push(parsed.value);
+      else positionals.push(parsed.value);
+    }
+    const groups = mode === "backup" ? [BACKUP_ALL_KEYS] : [ADMIN_TBL_KEYS, ADMIN_SCH_KEYS];
+    const merged = mergeBackupAnalyzeOptionRecords(records, allKeysSet, groups);
+    if (!merged.ok) return INVALID_ADMIN_INPUT;
+    const resolved = mode === "backup"
+      ? resolveBackupPositionalsAndOptions(positionals, merged.record)
+      : resolveAnalyzePositionalsAndOptions(positionals, merged.record);
+    return resolved.ok ? resolved.record : INVALID_ADMIN_INPUT;
+  }
+  if (isPlainZeroArgObject(rawVal) && !hasForbiddenAdminOwnKeys(rawVal)) {
+    const safe = copySafePlainRecord(rawVal);
+    return isRecord(safe) ? normalizeBackupAnalyzeObjectRecord(safe, allKeysSet) : INVALID_ADMIN_INPUT;
+  }
+  return INVALID_ADMIN_INPUT;
+};
+
 /** Preprocess handler input for `sqlite_backup`: unwrap containers, reject non-plain objects, resolve aliases. */
 export const preprocessBackupInput = (rawVal: unknown): unknown => {
-  if (
-    typeof rawVal === "symbol" ||
-    typeof rawVal === "function" ||
-    typeof rawVal === "bigint"
-  ) {
-    return INVALID_ADMIN_INPUT;
-  }
-  if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
-    return rawVal;
-  }
-  if (hasDirtyAdminValue(rawVal, new WeakSet(), true)) {
-    return INVALID_ADMIN_INPUT;
-  }
-
-  let candidate: unknown;
-  if (isMapValue(rawVal)) {
-    candidate = extractSafeMapRecord(rawVal);
-  } else if (isUnknownArray(rawVal) || isSetValue(rawVal)) {
-    if (hasExtraContainerProperties(rawVal, isUnknownArray(rawVal))) {
-      return INVALID_ADMIN_INPUT;
-    }
-    const rawList: unknown[] = isUnknownArray(rawVal)
-      ? rawVal
-      : Array.from(rawVal);
-    const listVal = rawList.some((x) => x !== null && x !== undefined)
-      ? rawList.filter((x) => x !== null && x !== undefined)
-      : rawList;
-    if (listVal.length !== 1) {
-      return INVALID_ADMIN_INPUT;
-    }
-    const first: unknown = listVal[0];
-    if (isPlainZeroArgObject(first)) {
-      candidate = copySafePlainRecord(first);
-    } else if (
-      typeof first === "object" &&
-      first !== null &&
-      !isUnknownArray(first) &&
-      !isSetValue(first)
-    ) {
-      return INVALID_ADMIN_INPUT;
-    } else {
-      candidate = { targetPath: first };
-    }
-  } else if (isPlainZeroArgObject(rawVal)) {
-    candidate = copySafePlainRecord(rawVal);
-  } else {
-    return INVALID_ADMIN_INPUT;
-  }
-
-  if (typeof candidate === "symbol" || !isRecord(candidate)) {
-    return candidate;
-  }
-
+  if (isDisallowedAdminPrimitive(rawVal)) return INVALID_ADMIN_INPUT;
+  if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") return rawVal;
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true)) return INVALID_ADMIN_INPUT;
+  const candidate = unwrapBackupAnalyzeContainer(rawVal, "backup");
+  if (typeof candidate === "symbol" || !isRecord(candidate)) return candidate;
   const withoutNullish = omitNullishKnownAdminKeys(candidate, BACKUP_ALL_KEYS);
   const pre = stripBlankAliasGroups(withoutNullish, [BACKUP_ALL_KEYS]);
   const resolved = moveCodeModeAliases(pre, BACKUP_ALIAS_MAP);
   if (isRecord(resolved)) {
-    deduplicateMatchingAliasesByNormalizer(
-      resolved,
-      "targetPath",
-      BACKUP_ALIAS_KEYS,
-      unwrapAdminPathQuotes,
-    );
+    deduplicateMatchingAliasesByNormalizer(resolved, "targetPath", BACKUP_ALIAS_KEYS, unwrapAdminPathQuotes);
   }
   return resolved;
 };
@@ -404,52 +439,18 @@ export const analyzeSchemaField = buildValidatedPreprocessSchema(
 
 /** Preprocess handler input for `sqlite_analyze`: reject non-plain objects/symbols/proto and resolve aliases. */
 export const preprocessAnalyzeInput = (rawVal: unknown): unknown => {
-  if (rawVal === undefined) {
-    return {};
-  }
-  if (
-    typeof rawVal === "symbol" ||
-    typeof rawVal === "function" ||
-    typeof rawVal === "bigint"
-  ) {
-    return INVALID_ADMIN_INPUT;
-  }
-  if (rawVal === null || typeof rawVal !== "object") {
-    return rawVal;
-  }
-  if (
-    !isPlainZeroArgObject(rawVal) ||
-    hasForbiddenAdminOwnKeys(rawVal) ||
-    hasDirtyAdminValue(rawVal, new WeakSet(), true)
-  ) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const safeObj = copySafePlainRecord(rawVal);
-  if (typeof safeObj === "symbol") {
-    return safeObj;
-  }
-  const withoutNullish = omitNullishKnownAdminKeys(safeObj, [
-    ...ADMIN_TBL_KEYS,
-    ...ADMIN_SCH_KEYS,
-  ]);
-  const pre = stripBlankAliasGroups(withoutNullish, [
-    ADMIN_TBL_KEYS,
-    ADMIN_SCH_KEYS,
-  ]);
+  if (rawVal === undefined) return {};
+  if (isDisallowedAdminPrimitive(rawVal)) return INVALID_ADMIN_INPUT;
+  if (rawVal === null || typeof rawVal !== "object") return rawVal;
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true)) return INVALID_ADMIN_INPUT;
+  const candidate = unwrapBackupAnalyzeContainer(rawVal, "analyze");
+  if (typeof candidate === "symbol" || !isRecord(candidate)) return candidate;
+  const withoutNullish = omitNullishKnownAdminKeys(candidate, [...ADMIN_TBL_KEYS, ...ADMIN_SCH_KEYS]);
+  const pre = stripBlankAliasGroups(withoutNullish, [ADMIN_TBL_KEYS, ADMIN_SCH_KEYS]);
   const resolved = moveCodeModeAliases(pre, ADMIN_TBL_ALIAS_MAP);
   if (isRecord(resolved)) {
-    deduplicateMatchingAliasesByNormalizer(
-      resolved,
-      "table",
-      ADMIN_TBL_KEYS,
-      unwrapAdminScalarItem,
-    );
-    deduplicateMatchingAliasesByNormalizer(
-      resolved,
-      "schema",
-      ADMIN_SCH_KEYS,
-      unwrapAdminScalarItem,
-    );
+    deduplicateMatchingAliasesByNormalizer(resolved, "table", ADMIN_TBL_KEYS, unwrapAdminScalarItem);
+    deduplicateMatchingAliasesByNormalizer(resolved, "schema", ADMIN_SCH_KEYS, unwrapAdminScalarItem);
   }
   return resolved;
 };

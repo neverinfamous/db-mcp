@@ -81,6 +81,12 @@ import {
   normalizeAdminReindexSingleArg,
   normalizeAdminWalSingleArg,
 } from "./reindex-wal-single-helpers.js";
+import {
+  isAdminAnalyzeMethod,
+  isAdminBackupMethod,
+  normalizeAdminAnalyzeSingleArg,
+  normalizeAdminBackupSingleArg,
+} from "./backup-analyze-helpers.js";
 
 /**
  * Dispatch dedicated admin methods that bypass generic single-arg container
@@ -92,6 +98,18 @@ export function tryNormalizeAdminSingleArg(
   scopedKey: string | undefined,
   groupName?: string,
 ): { handled: true; value: unknown } | { handled: false } {
+  if (isAdminBackupMethod(methodName, scopedKey, groupName)) {
+    return {
+      handled: true,
+      value: normalizeAdminBackupSingleArg(arg),
+    };
+  }
+  if (isAdminAnalyzeMethod(methodName, scopedKey, groupName)) {
+    return {
+      handled: true,
+      value: normalizeAdminAnalyzeSingleArg(arg),
+    };
+  }
   if (
     isAdminIntegrityCheckMethod(methodName, scopedKey) ||
     isAdminOptimizeMethod(methodName, scopedKey)
