@@ -1,5 +1,6 @@
 import type { PositionalNormalizationState } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { assertNoReindexPositionalOptionsConflict } from "./reindex-wal-helpers.js";
 
 export function normalizeAdminIndexStats(
   state: PositionalNormalizationState,
@@ -268,26 +269,11 @@ export function normalizeAdminAnalyzeAndPragma(
         effectiveParamMapping = ["schema", "target"];
       }
     } else if (isRecord(args[1])) {
-      const hasSchemaKey =
-        "schema" in args[1] ||
-        "database" in args[1] ||
-        "db" in args[1] ||
-        "alias" in args[1];
-      const hasTargetKey =
-        "target" in args[1] ||
-        "table" in args[1] ||
-        "tableName" in args[1] ||
-        "table_name" in args[1] ||
-        "index" in args[1] ||
-        "indexName" in args[1] ||
-        "index_name" in args[1] ||
-        "name" in args[1] ||
-        "collation" in args[1] ||
-        "tbl" in args[1];
-      if (!hasSchemaKey && (arg0IsKnownSchema || hasTargetKey)) {
+      if (arg0IsKnownSchema) {
         effectiveParamMapping = ["schema", "target"];
       }
     }
+    assertNoReindexPositionalOptionsConflict(args, effectiveParamMapping);
   }
   if (
     ((methodName === "analyze" &&

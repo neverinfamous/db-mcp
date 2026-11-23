@@ -1,5 +1,6 @@
 import type { PositionalNormalizationState } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { assertNoWalPositionalOptionsConflict } from "./reindex-wal-helpers.js";
 
 export function normalizeAdminCheckAndWal(
   state: PositionalNormalizationState,
@@ -238,43 +239,48 @@ export function normalizeAdminCheckAndWal(
       args.length >= 3 && typeof args[2] === "string"
         ? stripQuotes(args[2]).toUpperCase()
         : "";
+    const secondObj =
+      args.length >= 2 && isRecord(args[1]) ? args[1] : undefined;
+    const secondObjHasAction =
+      secondObj !== undefined &&
+      ("action" in secondObj || "operation" in secondObj);
     const secondObjHasActionWithoutSchema =
-      args.length >= 2 &&
-      isRecord(args[1]) &&
-      ("action" in args[1] || "operation" in args[1]) &&
+      secondObj !== undefined &&
+      secondObjHasAction &&
       (args[0] === undefined ||
         args[0] === null ||
         !(
-          "schema" in args[1] ||
-          "database" in args[1] ||
-          "db" in args[1] ||
-          "alias" in args[1]
+          "schema" in secondObj ||
+          "database" in secondObj ||
+          "db" in secondObj ||
+          "alias" in secondObj
         ));
     const secondObjHasActionWithoutMode =
-      args.length >= 2 &&
-      isRecord(args[1]) &&
-      ("action" in args[1] || "operation" in args[1]) &&
+      secondObj !== undefined &&
+      secondObjHasAction &&
       !(
-        "checkpointMode" in args[1] ||
-        "checkpoint_mode" in args[1] ||
-        "mode" in args[1]
+        "checkpointMode" in secondObj ||
+        "checkpoint_mode" in secondObj ||
+        "mode" in secondObj
       );
+    const thirdObj =
+      args.length >= 3 && isRecord(args[2]) ? args[2] : undefined;
     const thirdObjHasAction =
-      args.length >= 3 &&
-      isRecord(args[2]) &&
-      ("action" in args[2] || "operation" in args[2]);
+      thirdObj !== undefined &&
+      ("action" in thirdObj || "operation" in thirdObj);
     const thirdObjHasNoSchema =
-      args.length >= 3 &&
-      isRecord(args[2]) &&
+      thirdObj !== undefined &&
       !(
-        "schema" in args[2] ||
-        "database" in args[2] ||
-        "db" in args[2] ||
-        "alias" in args[2]
+        "schema" in thirdObj ||
+        "database" in thirdObj ||
+        "db" in thirdObj ||
+        "alias" in thirdObj
       );
     if (
       validModes.includes(firstArgMode) &&
-      (validActions.includes(secondActionArg) || secondObjHasActionWithoutMode)
+      (validActions.includes(secondActionArg) ||
+        secondObjHasActionWithoutMode ||
+        secondObjHasAction)
     ) {
       effectiveParamMapping = ["checkpointMode", "action", "schema"];
     } else if (
@@ -285,7 +291,8 @@ export function normalizeAdminCheckAndWal(
     } else if (
       !validActions.includes(actionArg) &&
       (validActions.includes(secondActionArg) ||
-        secondObjHasActionWithoutSchema)
+        secondObjHasActionWithoutSchema ||
+        (secondObjHasAction && !validModes.includes(firstArgMode)))
     ) {
       effectiveParamMapping = ["schema", "action", "checkpointMode"];
     } else if (
@@ -324,6 +331,7 @@ export function normalizeAdminCheckAndWal(
         effectiveParamMapping = ["action", "schema", "checkpointMode"];
       }
     }
+    assertNoWalPositionalOptionsConflict(args, effectiveParamMapping);
   }
   state.args = args;
   state.effectiveParamMapping = effectiveParamMapping;

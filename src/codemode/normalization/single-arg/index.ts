@@ -203,17 +203,21 @@ export function normalizeSingleArg(
     if (hasDirtyMigrationObjectKeys(groupName, arg)) {
       return arg;
     }
-    const isVacuumDumpMethod =
+    const isPreserveSnakeConflictMethod =
       methodName === "vacuumInto" ||
       methodName === "compact" ||
       methodName === "dump" ||
       methodName === "sqlDump" ||
       methodName === "exportSql" ||
-      methodName === "exportDump";
-    const normalized: Record<string, unknown> = isVacuumDumpMethod
+      methodName === "exportDump" ||
+      methodName === "reindex" ||
+      methodName === "wal" ||
+      scopedKey === "admin.reindex" ||
+      scopedKey === "admin.wal";
+    const normalized: Record<string, unknown> = isPreserveSnakeConflictMethod
       ? normalizeVacuumDumpObjectArg(arg as Record<string, unknown>)
       : {};
-    if (!isVacuumDumpMethod) {
+    if (!isPreserveSnakeConflictMethod) {
       for (const [key, value] of Object.entries(arg)) {
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
           letter.toUpperCase(),

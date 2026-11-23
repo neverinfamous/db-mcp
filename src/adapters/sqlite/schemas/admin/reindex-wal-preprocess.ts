@@ -18,7 +18,6 @@ import {
 } from "./admin-input-guards.js";
 import {
   ADMIN_SCH_KEYS,
-  ADMIN_TBL_KEYS,
   copySafePlainRecord,
   extractSafeMapRecord,
   INVALID_ADMIN_INPUT,
@@ -29,10 +28,26 @@ import {
   stripNullOptionalFields,
   unwrapScalarFieldOrRejectObject,
 } from "./backup-analyze-preprocess.js";
+import { deduplicateMatchingCodeModeStringAliases } from "./pragma-preprocess.js";
+import {
+  deduplicateNormalizedAliases,
+  mergePositionalOptsChecked,
+  normAction,
+  normMode,
+  REINDEX_MERGE_GROUPS,
+  REINDEX_TARGET_KEYS,
+  stripEnumQuotes,
+  WAL_ACTION_KEYS,
+  WAL_MERGE_GROUPS,
+  WAL_MODE_KEYS,
+} from "./reindex-wal-conflict-helpers.js";
 
-const REINDEX_TARGET_KEYS = [...ADMIN_TBL_KEYS, "collation"] as const;
-const WAL_ACTION_KEYS = ["action", "operation"] as const;
-const WAL_MODE_KEYS = ["checkpointMode", "checkpoint_mode", "mode"] as const;
+export {
+  REINDEX_CONFLICT_GROUPS,
+  stripEnumQuotes,
+  WAL_CONFLICT_GROUPS,
+} from "./reindex-wal-conflict-helpers.js";
+
 const WAL_OPTIONAL_KEYS = [
   ...ADMIN_SCH_KEYS,
   ...WAL_ACTION_KEYS,
@@ -65,12 +80,6 @@ export const WAL_ALIAS_MAP: Record<string, string> = {
   checkpoint_mode: "checkpointMode",
   operation: "action",
 };
-
-export const stripEnumQuotes = (val: string): string =>
-  val
-    .trim()
-    .replace(/^["'`[]|["'`\]]$/g, "")
-    .trim();
 
 const isScalarOrNullish = (val: unknown): boolean =>
   val === null ||
@@ -131,30 +140,6 @@ const stripNullOrUndefinedKnownKeys = (
     if (v === undefined && keys.includes(k)) {
       continue;
     }
-    Object.defineProperty(result, k, {
-      value: v,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  return result;
-};
-
-const mergeSafeRecords = (
-  base: Record<string, unknown>,
-  override: Record<string, unknown>,
-): Record<string, unknown> => {
-  const result: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(base)) {
-    Object.defineProperty(result, k, {
-      value: v,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  for (const [k, v] of Object.entries(override)) {
     Object.defineProperty(result, k, {
       value: v,
       enumerable: true,
@@ -276,22 +261,21 @@ const unwrapReindexContainer = (
     }
     const s0 = typeof first === "string" ? stripEnumQuotes(first) : "";
     const s1 = typeof second === "string" ? stripEnumQuotes(second) : "";
+    const s0IsKnownSchema = ["main", "temp"].includes(s0.toLowerCase());
     const isSchemaFirst =
       typeof first === "string" &&
       ((typeof second === "string" &&
-        ((["main", "temp"].includes(s0.toLowerCase()) &&
-          !["main", "temp"].includes(s1.toLowerCase())) ||
+        ((s0IsKnownSchema && !["main", "temp"].includes(s1.toLowerCase())) ||
           (!["main", "temp"].includes(s1.toLowerCase()) &&
             !s0.includes(".") &&
             s1.includes(".")))) ||
-        (secondOpts !== undefined &&
-          !ADMIN_SCH_KEYS.some((k) => k in secondOpts) &&
-          (["main", "temp"].includes(s0.toLowerCase()) ||
-            REINDEX_TARGET_KEYS.some((k) => k in secondOpts))));
+        (secondOpts !== undefined && s0IsKnownSchema));
 
-    return isSchemaFirst
-      ? mergeSafeRecords({ schema: first }, secondOpts ?? { target: second })
-      : mergeSafeRecords({ target: first }, secondOpts ?? { schema: second });
+    return mergePositionalOptsChecked(
+      isSchemaFirst ? { schema: first } : { target: first },
+      secondOpts ?? (isSchemaFirst ? { target: second } : { schema: second }),
+      REINDEX_MERGE_GROUPS,
+    );
   }
 
   return extractSafeAdminRecord(rawVal);
@@ -313,11 +297,20 @@ export const preprocessReindexInput = (rawVal: unknown): unknown => {
     REINDEX_TARGET_KEYS,
     ADMIN_SCH_KEYS,
   ]);
-  return stripBlankAliasGroups(
-    resolveAliasesMoved(pre, REINDEX_ALIAS_MAP),
-    [],
-    ["table_name", "index_name"],
-  );
+  const resolved = resolveAliasesMoved(pre, REINDEX_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    deduplicateMatchingCodeModeStringAliases(
+      resolved,
+      "target",
+      REINDEX_TARGET_KEYS,
+    );
+    deduplicateMatchingCodeModeStringAliases(
+      resolved,
+      "schema",
+      ADMIN_SCH_KEYS,
+    );
+  }
+  return resolved;
 };
 
 const resolveTrailingWalOpt = (
@@ -371,9 +364,10 @@ const unwrapWalContainer = (
       const thirdRec = resolveTrailingWalOpt(third, "schema");
       return thirdRec === INVALID_ADMIN_INPUT
         ? INVALID_ADMIN_INPUT
-        : mergeSafeRecords(
+        : mergePositionalOptsChecked(
             { checkpointMode: first, action: second },
             thirdRec,
+            WAL_MERGE_GROUPS,
           );
     }
 
@@ -384,7 +378,11 @@ const unwrapWalContainer = (
       const thirdRec = resolveTrailingWalOpt(third, "checkpointMode");
       return thirdRec === INVALID_ADMIN_INPUT
         ? INVALID_ADMIN_INPUT
-        : mergeSafeRecords({ schema: first, action: second }, thirdRec);
+        : mergePositionalOptsChecked(
+            { schema: first, action: second },
+            thirdRec,
+            WAL_MERGE_GROUPS,
+          );
     }
 
     if (
@@ -397,7 +395,11 @@ const unwrapWalContainer = (
       const secondRec = resolveTrailingWalOpt(second, "schema");
       return secondRec === INVALID_ADMIN_INPUT
         ? INVALID_ADMIN_INPUT
-        : mergeSafeRecords({ action: first }, secondRec);
+        : mergePositionalOptsChecked(
+            { action: first },
+            secondRec,
+            WAL_MERGE_GROUPS,
+          );
     }
 
     if (!isScalarOrNullish(second)) {
@@ -407,13 +409,21 @@ const unwrapWalContainer = (
       const secondOpts = toSafePlainRecord(second);
       return secondOpts === undefined
         ? INVALID_ADMIN_INPUT
-        : mergeSafeRecords({ action: first }, secondOpts);
+        : mergePositionalOptsChecked(
+            { action: first },
+            secondOpts,
+            WAL_MERGE_GROUPS,
+          );
     }
 
     const thirdRec = resolveTrailingWalOpt(third, "schema");
     return thirdRec === INVALID_ADMIN_INPUT
       ? INVALID_ADMIN_INPUT
-      : mergeSafeRecords({ action: first, checkpointMode: second }, thirdRec);
+      : mergePositionalOptsChecked(
+          { action: first, checkpointMode: second },
+          thirdRec,
+          WAL_MERGE_GROUPS,
+        );
   }
 
   return extractSafeAdminRecord(rawVal);
@@ -436,9 +446,25 @@ export const preprocessWalInput = (rawVal: unknown): unknown => {
     WAL_ACTION_KEYS,
     WAL_MODE_KEYS,
   ]);
-  return stripBlankAliasGroups(
-    resolveAliasesMoved(pre, WAL_ALIAS_MAP),
-    [],
-    ["checkpoint_mode"],
-  );
+  const resolved = resolveAliasesMoved(pre, WAL_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    deduplicateMatchingCodeModeStringAliases(
+      resolved,
+      "schema",
+      ADMIN_SCH_KEYS,
+    );
+    deduplicateNormalizedAliases(
+      resolved,
+      "action",
+      WAL_ACTION_KEYS,
+      normAction,
+    );
+    deduplicateNormalizedAliases(
+      resolved,
+      "checkpointMode",
+      WAL_MODE_KEYS,
+      normMode,
+    );
+  }
+  return resolved;
 };

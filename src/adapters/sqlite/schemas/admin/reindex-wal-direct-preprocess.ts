@@ -8,12 +8,15 @@
  */
 
 import { z } from "zod";
+import { isRecord } from "../../../../utils/type-guards.js";
 import { isDisallowedAdminPrimitive } from "./admin-input-guards.js";
 import {
   analyzeDirectSchemaField,
   preprocessDirectPlainAliasRecord,
 } from "./backup-analyze-direct-preprocess.js";
 import { INVALID_ADMIN_INPUT } from "./backup-analyze-preprocess.js";
+import { deduplicateMatchingDirectStringAliases } from "./pragma-direct-preprocess.js";
+import type { PragmaAliasConflictGroup } from "./pragma-preprocess.js";
 
 const REINDEX_DIRECT_TARGET_ALIAS_MAP: Record<string, string> = {
   table: "target",
@@ -52,6 +55,20 @@ const REINDEX_DIRECT_GROUPS = [
   { canonicalKey: "schema", aliasKeys: REINDEX_DIRECT_SCH_ALIASES },
 ] as const;
 
+export const REINDEX_DIRECT_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "target",
+      aliasKeys: REINDEX_DIRECT_TARGET_ALIASES,
+      label: "target",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: REINDEX_DIRECT_SCH_ALIASES,
+      label: "schema",
+    },
+  ];
+
 /** Direct MCP target field for `sqlite_reindex` (literal string, no container unwrapping). */
 export const reindexDirectTargetField = z
   .string()
@@ -69,12 +86,25 @@ export function preprocessReindexDirectInput(rawVal: unknown): unknown {
   if (isDisallowedAdminPrimitive(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
-  return preprocessDirectPlainAliasRecord(
+  const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
     REINDEX_DIRECT_KEYS,
     REINDEX_DIRECT_ALIAS_MAP,
     REINDEX_DIRECT_GROUPS,
   );
+  if (isRecord(resolved)) {
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "target",
+      REINDEX_DIRECT_TARGET_ALIASES,
+    );
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "schema",
+      REINDEX_DIRECT_SCH_ALIASES,
+    );
+  }
+  return resolved;
 }
 
 const WAL_DIRECT_SCH_ALIAS_MAP: Record<string, string> = {
@@ -105,6 +135,24 @@ const WAL_DIRECT_GROUPS = [
   { canonicalKey: "checkpointMode", aliasKeys: ["mode"] },
 ] as const;
 
+export const WAL_DIRECT_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
+  {
+    canonicalKey: "action",
+    aliasKeys: ["operation"],
+    label: "action",
+  },
+  {
+    canonicalKey: "checkpointMode",
+    aliasKeys: ["mode"],
+    label: "checkpointMode",
+  },
+  {
+    canonicalKey: "schema",
+    aliasKeys: WAL_DIRECT_SCH_ALIASES,
+    label: "schema",
+  },
+];
+
 /**
  * Direct MCP preprocessor for `sqlite_wal`:
  * Accepts clean plain objects only, rejects `undefined`/`null`/containers/
@@ -119,12 +167,20 @@ export function preprocessWalDirectInput(rawVal: unknown): unknown {
   if (rawVal === undefined) {
     return rawVal;
   }
-  return preprocessDirectPlainAliasRecord(
+  const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
     WAL_DIRECT_KEYS,
     WAL_DIRECT_ALIAS_MAP,
     WAL_DIRECT_GROUPS,
   );
+  if (isRecord(resolved)) {
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "schema",
+      WAL_DIRECT_SCH_ALIASES,
+    );
+  }
+  return resolved;
 }
 
 export { analyzeDirectSchemaField as walDirectSchemaField };

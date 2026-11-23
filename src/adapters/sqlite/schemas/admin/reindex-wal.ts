@@ -10,18 +10,23 @@ import {
 import {
   preprocessReindexDirectInput,
   preprocessWalDirectInput,
+  REINDEX_DIRECT_CONFLICT_GROUPS,
   reindexDirectTargetField,
+  WAL_DIRECT_CONFLICT_GROUPS,
   walDirectSchemaField,
 } from "./reindex-wal-direct-preprocess.js";
 import {
   preprocessReindexInput,
   preprocessWalInput,
+  REINDEX_CONFLICT_GROUPS,
   reindexSchemaField,
   reindexTargetField,
+  WAL_CONFLICT_GROUPS,
   walActionField,
   walCheckpointModeField,
   walSchemaField,
 } from "./reindex-wal-preprocess.js";
+import { rejectConflictingPragmaAliases } from "./pragma-preprocess.js";
 
 export const ReindexSchema = z
   .object({
@@ -67,7 +72,10 @@ export const ReindexDirectPostPreprocessSchema = z
     db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
     alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, REINDEX_DIRECT_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_reindex`. */
 export const ReindexValidationSchema = buildValidatedPreprocessSchema(
@@ -85,9 +93,11 @@ export const ReindexPostPreprocessSchema = z
       ),
     table: reindexTargetField.optional().describe("Alias for target"),
     tableName: reindexTargetField.optional().describe("Alias for target"),
+    table_name: reindexTargetField.optional().describe("Alias for target"),
     tbl: reindexTargetField.optional().describe("Alias for target"),
     index: reindexTargetField.optional().describe("Alias for target"),
     indexName: reindexTargetField.optional().describe("Alias for target"),
+    index_name: reindexTargetField.optional().describe("Alias for target"),
     name: reindexTargetField.optional().describe("Alias for target"),
     collation: reindexTargetField.optional().describe("Alias for target"),
     schema: reindexSchemaField
@@ -99,7 +109,10 @@ export const ReindexPostPreprocessSchema = z
     db: reindexSchemaField.optional().describe("Alias for schema"),
     alias: reindexSchemaField.optional().describe("Alias for schema"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, REINDEX_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_reindex`. */
 export const ReindexCodeModeValidationSchema = buildValidatedPreprocessSchema(
@@ -161,7 +174,10 @@ export const WalDirectPostPreprocessSchema = z
     ),
     mode: WAL_MODE_ENUM.optional().describe("Alias for checkpointMode"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, WAL_DIRECT_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_wal`. */
 export const WalValidationSchema = buildValidatedPreprocessSchema(
@@ -182,9 +198,15 @@ export const WalPostPreprocessSchema = z
       .optional()
       .default("PASSIVE")
       .describe(walCheckpointModeDesc),
+    checkpoint_mode: walCheckpointModeField
+      .optional()
+      .describe("Alias for checkpointMode"),
     mode: walCheckpointModeField.optional().describe("Alias for checkpointMode"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, WAL_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_wal`. */
 export const WalCodeModeValidationSchema = buildValidatedPreprocessSchema(

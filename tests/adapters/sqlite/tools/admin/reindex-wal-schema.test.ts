@@ -1750,3 +1750,389 @@ describe("MCP Transport End-to-End (WASM SqliteAdapter — sqlite_reindex & sqli
     }
   });
 });
+
+describe("Reindex & WAL Conflicting Aliases, Positional Overrides, and Native/WASM Parity", () => {
+  let tmpDir: string;
+  let nativeAdapter: NativeSqliteAdapter | undefined;
+  let wasmAdapter: SqliteAdapter | undefined;
+  let nativeServer: McpServer | undefined;
+  let wasmServer: McpServer | undefined;
+  let nativeClient: Client | undefined;
+  let wasmClient: Client | undefined;
+
+  const callJson = async (
+    client: Client,
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> =>
+    extractToolPayload(await client.callTool({ name, arguments: args }));
+
+  beforeEach(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-reindex-wal-conf-"));
+    const dbPath = path.join(tmpDir, "test.db");
+
+    nativeAdapter = new NativeSqliteAdapter();
+    await nativeAdapter.connect({ type: "sqlite", connectionString: dbPath });
+    await nativeAdapter.executeWriteQuery(
+      "CREATE TABLE test_orders (id INTEGER PRIMARY KEY, status TEXT)",
+    );
+    await nativeAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_status ON test_orders(status)",
+    );
+    await nativeAdapter.executeWriteQuery(
+      "CREATE TABLE test_users (id INTEGER PRIMARY KEY, email TEXT)",
+    );
+
+    wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE test_orders (id INTEGER PRIMARY KEY, status TEXT)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_status ON test_orders(status)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE test_users (id INTEGER PRIMARY KEY, email TEXT)",
+    );
+
+    const filterConfig = {
+      raw: "admin",
+      rules: [],
+      enabledGroups: new Set(["admin"] as const),
+      excludedTools: new Set<string>(),
+      includedTools: new Set<string>(),
+    };
+
+    nativeServer = new McpServer({ name: "conf-native", version: "1.0.0" });
+    applyErrorPatch(nativeServer);
+    nativeAdapter.registerTools(nativeServer, filterConfig);
+    const [nClientT, nServerT] = InMemoryTransport.createLinkedPair();
+    nativeClient = new Client({ name: "conf-native-client", version: "1.0.0" });
+    await nativeServer.connect(nServerT);
+    await nativeClient.connect(nClientT);
+
+    wasmServer = new McpServer({ name: "conf-wasm", version: "1.0.0" });
+    applyErrorPatch(wasmServer);
+    wasmAdapter.registerTools(wasmServer, filterConfig);
+    const [wClientT, wServerT] = InMemoryTransport.createLinkedPair();
+    wasmClient = new Client({ name: "conf-wasm-client", version: "1.0.0" });
+    await wasmServer.connect(wServerT);
+    await wasmClient.connect(wClientT);
+  });
+
+  afterEach(async () => {
+    clearToolScopes();
+    await nativeClient?.close();
+    await wasmClient?.close();
+    await nativeServer?.close();
+    await wasmServer?.close();
+    if (nativeAdapter?.isConnected()) {
+      await nativeAdapter.disconnect();
+    }
+    if (wasmAdapter?.isConnected()) {
+      await wasmAdapter.disconnect();
+    }
+    nativeClient = undefined;
+    wasmClient = undefined;
+    nativeServer = undefined;
+    wasmServer = undefined;
+    nativeAdapter = undefined;
+    wasmAdapter = undefined;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("rejects conflicting aliases in Direct MCP & Code Mode schemas while deduplicating equivalent aliases", () => {
+    // Matching trimmed Direct MCP aliases deduplicate cleanly
+    expect(
+      ReindexValidationSchema.parse({
+        target: "  test_orders  ",
+        table: "test_orders",
+        schema: "  main  ",
+        db: "main",
+      }),
+    ).toEqual({ target: "test_orders", schema: "main" });
+    expect(
+      WalValidationSchema.parse({
+        action: "status",
+        operation: "status",
+        schema: "  main  ",
+        database: "main",
+      }),
+    ).toEqual({
+      action: "status",
+      checkpointMode: "PASSIVE",
+      schema: "main",
+    });
+    expect(
+      WalValidationSchema.parse({
+        action: "checkpoint",
+        checkpointMode: "FULL",
+        mode: "FULL",
+      }),
+    ).toEqual({ action: "checkpoint", checkpointMode: "FULL" });
+
+    // Matching Code Mode normalized aliases deduplicate cleanly
+    expect(
+      ReindexCodeModeValidationSchema.parse({
+        target: ["test_orders"],
+        table_name: "  test_orders  ",
+        schema: new Set(["  main  "]),
+        db: "main",
+      }),
+    ).toEqual({ target: "test_orders", schema: "main" });
+    expect(
+      WalCodeModeValidationSchema.parse({
+        action: "  STATUS  ",
+        operation: '"status"',
+        schema: ["  main  "],
+        alias: "main",
+      }),
+    ).toEqual({
+      action: "status",
+      checkpointMode: "PASSIVE",
+      schema: "main",
+    });
+    expect(
+      WalCodeModeValidationSchema.parse({
+        action: "checkpoint",
+        checkpointMode: "FULL",
+        checkpoint_mode: "full",
+        mode: '"FULL"',
+      }),
+    ).toEqual({ action: "checkpoint", checkpointMode: "FULL" });
+
+    // Direct MCP rejects literal quote mismatch that Code Mode normalizes cleanly
+    expect(
+      WalValidationSchema.safeParse({
+        action: "status",
+        operation: '"status"',
+      }).success,
+    ).toBe(false);
+
+    const directReindexConflicts: Record<string, unknown>[] = [
+      { target: "test_orders", table: "test_users" },
+      { table: "test_orders", index: "idx_orders_status" },
+      { target: "test_orders", table: '""' },
+      { target: "test_orders", schema: "main", db: "temp" },
+      { target: "test_orders", database: "main", alias: "temp" },
+      { target: "test_orders", schema: "main", db: '""' },
+    ];
+    for (const bad of directReindexConflicts) {
+      expect(ReindexValidationSchema.safeParse(bad).success).toBe(false);
+      expect(ReindexCodeModeValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+    }
+
+    const directWalConflicts: Record<string, unknown>[] = [
+      { action: "status", operation: "enable" },
+      { action: "checkpoint", checkpointMode: "PASSIVE", mode: "TRUNCATE" },
+      { action: "checkpoint", checkpointMode: "PASSIVE", mode: '""' },
+      { action: "status", checkpointMode: "PASSIVE", mode: "FULL" },
+      { action: "status", schema: "main", db: "temp" },
+      { action: "status", database: "main", alias: "temp" },
+      { action: "status", schema: "main", db: '""' },
+    ];
+    for (const bad of directWalConflicts) {
+      expect(WalValidationSchema.safeParse(bad).success).toBe(false);
+      expect(WalCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+    }
+
+    // Code Mode snake_case and tuple conflicts fail cleanly
+    for (const badCmReindex of [
+      { target: "test_orders", table_name: "test_users" },
+      { target: "test_orders", index_name: "idx_orders_status" },
+      { table: "test_orders", table_name: "test_users" },
+      ["test_orders", { target: "test_users" }],
+      ["test_orders", { table: "test_users" }],
+      ["main", { schema: "temp", table: "test_orders" }],
+      ["main", { schema: "temp" }],
+      ["test_orders", { schema: "main", target: "test_users" }],
+    ]) {
+      expect(
+        ReindexCodeModeValidationSchema.safeParse(badCmReindex).success,
+      ).toBe(false);
+    }
+    for (const badCmWal of [
+      { action: "checkpoint", checkpointMode: "PASSIVE", checkpoint_mode: "TRUNCATE" },
+      { action: "checkpoint", mode: "FULL", checkpoint_mode: "TRUNCATE" },
+      ["status", { action: "enable" }],
+      ["checkpoint", { action: "status" }],
+      ["checkpoint", "FULL", { mode: "TRUNCATE" }],
+      ["FULL", "checkpoint", { checkpointMode: "PASSIVE" }],
+      ["main", "checkpoint", { schema: "temp" }],
+    ]) {
+      expect(WalCodeModeValidationSchema.safeParse(badCmWal).success).toBe(
+        false,
+      );
+    }
+
+    // Matching Code Mode tuples succeed cleanly
+    expect(
+      ReindexCodeModeValidationSchema.parse([
+        "test_orders",
+        { target: "  test_orders  " },
+      ]),
+    ).toEqual({ target: "test_orders" });
+    expect(
+      ReindexCodeModeValidationSchema.parse([
+        "main",
+        { schema: "main", table: "test_orders" },
+      ]),
+    ).toEqual({ target: "test_orders", schema: "main" });
+    expect(
+      WalCodeModeValidationSchema.parse([
+        "checkpoint",
+        "FULL",
+        { checkpoint_mode: "full", schema: "main" },
+      ]),
+    ).toEqual({
+      action: "checkpoint",
+      checkpointMode: "FULL",
+      schema: "main",
+    });
+  });
+
+  it("enforces Native & WASM MCP Direct and Code Mode parity for conflicting aliases and positional+options overrides", async () => {
+    if (!nativeClient || !wasmClient || !nativeAdapter || !wasmAdapter) {
+      throw new Error("Test fixtures not initialized");
+    }
+
+    const directReindexConflicts: Record<string, unknown>[] = [
+      { target: "test_orders", table: "test_users" },
+      { table: "test_orders", index: "idx_orders_status" },
+      { target: "test_orders", schema: "main", db: "temp" },
+      { target: "test_orders", table: '""' },
+    ];
+    const directWalConflicts: Record<string, unknown>[] = [
+      { action: "status", operation: "enable" },
+      { action: "checkpoint", checkpointMode: "PASSIVE", mode: "TRUNCATE" },
+      { action: "status", schema: "main", db: "temp" },
+      { action: "checkpoint", checkpointMode: "PASSIVE", mode: '""' },
+    ];
+
+    for (const client of [nativeClient, wasmClient]) {
+      for (const bad of directReindexConflicts) {
+        expect(await callJson(client, "sqlite_reindex", bad)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+      }
+      for (const bad of directWalConflicts) {
+        expect(await callJson(client, "sqlite_wal", bad)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+      }
+      expect(
+        await callJson(client, "sqlite_reindex", {
+          target: "  test_orders  ",
+          table: "test_orders",
+          schema: "  main  ",
+          db: "main",
+        }),
+      ).toMatchObject({ success: true, sql: 'REINDEX "main"."test_orders"' });
+      expect(
+        await callJson(client, "sqlite_wal", {
+          action: "status",
+          operation: "status",
+          schema: "  main  ",
+          db: "main",
+        }),
+      ).toMatchObject({ success: true });
+    }
+
+    for (const adapter of [nativeAdapter, wasmAdapter]) {
+      const tools = adapter.getToolDefinitions();
+      const api = createSqliteApi(tools, {
+        timestamp: new Date(),
+        requestId: "cm-parity",
+        scopes: ["read", "write", "admin"],
+      });
+      const admin = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      const reindexFn = admin["reindex"];
+      const walFn = admin["wal"];
+      if (!reindexFn || !walFn) {
+        throw new Error("Missing admin.reindex or admin.wal");
+      }
+
+      for (const badArgs of [
+        ["test_orders", { target: "test_users" }],
+        ["test_orders", { table: "test_users" }],
+        ["test_orders", { target: "test_users", schema: "main" }],
+        ["main", { schema: "temp", table: "test_orders" }],
+        ["main", "test_orders", { schema: "temp" }],
+        ["main", "test_orders", { target: "test_users" }],
+        ["main", "test_orders", { table_name: "test_users" }],
+        [{ target: "test_orders", schema: "main" }, "temp"],
+        [{ target: "test_orders", table_name: "test_users" }],
+        [{ tableName: "test_orders", table_name: "test_users" }],
+        [{ target: "test_orders", index_name: "idx_orders_status" }],
+      ]) {
+        expect(await reindexFn(...badArgs)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+      }
+
+      for (const badArgs of [
+        ["enable", { action: "status" }],
+        [{ action: "status" }, "enable"],
+        ["status", { operation: "enable" }],
+        ["main", { action: "status", schema: "temp" }],
+        ["TRUNCATE", { action: "checkpoint", mode: "PASSIVE" }],
+        ["checkpoint", "FULL", { checkpointMode: "TRUNCATE" }],
+        ["checkpoint", "FULL", { checkpoint_mode: "TRUNCATE" }],
+        ["checkpoint", "FULL", { mode: "TRUNCATE" }],
+        ["status", "main", { schema: "temp" }],
+        ["status", "main", { db: "temp" }],
+        ["PASSIVE", "main", "checkpoint", { action: "status" }],
+        [{ action: "checkpoint", checkpointMode: "PASSIVE", checkpoint_mode: "TRUNCATE" }],
+      ]) {
+        expect(await walFn(...badArgs)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+      }
+
+      // Matching Code Mode positional+options succeed cleanly
+      expect(
+        await reindexFn("main", "test_orders", {
+          db: "main",
+          table_name: "test_orders",
+        }),
+      ).toMatchObject({ success: true, sql: 'REINDEX "main"."test_orders"' });
+      expect(
+        await reindexFn("main", { schema: "main", table: "test_orders" }),
+      ).toMatchObject({ success: true, sql: 'REINDEX "main"."test_orders"' });
+      expect(
+        await walFn("main", { action: "status", schema: "main" }),
+      ).toMatchObject({ success: true });
+      expect(
+        await walFn("TRUNCATE", { action: "checkpoint", mode: "truncate" }),
+      ).toMatchObject({ success: true });
+      expect(
+        await walFn("checkpoint", "FULL", { checkpoint_mode: "full" }),
+      ).toMatchObject({ success: true });
+
+      // Readonly guard blocks conflicting wal positional+options
+      const roBindings = api.createSandboxBindings();
+      wrapReadonlyGuards(api, tools, roBindings, adapter);
+      const roWal = (
+        roBindings["admin"] as Record<
+          string,
+          (...args: unknown[]) => Promise<Record<string, unknown>>
+        >
+      )["wal"];
+      expect(await roWal?.("status", { action: "enable" })).toMatchObject({
+        success: false,
+        code: "CODEMODE_READONLY_VIOLATION",
+      });
+    }
+  });
+});
