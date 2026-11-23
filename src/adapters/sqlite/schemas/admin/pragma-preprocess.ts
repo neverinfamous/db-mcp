@@ -10,6 +10,7 @@ import {
 } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { moveCodeModeAliases } from "./backup-analyze-conflict-helpers.js";
+import { hasSparseArrayHole } from "./backup-analyze-container.js";
 import {
   hasDirtyAdminValue,
   hasForbiddenAdminOwnKeys,
@@ -150,12 +151,12 @@ export function rejectConflictingPragmaAliases(
 }
 
 const coercePragmaOptimizeMask = (rawVal: unknown): unknown => {
-  const val = unwrapAdminScalarItem(rawVal);
-  if (val === INVALID_ADMIN_INPUT) {
+  if (Array.isArray(rawVal) && hasSparseArrayHole(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
-  if (val === undefined || val === null) {
-    return undefined;
+  const val = unwrapAdminScalarItem(rawVal);
+  if (val === INVALID_ADMIN_INPUT || val === undefined || val === null) {
+    return INVALID_ADMIN_INPUT;
   }
   if (
     typeof val === "symbol" ||
@@ -187,12 +188,12 @@ const coercePragmaOptimizeMask = (rawVal: unknown): unknown => {
 };
 
 const coercePragmaValue = (rawVal: unknown): unknown => {
-  const val = unwrapAdminScalarItem(rawVal);
-  if (val === INVALID_ADMIN_INPUT) {
+  if (Array.isArray(rawVal) && hasSparseArrayHole(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
-  if (val === undefined || val === null) {
-    return undefined;
+  const val = unwrapAdminScalarItem(rawVal);
+  if (val === INVALID_ADMIN_INPUT || val === undefined || val === null) {
+    return INVALID_ADMIN_INPUT;
   }
   if (
     typeof val === "symbol" ||
@@ -222,8 +223,7 @@ export const OptionalPragmaOptimizeMask = buildValidatedPreprocessSchema(
     .max(
       2147483647,
       "Mask exceeds maximum 32-bit signed integer (2147483647)",
-    )
-    .optional(),
+    ),
   "Invalid mask: expected a non-negative 32-bit integer",
 ).optional();
 
@@ -231,7 +231,7 @@ export const OptionalPragmaOptimizeMask = buildValidatedPreprocessSchema(
 export const OptionalPragmaValue = buildValidatedPreprocessSchema(
   coercePragmaValue,
   INVALID_ADMIN_INPUT,
-  z.union([z.string(), z.number(), z.boolean()]).optional(),
+  z.union([z.string(), z.number(), z.boolean()]),
   "Invalid PRAGMA value: expected a string, number, or boolean",
 ).optional();
 

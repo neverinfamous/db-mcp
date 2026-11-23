@@ -141,10 +141,10 @@ export function normalizeAdminAnalyzeAndPragma(
   if (isAdminPragmaTableInfoMethod(methodName, scopedKey)) {
     return normalizeAdminPragmaTableInfoArgs(args);
   }
-  if (isAdminPragmaOptimizeMethod(methodName, scopedKey)) {
+  if (isAdminPragmaOptimizeMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminPragmaOptimizeArgs(args);
   }
-  if (isAdminPragmaSettingsMethod(methodName, scopedKey)) {
+  if (isAdminPragmaSettingsMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminPragmaSettingsArgs(args);
   }
   return undefined;

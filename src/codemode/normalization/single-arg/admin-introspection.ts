@@ -268,6 +268,7 @@ export function normalizeSingleArgAdminIntrospection(
     }
   }
   if (
+    isAdminScopeAllowed &&
     (methodName === "pragmaOptimize" ||
       scopedKey === "admin.pragmaOptimize") &&
     typeof arg === "string" &&

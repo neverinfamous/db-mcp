@@ -306,10 +306,11 @@ export function shouldBreakCoreJsonObjectParam(
   }
   if (key === "value") {
     if (
-      methodName === "pragmaSettings" ||
-      methodName === "pragma" ||
-      scopedKey === "admin.pragmaSettings" ||
-      scopedKey === "admin.pragma"
+      (scopedKey === undefined || scopedKey.startsWith("admin.")) &&
+      (methodName === "pragmaSettings" ||
+        methodName === "pragma" ||
+        scopedKey === "admin.pragmaSettings" ||
+        scopedKey === "admin.pragma")
     ) {
       const pragmaOptionKeys = new Set([
         "pragma",

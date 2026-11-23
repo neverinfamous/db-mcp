@@ -149,13 +149,13 @@ export function tryNormalizeAdminSingleArg(
       value: normalizeAdminIndexStatsSingleArg(arg, methodName, scopedKey),
     };
   }
-  if (isAdminPragmaOptimizeMethod(methodName, scopedKey)) {
+  if (isAdminPragmaOptimizeMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminPragmaOptimizeSingleArg(arg, methodName, scopedKey),
     };
   }
-  if (isAdminPragmaSettingsMethod(methodName, scopedKey)) {
+  if (isAdminPragmaSettingsMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminPragmaSettingsSingleArg(arg),
