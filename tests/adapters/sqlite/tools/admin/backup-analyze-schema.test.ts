@@ -607,6 +607,31 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
         expect(aCm.error.message).not.toMatch(/received symbol/i);
       }
     }
+
+    for (const badBackupReg of [
+      { targetPath: Symbol("bad") },
+      { backupPath: Symbol("bad") },
+      { targetPath: bakPath, outputPath: Symbol("bad") },
+    ]) {
+      const regParsed = BackupSchema.safeParse(badBackupReg);
+      expect(regParsed.success).toBe(false);
+      if (!regParsed.success) {
+        expect(regParsed.error.message).not.toMatch(/received symbol/i);
+      }
+    }
+
+    for (const badAnalyzeReg of [
+      { table: Symbol("bad") },
+      { tableName: Symbol("bad") },
+      { schema: Symbol("bad") },
+      { table: "orders", db: Symbol("bad") },
+    ]) {
+      const regParsed = AnalyzeSchema.safeParse(badAnalyzeReg);
+      expect(regParsed.success).toBe(false);
+      if (!regParsed.success) {
+        expect(regParsed.error.message).not.toMatch(/received symbol/i);
+      }
+    }
   });
 
   it("supports Code Mode api.admin.analyze and api.admin.backup parity", async () => {

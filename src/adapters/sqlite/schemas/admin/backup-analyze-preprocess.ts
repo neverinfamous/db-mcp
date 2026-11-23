@@ -24,9 +24,13 @@ import {
 /** Sentinel returned when preprocessing detects disallowed non-plain objects or dirty containers. */
 export const INVALID_ADMIN_INPUT = Symbol.for("db-mcp.invalid-admin-input");
 
-/** Convert JSON `null` to `undefined` for MCP registration optional fields. */
+/** Convert JSON `null` to `undefined` and shield Symbols from Zod `"received symbol"` leaks on MCP registration optional fields. */
 export const nullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
+  val === null
+    ? undefined
+    : typeof val === "symbol"
+      ? Object.freeze({})
+      : val;
 
 /** Registration field helper preserving `string` JSON Schema type & description while accepting JSON `null`. */
 export const OptionalAdminString = z.preprocess(
