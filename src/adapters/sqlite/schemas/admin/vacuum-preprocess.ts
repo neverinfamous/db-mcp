@@ -7,9 +7,11 @@ import {
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
   isDisallowedAdminPrimitive,
 } from "./admin-input-guards.js";
 import { moveCodeModeAliases } from "./backup-analyze-conflict-helpers.js";
+import { hasSparseArrayHole } from "./backup-analyze-container.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,
@@ -53,8 +55,15 @@ const VACUUM_OPTIONAL_KEYS = [
   "analyze",
 ] as const;
 
+const unwrapVacuumScalarString = (rawVal: unknown): unknown => {
+  if (isUnknownArray(rawVal) && hasSparseArrayHole(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  return unwrapScalarFieldOrRejectObject(rawVal, false);
+};
+
 export const vacuumSchemaField = buildValidatedPreprocessSchema(
-  (val) => unwrapScalarFieldOrRejectObject(val, false),
+  unwrapVacuumScalarString,
   INVALID_ADMIN_INPUT,
   z
     .string()
@@ -64,95 +73,147 @@ export const vacuumSchemaField = buildValidatedPreprocessSchema(
   "Invalid schema name: expected a non-empty string",
 );
 
-export const VacuumAnalyzeField = buildValidatedPreprocessSchema(
-  coerceOptimizeBoolean,
-  INVALID_ADMIN_INPUT,
-  z.boolean().optional().default(true),
-  "Invalid analyze value: expected a boolean",
-).default(true);
+const coerceVacuumAnalyze = (rawVal: unknown): unknown => {
+  if (isUnknownArray(rawVal) && hasSparseArrayHole(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  const coerced = coerceOptimizeBoolean(rawVal);
+  return typeof coerced === "boolean" ? coerced : INVALID_ADMIN_INPUT;
+};
 
-const isSafeScalarOrCollection = (val: unknown): boolean =>
-  typeof val !== "object" ||
-  val === null ||
-  Array.isArray(val) ||
-  isSetValue(val);
+export const VacuumAnalyzeField = buildValidatedPreprocessSchema(
+  coerceVacuumAnalyze,
+  INVALID_ADMIN_INPUT,
+  z.boolean(),
+  "Invalid analyze value: expected a boolean",
+)
+  .optional()
+  .default(true);
+
+const isStrictVacuumScalar = (val: unknown): boolean =>
+  typeof val === "string" ||
+  typeof val === "boolean" ||
+  typeof val === "number" ||
+  typeof val === "bigint";
+
+const extractSafeVacuumOptionsRecord = (
+  val: unknown,
+): Record<string, unknown> | symbol | undefined => {
+  if (isPlainZeroArgObject(val)) {
+    return copySafePlainRecord(val);
+  }
+  if (isMapValue(val)) {
+    return extractSafeMapRecord(val);
+  }
+  return undefined;
+};
+
+const mergeVacuumPositionalAndOptions = (
+  first: unknown,
+  safeSecond: Record<string, unknown>,
+): Record<string, unknown> | symbol => {
+  if (typeof coerceOptimizeBoolean(first) === "boolean") {
+    const secondAnalyze = safeSecond["analyze"];
+    if (secondAnalyze !== undefined && secondAnalyze !== null) {
+      if (coerceOptimizeBoolean(secondAnalyze) !== coerceOptimizeBoolean(first)) {
+        return INVALID_ADMIN_INPUT;
+      }
+      return { analyze: first, ...safeSecond };
+    }
+    return { ...safeSecond, analyze: first };
+  }
+
+  if (typeof first !== "string") {
+    return INVALID_ADMIN_INPUT;
+  }
+  const trimmedFirst = first.trim();
+  if (trimmedFirst === "") {
+    for (const k of ADMIN_SCH_KEYS) {
+      if (
+        Object.hasOwn(safeSecond, k) &&
+        safeSecond[k] !== undefined &&
+        safeSecond[k] !== null
+      ) {
+        return INVALID_ADMIN_INPUT;
+      }
+    }
+    return { ...safeSecond, schema: first };
+  }
+
+  const strippedSecond = stripBlankAliasGroups(safeSecond, [ADMIN_SCH_KEYS]);
+  if (!isRecord(strippedSecond)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  for (const k of ADMIN_SCH_KEYS) {
+    if (!Object.hasOwn(strippedSecond, k)) continue;
+    const rawAliasVal = strippedSecond[k];
+    if (rawAliasVal === undefined || rawAliasVal === null) continue;
+    const secondStr = unwrapAdminScalarItem(rawAliasVal);
+    if (
+      typeof secondStr !== "string" ||
+      secondStr.trim() === "" ||
+      secondStr.trim() !== trimmedFirst
+    ) {
+      return INVALID_ADMIN_INPUT;
+    }
+  }
+  return { ...strippedSecond, schema: first };
+};
 
 const unwrapVacuumContainer = (rawVal: unknown): unknown => {
   if (isMapValue(rawVal)) {
     return extractSafeMapRecord(rawVal);
   }
   if (isUnknownArray(rawVal) || isSetValue(rawVal)) {
-    if (hasExtraContainerProperties(rawVal, isUnknownArray(rawVal))) {
+    const isArr = isUnknownArray(rawVal);
+    if (
+      hasExtraContainerProperties(rawVal, isArr) ||
+      (isArr && hasSparseArrayHole(rawVal))
+    ) {
       return INVALID_ADMIN_INPUT;
     }
-    const rawList = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
-    const listVal = rawList.some((x) => x !== null && x !== undefined)
-      ? rawList.filter((x) => x !== null && x !== undefined)
-      : rawList;
-    if (listVal.length === 0) {
+    const rawList = isArr ? rawVal : Array.from(rawVal);
+    if (rawList.some((x) => x === null || x === undefined)) {
+      return INVALID_ADMIN_INPUT;
+    }
+    if (rawList.length === 0) {
       return {};
     }
-    if (listVal.length === 1) {
-      const first = listVal[0];
-      if (isPlainZeroArgObject(first)) {
-        return copySafePlainRecord(first);
+    if (rawList.length === 1) {
+      const first = rawList[0];
+      const rec = extractSafeVacuumOptionsRecord(first);
+      if (rec !== undefined) {
+        return rec;
       }
-      if (!isSafeScalarOrCollection(first)) {
+      if (!isStrictVacuumScalar(first)) {
         return INVALID_ADMIN_INPUT;
       }
       return typeof coerceOptimizeBoolean(first) === "boolean"
         ? { analyze: first }
         : { schema: first };
     }
-    if (listVal.length === 2) {
-      const [first, second] = listVal;
-      if (!isSafeScalarOrCollection(first)) {
+    if (rawList.length === 2) {
+      const [first, second] = rawList;
+      if (!isStrictVacuumScalar(first)) {
         return INVALID_ADMIN_INPUT;
       }
-      const isBoolFirst = typeof coerceOptimizeBoolean(first) === "boolean";
-      if (isPlainZeroArgObject(second)) {
-        const safeSecond = copySafePlainRecord(second);
-        if (typeof safeSecond === "symbol") {
-          return safeSecond;
+      const secondRec = extractSafeVacuumOptionsRecord(second);
+      if (secondRec !== undefined) {
+        if (typeof secondRec === "symbol") {
+          return secondRec;
         }
-        if (isBoolFirst) {
-          const secondAnalyze = safeSecond["analyze"];
-          if (secondAnalyze !== undefined && secondAnalyze !== null) {
-            if (
-              coerceOptimizeBoolean(secondAnalyze) !==
-              coerceOptimizeBoolean(first)
-            ) {
-              return INVALID_ADMIN_INPUT;
-            }
-            return { analyze: first, ...safeSecond };
-          }
-          return { ...safeSecond, analyze: first };
-        }
-        const secondSchema = safeSecond["schema"];
-        if (secondSchema !== undefined && secondSchema !== null) {
-          const firstStr = unwrapAdminScalarItem(first);
-          const secondStr = unwrapAdminScalarItem(secondSchema);
-          if (
-            typeof firstStr !== "string" ||
-            typeof secondStr !== "string" ||
-            secondStr.trim() !== firstStr.trim()
-          ) {
-            return INVALID_ADMIN_INPUT;
-          }
-          return { schema: first, ...safeSecond };
-        }
-        return { ...safeSecond, schema: first };
+        return mergeVacuumPositionalAndOptions(first, secondRec);
       }
-      if (!isSafeScalarOrCollection(second)) {
+      if (!isStrictVacuumScalar(second)) {
         return INVALID_ADMIN_INPUT;
       }
-      return isBoolFirst
+      return typeof coerceOptimizeBoolean(first) === "boolean"
         ? { analyze: first, schema: second }
         : { schema: first, analyze: second };
     }
     return INVALID_ADMIN_INPUT;
   }
-  if (!isPlainZeroArgObject(rawVal)) {
+  if (!isPlainZeroArgObject(rawVal) || hasForbiddenAdminOwnKeys(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
   return copySafePlainRecord(rawVal);
@@ -169,7 +230,10 @@ export const preprocessVacuumInput = (rawVal: unknown): unknown => {
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (hasDirtyAdminValue(rawVal, new WeakSet(), true, true)) {
+  if (
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), true, true)
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   const candidate = unwrapVacuumContainer(rawVal);

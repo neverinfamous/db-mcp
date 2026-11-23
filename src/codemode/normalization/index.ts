@@ -48,16 +48,20 @@ export function normalizeParams(
     methodName === "views" ||
     scopedKey === "schema.listViews" ||
     scopedKey === "schema.views";
+  const isAdminScope =
+    (groupName === undefined || groupName === "admin") &&
+    (scopedKey === undefined || scopedKey.startsWith("admin."));
   const isListVirtualTables =
-    methodName === "listVirtualTables" ||
-    methodName === "virtualTables" ||
-    methodName === "vtables" ||
-    methodName === "listVtables" ||
-    scopedKey === "admin.listVirtualTables" ||
-    scopedKey === "admin.tables" ||
-    scopedKey === "admin.virtualTables" ||
-    scopedKey === "admin.vtables" ||
-    scopedKey === "admin.listVtables";
+    isAdminScope &&
+    (methodName === "listVirtualTables" ||
+      methodName === "virtualTables" ||
+      methodName === "vtables" ||
+      methodName === "listVtables" ||
+      scopedKey === "admin.listVirtualTables" ||
+      scopedKey === "admin.tables" ||
+      scopedKey === "admin.virtualTables" ||
+      scopedKey === "admin.vtables" ||
+      scopedKey === "admin.listVtables");
   const preserveFilter =
     isCreateIndex ||
     isListTables ||

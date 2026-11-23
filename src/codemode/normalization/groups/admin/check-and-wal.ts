@@ -36,15 +36,15 @@ export function normalizeAdminRestore(
   state: PositionalNormalizationState,
   methodName: string,
   scopedKey: string | undefined,
-  _groupName?: string,
+  groupName?: string,
 ): Record<string, unknown> | undefined {
   const { args, effectiveParamMapping } = state;
 
-  if (isAdminVacuumMethod(methodName, scopedKey)) {
+  if (isAdminVacuumMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminVacuumArgs(args);
   }
 
-  if (isAdminRestoreMethod(methodName, scopedKey, _groupName)) {
+  if (isAdminRestoreMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminRestoreArgs(args);
   }
   state.args = args;

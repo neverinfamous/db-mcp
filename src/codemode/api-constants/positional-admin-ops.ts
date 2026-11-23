@@ -64,6 +64,8 @@ export const POSITIONAL_ADMIN_OPS: Record<string, string | string[]> = {
   "admin.virtualTables": ["pattern", "schema"],
   vtables: ["pattern", "schema"],
   "admin.vtables": ["pattern", "schema"],
+  listVtables: ["pattern", "schema"],
+  "admin.listVtables": ["pattern", "schema"],
   vacuum: ["schema", "analyze"],
   "admin.vacuum": ["schema", "analyze"],
   createSeriesTable: ["tableName", "start", "stop", "step", "columnName", "schema"],

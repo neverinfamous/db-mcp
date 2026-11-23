@@ -22,8 +22,10 @@ export function normalizeAdminVirtualTables(
   isListVirtualTables: boolean,
 ): Record<string, unknown> | undefined {
   if (
-    isListVirtualTables ||
-    isAdminListVirtualTablesMethod(methodName, scopedKey)
+    isAdminListVirtualTablesMethod(methodName, scopedKey, _groupName) ||
+    (isListVirtualTables &&
+      (_groupName === undefined || _groupName === "admin") &&
+      (scopedKey === undefined || scopedKey.startsWith("admin.")))
   ) {
     return normalizeAdminListVirtualTablesArgs(state.args);
   }

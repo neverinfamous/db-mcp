@@ -49,7 +49,10 @@ export function normalizeSingleArgAdminIntrospection(
       return { sourcePath: arr[0], allowTriggers: arr[1] };
     }
   }
-  if (methodName === "vacuum" || scopedKey === "admin.vacuum") {
+  if (
+    isAdminScopeAllowed &&
+    (methodName === "vacuum" || scopedKey === "admin.vacuum")
+  ) {
     if (Array.isArray(arg)) {
       const arr = arg as unknown[];
       if (arr.length === 0) return {};

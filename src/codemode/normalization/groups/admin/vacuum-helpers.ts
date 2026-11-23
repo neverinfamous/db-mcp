@@ -10,13 +10,16 @@ import {
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { hasExtraContainerProperties } from "../../../../utils/type-guards.js";
 import {
+  assertPositionalVsOptionsStrict,
+  isDirtyAdminArgStrict,
+  unwrapCleanSlotStrict,
+} from "./integrity-optimize-record.js";
+import {
   assertBoolMatch,
-  assertStringGroupMatch,
   assignIfUnset,
   coerceOptimizeBoolCmp,
   defineProp,
   identifiersEqual,
-  isBlankLiteral,
   isDirtyMap,
   isMapObj,
   isPlainArgRecord,
@@ -24,12 +27,14 @@ import {
   isSparseArray,
   mapToSafePlainObject,
   SCHEMA_KEYS,
-  unwrapCleanArg,
 } from "./integrity-optimize-shared.js";
 import {
-  isDirtyOrNonPlainArg,
+  assertAliasGroupsConsistent,
+  assertBlankPositionalDoesNotConflict,
   normalizePragmaObjectArg,
   partitionRecordsAndPositionals,
+  pragmaOptionValuesMatch,
+  pruneRecordBlankStringGroups,
 } from "./pragma-optimize-helpers.js";
 
 const VACUUM_STRING_CAMEL_KEYS = new Set([
@@ -69,27 +74,39 @@ const isVacuumBoolPositional = (val: unknown): boolean =>
       stripBalancedOuterQuotes(val.trim()).toLowerCase(),
     ));
 
-/** True when targeting Code Mode `admin.vacuum`. */
+/** True when targeting Code Mode `admin.vacuum` (never sibling/custom groups). */
 export function isAdminVacuumMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") return false;
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) return false;
   return methodName === "vacuum" || scopedKey === "admin.vacuum";
 }
 
 const unwrapVacuumSequence = (items: readonly unknown[]): unknown => {
+  if (
+    items.some(
+      (x) =>
+        x === undefined ||
+        x === null ||
+        Array.isArray(x) ||
+        isSetObj(x),
+    )
+  ) {
+    return { schema: items };
+  }
   if (items.length === 0) return {};
   if (items.length === 1) {
-    return items[0] === undefined
-      ? {}
-      : normalizeAdminVacuumSingleArg(items[0]);
+    return normalizeAdminVacuumSingleArg(items[0]);
   }
   return normalizeAdminVacuumArgs(items);
 };
 
 /**
  * Normalize single-argument Code Mode `admin.vacuum` calls while preserving
- * dirty/sparse containers, non-plain prototypes, Symbols, and forbidden own keys
+ * dirty/sparse/cyclic containers, non-plain prototypes, Symbols, and forbidden own keys
  * for clean schema rejection.
  */
 export function normalizeAdminVacuumSingleArg(arg: unknown): unknown {
@@ -106,7 +123,8 @@ export function normalizeAdminVacuumSingleArg(arg: unknown): unknown {
     if (
       hasExtraContainerProperties(arg, true) ||
       isSparseArray(arg) ||
-      hasForbiddenAdminOwnKeys(arg)
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true, true)
     ) {
       return { schema: arg };
     }
@@ -115,21 +133,24 @@ export function normalizeAdminVacuumSingleArg(arg: unknown): unknown {
   if (isSetObj(arg)) {
     if (
       hasExtraContainerProperties(arg, false) ||
-      hasForbiddenAdminOwnKeys(arg)
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true, true)
     ) {
       return { schema: arg };
     }
     return unwrapVacuumSequence(Array.from(arg));
   }
   if (isMapObj(arg)) {
-    if (isDirtyMap(arg)) return arg;
+    if (isDirtyMap(arg) || hasForbiddenAdminOwnKeys(arg)) return arg;
     const plainMap = mapToSafePlainObject(arg);
     return hasDirtyAdminValue(plainMap, new WeakSet(), true, true)
       ? arg
       : normalizePragmaObjectArg(plainMap, VACUUM_STRING_CAMEL_KEYS);
   }
   if (typeof arg === "object") {
-    return isPlainArgRecord(arg)
+    return isPlainArgRecord(arg) &&
+      !hasForbiddenAdminOwnKeys(arg) &&
+      !hasDirtyAdminValue(arg, new WeakSet(), true, true)
       ? normalizePragmaObjectArg(arg, VACUUM_STRING_CAMEL_KEYS)
       : arg;
   }
@@ -142,22 +163,31 @@ function mergeVacuumOptionRecords(
   const merged: Record<string, unknown> = {};
   for (const rec of records) {
     const normalized = normalizePragmaObjectArg(rec, VACUUM_STRING_CAMEL_KEYS);
+    pruneRecordBlankStringGroups(normalized, [SCHEMA_KEYS]);
     for (const [k, v] of Object.entries(normalized)) {
       if (v === undefined) continue;
-      if (!(k in merged) || merged[k] === undefined || merged[k] === null) {
+      if (
+        !Object.hasOwn(merged, k) ||
+        merged[k] === undefined ||
+        merged[k] === null
+      ) {
         defineProp(merged, k, v);
         continue;
       }
       if (v === null) continue;
       if (VACUUM_STRING_CAMEL_KEYS.has(k)) {
-        if (!isBlankLiteral(v) && !Object.is(merged[k], v)) {
-          if (isBlankLiteral(merged[k])) {
-            defineProp(merged, k, v);
-          } else {
-            throw new ValidationError(
-              `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
-            );
-          }
+        if (
+          !pragmaOptionValuesMatch(
+            k,
+            merged[k],
+            v,
+            VACUUM_STRING_CAMEL_KEYS,
+            false,
+          )
+        ) {
+          throw new ValidationError(
+            `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
+          );
         }
         continue;
       }
@@ -182,25 +212,31 @@ function mergeVacuumOptionRecords(
       }
     }
   }
+  assertAliasGroupsConsistent(
+    merged,
+    [SCHEMA_KEYS],
+    VACUUM_STRING_CAMEL_KEYS,
+    false,
+  );
   return merged;
 }
 
 /**
  * Normalize multi-argument Code Mode `sqlite.admin.vacuum(...)` calls while rejecting
- * conflicting positional/options overrides, excess positionals, dirty containers,
- * and non-plain objects.
+ * conflicting positional/options overrides, blank overrides, excess positionals,
+ * dirty containers, and non-plain objects.
  */
 export function normalizeAdminVacuumArgs(
   rawArgs: readonly unknown[],
 ): Record<string, unknown> {
   for (const raw of rawArgs) {
-    if (isDirtyOrNonPlainArg(raw)) {
+    if (isDirtyAdminArgStrict(raw)) {
       return { schema: raw };
     }
   }
-  const unwrapped = rawArgs.map(unwrapCleanArg);
+  const unwrapped = rawArgs.map(unwrapCleanSlotStrict);
   for (const item of unwrapped) {
-    if (isDirtyOrNonPlainArg(item)) {
+    if (isDirtyAdminArgStrict(item)) {
       return { schema: item };
     }
   }
@@ -250,16 +286,22 @@ export function normalizeAdminVacuumArgs(
   const posSchema = schemaPositionals[0];
   const posAnalyze = boolPositionals[0];
 
-  assertStringGroupMatch(
+  assertPositionalVsOptionsStrict(
     "schema",
     posSchema,
     mergedOpts,
     SCHEMA_KEYS,
     identifiersEqual,
   );
+  assertBlankPositionalDoesNotConflict(
+    "schema",
+    posSchema,
+    mergedOpts,
+    SCHEMA_KEYS,
+  );
   assertBoolMatch("analyze", posAnalyze, mergedOpts);
 
-  assignIfUnset(mergedOpts, "schema", posSchema, true);
+  assignIfUnset(mergedOpts, "schema", posSchema, false);
   if (
     posAnalyze !== undefined &&
     (mergedOpts["analyze"] === undefined || mergedOpts["analyze"] === null)

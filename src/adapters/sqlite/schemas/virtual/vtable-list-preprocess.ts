@@ -7,9 +7,11 @@ import {
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
   isDisallowedAdminPrimitive,
 } from "../admin/admin-input-guards.js";
 import { moveCodeModeAliases } from "../admin/backup-analyze-conflict-helpers.js";
+import { hasSparseArrayHole } from "../admin/backup-analyze-container.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,
@@ -93,15 +95,22 @@ const LIST_VTABLE_ALIAS_MAP = {
   alias: "schema",
 } as const;
 
+const unwrapVtableScalarString = (rawVal: unknown): unknown => {
+  if (isUnknownArray(rawVal) && hasSparseArrayHole(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  return unwrapScalarFieldOrRejectObject(rawVal, false);
+};
+
 export const listVtablePatternField = buildValidatedPreprocessSchema(
-  (val) => unwrapScalarFieldOrRejectObject(val, false),
+  unwrapVtableScalarString,
   INVALID_ADMIN_INPUT,
   z.string().max(1000, "Pattern is too long"),
   "Invalid pattern: expected a string",
 ).optional();
 
 export const listVtableValidatedSchemaField = buildValidatedPreprocessSchema(
-  (val) => unwrapScalarFieldOrRejectObject(val, false),
+  unwrapVtableScalarString,
   INVALID_ADMIN_INPUT,
   z
     .string()
@@ -116,110 +125,162 @@ const cleanVtableStr = (val: unknown): string =>
     ? val.trim().replace(/^["'`[]|["'`\]]$/g, "").trim().toLowerCase()
     : "";
 
-const isSafeScalarOrCollection = (val: unknown): boolean =>
-  typeof val !== "object" ||
-  val === null ||
-  Array.isArray(val) ||
-  isSetValue(val);
+const extractSafeVtableOptionsRecord = (
+  val: unknown,
+): Record<string, unknown> | symbol | undefined => {
+  if (isPlainZeroArgObject(val)) {
+    return copySafePlainRecord(val);
+  }
+  if (isMapValue(val)) {
+    return extractSafeMapRecord(val);
+  }
+  return undefined;
+};
+
+const checkTargetGroupVsPositional = (
+  strippedSecond: Record<string, unknown>,
+  targetGroup: readonly string[],
+  first: string,
+  trimCompare: boolean,
+): boolean => {
+  const firstCmp = trimCompare ? first.trim() : first;
+  for (const k of targetGroup) {
+    if (!Object.hasOwn(strippedSecond, k)) continue;
+    const rawAliasVal = strippedSecond[k];
+    if (rawAliasVal === undefined || rawAliasVal === null) continue;
+    const secondVal = unwrapAdminScalarItem(rawAliasVal);
+    if (typeof secondVal !== "string" || secondVal.trim() === "") {
+      return false;
+    }
+    const secondCmp = trimCompare ? secondVal.trim() : secondVal;
+    if (secondCmp !== firstCmp) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const mergeListVtablePositionalAndOptions = (
+  first: string,
+  safeSecond: Record<string, unknown>,
+): Record<string, unknown> | symbol => {
+  const firstClean = cleanVtableStr(first);
+  const firstIsKnownSchema =
+    !first.includes("%") &&
+    !first.includes("*") &&
+    (firstClean === "main" || firstClean === "temp");
+
+  const strippedSecond = stripBlankAliasGroups(safeSecond, [
+    LIST_VTABLE_PATTERN_KEYS,
+    ADMIN_SCH_KEYS,
+  ]);
+  if (!isRecord(strippedSecond)) {
+    return INVALID_ADMIN_INPUT;
+  }
+
+  if (firstIsKnownSchema) {
+    if (!checkTargetGroupVsPositional(strippedSecond, ADMIN_SCH_KEYS, first, true)) {
+      return INVALID_ADMIN_INPUT;
+    }
+    return { ...strippedSecond, schema: first };
+  }
+
+  if (first.trim() === "") {
+    for (const k of LIST_VTABLE_PATTERN_KEYS) {
+      if (
+        Object.hasOwn(safeSecond, k) &&
+        safeSecond[k] !== undefined &&
+        safeSecond[k] !== null
+      ) {
+        return INVALID_ADMIN_INPUT;
+      }
+    }
+  } else if (
+    !checkTargetGroupVsPositional(
+      strippedSecond,
+      LIST_VTABLE_PATTERN_KEYS,
+      first,
+      false,
+    )
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
+
+  for (const k of ADMIN_SCH_KEYS) {
+    if (!Object.hasOwn(strippedSecond, k)) continue;
+    const rawSch = strippedSecond[k];
+    if (rawSch === undefined || rawSch === null) continue;
+    const unwrappedSch = unwrapAdminScalarItem(rawSch);
+    if (typeof unwrappedSch === "string" && unwrappedSch.trim() === "") {
+      return INVALID_ADMIN_INPUT;
+    }
+  }
+  return { ...strippedSecond, pattern: first };
+};
 
 const unwrapListVtableContainer = (rawVal: unknown): unknown => {
   if (isMapValue(rawVal)) {
     return extractSafeMapRecord(rawVal);
   }
   if (isUnknownArray(rawVal) || isSetValue(rawVal)) {
-    if (hasExtraContainerProperties(rawVal, isUnknownArray(rawVal))) {
+    const isArr = isUnknownArray(rawVal);
+    if (
+      hasExtraContainerProperties(rawVal, isArr) ||
+      (isArr && hasSparseArrayHole(rawVal))
+    ) {
       return INVALID_ADMIN_INPUT;
     }
-    const rawList = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
-    const listVal = rawList.some((x) => x !== null && x !== undefined)
-      ? rawList.filter((x) => x !== null && x !== undefined)
-      : rawList;
-    if (listVal.length === 0) {
+    const rawList = isArr ? rawVal : Array.from(rawVal);
+    if (rawList.some((x) => x === null || x === undefined)) {
+      return INVALID_ADMIN_INPUT;
+    }
+    if (rawList.length === 0) {
       return {};
     }
-    if (listVal.length === 1) {
-      const first = listVal[0];
-      if (isPlainZeroArgObject(first)) {
-        return copySafePlainRecord(first);
+    if (rawList.length === 1) {
+      const first = rawList[0];
+      const rec = extractSafeVtableOptionsRecord(first);
+      if (rec !== undefined) {
+        return rec;
       }
-      if (!isSafeScalarOrCollection(first)) {
+      if (typeof first !== "string") {
         return INVALID_ADMIN_INPUT;
       }
-      if (
-        typeof first === "string" &&
-        ["main", "temp"].includes(cleanVtableStr(first))
-      ) {
+      if (["main", "temp"].includes(cleanVtableStr(first))) {
         return { schema: first };
       }
       return { pattern: first };
     }
-    if (listVal.length === 2) {
-      const [first, second] = listVal;
-      if (!isSafeScalarOrCollection(first)) {
+    if (rawList.length === 2) {
+      const [first, second] = rawList;
+      if (typeof first !== "string") {
         return INVALID_ADMIN_INPUT;
       }
-      if (isPlainZeroArgObject(second)) {
-        const safeSecond = copySafePlainRecord(second);
-        if (typeof safeSecond === "symbol") {
-          return safeSecond;
+      const secondRec = extractSafeVtableOptionsRecord(second);
+      if (secondRec !== undefined) {
+        if (typeof secondRec === "symbol") {
+          return secondRec;
         }
-        const canonFirst = unwrapAdminScalarItem(first);
-        const firstClean = cleanVtableStr(canonFirst);
-        const firstIsKnownSchema =
-          typeof canonFirst === "string" &&
-          !canonFirst.includes("%") &&
-          !canonFirst.includes("*") &&
-          (firstClean === "main" || firstClean === "temp");
-
-        if (firstIsKnownSchema) {
-          const secondSchema = safeSecond["schema"];
-          if (secondSchema !== undefined && secondSchema !== null) {
-            const canonSecondSchema = unwrapAdminScalarItem(secondSchema);
-            if (
-              typeof canonSecondSchema !== "string" ||
-              canonSecondSchema.trim() !== canonFirst.trim()
-            ) {
-              return INVALID_ADMIN_INPUT;
-            }
-            return { schema: first, ...safeSecond };
-          }
-          return { ...safeSecond, schema: first };
-        }
-
-        const secondPat = safeSecond["pattern"];
-        if (secondPat !== undefined && secondPat !== null) {
-          const canonSecond = unwrapAdminScalarItem(secondPat);
-          if (
-            typeof canonFirst !== "string" ||
-            typeof canonSecond !== "string" ||
-            canonSecond !== canonFirst
-          ) {
-            return INVALID_ADMIN_INPUT;
-          }
-          return { pattern: first, ...safeSecond };
-        }
-        return { ...safeSecond, pattern: first };
+        return mergeListVtablePositionalAndOptions(first, secondRec);
       }
-      if (!isSafeScalarOrCollection(second)) {
+      if (typeof second !== "string") {
         return INVALID_ADMIN_INPUT;
       }
       const s0 = cleanVtableStr(first);
       const s1 = cleanVtableStr(second);
       const isSchemaFirst =
-        typeof first === "string" &&
-        typeof second === "string" &&
-        (((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
-          (!first.includes("%") &&
-            !first.includes("*") &&
-            (second.includes("%") || second.includes("*"))) ||
-          (!s0.includes(".") && s1.includes(".")));
+        ((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
+        (!first.includes("%") &&
+          !first.includes("*") &&
+          (second.includes("%") || second.includes("*"))) ||
+        (!s0.includes(".") && s1.includes("."));
       return isSchemaFirst
         ? { schema: first, pattern: second }
         : { pattern: first, schema: second };
     }
     return INVALID_ADMIN_INPUT;
   }
-  if (!isPlainZeroArgObject(rawVal)) {
+  if (!isPlainZeroArgObject(rawVal) || hasForbiddenAdminOwnKeys(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
   return copySafePlainRecord(rawVal);
@@ -254,7 +315,10 @@ export const preprocessListVirtualTablesInput = (rawVal: unknown): unknown => {
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (hasDirtyAdminValue(rawVal, new WeakSet(), true, false)) {
+  if (
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), true, false)
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   const candidate = unwrapListVtableContainer(rawVal);

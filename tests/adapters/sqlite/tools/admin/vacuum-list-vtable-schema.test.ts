@@ -292,14 +292,14 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       VacuumCodeModeValidationSchema.parse({ database: "main", schema: "" }),
     ).toEqual({ schema: "main", analyze: true });
     expect(
-      VacuumCodeModeValidationSchema.parse([null, "main"]),
-    ).toEqual({ schema: "main", analyze: true });
+      VacuumCodeModeValidationSchema.safeParse([null, "main"]).success,
+    ).toBe(false);
     expect(
-      VacuumCodeModeValidationSchema.parse([undefined, false]),
-    ).toEqual({ analyze: false });
+      VacuumCodeModeValidationSchema.safeParse([undefined, false]).success,
+    ).toBe(false);
     expect(
-      VacuumCodeModeValidationSchema.parse([null, null]),
-    ).toEqual({ analyze: true });
+      VacuumCodeModeValidationSchema.safeParse([null, null]).success,
+    ).toBe(false);
 
     const codeModeOnlyInputs: unknown[] = [
       [],
@@ -519,8 +519,9 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       }),
     ).toEqual({ pattern: "test_%" });
     expect(
-      ListVirtualTablesCodeModeValidationSchema.parse([null, "test_%"]),
-    ).toEqual({ pattern: "test_%" });
+      ListVirtualTablesCodeModeValidationSchema.safeParse([null, "test_%"])
+        .success,
+    ).toBe(false);
     expect(
       ListVirtualTablesCodeModeValidationSchema.parse([
         "main",

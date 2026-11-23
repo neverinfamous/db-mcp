@@ -173,13 +173,13 @@ export function tryNormalizeAdminSingleArg(
       value: normalizeAdminDbstatSingleArg(arg),
     };
   }
-  if (isAdminVacuumMethod(methodName, scopedKey)) {
+  if (isAdminVacuumMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminVacuumSingleArg(arg),
     };
   }
-  if (isAdminListVirtualTablesMethod(methodName, scopedKey)) {
+  if (isAdminListVirtualTablesMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminListVirtualTablesSingleArg(arg),
