@@ -29,10 +29,10 @@ export function normalizeAdminVirtualTables(
   ) {
     return normalizeAdminListVirtualTablesArgs(state.args);
   }
-  if (isAdminVirtualTableInfoMethod(methodName, scopedKey)) {
+  if (isAdminVirtualTableInfoMethod(methodName, scopedKey, _groupName)) {
     return normalizeAdminVirtualTableInfoArgs(state.args);
   }
-  if (isAdminDropVirtualTableMethod(methodName, scopedKey)) {
+  if (isAdminDropVirtualTableMethod(methodName, scopedKey, _groupName)) {
     return normalizeAdminDropVirtualTableArgs(state.args);
   }
   return undefined;

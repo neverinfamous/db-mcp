@@ -12,15 +12,20 @@ import {
   VTABLE_DROP_IF_EXISTS_KEYS,
   VTABLE_INFO_TABLE_KEYS,
 } from "../../../../adapters/sqlite/schemas/virtual/vtable-info-drop-container.js";
+import { mergeVtableOptionRecordsChecked } from "../../../../adapters/sqlite/schemas/virtual/vtable-info-drop-record.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { hasExtraContainerProperties } from "../../../../utils/type-guards.js";
 import {
-  assertStringGroupMatch,
+  assertPositionalVsOptionsStrict,
+  isDirtyAdminArgStrict,
+  isUnquotedBlankScalar,
+  unwrapCleanSlotStrict,
+} from "./integrity-optimize-record.js";
+import {
   assignIfUnset,
   coerceOptimizeBoolCmp,
   defineProp,
   identifiersEqual,
-  isBlankLiteral,
   isDirtyMap,
   isMapObj,
   isPlainArgRecord,
@@ -32,9 +37,8 @@ import {
   valuesTrimEqual,
 } from "./integrity-optimize-shared.js";
 import {
+  assertBlankPositionalDoesNotConflict,
   hasPopulatedKey,
-  isDirtyOrNonPlainArg,
-  mergePragmaOptionRecords,
   normalizePragmaObjectArg,
   partitionRecordsAndPositionals,
 } from "./pragma-optimize-helpers.js";
@@ -56,11 +60,14 @@ const VTABLE_STRING_CAMEL_KEYS = new Set([
   "alias",
 ]);
 
-/** True when targeting Code Mode `admin.virtualTableInfo` or `admin.vtableInfo`. */
+/** True when targeting Code Mode `admin.virtualTableInfo` or `admin.vtableInfo` (never sibling groups). */
 export function isAdminVirtualTableInfoMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") return false;
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) return false;
   return (
     methodName === "virtualTableInfo" ||
     methodName === "vtableInfo" ||
@@ -69,11 +76,14 @@ export function isAdminVirtualTableInfoMethod(
   );
 }
 
-/** True when targeting Code Mode `admin.dropVirtualTable` or `admin.dropVtable`. */
+/** True when targeting Code Mode `admin.dropVirtualTable` or `admin.dropVtable` (never sibling groups). */
 export function isAdminDropVirtualTableMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") return false;
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) return false;
   return (
     methodName === "dropVirtualTable" ||
     methodName === "dropVtable" ||
@@ -82,35 +92,23 @@ export function isAdminDropVirtualTableMethod(
   );
 }
 
-const unwrapNonNullishCleanArg = (arg: unknown): unknown => {
-  if (typeof arg !== "object" || arg === null) return arg;
-  if (isSetObj(arg)) {
-    const items = Array.from(arg);
-    return items.length === 1 && items[0] !== undefined && items[0] !== null
-      ? items[0]
-      : arg;
-  }
-  if (Array.isArray(arg)) {
-    return arg.length === 1 && arg[0] !== undefined && arg[0] !== null
-      ? (arg as unknown[])[0]
-      : arg;
-  }
-  if (isMapObj(arg)) {
-    return mapToSafePlainObject(arg);
-  }
-  return arg;
-};
-
 const normalizeSingleVtableSequence = (
   items: readonly unknown[],
+  rawContainer: unknown,
   isDrop: boolean,
 ): unknown => {
   if (items.length === 0) return {};
+  if (items.some((x) => x === undefined || x === null)) {
+    return { tableName: rawContainer };
+  }
   if (items.length === 1) {
-    if (items[0] === undefined) return {};
+    const first: unknown = items[0];
+    if (Array.isArray(first) || isSetObj(first)) {
+      return { tableName: rawContainer };
+    }
     return isDrop
-      ? normalizeAdminDropVirtualTableSingleArg(items[0])
-      : normalizeAdminVirtualTableInfoSingleArg(items[0]);
+      ? normalizeAdminDropVirtualTableSingleArg(first)
+      : normalizeAdminVirtualTableInfoSingleArg(first);
   }
   return isDrop
     ? normalizeAdminDropVirtualTableArgs(items)
@@ -133,25 +131,33 @@ const normalizeSingleVtableInput = (arg: unknown, isDrop: boolean): unknown => {
     if (
       hasExtraContainerProperties(arg, true) ||
       isSparseArray(arg) ||
-      hasForbiddenAdminOwnKeys(arg)
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true)
     ) {
       return { tableName: arg };
     }
-    return normalizeSingleVtableSequence(arg, isDrop);
+    return normalizeSingleVtableSequence(arg, arg, isDrop);
   }
   if (isSetObj(arg)) {
     if (
       hasExtraContainerProperties(arg, false) ||
-      hasForbiddenAdminOwnKeys(arg)
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true)
     ) {
       return { tableName: arg };
     }
-    return normalizeSingleVtableSequence(Array.from(arg), isDrop);
+    return normalizeSingleVtableSequence(Array.from(arg), arg, isDrop);
   }
   if (isMapObj(arg)) {
-    if (isDirtyMap(arg)) return arg;
+    if (
+      isDirtyMap(arg) ||
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true)
+    ) {
+      return arg;
+    }
     const plainMap = mapToSafePlainObject(arg);
-    return hasDirtyAdminValue(plainMap, new WeakSet(), true, isDrop)
+    return hasDirtyAdminValue(plainMap, new WeakSet(), true)
       ? arg
       : normalizePragmaObjectArg(plainMap, VTABLE_STRING_CAMEL_KEYS);
   }
@@ -187,13 +193,13 @@ const prepareMultiVtableArgs = (
   | { earlyReturn: Record<string, unknown> }
   | { records: Record<string, unknown>[]; positionals: unknown[] } => {
   for (const raw of rawArgs) {
-    if (isDirtyOrNonPlainArg(raw)) {
+    if (isDirtyAdminArgStrict(raw)) {
       return { earlyReturn: { tableName: raw } };
     }
   }
-  const unwrapped = rawArgs.map(unwrapNonNullishCleanArg);
+  const unwrapped = rawArgs.map(unwrapCleanSlotStrict);
   for (const item of unwrapped) {
-    if (isDirtyOrNonPlainArg(item)) {
+    if (isDirtyAdminArgStrict(item)) {
       return { earlyReturn: { tableName: item } };
     }
   }
@@ -202,6 +208,21 @@ const prepareMultiVtableArgs = (
     return { earlyReturn: {} };
   }
   return partitionRecordsAndPositionals(definedArgs);
+};
+
+const mergeVtableOptionRecords = (
+  records: readonly Record<string, unknown>[],
+  isDrop: boolean,
+): Record<string, unknown> => {
+  const res = mergeVtableOptionRecordsChecked(
+    records,
+    isDrop,
+    coerceOptimizeBoolCmp,
+  );
+  if (!res.ok) {
+    throw new ValidationError(res.reason);
+  }
+  return res.record;
 };
 
 const assertDropIfExistsMatch = (
@@ -236,55 +257,64 @@ const assertDropIfExistsMatch = (
 const applyVtableStringPositionals = (
   mergedOpts: Record<string, unknown>,
   stringPositionals: readonly string[],
+  hasAnyPositionals: boolean,
 ): void => {
   const { posTarget: posTable, posSchema } =
     resolveTargetSchemaPositionals(stringPositionals);
 
-  assertStringGroupMatch(
+  assertPositionalVsOptionsStrict(
     "tableName",
     posTable,
     mergedOpts,
     VTABLE_TABLE_KEYS_SET,
     valuesTrimEqual,
   );
-  assertStringGroupMatch(
+  assertBlankPositionalDoesNotConflict(
+    "tableName",
+    posTable,
+    mergedOpts,
+    VTABLE_TABLE_KEYS_SET,
+  );
+  assertPositionalVsOptionsStrict(
     "schema",
     posSchema,
     mergedOpts,
     SCHEMA_KEYS,
     identifiersEqual,
   );
+  assertBlankPositionalDoesNotConflict(
+    "schema",
+    posSchema,
+    mergedOpts,
+    SCHEMA_KEYS,
+  );
+  if (hasAnyPositionals) {
+    for (const k of SCHEMA_KEYS) {
+      if (!Object.hasOwn(mergedOpts, k)) continue;
+      const v = mergedOpts[k];
+      if (v !== undefined && v !== null && isUnquotedBlankScalar(v)) {
+        throw new ValidationError(
+          "Conflicting positional and options 'schema' values: specify only one schema or ensure they match",
+        );
+      }
+    }
+  }
 
-  if (
-    posTable !== undefined &&
-    !hasPopulatedKey(mergedOpts, VTABLE_TABLE_KEYS_SET, false) &&
-    (!isBlankLiteral(posTable) || !("tableName" in mergedOpts))
-  ) {
-    assignIfUnset(mergedOpts, "tableName", posTable, true);
-  }
-  if (
-    posSchema !== undefined &&
-    !hasPopulatedKey(mergedOpts, SCHEMA_KEYS, false)
-  ) {
-    assignIfUnset(mergedOpts, "schema", posSchema, true);
-  }
+  assignIfUnset(mergedOpts, "tableName", posTable, false);
+  assignIfUnset(mergedOpts, "schema", posSchema, false);
 };
 
 /**
  * Normalize multi-argument Code Mode `sqlite.admin.virtualTableInfo(...)` / `vtableInfo(...)`
  * calls while gating `(str, opts)` schema-first to `main`/`temp`, rejecting conflicting
- * positional/options overrides, `snake_case` collisions, dirty containers, and non-plain objects.
+ * positional/options overrides, blank overrides, `snake_case` collisions, dirty containers, and non-plain objects.
  */
 export function normalizeAdminVirtualTableInfoArgs(
   rawArgs: readonly unknown[],
 ): Record<string, unknown> {
   const prep = prepareMultiVtableArgs(rawArgs);
   if ("earlyReturn" in prep) return prep.earlyReturn;
-  const mergedOpts = mergePragmaOptionRecords(
-    prep.records,
-    VTABLE_STRING_CAMEL_KEYS,
-    false,
-  );
+  const mergedOpts = mergeVtableOptionRecords(prep.records, false);
   if (prep.positionals.length > 2) {
     throw new ValidationError(
       "Too many positional arguments for method: virtualTableInfo. Expected at most 'tableName' and 'schema' plus an optional options object.",
@@ -295,25 +325,25 @@ export function normalizeAdminVirtualTableInfoArgs(
       return { ...mergedOpts, tableName: pos };
     }
   }
-  applyVtableStringPositionals(mergedOpts, prep.positionals as string[]);
+  applyVtableStringPositionals(
+    mergedOpts,
+    prep.positionals as string[],
+    prep.positionals.length > 0,
+  );
   return mergedOpts;
 }
 
 /**
  * Normalize multi-argument Code Mode `sqlite.admin.dropVirtualTable(...)` / `dropVtable(...)`
  * calls while gating `(str, opts)` schema-first to `main`/`temp`, rejecting conflicting
- * positional/options overrides, `snake_case` collisions, dirty containers, and non-plain objects.
+ * positional/options overrides, blank overrides, `snake_case` collisions, dirty containers, and non-plain objects.
  */
 export function normalizeAdminDropVirtualTableArgs(
   rawArgs: readonly unknown[],
 ): Record<string, unknown> {
   const prep = prepareMultiVtableArgs(rawArgs);
   if ("earlyReturn" in prep) return prep.earlyReturn;
-  const mergedOpts = mergePragmaOptionRecords(
-    prep.records,
-    VTABLE_STRING_CAMEL_KEYS,
-    false,
-  );
+  const mergedOpts = mergeVtableOptionRecords(prep.records, true);
   if (prep.positionals.length > 3) {
     throw new ValidationError(
       "Too many positional arguments for method: dropVirtualTable. Expected at most 'tableName', 'schema', and 'ifExists' plus an optional options object.",
@@ -348,7 +378,11 @@ export function normalizeAdminDropVirtualTableArgs(
   }
 
   const posIfExists = split.boolPositionals[0];
-  applyVtableStringPositionals(mergedOpts, split.stringPositionals);
+  applyVtableStringPositionals(
+    mergedOpts,
+    split.stringPositionals,
+    prep.positionals.length > 0,
+  );
   assertDropIfExistsMatch(posIfExists, mergedOpts);
 
   if (

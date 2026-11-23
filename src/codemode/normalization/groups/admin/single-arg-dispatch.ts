@@ -197,13 +197,13 @@ export function tryNormalizeAdminSingleArg(
       value: normalizeAdminAnalyzeCsvSingleArg(arg),
     };
   }
-  if (isAdminVirtualTableInfoMethod(methodName, scopedKey)) {
+  if (isAdminVirtualTableInfoMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminVirtualTableInfoSingleArg(arg),
     };
   }
-  if (isAdminDropVirtualTableMethod(methodName, scopedKey)) {
+  if (isAdminDropVirtualTableMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminDropVirtualTableSingleArg(arg),

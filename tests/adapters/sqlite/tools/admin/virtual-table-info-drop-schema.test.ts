@@ -326,12 +326,12 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
       ),
     ).toEqual({ schema: "main", tableName: "fts_v" });
     expect(
-      VirtualTableInfoCodeModeValidationSchema.parse([
+      VirtualTableInfoCodeModeValidationSchema.safeParse([
         undefined,
         "main",
         { tableName: "fts_v" },
-      ]),
-    ).toEqual({ tableName: "fts_v", schema: "main" });
+      ]).success,
+    ).toBe(false);
     expect(
       VirtualTableInfoCodeModeValidationSchema.parse([
         { tableName: "fts_v" },

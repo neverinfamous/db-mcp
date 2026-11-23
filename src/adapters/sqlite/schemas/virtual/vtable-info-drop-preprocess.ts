@@ -12,11 +12,14 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
   hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
   isDisallowedAdminPrimitive,
 } from "../admin/admin-input-guards.js";
+import { hasSparseArrayHole } from "../admin/backup-analyze-container.js";
 import {
   ADMIN_SCH_KEYS,
   INVALID_ADMIN_INPUT,
+  isUnknownArray,
   stripBlankAliasGroups,
   unwrapAdminScalarItem,
   unwrapScalarFieldOrRejectObject,
@@ -93,9 +96,23 @@ const VTABLE_DROP_ALIAS_MAP: Record<string, string> = {
   ignore_missing: "ifExists",
 };
 
-/** Validated required virtual table name field preserving quoted identifiers while rejecting objects/dirty containers. */
+const unwrapVtableTableScalar = (rawVal: unknown): unknown => {
+  if (isUnknownArray(rawVal) && hasSparseArrayHole(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  if (
+    typeof rawVal === "object" &&
+    rawVal !== null &&
+    hasForbiddenAdminOwnKeys(rawVal)
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
+  return unwrapScalarFieldOrRejectObject(rawVal, false);
+};
+
+/** Validated required virtual table name field preserving quoted identifiers while rejecting objects/dirty/sparse/nested containers. */
 export const vtableInfoDropTableField = buildValidatedPreprocessSchema(
-  (val) => unwrapScalarFieldOrRejectObject(val, false),
+  unwrapVtableTableScalar,
   INVALID_ADMIN_INPUT,
   z
     .string()
@@ -106,19 +123,28 @@ export const vtableInfoDropTableField = buildValidatedPreprocessSchema(
 );
 
 const coerceDropBooleanField = (rawVal: unknown): unknown => {
+  if (isUnknownArray(rawVal) && hasSparseArrayHole(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  if (
+    typeof rawVal === "object" &&
+    rawVal !== null &&
+    hasForbiddenAdminOwnKeys(rawVal)
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
   const unwrapped = unwrapAdminScalarItem(rawVal);
   if (
     unwrapped === INVALID_ADMIN_INPUT ||
     unwrapped === undefined ||
-    unwrapped === null
+    unwrapped === null ||
+    typeof unwrapped === "symbol" ||
+    typeof unwrapped === "function" ||
+    (typeof unwrapped === "object" && unwrapped !== null)
   ) {
     return INVALID_ADMIN_INPUT;
   }
-  const coerced = coerceOptimizeBoolean(unwrapped);
-  if (typeof coerced === "object" && coerced !== null) {
-    return INVALID_ADMIN_INPUT;
-  }
-  return coerced;
+  return coerceOptimizeBoolean(unwrapped);
 };
 
 /** Handler-side optional `ifExists` flag with false default; keeps blank, nullish, and empty containers invalid. */
@@ -177,7 +203,10 @@ const normalizeVtableRecord = (
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (hasDirtyAdminValue(rawVal, new WeakSet(), true, allowBigInt)) {
+  if (
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), true, allowBigInt)
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   const candidate = unwrapContainer(rawVal);

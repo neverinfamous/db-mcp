@@ -6,11 +6,12 @@
  * conflict detection so `vtable-info-drop-preprocess.ts` stays concise.
  */
 
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
 } from "../../../../utils/type-guards.js";
+import { hasForbiddenAdminOwnKeys } from "../admin/admin-input-guards.js";
+import { hasSparseArrayHole } from "../admin/backup-analyze-container.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,
@@ -21,6 +22,21 @@ import {
   isUnknownArray,
   unwrapAdminScalarItem,
 } from "../admin/backup-analyze-preprocess.js";
+import {
+  isUnquotedBlankVtableVal,
+  mergeVtableOptionRecordsChecked,
+  trimStringsEqual,
+  VTABLE_DROP_IF_EXISTS_ALIASES,
+  VTABLE_DROP_IF_EXISTS_KEYS,
+  VTABLE_INFO_TABLE_KEYS,
+  vtableSchemaIdsEqual,
+} from "./vtable-info-drop-record.js";
+
+export {
+  VTABLE_DROP_IF_EXISTS_ALIASES,
+  VTABLE_DROP_IF_EXISTS_KEYS,
+  VTABLE_INFO_TABLE_KEYS,
+};
 
 const VTABLE_BOOL_KEYWORDS = new Set([
   "true",
@@ -31,37 +47,6 @@ const VTABLE_BOOL_KEYWORDS = new Set([
   "no",
   "on",
   "off",
-]);
-
-/** Canonical + alias string keys representing the virtual table name. */
-export const VTABLE_INFO_TABLE_KEYS = [
-  "tableName",
-  "table_name",
-  "table",
-  "tbl",
-  "name",
-  "vtable",
-  "virtualTable",
-  "virtual_table",
-  "target",
-] as const;
-
-/** Canonical + alias boolean keys representing `ifExists`. */
-export const VTABLE_DROP_IF_EXISTS_ALIASES = [
-  "if_exists",
-  "ignoreMissing",
-  "ignore_missing",
-] as const;
-
-export const VTABLE_DROP_IF_EXISTS_KEYS = [
-  "ifExists",
-  ...VTABLE_DROP_IF_EXISTS_ALIASES,
-] as const;
-
-const VTABLE_DROP_IF_EXISTS_SET = new Set<string>(VTABLE_DROP_IF_EXISTS_KEYS);
-const VTABLE_STRING_KEYS_SET = new Set<string>([
-  ...VTABLE_INFO_TABLE_KEYS,
-  ...ADMIN_SCH_KEYS,
 ]);
 
 const cleanVtableStr = (v: unknown): string =>
@@ -86,6 +71,12 @@ const stripBalancedVtableQuotes = (trimmed: string): string => {
 const isVtableSchemaFirstPair = (s0: string, s1: string): boolean =>
   ((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
   (!s0.includes(".") && s1.includes("."));
+
+const isStrictVtableScalar = (val: unknown): boolean =>
+  typeof val === "string" ||
+  typeof val === "number" ||
+  typeof val === "bigint" ||
+  typeof val === "boolean";
 
 /** True when a string matches an accepted Code Mode boolean keyword (ignoring balanced outer quotes). */
 export const isVtableBoolKeyword = (v: unknown): boolean =>
@@ -159,63 +150,24 @@ export const classifyDropVtablePositionals = (
   return { kind: "ok", boolPositionals, stringPositionals };
 };
 
-const trimStringsEqual = (a: unknown, b: unknown): boolean =>
-  Object.is(a, b) ||
-  (typeof a === "string" && typeof b === "string" && a.trim() === b.trim());
-
-const vtableSchemaIdsEqual = (a: unknown, b: unknown): boolean =>
-  trimStringsEqual(a, b) ||
-  (typeof a === "string" &&
-    typeof b === "string" &&
-    unquoteIdentifier(a.trim()).trim() ===
-      unquoteIdentifier(b.trim()).trim());
-
-const defineSafeProp = (
-  target: Record<string, unknown>,
-  key: string,
-  value: unknown,
-): void => {
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-};
-
-const isSafeScalarOrCollection = (val: unknown): boolean =>
-  typeof val !== "object" ||
-  val === null ||
-  Array.isArray(val) ||
-  isSetValue(val);
-
 const extractSafeContainerList = (
   rawVal: unknown,
 ): unknown[] | symbol | undefined => {
   if (!isUnknownArray(rawVal) && !isSetValue(rawVal)) {
     return undefined;
   }
-  if (hasExtraContainerProperties(rawVal, isUnknownArray(rawVal))) {
+  const isArr = isUnknownArray(rawVal);
+  if (
+    hasExtraContainerProperties(rawVal, isArr) ||
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    (isArr && hasSparseArrayHole(rawVal))
+  ) {
     return INVALID_ADMIN_INPUT;
   }
-  const listVal = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
-  return listVal.some((a) => a !== undefined && a !== null)
-    ? listVal.filter((a) => a !== undefined && a !== null)
+  const listVal = isArr ? rawVal : Array.from(rawVal);
+  return listVal.some((a) => a === undefined || a === null)
+    ? INVALID_ADMIN_INPUT
     : listVal;
-};
-
-const unwrapMultiItemPositional = (item: unknown): unknown => {
-  if (isUnknownArray(item) && item.length === 1) {
-    const inner = item[0];
-    return inner ?? item;
-  }
-  if (isSetValue(item)) {
-    const arr = Array.from(item);
-    if (arr.length === 1 && arr[0] !== undefined && arr[0] !== null) {
-      return arr[0];
-    }
-  }
-  return item;
 };
 
 const resolveVtableStringPositionals = (
@@ -240,49 +192,6 @@ const resolveVtableStringPositionals = (
   return {};
 };
 
-const mergeVtableRecordList = (
-  records: readonly Record<string, unknown>[],
-  coerceBool: (rawVal: unknown) => unknown,
-): Record<string, unknown> | symbol => {
-  const merged: Record<string, unknown> = {};
-  for (const rec of records) {
-    for (const [k, v] of Object.entries(rec)) {
-      if (v === undefined) continue;
-      if (!(k in merged) || merged[k] === undefined || merged[k] === null) {
-        defineSafeProp(merged, k, v);
-        continue;
-      }
-      if (v === null) continue;
-      if (VTABLE_DROP_IF_EXISTS_SET.has(k)) {
-        const bPrev = coerceBool(merged[k]);
-        const bNext = coerceBool(v);
-        if (
-          typeof bPrev !== "boolean" ||
-          typeof bNext !== "boolean" ||
-          !Object.is(bPrev, bNext)
-        ) {
-          return INVALID_ADMIN_INPUT;
-        }
-        continue;
-      }
-      const isStrKey = VTABLE_STRING_KEYS_SET.has(k);
-      if (
-        isStrKey &&
-        typeof merged[k] === "string" &&
-        merged[k].trim() === "" &&
-        typeof v === "string" &&
-        v.trim() !== ""
-      ) {
-        defineSafeProp(merged, k, v);
-        continue;
-      }
-      if (isStrKey && typeof v === "string" && v.trim() === "") continue;
-      if (!trimStringsEqual(merged[k], v)) return INVALID_ADMIN_INPUT;
-    }
-  }
-  return merged;
-};
-
 const mergePositionalStringGroup = (
   record: Record<string, unknown>,
   canonKey: "tableName" | "schema",
@@ -291,23 +200,21 @@ const mergePositionalStringGroup = (
   compare: (a: unknown, b: unknown) => boolean,
 ): Record<string, unknown> | symbol => {
   if (val === undefined) return record;
-  let hasNonBlankGroupKey = false;
+  let hasGroupKey = false;
   for (const k of groupKeys) {
     const existing = record[k];
     if (existing === undefined || existing === null) continue;
+    hasGroupKey = true;
     const existingScalar = unwrapAdminScalarItem(existing);
-    if (typeof existingScalar === "string" && existingScalar.trim() === "") {
-      continue;
-    }
-    hasNonBlankGroupKey = true;
-    if (val.trim() !== "" && !compare(existingScalar, val)) {
+    if (
+      (typeof existingScalar === "string" && existingScalar.trim() === "") ||
+      val.trim() === "" ||
+      !compare(existingScalar, val)
+    ) {
       return INVALID_ADMIN_INPUT;
     }
   }
-  if (val.trim() === "" && hasNonBlankGroupKey) {
-    return record;
-  }
-  return hasNonBlankGroupKey ? record : { ...record, [canonKey]: val };
+  return hasGroupKey ? record : { ...record, [canonKey]: val };
 };
 
 const mergePositionalDropBool = (
@@ -339,16 +246,19 @@ const partitionVtableSequence = (
 ): { records: Record<string, unknown>[]; positionals: unknown[] } | symbol => {
   const records: Record<string, unknown>[] = [];
   const positionals: unknown[] = [];
-  for (const rawItem of filtered) {
-    const item = unwrapMultiItemPositional(rawItem);
+  for (const item of filtered) {
     if (isPlainZeroArgObject(item)) {
+      if (hasForbiddenAdminOwnKeys(item)) return INVALID_ADMIN_INPUT;
       const safeRec = copySafePlainRecord(item);
       if (typeof safeRec === "symbol") return safeRec;
       records.push(safeRec);
     } else if (isMapValue(item)) {
+      if (hasForbiddenAdminOwnKeys(item)) return INVALID_ADMIN_INPUT;
       const safeMap = extractSafeMapRecord(item);
       if (typeof safeMap === "symbol") return safeMap;
       records.push(safeMap);
+    } else if (typeof item === "object" && item !== null) {
+      return INVALID_ADMIN_INPUT;
     } else {
       positionals.push(item);
     }
@@ -391,6 +301,18 @@ const mergeUnwrappedPositionals = (
 
   const { posTable, posSchema } =
     resolveVtableStringPositionals(stringPositionals);
+  if (
+    positionals.length > 0 &&
+    ADMIN_SCH_KEYS.some(
+      (k) =>
+        Object.hasOwn(merged, k) &&
+        merged[k] !== undefined &&
+        merged[k] !== null &&
+        isUnquotedBlankVtableVal(merged[k]),
+    )
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
   let out: Record<string, unknown> | symbol = mergePositionalStringGroup(
     merged,
     "tableName",
@@ -416,26 +338,47 @@ export const unwrapVtableContainer = (
   isDrop: boolean,
   coerceBool: (rawVal: unknown) => unknown,
 ): unknown => {
-  if (isMapValue(rawVal)) return extractSafeMapRecord(rawVal);
+  if (isMapValue(rawVal)) {
+    return hasForbiddenAdminOwnKeys(rawVal)
+      ? INVALID_ADMIN_INPUT
+      : extractSafeMapRecord(rawVal);
+  }
   const filtered = extractSafeContainerList(rawVal);
   if (typeof filtered === "symbol") return filtered;
   if (filtered === undefined) {
-    return isPlainZeroArgObject(rawVal)
+    return isPlainZeroArgObject(rawVal) && !hasForbiddenAdminOwnKeys(rawVal)
       ? copySafePlainRecord(rawVal)
       : INVALID_ADMIN_INPUT;
   }
   if (filtered.length === 0) return {};
   if (filtered.length === 1) {
     const first = filtered[0];
-    if (isPlainZeroArgObject(first)) return copySafePlainRecord(first);
-    if (isMapValue(first)) return extractSafeMapRecord(first);
-    return isSafeScalarOrCollection(first)
+    if (isPlainZeroArgObject(first)) {
+      return hasForbiddenAdminOwnKeys(first)
+        ? INVALID_ADMIN_INPUT
+        : copySafePlainRecord(first);
+    }
+    if (isMapValue(first)) {
+      return hasForbiddenAdminOwnKeys(first)
+        ? INVALID_ADMIN_INPUT
+        : extractSafeMapRecord(first);
+    }
+    return isStrictVtableScalar(first)
       ? { tableName: first }
       : INVALID_ADMIN_INPUT;
   }
   const partitioned = partitionVtableSequence(filtered);
   if (typeof partitioned === "symbol") return partitioned;
-  const merged = mergeVtableRecordList(partitioned.records, coerceBool);
-  if (typeof merged === "symbol") return merged;
-  return mergeUnwrappedPositionals(merged, partitioned.positionals, isDrop, coerceBool);
+  const mergedRes = mergeVtableOptionRecordsChecked(
+    partitioned.records,
+    isDrop,
+    coerceBool,
+  );
+  if (!mergedRes.ok) return INVALID_ADMIN_INPUT;
+  return mergeUnwrappedPositionals(
+    mergedRes.record,
+    partitioned.positionals,
+    isDrop,
+    coerceBool,
+  );
 };
