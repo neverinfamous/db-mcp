@@ -161,12 +161,6 @@ function preprocessDirectOutputWithSchemaInput(
     OUTPUT_SCHEMA_DIRECT_ALIASES,
   );
   const resolved = resolveDocumentedAliasesMoved(cleaned, aliasMap);
-  stripBlankAliasesWhenCanonicalPopulated(resolved, "outputPath", pathAliases);
-  stripBlankAliasesWhenCanonicalPopulated(
-    resolved,
-    "schema",
-    OUTPUT_SCHEMA_DIRECT_ALIASES,
-  );
   deduplicateMatchingDirectStringAliases(resolved, "outputPath", pathAliases);
   deduplicateMatchingDirectStringAliases(
     resolved,

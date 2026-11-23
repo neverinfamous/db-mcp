@@ -233,13 +233,13 @@ export function tryNormalizeAdminSingleArg(
       value: normalizeAdminDetachSingleArg(arg),
     };
   }
-  if (isAdminVacuumIntoMethod(methodName, scopedKey)) {
+  if (isAdminVacuumIntoMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminVacuumIntoSingleArg(arg),
     };
   }
-  if (isAdminDumpMethod(methodName, scopedKey)) {
+  if (isAdminDumpMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminDumpSingleArg(arg),

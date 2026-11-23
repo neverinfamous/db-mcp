@@ -32,10 +32,10 @@ export function normalizeAdminCsvAndAttach(
   if (isAdminAttachMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminAttachArgs(args);
   }
-  if (isAdminVacuumIntoMethod(methodName, scopedKey)) {
+  if (isAdminVacuumIntoMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminVacuumIntoArgs(args);
   }
-  if (isAdminDumpMethod(methodName, scopedKey)) {
+  if (isAdminDumpMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminDumpArgs(args);
   }
   state.args = args;

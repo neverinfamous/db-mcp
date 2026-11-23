@@ -8,7 +8,6 @@ import {
 import {
   validateSameDirPath,
   assertSafeIoPath,
-  quoteIdentifier,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../../utils/index.js";
@@ -441,7 +440,7 @@ export async function collectDumpTableMetadata(
     } catch {
       try {
         const ti = await runMeta(
-          `PRAGMA ${quotedSchema}.table_info(${quoteIdentifier(t.name)})`,
+          `PRAGMA ${quotedSchema}.table_info(${quoteSingleIdentifier(t.name)})`,
         );
         recordTableCols(t.name, ti.rows ?? [], false);
       } catch {

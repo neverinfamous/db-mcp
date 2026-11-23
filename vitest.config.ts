@@ -18,6 +18,7 @@ const ISOLATED_MOCK_TESTS = [
   "tests/adapters/database-adapter-base.test.ts",
   "tests/adapters/registration.test.ts",
   "tests/adapters/sqlite/tools/admin/backup/restore.test.ts",
+  "tests/adapters/sqlite/tools/admin/vacuum-into-dump-pass3-hardening.test.ts",
   "tests/adapters/sqlite/tools/admin/verify.test.ts",
   "tests/adapters/sqlite/tools/codemode.test.ts",
   "tests/adapters/sqlite/tools/virtual/extensions.test.ts",

@@ -16,6 +16,7 @@ import {
   assertSafeIoPath,
   quoteSingleIdentifier,
 } from "../../../../../utils/index.js";
+import { getUnsafeWin32PathReason } from "../../../../../utils/validate-path.js";
 import { validateCleanSchemaIdentifier } from "./restore-helpers.js";
 import {
   VacuumIntoCopyCodeModeValidationSchema,
@@ -25,53 +26,147 @@ import {
 } from "../../../schemas/admin.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 
+function normalizeComparePath(filePath: string): string {
+  return process.platform === "win32" ? filePath.toLowerCase() : filePath;
+}
+
+function resolveCanonicalPathForCompare(targetPath: string): string {
+  try {
+    return fsSync.realpathSync(targetPath);
+  } catch {
+    try {
+      const parentReal = fsSync.realpathSync(nodePath.dirname(targetPath));
+      return nodePath.join(parentReal, nodePath.basename(targetPath));
+    } catch {
+      return nodePath.resolve(targetPath);
+    }
+  }
+}
+
+/** Compare two paths by resolved path and realpath equivalence across symlinks. */
+export function isSameFileOrRealpath(pathA: string, pathB: string): boolean {
+  const resolvedA = nodePath.resolve(pathA);
+  const resolvedB = nodePath.resolve(pathB);
+  if (normalizeComparePath(resolvedA) === normalizeComparePath(resolvedB)) {
+    return true;
+  }
+  const canonicalA = resolveCanonicalPathForCompare(resolvedA);
+  const canonicalB = resolveCanonicalPathForCompare(resolvedB);
+  return normalizeComparePath(canonicalA) === normalizeComparePath(canonicalB);
+}
+
+function checkOutputPathSyntax(targetPath: string): string | undefined {
+  if (targetPath.includes("\0")) {
+    return "Security error: Null byte not allowed in path.";
+  }
+  const trimmed = targetPath.trim();
+  if (trimmed.length === 0) {
+    return "Security error: Output path cannot be empty.";
+  }
+  if (/^file:/i.test(trimmed) || targetPath.includes("?")) {
+    return "Security error: SQLite URIs and query parameters are not permitted in output paths.";
+  }
+  const unsafeWin32 = getUnsafeWin32PathReason(targetPath);
+  if (unsafeWin32 !== undefined) {
+    return unsafeWin32;
+  }
+  if (trimmed === ".." || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(targetPath)) {
+    return "Security error: Path traversal segments ('..') are not allowed.";
+  }
+  return undefined;
+}
+
+function isSymlinkPath(candidatePath: string): boolean {
+  return (
+    fsSync.lstatSync(candidatePath, { throwIfNoEntry: false })?.isSymbolicLink() ===
+    true
+  );
+}
+
+function permissionSecurityError(message: string): {
+  error: ReturnType<typeof formatHandlerError>;
+} {
+  return {
+    error: formatHandlerError(new PermissionError(message, "SECURITY_ERROR")),
+  };
+}
+
+function resolveAllowedRootsOutputPath(
+  targetPath: string,
+  unresolvedTarget: string,
+  allowedIoRoots: string[],
+): { resolvedPath: string } | { error: ReturnType<typeof formatHandlerError> } {
+  try {
+    assertSafeIoPath(targetPath, allowedIoRoots);
+    const resolvedOutput = nodePath.resolve(targetPath);
+    let realParentCandidate = resolvedOutput;
+    try {
+      const parentReal = fsSync.realpathSync(nodePath.dirname(resolvedOutput));
+      realParentCandidate = nodePath.join(
+        parentReal,
+        nodePath.basename(resolvedOutput),
+      );
+    } catch {
+      realParentCandidate = resolvedOutput;
+    }
+    if (
+      (resolvedOutput !== unresolvedTarget && isSymlinkPath(resolvedOutput)) ||
+      (realParentCandidate !== resolvedOutput &&
+        realParentCandidate !== unresolvedTarget &&
+        isSymlinkPath(realParentCandidate))
+    ) {
+      return permissionSecurityError(
+        "Security error: Symbolic links are not permitted as output paths.",
+      );
+    }
+    return { resolvedPath: resolvedOutput };
+  } catch (error: unknown) {
+    return permissionSecurityError(
+      error instanceof Error ? error.message : "Security error",
+    );
+  }
+}
+
 export function resolveSafeOutputPath(
   adapter: SqliteAdapter,
   targetPath: string,
 ): { resolvedPath: string } | { error: ReturnType<typeof formatHandlerError> } {
+  const syntaxError = checkOutputPathSyntax(targetPath);
+  if (syntaxError !== undefined) {
+    return permissionSecurityError(syntaxError);
+  }
+  const unresolvedTarget = nodePath.resolve(targetPath);
+  if (
+    isSymlinkPath(targetPath) ||
+    (unresolvedTarget !== targetPath && isSymlinkPath(unresolvedTarget))
+  ) {
+    return permissionSecurityError(
+      "Security error: Symbolic links are not permitted as output paths.",
+    );
+  }
   const allowedIoRoots = adapter.getAllowedIoRoots();
   if (allowedIoRoots !== undefined) {
-    try {
-      assertSafeIoPath(targetPath, allowedIoRoots);
-      return { resolvedPath: nodePath.resolve(targetPath) };
-    } catch (error: unknown) {
-      return {
-        error: formatHandlerError(
-          new PermissionError(
-            error instanceof Error ? error.message : "Security error",
-            "SECURITY_ERROR",
-          ),
-        ),
-      };
-    }
+    return resolveAllowedRootsOutputPath(
+      targetPath,
+      unresolvedTarget,
+      allowedIoRoots,
+    );
   }
   const pathCheck = validateSameDirPath(
     targetPath,
     adapter.getConfiguredPath(),
   );
   if (!pathCheck.valid) {
-    return {
-      error: formatHandlerError(
-        new PermissionError(pathCheck.error, "SECURITY_ERROR"),
-      ),
-    };
+    return permissionSecurityError(pathCheck.error);
   }
-  const unresolvedTarget = nodePath.resolve(targetPath);
-  const rawLstats = fsSync.lstatSync(unresolvedTarget, {
-    throwIfNoEntry: false,
-  });
-  const lstats = fsSync.lstatSync(pathCheck.resolvedPath, {
-    throwIfNoEntry: false,
-  });
-  if (rawLstats?.isSymbolicLink() || lstats?.isSymbolicLink()) {
-    return {
-      error: formatHandlerError(
-        new PermissionError(
-          "Security error: Symbolic links are not permitted as output paths.",
-          "SECURITY_ERROR",
-        ),
-      ),
-    };
+  if (
+    pathCheck.resolvedPath !== targetPath &&
+    pathCheck.resolvedPath !== unresolvedTarget &&
+    isSymlinkPath(pathCheck.resolvedPath)
+  ) {
+    return permissionSecurityError(
+      "Security error: Symbolic links are not permitted as output paths.",
+    );
   }
   return { resolvedPath: pathCheck.resolvedPath };
 }
@@ -126,11 +221,7 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
       const { resolvedPath } = pathOutcome;
 
       const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
-      const isSamePath =
-        process.platform === "win32"
-          ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
-          : resolvedPath === configuredPath;
-      if (isSamePath) {
+      if (isSameFileOrRealpath(resolvedPath, configuredPath)) {
         return {
           ...formatHandlerError(
             new ValidationError(
@@ -161,22 +252,15 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
         const dbListResult = await adapter.executeQuery("PRAGMA database_list");
         for (const row of dbListResult.rows ?? []) {
           const attachedFile = rowString(row, "file");
-          if (attachedFile) {
-            const resolvedAttached = nodePath.resolve(attachedFile);
-            const matchesAttached =
-              process.platform === "win32"
-                ? resolvedPath.toLowerCase() === resolvedAttached.toLowerCase()
-                : resolvedPath === resolvedAttached;
-            if (matchesAttached) {
-              return {
-                ...formatHandlerError(
-                  new ValidationError(
-                    "Cannot vacuum into a currently attached database file. Detach it first or specify a different output path.",
-                  ),
+          if (attachedFile && isSameFileOrRealpath(resolvedPath, attachedFile)) {
+            return {
+              ...formatHandlerError(
+                new ValidationError(
+                  "Cannot vacuum into a currently attached database file. Detach it first or specify a different output path.",
                 ),
-                outputPath: input.outputPath,
-              };
-            }
+              ),
+              outputPath: input.outputPath,
+            };
           }
         }
       } catch {

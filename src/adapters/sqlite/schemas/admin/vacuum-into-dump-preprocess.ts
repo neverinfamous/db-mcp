@@ -42,8 +42,8 @@ import {
   hasSparseArrayHole,
   mergeVacuumDumpOptionRecords,
   normalizeVacuumIntoDumpObjectRecord,
-  resolveVacuumDumpPositionalsAndOptions,
 } from "./vacuum-into-dump-container.js";
+import { resolveVacuumDumpPositionalsAndOptions } from "./vacuum-into-dump-positional.js";
 
 export {
   DUMP_PATH_ALIASES,
@@ -80,7 +80,10 @@ export const DUMP_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
 
 /** Shared validated output file path field for `sqlite_vacuum_into` and `sqlite_dump`. */
 export const adminOutputPathField = buildValidatedPreprocessSchema(
-  (val) => unwrapScalarFieldOrRejectObject(val, true),
+  (val) =>
+    isUnknownArray(val) && hasSparseArrayHole(val)
+      ? INVALID_ADMIN_INPUT
+      : unwrapScalarFieldOrRejectObject(val, true),
   INVALID_ADMIN_INPUT,
   z
     .string()
@@ -125,14 +128,7 @@ const classifyVacuumDumpContainerItem = (
     return { kind: "scalar", value: item };
   }
   if (isUnknownArray(item) || isSetValue(item)) {
-    const isArr = isUnknownArray(item);
-    if (
-      hasExtraContainerProperties(item, isArr) ||
-      (isArr && hasSparseArrayHole(item))
-    ) {
-      return { kind: "invalid" };
-    }
-    return { kind: "scalar", value: item };
+    return { kind: "invalid" };
   }
   if (isMapValue(item)) {
     const safeMap = extractSafeMapRecord(item);

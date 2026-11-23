@@ -14,8 +14,8 @@ import {
   hasAnyPopulatedVacuumDumpKey,
   mergeVacuumDumpOptionRecords,
   normalizeVacuumIntoDumpObjectRecord,
-  resolveVacuumDumpPositionalsAndOptions,
 } from "../../../../adapters/sqlite/schemas/admin/vacuum-into-dump-container.js";
+import { resolveVacuumDumpPositionalsAndOptions } from "../../../../adapters/sqlite/schemas/admin/vacuum-into-dump-positional.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { hasExtraContainerProperties } from "../../../../utils/type-guards.js";
 import {
@@ -31,11 +31,18 @@ import {
   partitionRecordsAndPositionals,
 } from "./pragma-optimize-helpers.js";
 
-/** True when targeting Code Mode `admin.vacuumInto` or `admin.compact`. */
+/** True when targeting Code Mode `admin.vacuumInto` or `admin.compact` (never sibling groups). */
 export function isAdminVacuumIntoMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") {
+    return false;
+  }
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) {
+    return false;
+  }
   return (
     methodName === "vacuumInto" ||
     methodName === "compact" ||
@@ -44,11 +51,18 @@ export function isAdminVacuumIntoMethod(
   );
 }
 
-/** True when targeting Code Mode `admin.dump`, `sqlDump`, `exportSql`, or `exportDump`. */
+/** True when targeting Code Mode `admin.dump`, `sqlDump`, `exportSql`, or `exportDump` (never sibling groups). */
 export function isAdminDumpMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") {
+    return false;
+  }
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) {
+    return false;
+  }
   return (
     methodName === "dump" ||
     methodName === "sqlDump" ||
@@ -73,16 +87,38 @@ const unwrapNonNullishSingleSlot = (arg: unknown): unknown => {
   }
   if (isSetObj(arg)) {
     const items = Array.from(arg);
-    if (items.length === 1 && items[0] !== undefined && items[0] !== null) {
-      return items[0];
+    if (items.length !== 1) return arg;
+    const inner: unknown = items[0];
+    if (
+      inner === undefined ||
+      inner === null ||
+      Array.isArray(inner) ||
+      isSetObj(inner)
+    ) {
+      return arg;
     }
-    return arg;
+    return isMapObj(inner)
+      ? isDirtyMap(inner)
+        ? arg
+        : mapToSafePlainObject(inner)
+      : inner;
   }
   if (Array.isArray(arg)) {
-    if (arg.length === 1 && arg[0] !== undefined && arg[0] !== null) {
-      return (arg as unknown[])[0];
+    if (arg.length !== 1) return arg;
+    const inner: unknown = arg[0];
+    if (
+      inner === undefined ||
+      inner === null ||
+      Array.isArray(inner) ||
+      isSetObj(inner)
+    ) {
+      return arg;
     }
-    return arg;
+    return isMapObj(inner)
+      ? isDirtyMap(inner)
+        ? arg
+        : mapToSafePlainObject(inner)
+      : inner;
   }
   if (isMapObj(arg)) {
     return mapToSafePlainObject(arg);
@@ -108,6 +144,8 @@ const prepareMultiVacuumDumpArgs = (
   for (const item of unwrapped) {
     if (
       isDisallowedMultiSlot(item) ||
+      Array.isArray(item) ||
+      isSetObj(item) ||
       hasDirtyAdminValue(item, new WeakSet(), true, false)
     ) {
       return { earlyReturn: { outputPath: item } };
@@ -166,18 +204,22 @@ const normalizeSingleVacuumDumpSequence = (
   rawContainer: unknown,
   isDump: boolean,
 ): unknown => {
-  if (items.some((x) => x === null || x === undefined)) {
+  if (
+    items.some(
+      (x) =>
+        x === null ||
+        x === undefined ||
+        Array.isArray(x) ||
+        isSetObj(x),
+    )
+  ) {
     return { outputPath: rawContainer };
   }
   if (items.length === 0) {
     return {};
   }
   if (items.length === 1) {
-    const inner = items[0];
-    if (Array.isArray(inner) || isSetObj(inner)) {
-      return { outputPath: rawContainer };
-    }
-    return normalizeSingleVacuumDumpInput(inner, isDump);
+    return normalizeSingleVacuumDumpInput(items[0], isDump);
   }
   return normalizeMultiVacuumDumpArgs(items, isDump);
 };

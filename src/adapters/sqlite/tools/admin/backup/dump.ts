@@ -12,7 +12,10 @@ import {
   SqlDumpValidationSchema,
   SqlDumpOutputSchema,
 } from "../../../schemas/admin.js";
-import { resolveSafeOutputPath } from "./vacuum-into.js";
+import {
+  resolveSafeOutputPath,
+  isSameFileOrRealpath,
+} from "./vacuum-into.js";
 import { sendProgress, buildProgressContext } from "../../../../../utils/progress-utils.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
@@ -76,11 +79,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
       const { resolvedPath } = pathOutcome;
 
       const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
-      const isSamePath =
-        process.platform === "win32"
-          ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
-          : resolvedPath === configuredPath;
-      if (isSamePath) {
+      if (isSameFileOrRealpath(resolvedPath, configuredPath)) {
         return {
           ...formatHandlerError(new ValidationError("Cannot dump to the currently active database file.")),
           path: input.outputPath,
