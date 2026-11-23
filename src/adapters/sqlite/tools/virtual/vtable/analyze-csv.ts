@@ -106,8 +106,6 @@ export function createAnalyzeCsvSchemaTool(
           );
         }
 
-        tempName = `_csv_analyze_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-
         const { available: csvAvailable } = await isCsvModuleAvailable(adapter);
         if (!csvAvailable) {
           const isWasm = !(await isModuleAvailable(adapter, "rtree"));
@@ -126,6 +124,8 @@ export function createAnalyzeCsvSchemaTool(
             suggestion: "Verify the absolute path exists, is a file, and is readable."
           });
         }
+
+        tempName = `_csv_analyze_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 
         const options = [`filename="${input.filePath.replace(/"/g, '""')}"`];
         if (input.header) {

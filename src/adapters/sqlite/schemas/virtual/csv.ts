@@ -16,7 +16,14 @@ import {
   OptionalAdminString,
 } from "../admin/backup-analyze-preprocess.js";
 import { OptionalAdminBoolean } from "../admin/integrity-optimize-direct-preprocess.js";
+import { rejectConflictingPragmaAliases } from "../admin/pragma-preprocess.js";
 import {
+  ANALYZE_CSV_CONFLICT_GROUPS,
+  CREATE_CSV_CONFLICT_GROUPS,
+} from "./csv-conflict-helpers.js";
+import {
+  ANALYZE_CSV_DIRECT_CONFLICT_GROUPS,
+  CREATE_CSV_DIRECT_CONFLICT_GROUPS,
   csvDirectDelimiterField,
   csvDirectFilePathField,
   csvDirectSampleRowsField,
@@ -117,7 +124,14 @@ export const CreateCsvTableDirectPostPreprocessSchema = z
       .optional()
       .describe("Alias for delimiter"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(
+      data,
+      ctx,
+      CREATE_CSV_DIRECT_CONFLICT_GROUPS,
+    );
+  });
 
 /** Direct MCP handler validation schema for `sqlite_create_csv_table`. */
 export const CreateCsvTableValidationSchema = buildValidatedPreprocessSchema(
@@ -132,10 +146,14 @@ export const CreateCsvTablePostPreprocessSchema = z
       "Name for the CSV virtual table (supports schema-qualified names like 'temp.my_csv')",
     ),
     table: csvTableNameField.optional().describe("Alias for tableName"),
+    table_name: csvTableNameField.optional().describe("Alias for tableName"),
     tbl: csvTableNameField.optional().describe("Alias for tableName"),
     name: csvTableNameField.optional().describe("Alias for tableName"),
     vtable: csvTableNameField.optional().describe("Alias for tableName"),
     virtualTable: csvTableNameField.optional().describe("Alias for tableName"),
+    virtual_table: csvTableNameField
+      .optional()
+      .describe("Alias for tableName"),
     target: csvTableNameField.optional().describe("Alias for tableName"),
     schema: csvSchemaField
       .optional()
@@ -146,16 +164,21 @@ export const CreateCsvTablePostPreprocessSchema = z
     db: csvSchemaField.optional().describe("Alias for schema"),
     alias: csvSchemaField.optional().describe("Alias for schema"),
     filePath: csvFilePathField.describe("Absolute path to the CSV file"),
+    file_path: csvFilePathField.optional().describe("Alias for filePath"),
     filepath: csvFilePathField.optional().describe("Alias for filePath"),
     path: csvFilePathField.optional().describe("Alias for filePath"),
     file: csvFilePathField.optional().describe("Alias for filePath"),
     header: CsvHeaderDefaultTrueField,
     hasHeader: OptionalCsvHeader.describe("Alias for header"),
+    has_header: OptionalCsvHeader.describe("Alias for header"),
     delimiter: CsvDelimiterDefaultCommaField,
     sep: csvDelimiterField.describe("Alias for delimiter"),
     separator: csvDelimiterField.describe("Alias for delimiter"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, CREATE_CSV_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_create_csv_table`. */
 export const CreateCsvTableCodeModeValidationSchema =
@@ -224,7 +247,14 @@ export const AnalyzeCsvSchemaDirectPostPreprocessSchema = z
       .optional()
       .describe("Alias for delimiter"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(
+      data,
+      ctx,
+      ANALYZE_CSV_DIRECT_CONFLICT_GROUPS,
+    );
+  });
 
 /** Direct MCP handler validation schema for `sqlite_analyze_csv_schema`. */
 export const AnalyzeCsvSchemaValidationSchema = buildValidatedPreprocessSchema(
@@ -236,20 +266,28 @@ export const AnalyzeCsvSchemaValidationSchema = buildValidatedPreprocessSchema(
 export const AnalyzeCsvSchemaPostPreprocessSchema = z
   .object({
     filePath: csvFilePathField.describe("Absolute path to the CSV file"),
+    file_path: csvFilePathField.optional().describe("Alias for filePath"),
     filepath: csvFilePathField.optional().describe("Alias for filePath"),
     path: csvFilePathField.optional().describe("Alias for filePath"),
     file: csvFilePathField.optional().describe("Alias for filePath"),
     header: CsvHeaderDefaultTrueField,
     hasHeader: OptionalCsvHeader.describe("Alias for header"),
+    has_header: OptionalCsvHeader.describe("Alias for header"),
     sampleRows: CsvSampleRowsDefault100Field,
+    sample_rows: OptionalCsvSampleRows.describe("Alias for sampleRows"),
     sampleSize: OptionalCsvSampleRows.describe("Alias for sampleRows"),
+    sample_size: OptionalCsvSampleRows.describe("Alias for sampleRows"),
     limit: OptionalCsvSampleRows.describe("Alias for sampleRows"),
     maxRows: OptionalCsvSampleRows.describe("Alias for sampleRows"),
+    max_rows: OptionalCsvSampleRows.describe("Alias for sampleRows"),
     delimiter: CsvDelimiterDefaultCommaField,
     sep: csvDelimiterField.describe("Alias for delimiter"),
     separator: csvDelimiterField.describe("Alias for delimiter"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, ANALYZE_CSV_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_analyze_csv_schema`. */
 export const AnalyzeCsvSchemaCodeModeValidationSchema =

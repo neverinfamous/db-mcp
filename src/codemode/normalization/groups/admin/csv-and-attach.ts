@@ -1,38 +1,9 @@
 import type { PositionalNormalizationState } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
-
-const unwrapCsvArgs = (rawArgs: unknown[]): unknown[] => {
-  let args = rawArgs.map((a): unknown => {
-    if (
-      a instanceof Set ||
-      Object.prototype.toString.call(a) === "[object Set]"
-    ) {
-      const setArr = Array.from(a as Iterable<unknown>);
-      return setArr.length === 1 ? setArr[0] : a;
-    }
-    if (Array.isArray(a) && a.length === 1) {
-      return (a as unknown[])[0];
-    }
-    if (
-      a instanceof Map ||
-      Object.prototype.toString.call(a) === "[object Map]"
-    ) {
-      return Object.fromEntries(a as Iterable<[PropertyKey, unknown]>);
-    }
-    return a;
-  });
-  if (args.some((a) => a !== undefined && a !== null)) {
-    args = args.filter((a) => a !== undefined && a !== null);
-  }
-  if (
-    args.length >= 2 &&
-    isRecord(args[0]) &&
-    !isRecord(args[args.length - 1])
-  ) {
-    args = [...args.slice(1), args[0]];
-  }
-  return args;
-};
+import {
+  assertNoCsvPositionalOptionsConflict,
+  unwrapCsvArgs,
+} from "./csv-attach-helpers.js";
 
 export function normalizeAdminCsvAndAttach(
   state: PositionalNormalizationState,
@@ -116,6 +87,7 @@ export function normalizeAdminCsvAndAttach(
       }
     }
     effectiveParamMapping = dynamicMapping;
+    assertNoCsvPositionalOptionsConflict(args, effectiveParamMapping);
   }
   if (
     methodName === "createCsvTable" ||
@@ -275,6 +247,7 @@ export function normalizeAdminCsvAndAttach(
       }
     }
     effectiveParamMapping = dynamicMapping;
+    assertNoCsvPositionalOptionsConflict(args, effectiveParamMapping);
   }
   if (
     (methodName === "attachDatabase" ||

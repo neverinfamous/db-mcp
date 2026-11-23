@@ -138,7 +138,7 @@ export const csvFilePathField = buildValidatedPreprocessSchema(
 
 export const csvSchemaField = listVtableValidatedSchemaField;
 
-const normalizeDelimiterValue = (rawVal: unknown): unknown => {
+export const normalizeDelimiterValue = (rawVal: unknown): unknown => {
   let val: unknown = rawVal;
   if (typeof val === "object" && val !== null) {
     if (
@@ -199,7 +199,7 @@ export const csvDelimiterField = buildValidatedPreprocessSchema(
   "Invalid delimiter: expected a single non-quote character",
 ).optional();
 
-const preprocessCsvHeader = (rawVal: unknown): unknown => {
+export const preprocessCsvHeader = (rawVal: unknown): unknown => {
   const unwrapped = unwrapScalarFieldOrRejectObject(rawVal, false);
   if (typeof unwrapped === "symbol") {
     return unwrapped;

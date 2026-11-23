@@ -15,6 +15,8 @@ import {
   INVALID_ADMIN_INPUT,
   nullToUndefined,
 } from "../admin/backup-analyze-preprocess.js";
+import { deduplicateMatchingDirectStringAliases } from "../admin/pragma-direct-preprocess.js";
+import type { PragmaAliasConflictGroup } from "../admin/pragma-preprocess.js";
 import { listVtableDirectSchemaField } from "./vtable-list-direct-preprocess.js";
 
 const CREATE_CSV_DIRECT_TBL_ALIAS_MAP: Record<string, string> = {
@@ -90,16 +92,73 @@ const CREATE_CSV_DIRECT_KEYS = [
   ...CSV_DIRECT_DELIM_ALIASES,
 ] as const;
 
+const ANALYZE_CSV_DIRECT_SAMPLE_ALIASES = Object.keys(
+  ANALYZE_CSV_DIRECT_SAMPLE_ALIAS_MAP,
+);
+
 const ANALYZE_CSV_DIRECT_KEYS = [
   "filePath",
   ...CSV_DIRECT_PATH_ALIASES,
   "header",
   "hasHeader",
   "sampleRows",
-  ...Object.keys(ANALYZE_CSV_DIRECT_SAMPLE_ALIAS_MAP),
+  ...ANALYZE_CSV_DIRECT_SAMPLE_ALIASES,
   "delimiter",
   ...CSV_DIRECT_DELIM_ALIASES,
 ] as const;
+
+export const CREATE_CSV_DIRECT_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "tableName",
+      aliasKeys: CREATE_CSV_DIRECT_TBL_ALIASES,
+      label: "tableName",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: CREATE_CSV_DIRECT_SCH_ALIASES,
+      label: "schema",
+    },
+    {
+      canonicalKey: "filePath",
+      aliasKeys: CSV_DIRECT_PATH_ALIASES,
+      label: "filePath",
+    },
+    {
+      canonicalKey: "header",
+      aliasKeys: ["hasHeader"],
+      label: "header",
+    },
+    {
+      canonicalKey: "delimiter",
+      aliasKeys: CSV_DIRECT_DELIM_ALIASES,
+      label: "delimiter",
+    },
+  ];
+
+export const ANALYZE_CSV_DIRECT_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "filePath",
+      aliasKeys: CSV_DIRECT_PATH_ALIASES,
+      label: "filePath",
+    },
+    {
+      canonicalKey: "header",
+      aliasKeys: ["hasHeader"],
+      label: "header",
+    },
+    {
+      canonicalKey: "sampleRows",
+      aliasKeys: ANALYZE_CSV_DIRECT_SAMPLE_ALIASES,
+      label: "sampleRows",
+    },
+    {
+      canonicalKey: "delimiter",
+      aliasKeys: CSV_DIRECT_DELIM_ALIASES,
+      label: "delimiter",
+    },
+  ];
 
 /** Registration field helper preserving `integer` JSON Schema bounds while accepting JSON `null`. */
 export const OptionalAdminCsvSampleRows = z.preprocess(
@@ -179,6 +238,9 @@ function preprocessCsvDirectPlainRecord(
   );
   if (!isRecord(resolved)) {
     return resolved;
+  }
+  for (const { canonicalKey, aliasKeys } of stringGroups) {
+    deduplicateMatchingDirectStringAliases(resolved, canonicalKey, aliasKeys);
   }
   stripBlankDelimiterAliasesWhenPopulated(resolved);
   return resolved;

@@ -497,6 +497,207 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       header: false,
       delimiter: ",",
     });
+
+    // Matching aliases deduplicate cleanly in both Direct MCP and Code Mode
+    expect(
+      CreateCsvTableValidationSchema.parse({
+        tableName: "  users_csv  ",
+        table: "users_csv",
+        schema: " temp ",
+        db: "temp",
+        filePath: " /data/users.csv ",
+        path: "/data/users.csv",
+        header: false,
+        hasHeader: false,
+        delimiter: ";",
+        sep: ";",
+      }),
+    ).toEqual({
+      tableName: "users_csv",
+      schema: "temp",
+      filePath: "/data/users.csv",
+      header: false,
+      delimiter: ";",
+    });
+
+    expect(
+      AnalyzeCsvSchemaValidationSchema.parse({
+        filePath: " /data/users.csv ",
+        file: "/data/users.csv",
+        header: true,
+        hasHeader: true,
+        sampleRows: 25,
+        limit: 25,
+        delimiter: "\t",
+        separator: "\t",
+      }),
+    ).toEqual({
+      filePath: "/data/users.csv",
+      header: true,
+      sampleRows: 25,
+      delimiter: "\t",
+    });
+
+    expect(
+      CreateCsvTableCodeModeValidationSchema.parse({
+        tableName: ["  users_csv  "],
+        table_name: "users_csv",
+        schema: new Set(["  temp  "]),
+        alias: "temp",
+        filePath: '"/data/users.csv"',
+        file_path: "/data/users.csv",
+        header: "yes",
+        has_header: 1n,
+        delimiter: "\\t",
+        sep: "\t",
+      }),
+    ).toEqual({
+      tableName: "users_csv",
+      schema: "temp",
+      filePath: "/data/users.csv",
+      header: true,
+      delimiter: "\t",
+    });
+
+    expect(
+      AnalyzeCsvSchemaCodeModeValidationSchema.parse({
+        filePath: '"/data/users.csv"',
+        file_path: ["/data/users.csv"],
+        header: "no",
+        has_header: 0n,
+        sampleRows: "25",
+        sample_rows: 25,
+        delimiter: '"|"',
+        sep: "|",
+      }),
+    ).toEqual({
+      filePath: "/data/users.csv",
+      header: false,
+      sampleRows: 25,
+      delimiter: "|",
+    });
+
+    expect(
+      AnalyzeCsvSchemaCodeModeValidationSchema.parse([
+        "/data/users.csv",
+        { filePath: '"/data/users.csv"', header: "off" },
+      ]),
+    ).toEqual({
+      filePath: "/data/users.csv",
+      header: false,
+      sampleRows: 100,
+      delimiter: ",",
+    });
+
+    // Conflicting non-nullish aliases fail across both Direct MCP and Code Mode
+    const createConflicts: unknown[] = [
+      { tableName: "tbl_a", table: "tbl_b", filePath: "/data/u.csv" },
+      { table: "tbl_a", tbl: "tbl_b", filePath: "/data/u.csv" },
+      {
+        tableName: "tbl_a",
+        filePath: "/data/u.csv",
+        schema: "main",
+        db: "temp",
+      },
+      {
+        tableName: "tbl_a",
+        filePath: "/data/u.csv",
+        database: "main",
+        alias: "temp",
+      },
+      { tableName: "tbl_a", filePath: "/data/a.csv", path: "/data/b.csv" },
+      { tableName: "tbl_a", filepath: "/data/a.csv", file: "/data/b.csv" },
+      {
+        tableName: "tbl_a",
+        filePath: "/data/u.csv",
+        header: true,
+        hasHeader: false,
+      },
+      {
+        tableName: "tbl_a",
+        filePath: "/data/u.csv",
+        delimiter: ",",
+        sep: ";",
+      },
+      {
+        tableName: "tbl_a",
+        filePath: "/data/u.csv",
+        sep: ";",
+        separator: "|",
+      },
+    ];
+    for (const conflict of createConflicts) {
+      expect(CreateCsvTableValidationSchema.safeParse(conflict).success).toBe(
+        false,
+      );
+      expect(
+        CreateCsvTableCodeModeValidationSchema.safeParse(conflict).success,
+      ).toBe(false);
+    }
+
+    for (const cmCreateConflict of [
+      { tableName: "tbl_a", table_name: "tbl_b", filePath: "/data/u.csv" },
+      {
+        tableName: "tbl_a",
+        virtual_table: "tbl_b",
+        filePath: "/data/u.csv",
+      },
+      { tableName: "tbl_a", filePath: "/data/a.csv", file_path: "/data/b.csv" },
+      {
+        tableName: "tbl_a",
+        filePath: "/data/u.csv",
+        header: "yes",
+        has_header: 0n,
+      },
+      {
+        tableName: "tbl_a",
+        filePath: "/data/u.csv",
+        delimiter: '"|"',
+        sep: "\\t",
+      },
+      ["/data/a.csv", { filePath: "/data/b.csv" }],
+      [{ filePath: "/data/a.csv" }, "/data/b.csv"],
+      ["tbl_a", { tableName: "tbl_b", filePath: "/data/a.csv" }],
+      [{ tableName: "tbl_a", filePath: "/data/a.csv" }, "tbl_b"],
+    ]) {
+      expect(
+        CreateCsvTableCodeModeValidationSchema.safeParse(cmCreateConflict)
+          .success,
+      ).toBe(false);
+    }
+
+    const analyzeConflicts: unknown[] = [
+      { filePath: "/data/a.csv", file: "/data/b.csv" },
+      { filepath: "/data/a.csv", path: "/data/b.csv" },
+      { filePath: "/data/a.csv", header: false, hasHeader: true },
+      { filePath: "/data/a.csv", sampleRows: 10, limit: 25 },
+      { filePath: "/data/a.csv", sampleSize: 10, maxRows: 25 },
+      { filePath: "/data/a.csv", delimiter: ",", sep: ";" },
+      { filePath: "/data/a.csv", sep: "\t", separator: "|" },
+    ];
+    for (const conflict of analyzeConflicts) {
+      expect(AnalyzeCsvSchemaValidationSchema.safeParse(conflict).success).toBe(
+        false,
+      );
+      expect(
+        AnalyzeCsvSchemaCodeModeValidationSchema.safeParse(conflict).success,
+      ).toBe(false);
+    }
+
+    for (const cmAnalyzeConflict of [
+      { filePath: "/data/a.csv", file_path: "/data/b.csv" },
+      { filePath: "/data/a.csv", header: "yes", has_header: "no" },
+      { filePath: "/data/a.csv", sampleRows: "10", sample_rows: 20 },
+      { filePath: "/data/a.csv", sample_size: 10, max_rows: 20 },
+      { filePath: "/data/a.csv", delimiter: '"|"', sep: "\\t" },
+      ["/data/a.csv", { filePath: "/data/b.csv" }],
+      [{ filePath: "/data/a.csv" }, "/data/b.csv"],
+    ]) {
+      expect(
+        AnalyzeCsvSchemaCodeModeValidationSchema.safeParse(cmAnalyzeConflict)
+          .success,
+      ).toBe(false);
+    }
   });
 
   it("rejects non-plain objects, dirty containers, Symbol/__proto__, blank fields, and out-of-range bounds", () => {
@@ -988,6 +1189,33 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       });
       expect(directCoercedHeaderErr.isError).toBe(true);
 
+      // Direct MCP rejects conflicting aliases cleanly over wire
+      const directCreateConflictErr = parseMcpText(
+        await nativeMcp.client.callTool({
+          name: "sqlite_create_csv_table",
+          arguments: {
+            tableName: "temp.conflict_a",
+            table: "temp.conflict_b",
+            filePath: sampleCsvPath,
+          },
+        }),
+      );
+      expect(directCreateConflictErr["success"]).toBe(false);
+      expect(directCreateConflictErr["code"]).toBe("VALIDATION_ERROR");
+
+      const directAnalyzeConflictErr = parseMcpText(
+        await nativeMcp.client.callTool({
+          name: "sqlite_analyze_csv_schema",
+          arguments: {
+            filePath: sampleCsvPath,
+            sampleRows: 5,
+            limit: 10,
+          },
+        }),
+      );
+      expect(directAnalyzeConflictErr["success"]).toBe(false);
+      expect(directAnalyzeConflictErr["code"]).toBe("VALIDATION_ERROR");
+
       // Code Mode API parity on Native
       const nativeApi = createSqliteApi(nativeAdapter.getToolDefinitions());
       const codeModeEmpty = (await Reflect.apply(
@@ -997,6 +1225,57 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       )) as Record<string, unknown>;
       expect(codeModeEmpty["success"]).toBe(false);
       expect(codeModeEmpty["code"]).toBe("VALIDATION_ERROR");
+
+      const codeModeConflictCreate = (await Reflect.apply(
+        nativeApi.admin.createCsvTable,
+        nativeApi.admin,
+        [
+          {
+            tableName: "temp.cm_conflict",
+            filePath: sampleCsvPath,
+            delimiter: ";",
+            sep: "|",
+          },
+        ],
+      )) as Record<string, unknown>;
+      expect(codeModeConflictCreate["success"]).toBe(false);
+      expect(codeModeConflictCreate["code"]).toBe("VALIDATION_ERROR");
+
+      const codeModeConflictAnalyze = (await Reflect.apply(
+        nativeApi.admin.analyzeCsvSchema,
+        nativeApi.admin,
+        [sampleCsvPath, { filePath: sampleTsvPath }],
+      )) as Record<string, unknown>;
+      expect(codeModeConflictAnalyze["success"]).toBe(false);
+      expect(codeModeConflictAnalyze["code"]).toBe("VALIDATION_ERROR");
+
+      const codeModeConflictAnalyzeSnake = (await Reflect.apply(
+        nativeApi.admin.analyzeCsvSchema,
+        nativeApi.admin,
+        [sampleCsvPath, { file_path: sampleTsvPath }],
+      )) as Record<string, unknown>;
+      expect(codeModeConflictAnalyzeSnake["success"]).toBe(false);
+      expect(codeModeConflictAnalyzeSnake["code"]).toBe("VALIDATION_ERROR");
+
+      const codeModeConflictCreatePos = (await Reflect.apply(
+        nativeApi.admin.createCsvTable,
+        nativeApi.admin,
+        ["temp.cm_pos_conflict", sampleCsvPath, { filePath: sampleTsvPath }],
+      )) as Record<string, unknown>;
+      expect(codeModeConflictCreatePos["success"]).toBe(false);
+      expect(codeModeConflictCreatePos["code"]).toBe("VALIDATION_ERROR");
+
+      const codeModeMatchingPos = (await Reflect.apply(
+        nativeApi.admin.analyzeCsvSchema,
+        nativeApi.admin,
+        [sampleCsvPath, { filePath: `"${sampleCsvPath}"`, header: false }],
+      )) as Record<string, unknown>;
+      if (analyzeOk["success"] === true) {
+        expect(codeModeMatchingPos["success"]).toBe(true);
+        expect(codeModeMatchingPos["hasHeader"]).toBe(false);
+      } else {
+        expect(codeModeMatchingPos["code"]).toBe("EXTENSION_MISSING");
+      }
 
       const codeModeCsv = (await Reflect.apply(
         nativeApi.admin.analyzeCsvSchema,
@@ -1056,6 +1335,34 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
       );
       expect(wasmAnalyze["success"]).toBe(false);
       expect(wasmAnalyze["code"]).toBe("EXTENSION_MISSING");
+
+      // WASM MCP wire parity for conflicting aliases (fails validation before extension check)
+      const wasmCreateConflict = parseMcpText(
+        await wasmMcp.client.callTool({
+          name: "sqlite_create_csv_table",
+          arguments: {
+            tableName: "wasm_csv",
+            filePath: sampleCsvPath,
+            header: true,
+            hasHeader: false,
+          },
+        }),
+      );
+      expect(wasmCreateConflict["success"]).toBe(false);
+      expect(wasmCreateConflict["code"]).toBe("VALIDATION_ERROR");
+
+      const wasmAnalyzeConflict = parseMcpText(
+        await wasmMcp.client.callTool({
+          name: "sqlite_analyze_csv_schema",
+          arguments: {
+            filePath: sampleCsvPath,
+            sampleRows: 5,
+            limit: 10,
+          },
+        }),
+      );
+      expect(wasmAnalyzeConflict["success"]).toBe(false);
+      expect(wasmAnalyzeConflict["code"]).toBe("VALIDATION_ERROR");
     } finally {
       await wasmMcp.close();
     }

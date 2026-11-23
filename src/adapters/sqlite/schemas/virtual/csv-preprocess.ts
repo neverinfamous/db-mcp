@@ -27,6 +27,10 @@ import {
   omitNullAndUndefinedKeys,
 } from "../admin/integrity-optimize-preprocess.js";
 import {
+  deduplicateMatchingCsvCodeModeAliases,
+  normalizeCsvPathForComparison,
+} from "./csv-conflict-helpers.js";
+import {
   classifyCsvArgItem,
   type CsvArgItem,
   coerceCsvSampleRows,
@@ -122,6 +126,35 @@ const hasAnyKeyPopulated = (
   keys: readonly string[],
 ): boolean => keys.some((k) => record[k] !== undefined && record[k] !== null);
 
+const normalizeTrimmedString = (val: unknown): unknown => {
+  const item = classifyCsvArgItem(val);
+  return item.kind === "scalar" && typeof item.value === "string"
+    ? item.value.trim()
+    : val;
+};
+
+const recordValuesMatchScalar = (
+  record: Record<string, unknown>,
+  keys: readonly string[],
+  scalarVal: unknown,
+  normalizeFn: (val: unknown) => unknown,
+): boolean => {
+  const normalizedScalar = normalizeFn(scalarVal);
+  if (typeof normalizedScalar !== "string" || normalizedScalar === "") {
+    return false;
+  }
+  return keys.every((k) => {
+    const val = record[k];
+    if (val === undefined || val === null) {
+      return true;
+    }
+    const normalizedVal = normalizeFn(val);
+    return (
+      typeof normalizedVal === "string" && normalizedVal === normalizedScalar
+    );
+  });
+};
+
 const unwrapCreateCsvContainer = (rawVal: unknown): unknown => {
   if (isMapValue(rawVal)) {
     return extractSafeMapRecord(rawVal);
@@ -152,21 +185,52 @@ const unwrapCreateCsvContainer = (rawVal: unknown): unknown => {
     const second = items[1];
     if (items.length === 2 && second !== undefined) {
       if (first.kind === "scalar" && second.kind === "record") {
-        if (
-          isLikelyCsvPath(first.value) &&
-          !hasAnyKeyPopulated(second.value, CSV_ALL_PATH_KEYS)
-        ) {
-          return { ...second.value, filePath: first.value };
+        if (isLikelyCsvPath(first.value)) {
+          if (
+            !hasAnyKeyPopulated(second.value, CSV_ALL_PATH_KEYS) ||
+            recordValuesMatchScalar(
+              second.value,
+              CSV_ALL_PATH_KEYS,
+              first.value,
+              normalizeCsvPathForComparison,
+            )
+          ) {
+            return { ...second.value, filePath: first.value };
+          }
+          return INVALID_ADMIN_INPUT;
         }
-        return !hasAnyKeyPopulated(second.value, CSV_ALL_TABLE_KEYS)
+        return !hasAnyKeyPopulated(second.value, CSV_ALL_TABLE_KEYS) ||
+          recordValuesMatchScalar(
+            second.value,
+            CSV_ALL_TABLE_KEYS,
+            first.value,
+            normalizeTrimmedString,
+          )
           ? { ...second.value, tableName: first.value }
           : INVALID_ADMIN_INPUT;
       }
       if (first.kind === "record" && second.kind === "scalar") {
+        if (isLikelyCsvPath(second.value)) {
+          return !hasAnyKeyPopulated(first.value, CSV_ALL_PATH_KEYS) ||
+            recordValuesMatchScalar(
+              first.value,
+              CSV_ALL_PATH_KEYS,
+              second.value,
+              normalizeCsvPathForComparison,
+            )
+            ? { ...first.value, filePath: second.value }
+            : INVALID_ADMIN_INPUT;
+        }
         if (!hasAnyKeyPopulated(first.value, CSV_ALL_PATH_KEYS)) {
           return { ...first.value, filePath: second.value };
         }
-        return !hasAnyKeyPopulated(first.value, CSV_ALL_TABLE_KEYS)
+        return !hasAnyKeyPopulated(first.value, CSV_ALL_TABLE_KEYS) ||
+          recordValuesMatchScalar(
+            first.value,
+            CSV_ALL_TABLE_KEYS,
+            second.value,
+            normalizeTrimmedString,
+          )
           ? { ...first.value, tableName: second.value }
           : INVALID_ADMIN_INPUT;
       }
@@ -241,10 +305,24 @@ const unwrapAnalyzeCsvContainer = (rawVal: unknown): unknown => {
     const second = items[1];
     if (items.length === 2 && second !== undefined) {
       if (first.kind === "scalar" && second.kind === "record") {
-        return { filePath: first.value, ...second.value };
+        return !hasAnyKeyPopulated(second.value, CSV_ALL_PATH_KEYS) ||
+          recordValuesMatchScalar(
+            second.value,
+            CSV_ALL_PATH_KEYS,
+            first.value,
+            normalizeCsvPathForComparison,
+          )
+          ? { ...second.value, filePath: first.value }
+          : INVALID_ADMIN_INPUT;
       }
       if (first.kind === "record" && second.kind === "scalar") {
-        return !hasAnyKeyPopulated(first.value, CSV_ALL_PATH_KEYS)
+        return !hasAnyKeyPopulated(first.value, CSV_ALL_PATH_KEYS) ||
+          recordValuesMatchScalar(
+            first.value,
+            CSV_ALL_PATH_KEYS,
+            second.value,
+            normalizeCsvPathForComparison,
+          )
           ? { ...first.value, filePath: second.value }
           : INVALID_ADMIN_INPUT;
       }
@@ -344,7 +422,11 @@ export const preprocessCreateCsvInput = (rawVal: unknown): unknown => {
     CSV_DELIMITER_ALIAS_KEYS,
     { preserveTab: true, treatQuotedEmptyAsBlank: false },
   );
-  return resolveAliasesMoved(clean, CREATE_CSV_ALIAS_MAP);
+  const resolved = resolveAliasesMoved(clean, CREATE_CSV_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    deduplicateMatchingCsvCodeModeAliases(resolved, true, false);
+  }
+  return resolved;
 };
 
 /** Preprocess input for `sqlite_analyze_csv_schema`: guard containers, prune blank aliases, resolve aliases. */
@@ -391,5 +473,9 @@ export const preprocessAnalyzeCsvInput = (rawVal: unknown): unknown => {
     CSV_DELIMITER_ALIAS_KEYS,
     { preserveTab: true, treatQuotedEmptyAsBlank: false },
   );
-  return resolveAliasesMoved(clean, ANALYZE_CSV_ALIAS_MAP);
+  const resolved = resolveAliasesMoved(clean, ANALYZE_CSV_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    deduplicateMatchingCsvCodeModeAliases(resolved, false, true);
+  }
+  return resolved;
 };

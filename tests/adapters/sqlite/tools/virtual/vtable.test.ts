@@ -1298,7 +1298,7 @@ describe("createCsvTableTool", () => {
         path: "   ",
         db: "",
         delimiter: '"|"',
-        sep: "\\t",
+        sep: "|",
       },
       cmCtx,
     )) as { success: boolean; sql?: string };
@@ -1307,6 +1307,18 @@ describe("createCsvTableTool", () => {
       'CREATE VIRTUAL TABLE "tbl_alias_csv"',
     );
     expect(tblAliasAndQuotedDelimRes.sql).toContain('delimiter="|"');
+
+    const conflictingDelimRes = (await tool.handler(
+      {
+        tbl: "tbl_conflict_csv",
+        filePath: '"/absolute/path.csv"',
+        delimiter: '"|"',
+        sep: "\\t",
+      },
+      cmCtx,
+    )) as { success: boolean; code?: string };
+    expect(conflictingDelimRes.success).toBe(false);
+    expect(conflictingDelimRes.code).toBe("VALIDATION_ERROR");
 
     for (const badInput of [
       { tableName: '""', filePath: "/absolute/path.csv" },
