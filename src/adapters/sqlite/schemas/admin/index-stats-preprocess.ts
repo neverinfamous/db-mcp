@@ -321,11 +321,6 @@ export const preprocessIndexStatsInput = (rawVal: unknown): unknown => {
   if (!isRecord(cleaned)) {
     return cleaned;
   }
-  for (const key of [...INDEX_STATS_EXCLUDE_KEYS, ...INDEX_STATS_INCLUDE_KEYS]) {
-    if (key in cleaned && coerceOptimizeBoolean(cleaned[key]) === undefined) {
-      Reflect.deleteProperty(cleaned, key);
-    }
-  }
   const pre = stripBlankAliasGroups(cleaned, [
     INDEX_STATS_TBL_KEYS,
     INDEX_STATS_SCH_KEYS,

@@ -1305,19 +1305,30 @@ describe("Index Stats & Pragma Database List Conflicting Aliases, Snake-Case Col
       excludeSystemIndexes: false,
     });
 
-    // Null-wrapped boolean alias falls back cleanly in Code Mode
+    // Top-level null boolean alias falls back cleanly in Code Mode, while wrapped nullish containers reject
     expect(
       IndexStatsCodeModeValidationSchema.parse({
-        excludeSystemIndexes: [null],
+        excludeSystemIndexes: null,
         includeSystemIndexes: true,
       }),
     ).toEqual({ excludeSystemIndexes: false });
     expect(
       IndexStatsCodeModeValidationSchema.parse({
-        includeSystemIndexes: [null],
+        includeSystemIndexes: null,
         includeSystem: true,
       }),
     ).toEqual({ excludeSystemIndexes: false });
+    for (const wrappedNullBool of [
+      { excludeSystemIndexes: [null], includeSystemIndexes: true },
+      { includeSystemIndexes: [null], includeSystem: true },
+      { excludeSystemIndexes: [undefined] },
+      { excludeSystemIndexes: new Set([null]) },
+      { includeSystemIndexes: new Set([undefined]) },
+    ]) {
+      expect(
+        IndexStatsCodeModeValidationSchema.safeParse(wrappedNullBool).success,
+      ).toBe(false);
+    }
 
     // Direct MCP rejects literal quote mismatch
     expect(

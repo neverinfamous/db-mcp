@@ -4,6 +4,7 @@
  */
 
 import {
+  FORBIDDEN_ADMIN_OWN_KEYS,
   hasDirtyAdminValue,
   hasForbiddenAdminOwnKeys,
 } from "../../../../adapters/sqlite/schemas/admin/admin-input-guards.js";
@@ -11,13 +12,16 @@ import { ValidationError } from "../../../../utils/errors/index.js";
 import { hasExtraContainerProperties } from "../../../../utils/type-guards.js";
 import { normalizeSingleArgAdminIntrospection } from "../../single-arg/admin-introspection.js";
 import {
-  assertStringGroupMatch,
+  assertPositionalVsOptionsStrict,
+  isDirtyAdminArgStrict,
+  isUnquotedBlankScalar,
+  unwrapCleanSlotStrict,
+} from "./integrity-optimize-record.js";
+import {
   assignIfUnset,
   coerceOptimizeBoolCmp,
   defineProp,
   identifiersEqual,
-  isBlankLiteral,
-  isDirtyContainerOrSparse,
   isDirtyMap,
   isMapObj,
   isPlainArgRecord,
@@ -26,7 +30,6 @@ import {
   mapToSafePlainObject,
   resolveTargetSchemaPositionals,
   SCHEMA_KEYS,
-  unwrapCleanArg,
   valuesTrimEqual,
 } from "./integrity-optimize-shared.js";
 
@@ -45,25 +48,43 @@ const INDEX_STATS_INCLUDE_BOOL_KEYS = [
 const INDEX_STATS_EXCLUDE_BOOL_SET = new Set<string>(INDEX_STATS_EXCLUDE_BOOL_KEYS);
 const INDEX_STATS_INCLUDE_BOOL_SET = new Set<string>(INDEX_STATS_INCLUDE_BOOL_KEYS);
 
-/** True when targeting Code Mode `admin.indexStats` (distinct from `performance.indexHitRate`). */
+/** True when targeting Code Mode `admin.indexStats` (never another group). */
 export function isAdminIndexStatsMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
-  return methodName === "indexStats" || scopedKey === "admin.indexStats";
+  if (groupName !== undefined && groupName !== "admin") {
+    return false;
+  }
+  if (scopedKey === "admin.indexStats") {
+    return true;
+  }
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) {
+    return false;
+  }
+  return methodName === "indexStats";
 }
 
-/** True when targeting Code Mode `admin.pragmaDatabaseList` or its `admin.databaseList` alias. */
+/** True when targeting Code Mode `admin.pragmaDatabaseList` or `admin.databaseList` (never another group). */
 export function isAdminPragmaDatabaseListMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
-  return (
-    methodName === "pragmaDatabaseList" ||
-    methodName === "databaseList" ||
+  if (groupName !== undefined && groupName !== "admin") {
+    return false;
+  }
+  if (
     scopedKey === "admin.pragmaDatabaseList" ||
     scopedKey === "admin.databaseList"
-  );
+  ) {
+    return true;
+  }
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) {
+    return false;
+  }
+  return methodName === "pragmaDatabaseList" || methodName === "databaseList";
 }
 
 /**
@@ -123,9 +144,15 @@ export function normalizeIndexStatsObjectArg(
   const snakeEntries: [string, string, unknown][] = [];
 
   for (const [key, value] of Object.entries(arg)) {
+    if (FORBIDDEN_ADMIN_OWN_KEYS.has(key)) {
+      continue;
+    }
     const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
       letter.toUpperCase(),
     );
+    if (FORBIDDEN_ADMIN_OWN_KEYS.has(camelKey)) {
+      continue;
+    }
     if (key === camelKey) {
       defineProp(normalized, key, value);
     } else {
@@ -134,20 +161,21 @@ export function normalizeIndexStatsObjectArg(
   }
 
   for (const [rawKey, camelKey, value] of snakeEntries) {
-    const existing = normalized[camelKey];
+    const hasExisting = Object.hasOwn(normalized, camelKey);
+    const existing = hasExisting ? normalized[camelKey] : undefined;
     const isStrField = INDEX_STATS_STRING_CAMEL_KEYS.has(camelKey);
     const isSkippable =
       value === undefined ||
       value === null ||
-      (isStrField && isBlankLiteral(value));
+      (isStrField && isUnquotedBlankScalar(value));
     const existingSkippable =
       existing === undefined ||
       existing === null ||
-      (isStrField && isBlankLiteral(existing));
+      (isStrField && isUnquotedBlankScalar(existing));
 
-    if (existingSkippable && !isSkippable) {
+    if (!hasExisting || existing === undefined) {
       defineProp(normalized, camelKey, value);
-    } else if (existing === undefined) {
+    } else if (existingSkippable && !isSkippable) {
       defineProp(normalized, camelKey, value);
     } else if (!isSkippable && !Object.is(existing, value)) {
       defineProp(normalized, rawKey, value);
@@ -157,34 +185,30 @@ export function normalizeIndexStatsObjectArg(
   return normalized;
 }
 
-const isDirtyOrNonPlainArg = (val: unknown): boolean => {
-  if (typeof val !== "object" || val === null) {
-    return false;
-  }
-  if (Array.isArray(val) || isSetObj(val) || isMapObj(val)) {
-    return isDirtyContainerOrSparse(val);
-  }
-  return !isPlainArgRecord(val);
-};
-
 const unwrapIndexStatsSequence = (
   items: readonly unknown[],
+  rawContainer: unknown,
   methodName: string,
   scopedKey: string | undefined,
 ): unknown => {
   if (items.length === 0) return {};
+  if (items.some((x) => x === undefined || x === null)) {
+    return { table: rawContainer };
+  }
   if (items.length === 1) {
-    return items[0] === undefined
-      ? {}
-      : normalizeAdminIndexStatsSingleArg(items[0], methodName, scopedKey);
+    const first: unknown = items[0];
+    if (Array.isArray(first) || isSetObj(first)) {
+      return { table: rawContainer };
+    }
+    return normalizeAdminIndexStatsSingleArg(first, methodName, scopedKey);
   }
   return normalizeAdminIndexStatsArgs(items);
 };
 
 /**
  * Normalize single-argument Code Mode `admin.indexStats` calls while preserving
- * dirty containers, sparse arrays, non-plain prototypes, forbidden own keys, and
- * `snake_case` collisions for clean validation rejection.
+ * dirty/cyclic/nested/nullish containers, sparse arrays, non-plain prototypes,
+ * forbidden own keys, and `snake_case` collisions for clean validation rejection.
  */
 export function normalizeAdminIndexStatsSingleArg(
   arg: unknown,
@@ -210,24 +234,28 @@ export function normalizeAdminIndexStatsSingleArg(
     if (
       hasExtraContainerProperties(arg, true) ||
       isSparseArray(arg) ||
-      hasForbiddenAdminOwnKeys(arg)
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true, true)
     ) {
       return { table: arg };
     }
-    return unwrapIndexStatsSequence(arg, methodName, scopedKey);
+    return unwrapIndexStatsSequence(arg, arg, methodName, scopedKey);
   }
   if (isSetObj(arg)) {
-    if (hasExtraContainerProperties(arg, false) || hasForbiddenAdminOwnKeys(arg)) {
+    if (
+      hasExtraContainerProperties(arg, false) ||
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true, true)
+    ) {
       return { table: arg };
     }
-    return unwrapIndexStatsSequence(Array.from(arg), methodName, scopedKey);
+    return unwrapIndexStatsSequence(Array.from(arg), arg, methodName, scopedKey);
   }
   if (isMapObj(arg)) {
-    if (isDirtyMap(arg)) return arg;
-    const plainMap = mapToSafePlainObject(arg);
-    return hasDirtyAdminValue(plainMap, new WeakSet(), true, true)
-      ? arg
-      : normalizeIndexStatsObjectArg(plainMap);
+    if (isDirtyMap(arg) || hasDirtyAdminValue(arg, new WeakSet(), true, true)) {
+      return arg;
+    }
+    return normalizeIndexStatsObjectArg(mapToSafePlainObject(arg));
   }
   if (typeof arg === "object") {
     return isPlainArgRecord(arg) ? normalizeIndexStatsObjectArg(arg) : arg;
@@ -235,43 +263,93 @@ export function normalizeAdminIndexStatsSingleArg(
   return arg;
 }
 
+const pruneRecordBlankStringGroups = (rec: Record<string, unknown>): void => {
+  for (const group of [INDEX_STATS_TABLE_KEYS, SCHEMA_KEYS]) {
+    let hasNonBlank = false;
+    for (const k of group) {
+      if (!Object.hasOwn(rec, k)) continue;
+      const v = rec[k];
+      if (v !== undefined && v !== null && !isUnquotedBlankScalar(v)) {
+        if (typeof v === "string" || Array.isArray(v) || isSetObj(v)) {
+          hasNonBlank = true;
+          break;
+        }
+      }
+    }
+    if (!hasNonBlank) continue;
+    for (const k of group) {
+      if (!Object.hasOwn(rec, k)) continue;
+      const v = rec[k];
+      if (v === null || v === undefined || isUnquotedBlankScalar(v)) {
+        Reflect.deleteProperty(rec, k);
+      }
+    }
+  }
+};
+
+const assertNoCrossRecordBlankConflict = (
+  merged: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+): void => {
+  for (const group of [INDEX_STATS_TABLE_KEYS, SCHEMA_KEYS]) {
+    let mergedHasAny = false;
+    let mergedHasBlank = false;
+    for (const [mk, mv] of Object.entries(merged)) {
+      if (!group.has(mk) || mv === undefined || mv === null) continue;
+      mergedHasAny = true;
+      if (isUnquotedBlankScalar(mv)) mergedHasBlank = true;
+    }
+    if (!mergedHasAny) continue;
+    for (const [ik, iv] of Object.entries(incoming)) {
+      if (!group.has(ik) || iv === undefined || iv === null) continue;
+      if (mergedHasBlank || isUnquotedBlankScalar(iv)) {
+        throw new ValidationError(
+          `Conflicting options '${ik}' values: blank alias override is not permitted across options objects`,
+        );
+      }
+    }
+  }
+};
+
+const indexStatsOptionValuesMatch = (
+  key: string,
+  a: unknown,
+  b: unknown,
+): boolean => {
+  if (Object.is(a, b)) return true;
+  if (SCHEMA_KEYS.has(key)) return identifiersEqual(a, b);
+  if (INDEX_STATS_TABLE_KEYS.has(key)) return valuesTrimEqual(a, b);
+  if (
+    INDEX_STATS_EXCLUDE_BOOL_SET.has(key) ||
+    INDEX_STATS_INCLUDE_BOOL_SET.has(key)
+  ) {
+    const ba = coerceOptimizeBoolCmp(a);
+    const bb = coerceOptimizeBoolCmp(b);
+    return typeof ba === "boolean" && typeof bb === "boolean" && ba === bb;
+  }
+  return false;
+};
+
 function mergeIndexStatsOptionRecords(
   records: readonly Record<string, unknown>[],
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = {};
   for (const rec of records) {
     const normalized = normalizeIndexStatsObjectArg(rec);
+    pruneRecordBlankStringGroups(normalized);
+    assertNoCrossRecordBlankConflict(merged, normalized);
     for (const [k, v] of Object.entries(normalized)) {
-      if (v === undefined) {
-        continue;
-      }
-      if (!(k in merged) || merged[k] === undefined || merged[k] === null) {
+      if (v === undefined) continue;
+      const existing = Object.hasOwn(merged, k) ? merged[k] : undefined;
+      if (existing === undefined || existing === null) {
         defineProp(merged, k, v);
         continue;
       }
-      const isStrField = INDEX_STATS_STRING_CAMEL_KEYS.has(k);
-      if (isStrField) {
-        if (v !== null && !isBlankLiteral(v) && !Object.is(merged[k], v)) {
-          if (isBlankLiteral(merged[k])) {
-            defineProp(merged, k, v);
-          } else {
-            throw new ValidationError(
-              `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
-            );
-          }
-        }
-      } else if (v !== null && !Object.is(merged[k], v)) {
-        const prevBool = coerceOptimizeBoolCmp(merged[k]);
-        const nextBool = coerceOptimizeBoolCmp(v);
-        if (
-          typeof prevBool !== "boolean" ||
-          typeof nextBool !== "boolean" ||
-          prevBool !== nextBool
-        ) {
-          throw new ValidationError(
-            `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
-          );
-        }
+      if (v === null) continue;
+      if (!indexStatsOptionValuesMatch(k, existing, v)) {
+        throw new ValidationError(
+          `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
+        );
       }
     }
   }
@@ -335,17 +413,13 @@ export function normalizeAdminIndexStatsArgs(
   rawArgs: readonly unknown[],
 ): Record<string, unknown> {
   for (const raw of rawArgs) {
-    if (isDirtyOrNonPlainArg(raw)) {
+    if (isDirtyAdminArgStrict(raw)) {
       return { table: raw };
     }
   }
-  const unwrapped = rawArgs.map(unwrapCleanArg);
-  for (const item of unwrapped) {
-    if (isDirtyOrNonPlainArg(item)) {
-      return { table: item };
-    }
-  }
-  const definedArgs = unwrapped.filter((a) => a !== undefined && a !== null);
+  const definedArgs = rawArgs
+    .map(unwrapCleanSlotStrict)
+    .filter((a) => a !== undefined && a !== null);
   if (definedArgs.length === 0) {
     return {};
   }
@@ -389,12 +463,12 @@ export function normalizeAdminIndexStatsArgs(
   const posBool = boolPositionals[0];
   const { posTarget: posTable, posSchema } = resolveTargetSchemaPositionals(otherPositionals);
 
-  assertStringGroupMatch("table", posTable, mergedOpts, INDEX_STATS_TABLE_KEYS, valuesTrimEqual);
-  assertStringGroupMatch("schema", posSchema, mergedOpts, SCHEMA_KEYS, identifiersEqual);
+  assertPositionalVsOptionsStrict("table", posTable, mergedOpts, INDEX_STATS_TABLE_KEYS, valuesTrimEqual);
+  assertPositionalVsOptionsStrict("schema", posSchema, mergedOpts, SCHEMA_KEYS, identifiersEqual);
   assertIndexStatsBoolMatch(posBool, mergedOpts);
 
-  assignIfUnset(mergedOpts, "table", posTable, true);
-  assignIfUnset(mergedOpts, "schema", posSchema, true);
+  assignIfUnset(mergedOpts, "table", posTable, false);
+  assignIfUnset(mergedOpts, "schema", posSchema, false);
   if (posBool !== undefined && !hasAnyPopulatedBoolOption(mergedOpts)) {
     const coercedBool = coerceOptimizeBoolCmp(posBool);
     defineProp(

@@ -108,8 +108,8 @@ export function normalizeSingleArgAdminIntrospection(
     }
   }
   if (
-    methodName === "indexStats" ||
-    scopedKey === "admin.indexStats" ||
+    (isAdminScopeAllowed &&
+      (methodName === "indexStats" || scopedKey === "admin.indexStats")) ||
     methodName === "indexHitRate" ||
     methodName === "hitRate" ||
     scopedKey === "performance.indexHitRate" ||

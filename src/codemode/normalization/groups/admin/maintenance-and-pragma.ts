@@ -31,9 +31,9 @@ export function normalizeAdminIndexStats(
   state: PositionalNormalizationState,
   methodName: string,
   scopedKey: string | undefined,
-  _groupName?: string,
+  groupName?: string,
 ): Record<string, unknown> | undefined {
-  if (isAdminIndexStatsMethod(methodName, scopedKey)) {
+  if (isAdminIndexStatsMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminIndexStatsArgs(state.args);
   }
   let { args, effectiveParamMapping } = state;

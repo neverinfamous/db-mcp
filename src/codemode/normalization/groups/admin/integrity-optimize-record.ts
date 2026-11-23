@@ -44,7 +44,7 @@ export const OPTIMIZE_KNOWN_KEYS_SET: ReadonlySet<string> = new Set([
   "analyze",
 ]);
 
-const isUnquotedBlankScalar = (val: unknown): boolean => {
+export const isUnquotedBlankScalar = (val: unknown): boolean => {
   if (Array.isArray(val)) {
     if (
       hasExtraContainerProperties(val, true) ||

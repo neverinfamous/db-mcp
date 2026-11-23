@@ -137,13 +137,13 @@ export function tryNormalizeAdminSingleArg(
       ),
     };
   }
-  if (isAdminPragmaDatabaseListMethod(methodName, scopedKey)) {
+  if (isAdminPragmaDatabaseListMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminPragmaDatabaseListSingleArg(arg, methodName),
     };
   }
-  if (isAdminIndexStatsMethod(methodName, scopedKey)) {
+  if (isAdminIndexStatsMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminIndexStatsSingleArg(arg, methodName, scopedKey),
