@@ -9,7 +9,6 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
-import { resolveAliasesMoved } from "../../types.js";
 import { moveCodeModeAliases } from "./backup-analyze-conflict-helpers.js";
 import {
   hasDirtyAdminValue,
@@ -446,7 +445,7 @@ export function preprocessPragmaTableInfoInput(rawVal: unknown): unknown {
     PRAGMA_TABLE_KEYS,
     ADMIN_SCH_KEYS,
   ]);
-  const resolved = resolveAliasesMoved(pre, PRAGMA_TABLE_INFO_ALIASES);
+  const resolved = moveCodeModeAliases(pre, PRAGMA_TABLE_INFO_ALIASES);
   if (isRecord(resolved)) {
     deduplicateMatchingCodeModeStringAliases(
       resolved,

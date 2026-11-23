@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
-import { resolveAliasesMoved } from "../../types.js";
+import { moveCodeModeAliases } from "../admin/backup-analyze-conflict-helpers.js";
 import { isDisallowedAdminPrimitive } from "../admin/admin-input-guards.js";
 import {
   ADMIN_SCH_KEYS,
@@ -278,7 +278,7 @@ export function preprocessDbStatInput(rawVal: unknown): unknown {
     }
   }
   const pre = stripBlankAliasGroups(clean, [DBSTAT_TBL_KEYS, ADMIN_SCH_KEYS]);
-  const resolved = resolveAliasesMoved(pre, DBSTAT_ALIAS_MAP);
+  const resolved = moveCodeModeAliases(pre, DBSTAT_ALIAS_MAP);
   if (!isRecord(resolved)) {
     return resolved;
   }

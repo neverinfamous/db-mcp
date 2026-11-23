@@ -23,30 +23,7 @@ import {
   isAdminAnalyzeMethod,
   isPreserveSnakeConflictMethod,
 } from "../groups/admin/backup-analyze-helpers.js";
-import {
-  isAdminIntegrityCheckMethod,
-  isAdminOptimizeMethod,
-  normalizeAdminIntegrityCheckOptimizeSingleArg,
-} from "../groups/admin/integrity-optimize-helpers.js";
-import {
-  isAdminRestoreMethod,
-  isAdminVerifyBackupMethod,
-  normalizeAdminRestoreVerifySingleArg,
-} from "../groups/admin/restore-verify-helpers.js";
-import {
-  isAdminIndexStatsMethod,
-  isAdminPragmaDatabaseListMethod,
-  normalizeAdminIndexStatsSingleArg,
-  normalizeAdminPragmaDatabaseListSingleArg,
-} from "../groups/admin/index-stats-helpers.js";
-import {
-  isAdminPragmaOptimizeMethod,
-  normalizeAdminPragmaOptimizeSingleArg,
-} from "../groups/admin/pragma-optimize-helpers.js";
-import {
-  isAdminPragmaSettingsMethod,
-  normalizeAdminPragmaSettingsSingleArg,
-} from "../groups/admin/pragma-settings-helpers.js";
+import { tryNormalizeAdminSingleArg } from "../groups/admin/single-arg-dispatch.js";
 import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
 import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
 
@@ -101,29 +78,9 @@ export function normalizeSingleArg(
       `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
     );
   }
-  if (
-    isAdminIntegrityCheckMethod(methodName, scopedKey) ||
-    isAdminOptimizeMethod(methodName, scopedKey)
-  ) {
-    return normalizeAdminIntegrityCheckOptimizeSingleArg(arg, methodName, scopedKey);
-  }
-  if (
-    isAdminRestoreMethod(methodName, scopedKey) ||
-    isAdminVerifyBackupMethod(methodName, scopedKey)
-  ) {
-    return normalizeAdminRestoreVerifySingleArg(arg, methodName, scopedKey);
-  }
-  if (isAdminPragmaDatabaseListMethod(methodName, scopedKey)) {
-    return normalizeAdminPragmaDatabaseListSingleArg(arg, methodName);
-  }
-  if (isAdminIndexStatsMethod(methodName, scopedKey)) {
-    return normalizeAdminIndexStatsSingleArg(arg, methodName, scopedKey);
-  }
-  if (isAdminPragmaOptimizeMethod(methodName, scopedKey)) {
-    return normalizeAdminPragmaOptimizeSingleArg(arg, methodName, scopedKey);
-  }
-  if (isAdminPragmaSettingsMethod(methodName, scopedKey)) {
-    return normalizeAdminPragmaSettingsSingleArg(arg);
+  const adminSingleArg = tryNormalizeAdminSingleArg(arg, methodName, scopedKey);
+  if (adminSingleArg.handled) {
+    return adminSingleArg.value;
   }
   if (
     arg !== null &&

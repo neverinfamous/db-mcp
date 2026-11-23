@@ -24,6 +24,7 @@ import {
 } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { wrapReadonlyGuards } from "../../../../../src/adapters/sqlite/tools/codemode-readonly-guards.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
@@ -644,6 +645,16 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
     for (const cmConflict of [
       { table: "orders", table_name: "kv_store" },
       { table: ["orders"], tableName: ["kv_store"] },
+      { table: '""', tableName: "orders" },
+      { table: [], tableName: "orders" },
+      { table: {}, tableName: "orders" },
+      { table: "orders", schema: '""', db: "main" },
+      { table: "orders", schema: [], db: "main" },
+      { table: "orders", schema: {}, db: "main" },
+      { tableName: '""', table_name: "orders" },
+      { table_name: "orders", tableName: '""' },
+      { tableName: "orders", table_name: "kv_store" },
+      { table_name: "kv_store", tableName: "orders" },
     ]) {
       expect(
         PragmaTableInfoCodeModeValidationSchema.safeParse(cmConflict).success,
@@ -657,6 +668,204 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
       success: false,
       code: "VALIDATION_ERROR",
     });
+  });
+
+  it("hardens Code Mode api.admin.pragmaTableInfo and tableInfo across Native+WASM containers, snake_case, positional overrides, and readonly guards", async () => {
+    const protoPayload = JSON.parse(
+      '{"table":"orders","__proto__":{"polluted":true}}',
+    ) as unknown;
+    const nonEnumProto = { table: "orders" };
+    Object.defineProperty(nonEnumProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtor = { table: "orders" };
+    Object.defineProperty(nonEnumCtor, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototype = { table: "orders" };
+    Object.defineProperty(nonEnumPrototype, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumSymbol = { table: "orders" };
+    Object.defineProperty(nonEnumSymbol, Symbol("hidden"), {
+      value: "polluted",
+      enumerable: false,
+    });
+    const cyclicObj: Record<string, unknown> = { table: "orders" };
+    cyclicObj["self"] = cyclicObj;
+    const sparseLen1: unknown[] = [];
+    sparseLen1.length = 1;
+    const sparseMulti: unknown[] = [];
+    sparseMulti[2] = "orders";
+    const dirtyArr = Object.assign(["orders"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["orders"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["table", "orders"]]), {
+      extra: 1,
+    });
+    const nonEnumCtorSet = new Set(["orders"]);
+    Object.defineProperty(nonEnumCtorSet, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorMap = new Map([["table", "orders"]]);
+    Object.defineProperty(nonEnumCtorMap, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+
+    for (const adapter of [nativeAdapter, wasmAdapter]) {
+      const tools = adapter.getToolDefinitions();
+      const api = createSqliteApi(tools, {
+        timestamp: new Date(),
+        requestId: "cm-pragma-ti-hardening",
+        scopes: ["read", "write", "admin"],
+      });
+      const admin = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      const tiFn = admin["pragmaTableInfo"];
+      const tiAliasFn = admin["tableInfo"];
+      if (!tiFn || !tiAliasFn) {
+        throw new Error("Missing admin.pragmaTableInfo / tableInfo");
+      }
+
+      const badTiCases: unknown[][] = [
+        [new URL("https://example.com")],
+        [new Error("boom")],
+        [new Date()],
+        [/orders/],
+        [new CustomBox()],
+        [Object.create({ table: "orders" })],
+        [{ [Symbol("s")]: 1 }],
+        [{ table: "orders", [Symbol("s")]: 1 }],
+        [protoPayload],
+        [nonEnumProto],
+        [nonEnumCtor],
+        [nonEnumPrototype],
+        [nonEnumSymbol],
+        [cyclicObj],
+        [sparseLen1],
+        [sparseMulti],
+        [dirtyArr],
+        [dirtySet],
+        [dirtyMap],
+        [nonEnumCtorSet],
+        [nonEnumCtorMap],
+        [new Map<unknown, unknown>([[Symbol("k"), "orders"]])],
+        [new Map<unknown, unknown>([[123, "orders"]])],
+        [new Map([["__proto__", "orders"]])],
+        [{ table: '""', tableName: "orders" }],
+        [{ table: [], tableName: "orders" }],
+        [{ table: {}, tableName: "orders" }],
+        [{ table: "orders", schema: '""', db: "main" }],
+        [{ tableName: "orders", table_name: "kv_store" }],
+        [{ table_name: "kv_store", tableName: "orders" }],
+        [{ tableName: '""', table_name: "orders" }],
+        [{ table_name: "orders", tableName: '""' }],
+        ["orders", { table: "kv_store" }],
+        ["orders", { tableName: "kv_store" }],
+        ["orders", { table_name: "kv_store" }],
+        ["orders", { table: '""' }],
+        [{ table: "orders" }, "kv_store"],
+        ["orders", "main", { table: "kv_store" }],
+        ["orders", "main", { schema: "temp" }],
+        ["main", { schema: "temp" }],
+        ["main", { db: "temp" }],
+        ["aux_ti", { table: "orders" }],
+        ["orders", "main", "extra"],
+        [["orders", { table: "kv_store" }]],
+        [{ table: "orders" }, { table: "kv_store" }],
+        ["orders", 123],
+        ["orders", new Error("boom")],
+        ["orders", Object.create({ schema: "main" })],
+        ["orders", { [Symbol("s")]: 1 }],
+        ["orders", nonEnumCtor],
+      ];
+      for (const [idx, badArgs] of badTiCases.entries()) {
+        expect(
+          await tiFn(...badArgs),
+          `pragmaTableInfo bad case #${String(idx)}`,
+        ).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+        expect(
+          await tiAliasFn(...badArgs),
+          `tableInfo bad case #${String(idx)}`,
+        ).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+      }
+
+      // Valid Code Mode container, positional, merged-record, and matching-alias calls succeed
+      expect(await tiFn(["orders"])).toMatchObject({
+        success: true,
+        table: "orders",
+      });
+      expect(await tiFn(["orders", "main"])).toMatchObject({
+        success: true,
+        table: "orders",
+      });
+      expect(await tiAliasFn(new Set(["main", "orders"]))).toMatchObject({
+        success: true,
+        table: "orders",
+      });
+      expect(
+        await tiFn(new Map([["table_name", "orders"]])),
+      ).toMatchObject({ success: true, table: "orders" });
+      expect(await tiFn("main", { table: "orders" })).toMatchObject({
+        success: true,
+        table: "orders",
+      });
+      expect(await tiFn({ table: "orders" }, "main")).toMatchObject({
+        success: true,
+        table: "orders",
+      });
+      expect(
+        await tiFn("orders", { tableName: "orders", db: "main" }),
+      ).toMatchObject({ success: true, table: "orders" });
+      expect(
+        await tiFn(undefined, "orders", null),
+      ).toMatchObject({ success: true, table: "orders" });
+      expect(
+        await tiFn({
+          tableName: ["orders"],
+          table_name: "orders",
+          schema: new Set(["main"]),
+        }),
+      ).toMatchObject({ success: true, table: "orders" });
+
+      // Readonly guards permit readOnlyHint: true tools
+      const roBindings = api.createSandboxBindings();
+      wrapReadonlyGuards(api, tools, roBindings, adapter);
+      const roAdmin = roBindings["admin"] as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      expect(await roAdmin["pragmaTableInfo"]?.("orders")).toMatchObject({
+        success: true,
+        table: "orders",
+      });
+      expect(await roAdmin["tableInfo"]?.("main", "orders")).toMatchObject({
+        success: true,
+        table: "orders",
+      });
+    }
   });
 
   it("rejects non-plain prototypes, dirty containers, Symbol/__proto__/constructor/prototype, and cycles across Direct, Code Mode, and Native+WASM handlers", async () => {

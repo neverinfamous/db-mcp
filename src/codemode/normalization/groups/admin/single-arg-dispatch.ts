@@ -1,0 +1,109 @@
+/**
+ * Shared Single-Argument Admin Dispatch Helper
+ *
+ * Keeps `single-arg/index.ts` concise while routing dedicated admin methods
+ * to their strict container, prototype, Symbol, and `snake_case` normalizers.
+ */
+
+import {
+  isAdminIntegrityCheckMethod,
+  isAdminOptimizeMethod,
+  normalizeAdminIntegrityCheckOptimizeSingleArg,
+} from "./integrity-optimize-helpers.js";
+import {
+  isAdminRestoreMethod,
+  isAdminVerifyBackupMethod,
+  normalizeAdminRestoreVerifySingleArg,
+} from "./restore-verify-helpers.js";
+import {
+  isAdminIndexStatsMethod,
+  isAdminPragmaDatabaseListMethod,
+  normalizeAdminIndexStatsSingleArg,
+  normalizeAdminPragmaDatabaseListSingleArg,
+} from "./index-stats-helpers.js";
+import {
+  isAdminPragmaOptimizeMethod,
+  normalizeAdminPragmaOptimizeSingleArg,
+} from "./pragma-optimize-helpers.js";
+import {
+  isAdminPragmaSettingsMethod,
+  normalizeAdminPragmaSettingsSingleArg,
+} from "./pragma-settings-helpers.js";
+import {
+  isAdminPragmaTableInfoMethod,
+  normalizeAdminPragmaTableInfoSingleArg,
+} from "./pragma-table-info-helpers.js";
+import {
+  isAdminDbstatMethod,
+  normalizeAdminDbstatSingleArg,
+} from "./dbstat-helpers.js";
+
+/**
+ * Dispatch dedicated admin methods that bypass generic single-arg container
+ * stripping and `snake_case` collapsing. Returns `handled: false` otherwise.
+ */
+export function tryNormalizeAdminSingleArg(
+  arg: unknown,
+  methodName: string,
+  scopedKey: string | undefined,
+): { handled: true; value: unknown } | { handled: false } {
+  if (
+    isAdminIntegrityCheckMethod(methodName, scopedKey) ||
+    isAdminOptimizeMethod(methodName, scopedKey)
+  ) {
+    return {
+      handled: true,
+      value: normalizeAdminIntegrityCheckOptimizeSingleArg(
+        arg,
+        methodName,
+        scopedKey,
+      ),
+    };
+  }
+  if (
+    isAdminRestoreMethod(methodName, scopedKey) ||
+    isAdminVerifyBackupMethod(methodName, scopedKey)
+  ) {
+    return {
+      handled: true,
+      value: normalizeAdminRestoreVerifySingleArg(arg, methodName, scopedKey),
+    };
+  }
+  if (isAdminPragmaDatabaseListMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminPragmaDatabaseListSingleArg(arg, methodName),
+    };
+  }
+  if (isAdminIndexStatsMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminIndexStatsSingleArg(arg, methodName, scopedKey),
+    };
+  }
+  if (isAdminPragmaOptimizeMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminPragmaOptimizeSingleArg(arg, methodName, scopedKey),
+    };
+  }
+  if (isAdminPragmaSettingsMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminPragmaSettingsSingleArg(arg),
+    };
+  }
+  if (isAdminPragmaTableInfoMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminPragmaTableInfoSingleArg(arg),
+    };
+  }
+  if (isAdminDbstatMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminDbstatSingleArg(arg),
+    };
+  }
+  return { handled: false };
+}

@@ -16,6 +16,14 @@ import {
   isAdminPragmaSettingsMethod,
   normalizeAdminPragmaSettingsArgs,
 } from "./pragma-settings-helpers.js";
+import {
+  isAdminPragmaTableInfoMethod,
+  normalizeAdminPragmaTableInfoArgs,
+} from "./pragma-table-info-helpers.js";
+import {
+  isAdminDbstatMethod,
+  normalizeAdminDbstatArgs,
+} from "./dbstat-helpers.js";
 import { assertNoReindexPositionalOptionsConflict } from "./reindex-wal-helpers.js";
 
 export function normalizeAdminIndexStats(
@@ -110,127 +118,9 @@ export function normalizeAdminDbstatAndReindex(
   scopedKey: string | undefined,
   _groupName?: string,
 ): Record<string, unknown> | undefined {
-  const { args } = state;
-  let { effectiveParamMapping } = state;
-  if (methodName === "dbstat" || scopedKey === "admin.dbstat") {
-    const dynamicMapping: string[] = [];
-    const boolKeys = ["summarize", "excludeSystemTables"];
-    const defaultRest = [
-      "table",
-      "summarize",
-      "limit",
-      "excludeSystemTables",
-      "schema",
-    ];
-    const stripQuotes = (s: string): string =>
-      s
-        .trim()
-        .replace(/^["'`]|["'`]$/g, "")
-        .trim();
-    const isBoolStr = (s: string): boolean =>
-      ["true", "false"].includes(stripQuotes(s).toLowerCase());
-    const isNumStr = (s: string): boolean =>
-      stripQuotes(s) !== "" && !isBoolStr(s) && /^-?\d+$/.test(stripQuotes(s));
-    const isBinaryBoolVal = (val: unknown): boolean =>
-      val === 0 ||
-      val === 1 ||
-      val === 0n ||
-      val === 1n ||
-      (typeof val === "string" && ["0", "1"].includes(stripQuotes(val)));
-    const numericLikeArgs = args.filter(
-      (a) =>
-        typeof a === "number" ||
-        typeof a === "bigint" ||
-        (typeof a === "string" && isNumStr(a)),
-    );
-    const cleanSchemaStr = (s: string): string =>
-      s
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-    const stringArgs = args.filter(
-      (a): a is string =>
-        typeof a === "string" && !isBoolStr(a) && !isNumStr(a),
-    );
-    const cleanStr0 =
-      stringArgs[0] !== undefined ? cleanSchemaStr(stringArgs[0]) : "";
-    const cleanStr1 =
-      stringArgs[1] !== undefined ? cleanSchemaStr(stringArgs[1]) : "";
-    const str0IsSchema = ["main", "temp"].includes(cleanStr0.toLowerCase());
-    const str1IsSchema = ["main", "temp"].includes(cleanStr1.toLowerCase());
-    const trailingOpts =
-      args.length >= 2 && isRecord(args[args.length - 1])
-        ? args[args.length - 1]
-        : undefined;
-    const optsHasSchema =
-      isRecord(trailingOpts) &&
-      ("schema" in trailingOpts ||
-        "database" in trailingOpts ||
-        "db" in trailingOpts ||
-        "alias" in trailingOpts);
-    const optsHasTarget =
-      isRecord(trailingOpts) &&
-      ("table" in trailingOpts ||
-        "tableName" in trailingOpts ||
-        "table_name" in trailingOpts ||
-        "target" in trailingOpts ||
-        "name" in trailingOpts ||
-        "tbl" in trailingOpts);
-    const firstStrIsSchema =
-      stringArgs.length >= 2 &&
-      ((str0IsSchema && !str1IsSchema) ||
-        (!str1IsSchema && !cleanStr0.includes(".") && cleanStr1.includes(".")));
-    const singleStrIsSchema =
-      stringArgs.length === 1 &&
-      ((str0IsSchema && !(optsHasSchema && !optsHasTarget)) ||
-        (optsHasTarget && !optsHasSchema));
-    for (const arg of args) {
-      if (
-        typeof arg === "boolean" ||
-        (typeof arg === "string" && isBoolStr(arg)) ||
-        (isBinaryBoolVal(arg) &&
-          (dynamicMapping.includes("limit") ||
-            (!dynamicMapping.includes("summarize") &&
-              numericLikeArgs.length >= 2)))
-      ) {
-        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
-        if (nextBool !== undefined) {
-          dynamicMapping.push(nextBool);
-        }
-      } else if (
-        (typeof arg === "number" ||
-          typeof arg === "bigint" ||
-          (typeof arg === "string" && isNumStr(arg))) &&
-        !dynamicMapping.includes("limit")
-      ) {
-        dynamicMapping.push("limit");
-      } else if (typeof arg === "string") {
-        if (singleStrIsSchema && !dynamicMapping.includes("schema")) {
-          dynamicMapping.push("schema");
-        } else if (firstStrIsSchema) {
-          if (!dynamicMapping.includes("schema")) {
-            dynamicMapping.push("schema");
-          } else if (!dynamicMapping.includes("table")) {
-            dynamicMapping.push("table");
-          }
-        } else {
-          if (!dynamicMapping.includes("table")) {
-            dynamicMapping.push("table");
-          } else if (!dynamicMapping.includes("schema")) {
-            dynamicMapping.push("schema");
-          }
-        }
-      } else {
-        const fallback = defaultRest.find((k) => !dynamicMapping.includes(k));
-        if (fallback !== undefined) dynamicMapping.push(fallback);
-      }
-    }
-    if (dynamicMapping.length > 0) {
-      effectiveParamMapping = dynamicMapping;
-    }
+  if (isAdminDbstatMethod(methodName, scopedKey)) {
+    return normalizeAdminDbstatArgs(state.args);
   }
-  state.args = args;
-  state.effectiveParamMapping = effectiveParamMapping;
   return undefined;
 }
 
@@ -295,52 +185,8 @@ export function normalizeAdminAnalyzeAndPragma(
   if (isAdminAnalyzeMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminAnalyzeArgs(args);
   }
-  if (
-    (methodName === "pragmaTableInfo" ||
-      methodName === "tableInfo" ||
-      scopedKey === "admin.pragmaTableInfo" ||
-      scopedKey === "admin.tableInfo") &&
-    args.length >= 2 &&
-    typeof args[0] === "string"
-  ) {
-    const cleanArg0 = args[0]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim();
-    const arg0IsKnownSchema = ["main", "temp"].includes(
-      cleanArg0.toLowerCase(),
-    );
-    if (typeof args[1] === "string") {
-      const cleanArg1 = args[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      const arg1IsKnownSchema = ["main", "temp"].includes(
-        cleanArg1.toLowerCase(),
-      );
-      if (
-        (arg0IsKnownSchema && !arg1IsKnownSchema) ||
-        (!arg1IsKnownSchema && !cleanArg0.includes(".") && cleanArg1.includes("."))
-      ) {
-        effectiveParamMapping = ["schema", "table"];
-      }
-    } else if (isRecord(args[1])) {
-      const hasSchemaKey =
-        "schema" in args[1] ||
-        "database" in args[1] ||
-        "db" in args[1] ||
-        "alias" in args[1];
-      const hasTableKey =
-        "table" in args[1] ||
-        "tableName" in args[1] ||
-        "table_name" in args[1] ||
-        "target" in args[1] ||
-        "name" in args[1] ||
-        "tbl" in args[1];
-      if (!hasSchemaKey && (arg0IsKnownSchema || hasTableKey)) {
-        effectiveParamMapping = ["schema", "table"];
-      }
-    }
+  if (isAdminPragmaTableInfoMethod(methodName, scopedKey)) {
+    return normalizeAdminPragmaTableInfoArgs(args);
   }
   if (isAdminPragmaOptimizeMethod(methodName, scopedKey)) {
     return normalizeAdminPragmaOptimizeArgs(args);

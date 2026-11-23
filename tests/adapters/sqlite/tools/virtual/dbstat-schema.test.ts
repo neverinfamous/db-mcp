@@ -21,6 +21,7 @@ import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/n
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { wrapReadonlyGuards } from "../../../../../src/adapters/sqlite/tools/codemode-readonly-guards.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
@@ -885,10 +886,32 @@ describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
     }
     for (const cmConflict of [
       { table: "orders", table_name: "idx_orders_status" },
+      { table: '""', tableName: "orders" },
+      { table: [], tableName: "orders" },
+      { table: {}, tableName: "orders" },
+      { schema: '""', db: "main" },
+      { schema: [], db: "main" },
       { limit: 5, max_rows: "10" },
       { limit: 5, max_rows: "abc" },
+      { limit: '""', maxRows: 5 },
+      { limit: [], maxRows: 5 },
+      { limit: {}, maxRows: 5 },
+      { maxRows: 5, max_rows: 10 },
+      { max_rows: 10, maxRows: 5 },
+      { maxRows: 5, max_rows: "" },
+      { maxRows: "", max_rows: 5 },
       { summarize: "true", summary: "false" },
+      { summarize: '""', summary: false },
+      { summarize: [], summary: false },
+      { excludeSystemTables: '""', excludeSystem: false },
+      { excludeSystemTables: '""', includeSystem: true },
+      { excludeSystemTables: true, exclude_system_tables: false },
+      { exclude_system_tables: false, excludeSystemTables: true },
+      { includeSystemTables: true, include_system_tables: false },
+      { include_system_tables: false, includeSystemTables: true },
       { excludeSystemTables: true, include_system: "yes" },
+      { includeSystem: true, include_system: false },
+      { include_system: false, includeSystem: true },
     ]) {
       expect(
         DbStatCodeModeValidationSchema.safeParse(cmConflict).success,
@@ -902,6 +925,210 @@ describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
       success: false,
       code: "VALIDATION_ERROR",
     });
+  });
+
+  it("hardens Code Mode api.admin.dbstat across Native+WASM containers, snake_case, positional overrides, and readonly guards", async () => {
+    if (nativeAdapter === undefined || wasmAdapter === undefined) {
+      throw new Error("Adapters were not initialized");
+    }
+    const protoPayload = JSON.parse(
+      '{"table":"orders","__proto__":{"polluted":true}}',
+    ) as unknown;
+    const nonEnumProto = { table: "orders" };
+    Object.defineProperty(nonEnumProto, "__proto__", {
+      value: { polluted: true },
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtor = { table: "orders" };
+    Object.defineProperty(nonEnumCtor, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumPrototype = { table: "orders" };
+    Object.defineProperty(nonEnumPrototype, "prototype", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumSymbol = { table: "orders" };
+    Object.defineProperty(nonEnumSymbol, Symbol("hidden"), {
+      value: "polluted",
+      enumerable: false,
+    });
+    const cyclicObj: Record<string, unknown> = { table: "orders" };
+    cyclicObj["self"] = cyclicObj;
+    const sparseLen1: unknown[] = [];
+    sparseLen1.length = 1;
+    const sparseMulti: unknown[] = [];
+    sparseMulti[2] = "orders";
+    const dirtyArr = Object.assign(["orders"], { extra: 1 });
+    const dirtySet = Object.assign(new Set(["orders"]), { extra: 1 });
+    const dirtyMap = Object.assign(new Map([["limit", 5]]), { extra: 1 });
+    const nonEnumCtorSet = new Set(["orders"]);
+    Object.defineProperty(nonEnumCtorSet, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+    const nonEnumCtorMap = new Map([["limit", 5]]);
+    Object.defineProperty(nonEnumCtorMap, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+
+    for (const adapter of [nativeAdapter, wasmAdapter]) {
+      const tools = adapter.getToolDefinitions();
+      const api = createSqliteApi(tools, {
+        timestamp: new Date(),
+        requestId: "cm-dbstat-hardening",
+        scopes: ["read", "write", "admin"],
+      });
+      const admin = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      const dbstatFn = admin["dbstat"];
+      if (!dbstatFn) {
+        throw new Error("Missing admin.dbstat");
+      }
+
+      const badDbstatCases: unknown[][] = [
+        [new URL("https://example.com")],
+        [new Error("boom")],
+        [new Date()],
+        [/orders/],
+        [new CustomBox()],
+        [Object.create({ limit: 5 })],
+        [{ [Symbol("s")]: 1 }],
+        [{ table: "orders", [Symbol("s")]: 1 }],
+        [protoPayload],
+        [nonEnumProto],
+        [nonEnumCtor],
+        [nonEnumPrototype],
+        [nonEnumSymbol],
+        [cyclicObj],
+        [sparseLen1],
+        [sparseMulti],
+        [dirtyArr],
+        [dirtySet],
+        [dirtyMap],
+        [nonEnumCtorSet],
+        [nonEnumCtorMap],
+        [new Map<unknown, unknown>([[Symbol("k"), 5]])],
+        [new Map<unknown, unknown>([[123, "orders"]])],
+        [new Map([["__proto__", "orders"]])],
+        [{ table: '""', tableName: "orders" }],
+        [{ schema: '""', db: "main" }],
+        [{ limit: '""', maxRows: 5 }],
+        [{ maxRows: 5, max_rows: 10 }],
+        [{ max_rows: 10, maxRows: 5 }],
+        [{ maxRows: 5, max_rows: "" }],
+        [{ maxRows: "", max_rows: 5 }],
+        [{ excludeSystemTables: true, exclude_system_tables: false }],
+        [{ exclude_system_tables: false, excludeSystemTables: true }],
+        [{ includeSystemTables: true, include_system_tables: false }],
+        [{ include_system_tables: false, includeSystemTables: true }],
+        [{ includeSystem: true, include_system: false }],
+        [{ include_system: false, includeSystem: true }],
+        ["orders", { table: "idx_orders_status" }],
+        ["orders", { table: "idx_orders_status", schema: "main" }],
+        ["orders", { table: '""' }],
+        ["main", { schema: "temp" }],
+        ["main", { db: "temp" }],
+        ["ext", { table: "ext_items" }],
+        ["orders", false, { summarize: true }],
+        ["orders", false, { summary: true }],
+        ["orders", 5, { limit: 10 }],
+        ["orders", 5, { maxRows: 10 }],
+        ["orders", 5, { limit: "" }],
+        ["orders", true, false, { excludeSystemTables: true }],
+        ["orders", true, false, { includeSystem: false }],
+        ["orders", true, true, { includeSystem: true }],
+        ["orders", 5, 10],
+        ["orders", true, false, false],
+        ["orders", "main", "extra"],
+        ["orders", true, 5, false, "main", "extra"],
+        [["orders", { table: "idx_orders_status" }]],
+        [{ limit: 5 }, { limit: 10 }],
+        [{ summarize: true }, { summarize: false }],
+        [{ excludeSystemTables: true }, { includeSystemTables: true }],
+        ["orders", new Error("boom")],
+        ["orders", Object.create({ limit: 5 })],
+        ["orders", { [Symbol("s")]: 1 }],
+        ["orders", nonEnumCtor],
+      ];
+      for (const [idx, badArgs] of badDbstatCases.entries()) {
+        expect(
+          await dbstatFn(...badArgs),
+          `dbstat bad case #${String(idx)}`,
+        ).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+      }
+
+      // Valid Code Mode container, positional, merged-record, and matching-alias calls succeed
+      expect(await dbstatFn([])).toMatchObject({ success: true });
+      expect(await dbstatFn(new Set())).toMatchObject({ success: true });
+      expect(await dbstatFn(["orders"])).toMatchObject({ success: true });
+      expect(await dbstatFn(["orders", false, 5])).toMatchObject({
+        success: true,
+      });
+      expect(await dbstatFn(new Set(["orders", false, 5]))).toMatchObject({
+        success: true,
+      });
+      expect(
+        await dbstatFn(new Map([["table_name", "orders"], ["max_rows", 5]])),
+      ).toMatchObject({ success: true });
+      expect(await dbstatFn(undefined, "orders", null)).toMatchObject({
+        success: true,
+      });
+      expect(await dbstatFn("main", { table: "orders" })).toMatchObject({
+        success: true,
+      });
+      expect(await dbstatFn({ table: "orders" }, "main", 5)).toMatchObject({
+        success: true,
+      });
+      expect(
+        await dbstatFn({ limit: 5 }, { maxRows: "5", summarize: "yes" }),
+      ).toMatchObject({ success: true });
+      expect(
+        await dbstatFn("orders", false, {
+          tableName: "orders",
+          summary: "false",
+          excludeSystemTables: false,
+          includeSystem: true,
+        }),
+      ).toMatchObject({ success: true });
+      expect(
+        await dbstatFn("orders", true, false, {
+          excludeSystemTables: false,
+          include_system: "yes",
+        }),
+      ).toMatchObject({ success: true });
+
+      // Readonly guards permit readOnlyHint: true tools
+      const roBindings = api.createSandboxBindings();
+      wrapReadonlyGuards(api, tools, roBindings, adapter);
+      const roAdmin = roBindings["admin"] as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      expect(await roAdmin["dbstat"]?.("orders")).toMatchObject({
+        success: true,
+      });
+      expect(await roAdmin["dbstat"]?.("orders", false, 5)).toMatchObject({
+        success: true,
+      });
+    }
   });
 
   it("rejects non-plain prototypes, dirty containers, Symbol/__proto__/constructor/prototype, and cycles across Direct, Code Mode, and Native+WASM handlers", async () => {
