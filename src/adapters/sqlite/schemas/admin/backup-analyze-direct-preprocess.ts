@@ -17,52 +17,21 @@ import {
   hasForbiddenAdminOwnKeys,
 } from "./admin-input-guards.js";
 import {
+  ANALYZE_DIRECT_ALIAS_MAP,
+  ANALYZE_DIRECT_KEYS,
+  ANALYZE_DIRECT_SCH_ALIASES,
+  ANALYZE_DIRECT_TBL_ALIASES,
+  BACKUP_DIRECT_ALIAS_KEYS,
+  BACKUP_DIRECT_ALIAS_MAP,
+  BACKUP_DIRECT_KEYS,
+  deduplicateMatchingAliasesByNormalizer,
+} from "./backup-analyze-conflict-helpers.js";
+import {
   copySafePlainRecord,
   INVALID_ADMIN_INPUT,
 } from "./backup-analyze-preprocess.js";
 
-const BACKUP_DIRECT_ALIAS_MAP: Record<string, string> = {
-  backupPath: "targetPath",
-  outputPath: "targetPath",
-  filePath: "targetPath",
-  filepath: "targetPath",
-  path: "targetPath",
-  file: "targetPath",
-  destination: "targetPath",
-  dest: "targetPath",
-};
-
-const BACKUP_DIRECT_ALIAS_KEYS = Object.keys(BACKUP_DIRECT_ALIAS_MAP);
-const BACKUP_DIRECT_KEYS = ["targetPath", ...BACKUP_DIRECT_ALIAS_KEYS] as const;
-
-const ANALYZE_DIRECT_TBL_ALIAS_MAP: Record<string, string> = {
-  tableName: "table",
-  tbl: "table",
-  target: "table",
-  index: "table",
-  indexName: "table",
-  name: "table",
-};
-
-const ANALYZE_DIRECT_SCH_ALIAS_MAP: Record<string, string> = {
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-};
-
-const ANALYZE_DIRECT_ALIAS_MAP: Record<string, string> = {
-  ...ANALYZE_DIRECT_TBL_ALIAS_MAP,
-  ...ANALYZE_DIRECT_SCH_ALIAS_MAP,
-};
-
-const ANALYZE_DIRECT_TBL_ALIASES = Object.keys(ANALYZE_DIRECT_TBL_ALIAS_MAP);
-const ANALYZE_DIRECT_SCH_ALIASES = Object.keys(ANALYZE_DIRECT_SCH_ALIAS_MAP);
-const ANALYZE_DIRECT_KEYS = [
-  "table",
-  ...ANALYZE_DIRECT_TBL_ALIASES,
-  "schema",
-  ...ANALYZE_DIRECT_SCH_ALIASES,
-] as const;
+const identityValue = (val: unknown): unknown => val;
 
 /** Direct MCP path field for `sqlite_backup` (literal string, no container/quote unwrapping). */
 export const backupDirectPathField = z
@@ -196,6 +165,12 @@ export function preprocessBackupDirectInput(rawVal: unknown): unknown {
     "targetPath",
     BACKUP_DIRECT_ALIAS_KEYS,
   );
+  deduplicateMatchingAliasesByNormalizer(
+    resolved,
+    "targetPath",
+    BACKUP_DIRECT_ALIAS_KEYS,
+    identityValue,
+  );
   return resolved;
 }
 
@@ -255,6 +230,18 @@ export function preprocessAnalyzeDirectInput(rawVal: unknown): unknown {
     resolved,
     "schema",
     ANALYZE_DIRECT_SCH_ALIASES,
+  );
+  deduplicateMatchingAliasesByNormalizer(
+    resolved,
+    "table",
+    ANALYZE_DIRECT_TBL_ALIASES,
+    identityValue,
+  );
+  deduplicateMatchingAliasesByNormalizer(
+    resolved,
+    "schema",
+    ANALYZE_DIRECT_SCH_ALIASES,
+    identityValue,
   );
   return resolved;
 }

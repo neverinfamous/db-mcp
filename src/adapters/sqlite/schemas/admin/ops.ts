@@ -2,6 +2,10 @@ import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import {
+  ANALYZE_CONFLICT_GROUPS,
+  ANALYZE_DIRECT_CONFLICT_GROUPS,
+} from "./backup-analyze-conflict-helpers.js";
+import {
   analyzeDirectSchemaField,
   analyzeDirectTableField,
   preprocessAnalyzeDirectInput,
@@ -68,7 +72,10 @@ export const AnalyzeDirectPostPreprocessSchema = z
     db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
     alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, ANALYZE_DIRECT_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_analyze`. */
 export const AnalyzeValidationSchema = buildValidatedPreprocessSchema(
@@ -81,10 +88,12 @@ export const AnalyzePostPreprocessSchema = z
   .object({
     table: analyzeTableField.optional().describe("Specific table or index to analyze (default: all)"),
     tableName: analyzeTableField.optional().describe("Alias for table"),
+    table_name: analyzeTableField.optional().describe("Alias for table"),
     tbl: analyzeTableField.optional().describe("Alias for table"),
     target: analyzeTableField.optional().describe("Alias for table"),
     index: analyzeTableField.optional().describe("Alias for table"),
     indexName: analyzeTableField.optional().describe("Alias for table"),
+    index_name: analyzeTableField.optional().describe("Alias for table"),
     name: analyzeTableField.optional().describe("Alias for table"),
     schema: analyzeSchemaField
       .optional()
@@ -93,7 +102,10 @@ export const AnalyzePostPreprocessSchema = z
     db: analyzeSchemaField.optional().describe("Alias for schema"),
     alias: analyzeSchemaField.optional().describe("Alias for schema"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, ANALYZE_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_analyze`. */
 export const AnalyzeCodeModeValidationSchema = buildValidatedPreprocessSchema(

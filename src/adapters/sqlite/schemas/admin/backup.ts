@@ -17,6 +17,10 @@ import {
 } from "./attach-detach-preprocess.js";
 import { rejectConflictingPragmaAliases } from "./pragma-preprocess.js";
 import {
+  BACKUP_CONFLICT_GROUPS,
+  BACKUP_DIRECT_CONFLICT_GROUPS,
+} from "./backup-analyze-conflict-helpers.js";
+import {
   backupDirectPathField,
   preprocessBackupDirectInput,
 } from "./backup-analyze-direct-preprocess.js";
@@ -70,7 +74,10 @@ export const BackupDirectPostPreprocessSchema = z
     destination: backupDirectPathField.optional().describe("Alias for targetPath"),
     dest: backupDirectPathField.optional().describe("Alias for targetPath"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, BACKUP_DIRECT_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_backup`. */
 export const BackupValidationSchema = buildValidatedPreprocessSchema(
@@ -82,16 +89,23 @@ export const BackupValidationSchema = buildValidatedPreprocessSchema(
 export const BackupPostPreprocessSchema = z
   .object({
     targetPath: backupPathField.describe("Path for backup file"),
+    target_path: backupPathField.optional().describe("Alias for targetPath"),
     backupPath: backupPathField.optional().describe("Alias for targetPath"),
+    backup_path: backupPathField.optional().describe("Alias for targetPath"),
     outputPath: backupPathField.optional().describe("Alias for targetPath"),
+    output_path: backupPathField.optional().describe("Alias for targetPath"),
     filePath: backupPathField.optional().describe("Alias for targetPath"),
+    file_path: backupPathField.optional().describe("Alias for targetPath"),
     filepath: backupPathField.optional().describe("Alias for targetPath"),
     path: backupPathField.optional().describe("Alias for targetPath"),
     file: backupPathField.optional().describe("Alias for targetPath"),
     destination: backupPathField.optional().describe("Alias for targetPath"),
     dest: backupPathField.optional().describe("Alias for targetPath"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, BACKUP_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_backup`. */
 export const BackupCodeModeValidationSchema = buildValidatedPreprocessSchema(

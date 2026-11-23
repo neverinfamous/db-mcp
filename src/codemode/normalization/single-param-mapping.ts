@@ -3,6 +3,7 @@
  */
 
 import { isRecord } from "../../utils/type-guards.js";
+import { normalizeAdminBackupArgs } from "./groups/admin/backup-analyze-helpers.js";
 import { assertNoDetachPositionalOptionsConflict } from "./groups/admin/csv-attach-helpers.js";
 
 const SINGLE_STRING_MULTI_ARG_METHODS = new Set([
@@ -24,6 +25,9 @@ export function normalizeStringParamMapping(
   methodName: string,
   scopedKey: string | undefined,
 ): Record<string, unknown> {
+  if (methodName === "backup" || scopedKey === "admin.backup") {
+    return normalizeAdminBackupArgs(args);
+  }
   const result: Record<string, unknown> = { [paramMapping]: args[0] };
   if (
     (methodName === "verifyBackup" ||
@@ -31,9 +35,7 @@ export function normalizeStringParamMapping(
       methodName === "verify" ||
       scopedKey === "admin.verify" ||
       methodName === "checkBackup" ||
-      scopedKey === "admin.checkBackup" ||
-      methodName === "backup" ||
-      scopedKey === "admin.backup") &&
+      scopedKey === "admin.checkBackup") &&
     args.length >= 2
   ) {
     const isBlankPathStr = (v: unknown): boolean =>

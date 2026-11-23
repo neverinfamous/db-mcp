@@ -29,6 +29,8 @@ import {
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { wrapReadonlyGuards } from "../../../../../src/adapters/sqlite/tools/codemode-readonly-guards.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
@@ -1094,6 +1096,404 @@ describe("Admin Backup & Analyze Dual-Schema and MCP E2E", () => {
       await wasmClient.close().catch(() => undefined);
       await wasmServer.close().catch(() => undefined);
       await wasmAdapter.disconnect().catch(() => undefined);
+    }
+  });
+});
+
+describe("Backup & Analyze Conflicting Aliases, Positional Overrides, Win32 Paths, and Native/WASM Parity", () => {
+  let tmpDir: string;
+  let nativeAdapter: NativeSqliteAdapter | undefined;
+  let wasmAdapter: SqliteAdapter | undefined;
+  let nativeServer: McpServer | undefined;
+  let wasmServer: McpServer | undefined;
+  let nativeClient: Client | undefined;
+  let wasmClient: Client | undefined;
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-bak-an-conf-"));
+    const dbPath = path.join(tmpDir, "source.db");
+
+    nativeAdapter = new NativeSqliteAdapter();
+    await nativeAdapter.connect({ type: "sqlite", connectionString: dbPath });
+    await nativeAdapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL)",
+    );
+    await nativeAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_status ON orders (status)",
+    );
+    await nativeAdapter.executeWriteQuery(
+      "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL)",
+    );
+
+    wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE INDEX idx_orders_status ON orders (status)",
+    );
+    await wasmAdapter.executeWriteQuery(
+      "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL)",
+    );
+
+    const filterConfig = {
+      raw: "admin,-codemode",
+      rules: [{ type: "exclude" as const, target: "codemode", isGroup: true }],
+      enabledGroups: new Set(["admin"] as const),
+      excludedTools: new Set<string>(),
+      includedTools: new Set<string>(),
+    };
+
+    nativeServer = new McpServer({ name: "conf-bak-an-native", version: "1.0.0" });
+    applyErrorPatch(nativeServer);
+    nativeAdapter.registerTools(nativeServer, filterConfig);
+    const [nClientT, nServerT] = InMemoryTransport.createLinkedPair();
+    nativeClient = new Client({ name: "conf-native-client", version: "1.0.0" });
+    await Promise.all([
+      nativeServer.connect(nServerT),
+      nativeClient.connect(nClientT),
+    ]);
+
+    wasmServer = new McpServer({ name: "conf-bak-an-wasm", version: "1.0.0" });
+    applyErrorPatch(wasmServer);
+    wasmAdapter.registerTools(wasmServer, filterConfig);
+    const [wClientT, wServerT] = InMemoryTransport.createLinkedPair();
+    wasmClient = new Client({ name: "conf-wasm-client", version: "1.0.0" });
+    await Promise.all([
+      wasmServer.connect(wServerT),
+      wasmClient.connect(wClientT),
+    ]);
+  });
+
+  afterEach(() => {
+    clearToolScopes();
+  });
+
+  afterAll(async () => {
+    clearToolScopes();
+    await nativeClient?.close().catch(() => undefined);
+    await wasmClient?.close().catch(() => undefined);
+    await nativeServer?.close().catch(() => undefined);
+    await wasmServer?.close().catch(() => undefined);
+    if (nativeAdapter?.isConnected()) {
+      await nativeAdapter.disconnect();
+    }
+    if (wasmAdapter?.isConnected()) {
+      await wasmAdapter.disconnect();
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("rejects conflicting aliases in Direct MCP and Code Mode schemas while deduplicating equivalent aliases", () => {
+    const bakA = path.join(tmpDir, "schema_a.db");
+    const bakB = path.join(tmpDir, "schema_b.db");
+
+    // Matching trimmed Direct MCP aliases deduplicate cleanly
+    expect(
+      BackupValidationSchema.parse({
+        targetPath: `  ${bakA}  `,
+        backupPath: bakA,
+      }),
+    ).toEqual({ targetPath: bakA });
+    expect(
+      AnalyzeValidationSchema.parse({
+        table: "  orders  ",
+        tableName: "orders",
+        schema: "  main  ",
+        db: "main",
+      }),
+    ).toEqual({ table: "orders", schema: "main" });
+
+    // Matching Code Mode normalized aliases deduplicate cleanly
+    expect(
+      BackupCodeModeValidationSchema.parse({
+        targetPath: [`"${bakA}"`],
+        target_path: `  ${bakA}  `,
+        backup_path: new Set([bakA]),
+      }),
+    ).toEqual({ targetPath: bakA });
+    expect(
+      AnalyzeCodeModeValidationSchema.parse({
+        table: ["orders"],
+        table_name: "  orders  ",
+        schema: new Set(["  main  "]),
+        db: "main",
+      }),
+    ).toEqual({ table: "orders", schema: "main" });
+
+    // Direct MCP rejects literal quote mismatches that Code Mode normalizes cleanly
+    expect(
+      BackupValidationSchema.safeParse({
+        targetPath: bakA,
+        backupPath: `"${bakA}"`,
+      }).success,
+    ).toBe(false);
+    expect(
+      AnalyzeValidationSchema.safeParse({
+        table: "orders",
+        tableName: '"orders"',
+      }).success,
+    ).toBe(false);
+
+    const directBackupConflicts: Record<string, unknown>[] = [
+      { targetPath: bakA, backupPath: bakB },
+      { backupPath: bakA, outputPath: bakB },
+      { targetPath: bakA, backupPath: '""' },
+      { targetPath: '""', backupPath: bakA },
+    ];
+    for (const bad of directBackupConflicts) {
+      expect(BackupValidationSchema.safeParse(bad).success).toBe(false);
+      expect(BackupCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+    }
+
+    const directAnalyzeConflicts: Record<string, unknown>[] = [
+      { table: "orders", tableName: "users" },
+      { tableName: "orders", tbl: "users" },
+      { table: "orders", index: "idx_orders_status" },
+      { schema: "main", db: "temp" },
+      { database: "main", alias: "temp" },
+      { table: "orders", tableName: '""' },
+      { table: '""', tableName: "orders" },
+      { schema: "main", db: '""' },
+    ];
+    for (const bad of directAnalyzeConflicts) {
+      expect(AnalyzeValidationSchema.safeParse(bad).success).toBe(false);
+      expect(AnalyzeCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+    }
+
+    // Code Mode snake_case collisions fail cleanly
+    for (const badCmBak of [
+      { targetPath: bakA, target_path: bakB },
+      { targetPath: bakA, backup_path: bakB },
+      { targetPath: bakA, output_path: bakB },
+      { targetPath: bakA, file_path: bakB },
+      { backupPath: bakA, target_path: bakB },
+    ]) {
+      expect(
+        BackupCodeModeValidationSchema.safeParse(badCmBak).success,
+      ).toBe(false);
+    }
+    for (const badCmAn of [
+      { table: "orders", table_name: "users" },
+      { table: "orders", index_name: "idx_orders_status" },
+      { tableName: "orders", table_name: "users" },
+      { indexName: "idx_orders_status", index_name: "orders" },
+    ]) {
+      expect(
+        AnalyzeCodeModeValidationSchema.safeParse(badCmAn).success,
+      ).toBe(false);
+    }
+  });
+
+  it("enforces Native & WASM MCP Direct and Code Mode parity for conflicts, Win32 paths, and readonly guards", async () => {
+    if (!nativeClient || !wasmClient || !nativeAdapter || !wasmAdapter) {
+      throw new Error("Test fixtures not initialized");
+    }
+
+    const bakA = path.join(tmpDir, "wire_a.db");
+    const bakB = path.join(tmpDir, "wire_b.db");
+
+    for (const client of [nativeClient, wasmClient]) {
+      for (const badBak of [
+        { targetPath: bakA, backupPath: bakB },
+        { backupPath: bakA, outputPath: bakB },
+        { targetPath: bakA, backupPath: '""' },
+        { targetPath: bakA, backupPath: `"${bakA}"` },
+      ]) {
+        const res = await callToolJson(client, "sqlite_backup", badBak);
+        expect(res).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          path: "",
+        });
+        expect(res["wasmLimitation"]).toBeUndefined();
+      }
+      expect(fs.existsSync(bakA)).toBe(false);
+      expect(fs.existsSync(bakB)).toBe(false);
+
+      for (const badAn of [
+        { table: "orders", tableName: "users" },
+        { table: "orders", index: "idx_orders_status" },
+        { schema: "main", db: "temp" },
+        { table: "orders", tableName: '""' },
+        { table: "orders", tableName: '"orders"' },
+      ]) {
+        expect(await callToolJson(client, "sqlite_analyze", badAn)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+      }
+
+      // Matching trimmed Direct MCP aliases succeed cleanly (WASM backup returns wasmLimitation)
+      expect(
+        await callToolJson(client, "sqlite_analyze", {
+          table: "  orders  ",
+          tableName: "orders",
+          schema: "  main  ",
+          db: "main",
+        }),
+      ).toMatchObject({ success: true, message: "Table 'main.orders' analyzed" });
+    }
+
+    // Native matching backup creates file; WASM matching backup hits wasmLimitation
+    expect(
+      await callToolJson(nativeClient, "sqlite_backup", {
+        targetPath: `  ${bakA}  `,
+        backupPath: bakA,
+      }),
+    ).toMatchObject({ success: true, path: bakA });
+    expect(fs.existsSync(bakA)).toBe(true);
+    fs.unlinkSync(bakA);
+
+    expect(
+      await callToolJson(wasmClient, "sqlite_backup", {
+        targetPath: `  ${bakA}  `,
+        backupPath: bakA,
+      }),
+    ).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+      wasmLimitation: true,
+      path: bakA,
+    });
+
+    // Reject Win32 ADS, UNC, and device paths on Native Direct MCP
+    for (const unsafeWinPath of [
+      `${bakA}:stream`,
+      "\\\\server\\share\\bak.db",
+      "\\\\.\\COM1",
+    ]) {
+      expect(
+        await callToolJson(nativeClient, "sqlite_backup", {
+          targetPath: unsafeWinPath,
+        }),
+      ).toMatchObject({
+        success: false,
+        code: "SECURITY_ERROR",
+        category: "permission",
+        path: unsafeWinPath,
+      });
+    }
+
+    for (const adapter of [nativeAdapter, wasmAdapter]) {
+      const tools = adapter.getToolDefinitions();
+      const api = createSqliteApi(tools, {
+        timestamp: new Date(),
+        requestId: "cm-bak-an-parity",
+        scopes: ["read", "write", "admin"],
+      });
+      const admin = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      const backupFn = admin["backup"];
+      const analyzeFn = admin["analyze"];
+      if (!backupFn || !analyzeFn) {
+        throw new Error("Missing admin.backup or admin.analyze");
+      }
+
+      const cmBakA = path.join(tmpDir, "cm_conf_a.db");
+      const cmBakB = path.join(tmpDir, "cm_conf_b.db");
+
+      for (const badBakArgs of [
+        [{ targetPath: cmBakA, target_path: cmBakB }],
+        [{ target_path: cmBakB, targetPath: cmBakA }],
+        [{ targetPath: cmBakA, backup_path: cmBakB }],
+        [cmBakA, cmBakB],
+        [cmBakA, { targetPath: cmBakB }],
+        [cmBakA, { target_path: cmBakB }],
+        [cmBakA, { backupPath: cmBakB }],
+        [cmBakA, { targetPath: '""' }],
+        [cmBakA, '""'],
+        [{ targetPath: cmBakA }, cmBakB],
+        [{ backupPath: cmBakA }, cmBakB],
+        [{ target_path: cmBakA }, cmBakB],
+        [cmBakA, { targetPath: cmBakA, target_path: cmBakB }],
+      ]) {
+        const res = await backupFn(...badBakArgs);
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["wasmLimitation"]).toBeUndefined();
+      }
+      expect(fs.existsSync(cmBakA)).toBe(false);
+      expect(fs.existsSync(cmBakB)).toBe(false);
+
+      for (const badAnArgs of [
+        [{ table: "orders", table_name: "users" }],
+        [{ table_name: "users", table: "orders" }],
+        [{ tableName: "orders", table_name: "users" }],
+        [{ table: "orders", index_name: "idx_orders_status" }],
+        ["orders", { table: "users" }],
+        ["orders", { table_name: "users" }],
+        ["orders", { table: "users", schema: "main" }],
+        ["main", { schema: "temp", table: "orders" }],
+        ["main", { db: "temp" }],
+        ["main", "orders", { schema: "temp" }],
+        ["main", "orders", { db: "temp" }],
+        ["main", "orders", { table: "users" }],
+        ["main", "orders", { table_name: "users" }],
+        ["orders", "main", { table: "users" }],
+        ["main", { tableName: "orders", table_name: "users" }],
+        ["main", "orders", "extra"],
+        [{ table: "orders" }, "users"],
+      ]) {
+        const res = await analyzeFn(...badAnArgs);
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
+
+      // Matching Code Mode positional+options and containers succeed cleanly
+      expect(
+        await analyzeFn("main", { table: "orders" }),
+      ).toMatchObject({ success: true, message: "Table 'main.orders' analyzed" });
+      expect(
+        await analyzeFn("main", { schema: "main", table: "orders" }),
+      ).toMatchObject({ success: true, message: "Table 'main.orders' analyzed" });
+      expect(
+        await analyzeFn("main", "orders", { db: "main", table_name: "orders" }),
+      ).toMatchObject({ success: true, message: "Table 'main.orders' analyzed" });
+      expect(
+        await analyzeFn(["main", "orders"]),
+      ).toMatchObject({ success: true, message: "Table 'main.orders' analyzed" });
+      expect(
+        await analyzeFn(new Set(["main", "orders"])),
+      ).toMatchObject({ success: true, message: "Table 'main.orders' analyzed" });
+
+      const matchRes = await backupFn(cmBakA, {
+        targetPath: `"${cmBakA}"`,
+        backup_path: `  ${cmBakA}  `,
+      });
+      if (adapter === nativeAdapter) {
+        expect(matchRes).toMatchObject({ success: true, path: cmBakA });
+        expect(fs.existsSync(cmBakA)).toBe(true);
+        fs.unlinkSync(cmBakA);
+      } else {
+        expect(matchRes).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          wasmLimitation: true,
+          path: cmBakA,
+        });
+      }
+
+      // Readonly guards block both backup and analyze (including conflicting calls)
+      const roBindings = api.createSandboxBindings();
+      wrapReadonlyGuards(api, tools, roBindings, adapter);
+      const roAdmin = roBindings["admin"] as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      expect(await roAdmin["backup"]?.(cmBakA)).toMatchObject({
+        success: false,
+        code: "CODEMODE_READONLY_VIOLATION",
+      });
+      expect(await roAdmin["analyze"]?.("orders", { table: "users" })).toMatchObject({
+        success: false,
+        code: "CODEMODE_READONLY_VIOLATION",
+      });
     }
   });
 });

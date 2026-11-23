@@ -19,6 +19,10 @@ import { normalizeArrayParamMapping } from "../array-mapping/index.js";
 import { normalizeStringParamMapping } from "../single-param-mapping.js";
 import { normalizeTextSentiment } from "../groups/text/sentiment.js";
 import { normalizeVacuumDumpObjectArg } from "../groups/admin/csv-attach-helpers.js";
+import {
+  isAdminAnalyzeMethod,
+  isPreserveSnakeConflictMethod,
+} from "../groups/admin/backup-analyze-helpers.js";
 import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
 import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
 
@@ -203,21 +207,14 @@ export function normalizeSingleArg(
     if (hasDirtyMigrationObjectKeys(groupName, arg)) {
       return arg;
     }
-    const isPreserveSnakeConflictMethod =
-      methodName === "vacuumInto" ||
-      methodName === "compact" ||
-      methodName === "dump" ||
-      methodName === "sqlDump" ||
-      methodName === "exportSql" ||
-      methodName === "exportDump" ||
-      methodName === "reindex" ||
-      methodName === "wal" ||
-      scopedKey === "admin.reindex" ||
-      scopedKey === "admin.wal";
-    const normalized: Record<string, unknown> = isPreserveSnakeConflictMethod
+    const normalized: Record<string, unknown> = isPreserveSnakeConflictMethod(
+      methodName,
+      scopedKey,
+      groupName,
+    )
       ? normalizeVacuumDumpObjectArg(arg as Record<string, unknown>)
       : {};
-    if (!isPreserveSnakeConflictMethod) {
+    if (!isPreserveSnakeConflictMethod(methodName, scopedKey, groupName)) {
       for (const [key, value] of Object.entries(arg)) {
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
           letter.toUpperCase(),
@@ -422,6 +419,7 @@ export function normalizeSingleArg(
       if (
         Array.isArray(arg) &&
         (CSV_ADMIN_METHODS.has(methodName) ||
+          isAdminAnalyzeMethod(methodName, scopedKey, groupName) ||
           groupName === "schema" ||
           groupName === "geo" ||
           groupName === "json" ||

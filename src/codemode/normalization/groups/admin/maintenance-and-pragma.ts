@@ -1,5 +1,9 @@
 import type { PositionalNormalizationState } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  isAdminAnalyzeMethod,
+  normalizeAdminAnalyzeArgs,
+} from "./backup-analyze-helpers.js";
 import { assertNoReindexPositionalOptionsConflict } from "./reindex-wal-helpers.js";
 
 export function normalizeAdminIndexStats(
@@ -275,55 +279,8 @@ export function normalizeAdminAnalyzeAndPragma(
     }
     assertNoReindexPositionalOptionsConflict(args, effectiveParamMapping);
   }
-  if (
-    ((methodName === "analyze" &&
-      groupName !== "geo" &&
-      scopedKey !== "geo.analyze") ||
-      scopedKey === "admin.analyze") &&
-    args.length >= 2 &&
-    typeof args[0] === "string"
-  ) {
-    const cleanArg0 = args[0]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim();
-    const arg0IsKnownSchema = ["main", "temp"].includes(
-      cleanArg0.toLowerCase(),
-    );
-    if (typeof args[1] === "string") {
-      const cleanArg1 = args[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      const arg1IsKnownSchema = ["main", "temp"].includes(
-        cleanArg1.toLowerCase(),
-      );
-      if (
-        (arg0IsKnownSchema && !arg1IsKnownSchema) ||
-        (!arg1IsKnownSchema && !cleanArg0.includes(".") && cleanArg1.includes("."))
-      ) {
-        effectiveParamMapping = ["schema", "table"];
-      }
-    } else if (isRecord(args[1])) {
-      const hasSchemaKey =
-        "schema" in args[1] ||
-        "database" in args[1] ||
-        "db" in args[1] ||
-        "alias" in args[1];
-      const hasTableKey =
-        "table" in args[1] ||
-        "tableName" in args[1] ||
-        "table_name" in args[1] ||
-        "target" in args[1] ||
-        "index" in args[1] ||
-        "indexName" in args[1] ||
-        "index_name" in args[1] ||
-        "name" in args[1] ||
-        "tbl" in args[1];
-      if (!hasSchemaKey && (arg0IsKnownSchema || hasTableKey)) {
-        effectiveParamMapping = ["schema", "table"];
-      }
-    }
+  if (isAdminAnalyzeMethod(methodName, scopedKey, groupName)) {
+    return normalizeAdminAnalyzeArgs(args);
   }
   if (
     (methodName === "pragmaTableInfo" ||

@@ -15,11 +15,29 @@ import {
 } from "../../../../utils/type-guards.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
-import { resolveAliasesMoved } from "../../types.js";
 import {
   hasDirtyAdminValue,
   hasForbiddenAdminOwnKeys,
 } from "./admin-input-guards.js";
+import {
+  ADMIN_SCH_KEYS,
+  ADMIN_TBL_ALIAS_MAP,
+  ADMIN_TBL_KEYS,
+  BACKUP_ALIAS_KEYS,
+  BACKUP_ALIAS_MAP,
+  BACKUP_ALL_KEYS,
+  deduplicateMatchingAliasesByNormalizer,
+  moveCodeModeAliases,
+  omitNullishKnownAdminKeys,
+} from "./backup-analyze-conflict-helpers.js";
+
+export {
+  ADMIN_SCH_KEYS,
+  ADMIN_TBL_ALIAS_MAP,
+  ADMIN_TBL_KEYS,
+  BACKUP_ALIAS_KEYS,
+  BACKUP_ALIAS_MAP,
+};
 
 /** Sentinel returned when preprocessing detects disallowed non-plain objects or dirty containers. */
 export const INVALID_ADMIN_INPUT = Symbol.for("db-mcp.invalid-admin-input");
@@ -282,36 +300,6 @@ export const extractSafeMapRecord = (
   return copy;
 };
 
-export const BACKUP_ALIAS_KEYS = [
-  "backupPath",
-  "backup_path",
-  "outputPath",
-  "output_path",
-  "filePath",
-  "file_path",
-  "filepath",
-  "path",
-  "file",
-  "destination",
-  "dest",
-  "target_path",
-] as const;
-
-export const BACKUP_ALIAS_MAP = {
-  backupPath: "targetPath",
-  backup_path: "targetPath",
-  outputPath: "targetPath",
-  output_path: "targetPath",
-  filePath: "targetPath",
-  file_path: "targetPath",
-  filepath: "targetPath",
-  path: "targetPath",
-  file: "targetPath",
-  destination: "targetPath",
-  dest: "targetPath",
-  target_path: "targetPath",
-} as const;
-
 export const backupPathField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, true),
   INVALID_ADMIN_INPUT,
@@ -378,50 +366,19 @@ export const preprocessBackupInput = (rawVal: unknown): unknown => {
     return candidate;
   }
 
-  if (
-    (candidate["targetPath"] === null ||
-      candidate["targetPath"] === undefined) &&
-    BACKUP_ALIAS_KEYS.some(
-      (k) => candidate[k] !== null && candidate[k] !== undefined,
-    )
-  ) {
-    Reflect.deleteProperty(candidate, "targetPath");
+  const withoutNullish = omitNullishKnownAdminKeys(candidate, BACKUP_ALL_KEYS);
+  const pre = stripBlankAliasGroups(withoutNullish, [BACKUP_ALL_KEYS]);
+  const resolved = moveCodeModeAliases(pre, BACKUP_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    deduplicateMatchingAliasesByNormalizer(
+      resolved,
+      "targetPath",
+      BACKUP_ALIAS_KEYS,
+      unwrapAdminPathQuotes,
+    );
   }
-
-  return stripNullAliasFields(
-    resolveAliasesMoved(candidate, BACKUP_ALIAS_MAP),
-    BACKUP_ALIAS_KEYS,
-    "targetPath",
-  );
+  return resolved;
 };
-
-export const ADMIN_TBL_KEYS = [
-  "table",
-  "tableName",
-  "table_name",
-  "tbl",
-  "target",
-  "index",
-  "indexName",
-  "index_name",
-  "name",
-] as const;
-
-export const ADMIN_SCH_KEYS = ["schema", "database", "db", "alias"] as const;
-
-export const ADMIN_TBL_ALIAS_MAP = {
-  tableName: "table",
-  table_name: "table",
-  tbl: "table",
-  target: "table",
-  index: "table",
-  indexName: "table",
-  index_name: "table",
-  name: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-} as const;
 
 export const analyzeTableField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, false),
@@ -471,13 +428,28 @@ export const preprocessAnalyzeInput = (rawVal: unknown): unknown => {
   if (typeof safeObj === "symbol") {
     return safeObj;
   }
-  const pre = stripBlankAliasGroups(
-    stripNullOptionalFields(safeObj, [...ADMIN_TBL_KEYS, ...ADMIN_SCH_KEYS]),
-    [ADMIN_TBL_KEYS, ADMIN_SCH_KEYS],
-  );
-  return stripBlankAliasGroups(
-    resolveAliasesMoved(pre, ADMIN_TBL_ALIAS_MAP),
-    [],
-    ["table_name", "index_name"],
-  );
+  const withoutNullish = omitNullishKnownAdminKeys(safeObj, [
+    ...ADMIN_TBL_KEYS,
+    ...ADMIN_SCH_KEYS,
+  ]);
+  const pre = stripBlankAliasGroups(withoutNullish, [
+    ADMIN_TBL_KEYS,
+    ADMIN_SCH_KEYS,
+  ]);
+  const resolved = moveCodeModeAliases(pre, ADMIN_TBL_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    deduplicateMatchingAliasesByNormalizer(
+      resolved,
+      "table",
+      ADMIN_TBL_KEYS,
+      unwrapAdminScalarItem,
+    );
+    deduplicateMatchingAliasesByNormalizer(
+      resolved,
+      "schema",
+      ADMIN_SCH_KEYS,
+      unwrapAdminScalarItem,
+    );
+  }
+  return resolved;
 };
