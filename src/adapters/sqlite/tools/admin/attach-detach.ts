@@ -4,7 +4,7 @@
  * Attach external SQLite databases under schema aliases and detach them.
  */
 
-import { existsSync, statSync } from "node:fs";
+import fs from "node:fs";
 import { resolve } from "node:path";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -17,6 +17,7 @@ import {
   assertSafeIoPath,
   quoteIdentifier,
 } from "../../../../utils/index.js";
+import { getUnsafeWin32PathReason } from "../../../../utils/validate-path.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -33,6 +34,134 @@ import {
   DetachDatabaseValidationSchema,
 } from "../../schemas/admin.js";
 import { enrichAdminResourceError } from "./helpers.js";
+
+const ATTACH_ROOTS_SUGGESTION =
+  "Check that the target path is within the allowed IO roots.";
+
+function assertNotAttachSymlink(targetPath: string): void {
+  const lstats = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+  if (lstats?.isSymbolicLink()) {
+    throw new ValidationError(
+      `Security: Symbolic links are not permitted for attach operations: ${targetPath}`,
+      "SECURITY_ERROR",
+      {
+        suggestion:
+          "Specify a direct SQLite database file path rather than a symbolic link.",
+      },
+    );
+  }
+}
+
+function assertAttachPathSyntaxAndSymlinks(rawFilePath: string): string {
+  if (rawFilePath.includes("\x00")) {
+    throw new ValidationError(
+      "Security: path must not contain null bytes.",
+      "SECURITY_ERROR",
+      { suggestion: ATTACH_ROOTS_SUGGESTION },
+    );
+  }
+  if (/^file:/i.test(rawFilePath) || rawFilePath.includes("?")) {
+    throw new ValidationError(
+      "Security: SQLite URIs and query parameters are not allowed.",
+      "SECURITY_ERROR",
+      { suggestion: ATTACH_ROOTS_SUGGESTION },
+    );
+  }
+  const unsafeWin32Reason = getUnsafeWin32PathReason(rawFilePath);
+  if (unsafeWin32Reason !== undefined) {
+    throw new ValidationError(unsafeWin32Reason, "SECURITY_ERROR", {
+      suggestion: ATTACH_ROOTS_SUGGESTION,
+    });
+  }
+  const normalizedSegments = rawFilePath.replace(/\\/g, "/").split("/");
+  if (normalizedSegments.some((segment) => segment === "..")) {
+    throw new ValidationError(
+      "Security: Path traversal (..) detected.",
+      "SECURITY_ERROR",
+      { suggestion: ATTACH_ROOTS_SUGGESTION },
+    );
+  }
+
+  // [INVARIANT] Reject symlinks via direct lstatSync on unresolved and resolved
+  // paths BEFORE realpathSync / assertSafeIoPath / validateSameDirPath.
+  assertNotAttachSymlink(rawFilePath);
+  const unresolvedTarget = resolve(rawFilePath);
+  if (unresolvedTarget !== rawFilePath) {
+    assertNotAttachSymlink(unresolvedTarget);
+  }
+  return unresolvedTarget;
+}
+
+function resolveAttachFilesystemPath(
+  adapter: SqliteAdapter,
+  rawFilePath: string,
+): string {
+  const unresolvedTarget = assertAttachPathSyntaxAndSymlinks(rawFilePath);
+  const allowedIoRoots = adapter.getAllowedIoRoots();
+  let finalResolvedPath: string;
+  if (allowedIoRoots !== undefined) {
+    assertSafeIoPath(rawFilePath, allowedIoRoots);
+    try {
+      const realTarget = fs.realpathSync(unresolvedTarget);
+      if (realTarget !== rawFilePath && realTarget !== unresolvedTarget) {
+        assertNotAttachSymlink(realTarget);
+      }
+    } catch {
+      // Non-existent files fail cleanly at FILE_NOT_FOUND after extension checks
+    }
+    finalResolvedPath = unresolvedTarget;
+  } else {
+    // Security: validate filepath is within the same directory as the primary DB
+    const pathCheck = validateSameDirPath(
+      rawFilePath,
+      adapter.getConfiguredPath(),
+    );
+    if (!pathCheck.valid) {
+      throw new ValidationError(pathCheck.error, "SECURITY_ERROR", {
+        suggestion: ATTACH_ROOTS_SUGGESTION,
+      });
+    }
+    if (
+      pathCheck.resolvedPath !== rawFilePath &&
+      pathCheck.resolvedPath !== unresolvedTarget
+    ) {
+      assertNotAttachSymlink(pathCheck.resolvedPath);
+    }
+    finalResolvedPath = pathCheck.resolvedPath;
+  }
+
+  if (/\.(sql|csv|tsv)$/i.test(finalResolvedPath)) {
+    throw new ValidationError(
+      "The specified file is not a valid SQLite database (expected .db, .sqlite, or .sqlite3).",
+      "INVALID_DATABASE_FILE",
+      {
+        suggestion:
+          "Ensure the file path points to a valid SQLite database (.db, .sqlite, .sqlite3), or use sqlite_create_csv_table for CSV files.",
+      },
+    );
+  }
+  // Pre-validate file exists (ATTACH silently creates an empty DB file on disk for nonexistent paths)
+  if (!fs.existsSync(finalResolvedPath)) {
+    throw new ResourceNotFoundError(
+      `Database file not found: ${rawFilePath}`,
+      "FILE_NOT_FOUND",
+      {
+        resourceType: "file",
+        resourceName: rawFilePath,
+        suggestion:
+          "Verify the file path exists and is a valid SQLite database, or use ':memory:' for an in-memory database.",
+      },
+    );
+  }
+  if (fs.statSync(finalResolvedPath, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new ValidationError(
+      `Database path must be a file, not a directory: ${rawFilePath}`,
+      "IS_DIRECTORY",
+      { suggestion: "Specify a valid SQLite database file path." },
+    );
+  }
+  return finalResolvedPath;
+}
 
 /**
  * Attach an external database
@@ -74,15 +203,9 @@ export function createAttachDatabaseTool(
           );
         }
 
-        let escapedPath: string;
-        let finalResolvedPath: string;
-        const allowedIoRoots = adapter.getAllowedIoRoots();
-
-        if (
-          input.filepath !== ":memory:" &&
-          input.filepath !== "" &&
-          !adapter.isNativeBackend()
-        ) {
+        const isEphemeral =
+          input.filepath === ":memory:" || input.filepath === "";
+        if (!isEphemeral && !adapter.isNativeBackend()) {
           return {
             ...formatHandlerError(
               new ValidationError(
@@ -99,71 +222,11 @@ export function createAttachDatabaseTool(
           };
         }
 
-        if (input.filepath === ":memory:" || input.filepath === "") {
-          escapedPath = input.filepath;
-          finalResolvedPath = input.filepath;
-        } else if (allowedIoRoots !== undefined) {
-          assertSafeIoPath(input.filepath, allowedIoRoots);
-          const resolvedPath = resolve(input.filepath);
-          escapedPath = resolvedPath.replace(/'/g, "''");
-          finalResolvedPath = resolvedPath;
-        } else {
-          // Security: validate filepath is within the same directory as the primary DB
-          const pathCheck = validateSameDirPath(
-            input.filepath,
-            adapter.getConfiguredPath(),
-          );
-          if (!pathCheck.valid) {
-            throw new ValidationError(
-              pathCheck.error,
-              "SECURITY_ERROR",
-              {
-                suggestion:
-                  "Check that the target path is within the allowed IO roots.",
-              },
-            );
-          }
+        const finalResolvedPath = isEphemeral
+          ? input.filepath
+          : resolveAttachFilesystemPath(adapter, input.filepath);
+        const escapedPath = finalResolvedPath.replace(/'/g, "''");
 
-          escapedPath = pathCheck.resolvedPath.replace(/'/g, "''");
-          finalResolvedPath = pathCheck.resolvedPath;
-        }
-
-        if (input.filepath !== ":memory:" && input.filepath !== "") {
-          if (/\.(sql|csv|tsv)$/i.test(finalResolvedPath)) {
-            throw new ValidationError(
-              "The specified file is not a valid SQLite database (expected .db, .sqlite, or .sqlite3).",
-              "INVALID_DATABASE_FILE",
-              {
-                suggestion:
-                  "Ensure the file path points to a valid SQLite database (.db, .sqlite, .sqlite3), or use sqlite_create_csv_table for CSV files.",
-              },
-            );
-          }
-          // Pre-validate file exists (ATTACH silently creates an empty DB file on disk for nonexistent paths)
-          if (!existsSync(finalResolvedPath)) {
-            throw new ResourceNotFoundError(
-              `Database file not found: ${input.filepath}`,
-              "FILE_NOT_FOUND",
-              {
-                resourceType: "file",
-                resourceName: input.filepath,
-                suggestion:
-                  "Verify the file path exists and is a valid SQLite database, or use ':memory:' for an in-memory database.",
-              },
-            );
-          }
-          if (
-            statSync(finalResolvedPath, { throwIfNoEntry: false })?.isDirectory()
-          ) {
-            throw new ValidationError(
-              `Database path must be a file, not a directory: ${input.filepath}`,
-              "IS_DIRECTORY",
-              {
-                suggestion: "Specify a valid SQLite database file path.",
-              },
-            );
-          }
-        }
         await adapter.rawQuery(
           `ATTACH DATABASE '${escapedPath}' AS ${quoteIdentifier(input.alias)}`,
         );

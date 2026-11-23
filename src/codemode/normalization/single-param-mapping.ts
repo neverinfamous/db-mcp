@@ -42,7 +42,7 @@ export function normalizeStringParamMapping(
   if (isAdminVerifyBackupMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminVerifyBackupArgs(args);
   }
-  if (isAdminDetachMethod(methodName, scopedKey)) {
+  if (isAdminDetachMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminDetachArgs(args);
   }
   const result: Record<string, unknown> = { [paramMapping]: args[0] };

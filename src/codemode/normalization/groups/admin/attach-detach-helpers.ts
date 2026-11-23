@@ -27,11 +27,18 @@ import {
   partitionRecordsAndPositionals,
 } from "./pragma-optimize-helpers.js";
 
-/** True when targeting Code Mode `admin.attachDatabase` or `admin.attach`. */
+/** True when targeting Code Mode `admin.attachDatabase` or `admin.attach` (never sibling groups). */
 export function isAdminAttachMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") {
+    return false;
+  }
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) {
+    return false;
+  }
   return (
     methodName === "attachDatabase" ||
     methodName === "attach" ||
@@ -40,11 +47,18 @@ export function isAdminAttachMethod(
   );
 }
 
-/** True when targeting Code Mode `admin.detachDatabase` or `admin.detach`. */
+/** True when targeting Code Mode `admin.detachDatabase` or `admin.detach` (never sibling groups). */
 export function isAdminDetachMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") {
+    return false;
+  }
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) {
+    return false;
+  }
   return (
     methodName === "detachDatabase" ||
     methodName === "detach" ||
@@ -84,14 +98,38 @@ const unwrapNonNullishAttachArg = (arg: unknown): unknown => {
   }
   if (isSetObj(arg)) {
     const items = Array.from(arg);
-    return items.length === 1 && items[0] !== undefined && items[0] !== null
-      ? items[0]
-      : arg;
+    if (items.length !== 1) return arg;
+    const inner: unknown = items[0];
+    if (
+      inner === undefined ||
+      inner === null ||
+      Array.isArray(inner) ||
+      isSetObj(inner)
+    ) {
+      return arg;
+    }
+    return isMapObj(inner)
+      ? isDirtyMap(inner)
+        ? arg
+        : mapToSafePlainObject(inner)
+      : inner;
   }
   if (Array.isArray(arg)) {
-    return arg.length === 1 && arg[0] !== undefined && arg[0] !== null
-      ? (arg as unknown[])[0]
-      : arg;
+    if (arg.length !== 1) return arg;
+    const inner: unknown = arg[0];
+    if (
+      inner === undefined ||
+      inner === null ||
+      Array.isArray(inner) ||
+      isSetObj(inner)
+    ) {
+      return arg;
+    }
+    return isMapObj(inner)
+      ? isDirtyMap(inner)
+        ? arg
+        : mapToSafePlainObject(inner)
+      : inner;
   }
   if (isMapObj(arg)) {
     return mapToSafePlainObject(arg);
@@ -140,7 +178,7 @@ const normalizeMultiAttachDetachArgs = (
   if ("earlyReturn" in prep) {
     return prep.earlyReturn;
   }
-  const merged = mergeAttachOptionRecords(prep.records, true);
+  const merged = mergeAttachOptionRecords(prep.records, true, isAttach);
   if (!merged.ok) {
     throw new ValidationError(merged.error);
   }
@@ -161,7 +199,15 @@ const normalizeSingleAttachSequence = (
   isAttach: boolean,
 ): unknown => {
   const wrapKey = isAttach ? "filepath" : "alias";
-  if (items.some((x) => x === null || x === undefined)) {
+  if (
+    items.some(
+      (x) =>
+        x === null ||
+        x === undefined ||
+        Array.isArray(x) ||
+        isSetObj(x),
+    )
+  ) {
     return { [wrapKey]: rawContainer };
   }
   if (items.length === 0) {

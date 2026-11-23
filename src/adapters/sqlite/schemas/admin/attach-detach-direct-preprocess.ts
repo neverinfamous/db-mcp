@@ -9,10 +9,25 @@
  */
 
 import { z } from "zod";
-import { isRecord } from "../../../../utils/type-guards.js";
-import { isDisallowedAdminPrimitive } from "./admin-input-guards.js";
-import { preprocessDirectPlainAliasRecord } from "./backup-analyze-direct-preprocess.js";
-import { INVALID_ADMIN_INPUT } from "./backup-analyze-preprocess.js";
+import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import {
+  hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
+  isDisallowedAdminPrimitive,
+} from "./admin-input-guards.js";
+import {
+  omitNullishDocumentedKeys,
+  preprocessDirectPlainAliasRecord,
+  resolveDocumentedAliasesMoved,
+  stripBlankAliasesWhenCanonicalPopulated,
+} from "./backup-analyze-direct-preprocess.js";
+import {
+  copySafePlainRecord,
+  INVALID_ADMIN_INPUT,
+} from "./backup-analyze-preprocess.js";
 
 const ATTACH_DIRECT_PATH_ALIAS_MAP: Record<string, string> = {
   filePath: "filepath",
@@ -91,7 +106,10 @@ function deduplicateTrimmedAttachAliases(
   }
   for (const { canonicalKey, aliasKeys } of groups) {
     const canon = val[canonicalKey];
-    if (typeof canon !== "string" || canon.trim() === "") {
+    if (
+      typeof canon !== "string" ||
+      (canon.trim() === "" && !(canonicalKey === "filepath" && canon === ""))
+    ) {
       continue;
     }
     const trimmedCanon = canon.trim();
@@ -106,6 +124,24 @@ function deduplicateTrimmedAttachAliases(
 }
 
 /**
+ * Strip whitespace-only secondary `filepath` aliases (e.g. `"   "`) when `filepath`
+ * is populated, while preserving `""` (valid unnamed temp DB) so conflicting
+ * `{ filepath: ":memory:", filePath: "" }` fails symmetrically regardless of key order.
+ */
+function stripWhitespaceOnlyAttachPathAliases(obj: Record<string, unknown>): void {
+  const canon = obj["filepath"];
+  if (typeof canon !== "string" || (canon !== "" && canon.trim() === "")) {
+    return;
+  }
+  for (const k of ATTACH_DIRECT_PATH_ALIASES) {
+    const val = obj[k];
+    if (typeof val === "string" && val.length > 0 && val.trim() === "") {
+      Reflect.deleteProperty(obj, k);
+    }
+  }
+}
+
+/**
  * Direct MCP preprocessor for `sqlite_attach_database`:
  * Accepts clean plain objects only, rejects `undefined`/`null`/containers/non-plain
  * objects/Symbols/`__proto__`/`constructor`/`prototype`/cycles and blank canonical
@@ -117,17 +153,41 @@ export function preprocessAttachDirectInput(rawVal: unknown): unknown {
     return INVALID_ADMIN_INPUT;
   }
   if (rawVal === undefined) {
+    return {};
+  }
+  if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
   }
-  return deduplicateTrimmedAttachAliases(
-    preprocessDirectPlainAliasRecord(
-      rawVal,
-      ATTACH_DIRECT_KEYS,
-      ATTACH_DIRECT_ALIAS_MAP,
-      ATTACH_DIRECT_GROUPS,
-    ),
-    ATTACH_DIRECT_GROUPS,
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), false)
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
+  const safeObj = copySafePlainRecord(rawVal);
+  if (typeof safeObj === "symbol") {
+    return safeObj;
+  }
+  const cleaned = omitNullishDocumentedKeys(safeObj, ATTACH_DIRECT_KEYS);
+  stripWhitespaceOnlyAttachPathAliases(cleaned);
+  stripBlankAliasesWhenCanonicalPopulated(
+    cleaned,
+    "alias",
+    ATTACH_DIRECT_SCHEMA_ALIASES,
   );
+  const resolved = resolveDocumentedAliasesMoved(
+    cleaned,
+    ATTACH_DIRECT_ALIAS_MAP,
+  );
+  stripWhitespaceOnlyAttachPathAliases(resolved);
+  stripBlankAliasesWhenCanonicalPopulated(
+    resolved,
+    "alias",
+    ATTACH_DIRECT_SCHEMA_ALIASES,
+  );
+  return deduplicateTrimmedAttachAliases(resolved, ATTACH_DIRECT_GROUPS);
 }
 
 /**

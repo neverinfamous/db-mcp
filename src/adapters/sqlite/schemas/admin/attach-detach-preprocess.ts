@@ -183,6 +183,12 @@ const unwrapAttachDetachContainer = (
   }
   if (listVal.length === 1) {
     const first = listVal[0];
+    if (isUnknownArray(first) || isSetValue(first)) {
+      return INVALID_ADMIN_INPUT;
+    }
+    if (isMapValue(first)) {
+      return cloneSafeMapRecord(first);
+    }
     if (isPlainZeroArgObject(first)) {
       const cloned = copySafePlainRecord(first);
       return typeof cloned === "symbol" ? cloned : normalizeAttachObjectRecord(cloned);
@@ -195,7 +201,14 @@ const unwrapAttachDetachContainer = (
   const records: Record<string, unknown>[] = [];
   const positionals: unknown[] = [];
   for (const item of listVal) {
-    if (isPlainZeroArgObject(item)) {
+    if (isUnknownArray(item) || isSetValue(item)) {
+      return INVALID_ADMIN_INPUT;
+    }
+    if (isMapValue(item)) {
+      const clonedMap = cloneSafeMapRecord(item);
+      if (typeof clonedMap === "symbol") return clonedMap;
+      records.push(clonedMap);
+    } else if (isPlainZeroArgObject(item)) {
       const cloned = copySafePlainRecord(item);
       if (typeof cloned === "symbol") return cloned;
       records.push(cloned);
@@ -205,7 +218,7 @@ const unwrapAttachDetachContainer = (
       return INVALID_ADMIN_INPUT;
     }
   }
-  const merged = mergeAttachOptionRecords(records, true);
+  const merged = mergeAttachOptionRecords(records, true, isAttach);
   if (!merged.ok) {
     return INVALID_ADMIN_INPUT;
   }

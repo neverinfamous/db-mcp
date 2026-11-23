@@ -2001,9 +2001,16 @@ describe("Admin Tools", () => {
         };
       };
 
-      const cmAtt1 = await api.admin.attachDatabase("cm_att_1", {
+      // Positional + blank options overrides must fail validation cleanly
+      const cmAtt1BlankErr = (await api.admin.attachDatabase("cm_att_1", {
         filePath: ":memory:",
         alias: "",
+      })) as { success: boolean; code?: string };
+      expect(cmAtt1BlankErr.success).toBe(false);
+      expect(cmAtt1BlankErr.code).toBe("VALIDATION_ERROR");
+
+      const cmAtt1 = await api.admin.attachDatabase("cm_att_1", {
+        filePath: ":memory:",
       });
       expect(cmAtt1.success).toBe(true);
       expect(cmAtt1.alias).toBe("cm_att_1");
@@ -2015,14 +2022,28 @@ describe("Admin Tools", () => {
       expect(cmDet1.success).toBe(true);
       expect(cmDet1.alias).toBe("cm_att_1");
 
-      const cmAtt2 = await api.admin.attachDatabase(
+      const cmAtt2BlankErr = (await api.admin.attachDatabase(
         { filePath: ":memory:", alias: "" },
+        "cm_att_2",
+      )) as { success: boolean; code?: string };
+      expect(cmAtt2BlankErr.success).toBe(false);
+      expect(cmAtt2BlankErr.code).toBe("VALIDATION_ERROR");
+
+      const cmAtt2 = await api.admin.attachDatabase(
+        { filePath: ":memory:" },
         "cm_att_2",
       );
       expect(cmAtt2.success).toBe(true);
       expect(cmAtt2.alias).toBe("cm_att_2");
 
-      const cmDet2 = await api.admin.detachDatabase({ alias: "" }, "cm_att_2");
+      const cmDet2BlankErr = (await api.admin.detachDatabase(
+        { alias: "" },
+        "cm_att_2",
+      )) as { success: boolean; code?: string };
+      expect(cmDet2BlankErr.success).toBe(false);
+      expect(cmDet2BlankErr.code).toBe("VALIDATION_ERROR");
+
+      const cmDet2 = await api.admin.detachDatabase("cm_att_2");
       expect(cmDet2.success).toBe(true);
       expect(cmDet2.alias).toBe("cm_att_2");
 
@@ -2038,8 +2059,16 @@ describe("Admin Tools", () => {
       expect(cmDet3.success).toBe(true);
       expect(cmDet3.alias).toBe("cm_att_3");
 
+      const cmAtt4BlankErr = (await api.admin.attachDatabase(
+        ":memory:",
+        "cm_att_4",
+        { schema: "" },
+      )) as { success: boolean; code?: string };
+      expect(cmAtt4BlankErr.success).toBe(false);
+      expect(cmAtt4BlankErr.code).toBe("VALIDATION_ERROR");
+
       const cmAtt4 = await api.admin.attachDatabase(":memory:", "cm_att_4", {
-        schema: "",
+        schema: null,
       });
       expect(cmAtt4.success).toBe(true);
       expect(cmAtt4.alias).toBe("cm_att_4");

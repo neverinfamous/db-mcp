@@ -29,7 +29,7 @@ export function normalizeAdminCsvAndAttach(
   if (isAdminCreateCsvMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminCreateCsvArgs(args);
   }
-  if (isAdminAttachMethod(methodName, scopedKey)) {
+  if (isAdminAttachMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminAttachArgs(args);
   }
   if (isAdminVacuumIntoMethod(methodName, scopedKey)) {

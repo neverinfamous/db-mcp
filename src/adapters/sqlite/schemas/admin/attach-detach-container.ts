@@ -257,12 +257,15 @@ export const normalizeAttachObjectRecord = (
     }
   }
   for (const [rawKey, camelKey, value] of snakeEntries) {
-    const existing = normalized[camelKey];
+    const hasExisting = Object.hasOwn(normalized, camelKey);
+    const existing = hasExisting ? normalized[camelKey] : undefined;
     const nextSkip = isSnakeKeySkippable(camelKey, value);
     const existingSkip = isSnakeKeySkippable(camelKey, existing);
-    if (existingSkip && !nextSkip) {
+    if (!hasExisting || existing === undefined) {
       defineSafeProp(normalized, camelKey, value);
-    } else if (existing === undefined) {
+    } else if (existingSkip && !nextSkip) {
+      defineSafeProp(normalized, camelKey, value);
+    } else if (existing === null && nextSkip && typeof value === "string") {
       defineSafeProp(normalized, camelKey, value);
     } else if (!nextSkip && !Object.is(existing, value)) {
       defineSafeProp(normalized, rawKey, value);
@@ -295,195 +298,95 @@ export type ConflictCheckResult =
   | { ok: true; record: Record<string, unknown> }
   | { ok: false; error: string };
 
-/** Merge clean attach/detach option records and reject conflicting non-nullish overrides. */
-export const mergeAttachOptionRecords = (
-  records: readonly Record<string, unknown>[],
-  stripUnquotedBlanks: boolean,
-): ConflictCheckResult => {
-  const merged: Record<string, unknown> = {};
-  for (const rec of records) {
-    const normalized = normalizeAttachObjectRecord(rec);
-    for (const [k, v] of Object.entries(normalized)) {
-      if (v === undefined) continue;
-      if (!(k in merged) || merged[k] === undefined || merged[k] === null) {
-        defineSafeProp(merged, k, v);
-        continue;
-      }
-      if (v === null) continue;
-      if (stripUnquotedBlanks && isSnakeKeySkippable(k, v)) continue;
-      if (stripUnquotedBlanks && isSnakeKeySkippable(k, merged[k])) {
-        defineSafeProp(merged, k, v);
-        continue;
-      }
-      if (!valuesEqualForAttachKey(k, merged[k], v)) {
-        return {
-          ok: false,
-          error: `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
-        };
-      }
-    }
-  }
-  return { ok: true, record: merged };
-};
-
-const checkGroupConflict = (
-  posVal: unknown,
-  opts: Record<string, unknown>,
-  keysSet: ReadonlySet<string>,
-  label: "filepath" | "alias",
-): string | undefined => {
-  if (posVal === undefined || posVal === null) return undefined;
-  const isPath = label === "filepath";
-  const posRaw = unwrapAdminScalarItem(posVal);
-  for (const [k, v] of Object.entries(opts)) {
-    if (!keysSet.has(k) || v === undefined || v === null) continue;
-    if (!isPath && isUnquotedBlankAliasScalar(v)) continue;
-    if (isPath && isUnquotedWhitespaceScalar(v)) continue;
-    const optRaw = unwrapAdminScalarItem(v);
-    if (typeof posRaw !== "string" || typeof optRaw !== "string") {
-      if (!Object.is(posRaw, optRaw)) {
-        return `Conflicting positional and options '${label}' values: specify only one ${label} or ensure they match`;
-      }
+const mergeSingleCleanRecord = (
+  normalized: Record<string, unknown>,
+  merged: Record<string, unknown>,
+): ConflictCheckResult | undefined => {
+  for (const [k, v] of Object.entries(normalized)) {
+    if (v === undefined) continue;
+    const hasPrev = Object.hasOwn(merged, k);
+    const prev = hasPrev ? merged[k] : undefined;
+    if (!hasPrev || prev === undefined || prev === null) {
+      defineSafeProp(merged, k, v);
       continue;
     }
-    const equal = isPath
-      ? normalizeAttachPathString(posRaw) === normalizeAttachPathString(optRaw)
-      : normalizeAttachAliasCandidate(posRaw) !== "" &&
-        normalizeAttachAliasCandidate(posRaw) === normalizeAttachAliasCandidate(optRaw);
-    if (!equal) {
-      return `Conflicting positional and options '${label}' values: specify only one ${label} or ensure they match`;
+    if (v === null) continue;
+    if (!valuesEqualForAttachKey(k, prev, v)) {
+      return {
+        ok: false,
+        error: `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
+      };
     }
   }
   return undefined;
 };
 
-const hasPopulatedGroupKey = (
-  opts: Record<string, unknown>,
-  keysSet: ReadonlySet<string>,
-  isPath: boolean,
-): boolean => {
-  for (const [k, v] of Object.entries(opts)) {
-    if (!keysSet.has(k) || v === undefined || v === null) continue;
-    if (isPath && isUnquotedWhitespaceScalar(v)) continue;
-    if (!isPath && isUnquotedBlankAliasScalar(v)) continue;
-    return true;
-  }
-  return false;
-};
-
-const deleteBlankKeysInGroup = (
-  opts: Record<string, unknown>,
-  keysSet: ReadonlySet<string>,
-  isPath: boolean,
-): void => {
-  for (const k of Object.keys(opts)) {
-    if (!keysSet.has(k)) continue;
-    const v = opts[k];
-    if (v === undefined || v === null) {
-      Reflect.deleteProperty(opts, k);
-    } else if (!isPath && isUnquotedBlankAliasScalar(v)) {
-      Reflect.deleteProperty(opts, k);
-    } else if (isPath && isUnquotedWhitespaceScalar(v)) {
-      Reflect.deleteProperty(opts, k);
-    }
-  }
-};
-
-/** Resolve positional scalars + merged option record for `attachDatabase`. */
-export const resolveAttachPositionalsAndOptions = (
-  positionals: readonly unknown[],
-  opts: Record<string, unknown>,
+/** Merge clean attach/detach option records and reject conflicting/blank multi-record overrides. */
+export const mergeAttachOptionRecords = (
+  records: readonly Record<string, unknown>[],
+  stripUnquotedBlanks: boolean,
+  includeFilepath = true,
 ): ConflictCheckResult => {
-  if (positionals.length > 2) {
-    return {
-      ok: false,
-      error: "Too many positional arguments for method: attachDatabase. Expected at most 'filepath' and 'alias' plus an optional options object.",
-    };
-  }
-  if (positionals.length === 0) {
-    return { ok: true, record: opts };
-  }
-  const hasOptPath = hasPopulatedGroupKey(opts, ATTACH_PATH_KEYS_SET, true);
-  const hasOptAlias = hasPopulatedGroupKey(opts, ATTACH_SCHEMA_KEYS_SET, false);
-  let posPath: unknown;
-  let posAlias: unknown;
-  if (positionals.length === 2) {
-    const [p0, p1] = positionals;
-    if (typeof p0 === "string" && typeof p1 === "string" && isValidAttachIdentifier(p0) && isAttachPathLike(p1)) {
-      posAlias = p0;
-      posPath = p1;
-    } else {
-      posPath = p0;
-      posAlias = p1;
+  const merged: Record<string, unknown> = {};
+  const isMulti = records.length > 1;
+  const groupSeen = new Map<"filepath" | "alias", unknown>();
+
+  for (const rec of records) {
+    const normalized = normalizeAttachObjectRecord(rec);
+    const cleaned = stripUnquotedBlanks
+      ? stripUnquotedBlankAttachFields(normalized, includeFilepath)
+      : normalized;
+    if (!isRecord(cleaned)) {
+      return { ok: false, error: "Invalid options object" };
     }
-  } else {
-    const p0 = positionals[0];
-    const p0IsId = typeof p0 === "string" && isValidAttachIdentifier(p0);
-    if (p0IsId && hasOptPath && !hasOptAlias) {
-      posAlias = p0;
-    } else if (p0IsId && hasOptPath && hasOptAlias) {
-      posAlias = p0;
-    } else {
-      posPath = p0;
+    if (isMulti) {
+      for (const [k, v] of Object.entries(cleaned)) {
+        if (v === undefined || v === null) continue;
+        if (ATTACH_SCHEMA_KEYS_SET.has(k) && isUnquotedBlankAliasScalar(v)) {
+          return {
+            ok: false,
+            error: `Conflicting options '${k}' values: blank override is not permitted across multiple options objects`,
+          };
+        }
+        if (
+          includeFilepath &&
+          ATTACH_PATH_KEYS_SET.has(k) &&
+          isUnquotedWhitespaceScalar(v)
+        ) {
+          return {
+            ok: false,
+            error: `Conflicting options '${k}' values: blank override is not permitted across multiple options objects`,
+          };
+        }
+        const groupLabel: "filepath" | "alias" | undefined =
+          includeFilepath && ATTACH_PATH_KEYS_SET.has(k)
+            ? "filepath"
+            : ATTACH_SCHEMA_KEYS_SET.has(k)
+              ? "alias"
+              : undefined;
+        if (groupLabel !== undefined) {
+          if (groupSeen.has(groupLabel)) {
+            if (!valuesEqualForAttachKey(k, groupSeen.get(groupLabel), v)) {
+              return {
+                ok: false,
+                error: `Conflicting options '${groupLabel}' values: specify only one ${groupLabel} or ensure they match`,
+              };
+            }
+          } else {
+            groupSeen.set(groupLabel, v);
+          }
+        }
+      }
+    }
+    const err = mergeSingleCleanRecord(cleaned, merged);
+    if (err !== undefined) {
+      return err;
     }
   }
-  const pathErr = checkGroupConflict(posPath, opts, ATTACH_PATH_KEYS_SET, "filepath");
-  if (pathErr !== undefined) return { ok: false, error: pathErr };
-  const aliasErr = checkGroupConflict(posAlias, opts, ATTACH_SCHEMA_KEYS_SET, "alias");
-  if (aliasErr !== undefined) return { ok: false, error: aliasErr };
-  const out: Record<string, unknown> = { ...opts };
-  if (posPath !== undefined && !hasOptPath) {
-    deleteBlankKeysInGroup(out, ATTACH_PATH_KEYS_SET, true);
-    defineSafeProp(out, "filepath", posPath);
-  }
-  if (posAlias !== undefined && !hasOptAlias) {
-    deleteBlankKeysInGroup(out, ATTACH_SCHEMA_KEYS_SET, false);
-    defineSafeProp(out, "alias", posAlias);
-  }
-  return { ok: true, record: out };
+  return { ok: true, record: merged };
 };
 
-/** Resolve positional scalars + merged option record for `detachDatabase`. */
-export const resolveDetachPositionalsAndOptions = (
-  positionals: readonly unknown[],
-  opts: Record<string, unknown>,
-): ConflictCheckResult => {
-  if (positionals.length > 2) {
-    return {
-      ok: false,
-      error: "Too many positional arguments for method: detachDatabase. Expected at most 'alias' (and optional path context) plus an optional options object.",
-    };
-  }
-  const hasOptAlias = hasPopulatedGroupKey(opts, ATTACH_SCHEMA_KEYS_SET, false);
-  let posAlias: unknown;
-  if (positionals.length === 2) {
-    const [p0, p1] = positionals;
-    if (typeof p0 !== "string" || typeof p1 !== "string") {
-      return { ok: false, error: "Conflicting positional arguments for detachDatabase: expected a single schema alias." };
-    }
-    const p0Path = isExplicitDetachPathContext(p0) && !isValidAttachIdentifier(p0);
-    const p1Path = isExplicitDetachPathContext(p1) && !isValidAttachIdentifier(p1);
-    if (p0Path && !p1Path) {
-      posAlias = p1;
-    } else if (p1Path && !p0Path) {
-      posAlias = p0;
-    } else {
-      return { ok: false, error: "Conflicting positional arguments for detachDatabase: specify only one schema alias." };
-    }
-  } else if (positionals.length === 1) {
-    const p0 = positionals[0];
-    if (typeof p0 === "string" && isExplicitDetachPathContext(p0) && !isValidAttachIdentifier(p0) && hasOptAlias) {
-      posAlias = undefined;
-    } else {
-      posAlias = p0;
-    }
-  }
-  const aliasErr = checkGroupConflict(posAlias, opts, ATTACH_SCHEMA_KEYS_SET, "alias");
-  if (aliasErr !== undefined) return { ok: false, error: aliasErr };
-  const out: Record<string, unknown> = { ...opts };
-  if (posAlias !== undefined && !hasOptAlias) {
-    deleteBlankKeysInGroup(out, ATTACH_SCHEMA_KEYS_SET, false);
-    defineSafeProp(out, "alias", posAlias);
-  }
-  return { ok: true, record: out };
-};
+export {
+  resolveAttachPositionalsAndOptions,
+  resolveDetachPositionalsAndOptions,
+} from "./attach-detach-positional.js";

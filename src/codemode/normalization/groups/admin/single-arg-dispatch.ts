@@ -221,13 +221,13 @@ export function tryNormalizeAdminSingleArg(
       value: normalizeAdminCreateSeriesSingleArg(arg),
     };
   }
-  if (isAdminAttachMethod(methodName, scopedKey)) {
+  if (isAdminAttachMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminAttachSingleArg(arg),
     };
   }
-  if (isAdminDetachMethod(methodName, scopedKey)) {
+  if (isAdminDetachMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminDetachSingleArg(arg),
