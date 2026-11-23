@@ -35,6 +35,20 @@ import {
 
 export { createIndexStatsTool } from "./index-stats.js";
 
+function isSameResolvedFilePath(a: string, b: string): boolean {
+  return process.platform === "win32"
+    ? a.toLowerCase() === b.toLowerCase()
+    : a === b;
+}
+
+function safeRealpath(targetPath: string): string {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return targetPath;
+  }
+}
+
 export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_verify_backup",
@@ -118,7 +132,7 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
           }
         } else {
           // Pre-validate file exists (ATTACH silently creates empty DB for nonexistent files)
-          resolvedPath = nodePath.resolve(input.backupPath);
+          const unresolvedTarget = nodePath.resolve(input.backupPath);
 
           // Security: validate backupPath is within the same directory as the primary DB
           const pathCheck = validateSameDirPath(
@@ -133,6 +147,26 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
               backupPath: input.backupPath,
             };
           }
+
+          const rawLstats = fs.lstatSync(unresolvedTarget, {
+            throwIfNoEntry: false,
+          });
+          const realLstats = fs.lstatSync(pathCheck.resolvedPath, {
+            throwIfNoEntry: false,
+          });
+          if (rawLstats?.isSymbolicLink() || realLstats?.isSymbolicLink()) {
+            return {
+              ...formatHandlerError(
+                new PermissionError(
+                  "Security error: Symbolic links are not permitted as backup paths.",
+                  "SECURITY_ERROR",
+                ),
+              ),
+              backupPath: input.backupPath,
+            };
+          }
+
+          resolvedPath = pathCheck.resolvedPath;
 
           if (!fs.existsSync(resolvedPath)) {
             return {
@@ -164,9 +198,11 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
 
         const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
         const isSamePath =
-          process.platform === "win32"
-            ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
-            : resolvedPath === configuredPath;
+          isSameResolvedFilePath(resolvedPath, configuredPath) ||
+          isSameResolvedFilePath(
+            safeRealpath(resolvedPath),
+            safeRealpath(configuredPath),
+          );
 
         if (isSamePath) {
           return {

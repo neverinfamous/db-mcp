@@ -44,7 +44,7 @@ export function normalizeAdminRestore(
     return normalizeAdminVacuumArgs(args);
   }
 
-  if (isAdminRestoreMethod(methodName, scopedKey)) {
+  if (isAdminRestoreMethod(methodName, scopedKey, _groupName)) {
     return normalizeAdminRestoreArgs(args);
   }
   state.args = args;

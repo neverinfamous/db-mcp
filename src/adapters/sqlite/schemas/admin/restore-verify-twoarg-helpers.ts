@@ -4,10 +4,7 @@
  * Extracted from `restore-verify-preprocess.ts` to keep modules cohesive and <= 500 lines.
  */
 
-import {
-  hasExtraContainerProperties,
-  isPlainZeroArgObject,
-} from "../../../../utils/type-guards.js";
+import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
 import {
   copySafePlainRecord,
   extractSafeMapRecord,
@@ -54,9 +51,7 @@ export const classifyContainerItem = (
     return { kind: "scalar", value: item };
   }
   if (isUnknownArray(item) || isSetValue(item)) {
-    return hasExtraContainerProperties(item, isUnknownArray(item))
-      ? { kind: "invalid" }
-      : { kind: "scalar", value: item };
+    return { kind: "invalid" };
   }
   if (isMapValue(item)) {
     const copied = extractSafeMapRecord(item);
@@ -197,11 +192,17 @@ const extractRecordScalarRestoreCandidate = (
   scalarRaw: unknown,
 ): Record<string, unknown> | symbol => {
   const scalar = unwrapAdminScalarItem(scalarRaw);
+  const hasAnyPathKey = RESTORE_ALL_PATH_KEYS_TWOARG.some(
+    (k) => Object.hasOwn(rec, k) && rec[k] !== undefined && rec[k] !== null,
+  );
   const hasPopulatedPath = RESTORE_ALL_PATH_KEYS_TWOARG.some((k) => {
     const v = rec[k];
     return v !== undefined && v !== null && !isUnquotedBlankAdminString(v);
   });
   if (!hasPopulatedPath) {
+    if (hasAnyPathKey) {
+      return INVALID_ADMIN_INPUT;
+    }
     if (typeof scalar === "string") {
       const cleaned = copyOmittingKeys(rec, RESTORE_ALL_PATH_SET, true);
       defineRecordProp(cleaned, "sourcePath", scalarRaw);
@@ -236,11 +237,14 @@ export const extractTwoArgRestoreCandidate = (
   }
 
   if (first.kind === "scalar" && second.kind === "scalar") {
+    const firstIsBool = typeof coerceOptimizeBoolean(first.value) === "boolean";
+    const secondIsBool =
+      typeof coerceOptimizeBoolean(second.value) === "boolean";
+    if (firstIsBool && secondIsBool) {
+      return INVALID_ADMIN_INPUT;
+    }
     const secondUnwrapped = unwrapAdminScalarItem(second.value);
-    if (
-      typeof coerceOptimizeBoolean(first.value) === "boolean" &&
-      typeof secondUnwrapped === "string"
-    ) {
+    if (firstIsBool && typeof secondUnwrapped === "string") {
       return { sourcePath: second.value, allowTriggers: first.value };
     }
     return { sourcePath: first.value, allowTriggers: second.value };

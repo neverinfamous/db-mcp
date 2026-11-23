@@ -124,12 +124,17 @@ export function tryNormalizeAdminSingleArg(
     };
   }
   if (
-    isAdminRestoreMethod(methodName, scopedKey) ||
-    isAdminVerifyBackupMethod(methodName, scopedKey)
+    isAdminRestoreMethod(methodName, scopedKey, groupName) ||
+    isAdminVerifyBackupMethod(methodName, scopedKey, groupName)
   ) {
     return {
       handled: true,
-      value: normalizeAdminRestoreVerifySingleArg(arg, methodName, scopedKey),
+      value: normalizeAdminRestoreVerifySingleArg(
+        arg,
+        methodName,
+        scopedKey,
+        groupName,
+      ),
     };
   }
   if (isAdminPragmaDatabaseListMethod(methodName, scopedKey)) {

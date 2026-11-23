@@ -116,6 +116,7 @@ export function normalizeParams(
       args,
       methodName,
       scopedKey,
+      groupName,
     );
   }
 

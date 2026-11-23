@@ -118,11 +118,11 @@ const coerceRestoreBooleanValue = (rawVal: unknown): unknown => {
   return coerced;
 };
 
-/** Boolean field for `sqlite_restore` handler validation: defaults null/undefined to `false`, rejects blank strings and non-booleans. */
+/** Boolean field for `sqlite_restore` handler validation: defaults null/undefined to `false`, rejects blank strings, nullish containers, and non-booleans. */
 export const RestoreAllowTriggersField = buildValidatedPreprocessSchema(
   coerceRestoreBooleanValue,
   INVALID_ADMIN_INPUT,
-  z.boolean().optional().default(false),
+  z.boolean(),
   "Invalid boolean value: expected a boolean",
 )
   .default(false)
@@ -134,7 +134,7 @@ export const RestoreAllowTriggersField = buildValidatedPreprocessSchema(
 export const OptionalRestoreAllowTriggersField = buildValidatedPreprocessSchema(
   coerceRestoreBooleanValue,
   INVALID_ADMIN_INPUT,
-  z.boolean().optional(),
+  z.boolean(),
   "Invalid boolean value: expected a boolean",
 ).optional();
 
@@ -149,7 +149,7 @@ const extractPathToolCandidate = (
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (hasDirtyAdminValue(rawVal, new WeakSet(), true, true)) {
+  if (hasDirtyAdminValue(rawVal, new WeakSet(), true, allowBooleanPair)) {
     return INVALID_ADMIN_INPUT;
   }
   if (isMapValue(rawVal)) {
@@ -159,10 +159,13 @@ const extractPathToolCandidate = (
     if (hasExtraContainerProperties(rawVal, isUnknownArray(rawVal))) {
       return INVALID_ADMIN_INPUT;
     }
-    const rawList = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
-    const listVal = rawList.some((x) => x !== null && x !== undefined)
-      ? rawList.filter((x) => x !== null && x !== undefined)
-      : rawList;
+    const listVal = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
+    if (
+      listVal.length === 0 ||
+      listVal.some((x) => x === null || x === undefined)
+    ) {
+      return INVALID_ADMIN_INPUT;
+    }
     if (listVal.length === 1) {
       const item = classifyContainerItem(listVal[0]);
       if (item.kind === "invalid") {

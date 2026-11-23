@@ -136,6 +136,22 @@ export function setNativeUnsafeMode(
   }
 }
 
+function isSameFileOrRealpath(a: string, b: string): boolean {
+  const norm = (p: string): string =>
+    process.platform === "win32" ? p.toLowerCase() : p;
+  if (norm(a) === norm(b)) {
+    return true;
+  }
+  const safeReal = (p: string): string => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  return norm(safeReal(a)) === norm(safeReal(b));
+}
+
 /**
  * Validate and resolve the restore source path, returning the SQL-escaped path.
  */
@@ -156,20 +172,7 @@ export function resolveRestoreSourcePath(
         "SECURITY_ERROR",
       );
     }
-  }
-
-  const isSamePath =
-    process.platform === "win32"
-      ? resolvedPath.toLowerCase() === configuredPath.toLowerCase()
-      : resolvedPath === configuredPath;
-  if (isSamePath) {
-    throw new ValidationError(
-      "Source path cannot be the same as the active database.",
-      "INVALID_SOURCE",
-    );
-  }
-
-  if (allowedIoRoots === undefined) {
+  } else {
     const pathCheck = validateSameDirPath(
       sourcePath,
       adapter.getConfiguredPath(),
@@ -177,7 +180,24 @@ export function resolveRestoreSourcePath(
     if (!pathCheck.valid) {
       throw new PermissionError(pathCheck.error, "SECURITY_ERROR");
     }
+    const rawLstats = fs.lstatSync(resolvedPath, { throwIfNoEntry: false });
+    const realLstats = fs.lstatSync(pathCheck.resolvedPath, {
+      throwIfNoEntry: false,
+    });
+    if (rawLstats?.isSymbolicLink() || realLstats?.isSymbolicLink()) {
+      throw new PermissionError(
+        "Security error: Symbolic links are not permitted as source paths.",
+        "SECURITY_ERROR",
+      );
+    }
     resolvedPath = pathCheck.resolvedPath;
+  }
+
+  if (isSameFileOrRealpath(resolvedPath, configuredPath)) {
+    throw new ValidationError(
+      "Source path cannot be the same as the active database.",
+      "INVALID_SOURCE",
+    );
   }
 
   if (!fs.existsSync(resolvedPath)) {

@@ -34,11 +34,12 @@ export function normalizeStringParamMapping(
   args: unknown[],
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): Record<string, unknown> {
-  if (isAdminBackupMethod(methodName, scopedKey)) {
+  if (isAdminBackupMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminBackupArgs(args);
   }
-  if (isAdminVerifyBackupMethod(methodName, scopedKey)) {
+  if (isAdminVerifyBackupMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminVerifyBackupArgs(args);
   }
   if (isAdminDetachMethod(methodName, scopedKey)) {

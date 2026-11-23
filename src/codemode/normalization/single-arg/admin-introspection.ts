@@ -20,7 +20,11 @@ export function normalizeSingleArgAdminIntrospection(
       ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
         v.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase(),
       ));
+  const isAdminScopeAllowed =
+    (groupName === undefined || groupName === "admin") &&
+    (scopedKey === undefined || scopedKey.startsWith("admin."));
   if (
+    isAdminScopeAllowed &&
     (methodName === "restore" ||
       methodName === "load" ||
       methodName === "restoreBackup" ||
@@ -164,9 +168,6 @@ export function normalizeSingleArgAdminIntrospection(
       return { schema: arg };
     }
   }
-  const isAdminScopeAllowed =
-    (groupName === undefined || groupName === "admin") &&
-    (scopedKey === undefined || scopedKey.startsWith("admin."));
   if (
     isAdminScopeAllowed &&
     (methodName === "integrityCheck" ||
