@@ -8,9 +8,12 @@
  */
 
 import { z } from "zod";
+import { isRecord } from "../../../../utils/type-guards.js";
 import { isDisallowedAdminPrimitive } from "../admin/admin-input-guards.js";
 import { preprocessDirectPlainAliasRecord } from "../admin/backup-analyze-direct-preprocess.js";
 import { INVALID_ADMIN_INPUT } from "../admin/backup-analyze-preprocess.js";
+import { deduplicateMatchingDirectStringAliases } from "../admin/pragma-direct-preprocess.js";
+import type { PragmaAliasConflictGroup } from "../admin/pragma-preprocess.js";
 
 const LIST_VTABLE_DIRECT_PATTERN_ALIAS_MAP: Record<string, string> = {
   filter: "pattern",
@@ -79,6 +82,20 @@ const LIST_VTABLE_DIRECT_GROUPS = [
   { canonicalKey: "schema", aliasKeys: LIST_VTABLE_DIRECT_SCH_ALIASES },
 ] as const;
 
+export const LIST_VTABLE_DIRECT_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "pattern",
+      aliasKeys: LIST_VTABLE_DIRECT_PATTERN_ALIASES,
+      label: "pattern",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: LIST_VTABLE_DIRECT_SCH_ALIASES,
+      label: "schema",
+    },
+  ];
+
 /** Direct MCP pattern field (literal string without container unwrapping). */
 export const listVtableDirectPatternField = z
   .string()
@@ -101,10 +118,18 @@ export function preprocessListVirtualTablesDirectInput(rawVal: unknown): unknown
   if (isDisallowedAdminPrimitive(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
-  return preprocessDirectPlainAliasRecord(
+  const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
     LIST_VTABLE_DIRECT_KEYS,
     LIST_VTABLE_DIRECT_ALIAS_MAP,
     LIST_VTABLE_DIRECT_GROUPS,
   );
+  if (isRecord(resolved)) {
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "schema",
+      LIST_VTABLE_DIRECT_SCH_ALIASES,
+    );
+  }
+  return resolved;
 }

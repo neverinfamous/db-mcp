@@ -19,12 +19,25 @@ import {
   isSetValue,
   isUnknownArray,
   stripBlankAliasGroups,
+  unwrapAdminScalarItem,
   unwrapScalarFieldOrRejectObject,
 } from "./backup-analyze-preprocess.js";
 import {
   coerceOptimizeBoolean,
   omitNullAndUndefinedKeys,
 } from "./integrity-optimize-preprocess.js";
+import {
+  deduplicateMatchingCodeModeStringAliases,
+  type PragmaAliasConflictGroup,
+} from "./pragma-preprocess.js";
+
+export const VACUUM_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
+  {
+    canonicalKey: "schema",
+    aliasKeys: ["database", "alias", "db"],
+    label: "schema",
+  },
+];
 
 const VACUUM_SCHEMA_ALIASES = {
   database: "schema",
@@ -99,9 +112,33 @@ const unwrapVacuumContainer = (rawVal: unknown): unknown => {
         if (typeof safeSecond === "symbol") {
           return safeSecond;
         }
-        return isBoolFirst
-          ? { analyze: first, ...safeSecond }
-          : { schema: first, ...safeSecond };
+        if (isBoolFirst) {
+          const secondAnalyze = safeSecond["analyze"];
+          if (secondAnalyze !== undefined && secondAnalyze !== null) {
+            if (
+              coerceOptimizeBoolean(secondAnalyze) !==
+              coerceOptimizeBoolean(first)
+            ) {
+              return INVALID_ADMIN_INPUT;
+            }
+            return { analyze: first, ...safeSecond };
+          }
+          return { ...safeSecond, analyze: first };
+        }
+        const secondSchema = safeSecond["schema"];
+        if (secondSchema !== undefined && secondSchema !== null) {
+          const firstStr = unwrapAdminScalarItem(first);
+          const secondStr = unwrapAdminScalarItem(secondSchema);
+          if (
+            typeof firstStr !== "string" ||
+            typeof secondStr !== "string" ||
+            secondStr.trim() !== firstStr.trim()
+          ) {
+            return INVALID_ADMIN_INPUT;
+          }
+          return { schema: first, ...safeSecond };
+        }
+        return { ...safeSecond, schema: first };
       }
       if (!isSafeScalarOrCollection(second)) {
         return INVALID_ADMIN_INPUT;
@@ -141,5 +178,9 @@ export const preprocessVacuumInput = (rawVal: unknown): unknown => {
     return clean;
   }
   const stripped = stripBlankAliasGroups(clean, [ADMIN_SCH_KEYS]);
-  return resolveAliasesMoved(stripped, VACUUM_SCHEMA_ALIASES);
+  const resolved = resolveAliasesMoved(stripped, VACUUM_SCHEMA_ALIASES);
+  if (isRecord(resolved)) {
+    deduplicateMatchingCodeModeStringAliases(resolved, "schema", ADMIN_SCH_KEYS);
+  }
+  return resolved;
 };

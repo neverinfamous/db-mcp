@@ -23,6 +23,10 @@ import {
   unwrapScalarFieldOrRejectObject,
 } from "../admin/backup-analyze-preprocess.js";
 import { omitNullAndUndefinedKeys } from "../admin/integrity-optimize-preprocess.js";
+import {
+  deduplicateMatchingCodeModeStringAliases,
+  type PragmaAliasConflictGroup,
+} from "../admin/pragma-preprocess.js";
 
 const LIST_VTABLE_PATTERN_KEYS = [
   "pattern",
@@ -49,11 +53,23 @@ const LIST_VTABLE_OPTIONAL_KEYS = [
   ...ADMIN_SCH_KEYS,
 ] as const;
 
-const LIST_VTABLE_SNAKE_ALIASES = [
-  "table_name",
-  "virtual_table",
-  "where_clause",
-] as const;
+const LIST_VTABLE_PATTERN_ALIASES = LIST_VTABLE_PATTERN_KEYS.filter(
+  (k) => k !== "pattern",
+);
+
+export const LIST_VTABLE_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "pattern",
+      aliasKeys: LIST_VTABLE_PATTERN_ALIASES,
+      label: "pattern",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: ["database", "db", "alias"],
+      label: "schema",
+    },
+  ];
 
 const LIST_VTABLE_ALIAS_MAP = {
   filter: "pattern",
@@ -145,7 +161,20 @@ const unwrapListVtableContainer = (rawVal: unknown): unknown => {
         if (typeof safeSecond === "symbol") {
           return safeSecond;
         }
-        return { pattern: first, ...safeSecond };
+        const secondPat = safeSecond["pattern"];
+        if (secondPat !== undefined && secondPat !== null) {
+          const canonFirst = unwrapAdminScalarItem(first);
+          const canonSecond = unwrapAdminScalarItem(secondPat);
+          if (
+            typeof canonFirst !== "string" ||
+            typeof canonSecond !== "string" ||
+            canonSecond !== canonFirst
+          ) {
+            return INVALID_ADMIN_INPUT;
+          }
+          return { pattern: first, ...safeSecond };
+        }
+        return { ...safeSecond, pattern: first };
       }
       if (!isSafeScalarOrCollection(second)) {
         return INVALID_ADMIN_INPUT;
@@ -170,6 +199,24 @@ const unwrapListVtableContainer = (rawVal: unknown): unknown => {
     return INVALID_ADMIN_INPUT;
   }
   return copySafePlainRecord(rawVal);
+};
+
+const deduplicateMatchingCodeModePatternAliases = (
+  obj: Record<string, unknown>,
+): void => {
+  const canon = unwrapAdminScalarItem(obj["pattern"]);
+  if (typeof canon !== "string") {
+    return;
+  }
+  for (const k of LIST_VTABLE_PATTERN_ALIASES) {
+    if (!(k in obj)) {
+      continue;
+    }
+    const aliasVal = unwrapAdminScalarItem(obj[k]);
+    if (typeof aliasVal === "string" && aliasVal === canon) {
+      Reflect.deleteProperty(obj, k);
+    }
+  }
 };
 
 /** Normalize positional/container inputs, nullish fields, and pattern/schema aliases for `sqlite_list_virtual_tables`. */
@@ -211,9 +258,10 @@ export const preprocessListVirtualTablesInput = (rawVal: unknown): unknown => {
     LIST_VTABLE_PATTERN_KEYS,
     ADMIN_SCH_KEYS,
   ]);
-  return stripBlankAliasGroups(
-    resolveAliasesMoved(pre, LIST_VTABLE_ALIAS_MAP),
-    [],
-    LIST_VTABLE_SNAKE_ALIASES,
-  );
+  const resolved = resolveAliasesMoved(pre, LIST_VTABLE_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    deduplicateMatchingCodeModePatternAliases(resolved);
+    deduplicateMatchingCodeModeStringAliases(resolved, "schema", ADMIN_SCH_KEYS);
+  }
+  return resolved;
 };

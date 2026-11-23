@@ -195,6 +195,23 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
     expect(
       ListVirtualTablesSchema.safeParse({ unknownParam: true }).success,
     ).toBe(false);
+
+    const vacRegSym = VacuumSchema.safeParse({
+      schema: Symbol("bad"),
+      analyze: Symbol("bad"),
+    });
+    expect(vacRegSym.success).toBe(false);
+    if (!vacRegSym.success) {
+      expect(vacRegSym.error.message).not.toMatch(/received symbol/i);
+    }
+    const vtRegSym = ListVirtualTablesSchema.safeParse({
+      pattern: Symbol("bad"),
+      schema: Symbol("bad"),
+    });
+    expect(vtRegSym.success).toBe(false);
+    if (!vtRegSym.success) {
+      expect(vtRegSym.error.message).not.toMatch(/received symbol/i);
+    }
   });
 
   it("validates Direct MCP literally and preserves Code Mode coercions/containers in Vacuum schemas", () => {
@@ -782,6 +799,31 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
       );
       expect(unknownArg["success"]).toBe(false);
       expect(unknownArg["code"]).toBe("VALIDATION_ERROR");
+
+      const matchingSchemaAliases = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_vacuum",
+          arguments: { schema: "  main  ", db: "main", analyze: false },
+        }),
+      );
+      expect(matchingSchemaAliases["success"]).toBe(true);
+      expect(matchingSchemaAliases["message"]).toBe("Database vacuumed");
+
+      for (const conflictingVac of [
+        { schema: "main", database: "temp" },
+        { database: "main", db: "aux_db" },
+        { db: "main", alias: "temp" },
+        { schema: "main", alias: '""' },
+      ]) {
+        const res = parseMcpText(
+          await pair.client.callTool({
+            name: "sqlite_vacuum",
+            arguments: conflictingVac,
+          }),
+        );
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
     }
   });
 
@@ -915,6 +957,13 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
         { pattern: "test_%", database: "" },
         { pattern: "", filter: "test_%" },
         { pattern: "   ", filter: "test_%" },
+        { pattern: "test_%", filter: "KNN2" },
+        { filter: "test_%", like: "KNN2" },
+        { pattern: "test_%", filter: '""' },
+        { pattern: " test_% ", filter: "test_%" },
+        { schema: "main", database: "temp" },
+        { database: "main", db: "aux_db" },
+        { schema: "main", db: '""' },
       ]) {
         const res = parseMcpText(
           await pair.client.callTool({
@@ -925,6 +974,20 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
         expect(res["success"]).toBe(false);
         expect(res["code"]).toBe("VALIDATION_ERROR");
       }
+
+      const matchingAliases = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_list_virtual_tables",
+          arguments: {
+            pattern: "test_%",
+            filter: "test_%",
+            schema: "  main  ",
+            db: "main",
+          },
+        }),
+      );
+      expect(matchingAliases["success"]).toBe(true);
+      expect(matchingAliases["count"]).toBe(1);
     }
 
     if (!nativeMcp || !nativeAdapter) {
@@ -1147,6 +1210,69 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
     })) as Record<string, unknown>;
     expect(vtAux["success"]).toBe(true);
     expect(vtAux["count"]).toBe(1);
+
+    // Matching/agreeing aliases deduplicate cleanly in Code Mode
+    expect(
+      VacuumCodeModeValidationSchema.parse({
+        schema: ["  main  "],
+        db: "main",
+        analyze: false,
+      }),
+    ).toEqual({ schema: "main", analyze: false });
+    expect(
+      ListVirtualTablesCodeModeValidationSchema.parse({
+        pattern: ["test_%"],
+        table_name: "test_%",
+        schema: new Set(["  main  "]),
+        alias: "main",
+      }),
+    ).toEqual({ pattern: "test_%", schema: "main" });
+
+    // Conflicting aliases (including snake_case and positional containers) fail cleanly
+    for (const cmVacConflict of [
+      { schema: "main", database: "temp" },
+      { schema: ["main"], db: "aux_db" },
+      { database: "main", db: "temp" },
+      ["main", { schema: "temp" }],
+      [false, { analyze: true }],
+    ]) {
+      expect(VacuumValidationSchema.safeParse(cmVacConflict).success).toBe(
+        false,
+      );
+      expect(
+        VacuumCodeModeValidationSchema.safeParse(cmVacConflict).success,
+      ).toBe(false);
+    }
+    const vacConflictApiRes = (await api.admin.vacuum({
+      schema: "main",
+      database: "temp",
+    } as never)) as Record<string, unknown>;
+    expect(vacConflictApiRes["success"]).toBe(false);
+    expect(vacConflictApiRes["code"]).toBe("VALIDATION_ERROR");
+
+    for (const cmVtConflict of [
+      { pattern: "test_%", filter: "KNN2" },
+      { pattern: ["test_%"], table_name: "KNN2" },
+      { pattern: "test_%", virtual_table: "KNN2" },
+      { pattern: "test_%", where_clause: "KNN2" },
+      { schema: "main", database: "temp" },
+      { schema: new Set(["main"]), db: "aux_db" },
+      ["test_%", { pattern: "KNN2" }],
+    ]) {
+      expect(
+        ListVirtualTablesValidationSchema.safeParse(cmVtConflict).success,
+      ).toBe(false);
+      expect(
+        ListVirtualTablesCodeModeValidationSchema.safeParse(cmVtConflict)
+          .success,
+      ).toBe(false);
+    }
+    const vtConflictApiRes = (await api.admin.listVirtualTables({
+      pattern: "test_%",
+      table_name: "KNN2",
+    } as never)) as Record<string, unknown>;
+    expect(vtConflictApiRes["success"]).toBe(false);
+    expect(vtConflictApiRes["code"]).toBe("VALIDATION_ERROR");
   });
 
   it("rejects non-plain prototypes, dirty/sparse containers, Symbol/__proto__/constructor/prototype, disallowed primitives, and cycles without leaking 'received symbol' across Direct, Code Mode, and Native+WASM handlers", async () => {

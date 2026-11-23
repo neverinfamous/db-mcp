@@ -7,9 +7,11 @@
  * semantics and documented registration aliases.
  */
 
+import { isRecord } from "../../../../utils/type-guards.js";
 import { isDisallowedAdminPrimitive } from "./admin-input-guards.js";
 import { preprocessDirectPlainAliasRecord } from "./backup-analyze-direct-preprocess.js";
 import { INVALID_ADMIN_INPUT } from "./backup-analyze-preprocess.js";
+import { deduplicateMatchingDirectStringAliases } from "./pragma-direct-preprocess.js";
 
 const VACUUM_DIRECT_SCH_ALIAS_MAP: Record<string, string> = {
   database: "schema",
@@ -38,10 +40,18 @@ export function preprocessVacuumDirectInput(rawVal: unknown): unknown {
   if (isDisallowedAdminPrimitive(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
-  return preprocessDirectPlainAliasRecord(
+  const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
     VACUUM_DIRECT_KEYS,
     VACUUM_DIRECT_SCH_ALIAS_MAP,
     VACUUM_DIRECT_GROUPS,
   );
+  if (isRecord(resolved)) {
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "schema",
+      VACUUM_DIRECT_SCH_ALIASES,
+    );
+  }
+  return resolved;
 }

@@ -28,11 +28,13 @@ import {
 } from "./dbstat-preprocess.js";
 import { unwrapSingleCollectionItem } from "./outputs-and-helpers.js";
 import {
+  LIST_VTABLE_CONFLICT_GROUPS,
   listVtablePatternField,
   listVtableValidatedSchemaField,
   preprocessListVirtualTablesInput,
 } from "./vtable-list-preprocess.js";
 import {
+  LIST_VTABLE_DIRECT_CONFLICT_GROUPS,
   listVtableDirectPatternField,
   listVtableDirectSchemaField,
   preprocessListVirtualTablesDirectInput,
@@ -302,7 +304,14 @@ export const ListVirtualTablesDirectPostPreprocessSchema = z
     alias: listVtableDirectSchemaField.optional().describe("Alias for schema"),
   })
   .strict()
-  .superRefine(rejectBlankVtablePatternOverride);
+  .superRefine((data, ctx) => {
+    rejectBlankVtablePatternOverride(data, ctx);
+    rejectConflictingPragmaAliases(
+      data,
+      ctx,
+      LIST_VTABLE_DIRECT_CONFLICT_GROUPS,
+    );
+  });
 
 /** Direct MCP handler validation schema for `sqlite_list_virtual_tables`. */
 export const ListVirtualTablesValidationSchema = buildValidatedPreprocessSchema(
@@ -320,13 +329,16 @@ export const ListVirtualTablesPostPreprocessSchema = z
     search: listVtablePatternField.describe("Alias for pattern"),
     name: listVtablePatternField.describe("Alias for pattern"),
     tableName: listVtablePatternField.describe("Alias for pattern"),
+    table_name: listVtablePatternField.describe("Alias for pattern"),
     table: listVtablePatternField.describe("Alias for pattern"),
     tbl: listVtablePatternField.describe("Alias for pattern"),
     vtable: listVtablePatternField.describe("Alias for pattern"),
     virtualTable: listVtablePatternField.describe("Alias for pattern"),
+    virtual_table: listVtablePatternField.describe("Alias for pattern"),
     target: listVtablePatternField.describe("Alias for pattern"),
     where: listVtablePatternField.describe("Alias for pattern"),
     whereClause: listVtablePatternField.describe("Alias for pattern"),
+    where_clause: listVtablePatternField.describe("Alias for pattern"),
     schema: listVtableValidatedSchemaField.describe(
       "Optional database schema name to filter by (e.g., 'main', 'temp', or attached database alias)",
     ),
@@ -334,7 +346,10 @@ export const ListVirtualTablesPostPreprocessSchema = z
     db: listVtableValidatedSchemaField.describe("Alias for schema"),
     alias: listVtableValidatedSchemaField.describe("Alias for schema"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, LIST_VTABLE_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_list_virtual_tables`. */
 export const ListVirtualTablesCodeModeValidationSchema =

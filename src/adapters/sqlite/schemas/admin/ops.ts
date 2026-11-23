@@ -23,9 +23,11 @@ import {
 } from "./integrity-optimize-preprocess.js";
 import {
   preprocessVacuumInput,
+  VACUUM_CONFLICT_GROUPS,
   VacuumAnalyzeField,
   vacuumSchemaField,
 } from "./vacuum-preprocess.js";
+import { rejectConflictingPragmaAliases } from "./pragma-preprocess.js";
 import { preprocessVacuumDirectInput } from "./vacuum-direct-preprocess.js";
 
 export const AnalyzeSchema = z
@@ -218,7 +220,10 @@ export const VacuumDirectPostPreprocessSchema = z
     db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
     analyze: z.boolean().default(true).describe("Run ANALYZE after VACUUM"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, VACUUM_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_vacuum`. */
 export const VacuumValidationSchema = buildValidatedPreprocessSchema(
@@ -239,7 +244,10 @@ export const VacuumPostPreprocessSchema = z
     db: vacuumSchemaField.optional().describe("Alias for schema"),
     analyze: VacuumAnalyzeField.describe("Run ANALYZE after VACUUM"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, VACUUM_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_vacuum`. */
 export const VacuumCodeModeValidationSchema = buildValidatedPreprocessSchema(
