@@ -23,6 +23,11 @@ import {
   VirtualTableInfoSchema,
   VirtualTableInfoValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/virtual.js";
+import {
+  DropIfExistsField,
+  DropIgnoreMissingField,
+  vtableInfoDropTableField,
+} from "../../../../../src/adapters/sqlite/schemas/virtual/vtable-info-drop-preprocess.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import {
   createSqliteAdapter,
@@ -230,6 +235,25 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
       tableName: "test_articles_fts",
       ifExists: false,
     });
+
+    // Registration schemas shield Symbol inputs without leaking 'received symbol'
+    for (const regSym of [
+      VirtualTableInfoSchema.safeParse({
+        tableName: Symbol("bad"),
+        schema: Symbol("bad"),
+      }),
+      DropVirtualTableSchema.safeParse({
+        tableName: Symbol("bad"),
+        schema: Symbol("bad"),
+        ifExists: Symbol("bad"),
+        ignoreMissing: Symbol("bad"),
+      }),
+    ]) {
+      expect(regSym.success).toBe(false);
+      if (!regSym.success) {
+        expect(regSym.error.message).not.toMatch(/received symbol/i);
+      }
+    }
   });
 
   it("validates Direct MCP literally and preserves Code Mode containers/coercions while rejecting hostile objects", () => {
@@ -258,15 +282,29 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
     ).toEqual({ tableName: "fts_v", ifExists: true });
     expect(
       DropVirtualTableValidationSchema.parse({
+        tableName: "  fts_v  ",
+        table: "fts_v",
+        schema: "  main  ",
+        db: "main",
+        ifExists: true,
+        ignoreMissing: true,
+      }),
+    ).toEqual({ tableName: "fts_v", schema: "main", ifExists: true });
+    expect(
+      VirtualTableInfoValidationSchema.parse({
+        tableName: "  fts_v  ",
+        table: "fts_v",
+        schema: "  main  ",
+        alias: "main",
+      }),
+    ).toEqual({ tableName: "fts_v", schema: "main" });
+    expect(
+      DropVirtualTableValidationSchema.safeParse({
         tableName: "fts_v",
         ifExists: false,
         ignoreMissing: true,
-      }),
-    ).toEqual({
-      tableName: "fts_v",
-      ifExists: false,
-      ignoreMissing: true,
-    });
+      }).success,
+    ).toBe(false);
 
     // Code Mode retains container unwrapping, snake_case aliases, boolean coercions, and blank overrides
     expect(
@@ -463,21 +501,37 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
       cyclicMap,
       { tableName: cyclicObj },
       { tableName: "fts_v", schema: cyclicSet },
+      Symbol("bad"),
+      () => undefined,
+      1n,
     ];
 
     for (const bad of sharedBadInputs) {
-      expect(VirtualTableInfoValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
-      expect(
-        VirtualTableInfoCodeModeValidationSchema.safeParse(bad).success,
-      ).toBe(false);
-      expect(DropVirtualTableValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
-      expect(
-        DropVirtualTableCodeModeValidationSchema.safeParse(bad).success,
-      ).toBe(false);
+      for (const res of [
+        VirtualTableInfoValidationSchema.safeParse(bad),
+        VirtualTableInfoCodeModeValidationSchema.safeParse(bad),
+        DropVirtualTableValidationSchema.safeParse(bad),
+        DropVirtualTableCodeModeValidationSchema.safeParse(bad),
+      ]) {
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.message).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    for (const fieldRes of [
+      vtableInfoDropTableField.safeParse({ nested: "x" }),
+      vtableInfoDropTableField.safeParse(Symbol("bad")),
+      DropIfExistsField.safeParse({ nested: true }),
+      DropIfExistsField.safeParse(Symbol("bad")),
+      DropIgnoreMissingField.safeParse({ nested: true }),
+      DropIgnoreMissingField.safeParse(Symbol("bad")),
+    ]) {
+      expect(fieldRes.success).toBe(false);
+      if (!fieldRes.success) {
+        expect(fieldRes.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
     const dropSpecificBadInputs: unknown[] = [
@@ -490,18 +544,92 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
       { tableName: "fts_v", ifExists: "maybe" },
       { tableName: "fts_v", ifExists: 2 },
       { tableName: "fts_v", ifExists: { nested: true } },
+      { tableName: "fts_v", ignoreMissing: { nested: true } },
       ["main", "fts_v", "not_bool"],
       [true, "main", "fts_v", "extra"],
       [true, "main", new Date()],
     ];
     for (const bad of dropSpecificBadInputs) {
-      expect(DropVirtualTableValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
+      for (const res of [
+        DropVirtualTableValidationSchema.safeParse(bad),
+        DropVirtualTableCodeModeValidationSchema.safeParse(bad),
+      ]) {
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(res.error.message).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    // Conflicting aliases fail in both Direct MCP and Code Mode (including snake_case and containers)
+    for (const infoConflict of [
+      { tableName: "fts_v", table: "other_vt" },
+      { table: "fts_v", tbl: "other_vt" },
+      { tableName: "fts_v", table: '""' },
+      { tableName: "fts_v", schema: "main", db: "temp" },
+      { tableName: "fts_v", database: "main", alias: "temp" },
+      { tableName: "fts_v", schema: "main", db: '""' },
+    ]) {
+      expect(VirtualTableInfoValidationSchema.safeParse(infoConflict).success).toBe(false);
       expect(
-        DropVirtualTableCodeModeValidationSchema.safeParse(bad).success,
+        VirtualTableInfoCodeModeValidationSchema.safeParse(infoConflict).success,
+      ).toBe(false);
+      expect(DropVirtualTableValidationSchema.safeParse(infoConflict).success).toBe(false);
+      expect(
+        DropVirtualTableCodeModeValidationSchema.safeParse(infoConflict).success,
       ).toBe(false);
     }
+    for (const cmInfoConflict of [
+      { tableName: "fts_v", table_name: "other_vt" },
+      { tableName: ["fts_v"], virtual_table: "other_vt" },
+      { tableName: "fts_v", table_name: '""' },
+      [{ tableName: "other_vt" }, "fts_v"],
+      ["fts_v", { tableName: "other_vt", schema: "main" }],
+      ["main", { tableName: "fts_v", schema: "temp" }],
+    ]) {
+      expect(
+        VirtualTableInfoCodeModeValidationSchema.safeParse(cmInfoConflict).success,
+      ).toBe(false);
+    }
+    for (const dropConflict of [
+      { tableName: "fts_v", ifExists: true, ignoreMissing: false },
+      { tableName: "fts_v", ifExists: false, ignoreMissing: true },
+    ]) {
+      expect(DropVirtualTableValidationSchema.safeParse(dropConflict).success).toBe(false);
+      expect(
+        DropVirtualTableCodeModeValidationSchema.safeParse(dropConflict).success,
+      ).toBe(false);
+    }
+    for (const cmDropConflict of [
+      { tableName: "fts_v", ifExists: "yes", if_exists: 0n },
+      { tableName: "fts_v", ifExists: false, ignore_missing: "on" },
+      { tableName: "fts_v", ignoreMissing: false, ignore_missing: true },
+      ["fts_v", { tableName: "other_vt" }],
+      ["fts_v", { table: "other_vt" }],
+    ]) {
+      expect(
+        DropVirtualTableCodeModeValidationSchema.safeParse(cmDropConflict).success,
+      ).toBe(false);
+    }
+
+    // Matching Code Mode aliases deduplicate cleanly
+    expect(
+      VirtualTableInfoCodeModeValidationSchema.parse({
+        tableName: ["  fts_v  "],
+        table_name: "fts_v",
+        schema: new Set(["  main  "]),
+        alias: "main",
+      }),
+    ).toEqual({ tableName: "fts_v", schema: "main" });
+    expect(
+      DropVirtualTableCodeModeValidationSchema.parse({
+        tableName: ["  fts_v  "],
+        virtual_table: "fts_v",
+        ifExists: "on",
+        if_exists: 1n,
+        ignore_missing: ["yes"],
+      }),
+    ).toEqual({ tableName: "fts_v", ifExists: true });
   });
 });
 
@@ -1052,6 +1180,31 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
     >;
     expect(cmDrop["success"]).toBe(true);
     expect(cmDrop["message"]).toBe("Dropped virtual table 'cm_drop_vt'");
+
+    // Conflicting aliases in Code Mode fail cleanly via sqlite.admin
+    for (const badCmInfo of [
+      { tableName: "aux_vt", table: "other_vt" },
+      { tableName: "aux_vt", virtual_table: "other_vt" },
+      { tableName: "aux_vt", schema: "aux_db", db: "main" },
+    ]) {
+      const cmInfoConflict = (await api.admin.virtualTableInfo(
+        badCmInfo as never,
+      )) as Record<string, unknown>;
+      expect(cmInfoConflict["success"]).toBe(false);
+      expect(cmInfoConflict["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    for (const badCmDrop of [
+      { tableName: "cm_nonexistent_vt", table: "other_vt", ifExists: true },
+      { tableName: "cm_nonexistent_vt", ifExists: false, ignoreMissing: true },
+      { tableName: "cm_nonexistent_vt", ifExists: false, ignore_missing: true },
+    ]) {
+      const cmDropConflict = (await api.admin.dropVirtualTable(
+        badCmDrop as never,
+      )) as Record<string, unknown>;
+      expect(cmDropConflict["success"]).toBe(false);
+      expect(cmDropConflict["code"]).toBe("VALIDATION_ERROR");
+    }
   });
 
   it("handles unavailable fts5 module gracefully in real WASM and enforces handler hygiene parity across Native & WASM", async () => {
@@ -1137,10 +1290,17 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
       hiddenProto,
       hiddenCtor,
       cyclicObj,
+      Symbol("bad"),
+      () => undefined,
+      1n,
     ];
     const directOnlyBadPayloads: unknown[] = [
       { tableName: "", table: "test_articles_fts" },
       { tableName: "test_articles_fts", schema: "", db: "main" },
+    ];
+    const sharedConflictPayloads: Record<string, unknown>[] = [
+      { tableName: "test_articles_fts", table: "other_vt" },
+      { tableName: "test_articles_fts", schema: "main", db: "temp" },
     ];
 
     for (const adapter of [nativeAdapter, wasmAdapter]) {
@@ -1151,7 +1311,7 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
       expect(dropTool).toBeDefined();
 
       for (const tool of [infoTool, dropTool]) {
-        for (const payload of badPayloads) {
+        for (const payload of [...badPayloads, ...sharedConflictPayloads]) {
           for (const ctx of [directCtx, cmCtx]) {
             const res = (await tool?.handler(payload, ctx)) as Record<
               string,
@@ -1161,6 +1321,7 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
             expect(res["code"]).toBe("VALIDATION_ERROR");
             expect(res["category"]).toBe("validation");
             expect(res["recoverable"]).toBe(false);
+            expect(String(res["error"])).not.toMatch(/received symbol/i);
           }
         }
         for (const payload of directOnlyBadPayloads) {
@@ -1172,7 +1333,79 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
           expect(res["code"]).toBe("VALIDATION_ERROR");
           expect(res["category"]).toBe("validation");
           expect(res["recoverable"]).toBe(false);
+          expect(String(res["error"])).not.toMatch(/received symbol/i);
         }
+        const cmSnakeRes = (await tool?.handler(
+          { tableName: "test_articles_fts", table_name: "other_vt" },
+          cmCtx,
+        )) as Record<string, unknown>;
+        expect(cmSnakeRes["success"]).toBe(false);
+        expect(cmSnakeRes["code"]).toBe("VALIDATION_ERROR");
+      }
+      const cmDropSnakeRes = (await dropTool?.handler(
+        { tableName: "missing_vt_drop", ifExists: false, if_exists: true },
+        cmCtx,
+      )) as Record<string, unknown>;
+      expect(cmDropSnakeRes["success"]).toBe(false);
+      expect(cmDropSnakeRes["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Live InMemoryTransport Native & WASM MCP wire parity for conflicting aliases + temp schema
+    for (const [idx, pair] of [nativeMcp, wasmMcp].entries()) {
+      if (!pair) {
+        throw new Error("Expected initialized MCP pair");
+      }
+      const adapter = idx === 0 ? nativeAdapter : wasmAdapter;
+      const mod = idx === 0 ? "fts5" : "fts4";
+      await adapter.executeWriteQuery(
+        `CREATE VIRTUAL TABLE temp.temp_audit_vt USING ${mod}(body)`,
+      );
+
+      const tempInfo = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_virtual_table_info",
+          arguments: { schema: "temp", tableName: "temp_audit_vt" },
+        }),
+      );
+      expect(tempInfo["success"]).toBe(true);
+      expect(tempInfo["name"]).toBe("temp.temp_audit_vt");
+      expect(tempInfo["module"]).toBe(mod);
+
+      const tempDrop = parseMcpText(
+        await pair.client.callTool({
+          name: "sqlite_drop_virtual_table",
+          arguments: { schema: "temp", tableName: "temp_audit_vt" },
+        }),
+      );
+      expect(tempDrop["success"]).toBe(true);
+      expect(tempDrop["message"]).toBe("Dropped virtual table 'temp.temp_audit_vt'");
+
+      for (const badInfoConflict of [
+        { tableName: "test_articles_fts", table: "other_vt" },
+        { tableName: "test_articles_fts", schema: "main", db: "temp" },
+      ]) {
+        const res = parseMcpText(
+          await pair.client.callTool({
+            name: "sqlite_virtual_table_info",
+            arguments: badInfoConflict,
+          }),
+        );
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
+      for (const badDropConflict of [
+        { tableName: "missing_vt_drop", table: "other_vt", ifExists: true },
+        { tableName: "missing_vt_drop", ifExists: false, ignoreMissing: true },
+        { tableName: "missing_vt_drop", ifExists: true, ignoreMissing: false },
+      ]) {
+        const res = parseMcpText(
+          await pair.client.callTool({
+            name: "sqlite_drop_virtual_table",
+            arguments: badDropConflict,
+          }),
+        );
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
       }
     }
   });

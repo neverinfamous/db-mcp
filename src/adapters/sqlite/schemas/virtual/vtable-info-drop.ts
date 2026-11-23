@@ -7,13 +7,20 @@
  */
 
 import { z } from "zod";
-import { OptionalAdminString } from "../admin/backup-analyze-preprocess.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import {
+  INVALID_ADMIN_INPUT,
+  OptionalAdminString,
+} from "../admin/backup-analyze-preprocess.js";
 import { OptionalAdminBoolean } from "../admin/integrity-optimize-direct-preprocess.js";
+import { rejectConflictingPragmaAliases } from "../admin/pragma-preprocess.js";
 import { listVtableValidatedSchemaField } from "./vtable-list-preprocess.js";
 import { listVtableDirectSchemaField } from "./vtable-list-direct-preprocess.js";
 import {
   preprocessDropVirtualTableDirectInput,
   preprocessVirtualTableInfoDirectInput,
+  VTABLE_DROP_DIRECT_CONFLICT_GROUPS,
+  VTABLE_INFO_DIRECT_CONFLICT_GROUPS,
   vtableInfoDropDirectTableField,
 } from "./vtable-info-drop-direct-preprocess.js";
 import {
@@ -21,6 +28,8 @@ import {
   DropIgnoreMissingField,
   preprocessDropVirtualTableInput,
   preprocessVirtualTableInfoInput,
+  VTABLE_DROP_CONFLICT_GROUPS,
+  VTABLE_INFO_CONFLICT_GROUPS,
   vtableInfoDropTableField,
 } from "./vtable-info-drop-preprocess.js";
 
@@ -73,11 +82,19 @@ export const VirtualTableInfoDirectPostPreprocessSchema = z
     db: listVtableDirectSchemaField.optional().describe("Alias for schema"),
     alias: listVtableDirectSchemaField.optional().describe("Alias for schema"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(
+      data,
+      ctx,
+      VTABLE_INFO_DIRECT_CONFLICT_GROUPS,
+    );
+  });
 
 /** Direct MCP handler validation schema for `sqlite_virtual_table_info`. */
-export const VirtualTableInfoValidationSchema = z.preprocess(
+export const VirtualTableInfoValidationSchema = buildValidatedPreprocessSchema(
   preprocessVirtualTableInfoDirectInput,
+  INVALID_ADMIN_INPUT,
   VirtualTableInfoDirectPostPreprocessSchema,
 );
 
@@ -85,10 +102,16 @@ export const VirtualTableInfoPostPreprocessSchema = z
   .object({
     tableName: vtableInfoDropTableField.describe("Name of the virtual table"),
     table: vtableInfoDropTableField.optional().describe("Alias for tableName"),
+    table_name: vtableInfoDropTableField
+      .optional()
+      .describe("Alias for tableName"),
     tbl: vtableInfoDropTableField.optional().describe("Alias for tableName"),
     name: vtableInfoDropTableField.optional().describe("Alias for tableName"),
     vtable: vtableInfoDropTableField.optional().describe("Alias for tableName"),
     virtualTable: vtableInfoDropTableField
+      .optional()
+      .describe("Alias for tableName"),
+    virtual_table: vtableInfoDropTableField
       .optional()
       .describe("Alias for tableName"),
     target: vtableInfoDropTableField.optional().describe("Alias for tableName"),
@@ -97,13 +120,18 @@ export const VirtualTableInfoPostPreprocessSchema = z
     db: listVtableValidatedSchemaField.describe("Alias for schema"),
     alias: listVtableValidatedSchemaField.describe("Alias for schema"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, VTABLE_INFO_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_virtual_table_info`. */
-export const VirtualTableInfoCodeModeValidationSchema = z.preprocess(
-  preprocessVirtualTableInfoInput,
-  VirtualTableInfoPostPreprocessSchema,
-);
+export const VirtualTableInfoCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessVirtualTableInfoInput,
+    INVALID_ADMIN_INPUT,
+    VirtualTableInfoPostPreprocessSchema,
+  );
 
 export const DropVirtualTableSchema = z
   .object({
@@ -162,11 +190,19 @@ export const DropVirtualTableDirectPostPreprocessSchema = z
       .describe("If true, do not error if the virtual table does not exist"),
     ignoreMissing: z.boolean().optional().describe("Alias for ifExists"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(
+      data,
+      ctx,
+      VTABLE_DROP_DIRECT_CONFLICT_GROUPS,
+    );
+  });
 
 /** Direct MCP handler validation schema for `sqlite_drop_virtual_table`. */
-export const DropVirtualTableValidationSchema = z.preprocess(
+export const DropVirtualTableValidationSchema = buildValidatedPreprocessSchema(
   preprocessDropVirtualTableDirectInput,
+  INVALID_ADMIN_INPUT,
   DropVirtualTableDirectPostPreprocessSchema,
 );
 
@@ -176,10 +212,16 @@ export const DropVirtualTablePostPreprocessSchema = z
       "Name of the virtual table to drop",
     ),
     table: vtableInfoDropTableField.optional().describe("Alias for tableName"),
+    table_name: vtableInfoDropTableField
+      .optional()
+      .describe("Alias for tableName"),
     tbl: vtableInfoDropTableField.optional().describe("Alias for tableName"),
     name: vtableInfoDropTableField.optional().describe("Alias for tableName"),
     vtable: vtableInfoDropTableField.optional().describe("Alias for tableName"),
     virtualTable: vtableInfoDropTableField
+      .optional()
+      .describe("Alias for tableName"),
+    virtual_table: vtableInfoDropTableField
       .optional()
       .describe("Alias for tableName"),
     target: vtableInfoDropTableField.optional().describe("Alias for tableName"),
@@ -190,15 +232,22 @@ export const DropVirtualTablePostPreprocessSchema = z
     ifExists: DropIfExistsField.describe(
       "If true, do not error if the virtual table does not exist",
     ),
+    if_exists: DropIgnoreMissingField.describe("Alias for ifExists"),
     ignoreMissing: DropIgnoreMissingField.describe("Alias for ifExists"),
+    ignore_missing: DropIgnoreMissingField.describe("Alias for ifExists"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, VTABLE_DROP_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_drop_virtual_table`. */
-export const DropVirtualTableCodeModeValidationSchema = z.preprocess(
-  preprocessDropVirtualTableInput,
-  DropVirtualTablePostPreprocessSchema,
-);
+export const DropVirtualTableCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessDropVirtualTableInput,
+    INVALID_ADMIN_INPUT,
+    DropVirtualTablePostPreprocessSchema,
+  );
 
 export type VirtualTableInfoInput = z.infer<
   typeof VirtualTableInfoValidationSchema
