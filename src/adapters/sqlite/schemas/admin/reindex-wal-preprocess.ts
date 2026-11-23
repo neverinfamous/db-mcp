@@ -105,8 +105,20 @@ export const extractSafeAdminRecord = (
   return safe ?? INVALID_ADMIN_INPUT;
 };
 
+const unwrapReindexWalScalarField = (rawVal: unknown): unknown => {
+  if (
+    (isUnknownArray(rawVal) && hasSparseArrayHole(rawVal)) ||
+    (typeof rawVal === "object" &&
+      rawVal !== null &&
+      hasForbiddenAdminOwnKeys(rawVal))
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
+  return unwrapScalarFieldOrRejectObject(rawVal, false);
+};
+
 export const reindexTargetField = buildValidatedPreprocessSchema(
-  (rawVal) => unwrapScalarFieldOrRejectObject(rawVal, false),
+  unwrapReindexWalScalarField,
   INVALID_ADMIN_INPUT,
   z
     .string()
@@ -117,7 +129,7 @@ export const reindexTargetField = buildValidatedPreprocessSchema(
 );
 
 export const reindexSchemaField = buildValidatedPreprocessSchema(
-  (rawVal) => unwrapScalarFieldOrRejectObject(rawVal, false),
+  unwrapReindexWalScalarField,
   INVALID_ADMIN_INPUT,
   z
     .string()
@@ -128,7 +140,7 @@ export const reindexSchemaField = buildValidatedPreprocessSchema(
 );
 
 export const walSchemaField = buildValidatedPreprocessSchema(
-  (rawVal) => unwrapScalarFieldOrRejectObject(rawVal, false),
+  unwrapReindexWalScalarField,
   INVALID_ADMIN_INPUT,
   z
     .string()
@@ -140,7 +152,7 @@ export const walSchemaField = buildValidatedPreprocessSchema(
 
 export const walCheckpointModeField = buildValidatedPreprocessSchema(
   (rawVal) => {
-    const val = unwrapScalarFieldOrRejectObject(rawVal, false);
+    const val = unwrapReindexWalScalarField(rawVal);
     return typeof val === "string" ? stripEnumQuotes(val).toUpperCase() : val;
   },
   INVALID_ADMIN_INPUT,
@@ -150,7 +162,7 @@ export const walCheckpointModeField = buildValidatedPreprocessSchema(
 
 export const walActionField = buildValidatedPreprocessSchema(
   (rawVal) => {
-    const val = unwrapScalarFieldOrRejectObject(rawVal, false);
+    const val = unwrapReindexWalScalarField(rawVal);
     return typeof val === "string" ? stripEnumQuotes(val).toLowerCase() : val;
   },
   INVALID_ADMIN_INPUT,

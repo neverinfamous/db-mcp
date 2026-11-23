@@ -8,13 +8,25 @@
  */
 
 import { z } from "zod";
-import { isRecord } from "../../../../utils/type-guards.js";
-import { isDisallowedAdminPrimitive } from "./admin-input-guards.js";
+import {
+  isPlainZeroArgObject,
+  isRecord,
+} from "../../../../utils/type-guards.js";
+import {
+  hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
+  isDisallowedAdminPrimitive,
+} from "./admin-input-guards.js";
 import {
   analyzeDirectSchemaField,
-  preprocessDirectPlainAliasRecord,
+  omitNullishDocumentedKeys,
+  resolveDocumentedAliasesMoved,
+  stripBlankAliasesWhenCanonicalPopulated,
 } from "./backup-analyze-direct-preprocess.js";
-import { INVALID_ADMIN_INPUT } from "./backup-analyze-preprocess.js";
+import {
+  copySafePlainRecord,
+  INVALID_ADMIN_INPUT,
+} from "./backup-analyze-preprocess.js";
 import { deduplicateMatchingDirectStringAliases } from "./pragma-direct-preprocess.js";
 import type { PragmaAliasConflictGroup } from "./pragma-preprocess.js";
 
@@ -76,6 +88,40 @@ export const reindexDirectTargetField = z
   .min(1, "Target cannot be empty")
   .max(100, "Target name exceeds maximum allowed length of 100 characters");
 
+function preprocessReindexWalDirectRecord(
+  rawVal: unknown,
+  documentedKeys: readonly string[],
+  aliasMap: Record<string, string>,
+  canonicalAliasGroups: readonly {
+    canonicalKey: string;
+    aliasKeys: readonly string[];
+  }[],
+): unknown {
+  if (rawVal === undefined) {
+    return {};
+  }
+  if (rawVal === null || typeof rawVal !== "object") {
+    return rawVal;
+  }
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    hasDirtyAdminValue(rawVal, new WeakSet(), false)
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
+  const safeObj = copySafePlainRecord(rawVal);
+  if (typeof safeObj === "symbol") {
+    return safeObj;
+  }
+  const cleaned = omitNullishDocumentedKeys(safeObj, documentedKeys);
+  for (const { canonicalKey, aliasKeys } of canonicalAliasGroups) {
+    stripBlankAliasesWhenCanonicalPopulated(cleaned, canonicalKey, aliasKeys);
+  }
+  return resolveDocumentedAliasesMoved(cleaned, aliasMap);
+}
+
 /**
  * Direct MCP preprocessor for `sqlite_reindex`:
  * Accepts `undefined` (as `{}`) or clean plain objects only, rejects `null`/containers/
@@ -86,7 +132,7 @@ export function preprocessReindexDirectInput(rawVal: unknown): unknown {
   if (isDisallowedAdminPrimitive(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
-  const resolved = preprocessDirectPlainAliasRecord(
+  const resolved = preprocessReindexWalDirectRecord(
     rawVal,
     REINDEX_DIRECT_KEYS,
     REINDEX_DIRECT_ALIAS_MAP,
@@ -167,7 +213,7 @@ export function preprocessWalDirectInput(rawVal: unknown): unknown {
   if (rawVal === undefined) {
     return rawVal;
   }
-  const resolved = preprocessDirectPlainAliasRecord(
+  const resolved = preprocessReindexWalDirectRecord(
     rawVal,
     WAL_DIRECT_KEYS,
     WAL_DIRECT_ALIAS_MAP,

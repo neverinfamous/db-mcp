@@ -45,14 +45,18 @@ export function isPreserveSnakeConflictMethod(
   scopedKey: string | undefined,
   groupName: string | undefined,
 ): boolean {
+  const isAdminScope =
+    (groupName === undefined || groupName === "admin") &&
+    (scopedKey === undefined || scopedKey.startsWith("admin."));
   if (
-    PRESERVE_SNAKE_CONFLICT_METHODS.has(methodName) ||
-    scopedKey === "admin.reindex" ||
-    scopedKey === "admin.wal" ||
-    scopedKey === "admin.backup" ||
-    scopedKey === "admin.integrityCheck" ||
-    scopedKey === "admin.check" ||
-    scopedKey === "admin.optimize"
+    isAdminScope &&
+    (PRESERVE_SNAKE_CONFLICT_METHODS.has(methodName) ||
+      scopedKey === "admin.reindex" ||
+      scopedKey === "admin.wal" ||
+      scopedKey === "admin.backup" ||
+      scopedKey === "admin.integrityCheck" ||
+      scopedKey === "admin.check" ||
+      scopedKey === "admin.optimize")
   ) {
     return true;
   }

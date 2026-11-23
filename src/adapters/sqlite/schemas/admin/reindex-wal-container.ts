@@ -191,6 +191,12 @@ export const normalizeReindexWalObjectRecord = (
       defineSafeReindexWalProp(normalized, camelKey, value);
     } else if (existingSkip && !nextSkip) {
       defineSafeReindexWalProp(normalized, camelKey, value);
+    } else if (
+      existing === null &&
+      allKnownKeysSet.has(camelKey) &&
+      isUnquotedBlankScalar(value)
+    ) {
+      defineSafeReindexWalProp(normalized, camelKey, value);
     } else if (!nextSkip && !Object.is(existing, value)) {
       defineSafeReindexWalProp(normalized, rawKey, value);
     }
@@ -263,13 +269,41 @@ const pruneWithinRecordBlankGroups = (
   }
 };
 
-/** Merge clean option records for `reindex`/`wal` and reject conflicting non-nullish values. */
+const assertReindexWalAliasGroupsConsistent = (
+  merged: Record<string, unknown>,
+  aliasGroups: readonly (readonly string[])[],
+): string | undefined => {
+  for (const group of aliasGroups) {
+    const canonKey = group[0];
+    if (canonKey === undefined) continue;
+    const labelKey = REINDEX_TARGET_KEYS_SET.has(canonKey)
+      ? "target"
+      : canonKey;
+    let firstVal: unknown;
+    let hasFirst = false;
+    for (const k of group) {
+      if (!Object.hasOwn(merged, k)) continue;
+      const v = merged[k];
+      if (v === undefined || v === null) continue;
+      if (!hasFirst) {
+        firstVal = v;
+        hasFirst = true;
+      } else if (!valuesEqualForReindexWalKey(labelKey, firstVal, v)) {
+        return `Conflicting options '${labelKey}' values: specify only one ${labelKey} or ensure they match`;
+      }
+    }
+  }
+  return undefined;
+};
+
+/** Merge clean option records for `reindex`/`wal` and reject conflicting/blank multi-record values. */
 export const mergeReindexWalOptionRecords = (
   records: readonly Record<string, unknown>[],
   allKnownKeysSet: ReadonlySet<string>,
   aliasGroups: readonly (readonly string[])[],
 ): ReindexWalMergeResult => {
   const merged: Record<string, unknown> = {};
+  const isMulti = records.length > 1;
 
   for (const rec of records) {
     if (hasForbiddenAdminOwnKeys(rec)) {
@@ -279,6 +313,17 @@ export const mergeReindexWalOptionRecords = (
     pruneWithinRecordBlankGroups(normalized, aliasGroups);
     for (const [k, v] of Object.entries(normalized)) {
       if (v === undefined) continue;
+      if (
+        isMulti &&
+        v !== null &&
+        allKnownKeysSet.has(k) &&
+        isUnquotedBlankScalar(v)
+      ) {
+        return {
+          ok: false,
+          error: `Conflicting options '${k}' values: blank override is not permitted across multiple options objects`,
+        };
+      }
       const existing = Object.hasOwn(merged, k) ? merged[k] : undefined;
       if (existing === undefined || existing === null) {
         defineSafeReindexWalProp(merged, k, v);
@@ -291,6 +336,13 @@ export const mergeReindexWalOptionRecords = (
           error: `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
         };
       }
+    }
+  }
+
+  if (isMulti) {
+    const groupErr = assertReindexWalAliasGroupsConsistent(merged, aliasGroups);
+    if (groupErr !== undefined) {
+      return { ok: false, error: groupErr };
     }
   }
 
