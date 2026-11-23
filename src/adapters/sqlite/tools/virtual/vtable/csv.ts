@@ -1,4 +1,3 @@
-import * as path from "node:path";
 import * as fs from "node:fs";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -11,8 +10,6 @@ import {
   quoteIdentifier,
   quoteSingleIdentifier,
   unquoteIdentifier,
-  validateSameDirPath,
-  assertSafeIoPath,
   parseTableReference,
 } from "../../../../../utils/index.js";
 import {
@@ -22,6 +19,7 @@ import {
   ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { isModuleAvailable, isCsvModuleAvailable } from "../analysis.js";
+import { validateCsvFilePathSecurity } from "./csv-path-security.js";
 import {
   CreateCsvTableCodeModeValidationSchema,
   CreateCsvTableOutputSchema,
@@ -182,44 +180,7 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
           quoteSingleIdentifier(requestedSchema);
         }
 
-        if (!path.isAbsolute(input.filePath) && !input.filePath.startsWith("file:")) {
-          throw new ValidationError(
-            `Relative path not supported. Please use an absolute path. Example: ${path.resolve(input.filePath)}`,
-            "VALIDATION_ERROR",
-            {
-              suggestion: `Provide an absolute file path (e.g., '${path.resolve(input.filePath)}').`,
-            },
-          );
-        }
-
-        const allowedIoRoots = adapter.getAllowedIoRoots();
-
-        if (allowedIoRoots !== undefined) {
-          assertSafeIoPath(input.filePath, allowedIoRoots, true);
-        } else {
-          // Security: validate filePath is within the same directory as the primary DB
-          const pathCheck = validateSameDirPath(
-            input.filePath,
-            adapter.getConfiguredPath(),
-          );
-          if (!pathCheck.valid) {
-            throw new ValidationError(
-              pathCheck.error || "Security: Path validation failed",
-              "SECURITY_ERROR"
-            );
-          }
-        }
-
-        const ext = path.extname(input.filePath).toLowerCase();
-        if ([".db", ".sqlite", ".sqlite3", ".sql"].includes(ext)) {
-          throw new ValidationError(
-            "The specified file is not a CSV or TSV file (expected .csv or .tsv).",
-            "INVALID_CSV_FILE",
-            {
-              suggestion: "Specify a file path ending in .csv or .tsv.",
-            },
-          );
-        }
+        validateCsvFilePathSecurity(adapter, input.filePath);
 
         const { available: csvAvailable } = await isCsvModuleAvailable(adapter);
         if (!csvAvailable) {

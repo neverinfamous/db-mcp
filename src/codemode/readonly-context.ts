@@ -23,6 +23,14 @@ export function runInReadonlyContext<T>(fn: () => T): T {
 }
 
 /**
+ * Temporarily suspend the readonly write barrier for internal ephemeral
+ * temp-table analysis (used by read-only CSV schema inference).
+ */
+export function runAllowingTempAnalysisInReadonly<T>(fn: () => T): T {
+  return readonlyContextStorage.run(false, fn);
+}
+
+/**
  * Check whether the current async execution context is restricted to read-only operations.
  */
 export function isReadonlyContextActive(): boolean {

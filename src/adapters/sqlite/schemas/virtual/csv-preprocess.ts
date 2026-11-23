@@ -45,6 +45,7 @@ import {
   CSV_PATH_ALIAS_KEYS,
   CSV_SAMPLE_ROWS_ALIAS_KEYS,
   CSV_TABLE_ALIAS_KEYS,
+  hasBlankCsvOptionValue,
   isCsvSparseArray,
   pruneBlankAliasesInPopulatedGroups,
   pruneBlankOptionalAliasesWhenCanonicalUnset,
@@ -153,6 +154,47 @@ const recordValuesMatchScalar = (
   });
 };
 
+const mergeScalarIntoCsvRecord = (
+  record: Record<string, unknown>,
+  scalarVal: unknown,
+  canonicalKey: string,
+  groupKeys: readonly string[],
+  normalizeFn: (val: unknown) => unknown,
+): unknown =>
+  !hasAnyKeyPopulated(record, groupKeys) ||
+  recordValuesMatchScalar(record, groupKeys, scalarVal, normalizeFn)
+    ? { ...record, [canonicalKey]: scalarVal }
+    : INVALID_ADMIN_INPUT;
+
+const mergeCreateScalarAndRecord = (
+  scalarVal: unknown,
+  record: Record<string, unknown>,
+  scalarFirst: boolean,
+): unknown => {
+  if (hasBlankCsvOptionValue(record, CREATE_CSV_OPTIONAL_KEYS)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  if (isLikelyCsvPath(scalarVal)) {
+    return mergeScalarIntoCsvRecord(
+      record,
+      scalarVal,
+      "filePath",
+      CSV_ALL_PATH_KEYS,
+      normalizeCsvPathForComparison,
+    );
+  }
+  if (!scalarFirst && !hasAnyKeyPopulated(record, CSV_ALL_PATH_KEYS)) {
+    return { ...record, filePath: scalarVal };
+  }
+  return mergeScalarIntoCsvRecord(
+    record,
+    scalarVal,
+    "tableName",
+    CSV_ALL_TABLE_KEYS,
+    normalizeTrimmedString,
+  );
+};
+
 const unwrapCreateCsvContainer = (rawVal: unknown): unknown => {
   if (isMapValue(rawVal)) {
     return extractSafeMapRecord(rawVal);
@@ -166,7 +208,12 @@ const unwrapCreateCsvContainer = (rawVal: unknown): unknown => {
     }
     const rawList = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
     if (rawList.length === 0) return {};
-    if (rawList.length > 5) return INVALID_ADMIN_INPUT;
+    if (
+      rawList.length > 5 ||
+      rawList.some((elem) => isUnknownArray(elem) || isSetValue(elem))
+    ) {
+      return INVALID_ADMIN_INPUT;
+    }
     const items = rawList.map(classifyCsvArgItem);
     if (items.some((item) => item.kind === "invalid")) {
       return INVALID_ADMIN_INPUT;
@@ -178,54 +225,10 @@ const unwrapCreateCsvContainer = (rawVal: unknown): unknown => {
     const second = items[1];
     if (items.length === 2 && second !== undefined) {
       if (first.kind === "scalar" && second.kind === "record") {
-        if (isLikelyCsvPath(first.value)) {
-          if (
-            !hasAnyKeyPopulated(second.value, CSV_ALL_PATH_KEYS) ||
-            recordValuesMatchScalar(
-              second.value,
-              CSV_ALL_PATH_KEYS,
-              first.value,
-              normalizeCsvPathForComparison,
-            )
-          ) {
-            return { ...second.value, filePath: first.value };
-          }
-          return INVALID_ADMIN_INPUT;
-        }
-        return !hasAnyKeyPopulated(second.value, CSV_ALL_TABLE_KEYS) ||
-          recordValuesMatchScalar(
-            second.value,
-            CSV_ALL_TABLE_KEYS,
-            first.value,
-            normalizeTrimmedString,
-          )
-          ? { ...second.value, tableName: first.value }
-          : INVALID_ADMIN_INPUT;
+        return mergeCreateScalarAndRecord(first.value, second.value, true);
       }
       if (first.kind === "record" && second.kind === "scalar") {
-        if (isLikelyCsvPath(second.value)) {
-          return !hasAnyKeyPopulated(first.value, CSV_ALL_PATH_KEYS) ||
-            recordValuesMatchScalar(
-              first.value,
-              CSV_ALL_PATH_KEYS,
-              second.value,
-              normalizeCsvPathForComparison,
-            )
-            ? { ...first.value, filePath: second.value }
-            : INVALID_ADMIN_INPUT;
-        }
-        if (!hasAnyKeyPopulated(first.value, CSV_ALL_PATH_KEYS)) {
-          return { ...first.value, filePath: second.value };
-        }
-        return !hasAnyKeyPopulated(first.value, CSV_ALL_TABLE_KEYS) ||
-          recordValuesMatchScalar(
-            first.value,
-            CSV_ALL_TABLE_KEYS,
-            second.value,
-            normalizeTrimmedString,
-          )
-          ? { ...first.value, tableName: second.value }
-          : INVALID_ADMIN_INPUT;
+        return mergeCreateScalarAndRecord(second.value, first.value, false);
       }
     }
 
@@ -314,7 +317,10 @@ const unwrapAnalyzeCsvContainer = (rawVal: unknown): unknown => {
     if (rawList.length === 0) {
       return {};
     }
-    if (rawList.length > 4) {
+    if (
+      rawList.length > 4 ||
+      rawList.some((elem) => isUnknownArray(elem) || isSetValue(elem))
+    ) {
       return INVALID_ADMIN_INPUT;
     }
     const items = rawList.map(classifyCsvArgItem);
@@ -332,26 +338,26 @@ const unwrapAnalyzeCsvContainer = (rawVal: unknown): unknown => {
     const second = items[1];
     if (items.length === 2 && second !== undefined) {
       if (first.kind === "scalar" && second.kind === "record") {
-        return !hasAnyKeyPopulated(second.value, CSV_ALL_PATH_KEYS) ||
-          recordValuesMatchScalar(
-            second.value,
-            CSV_ALL_PATH_KEYS,
-            first.value,
-            normalizeCsvPathForComparison,
-          )
-          ? { ...second.value, filePath: first.value }
-          : INVALID_ADMIN_INPUT;
+        return hasBlankCsvOptionValue(second.value, ANALYZE_CSV_OPTIONAL_KEYS)
+          ? INVALID_ADMIN_INPUT
+          : mergeScalarIntoCsvRecord(
+              second.value,
+              first.value,
+              "filePath",
+              CSV_ALL_PATH_KEYS,
+              normalizeCsvPathForComparison,
+            );
       }
       if (first.kind === "record" && second.kind === "scalar") {
-        return !hasAnyKeyPopulated(first.value, CSV_ALL_PATH_KEYS) ||
-          recordValuesMatchScalar(
-            first.value,
-            CSV_ALL_PATH_KEYS,
-            second.value,
-            normalizeCsvPathForComparison,
-          )
-          ? { ...first.value, filePath: second.value }
-          : INVALID_ADMIN_INPUT;
+        return hasBlankCsvOptionValue(first.value, ANALYZE_CSV_OPTIONAL_KEYS)
+          ? INVALID_ADMIN_INPUT
+          : mergeScalarIntoCsvRecord(
+              first.value,
+              second.value,
+              "filePath",
+              CSV_ALL_PATH_KEYS,
+              normalizeCsvPathForComparison,
+            );
       }
     }
 

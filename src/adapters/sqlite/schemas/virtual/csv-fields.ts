@@ -11,10 +11,13 @@ import {
   isPlainZeroArgObject,
 } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { hasForbiddenAdminOwnKeys } from "../admin/admin-input-guards.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,
+  extractSafeMapRecord,
   INVALID_ADMIN_INPUT,
+  isMapValue,
   isSetValue,
   isUnknownArray,
   unwrapAdminPathQuotes,
@@ -68,9 +71,17 @@ export const CSV_ALL_SAMPLE_ROWS_KEYS = [
 
 export const CSV_ALL_SCHEMA_KEYS = ["schema", ...ADMIN_SCH_KEYS] as const;
 
+const CSV_DELIMITER_KEYS_SET = new Set<string>(CSV_ALL_DELIMITER_KEYS);
+
+const hasUnsafeCsvScalarContainer = (rawVal: unknown): boolean =>
+  typeof rawVal === "object" &&
+  rawVal !== null &&
+  (hasForbiddenAdminOwnKeys(rawVal) ||
+    (isUnknownArray(rawVal) && rawVal.length === 1 && !(0 in rawVal)));
+
 /** Coerce `sampleRows` values while preserving blank strings and invalid types so schema bounds reject cleanly. */
 export const coerceCsvSampleRows = (rawVal: unknown): unknown => {
-  if (isUnknownArray(rawVal) && rawVal.length === 1 && !(0 in rawVal)) {
+  if (hasUnsafeCsvScalarContainer(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
   const unwrapped = unwrapScalarFieldOrRejectObject(rawVal, true);
@@ -124,7 +135,7 @@ export const OptionalCsvSampleRows = buildValidatedPreprocessSchema(
 
 export const csvTableNameField = buildValidatedPreprocessSchema(
   (val) => {
-    if (isUnknownArray(val) && val.length === 1 && !(0 in val)) {
+    if (hasUnsafeCsvScalarContainer(val)) {
       return INVALID_ADMIN_INPUT;
     }
     const unwrapped = unwrapScalarFieldOrRejectObject(val, false);
@@ -141,7 +152,7 @@ export const csvTableNameField = buildValidatedPreprocessSchema(
 
 export const csvFilePathField = buildValidatedPreprocessSchema(
   (val) => {
-    if (isUnknownArray(val) && val.length === 1 && !(0 in val)) {
+    if (hasUnsafeCsvScalarContainer(val)) {
       return INVALID_ADMIN_INPUT;
     }
     const unwrapped = unwrapScalarFieldOrRejectObject(val, true);
@@ -163,7 +174,8 @@ export const normalizeDelimiterValue = (rawVal: unknown): unknown => {
   if (typeof val === "object" && val !== null) {
     if (
       (isUnknownArray(val) || isSetValue(val)) &&
-      !hasExtraContainerProperties(val, isUnknownArray(val))
+      !hasExtraContainerProperties(val, isUnknownArray(val)) &&
+      !hasForbiddenAdminOwnKeys(val)
     ) {
       if (isUnknownArray(val) && val.length === 1 && !(0 in val)) {
         return INVALID_ADMIN_INPUT;
@@ -228,7 +240,7 @@ export const csvDelimiterField = buildValidatedPreprocessSchema(
 ).optional();
 
 export const preprocessCsvHeader = (rawVal: unknown): unknown => {
-  if (isUnknownArray(rawVal) && rawVal.length === 1 && !(0 in rawVal)) {
+  if (hasUnsafeCsvScalarContainer(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
   const unwrapped = unwrapScalarFieldOrRejectObject(rawVal, false);
@@ -306,7 +318,10 @@ export const classifyCsvArgItem = (item: unknown): CsvArgItem => {
     return { kind: "scalar", value: item };
   }
   if (isUnknownArray(item) || isSetValue(item)) {
-    if (hasExtraContainerProperties(item, isUnknownArray(item))) {
+    if (
+      hasExtraContainerProperties(item, isUnknownArray(item)) ||
+      hasForbiddenAdminOwnKeys(item)
+    ) {
       return { kind: "invalid" };
     }
     if (isUnknownArray(item) && (item.length === 0 || isCsvSparseArray(item))) {
@@ -323,6 +338,15 @@ export const classifyCsvArgItem = (item: unknown): CsvArgItem => {
     }
     return { kind: "invalid" };
   }
+  if (isMapValue(item)) {
+    if (hasForbiddenAdminOwnKeys(item)) {
+      return { kind: "invalid" };
+    }
+    const extracted = extractSafeMapRecord(item);
+    return isPlainZeroArgObject(extracted)
+      ? { kind: "record", value: extracted }
+      : { kind: "invalid" };
+  }
   if (isPlainZeroArgObject(item)) {
     const copied = copySafePlainRecord(item);
     return typeof copied === "symbol"
@@ -331,6 +355,22 @@ export const classifyCsvArgItem = (item: unknown): CsvArgItem => {
   }
   return { kind: "invalid" };
 };
+
+export const hasBlankCsvOptionValue = (
+  record: Record<string, unknown>,
+  keys: readonly string[],
+): boolean =>
+  keys.some((k) => {
+    const val = record[k];
+    return (
+      val !== undefined &&
+      val !== null &&
+      isBlankCsvFieldValue(val, {
+        preserveTab: CSV_DELIMITER_KEYS_SET.has(k),
+        treatQuotedEmptyAsBlank: false,
+      })
+    );
+  });
 
 export const isBlankCsvFieldValue = (
   val: unknown,

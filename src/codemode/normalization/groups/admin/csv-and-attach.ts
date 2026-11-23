@@ -20,13 +20,13 @@ export function normalizeAdminCsvAndAttach(
   state: PositionalNormalizationState,
   methodName: string,
   scopedKey: string | undefined,
-  _groupName?: string,
+  groupName?: string,
 ): Record<string, unknown> | undefined {
   const { args, effectiveParamMapping } = state;
-  if (isAdminAnalyzeCsvMethod(methodName, scopedKey)) {
+  if (isAdminAnalyzeCsvMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminAnalyzeCsvArgs(args);
   }
-  if (isAdminCreateCsvMethod(methodName, scopedKey)) {
+  if (isAdminCreateCsvMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminCreateCsvArgs(args);
   }
   if (isAdminAttachMethod(methodName, scopedKey)) {

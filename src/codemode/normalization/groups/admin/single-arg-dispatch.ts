@@ -185,13 +185,13 @@ export function tryNormalizeAdminSingleArg(
       value: normalizeAdminListVirtualTablesSingleArg(arg),
     };
   }
-  if (isAdminCreateCsvMethod(methodName, scopedKey)) {
+  if (isAdminCreateCsvMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminCreateCsvSingleArg(arg),
     };
   }
-  if (isAdminAnalyzeCsvMethod(methodName, scopedKey)) {
+  if (isAdminAnalyzeCsvMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminAnalyzeCsvSingleArg(arg),

@@ -1,4 +1,3 @@
-import * as path from "node:path";
 import * as fs from "node:fs";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -12,17 +11,15 @@ import {
   ResourceNotFoundError,
   ValidationError,
 } from "../../../../../utils/errors/index.js";
+import { runAllowingTempAnalysisInReadonly } from "../../../../../codemode/readonly-context.js";
 import { isModuleAvailable, isCsvModuleAvailable } from "../analysis.js";
+import { validateCsvFilePathSecurity } from "./csv-path-security.js";
 import {
   AnalyzeCsvSchemaCodeModeValidationSchema,
   AnalyzeCsvSchemaOutputSchema,
   AnalyzeCsvSchemaSchema,
   AnalyzeCsvSchemaValidationSchema,
 } from "../../../schemas/virtual.js";
-import {
-  validateSameDirPath,
-  assertSafeIoPath,
-} from "../../../../../utils/index.js";
 import { getAuthContext } from "../../../../../auth/auth-context.js";
 
 export function createAnalyzeCsvSchemaTool(
@@ -68,43 +65,7 @@ export function createAnalyzeCsvSchemaTool(
           ? AnalyzeCsvSchemaCodeModeValidationSchema.parse(params)
           : AnalyzeCsvSchemaValidationSchema.parse(params);
 
-        if (!path.isAbsolute(input.filePath) && !input.filePath.startsWith("file:")) {
-          throw new ValidationError(
-            `Relative path not supported. Please use an absolute path. Example: ${path.resolve(input.filePath)}`,
-            "VALIDATION_ERROR",
-            {
-              suggestion: `Provide an absolute file path (e.g., '${path.resolve(input.filePath)}').`,
-            },
-          );
-        }
-
-        const allowedIoRoots = adapter.getAllowedIoRoots();
-
-        if (allowedIoRoots !== undefined) {
-          assertSafeIoPath(input.filePath, allowedIoRoots, true);
-        } else {
-          const validation = validateSameDirPath(
-            input.filePath,
-            adapter.getConfiguredPath(),
-          );
-          if (!validation.valid) {
-            throw new ValidationError(
-              validation.error || "Security: Path validation failed",
-              "SECURITY_ERROR"
-            );
-          }
-        }
-
-        const ext = path.extname(input.filePath).toLowerCase();
-        if ([".db", ".sqlite", ".sqlite3", ".sql"].includes(ext)) {
-          throw new ValidationError(
-            "The specified file is not a CSV or TSV file (expected .csv or .tsv).",
-            "INVALID_CSV_FILE",
-            {
-              suggestion: "Specify a file path ending in .csv or .tsv.",
-            },
-          );
-        }
+        validateCsvFilePathSecurity(adapter, input.filePath);
 
         const { available: csvAvailable } = await isCsvModuleAvailable(adapter);
         if (!csvAvailable) {
@@ -138,8 +99,10 @@ export function createAnalyzeCsvSchemaTool(
         }
 
         try {
-          await adapter.executeWriteQuery(
-            `CREATE VIRTUAL TABLE temp."${tempName}" USING csv(${options.join(", ")})`,
+          await runAllowingTempAnalysisInReadonly(() =>
+            adapter.executeWriteQuery(
+              `CREATE VIRTUAL TABLE temp."${tempName}" USING csv(${options.join(", ")})`,
+            ),
           );
         } catch (error: unknown) {
           if (error instanceof Error && error.message.includes("vtable constructor failed")) {
@@ -299,7 +262,11 @@ export function createAnalyzeCsvSchemaTool(
       } finally {
         if (tempName) {
           try {
-            await adapter.executeWriteQuery(`DROP TABLE IF EXISTS temp."${tempName}"`);
+            await runAllowingTempAnalysisInReadonly(() =>
+              adapter.executeWriteQuery(
+                `DROP TABLE IF EXISTS temp."${tempName}"`,
+              ),
+            );
           } catch {
             /* ignore */
           }

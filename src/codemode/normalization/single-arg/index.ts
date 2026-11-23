@@ -33,7 +33,6 @@ const isBlankOrQuotedBlankStr = (v: unknown): boolean =>
   typeof v === "string" && v.trim().replace(/^["'`[]|["'`\]]$/g, "").trim() === "";
 
 const CSV_ADMIN_METHODS = new Set([
-  "analyzeCsvSchema", "analyzeCsv", "csvSchema", "createCsvTable", "createCsv", "csvTable",
   "reindex", "wal", "indexHitRate", "hitRate",
   "detectQueryAnomalies", "anomalies", "detectAnomalies", "queryAnomalies", "statsDetectAnomalies",
   "detectBloatRisk", "bloatRisk", "bloat", "detectBloat", "statsDetectBloat",

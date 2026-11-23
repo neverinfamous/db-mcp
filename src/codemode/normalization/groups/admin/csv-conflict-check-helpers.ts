@@ -3,7 +3,10 @@
  * for Code Mode `admin.createCsvTable` and `admin.analyzeCsvSchema`
  */
 
-import { hasForbiddenAdminOwnKeys } from "../../../../adapters/sqlite/schemas/admin/admin-input-guards.js";
+import {
+  hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
+} from "../../../../adapters/sqlite/schemas/admin/admin-input-guards.js";
 import { normalizeCsvPathForComparison } from "../../../../adapters/sqlite/schemas/virtual/csv-conflict-helpers.js";
 import {
   coerceCsvSampleRows,
@@ -161,27 +164,14 @@ export const hasPopulatedCsvKey = (
   keys: readonly string[],
 ): boolean => keys.some((k) => opts[k] !== undefined && opts[k] !== null);
 
-export const assertNoCsvKeyConflict = (
-  opts: Record<string, unknown>,
-  canonicalKey: string,
-  positionalVal: unknown,
-): void => {
-  const spec = CSV_FIELD_CONFLICT_SPECS[canonicalKey];
-  if (!spec) {
-    return;
-  }
-  for (const key of spec.keys) {
-    const existing = opts[key];
-    if (existing === undefined || existing === null) {
-      continue;
-    }
-    if (!spec.match(existing, positionalVal)) {
-      throw new ValidationError(
-        `Conflicting ${spec.label} arguments: positional argument and '${key}' option both specify different values`,
-      );
-    }
-  }
-};
+const CSV_KEY_TO_CONFLICT_SPEC = new Map<
+  string,
+  { canonicalKey: string; spec: CsvConflictSpec }
+>(
+  Object.entries(CSV_FIELD_CONFLICT_SPECS).flatMap(([canonicalKey, spec]) =>
+    spec.keys.map((key) => [key, { canonicalKey, spec }] as const),
+  ),
+);
 
 const isBlankFieldVal = (key: string, val: unknown): boolean => {
   if (typeof val !== "string") {
@@ -198,16 +188,122 @@ const isBlankFieldVal = (key: string, val: unknown): boolean => {
   return isBlankLiteral(val);
 };
 
+export const assertNoCsvKeyConflict = (
+  opts: Record<string, unknown>,
+  canonicalKey: string,
+  positionalVal: unknown,
+): void => {
+  const spec = CSV_FIELD_CONFLICT_SPECS[canonicalKey];
+  if (!spec) {
+    return;
+  }
+  const positionalIsBlank = isBlankFieldVal(canonicalKey, positionalVal);
+  for (const key of spec.keys) {
+    const existing = opts[key];
+    if (existing === undefined || existing === null) {
+      continue;
+    }
+    if (
+      positionalIsBlank ||
+      isBlankFieldVal(key, existing) ||
+      !spec.match(existing, positionalVal)
+    ) {
+      throw new ValidationError(
+        `Conflicting ${spec.label} arguments: positional argument and '${key}' option both specify different values`,
+      );
+    }
+  }
+};
+
+/** Reject any blank option string overrides when positional arguments are also supplied. */
+export const assertNoBlankPositionalOptions = (
+  opts: Record<string, unknown>,
+): void => {
+  for (const [key, value] of Object.entries(opts)) {
+    if (typeof value === "string" && isBlankFieldVal(key, value)) {
+      throw new ValidationError(
+        `Blank '${key}' option override is not permitted when passing positional arguments`,
+      );
+    }
+  }
+};
+
+const mergeSingleCsvOptionRecord = (
+  normalized: Record<string, unknown>,
+  merged: Record<string, unknown>,
+  stringCamelKeys: ReadonlySet<string>,
+): void => {
+  for (const [k, v] of Object.entries(normalized)) {
+    if (v === undefined) {
+      continue;
+    }
+    if (
+      !Object.hasOwn(merged, k) ||
+      merged[k] === undefined ||
+      merged[k] === null
+    ) {
+      defineProp(merged, k, v);
+      continue;
+    }
+    if (v === null || Object.is(merged[k], v)) {
+      continue;
+    }
+    if (stringCamelKeys.has(k) && isBlankFieldVal(k, v)) {
+      continue;
+    }
+    if (stringCamelKeys.has(k) && isBlankFieldVal(k, merged[k])) {
+      defineProp(merged, k, v);
+      continue;
+    }
+    throw new ValidationError(
+      `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
+    );
+  }
+};
+
 const mergeCsvOptionRecords = (
   records: readonly Record<string, unknown>[],
   stringCamelKeys: ReadonlySet<string>,
 ): Record<string, unknown> => {
   const merged: Record<string, unknown> = {};
+  if (records.length <= 1) {
+    for (const rec of records) {
+      mergeSingleCsvOptionRecord(
+        normalizePragmaObjectArg(rec, stringCamelKeys),
+        merged,
+        stringCamelKeys,
+      );
+    }
+    return merged;
+  }
+
+  const groupSeen = new Map<string, { val: unknown; spec: CsvConflictSpec }>();
   for (const rec of records) {
     const normalized = normalizePragmaObjectArg(rec, stringCamelKeys);
     for (const [k, v] of Object.entries(normalized)) {
       if (v === undefined) {
         continue;
+      }
+      if (typeof v === "string" && isBlankFieldVal(k, v)) {
+        throw new ValidationError(
+          `Blank '${k}' override is not permitted across multiple CSV options objects`,
+        );
+      }
+      const groupEntry = CSV_KEY_TO_CONFLICT_SPEC.get(k);
+      if (groupEntry !== undefined && v !== null) {
+        const prevGroup = groupSeen.get(groupEntry.canonicalKey);
+        if (prevGroup !== undefined) {
+          if (!groupEntry.spec.match(prevGroup.val, v)) {
+            throw new ValidationError(
+              `Conflicting options '${groupEntry.canonicalKey}' values: specify only one ${groupEntry.canonicalKey} or ensure they match`,
+            );
+          }
+        } else {
+          groupSeen.set(groupEntry.canonicalKey, {
+            val: v,
+            spec: groupEntry.spec,
+          });
+        }
       }
       if (
         !Object.hasOwn(merged, k) ||
@@ -217,14 +313,11 @@ const mergeCsvOptionRecords = (
         defineProp(merged, k, v);
         continue;
       }
-      if (v === null || Object.is(merged[k], v)) {
-        continue;
-      }
-      if (stringCamelKeys.has(k) && isBlankFieldVal(k, v)) {
-        continue;
-      }
-      if (stringCamelKeys.has(k) && isBlankFieldVal(k, merged[k])) {
-        defineProp(merged, k, v);
+      if (
+        v === null ||
+        Object.is(merged[k], v) ||
+        groupEntry?.spec.match(merged[k], v) === true
+      ) {
         continue;
       }
       throw new ValidationError(
@@ -243,6 +336,9 @@ const unwrapCsvMultiArgItem = (item: unknown): unknown => {
   }
   if (typeof item !== "object") {
     return item;
+  }
+  if (hasDirtyAdminValue(item, new WeakSet(), true, true)) {
+    throw new ValidationError("Invalid dirty or cyclic CSV argument");
   }
   if (Array.isArray(item) || isSetObj(item)) {
     const isArr = Array.isArray(item);

@@ -3,7 +3,10 @@
  * for `admin.createCsvTable` and `admin.analyzeCsvSchema`
  */
 
-import { hasForbiddenAdminOwnKeys } from "../../../../adapters/sqlite/schemas/admin/admin-input-guards.js";
+import {
+  hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
+} from "../../../../adapters/sqlite/schemas/admin/admin-input-guards.js";
 import {
   CSV_ALL_PATH_KEYS,
   CSV_ALL_SAMPLE_ROWS_KEYS,
@@ -14,6 +17,7 @@ import { ValidationError } from "../../../../utils/errors/index.js";
 import { hasExtraContainerProperties } from "../../../../utils/type-guards.js";
 import {
   ANALYZE_CSV_STRING_CAMEL_KEYS,
+  assertNoBlankPositionalOptions,
   assertNoCsvKeyConflict,
   CREATE_CSV_STRING_CAMEL_KEYS,
   CSV_FIELD_CONFLICT_SPECS,
@@ -220,6 +224,38 @@ const isCreatePositionalDelimiter = (
   );
 };
 
+const unwrapSingleCsvContainerElement = (
+  elem: unknown,
+  rawContainer: unknown,
+  stringCamelKeys: ReadonlySet<string>,
+  mapScalar: (val: unknown) => Record<string, unknown>,
+): unknown => {
+  if (
+    elem === undefined ||
+    elem === null ||
+    typeof elem === "symbol" ||
+    typeof elem === "function"
+  ) {
+    return rawContainer;
+  }
+  if (typeof elem !== "object") {
+    return mapScalar(elem);
+  }
+  if (isMapObj(elem)) {
+    if (isDirtyMap(elem)) {
+      return rawContainer;
+    }
+    const plain = mapToSafePlainObject(elem);
+    return isPlainArgRecord(plain)
+      ? normalizePragmaObjectArg(plain, stringCamelKeys)
+      : rawContainer;
+  }
+  if (isPlainArgRecord(elem)) {
+    return normalizePragmaObjectArg(elem, stringCamelKeys);
+  }
+  return rawContainer;
+};
+
 const normalizeCsvSingleArgShared = (
   arg: unknown,
   stringCamelKeys: ReadonlySet<string>,
@@ -235,6 +271,9 @@ const normalizeCsvSingleArgShared = (
   if (typeof arg !== "object") {
     return mapScalar(arg);
   }
+  if (hasDirtyAdminValue(arg, new WeakSet(), true, true)) {
+    return arg;
+  }
   if (Array.isArray(arg)) {
     if (
       hasExtraContainerProperties(arg, true) ||
@@ -247,14 +286,12 @@ const normalizeCsvSingleArgShared = (
       return {};
     }
     if (arg.length === 1) {
-      return arg[0] === undefined || arg[0] === null
-        ? arg
-        : normalizeCsvSingleArgShared(
-            arg[0],
-            stringCamelKeys,
-            mapScalar,
-            mapMulti,
-          );
+      return unwrapSingleCsvContainerElement(
+        arg[0],
+        arg,
+        stringCamelKeys,
+        mapScalar,
+      );
     }
     return mapMulti(arg);
   }
@@ -267,14 +304,12 @@ const normalizeCsvSingleArgShared = (
       return {};
     }
     if (items.length === 1) {
-      return items[0] === undefined || items[0] === null
-        ? arg
-        : normalizeCsvSingleArgShared(
-            items[0],
-            stringCamelKeys,
-            mapScalar,
-            mapMulti,
-          );
+      return unwrapSingleCsvContainerElement(
+        items[0],
+        arg,
+        stringCamelKeys,
+        mapScalar,
+      );
     }
     return mapMulti(items);
   }
@@ -293,22 +328,36 @@ const normalizeCsvSingleArgShared = (
   return normalizePragmaObjectArg(arg, stringCamelKeys);
 };
 
-/** True when targeting Code Mode `admin.createCsvTable` or its aliases. */
+/** True when targeting Code Mode `admin.createCsvTable` or its aliases (never sibling groups). */
 export function isAdminCreateCsvMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") {
+    return false;
+  }
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) {
+    return false;
+  }
   return (
     CREATE_CSV_METHODS.has(methodName) ||
     (scopedKey !== undefined && CREATE_CSV_METHODS.has(scopedKey))
   );
 }
 
-/** True when targeting Code Mode `admin.analyzeCsvSchema` or its aliases. */
+/** True when targeting Code Mode `admin.analyzeCsvSchema` or its aliases (never sibling groups). */
 export function isAdminAnalyzeCsvMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") {
+    return false;
+  }
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) {
+    return false;
+  }
   return (
     ANALYZE_CSV_METHODS.has(methodName) ||
     (scopedKey !== undefined && ANALYZE_CSV_METHODS.has(scopedKey))
@@ -352,6 +401,7 @@ export function normalizeAdminAnalyzeCsvArgs(
   if (positionals.length === 0) {
     return out;
   }
+  assertNoBlankPositionalOptions(opts);
   assertNoCsvKeyConflict(opts, "filePath", positionals[0]);
   if (!hasPopulatedCsvKey(opts, CSV_ALL_PATH_KEYS)) {
     defineProp(out, "filePath", positionals[0]);
@@ -377,6 +427,7 @@ export function normalizeAdminCreateCsvArgs(
   if (positionals.length === 0) {
     return out;
   }
+  assertNoBlankPositionalOptions(opts);
   const { mapping, startIdx } = assignCreateHeadPositionals(positionals, opts);
   for (let i = startIdx; i < positionals.length; i++) {
     const arg = positionals[i];
