@@ -73,17 +73,16 @@ const unwrapRtreeOrSeriesCollectionInput = (
     if (items.length === 0) return {};
     if (items.length === 1) {
       const first = items[0];
-      if (first === undefined || first === null) {
+      if (
+        first === undefined ||
+        first === null ||
+        isUnknownArray(first) ||
+        isSetValue(first)
+      ) {
         return INVALID_ADMIN_INPUT;
       }
       if (typeof first === "object") {
-        const unwrappedObj = unwrapRtreeOrSeriesSingleContainer(
-          first,
-          stringCamelKeys,
-        );
-        return typeof unwrappedObj === "symbol"
-          ? { tableName: first }
-          : unwrappedObj;
+        return unwrapRtreeOrSeriesSingleContainer(first, stringCamelKeys);
       }
       return { tableName: first };
     }

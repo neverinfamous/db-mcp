@@ -292,6 +292,19 @@ export function unwrapRtreeOrSeriesSequence(
     return INVALID_ADMIN_INPUT;
   }
 
+  if (records.length > 0) {
+    for (const [k, v] of Object.entries(merged)) {
+      if (v !== undefined && v !== null && isBlankStr(unwrapAdminScalarItem(v))) {
+        if (throwOnError) {
+          throw new ValidationError(
+            `Blank '${k}' option override is not permitted when passing positional arguments`,
+          );
+        }
+        return INVALID_ADMIN_INPUT;
+      }
+    }
+  }
+
   const classified =
     mode === "rtree"
       ? classifyRtreePositionalArgs(effectivePos, merged)

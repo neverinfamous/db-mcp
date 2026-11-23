@@ -209,13 +209,13 @@ export function tryNormalizeAdminSingleArg(
       value: normalizeAdminDropVirtualTableSingleArg(arg),
     };
   }
-  if (isAdminCreateRtreeMethod(methodName, scopedKey)) {
+  if (isAdminCreateRtreeMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminCreateRtreeSingleArg(arg),
     };
   }
-  if (isAdminCreateSeriesMethod(methodName, scopedKey)) {
+  if (isAdminCreateSeriesMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminCreateSeriesSingleArg(arg),

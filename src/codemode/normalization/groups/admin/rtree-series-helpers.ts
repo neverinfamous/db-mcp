@@ -4,7 +4,10 @@
  * `admin.createSeriesTable` (`createSeries`, `seriesTable`)
  */
 
-import { hasForbiddenAdminOwnKeys } from "../../../../adapters/sqlite/schemas/admin/admin-input-guards.js";
+import {
+  hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
+} from "../../../../adapters/sqlite/schemas/admin/admin-input-guards.js";
 import { unwrapRtreeOrSeriesSequence } from "../../../../adapters/sqlite/schemas/virtual/rtree-series-container.js";
 import {
   isDirtyOrNonPlainItem,
@@ -45,27 +48,64 @@ const CREATE_SERIES_METHODS = new Set([
   "admin.seriesTable",
 ]);
 
-/** True when targeting Code Mode `admin.createRtreeTable` or its aliases. */
+/** True when targeting Code Mode `admin.createRtreeTable` or its aliases (never sibling groups). */
 export function isAdminCreateRtreeMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") return false;
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) return false;
   return (
     CREATE_RTREE_METHODS.has(methodName) ||
     (scopedKey !== undefined && CREATE_RTREE_METHODS.has(scopedKey))
   );
 }
 
-/** True when targeting Code Mode `admin.createSeriesTable` or its aliases. */
+/** True when targeting Code Mode `admin.createSeriesTable` or its aliases (never sibling groups). */
 export function isAdminCreateSeriesMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") return false;
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) return false;
   return (
     CREATE_SERIES_METHODS.has(methodName) ||
     (scopedKey !== undefined && CREATE_SERIES_METHODS.has(scopedKey))
   );
 }
+
+const unwrapSingleRtreeSeriesContainerElem = (
+  first: unknown,
+  rawContainer: unknown,
+  stringCamelKeys: ReadonlySet<string>,
+): unknown => {
+  if (
+    first === undefined ||
+    first === null ||
+    Array.isArray(first) ||
+    isSetObj(first)
+  ) {
+    return rawContainer;
+  }
+  if (isMapObj(first)) {
+    if (isDirtyMap(first)) return rawContainer;
+    const plain = mapToSafePlainObject(first);
+    return isDirtyOrNonPlainItem(plain)
+      ? rawContainer
+      : normalizeRtreeOrSeriesObjectKeyOrder(plain, stringCamelKeys);
+  }
+  if (typeof first === "object") {
+    if (isDirtyOrNonPlainItem(first) || !isPlainZeroArgObject(first)) {
+      return rawContainer;
+    }
+    return normalizeRtreeOrSeriesObjectKeyOrder(first, stringCamelKeys);
+  }
+  return typeof first === "symbol" || typeof first === "function"
+    ? rawContainer
+    : { tableName: first };
+};
 
 const normalizeSingleRtreeSeriesArg = (
   arg: unknown,
@@ -80,32 +120,40 @@ const normalizeSingleRtreeSeriesArg = (
   if (typeof arg !== "object") {
     return { tableName: arg };
   }
+  // [INVARIANT] Guard cyclic 1-element Array/Set and dirty containers before 1-element unwrapping.
+  if (hasDirtyAdminValue(arg, new WeakSet(), true, true)) {
+    return arg;
+  }
   if (Array.isArray(arg)) {
     if (
       hasExtraContainerProperties(arg, true) ||
       isSparseArray(arg) ||
       hasForbiddenAdminOwnKeys(arg)
     ) {
-      return { tableName: arg };
+      return arg;
     }
     if (arg.length === 0) return {};
     if (arg.length === 1) {
-      return arg[0] === undefined || arg[0] === null
-        ? arg
-        : normalizeSingleRtreeSeriesArg(arg[0], mode);
+      return unwrapSingleRtreeSeriesContainerElem(
+        arg[0],
+        arg,
+        stringCamelKeys,
+      );
     }
     return normalizeRtreeSeriesArgs(arg, mode);
   }
   if (isSetObj(arg)) {
     if (hasExtraContainerProperties(arg, false) || hasForbiddenAdminOwnKeys(arg)) {
-      return { tableName: arg };
+      return arg;
     }
     const items = Array.from(arg);
     if (items.length === 0) return {};
     if (items.length === 1) {
-      return items[0] === undefined || items[0] === null
-        ? arg
-        : normalizeSingleRtreeSeriesArg(items[0], mode);
+      return unwrapSingleRtreeSeriesContainerElem(
+        items[0],
+        arg,
+        stringCamelKeys,
+      );
     }
     return normalizeRtreeSeriesArgs(items, mode);
   }

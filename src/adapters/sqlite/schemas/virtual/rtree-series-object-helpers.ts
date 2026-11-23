@@ -243,9 +243,22 @@ export const unwrapRtreeOrSeriesMultiArgItem = (
       return INVALID_ADMIN_INPUT;
     }
     const inner = list[0];
-    return typeof inner === "object"
-      ? unwrapRtreeOrSeriesMultiArgItem(inner, stringCamelKeys)
-      : inner;
+    if (isUnknownArray(inner) || isSetValue(inner)) {
+      return INVALID_ADMIN_INPUT;
+    }
+    if (isMapValue(inner)) {
+      const plain = extractSafeMapRecord(inner);
+      return typeof plain === "symbol"
+        ? plain
+        : normalizeRtreeOrSeriesObjectKeyOrder(plain, stringCamelKeys);
+    }
+    if (isPlainZeroArgObject(inner)) {
+      const safe = copySafePlainRecord(inner);
+      return typeof safe === "symbol"
+        ? safe
+        : normalizeRtreeOrSeriesObjectKeyOrder(safe, stringCamelKeys);
+    }
+    return typeof inner === "object" ? INVALID_ADMIN_INPUT : inner;
   }
   if (isPlainZeroArgObject(item)) {
     const safe = copySafePlainRecord(item);
@@ -256,16 +269,28 @@ export const unwrapRtreeOrSeriesMultiArgItem = (
   return INVALID_ADMIN_INPUT;
 };
 
-/** Merge multiple plain options records, rejecting conflicting non-nullish values. */
+const normNegZeroNum = (v: unknown): unknown =>
+  typeof v === "number" && Object.is(v, -0) ? 0 : v;
+
+/** Merge multiple plain options records, rejecting conflicting non-nullish values and multi-record blank overrides. */
 export const mergeRtreeOrSeriesOptionRecords = (
   records: readonly Record<string, unknown>[],
   stringCamelKeys: ReadonlySet<string>,
   throwOnError: boolean,
 ): Record<string, unknown> | symbol => {
   const merged: Record<string, unknown> = {};
+  const isMultiRecord = records.length > 1;
   for (const rec of records) {
     for (const [k, v] of Object.entries(rec)) {
       if (v === undefined) continue;
+      if (isMultiRecord && v !== null && isBlankStr(unwrapAdminScalarItem(v))) {
+        if (throwOnError) {
+          throw new ValidationError(
+            `Blank '${k}' override is not permitted across multiple options objects`,
+          );
+        }
+        return INVALID_ADMIN_INPUT;
+      }
       if (
         !Object.hasOwn(merged, k) ||
         merged[k] === undefined ||
@@ -274,9 +299,14 @@ export const mergeRtreeOrSeriesOptionRecords = (
         defineSafeProp(merged, k, v);
         continue;
       }
-      if (v === null || Object.is(merged[k], v)) continue;
-      if (stringCamelKeys.has(k) && isBlankStr(v)) continue;
-      if (stringCamelKeys.has(k) && isBlankStr(merged[k])) {
+      if (
+        v === null ||
+        Object.is(normNegZeroNum(merged[k]), normNegZeroNum(v))
+      ) {
+        continue;
+      }
+      if (!isMultiRecord && stringCamelKeys.has(k) && isBlankStr(v)) continue;
+      if (!isMultiRecord && stringCamelKeys.has(k) && isBlankStr(merged[k])) {
         defineSafeProp(merged, k, v);
         continue;
       }
@@ -353,13 +383,10 @@ export const assertRtreeOrSeriesPositionalNoConflict = (
   if (posVal === undefined || posVal === null) return true;
   const spec = specs[canonKey];
   if (!spec) return true;
-  const isNumeric = spec.kind === "rtreeDim" || spec.kind === "seriesInt";
-  if (!isNumeric && isBlankStr(posVal)) return true;
 
   for (const key of spec.keys) {
     const existing = opts[key];
     if (existing === undefined || existing === null) continue;
-    if (!isNumeric && isBlankStr(unwrapAdminScalarItem(existing))) continue;
     const matches =
       spec.kind === "string"
         ? trimStrEqual(posVal, existing)

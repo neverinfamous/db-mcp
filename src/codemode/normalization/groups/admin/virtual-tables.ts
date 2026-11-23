@@ -42,9 +42,9 @@ export function normalizeAdminSeriesTable(
   state: PositionalNormalizationState,
   methodName: string,
   scopedKey: string | undefined,
-  _groupName?: string,
+  groupName?: string,
 ): Record<string, unknown> | undefined {
-  if (isAdminCreateSeriesMethod(methodName, scopedKey)) {
+  if (isAdminCreateSeriesMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminCreateSeriesArgs(state.args);
   }
   return undefined;

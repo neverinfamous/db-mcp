@@ -175,9 +175,9 @@ export function normalizeAdminRtreeTable(
   state: PositionalNormalizationState,
   methodName: string,
   scopedKey: string | undefined,
-  _groupName?: string,
+  groupName?: string,
 ): Record<string, unknown> | undefined {
-  if (isAdminCreateRtreeMethod(methodName, scopedKey)) {
+  if (isAdminCreateRtreeMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminCreateRtreeArgs(state.args);
   }
   return undefined;
