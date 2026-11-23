@@ -279,11 +279,17 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
       }),
     ).toEqual({ table: "orders", excludeSystemIndexes: true });
     expect(
-      IndexStatsValidationSchema.parse({
+      IndexStatsValidationSchema.safeParse({
         tableName: "orders",
         tbl: "",
-      }),
-    ).toEqual({ table: "orders", excludeSystemIndexes: true });
+      }).success,
+    ).toBe(false);
+    expect(
+      IndexStatsValidationSchema.safeParse({
+        tbl: "",
+        tableName: "orders",
+      }).success,
+    ).toBe(false);
     expect(
       IndexStatsCodeModeValidationSchema.parse({
         table: "",

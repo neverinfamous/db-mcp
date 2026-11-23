@@ -413,11 +413,17 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       }),
     ).toEqual({ pattern: "test_%", schema: "main" });
     expect(
-      ListVirtualTablesValidationSchema.parse({
+      ListVirtualTablesValidationSchema.safeParse({
         filter: "fts_%",
         tableName: "   ",
-      }),
-    ).toEqual({ pattern: "fts_%" });
+      }).success,
+    ).toBe(false);
+    expect(
+      ListVirtualTablesValidationSchema.safeParse({
+        tableName: "   ",
+        filter: "fts_%",
+      }).success,
+    ).toBe(false);
     const regVt = ListVirtualTablesSchema.parse({
       pattern: null,
       whereClause: "%fts%",

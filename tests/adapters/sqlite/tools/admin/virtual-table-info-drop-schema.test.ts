@@ -260,12 +260,24 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
     // Direct MCP literal plain objects and documented aliases
     expect(
       VirtualTableInfoValidationSchema.parse({
-        table: "test_articles_fts",
+        tableName: "test_articles_fts",
         db: "main",
         schema: null,
         tbl: "   ",
       }),
     ).toEqual({ tableName: "test_articles_fts", schema: "main" });
+    expect(
+      VirtualTableInfoValidationSchema.safeParse({
+        table: "test_articles_fts",
+        tbl: "   ",
+      }).success,
+    ).toBe(false);
+    expect(
+      VirtualTableInfoValidationSchema.safeParse({
+        tbl: "   ",
+        table: "test_articles_fts",
+      }).success,
+    ).toBe(false);
     expect(
       VirtualTableInfoValidationSchema.parse({
         virtualTable: "fts_v",
