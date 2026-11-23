@@ -7,6 +7,10 @@ import {
   normalizeAdminOptimizeArgs,
 } from "./integrity-optimize-helpers.js";
 import { assertNoWalPositionalOptionsConflict } from "./reindex-wal-helpers.js";
+import {
+  isAdminRestoreMethod,
+  normalizeAdminRestoreArgs,
+} from "./restore-verify-helpers.js";
 
 export function normalizeAdminCheckAndWal(
   state: PositionalNormalizationState,
@@ -173,12 +177,6 @@ export function normalizeAdminRestore(
           .trim()
           .toLowerCase(),
       ));
-  const isBlankStr = (v: unknown): boolean =>
-    typeof v === "string" &&
-    v
-      .trim()
-      .replace(/^["'`]|["'`]$/g, "")
-      .trim() === "";
 
   if (methodName === "vacuum" || scopedKey === "admin.vacuum") {
     if (args.length >= 2) {
@@ -209,51 +207,8 @@ export function normalizeAdminRestore(
     }
   }
 
-  if (
-    (methodName === "restore" ||
-      methodName === "load" ||
-      methodName === "restoreBackup" ||
-      scopedKey === "admin.restore" ||
-      scopedKey === "admin.load" ||
-      scopedKey === "admin.restoreBackup") &&
-    args.length >= 2
-  ) {
-    const definedArgs = args.filter((a) => a !== undefined && a !== null);
-    if (definedArgs.length > 0) {
-      args = definedArgs;
-    }
-    while (
-      args.length >= 2 &&
-      isBlankStr(args[0]) &&
-      ((typeof args[1] === "string" && !isBlankStr(args[1])) ||
-        isRecord(args[1]))
-    ) {
-      args = args.slice(1);
-    }
-    if (args.length >= 2 && isRecord(args[0]) && isRecord(args[1])) {
-      args = [{ ...args[0], ...args[1] }, ...args.slice(2)];
-    } else if (
-      args.length >= 2 &&
-      isRecord(args[0]) &&
-      ((typeof args[1] === "string" && !isBlankStr(args[1])) ||
-        isBoolLike(args[1]))
-    ) {
-      args = [args[1], args[0], ...args.slice(2)];
-    } else if (
-      args.length >= 2 &&
-      isRecord(args[0]) &&
-      typeof args[1] === "string" &&
-      isBlankStr(args[1])
-    ) {
-      args = [args[0], ...args.slice(2)];
-    }
-    if (
-      args.length >= 2 &&
-      isBoolLike(args[0]) &&
-      (typeof args[1] === "string" || isRecord(args[1]))
-    ) {
-      effectiveParamMapping = ["allowTriggers", "sourcePath"];
-    }
+  if (isAdminRestoreMethod(methodName, scopedKey)) {
+    return normalizeAdminRestoreArgs(args);
   }
   state.args = args;
   state.effectiveParamMapping = effectiveParamMapping;

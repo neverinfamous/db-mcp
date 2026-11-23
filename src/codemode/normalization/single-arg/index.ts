@@ -28,6 +28,11 @@ import {
   isAdminOptimizeMethod,
   normalizeAdminIntegrityCheckOptimizeSingleArg,
 } from "../groups/admin/integrity-optimize-helpers.js";
+import {
+  isAdminRestoreMethod,
+  isAdminVerifyBackupMethod,
+  normalizeAdminRestoreVerifySingleArg,
+} from "../groups/admin/restore-verify-helpers.js";
 import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
 import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
 
@@ -87,6 +92,12 @@ export function normalizeSingleArg(
     isAdminOptimizeMethod(methodName, scopedKey)
   ) {
     return normalizeAdminIntegrityCheckOptimizeSingleArg(arg, methodName, scopedKey);
+  }
+  if (
+    isAdminRestoreMethod(methodName, scopedKey) ||
+    isAdminVerifyBackupMethod(methodName, scopedKey)
+  ) {
+    return normalizeAdminRestoreVerifySingleArg(arg, methodName, scopedKey);
   }
   if (
     arg !== null &&

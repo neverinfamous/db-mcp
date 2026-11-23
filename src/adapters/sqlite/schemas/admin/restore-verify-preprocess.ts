@@ -14,11 +14,15 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
-import { resolveAliasesMoved } from "../../types.js";
 import {
   hasDirtyAdminValue,
   isDisallowedAdminPrimitive,
 } from "./admin-input-guards.js";
+import {
+  deduplicateMatchingAliasesByNormalizer,
+  moveCodeModeAliases,
+  omitNullishKnownAdminKeys,
+} from "./backup-analyze-conflict-helpers.js";
 import {
   copySafePlainRecord,
   extractSafeMapRecord,
@@ -27,11 +31,14 @@ import {
   isSetValue,
   isUnknownArray,
   stripBlankAliasGroups,
-  stripNullAliasFields,
   unwrapAdminPathQuotes,
   unwrapScalarFieldOrRejectObject,
 } from "./backup-analyze-preprocess.js";
 import { coerceOptimizeBoolean } from "./integrity-optimize-preprocess.js";
+import {
+  classifyContainerItem,
+  extractTwoArgRestoreCandidate,
+} from "./restore-verify-twoarg-helpers.js";
 
 export const RESTORE_PATH_ALIASES = [
   "source_path",
@@ -103,15 +110,17 @@ export const verifyPathField = buildValidatedPreprocessSchema(
   "Invalid backup path: expected a non-empty string",
 );
 
+const coerceRestoreBooleanValue = (rawVal: unknown): unknown => {
+  const coerced = coerceOptimizeBoolean(rawVal);
+  if (typeof coerced === "object" && coerced !== null) {
+    return INVALID_ADMIN_INPUT;
+  }
+  return coerced;
+};
+
 /** Boolean field for `sqlite_restore` handler validation: defaults null/undefined to `false`, rejects blank strings and non-booleans. */
 export const RestoreAllowTriggersField = buildValidatedPreprocessSchema(
-  (rawVal) => {
-    const coerced = coerceOptimizeBoolean(rawVal);
-    if (typeof coerced === "object" && coerced !== null) {
-      return INVALID_ADMIN_INPUT;
-    }
-    return coerced;
-  },
+  coerceRestoreBooleanValue,
   INVALID_ADMIN_INPUT,
   z.boolean().optional().default(false),
   "Invalid boolean value: expected a boolean",
@@ -121,71 +130,13 @@ export const RestoreAllowTriggersField = buildValidatedPreprocessSchema(
     "If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted.",
   );
 
-type PairItemClassification =
-  | { kind: "scalar"; value: unknown }
-  | { kind: "record"; value: Record<string, unknown> }
-  | { kind: "invalid" };
-
-const classifyContainerItem = (item: unknown): PairItemClassification => {
-  if (typeof item !== "object" || item === null) {
-    return { kind: "scalar", value: item };
-  }
-  if (isUnknownArray(item) || isSetValue(item)) {
-    return hasExtraContainerProperties(item, isUnknownArray(item))
-      ? { kind: "invalid" }
-      : { kind: "scalar", value: item };
-  }
-  if (isPlainZeroArgObject(item)) {
-    const copied = copySafePlainRecord(item);
-    return typeof copied === "symbol"
-      ? { kind: "invalid" }
-      : { kind: "record", value: copied };
-  }
-  return { kind: "invalid" };
-};
-
-const extractTwoArgRestoreCandidate = (
-  listVal: readonly unknown[],
-): Record<string, unknown> | symbol => {
-  const first = classifyContainerItem(listVal[0]);
-  const second = classifyContainerItem(listVal[1]);
-  if (first.kind === "invalid" || second.kind === "invalid") {
-    return INVALID_ADMIN_INPUT;
-  }
-
-  if (first.kind === "scalar" && second.kind === "scalar") {
-    if (
-      typeof coerceOptimizeBoolean(first.value) === "boolean" &&
-      typeof second.value === "string"
-    ) {
-      return { sourcePath: second.value, allowTriggers: first.value };
-    }
-    return { sourcePath: first.value, allowTriggers: second.value };
-  }
-
-  if (first.kind === "scalar" && second.kind === "record") {
-    return { sourcePath: first.value, ...second.value };
-  }
-
-  if (first.kind === "record" && second.kind === "scalar") {
-    const hasPath = RESTORE_ALL_PATH_KEYS.some(
-      (k) => first.value[k] !== undefined && first.value[k] !== null,
-    );
-    if (!hasPath && typeof second.value === "string") {
-      return { ...first.value, sourcePath: second.value };
-    }
-    if (
-      hasPath &&
-      first.value["allowTriggers"] === undefined &&
-      first.value["allow_triggers"] === undefined
-    ) {
-      return { ...first.value, allowTriggers: second.value };
-    }
-    return INVALID_ADMIN_INPUT;
-  }
-
-  return INVALID_ADMIN_INPUT;
-};
+/** Optional `allow_triggers` field for Code Mode conflict validation on `sqlite_restore`. */
+export const OptionalRestoreAllowTriggersField = buildValidatedPreprocessSchema(
+  coerceRestoreBooleanValue,
+  INVALID_ADMIN_INPUT,
+  z.boolean().optional(),
+  "Invalid boolean value: expected a boolean",
+).optional();
 
 const extractPathToolCandidate = (
   rawVal: unknown,
@@ -230,6 +181,20 @@ const extractPathToolCandidate = (
   return INVALID_ADMIN_INPUT;
 };
 
+const deduplicateMatchingAllowTriggers = (
+  obj: Record<string, unknown>,
+): void => {
+  const canon = coerceOptimizeBoolean(obj["allowTriggers"]);
+  const snake = coerceOptimizeBoolean(obj["allow_triggers"]);
+  if (
+    typeof canon === "boolean" &&
+    typeof snake === "boolean" &&
+    canon === snake
+  ) {
+    Reflect.deleteProperty(obj, "allow_triggers");
+  }
+};
+
 const normalizePathCandidate = (
   candidate: Record<string, unknown>,
   primaryKey: "sourcePath" | "backupPath",
@@ -238,49 +203,28 @@ const normalizePathCandidate = (
   aliasMap: Record<string, string>,
   hasAllowTriggers: boolean,
 ): unknown => {
-  if (
-    (candidate[primaryKey] === null || candidate[primaryKey] === undefined) &&
-    pathAliases.some((k) => candidate[k] !== null && candidate[k] !== undefined)
-  ) {
-    Reflect.deleteProperty(candidate, primaryKey);
+  const knownKeys = hasAllowTriggers
+    ? [...allPathKeys, "allowTriggers", "allow_triggers"]
+    : allPathKeys;
+  const withoutNullish = omitNullishKnownAdminKeys(candidate, knownKeys);
+  const pre = stripBlankAliasGroups(withoutNullish, [allPathKeys]);
+  if (!isRecord(pre)) {
+    return pre;
   }
 
-  if (hasAllowTriggers) {
-    if (
-      (candidate["allowTriggers"] === null ||
-        candidate["allowTriggers"] === undefined) &&
-      candidate["allow_triggers"] !== null &&
-      candidate["allow_triggers"] !== undefined
-    ) {
-      Reflect.deleteProperty(candidate, "allowTriggers");
-    }
-    if (
-      candidate["allow_triggers"] === null ||
-      candidate["allow_triggers"] === undefined
-    ) {
-      Reflect.deleteProperty(candidate, "allow_triggers");
+  const resolved = moveCodeModeAliases(pre, aliasMap);
+  if (isRecord(resolved)) {
+    deduplicateMatchingAliasesByNormalizer(
+      resolved,
+      primaryKey,
+      pathAliases,
+      unwrapAdminPathQuotes,
+    );
+    if (hasAllowTriggers) {
+      deduplicateMatchingAllowTriggers(resolved);
     }
   }
-
-  const withoutBlankAliases = stripBlankAliasGroups(candidate, [allPathKeys]);
-  if (!isRecord(withoutBlankAliases)) {
-    return withoutBlankAliases;
-  }
-
-  const resolved = resolveAliasesMoved(withoutBlankAliases, aliasMap);
-  const cleaned = stripNullAliasFields(resolved, pathAliases, primaryKey);
-  if (isRecord(cleaned)) {
-    const canon = unwrapAdminPathQuotes(cleaned[primaryKey]);
-    if (typeof canon === "string" && canon.length > 0) {
-      for (const k of pathAliases) {
-        const aliasVal = unwrapAdminPathQuotes(cleaned[k]);
-        if (typeof aliasVal === "string" && aliasVal === canon) {
-          Reflect.deleteProperty(cleaned, k);
-        }
-      }
-    }
-  }
-  return cleaned;
+  return resolved;
 };
 
 /** Reject non-blank path aliases whose value differs from the resolved canonical path. */
@@ -306,6 +250,30 @@ export const rejectConflictingPathAliases = (
         message: `Conflicting ${alias} and ${canonicalKey} values: specify only one path or ensure aliases match`,
       });
     }
+  }
+};
+
+/** Reject conflicting `allow_triggers` and `allowTriggers` boolean values on `sqlite_restore`. */
+export const rejectConflictingAllowTriggers = (
+  data: unknown,
+  ctx: z.RefinementCtx,
+): void => {
+  if (!isRecord(data)) {
+    return;
+  }
+  const canon = data["allowTriggers"];
+  const snake = data["allow_triggers"];
+  if (
+    typeof canon === "boolean" &&
+    typeof snake === "boolean" &&
+    snake !== canon
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["allow_triggers"],
+      message:
+        "Conflicting allow_triggers and allowTriggers values: specify only one allowTriggers or ensure aliases match",
+    });
   }
 };
 

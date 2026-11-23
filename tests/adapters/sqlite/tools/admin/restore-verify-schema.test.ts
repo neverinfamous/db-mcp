@@ -32,6 +32,7 @@ import {
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
+import { wrapReadonlyGuards } from "../../../../../src/adapters/sqlite/tools/codemode-readonly-guards.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
@@ -1415,6 +1416,479 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
       clearToolScopes();
       await mcp.close().catch(() => undefined);
       await wasmAdapter.disconnect().catch(() => undefined);
+    }
+  });
+});
+
+describe("Restore & Verify Backup Conflicting Aliases, Code Mode Normalization, and Native/WASM Parity", () => {
+  let tmpDir: string;
+  let mainDbPath: string;
+  let bakA: string;
+  let bakB: string;
+  let nativeAdapter: NativeSqliteAdapter | undefined;
+  let wasmAdapter: SqliteAdapter | undefined;
+  let nativeMcp:
+    | { server: McpServer; client: Client; close: () => Promise<void> }
+    | undefined;
+  let wasmMcp:
+    | { server: McpServer; client: Client; close: () => Promise<void> }
+    | undefined;
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-rv-conf-"));
+    mainDbPath = path.join(tmpDir, "main.db");
+    bakA = path.join(tmpDir, "bak_a.db");
+    bakB = path.join(tmpDir, "bak_b.db");
+
+    nativeAdapter = new NativeSqliteAdapter();
+    await nativeAdapter.connect({ type: "sqlite", filePath: mainDbPath });
+    await nativeAdapter.executeWriteQuery(
+      "CREATE TABLE orders (id INTEGER PRIMARY KEY, item TEXT NOT NULL)",
+    );
+    await nativeAdapter.executeWriteQuery(
+      "INSERT INTO orders (id, item) VALUES (1, 'baseline')",
+    );
+
+    wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+
+    nativeMcp = await createConnectedMcp(nativeAdapter, [tmpDir]);
+    wasmMcp = await createConnectedMcp(wasmAdapter, [tmpDir]);
+
+    const bakRes = extractJsonRecord(
+      await nativeMcp.client.callTool({
+        name: "sqlite_backup",
+        arguments: { targetPath: bakA },
+      }),
+    );
+    expect(bakRes["success"]).toBe(true);
+  });
+
+  afterEach(() => {
+    clearToolScopes();
+  });
+
+  afterAll(async () => {
+    clearToolScopes();
+    await nativeMcp?.close().catch(() => undefined);
+    await wasmMcp?.close().catch(() => undefined);
+    if (nativeAdapter?.isConnected()) {
+      await nativeAdapter.disconnect();
+    }
+    if (wasmAdapter?.isConnected()) {
+      await wasmAdapter.disconnect();
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("rejects quoted-empty, snake_case, and 2-arg container conflicts while deduplicating matching aliases", () => {
+    // Matching trimmed Direct MCP aliases deduplicate cleanly
+    expect(
+      RestoreValidationSchema.parse({
+        sourcePath: `  ${bakA}  `,
+        backupPath: bakA,
+      }),
+    ).toEqual({ sourcePath: bakA, allowTriggers: false });
+    expect(
+      VerifyBackupValidationSchema.parse({
+        backupPath: `  ${bakA}  `,
+        sourcePath: bakA,
+      }),
+    ).toEqual({ backupPath: bakA });
+
+    // Matching Code Mode normalized snake_case + container aliases deduplicate cleanly
+    expect(
+      RestoreCodeModeValidationSchema.parse({
+        sourcePath: [`"${bakA}"`],
+        source_path: `  ${bakA}  `,
+        backup_path: new Set([bakA]),
+        allowTriggers: [true],
+        allow_triggers: '"yes"',
+      }),
+    ).toEqual({ sourcePath: bakA, allowTriggers: true });
+    expect(
+      VerifyBackupCodeModeValidationSchema.parse({
+        backupPath: [`"${bakA}"`],
+        backup_path: `  ${bakA}  `,
+        source_path: new Set([bakA]),
+      }),
+    ).toEqual({ backupPath: bakA });
+    expect(
+      VerifyBackupCodeModeValidationSchema.parse([
+        new Map([["backup_path", `"${bakA}"`]]),
+      ]),
+    ).toEqual({ backupPath: bakA });
+    expect(
+      RestoreCodeModeValidationSchema.parse([
+        new Map([["source_path", `"${bakA}"`]]),
+        '"on"',
+      ]),
+    ).toEqual({ sourcePath: bakA, allowTriggers: true });
+
+    // Direct MCP rejects literal quote mismatches that Code Mode normalizes cleanly
+    expect(
+      RestoreValidationSchema.safeParse({
+        sourcePath: bakA,
+        backupPath: `"${bakA}"`,
+      }).success,
+    ).toBe(false);
+    expect(
+      VerifyBackupValidationSchema.safeParse({
+        backupPath: bakA,
+        sourcePath: `"${bakA}"`,
+      }).success,
+    ).toBe(false);
+
+    // Quoted-empty and conflicting path aliases fail in BOTH Direct MCP and Code Mode
+    for (const badRestore of [
+      { sourcePath: bakA, backupPath: bakB },
+      { backupPath: bakA, targetPath: bakB },
+      { sourcePath: bakA, backupPath: '""' },
+      { sourcePath: '""', backupPath: bakA },
+    ]) {
+      expect(RestoreValidationSchema.safeParse(badRestore).success).toBe(false);
+      expect(RestoreCodeModeValidationSchema.safeParse(badRestore).success).toBe(
+        false,
+      );
+    }
+
+    for (const badVerify of [
+      { backupPath: bakA, sourcePath: bakB },
+      { sourcePath: bakA, targetPath: bakB },
+      { backupPath: bakA, sourcePath: '""' },
+      { backupPath: '""', sourcePath: bakA },
+    ]) {
+      expect(VerifyBackupValidationSchema.safeParse(badVerify).success).toBe(
+        false,
+      );
+      expect(
+        VerifyBackupCodeModeValidationSchema.safeParse(badVerify).success,
+      ).toBe(false);
+    }
+
+    // Code Mode snake_case, allow_triggers, and 2-arg container conflicts reject cleanly
+    for (const badCmRestore of [
+      { sourcePath: bakA, source_path: bakB },
+      { source_path: bakB, sourcePath: bakA },
+      { sourcePath: bakA, backup_path: bakB },
+      { sourcePath: bakA, source_path: '""' },
+      { sourcePath: '""', source_path: bakA },
+      { sourcePath: bakA, allowTriggers: true, allow_triggers: false },
+      { sourcePath: bakA, allow_triggers: false, allowTriggers: true },
+      { sourcePath: bakA, allowTriggers: true, allow_triggers: '"no"' },
+      { sourcePath: bakA, allowTriggers: true, allow_triggers: "" },
+      { sourcePath: bakA, allowTriggers: "", allow_triggers: true },
+      [bakA, { sourcePath: bakB }],
+      [bakA, { backupPath: bakB }],
+      [bakA, { sourcePath: '""' }],
+      ['""', { sourcePath: bakA }],
+      [true, { allowTriggers: false, sourcePath: bakA }],
+      [true, { allow_triggers: "no", sourcePath: bakA }],
+      [{ sourcePath: bakA, allowTriggers: true }, false],
+      [{ sourcePath: bakA, allow_triggers: "yes" }, false],
+      [new Map([["sourcePath", bakA]]), { sourcePath: bakB }],
+    ]) {
+      expect(
+        RestoreCodeModeValidationSchema.safeParse(badCmRestore).success,
+      ).toBe(false);
+    }
+
+    for (const badCmVerify of [
+      { backupPath: bakA, backup_path: bakB },
+      { backup_path: bakB, backupPath: bakA },
+      { backupPath: bakA, source_path: bakB },
+      { backupPath: bakA, backup_path: '""' },
+      { backupPath: '""', backup_path: bakA },
+      [bakA, bakB],
+      [bakA, { backupPath: bakB }],
+    ]) {
+      expect(
+        VerifyBackupCodeModeValidationSchema.safeParse(badCmVerify).success,
+      ).toBe(false);
+    }
+  });
+
+  it("enforces Native & WASM MCP Direct and Code Mode parity for conflicts, containers, positional overrides, and readonly guards", async () => {
+    if (!nativeMcp || !wasmMcp || !nativeAdapter || !wasmAdapter) {
+      throw new Error("Test fixtures not initialized");
+    }
+
+    for (const client of [nativeMcp.client, wasmMcp.client]) {
+      for (const badRestore of [
+        { sourcePath: bakA, backupPath: bakB },
+        { sourcePath: bakA, backupPath: '""' },
+        { sourcePath: '""', backupPath: bakA },
+        { sourcePath: bakA, backupPath: `"${bakA}"` },
+        { sourcePath: bakA, allowTriggers: "true" },
+        { source_path: bakA },
+      ]) {
+        const res = extractJsonRecord(
+          await client.callTool({
+            name: "sqlite_restore",
+            arguments: badRestore,
+          }),
+        );
+        expect(RestoreOutputSchema.safeParse(res).success).toBe(true);
+        expect(res).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+        expect(res["wasmLimitation"]).toBeUndefined();
+      }
+
+      for (const badVerify of [
+        { backupPath: bakA, sourcePath: bakB },
+        { backupPath: bakA, sourcePath: '""' },
+        { backupPath: '""', sourcePath: bakA },
+        { backupPath: bakA, sourcePath: `"${bakA}"` },
+        { backup_path: bakA },
+      ]) {
+        const res = extractJsonRecord(
+          await client.callTool({
+            name: "sqlite_verify_backup",
+            arguments: badVerify,
+          }),
+        );
+        expect(VerifyBackupOutputSchema.safeParse(res).success).toBe(true);
+        expect(res).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+        expect(res["wasmLimitation"]).toBeUndefined();
+      }
+    }
+
+    // Native matching Direct MCP aliases succeed cleanly
+    expect(
+      extractJsonRecord(
+        await nativeMcp.client.callTool({
+          name: "sqlite_verify_backup",
+          arguments: { backupPath: `  ${bakA}  `, sourcePath: bakA },
+        }),
+      ),
+    ).toMatchObject({ success: true, valid: true, integrity: "ok", backupPath: bakA });
+
+    expect(
+      extractJsonRecord(
+        await nativeMcp.client.callTool({
+          name: "sqlite_restore",
+          arguments: { sourcePath: `  ${bakA}  `, backupPath: bakA },
+        }),
+      ),
+    ).toMatchObject({ success: true, sourcePath: bakA });
+
+    for (const adapter of [nativeAdapter, wasmAdapter]) {
+      const tools = adapter.getToolDefinitions();
+      const api = createSqliteApi(tools, {
+        timestamp: new Date(),
+        requestId: "cm-rv-parity",
+        scopes: ["read", "write", "admin"],
+      });
+      const admin = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      const restoreFn = admin["restore"];
+      const loadAliasFn = admin["load"];
+      const restoreAliasFn = admin["restoreBackup"];
+      const verifyFn = admin["verifyBackup"];
+      const verifyAliasFn = admin["verify"];
+      const checkAliasFn = admin["checkBackup"];
+      if (
+        !restoreFn ||
+        !loadAliasFn ||
+        !restoreAliasFn ||
+        !verifyFn ||
+        !verifyAliasFn ||
+        !checkAliasFn
+      ) {
+        throw new Error("Missing admin.restore / verifyBackup aliases");
+      }
+
+      class CustomPathBox {
+        sourcePath = bakA;
+        backupPath = bakA;
+      }
+      const sparseArr: unknown[] = [];
+      sparseArr[2] = bakA;
+      const dirtyArr = Object.assign([bakA], { extra: true });
+      const dirtySet = Object.assign(new Set([bakA]), { extra: true });
+      const dirtyMap = Object.assign(
+        new Map([
+          ["sourcePath", bakA],
+          ["backupPath", bakA],
+        ]),
+        { extra: true },
+      );
+      const protoJson = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+      const symObj = { [Symbol("s")]: 1, sourcePath: bakA, backupPath: bakA };
+
+      for (const badRestoreArgs of [
+        [{ sourcePath: bakA, source_path: bakB }],
+        [{ source_path: bakB, sourcePath: bakA }],
+        [{ sourcePath: bakA, backup_path: bakB }],
+        [{ sourcePath: bakA, source_path: '""' }],
+        [{ source_path: '""', sourcePath: bakA }],
+        [{ sourcePath: '""', backupPath: bakA }],
+        [{ sourcePath: bakA, allowTriggers: true, allow_triggers: false }],
+        [{ sourcePath: bakA, allow_triggers: false, allowTriggers: true }],
+        [{ sourcePath: bakA, allowTriggers: true, allow_triggers: "" }],
+        [bakA, bakB],
+        [bakA, bakA],
+        [bakA, true, bakB],
+        [bakA, true, false],
+        [bakA, { sourcePath: bakB }],
+        [bakA, { source_path: bakB }],
+        [bakA, { backupPath: bakB }],
+        [bakA, { sourcePath: '""' }],
+        [bakA, '""'],
+        ['""', bakA],
+        [bakA, ""],
+        [bakA, true, { allowTriggers: false }],
+        [bakA, true, { allow_triggers: false }],
+        [bakA, true, { allowTriggers: "" }],
+        [true, { allowTriggers: false, sourcePath: bakA }],
+        [{ sourcePath: bakA }, bakB],
+        [{ sourcePath: bakA }, ""],
+        [{ sourcePath: bakA }, { sourcePath: bakB }],
+        [[bakA, { sourcePath: bakB }]],
+        [new Set([bakA, { sourcePath: bakB }])],
+        [sparseArr],
+        [dirtyArr],
+        [dirtySet],
+        [dirtyMap],
+        [new Map<unknown, unknown>([[123, bakA]])],
+        [new Error("boom")],
+        [new URL("https://example.com")],
+        [new CustomPathBox()],
+        [Object.create({ sourcePath: bakA })],
+        [symObj],
+        [protoJson],
+        [{ sourcePath: bakA, constructor: "polluted" }],
+        [Symbol("bad")],
+      ]) {
+        for (const fn of [restoreFn, loadAliasFn, restoreAliasFn]) {
+          const res = await fn(...badRestoreArgs);
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["wasmLimitation"]).toBeUndefined();
+          expect(String(res["error"])).not.toContain("received symbol");
+        }
+      }
+
+      for (const badVerifyArgs of [
+        [{ backupPath: bakA, backup_path: bakB }],
+        [{ backup_path: bakB, backupPath: bakA }],
+        [{ backupPath: bakA, source_path: bakB }],
+        [{ backupPath: bakA, backup_path: '""' }],
+        [{ backup_path: '""', backupPath: bakA }],
+        [{ backupPath: '""', sourcePath: bakA }],
+        [bakA, bakB],
+        [bakA, { backupPath: bakB }],
+        [bakA, { backup_path: bakB }],
+        [bakA, { sourcePath: bakB }],
+        [bakA, { backupPath: '""' }],
+        [bakA, '""'],
+        ['""', bakA],
+        [bakA, ""],
+        [{ backupPath: bakA }, bakB],
+        [{ backupPath: bakA }, ""],
+        [{ backupPath: bakA }, { backupPath: bakB }],
+        [[bakA, bakB]],
+        [new Set([bakA, bakB])],
+        [sparseArr],
+        [dirtyArr],
+        [dirtySet],
+        [dirtyMap],
+        [new Map<unknown, unknown>([[123, bakA]])],
+        [new Error("boom")],
+        [new URL("https://example.com")],
+        [new CustomPathBox()],
+        [Object.create({ backupPath: bakA })],
+        [symObj],
+        [protoJson],
+        [{ backupPath: bakA, constructor: "polluted" }],
+        [Symbol("bad")],
+      ]) {
+        for (const fn of [verifyFn, verifyAliasFn, checkAliasFn]) {
+          const res = await fn(...badVerifyArgs);
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(res["wasmLimitation"]).toBeUndefined();
+          expect(String(res["error"])).not.toContain("received symbol");
+        }
+      }
+
+      // Matching Code Mode positional+options and containers maintain Native/WASM parity
+      for (const goodVerifyArgs of [
+        [bakA, { backupPath: `"${bakA}"`, source_path: `  ${bakA}  ` }],
+        ["", bakA],
+        [{}, bakA],
+        ["", { backupPath: bakA }],
+        [new Map([["backup_path", `"${bakA}"`]])],
+        [new Set([bakA])],
+      ]) {
+        const res = await verifyFn(...goodVerifyArgs);
+        if (adapter === nativeAdapter) {
+          expect(res).toMatchObject({
+            success: true,
+            valid: true,
+            integrity: "ok",
+            backupPath: bakA,
+          });
+        } else {
+          expect(res).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+            wasmLimitation: true,
+            backupPath: bakA,
+          });
+        }
+      }
+
+      for (const goodRestoreArgs of [
+        [bakA, true, { sourcePath: `"${bakA}"`, allow_triggers: '"yes"' }],
+        ["", { sourcePath: bakA }],
+        [{ sourcePath: bakA }, { allowTriggers: true }],
+        [new Set([bakA, true])],
+        [[bakA, true]],
+        [[bakA, { allowTriggers: true }]],
+      ]) {
+        const res = await restoreFn(...goodRestoreArgs);
+        if (adapter === nativeAdapter) {
+          expect(res).toMatchObject({ success: true, sourcePath: bakA });
+        } else {
+          expect(res).toMatchObject({
+            success: false,
+            code: "VALIDATION_ERROR",
+            wasmLimitation: true,
+            sourcePath: bakA,
+          });
+        }
+      }
+
+      // Readonly guards block restore & verifyBackup (plus all aliases) cleanly
+      const roBindings = api.createSandboxBindings();
+      wrapReadonlyGuards(api, tools, roBindings, adapter);
+      const roAdmin = roBindings["admin"] as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      for (const [name, fnArgs] of [
+        ["restore", [bakA]],
+        ["load", [bakA]],
+        ["restoreBackup", [bakA]],
+        ["verifyBackup", [bakA]],
+        ["verify", [bakA]],
+        ["checkBackup", [bakA]],
+      ] as const) {
+        expect(await roAdmin[name]?.(...fnArgs)).toMatchObject({
+          success: false,
+          code: "CODEMODE_READONLY_VIOLATION",
+        });
+      }
     }
   });
 });
