@@ -10,8 +10,13 @@
 
 import { z } from "zod";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { isDisallowedAdminPrimitive } from "../admin/admin-input-guards.js";
 import { preprocessDirectPlainAliasRecord } from "../admin/backup-analyze-direct-preprocess.js";
-import { nullToUndefined } from "../admin/backup-analyze-preprocess.js";
+import {
+  INVALID_ADMIN_INPUT,
+  nullToUndefined,
+} from "../admin/backup-analyze-preprocess.js";
+import { deduplicateMatchingDirectStringAliases } from "../admin/pragma-direct-preprocess.js";
 
 const RTREE_DIRECT_TBL_ALIAS_MAP: Record<string, string> = {
   table: "tableName",
@@ -216,6 +221,22 @@ function normalizeNegZeroKeys(
   }
 }
 
+function deduplicateMatchingDirectNumericAliases(
+  obj: Record<string, unknown>,
+  canonicalKey: string,
+  aliasKeys: readonly string[],
+): void {
+  const canon = obj[canonicalKey];
+  if (typeof canon !== "number") {
+    return;
+  }
+  for (const key of aliasKeys) {
+    if (key in obj && Object.is(obj[key], canon)) {
+      Reflect.deleteProperty(obj, key);
+    }
+  }
+}
+
 /**
  * Direct MCP preprocessor for `sqlite_create_rtree_table`:
  * Accepts clean plain objects only, rejects `undefined`/`null`/containers/
@@ -224,15 +245,39 @@ function normalizeNegZeroKeys(
  * blank canonical overrides, and resolves documented registration aliases literally.
  */
 export function preprocessCreateRtreeDirectInput(rawVal: unknown): unknown {
-  if (rawVal === undefined) {
-    return rawVal;
+  if (isDisallowedAdminPrimitive(rawVal) || rawVal === undefined) {
+    return INVALID_ADMIN_INPUT;
   }
-  return preprocessDirectPlainAliasRecord(
+  const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
     RTREE_DIRECT_KEYS,
     RTREE_DIRECT_ALIAS_MAP,
     RTREE_DIRECT_GROUPS,
   );
+  if (isRecord(resolved)) {
+    normalizeNegZeroKeys(resolved, ["dimensions", ...RTREE_DIRECT_DIM_ALIASES]);
+    deduplicateMatchingDirectNumericAliases(
+      resolved,
+      "dimensions",
+      RTREE_DIRECT_DIM_ALIASES,
+    );
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "tableName",
+      RTREE_DIRECT_TBL_ALIASES,
+    );
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "schema",
+      RTREE_DIRECT_SCH_ALIASES,
+    );
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "idColumn",
+      RTREE_DIRECT_ID_COL_ALIASES,
+    );
+  }
+  return resolved;
 }
 
 /**
@@ -243,8 +288,8 @@ export function preprocessCreateRtreeDirectInput(rawVal: unknown): unknown {
  * blank canonical overrides, and resolves documented registration aliases literally.
  */
 export function preprocessCreateSeriesDirectInput(rawVal: unknown): unknown {
-  if (rawVal === undefined) {
-    return rawVal;
+  if (isDisallowedAdminPrimitive(rawVal) || rawVal === undefined) {
+    return INVALID_ADMIN_INPUT;
   }
   const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
@@ -254,6 +299,36 @@ export function preprocessCreateSeriesDirectInput(rawVal: unknown): unknown {
   );
   if (isRecord(resolved)) {
     normalizeNegZeroKeys(resolved, SERIES_DIRECT_NUMERIC_KEYS);
+    deduplicateMatchingDirectNumericAliases(
+      resolved,
+      "start",
+      SERIES_DIRECT_START_ALIASES,
+    );
+    deduplicateMatchingDirectNumericAliases(
+      resolved,
+      "stop",
+      SERIES_DIRECT_STOP_ALIASES,
+    );
+    deduplicateMatchingDirectNumericAliases(
+      resolved,
+      "step",
+      SERIES_DIRECT_STEP_ALIASES,
+    );
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "tableName",
+      SERIES_DIRECT_TBL_ALIASES,
+    );
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "schema",
+      SERIES_DIRECT_SCH_ALIASES,
+    );
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "columnName",
+      SERIES_DIRECT_COL_ALIASES,
+    );
   }
   return resolved;
 }

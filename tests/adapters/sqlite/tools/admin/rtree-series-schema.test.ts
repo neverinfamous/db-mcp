@@ -29,6 +29,17 @@ import {
   CreateSeriesTableValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/virtual.js";
 import {
+  OptionalNonZeroStepField,
+  OptionalRtreeDimensions,
+  OptionalSeriesInt,
+  RequiredSeriesInt,
+  RtreeDimensionsField,
+  rtreeSeriesColumnField,
+  rtreeSeriesSchemaField,
+  rtreeSeriesTableNameField,
+  SeriesStepField,
+} from "../../../../../src/adapters/sqlite/schemas/virtual/rtree-series-fields.js";
+import {
   createRtreeTableTool,
   createSeriesTableTool,
 } from "../../../../../src/adapters/sqlite/tools/virtual/extensions.js";
@@ -679,16 +690,37 @@ describe("Admin Part 10 Dual-Schema Registration Contract", () => {
       { tableName: "rt", schema: "   " },
       { tableName: "rt", idColumn: "" },
       { tableName: "rt", unknownParam: true },
+      Symbol("bad_rt"),
+      () => "rt",
+      123n,
+      { tableName: "rt_a", table: "rt_b" },
+      { table: "rt_a", tbl: "rt_b" },
+      { tableName: "rt_a", schema: "main", db: "temp" },
+      { tableName: "rt_a", dimensions: 2, dims: 3 },
+      { tableName: "rt_a", dims: 2, dim: 3 },
+      { tableName: "rt_a", idColumn: "pk1", id: "pk2" },
     ];
     for (const bad of rtreeInvalidInputs) {
+      const directRes = CreateRtreeTableValidationSchema.safeParse(bad);
       expect(
-        CreateRtreeTableValidationSchema.safeParse(bad).success,
+        directRes.success,
         `expected direct rtree rejection for ${String(bad)}`,
       ).toBe(false);
+      if (!directRes.success) {
+        expect(
+          directRes.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
+      const cmRes = CreateRtreeTableCodeModeValidationSchema.safeParse(bad);
       expect(
-        CreateRtreeTableCodeModeValidationSchema.safeParse(bad).success,
+        cmRes.success,
         `expected codemode rtree rejection for ${String(bad)}`,
       ).toBe(false);
+      if (!cmRes.success) {
+        expect(
+          cmRes.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
     }
 
     const seriesInvalidInputs: unknown[] = [
@@ -737,16 +769,195 @@ describe("Admin Part 10 Dual-Schema Registration Contract", () => {
       { tableName: "ser", start: 1, stop: 3, schema: "   " },
       { tableName: "   ", start: 1, stop: 3 },
       { tableName: "ser", start: 1, stop: 3, unknownParam: true },
+      Symbol("bad_ser"),
+      () => "ser",
+      123n,
+      { tableName: "ser_a", table: "ser_b", start: 1, stop: 5 },
+      { tableName: "ser_a", schema: "main", db: "temp", start: 1, stop: 5 },
+      { tableName: "ser_a", start: 1, from: 2, stop: 5 },
+      { tableName: "ser_a", start: 1, stop: 5, to: 6 },
+      { tableName: "ser_a", start: 1, stop: 5, to: 5, end: 6 },
+      { tableName: "ser_a", start: 1, stop: 5, step: 2, increment: 3 },
+      { tableName: "ser_a", start: 1, stop: 5, step: 0, increment: 2 },
+      { tableName: "ser_a", start: 1, stop: 5, columnName: "a", col: "b" },
     ];
     for (const bad of seriesInvalidInputs) {
+      const directRes = CreateSeriesTableValidationSchema.safeParse(bad);
       expect(
-        CreateSeriesTableValidationSchema.safeParse(bad).success,
+        directRes.success,
         `expected direct series rejection for ${String(bad)}`,
       ).toBe(false);
+      if (!directRes.success) {
+        expect(
+          directRes.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
+      const cmRes = CreateSeriesTableCodeModeValidationSchema.safeParse(bad);
       expect(
-        CreateSeriesTableCodeModeValidationSchema.safeParse(bad).success,
+        cmRes.success,
         `expected codemode series rejection for ${String(bad)}`,
       ).toBe(false);
+      if (!cmRes.success) {
+        expect(
+          cmRes.error.issues.map((i) => i.message).join("; "),
+        ).not.toContain("received symbol");
+      }
+    }
+
+    // Code Mode snake_case & dotted-derivation conflicting aliases reject; equivalent aliases deduplicate
+    const codeModeConflicts: Array<[z.ZodType, Record<string, unknown>]> = [
+      [
+        CreateRtreeTableCodeModeValidationSchema,
+        { tableName: "rt_a", table_name: "rt_b" },
+      ],
+      [
+        CreateRtreeTableCodeModeValidationSchema,
+        { tableName: "rt_a", idColumn: "pk1", id_column: "pk2" },
+      ],
+      [
+        CreateRtreeTableCodeModeValidationSchema,
+        { tableName: "rt_a", dimensions: 3, dims: "4" },
+      ],
+      [
+        CreateRtreeTableCodeModeValidationSchema,
+        { idColumn: '"temp"."derived_rt"."spatial_id"', col: "other_col" },
+      ],
+      [
+        CreateRtreeTableCodeModeValidationSchema,
+        {
+          idColumn: '"temp"."derived_rt"."spatial_id"',
+          schema: "temp",
+          db: "main",
+        },
+      ],
+      [
+        CreateSeriesTableCodeModeValidationSchema,
+        { tableName: "ser_a", table_name: "ser_b", start: 1, stop: 5 },
+      ],
+      [
+        CreateSeriesTableCodeModeValidationSchema,
+        { tableName: "ser_a", start: "1", from: "2", stop: 5 },
+      ],
+      [
+        CreateSeriesTableCodeModeValidationSchema,
+        { tableName: "ser_a", start: 1, stop: 5, step: 2, step_size: "3" },
+      ],
+      [
+        CreateSeriesTableCodeModeValidationSchema,
+        { tableName: "ser_a", start: 1, stop: 5, columnName: "a", col_name: "b" },
+      ],
+    ];
+    for (const [schema, payload] of codeModeConflicts) {
+      const res = schema.safeParse(payload);
+      expect(res.success).toBe(false);
+    }
+
+    // Equivalent aliases deduplicate cleanly in Direct MCP and Code Mode
+    expect(
+      CreateRtreeTableValidationSchema.parse({
+        tableName: "rt_eq",
+        table: "  rt_eq  ",
+        schema: "temp",
+        db: " temp ",
+        dimensions: 3,
+        dims: 3,
+        idColumn: "pk_eq",
+        id: " pk_eq ",
+      }),
+    ).toEqual({
+      tableName: "rt_eq",
+      schema: "temp",
+      dimensions: 3,
+      idColumn: "pk_eq",
+    });
+    expect(
+      CreateSeriesTableValidationSchema.parse({
+        tableName: "ser_eq",
+        table: " ser_eq ",
+        schema: "temp",
+        alias: " temp ",
+        start: -0,
+        from: 0,
+        stop: 4,
+        to: 4,
+        step: 2,
+        increment: 2,
+        columnName: "v",
+        col: " v ",
+      }),
+    ).toEqual({
+      tableName: "ser_eq",
+      schema: "temp",
+      start: 0,
+      stop: 4,
+      step: 2,
+      columnName: "v",
+    });
+    expect(
+      CreateRtreeTableCodeModeValidationSchema.parse({
+        tableName: ["rt_cm_eq"],
+        table: "rt_cm_eq",
+        dimensions: 3,
+        dims: "3",
+        idColumn: ["pk"],
+        id_column: "pk",
+      }),
+    ).toMatchObject({
+      tableName: "rt_cm_eq",
+      dimensions: 3,
+      idColumn: "pk",
+    });
+    expect(
+      CreateRtreeTableCodeModeValidationSchema.parse({
+        idColumn: '"temp"."derived_eq"."pk"',
+        col: "pk",
+      }),
+    ).toMatchObject({
+      schema: "temp",
+      tableName: "derived_eq",
+      idColumn: "pk",
+    });
+    expect(
+      CreateSeriesTableCodeModeValidationSchema.parse({
+        tableName: "ser_cm_eq",
+        start: "1",
+        from: 1n,
+        stop: [4],
+        to: "4",
+        step: 2,
+        step_size: "2",
+        columnName: ["n"],
+        column_name: "n",
+      }),
+    ).toMatchObject({
+      tableName: "ser_cm_eq",
+      start: 1,
+      stop: 4,
+      step: 2,
+      columnName: "n",
+    });
+
+    // Field-level schemas also reject Symbol/function/object without "received symbol" leaks
+    for (const fieldSchema of [
+      OptionalRtreeDimensions,
+      RtreeDimensionsField,
+      OptionalSeriesInt,
+      RequiredSeriesInt,
+      OptionalNonZeroStepField,
+      SeriesStepField,
+      rtreeSeriesTableNameField,
+      rtreeSeriesSchemaField,
+      rtreeSeriesColumnField,
+    ]) {
+      for (const badVal of [Symbol("bad_field"), () => "bad", { nested: 1 }]) {
+        const res = fieldSchema.safeParse(badVal);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toContain("received symbol");
+        }
+      }
     }
   });
 });
@@ -1360,6 +1571,22 @@ describe("Admin Part 10 McpServer + InMemoryTransport (Native & WASM)", () => {
         "sqlite_create_series_table",
         { col: "temp.derived_ser.seq_num", start: 1, stop: 3 },
       ],
+      [
+        "sqlite_create_rtree_table",
+        { tableName: "rt_conflict_wire", table: "rt_other_wire", schema: "temp" },
+      ],
+      [
+        "sqlite_create_rtree_table",
+        { tableName: "rt_dim_conflict", dimensions: 2, dims: 3, schema: "temp" },
+      ],
+      [
+        "sqlite_create_series_table",
+        { tableName: "ser_from_conflict", start: 1, from: 2, stop: 4, schema: "temp" },
+      ],
+      [
+        "sqlite_create_series_table",
+        { tableName: "ser_step_conflict", start: 1, stop: 4, step: 2, increment: 3, schema: "temp" },
+      ],
     ];
     for (const client of [nativeClient, wasmClient]) {
       for (const [toolName, args] of directWireRejects) {
@@ -1367,8 +1594,96 @@ describe("Admin Part 10 McpServer + InMemoryTransport (Native & WASM)", () => {
         expect(res.data["success"]).toBe(false);
         expect(res.data["code"]).toBe("VALIDATION_ERROR");
         expect(res.data["category"]).toBe("validation");
+        expect(String(res.data["error"])).not.toContain("received symbol");
       }
     }
+
+    // Matching equivalent aliases succeed over MCP wire across Native & WASM (graceful fallback on WASM R-Tree)
+    const wireEqRtNative = await callToolJson(
+      nativeClient,
+      "sqlite_create_rtree_table",
+      {
+        tableName: "rt_wire_eq",
+        table: "  rt_wire_eq  ",
+        dimensions: 3,
+        dims: 3,
+        idColumn: "pk_wire",
+        id: " pk_wire ",
+        schema: "temp",
+      },
+    );
+    expect(wireEqRtNative.data["success"]).toBe(true);
+    expect(wireEqRtNative.data["columns"]).toEqual([
+      "pk_wire",
+      "minX",
+      "maxX",
+      "minY",
+      "maxY",
+      "minZ",
+      "maxZ",
+    ]);
+
+    const wireEqRtWasm = await callToolJson(
+      wasmClient,
+      "sqlite_create_rtree_table",
+      {
+        tableName: "rt_wire_eq",
+        table: "  rt_wire_eq  ",
+        dimensions: 3,
+        dims: 3,
+        idColumn: "pk_wire",
+        id: " pk_wire ",
+        schema: "temp",
+      },
+    );
+    expect(wireEqRtWasm.data["success"]).toBe(false);
+    expect(wireEqRtWasm.data["code"]).toBe("EXTENSION_MISSING");
+
+    for (const client of [nativeClient, wasmClient]) {
+      const wireEqSer = await callToolJson(
+        client,
+        "sqlite_create_series_table",
+        {
+          tableName: "ser_wire_eq",
+          table: " ser_wire_eq ",
+          start: -0,
+          from: 0,
+          stop: 4,
+          to: 4,
+          step: 2,
+          increment: 2,
+          columnName: "v",
+          col: " v ",
+          schema: "temp",
+        },
+      );
+      expect(wireEqSer.data["success"]).toBe(true);
+      expect(wireEqSer.data["rowCount"]).toBe(3);
+    }
+
+    // Code Mode positional + conflicting trailing alias rejects cleanly
+    const cmPosConflictRt: unknown = await api.admin.createRtreeTable(
+      "rt_cm_pos_conflict",
+      2,
+      { dims: 3, schema: "temp" },
+    );
+    expect(isRecord(cmPosConflictRt) && cmPosConflictRt["success"]).toBe(false);
+    expect(isRecord(cmPosConflictRt) && cmPosConflictRt["code"]).toBe(
+      "VALIDATION_ERROR",
+    );
+
+    const cmPosConflictSer: unknown = await api.admin.createSeriesTable(
+      "ser_cm_pos_conflict",
+      1,
+      5,
+      { from: 2, schema: "temp" },
+    );
+    expect(isRecord(cmPosConflictSer) && cmPosConflictSer["success"]).toBe(
+      false,
+    );
+    expect(isRecord(cmPosConflictSer) && cmPosConflictSer["code"]).toBe(
+      "VALIDATION_ERROR",
+    );
 
     // Direct MCP treats outer-quoted "temp.lit_oq_rt" literally instead of splitting
     const directLiteralOq = await callToolJson(
@@ -1381,11 +1696,19 @@ describe("Admin Part 10 McpServer + InMemoryTransport (Native & WASM)", () => {
       'CREATE VIRTUAL TABLE "temp.lit_oq_rt" USING rtree("id", minX, maxX, minY, maxY)',
     );
 
-    // Direct handler hygiene: null and undefined without _params ?? {} fallback
+    // Direct handler hygiene: null, undefined, Symbol, function, bigint, and non-plain objects without "received symbol"
     const rtTool = createRtreeTableTool(nativeAdapter);
     const serTool = createSeriesTableTool(nativeAdapter);
     const directCtx = { timestamp: new Date(), requestId: "part10-hygiene" };
-    for (const badRoot of [null, undefined, new Date(), new CustomBox()]) {
+    for (const badRoot of [
+      null,
+      undefined,
+      Symbol("bad_handler"),
+      () => "bad",
+      123n,
+      new Date(),
+      new CustomBox(),
+    ]) {
       for (const tool of [rtTool, serTool]) {
         const res = (await tool.handler(badRoot, directCtx)) as Record<
           string,
@@ -1395,6 +1718,7 @@ describe("Admin Part 10 McpServer + InMemoryTransport (Native & WASM)", () => {
         expect(res["code"]).toBe("VALIDATION_ERROR");
         expect(res["category"]).toBe("validation");
         expect(res["recoverable"]).toBe(false);
+        expect(String(res["error"])).not.toContain("received symbol");
       }
     }
   });

@@ -11,7 +11,18 @@
  */
 
 import { z } from "zod";
-import { OptionalAdminString } from "../admin/backup-analyze-preprocess.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import {
+  INVALID_ADMIN_INPUT,
+  OptionalAdminString,
+} from "../admin/backup-analyze-preprocess.js";
+import { rejectConflictingPragmaAliases } from "../admin/pragma-preprocess.js";
+import {
+  RTREE_CONFLICT_GROUPS,
+  RTREE_DIRECT_CONFLICT_GROUPS,
+  SERIES_CONFLICT_GROUPS,
+  SERIES_DIRECT_CONFLICT_GROUPS,
+} from "./rtree-series-aliases.js";
 import {
   OptionalAdminRtreeDimensions,
   OptionalAdminSeriesInt,
@@ -144,22 +155,33 @@ export const CreateRtreeTableDirectPostPreprocessSchema = z
       .optional()
       .describe("Alias for idColumn"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, RTREE_DIRECT_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_create_rtree_table`. */
-export const CreateRtreeTableValidationSchema = z.preprocess(
+export const CreateRtreeTableValidationSchema = buildValidatedPreprocessSchema(
   preprocessCreateRtreeDirectInput,
+  INVALID_ADMIN_INPUT,
   CreateRtreeTableDirectPostPreprocessSchema,
+  "Invalid R-Tree parameters: expected a plain object with valid parameter values",
 );
 
 export const CreateRtreeTablePostPreprocessSchema = z
   .object({
     tableName: rtreeSeriesTableNameField.describe("Name for the R-Tree table"),
     table: rtreeSeriesTableNameField.optional().describe("Alias for tableName"),
+    table_name: rtreeSeriesTableNameField
+      .optional()
+      .describe("Alias for tableName"),
     tbl: rtreeSeriesTableNameField.optional().describe("Alias for tableName"),
     name: rtreeSeriesTableNameField.optional().describe("Alias for tableName"),
     vtable: rtreeSeriesTableNameField.optional().describe("Alias for tableName"),
     virtualTable: rtreeSeriesTableNameField
+      .optional()
+      .describe("Alias for tableName"),
+    virtual_table: rtreeSeriesTableNameField
       .optional()
       .describe("Alias for tableName"),
     target: rtreeSeriesTableNameField.optional().describe("Alias for tableName"),
@@ -172,27 +194,44 @@ export const CreateRtreeTablePostPreprocessSchema = z
     dimension: OptionalRtreeDimensions.describe("Alias for dimensions"),
     dim: OptionalRtreeDimensions.describe("Alias for dimensions"),
     idColumn: rtreeSeriesColumnField.default("id").describe("ID column name"),
+    id_column: rtreeSeriesColumnField
+      .optional()
+      .describe("Alias for idColumn"),
     idCol: rtreeSeriesColumnField.optional().describe("Alias for idColumn"),
+    id_col: rtreeSeriesColumnField.optional().describe("Alias for idColumn"),
     id: rtreeSeriesColumnField.optional().describe("Alias for idColumn"),
     pk: rtreeSeriesColumnField.optional().describe("Alias for idColumn"),
     primaryKey: rtreeSeriesColumnField
+      .optional()
+      .describe("Alias for idColumn"),
+    primary_key: rtreeSeriesColumnField
       .optional()
       .describe("Alias for idColumn"),
     column: rtreeSeriesColumnField.optional().describe("Alias for idColumn"),
     columnName: rtreeSeriesColumnField
       .optional()
       .describe("Alias for idColumn"),
+    column_name: rtreeSeriesColumnField
+      .optional()
+      .describe("Alias for idColumn"),
     col: rtreeSeriesColumnField.optional().describe("Alias for idColumn"),
     colName: rtreeSeriesColumnField.optional().describe("Alias for idColumn"),
+    col_name: rtreeSeriesColumnField.optional().describe("Alias for idColumn"),
     field: rtreeSeriesColumnField.optional().describe("Alias for idColumn"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, RTREE_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_create_rtree_table`. */
-export const CreateRtreeTableCodeModeValidationSchema = z.preprocess(
-  preprocessCreateRtreeInput,
-  CreateRtreeTablePostPreprocessSchema,
-);
+export const CreateRtreeTableCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessCreateRtreeInput,
+    INVALID_ADMIN_INPUT,
+    CreateRtreeTablePostPreprocessSchema,
+    "Invalid R-Tree parameters: expected a plain object or valid positional arguments",
+  );
 
 /**
  * Pure ZodObject registration schema for `sqlite_create_series_table` (`tools/list`).
@@ -310,22 +349,33 @@ export const CreateSeriesTableDirectPostPreprocessSchema = z
       .optional()
       .describe("Alias for columnName"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, SERIES_DIRECT_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_create_series_table`. */
-export const CreateSeriesTableValidationSchema = z.preprocess(
+export const CreateSeriesTableValidationSchema = buildValidatedPreprocessSchema(
   preprocessCreateSeriesDirectInput,
+  INVALID_ADMIN_INPUT,
   CreateSeriesTableDirectPostPreprocessSchema,
+  "Invalid series parameters: expected a plain object with valid parameter values",
 );
 
 export const CreateSeriesTablePostPreprocessSchema = z
   .object({
     tableName: rtreeSeriesTableNameField.describe("Name for the series table"),
     table: rtreeSeriesTableNameField.optional().describe("Alias for tableName"),
+    table_name: rtreeSeriesTableNameField
+      .optional()
+      .describe("Alias for tableName"),
     tbl: rtreeSeriesTableNameField.optional().describe("Alias for tableName"),
     name: rtreeSeriesTableNameField.optional().describe("Alias for tableName"),
     vtable: rtreeSeriesTableNameField.optional().describe("Alias for tableName"),
     virtualTable: rtreeSeriesTableNameField
+      .optional()
+      .describe("Alias for tableName"),
+    virtual_table: rtreeSeriesTableNameField
       .optional()
       .describe("Alias for tableName"),
     target: rtreeSeriesTableNameField.optional().describe("Alias for tableName"),
@@ -342,28 +392,48 @@ export const CreateSeriesTablePostPreprocessSchema = z
     increment: OptionalNonZeroStepField.describe("Alias for step"),
     by: OptionalNonZeroStepField.describe("Alias for step"),
     stepSize: OptionalNonZeroStepField.describe("Alias for step"),
+    step_size: OptionalNonZeroStepField.describe("Alias for step"),
     columnName: rtreeSeriesColumnField.default("value").describe("Column name"),
+    column_name: rtreeSeriesColumnField
+      .optional()
+      .describe("Alias for columnName"),
     column: rtreeSeriesColumnField.optional().describe("Alias for columnName"),
     col: rtreeSeriesColumnField.optional().describe("Alias for columnName"),
     colName: rtreeSeriesColumnField.optional().describe("Alias for columnName"),
+    col_name: rtreeSeriesColumnField
+      .optional()
+      .describe("Alias for columnName"),
     field: rtreeSeriesColumnField.optional().describe("Alias for columnName"),
     idColumn: rtreeSeriesColumnField
       .optional()
       .describe("Alias for columnName"),
+    id_column: rtreeSeriesColumnField
+      .optional()
+      .describe("Alias for columnName"),
     idCol: rtreeSeriesColumnField.optional().describe("Alias for columnName"),
+    id_col: rtreeSeriesColumnField.optional().describe("Alias for columnName"),
     id: rtreeSeriesColumnField.optional().describe("Alias for columnName"),
     pk: rtreeSeriesColumnField.optional().describe("Alias for columnName"),
     primaryKey: rtreeSeriesColumnField
       .optional()
       .describe("Alias for columnName"),
+    primary_key: rtreeSeriesColumnField
+      .optional()
+      .describe("Alias for columnName"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, SERIES_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_create_series_table`. */
-export const CreateSeriesTableCodeModeValidationSchema = z.preprocess(
-  preprocessCreateSeriesInput,
-  CreateSeriesTablePostPreprocessSchema,
-);
+export const CreateSeriesTableCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessCreateSeriesInput,
+    INVALID_ADMIN_INPUT,
+    CreateSeriesTablePostPreprocessSchema,
+    "Invalid series parameters: expected a plain object or valid positional arguments",
+  );
 
 export type CreateRtreeTableInput = z.infer<
   typeof CreateRtreeTableValidationSchema

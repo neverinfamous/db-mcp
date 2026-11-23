@@ -1,4 +1,5 @@
 import { ADMIN_SCH_KEYS } from "../admin/backup-analyze-preprocess.js";
+import type { PragmaAliasConflictGroup } from "../admin/pragma-preprocess.js";
 
 export const RTREE_TABLE_ALIAS_KEYS = [
   "table",
@@ -156,3 +157,158 @@ export const SERIES_SNAKE_ALIASES = [
   "id_col",
   "primary_key",
 ] as const;
+
+const DIRECT_SCH_ALIASES = ["database", "db", "alias"] as const;
+
+const DIRECT_TBL_ALIASES = [
+  "table",
+  "tbl",
+  "name",
+  "vtable",
+  "virtualTable",
+  "target",
+] as const;
+
+const DIRECT_RTREE_ID_COL_ALIASES = [
+  "idCol",
+  "id",
+  "pk",
+  "primaryKey",
+  "column",
+  "columnName",
+  "col",
+  "colName",
+  "field",
+] as const;
+
+const DIRECT_SERIES_STEP_ALIASES = ["increment", "by", "stepSize"] as const;
+
+const DIRECT_SERIES_COL_ALIASES = [
+  "column",
+  "col",
+  "colName",
+  "field",
+  "idColumn",
+  "idCol",
+  "id",
+  "pk",
+  "primaryKey",
+] as const;
+
+/** Conflict-detection groups for Direct MCP `sqlite_create_rtree_table` aliases. */
+export const RTREE_DIRECT_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "tableName",
+      aliasKeys: DIRECT_TBL_ALIASES,
+      label: "tableName",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: DIRECT_SCH_ALIASES,
+      label: "schema",
+    },
+    {
+      canonicalKey: "dimensions",
+      aliasKeys: RTREE_DIM_ALIAS_KEYS,
+      label: "dimensions",
+    },
+    {
+      canonicalKey: "idColumn",
+      aliasKeys: DIRECT_RTREE_ID_COL_ALIASES,
+      label: "idColumn",
+    },
+  ];
+
+/** Conflict-detection groups for Code Mode `sqlite_create_rtree_table` aliases. */
+export const RTREE_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
+  {
+    canonicalKey: "tableName",
+    aliasKeys: RTREE_TABLE_ALIAS_KEYS,
+    label: "tableName",
+  },
+  {
+    canonicalKey: "schema",
+    aliasKeys: DIRECT_SCH_ALIASES,
+    label: "schema",
+  },
+  {
+    canonicalKey: "dimensions",
+    aliasKeys: RTREE_DIM_ALIAS_KEYS,
+    label: "dimensions",
+  },
+  {
+    canonicalKey: "idColumn",
+    aliasKeys: RTREE_ID_COL_ALIAS_KEYS,
+    label: "idColumn",
+  },
+];
+
+/** Conflict-detection groups for Direct MCP `sqlite_create_series_table` aliases. */
+export const SERIES_DIRECT_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "tableName",
+      aliasKeys: DIRECT_TBL_ALIASES,
+      label: "tableName",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: DIRECT_SCH_ALIASES,
+      label: "schema",
+    },
+    {
+      canonicalKey: "start",
+      aliasKeys: ["from"],
+      label: "start",
+    },
+    {
+      canonicalKey: "stop",
+      aliasKeys: ["to", "end"],
+      label: "stop",
+    },
+    {
+      canonicalKey: "step",
+      aliasKeys: DIRECT_SERIES_STEP_ALIASES,
+      label: "step",
+    },
+    {
+      canonicalKey: "columnName",
+      aliasKeys: DIRECT_SERIES_COL_ALIASES,
+      label: "columnName",
+    },
+  ];
+
+/** Conflict-detection groups for Code Mode `sqlite_create_series_table` aliases. */
+export const SERIES_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
+  {
+    canonicalKey: "tableName",
+    aliasKeys: RTREE_TABLE_ALIAS_KEYS,
+    label: "tableName",
+  },
+  {
+    canonicalKey: "schema",
+    aliasKeys: DIRECT_SCH_ALIASES,
+    label: "schema",
+  },
+  {
+    canonicalKey: "start",
+    aliasKeys: ["from"],
+    label: "start",
+  },
+  {
+    canonicalKey: "stop",
+    aliasKeys: ["to", "end"],
+    label: "stop",
+  },
+  {
+    canonicalKey: "step",
+    aliasKeys: SERIES_STEP_ALIAS_KEYS,
+    label: "step",
+  },
+  {
+    canonicalKey: "columnName",
+    aliasKeys: SERIES_COL_ALIAS_KEYS,
+    label: "columnName",
+  },
+];
