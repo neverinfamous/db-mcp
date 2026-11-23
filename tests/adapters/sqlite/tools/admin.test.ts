@@ -1970,9 +1970,9 @@ describe("Admin Tools", () => {
           schema: "from_schema_fallback",
         },
         cmCtx as never,
-      )) as { success: boolean; alias?: string };
-      expect(attQuotedEmptyPrimary.success).toBe(true);
-      expect(attQuotedEmptyPrimary.alias).toBe("from_schema_fallback");
+      )) as { success: boolean; code?: string };
+      expect(attQuotedEmptyPrimary.success).toBe(false);
+      expect(attQuotedEmptyPrimary.code).toBe("VALIDATION_ERROR");
 
       const detQuotedEmptyPrimary = (await detachTool?.handler(
         {
@@ -1980,9 +1980,9 @@ describe("Admin Tools", () => {
           schema: "from_schema_fallback",
         },
         cmCtx as never,
-      )) as { success: boolean; alias?: string };
-      expect(detQuotedEmptyPrimary.success).toBe(true);
-      expect(detQuotedEmptyPrimary.alias).toBe("from_schema_fallback");
+      )) as { success: boolean; code?: string };
+      expect(detQuotedEmptyPrimary.success).toBe(false);
+      expect(detQuotedEmptyPrimary.code).toBe("VALIDATION_ERROR");
 
       const api = createSqliteApi(adapter.getToolDefinitions(), {
         timestamp: new Date(),

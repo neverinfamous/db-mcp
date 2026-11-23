@@ -63,6 +63,12 @@ import {
   normalizeAdminDropVirtualTableSingleArg,
   normalizeAdminVirtualTableInfoSingleArg,
 } from "./vtable-info-drop-helpers.js";
+import {
+  isAdminAttachMethod,
+  isAdminDetachMethod,
+  normalizeAdminAttachSingleArg,
+  normalizeAdminDetachSingleArg,
+} from "./attach-detach-helpers.js";
 
 /**
  * Dispatch dedicated admin methods that bypass generic single-arg container
@@ -177,6 +183,18 @@ export function tryNormalizeAdminSingleArg(
     return {
       handled: true,
       value: normalizeAdminCreateSeriesSingleArg(arg),
+    };
+  }
+  if (isAdminAttachMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminAttachSingleArg(arg),
+    };
+  }
+  if (isAdminDetachMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminDetachSingleArg(arg),
     };
   }
   return { handled: false };

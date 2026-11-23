@@ -8,113 +8,75 @@
  */
 
 import { z } from "zod";
-import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
-import { resolveAliasesMoved } from "../../types.js";
 import {
   hasDirtyAdminValue,
+  hasForbiddenAdminOwnKeys,
   isDisallowedAdminPrimitive,
 } from "./admin-input-guards.js";
 import {
+  moveCodeModeAliases,
+  omitNullishKnownAdminKeys,
+} from "./backup-analyze-conflict-helpers.js";
+import {
   copySafePlainRecord,
-  extractSafeMapRecord,
   INVALID_ADMIN_INPUT,
   isMapValue,
-  isNonBlankAdminVal,
   isSetValue,
   isUnknownArray,
-  stripNullAliasFields,
-  unwrapAdminPathQuotes,
   unwrapScalarFieldOrRejectObject,
 } from "./backup-analyze-preprocess.js";
+import {
+  ATTACH_ALIAS_MAP,
+  ATTACH_ALL_KNOWN_KEYS,
+  ATTACH_PATH_ALIASES,
+  ATTACH_SCHEMA_ALIASES,
+  defineSafeProp,
+  DETACH_ALIAS_MAP,
+  hasSparseArrayHole,
+  mergeAttachOptionRecords,
+  normalizeAttachAliasCandidate,
+  normalizeAttachObjectRecord,
+  normalizeAttachPathString,
+  resolveAttachPositionalsAndOptions,
+  resolveDetachPositionalsAndOptions,
+  stripUnquotedBlankAttachFields,
+} from "./attach-detach-container.js";
 
-export const ATTACH_PATH_ALIASES = [
-  "filePath",
-  "file_path",
-  "path",
-  "file",
-  "targetPath",
-  "target_path",
-  "sourcePath",
-  "source_path",
-] as const;
+export { ATTACH_PATH_ALIASES, ATTACH_SCHEMA_ALIASES };
 
-export const ATTACH_SCHEMA_ALIASES = [
-  "schema",
-  "database",
-  "db",
-  "name",
-  "target",
-] as const;
-
-const ATTACH_ALIAS_MAP: Record<string, string> = {
-  ...Object.fromEntries(ATTACH_PATH_ALIASES.map((k) => [k, "filepath"])),
-  ...Object.fromEntries(ATTACH_SCHEMA_ALIASES.map((k) => [k, "alias"])),
-};
-
-const DETACH_ALIAS_MAP: Record<string, string> = Object.fromEntries(
-  ATTACH_SCHEMA_ALIASES.map((k) => [k, "alias"]),
-);
-
-const normalizeAliasCandidate = (raw: string): string =>
-  unquoteIdentifier(String(unwrapAdminPathQuotes(raw)).trim()).trim();
-
-const isAttachPathLike = (s: string): boolean => {
-  const u = String(unwrapAdminPathQuotes(s));
-  return (
-    s.trim() === "" ||
-    u === "" ||
-    u.toLowerCase() === ":memory:" ||
-    /[\\/.:]/.test(s)
-  );
-};
-
-const hasResolvedAliasKey = (obj: Record<string, unknown>): boolean =>
-  ["alias", ...ATTACH_SCHEMA_ALIASES].some((k) => isNonBlankAdminVal(obj[k]));
+const FORBIDDEN_MAP_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const isSafeScalarOrContainer = (val: unknown): boolean =>
   typeof val !== "object" ||
   val === null ||
-  isUnknownArray(val) ||
-  isSetValue(val);
+  (isUnknownArray(val) &&
+    !hasExtraContainerProperties(val, true) &&
+    !hasForbiddenAdminOwnKeys(val) &&
+    !hasSparseArrayHole(val)) ||
+  (isSetValue(val) &&
+    !hasExtraContainerProperties(val, false) &&
+    !hasForbiddenAdminOwnKeys(val));
 
 const preprocessAttachPathField = (rawVal: unknown): unknown => {
+  if (isUnknownArray(rawVal) && rawVal.length === 1 && hasSparseArrayHole(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const val = unwrapScalarFieldOrRejectObject(rawVal, false);
-  if (val === INVALID_ADMIN_INPUT) {
+  if (
+    val === INVALID_ADMIN_INPUT ||
+    val === undefined ||
+    val === null ||
+    typeof val === "object"
+  ) {
     return INVALID_ADMIN_INPUT;
   }
-  if (typeof val === "object" && val !== null) {
-    return INVALID_ADMIN_INPUT;
-  }
-  if (typeof val === "string") {
-    if (val === "") {
-      return "";
-    }
-    const trimmed = val.trim();
-    if (trimmed === "") {
-      return " ";
-    }
-    const unquoted = String(unwrapAdminPathQuotes(trimmed));
-    if (
-      unquoted === "" &&
-      (trimmed === '""' || trimmed === "''" || trimmed === "``")
-    ) {
-      return "";
-    }
-    if (unquoted === "") {
-      return " ";
-    }
-    if (unquoted.toLowerCase() === ":memory:") {
-      return ":memory:";
-    }
-    return unquoted;
-  }
-  return val;
+  return typeof val === "string" ? normalizeAttachPathString(val) : val;
 };
 
 export const attachPathFieldSchema = buildValidatedPreprocessSchema(
@@ -132,14 +94,19 @@ export const attachPathFieldSchema = buildValidatedPreprocessSchema(
 );
 
 const preprocessAttachedAliasField = (rawVal: unknown): unknown => {
+  if (isUnknownArray(rawVal) && rawVal.length === 1 && hasSparseArrayHole(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const val = unwrapScalarFieldOrRejectObject(rawVal, false);
-  if (val === INVALID_ADMIN_INPUT) {
+  if (
+    val === INVALID_ADMIN_INPUT ||
+    val === undefined ||
+    val === null ||
+    typeof val === "object"
+  ) {
     return INVALID_ADMIN_INPUT;
   }
-  if (typeof val === "object" && val !== null) {
-    return INVALID_ADMIN_INPUT;
-  }
-  return typeof val === "string" ? normalizeAliasCandidate(val) : val;
+  return typeof val === "string" ? normalizeAttachAliasCandidate(val) : val;
 };
 
 export const attachedAliasFieldSchema = buildValidatedPreprocessSchema(
@@ -156,70 +123,41 @@ export const attachedAliasFieldSchema = buildValidatedPreprocessSchema(
   "Invalid alias: expected a non-empty string",
 );
 
-const normalizeQuotedEmptyAlias = (
-  val: Record<string, unknown>,
-): Record<string, unknown> => {
-  const copy: Record<string, unknown> = { ...val };
-  if (
-    typeof copy["alias"] === "string" &&
-    !isNonBlankAdminVal(copy["alias"]) &&
-    ATTACH_SCHEMA_ALIASES.some((k) => isNonBlankAdminVal(copy[k]))
-  ) {
-    copy["alias"] = "";
-  }
-  const fp = copy["filepath"];
-  if (
-    typeof fp === "string" &&
-    fp.length > 0 &&
-    String(unwrapAdminPathQuotes(fp)).length === 0 &&
-    !['""', "''", "``"].includes(fp.trim()) &&
-    ATTACH_PATH_ALIASES.some((k) => {
-      const aliasVal = copy[k];
-      return (
-        typeof aliasVal === "string" &&
-        (aliasVal === "" ||
-          String(unwrapAdminPathQuotes(aliasVal)).length > 0 ||
-          ['""', "''", "``"].includes(aliasVal.trim()))
-      );
-    })
-  ) {
-    Reflect.deleteProperty(copy, "filepath");
-  }
-  return copy;
-};
-
-const extractCleanContainerItems = (
-  rawVal: unknown,
-): unknown[] | symbol | undefined => {
-  if (!isUnknownArray(rawVal) && !isSetValue(rawVal)) {
-    return undefined;
-  }
-  if (hasExtraContainerProperties(rawVal, isUnknownArray(rawVal))) {
+const cloneSafeMapRecord = (
+  mapVal: object & Iterable<[unknown, unknown]>,
+): Record<string, unknown> | symbol => {
+  if (hasExtraContainerProperties(mapVal, false) || hasForbiddenAdminOwnKeys(mapVal)) {
     return INVALID_ADMIN_INPUT;
   }
-  const rawList = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
-  return rawList.some((x) => x !== null && x !== undefined)
-    ? rawList.filter((x) => x !== null && x !== undefined)
-    : rawList;
+  const copy: Record<string, unknown> = {};
+  for (const [k, v] of mapVal) {
+    if (typeof k !== "string" || FORBIDDEN_MAP_KEYS.has(k)) {
+      return INVALID_ADMIN_INPUT;
+    }
+    defineSafeProp(copy, k, v);
+  }
+  return normalizeAttachObjectRecord(copy);
 };
 
-const resolveTwoStringTuple = (
-  first: string,
-  second: string,
-  safeThird: Record<string, unknown> | undefined,
-  isAttach: boolean,
-): Record<string, unknown> => {
-  const c0 = normalizeAliasCandidate(first);
-  if (isAttach) {
-    if (/^[a-zA-Z_]\w*$/.test(c0) && isAttachPathLike(second)) {
-      return { alias: first, filepath: second, ...(safeThird ?? {}) };
-    }
-    return { filepath: first, alias: second, ...(safeThird ?? {}) };
+const extractStrictContainerItems = (
+  rawVal: unknown,
+): unknown[] | symbol | undefined => {
+  const isArr = isUnknownArray(rawVal);
+  if (!isArr && !isSetValue(rawVal)) {
+    return undefined;
   }
-  const c1 = normalizeAliasCandidate(second);
-  const chosen =
-    !/^[a-zA-Z_]\w*$/.test(c0) && /^[a-zA-Z_]\w*$/.test(c1) ? second : first;
-  return { alias: chosen, ...(safeThird ?? {}) };
+  if (
+    hasExtraContainerProperties(rawVal, isArr) ||
+    hasForbiddenAdminOwnKeys(rawVal) ||
+    (isArr && hasSparseArrayHole(rawVal))
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
+  const rawList = isArr ? rawVal : Array.from(rawVal);
+  if (rawList.some((x) => x === null || x === undefined)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  return rawList;
 };
 
 const unwrapAttachDetachContainer = (
@@ -227,12 +165,9 @@ const unwrapAttachDetachContainer = (
   isAttach: boolean,
 ): unknown => {
   if (isMapValue(rawVal)) {
-    if (hasExtraContainerProperties(rawVal, false)) {
-      return INVALID_ADMIN_INPUT;
-    }
-    return extractSafeMapRecord(rawVal);
+    return cloneSafeMapRecord(rawVal);
   }
-  const listVal = extractCleanContainerItems(rawVal);
+  const listVal = extractStrictContainerItems(rawVal);
   if (typeof listVal === "symbol") {
     return listVal;
   }
@@ -240,7 +175,8 @@ const unwrapAttachDetachContainer = (
     if (!isPlainZeroArgObject(rawVal)) {
       return INVALID_ADMIN_INPUT;
     }
-    return copySafePlainRecord(rawVal);
+    const cloned = copySafePlainRecord(rawVal);
+    return typeof cloned === "symbol" ? cloned : normalizeAttachObjectRecord(cloned);
   }
   if (listVal.length === 0) {
     return {};
@@ -248,77 +184,35 @@ const unwrapAttachDetachContainer = (
   if (listVal.length === 1) {
     const first = listVal[0];
     if (isPlainZeroArgObject(first)) {
-      return copySafePlainRecord(first);
+      const cloned = copySafePlainRecord(first);
+      return typeof cloned === "symbol" ? cloned : normalizeAttachObjectRecord(cloned);
     }
     if (!isSafeScalarOrContainer(first)) {
       return INVALID_ADMIN_INPUT;
     }
     return isAttach ? { filepath: first } : { alias: first };
   }
-  if (listVal.length !== 2 && listVal.length !== 3) {
+  const records: Record<string, unknown>[] = [];
+  const positionals: unknown[] = [];
+  for (const item of listVal) {
+    if (isPlainZeroArgObject(item)) {
+      const cloned = copySafePlainRecord(item);
+      if (typeof cloned === "symbol") return cloned;
+      records.push(cloned);
+    } else if (isSafeScalarOrContainer(item)) {
+      positionals.push(item);
+    } else {
+      return INVALID_ADMIN_INPUT;
+    }
+  }
+  const merged = mergeAttachOptionRecords(records, true);
+  if (!merged.ok) {
     return INVALID_ADMIN_INPUT;
   }
-  let safeThird: Record<string, unknown> | undefined;
-  if (listVal.length === 3) {
-    if (
-      typeof listVal[0] !== "string" ||
-      typeof listVal[1] !== "string" ||
-      !isPlainZeroArgObject(listVal[2])
-    ) {
-      return INVALID_ADMIN_INPUT;
-    }
-    const clonedThird = copySafePlainRecord(listVal[2]);
-    if (typeof clonedThird === "symbol") {
-      return clonedThird;
-    }
-    safeThird = clonedThird;
-  }
-  const [first, second] = listVal;
-  if (typeof first === "string" && typeof second === "string") {
-    return resolveTwoStringTuple(first, second, safeThird, isAttach);
-  }
-  if (isPlainZeroArgObject(first)) {
-    const safeFirst = copySafePlainRecord(first);
-    if (typeof safeFirst === "symbol") {
-      return safeFirst;
-    }
-    if (!isSafeScalarOrContainer(second)) {
-      return INVALID_ADMIN_INPUT;
-    }
-    const hasAlias = hasResolvedAliasKey(safeFirst);
-    if (isAttach) {
-      return hasAlias
-        ? { ...safeFirst, filepath: second }
-        : { ...safeFirst, alias: second };
-    }
-    return {
-      ...safeFirst,
-      ...(typeof second === "string" && !hasAlias ? { alias: second } : {}),
-    };
-  }
-  if (isPlainZeroArgObject(second)) {
-    const safeSecond = copySafePlainRecord(second);
-    if (typeof safeSecond === "symbol") {
-      return safeSecond;
-    }
-    if (!isSafeScalarOrContainer(first)) {
-      return INVALID_ADMIN_INPUT;
-    }
-    if (isAttach) {
-      if (typeof first === "string") {
-        const c0 = normalizeAliasCandidate(first);
-        if (/^[a-zA-Z_]\w*$/.test(c0) && !hasResolvedAliasKey(safeSecond)) {
-          return { alias: first, ...safeSecond };
-        }
-      }
-      return { filepath: first, ...safeSecond };
-    }
-    return { alias: first, ...safeSecond };
-  }
-  if (!isSafeScalarOrContainer(first) || !isSafeScalarOrContainer(second)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  return isAttach ? { filepath: first, alias: second } : { alias: first };
+  const resolved = isAttach
+    ? resolveAttachPositionalsAndOptions(positionals, merged.record)
+    : resolveDetachPositionalsAndOptions(positionals, merged.record);
+  return resolved.ok ? resolved.record : INVALID_ADMIN_INPUT;
 };
 
 /** Collapse equivalent Code Mode container/quoted/case-normalized aliases onto canonical keys. */
@@ -387,15 +281,13 @@ export const preprocessAttachDatabaseInput = (rawVal: unknown): unknown => {
   if (!isRecord(candidate)) {
     return candidate;
   }
-  const resolved = stripNullAliasFields(
-    resolveAliasesMoved(normalizeQuotedEmptyAlias(candidate), ATTACH_ALIAS_MAP),
-    [...ATTACH_PATH_ALIASES],
-    "filepath",
-  );
-  return deduplicateCodeModeAttachAliases(
-    stripNullAliasFields(resolved, [...ATTACH_SCHEMA_ALIASES], "alias"),
-    true,
-  );
+  const withoutNulls = omitNullishKnownAdminKeys(candidate, ATTACH_ALL_KNOWN_KEYS);
+  const withoutBlanks = stripUnquotedBlankAttachFields(withoutNulls, true);
+  if (!isRecord(withoutBlanks)) {
+    return withoutBlanks;
+  }
+  const moved = moveCodeModeAliases(withoutBlanks, ATTACH_ALIAS_MAP);
+  return deduplicateCodeModeAttachAliases(moved, true);
 };
 
 /** Normalize containers, nullish fields, quotes, and aliases for `sqlite_detach_database`. */
@@ -413,15 +305,16 @@ export const preprocessDetachDatabaseInput = (rawVal: unknown): unknown => {
   if (!isRecord(candidate)) {
     return candidate;
   }
-  const resolved = stripNullAliasFields(
-    resolveAliasesMoved(normalizeQuotedEmptyAlias(candidate), DETACH_ALIAS_MAP),
-    [...ATTACH_SCHEMA_ALIASES],
-    "alias",
-  );
-  if (!isRecord(resolved)) {
-    return resolved;
+  const withoutNulls = omitNullishKnownAdminKeys(candidate, ATTACH_ALL_KNOWN_KEYS);
+  const withoutBlanks = stripUnquotedBlankAttachFields(withoutNulls, false);
+  if (!isRecord(withoutBlanks)) {
+    return withoutBlanks;
   }
-  const copy: Record<string, unknown> = { ...resolved };
+  const moved = moveCodeModeAliases(withoutBlanks, DETACH_ALIAS_MAP);
+  if (!isRecord(moved)) {
+    return moved;
+  }
+  const copy: Record<string, unknown> = { ...moved };
   for (const k of ["filepath", ...ATTACH_PATH_ALIASES]) {
     if (
       copy["alias"] !== undefined ||

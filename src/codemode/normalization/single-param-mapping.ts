@@ -3,8 +3,11 @@
  */
 
 import { isRecord } from "../../utils/type-guards.js";
+import {
+  isAdminDetachMethod,
+  normalizeAdminDetachArgs,
+} from "./groups/admin/attach-detach-helpers.js";
 import { normalizeAdminBackupArgs } from "./groups/admin/backup-analyze-helpers.js";
-import { assertNoDetachPositionalOptionsConflict } from "./groups/admin/csv-attach-helpers.js";
 import {
   isAdminVerifyBackupMethod,
   normalizeAdminVerifyBackupArgs,
@@ -34,6 +37,9 @@ export function normalizeStringParamMapping(
   }
   if (isAdminVerifyBackupMethod(methodName, scopedKey)) {
     return normalizeAdminVerifyBackupArgs(args);
+  }
+  if (isAdminDetachMethod(methodName, scopedKey)) {
+    return normalizeAdminDetachArgs(args);
   }
   const result: Record<string, unknown> = { [paramMapping]: args[0] };
   if (
@@ -86,117 +92,6 @@ export function normalizeStringParamMapping(
       ) {
         result[paramMapping] = args[1];
       }
-    }
-  }
-  if (
-    (methodName === "detachDatabase" ||
-      scopedKey === "admin.detachDatabase" ||
-      methodName === "detach" ||
-      scopedKey === "admin.detach") &&
-    args.length >= 2
-  ) {
-    const dArgs = args.map((a): unknown => {
-      if (
-        a instanceof Set ||
-        Object.prototype.toString.call(a) === "[object Set]"
-      ) {
-        const setArr = Array.from(a as Iterable<unknown>);
-        return setArr.length === 1 ? setArr[0] : a;
-      }
-      if (Array.isArray(a) && a.length === 1) return (a as unknown[])[0];
-      if (
-        a instanceof Map ||
-        Object.prototype.toString.call(a) === "[object Map]"
-      ) {
-        return Object.fromEntries(a as Iterable<[PropertyKey, unknown]>);
-      }
-      return a;
-    });
-    const detachPathKeys = new Set([
-      "filepath",
-      "filePath",
-      "file_path",
-      "path",
-      "file",
-      "targetPath",
-      "target_path",
-      "sourcePath",
-      "source_path",
-    ]);
-    const aliasOptKeys = ["alias", "schema", "database", "db", "name", "target"];
-    const cleanStr = (s: string): string =>
-      s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
-    const isNonBlankAliasVal = (v: unknown): boolean =>
-      typeof v === "string" && cleanStr(v) !== "";
-    result[paramMapping] = dArgs[0];
-    if (dArgs[0] === undefined || dArgs[0] === null) {
-      const nextStr = dArgs
-        .slice(1)
-        .find(
-          (a): a is string => typeof a === "string" && isNonBlankAliasVal(a),
-        );
-      if (nextStr !== undefined) {
-        result[paramMapping] = nextStr;
-      } else if (typeof dArgs[1] === "string") {
-        result[paramMapping] = dArgs[1];
-      } else if (isRecord(dArgs[1])) {
-        Reflect.deleteProperty(result, paramMapping);
-      }
-    } else if (isRecord(dArgs[0])) {
-      const arg0 = dArgs[0];
-      const hasAliasKey = aliasOptKeys.some((k) => isNonBlankAliasVal(arg0[k]));
-      const hasValidSecondString = isNonBlankAliasVal(dArgs[1]);
-      Reflect.deleteProperty(result, paramMapping);
-      for (const [key, value] of Object.entries(arg0)) {
-        if ((hasAliasKey || hasValidSecondString) && detachPathKeys.has(key))
-          continue;
-        const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
-          letter.toUpperCase(),
-        );
-        if (value !== undefined) result[camelKey] = value;
-      }
-      if (!hasAliasKey && typeof dArgs[1] === "string")
-        result[paramMapping] = dArgs[1];
-      if (
-        hasAliasKey &&
-        typeof dArgs[1] === "string" &&
-        /^[a-zA-Z_]\w*$/.test(cleanStr(dArgs[1]))
-      ) {
-        assertNoDetachPositionalOptionsConflict(dArgs[1], arg0);
-      }
-    } else if (typeof dArgs[0] === "string" && isRecord(dArgs[1])) {
-      const hasAliasKey = aliasOptKeys.some((k) =>
-        isNonBlankAliasVal((dArgs[1] as Record<string, unknown>)[k]),
-      );
-      if (!/^[a-zA-Z_]\w*$/.test(cleanStr(dArgs[0])) && hasAliasKey) {
-        Reflect.deleteProperty(result, paramMapping);
-      }
-    } else if (typeof dArgs[0] === "string" && typeof dArgs[1] === "string") {
-      if (
-        !/^[a-zA-Z_]\w*$/.test(cleanStr(dArgs[0])) &&
-        /^[a-zA-Z_]\w*$/.test(cleanStr(dArgs[1]))
-      ) {
-        result[paramMapping] = dArgs[1];
-      }
-    }
-    const lastDArg = dArgs[dArgs.length - 1];
-    if (isRecord(lastDArg) && dArgs[0] !== lastDArg) {
-      assertNoDetachPositionalOptionsConflict(result[paramMapping], lastDArg);
-      for (const [key, value] of Object.entries(lastDArg)) {
-        const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
-          letter.toUpperCase(),
-        );
-        if (
-          camelKey !== paramMapping ||
-          result[paramMapping] === undefined ||
-          result[paramMapping] === null ||
-          (typeof result[paramMapping] === "string" &&
-            cleanStr(result[paramMapping]) === "")
-        ) {
-          result[camelKey] = value;
-        }
-      }
-      return result;
     }
   }
   if (

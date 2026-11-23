@@ -725,12 +725,12 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
       ),
     ).toEqual({ filepath: ":memory:", alias: "map_mem" });
     expect(
-      AttachDatabaseCodeModeValidationSchema.parse([
+      AttachDatabaseCodeModeValidationSchema.safeParse([
         "  '   ' ",
         null,
         { filePath: ":memory:", alias: "ws_fallback" },
-      ]),
-    ).toEqual({ filepath: ":memory:", alias: "ws_fallback" });
+      ]).success,
+    ).toBe(false);
     expect(
       AttachDatabaseCodeModeValidationSchema.parse({
         filepath: "   ",

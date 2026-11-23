@@ -35,7 +35,7 @@ const isBlankOrQuotedBlankStr = (v: unknown): boolean =>
 const CSV_ADMIN_METHODS = new Set([
   "analyzeCsvSchema", "analyzeCsv", "csvSchema", "createCsvTable", "createCsv", "csvTable",
   "listVirtualTables", "virtualTables", "vtables", "virtualTableInfo", "vtableInfo", "dropVirtualTable", "dropVtable",
-  "attachDatabase", "attach", "detachDatabase", "detach", "vacuumInto", "compact",
+  "vacuumInto", "compact",
   "dump", "sqlDump", "exportSql", "exportDump", "reindex", "wal", "indexHitRate", "hitRate",
   "detectQueryAnomalies", "anomalies", "detectAnomalies", "queryAnomalies", "statsDetectAnomalies",
   "detectBloatRisk", "bloatRisk", "bloat", "detectBloat", "statsDetectBloat",
@@ -322,41 +322,6 @@ export function normalizeSingleArg(
         }
         const sentRes = normalizeTextSentiment(arg, methodName, scopedKey, preserveFilter);
         if (sentRes !== undefined) return sentRes;
-      }
-      if (
-        Array.isArray(arg) &&
-        (methodName === "detachDatabase" ||
-          methodName === "detach" ||
-          scopedKey === "admin.detachDatabase" ||
-          scopedKey === "admin.detach")
-      ) {
-        if (arg.length === 0) return {};
-        const filtered = arg.some((a) => a !== null && a !== undefined)
-          ? arg.filter((a) => a !== null && a !== undefined)
-          : arg;
-        if (filtered.length === 1) {
-          return normalizeSingleArg(filtered[0], methodName, scopedKey, groupName, paramMapping, preserveFilter, isListTables, isListViews, isListVirtualTables);
-        }
-        if (
-          filtered.length >= 2 &&
-          typeof filtered[0] === "string" &&
-          typeof filtered[1] === "string"
-        ) {
-          const clean0 = filtered[0]
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim();
-          const clean1 = filtered[1]
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim();
-          return {
-            [paramMapping]:
-              !/^[a-zA-Z_]\w*$/.test(clean0) && /^[a-zA-Z_]\w*$/.test(clean1)
-                ? filtered[1]
-                : filtered[0],
-          };
-        }
       }
       if (
         Array.isArray(arg) &&
