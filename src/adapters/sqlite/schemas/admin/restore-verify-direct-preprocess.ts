@@ -108,6 +108,16 @@ function preprocessDirectPathRecord(
   stripBlankAliasesWhenCanonicalPopulated(cleaned, canonicalKey, aliasKeys);
   const resolved = resolveDocumentedAliasesMoved(cleaned, aliasMap);
   stripBlankAliasesWhenCanonicalPopulated(resolved, canonicalKey, aliasKeys);
+  const canon = resolved[canonicalKey];
+  if (typeof canon === "string" && canon.trim() !== "") {
+    const trimmedCanon = canon.trim();
+    for (const k of aliasKeys) {
+      const aliasVal = resolved[k];
+      if (typeof aliasVal === "string" && aliasVal.trim() === trimmedCanon) {
+        Reflect.deleteProperty(resolved, k);
+      }
+    }
+  }
   return resolved;
 }
 

@@ -28,6 +28,7 @@ import {
   isUnknownArray,
   stripBlankAliasGroups,
   stripNullAliasFields,
+  unwrapAdminPathQuotes,
   unwrapScalarFieldOrRejectObject,
 } from "./backup-analyze-preprocess.js";
 import { coerceOptimizeBoolean } from "./integrity-optimize-preprocess.js";
@@ -267,7 +268,45 @@ const normalizePathCandidate = (
   }
 
   const resolved = resolveAliasesMoved(withoutBlankAliases, aliasMap);
-  return stripNullAliasFields(resolved, pathAliases, primaryKey);
+  const cleaned = stripNullAliasFields(resolved, pathAliases, primaryKey);
+  if (isRecord(cleaned)) {
+    const canon = unwrapAdminPathQuotes(cleaned[primaryKey]);
+    if (typeof canon === "string" && canon.length > 0) {
+      for (const k of pathAliases) {
+        const aliasVal = unwrapAdminPathQuotes(cleaned[k]);
+        if (typeof aliasVal === "string" && aliasVal === canon) {
+          Reflect.deleteProperty(cleaned, k);
+        }
+      }
+    }
+  }
+  return cleaned;
+};
+
+/** Reject non-blank path aliases whose value differs from the resolved canonical path. */
+export const rejectConflictingPathAliases = (
+  data: unknown,
+  ctx: z.RefinementCtx,
+  canonicalKey: string,
+  aliasKeys: readonly string[],
+): void => {
+  if (!isRecord(data)) {
+    return;
+  }
+  const canonicalVal = data[canonicalKey];
+  if (typeof canonicalVal !== "string") {
+    return;
+  }
+  for (const alias of aliasKeys) {
+    const aliasVal = data[alias];
+    if (typeof aliasVal === "string" && aliasVal !== canonicalVal) {
+      ctx.addIssue({
+        code: "custom",
+        path: [alias],
+        message: `Conflicting ${alias} and ${canonicalKey} values: specify only one path or ensure aliases match`,
+      });
+    }
+  }
 };
 
 /** Preprocess handler input for `sqlite_restore`: unwrap containers, reject non-plain objects, resolve aliases. */

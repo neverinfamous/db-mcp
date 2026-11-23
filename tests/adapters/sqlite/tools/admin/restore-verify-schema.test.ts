@@ -297,6 +297,59 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
       allowTriggers: false,
     });
 
+    // Matching path aliases succeed; conflicting non-blank path aliases are rejected
+    expect(
+      RestoreValidationSchema.parse({
+        sourcePath: "  /tmp/bak.db  ",
+        backupPath: "/tmp/bak.db",
+      }),
+    ).toEqual({
+      sourcePath: "/tmp/bak.db",
+      allowTriggers: false,
+    });
+    expect(
+      VerifyBackupValidationSchema.parse({
+        backupPath: "  /tmp/bak.db  ",
+        sourcePath: "/tmp/bak.db",
+      }),
+    ).toEqual({
+      backupPath: "/tmp/bak.db",
+    });
+    for (const conflictingRestore of [
+      { sourcePath: "/tmp/bak1.db", backupPath: "/tmp/bak2.db" },
+      { backupPath: "/tmp/bak1.db", targetPath: "/tmp/bak2.db" },
+    ]) {
+      expect(RestoreValidationSchema.safeParse(conflictingRestore).success).toBe(false);
+      expect(
+        RestoreCodeModeValidationSchema.safeParse(conflictingRestore).success,
+      ).toBe(false);
+    }
+    for (const conflictingVerify of [
+      { backupPath: "/tmp/bak1.db", sourcePath: "/tmp/bak2.db" },
+      { sourcePath: "/tmp/bak1.db", targetPath: "/tmp/bak2.db" },
+    ]) {
+      expect(VerifyBackupValidationSchema.safeParse(conflictingVerify).success).toBe(
+        false,
+      );
+      expect(
+        VerifyBackupCodeModeValidationSchema.safeParse(conflictingVerify).success,
+      ).toBe(false);
+    }
+
+    // Registration schemas shield Symbol values without leaking "received symbol"
+    for (const symRes of [
+      RestoreSchema.safeParse({ sourcePath: Symbol("bad") }),
+      RestoreSchema.safeParse({ sourcePath: "/tmp/bak.db", allowTriggers: Symbol("bad") }),
+      VerifyBackupSchema.safeParse({ backupPath: Symbol("bad") }),
+    ]) {
+      expect(symRes.success).toBe(false);
+      if (!symRes.success) {
+        expect(symRes.error.issues.map((i) => i.message).join("; ")).not.toContain(
+          "received symbol",
+        );
+      }
+    }
+
     expect(
       VerifyBackupValidationSchema.parse(
         VerifyBackupSchema.parse({
@@ -785,6 +838,10 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
         [{ backupPath: mainDbPath }, "INVALID_SOURCE"],
         [{ backupPath: "../outside.db" }, "SECURITY_ERROR"],
         [{ backupPath: `file:///${validBackupPath.replaceAll("\\", "/")}` }, "SECURITY_ERROR"],
+        [{ backupPath: `${validBackupPath}:ads.db` }, "SECURITY_ERROR"],
+        [{ backupPath: "\\\\.\\C:\\temp\\bak.db" }, "SECURITY_ERROR"],
+        [{ backupPath: "\\\\server\\share\\bak.db" }, "SECURITY_ERROR"],
+        [{ backupPath: validBackupPath, sourcePath: mainDbPath }, "VALIDATION_ERROR"],
       ] as const) {
         const errRes = extractJsonRecord(
           await mcp.client.callTool({
@@ -814,6 +871,10 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
           { sourcePath: `file:///${validBackupPath.replaceAll("\\", "/")}` },
           "SECURITY_ERROR",
         ],
+        [{ sourcePath: `${validBackupPath}:ads.db` }, "SECURITY_ERROR"],
+        [{ sourcePath: "\\\\.\\C:\\temp\\bak.db" }, "SECURITY_ERROR"],
+        [{ sourcePath: "\\\\server\\share\\bak.db" }, "SECURITY_ERROR"],
+        [{ sourcePath: validBackupPath, backupPath: mainDbPath }, "VALIDATION_ERROR"],
         [{ sourcePath: validBackupPath, allowTriggers: "" }, "VALIDATION_ERROR"],
         [{ sourcePath: validBackupPath, allowTriggers: "true" }, "VALIDATION_ERROR"],
         [{ sourcePath: validBackupPath, allow_triggers: true }, "VALIDATION_ERROR"],
@@ -1136,6 +1197,9 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
           for (const badPath of [
             "../outside.db",
             `file:///${fts4DbPath.replaceAll("\\", "/")}`,
+            `${fts4DbPath}:ads.db`,
+            "\\\\.\\C:\\temp\\bak.db",
+            "\\\\server\\share\\bak.db",
           ]) {
             const secRes = extractJsonRecord(
               await sameDirMcp.client.callTool({
@@ -1284,6 +1348,7 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
         {},
         { backupPath: "" },
         { backupPath: "", outputPath: validBackupPath },
+        { backupPath: validBackupPath, sourcePath: mainDbPath },
         { backup_path: validBackupPath },
         { backupPath: validBackupPath, extraParam: true },
       ]) {
@@ -1304,6 +1369,7 @@ describe("Restore & Verify Backup Dual-Schema & MCP Integration", () => {
         {},
         { sourcePath: "" },
         { sourcePath: "", backupPath: validBackupPath },
+        { sourcePath: validBackupPath, backupPath: mainDbPath },
         { source_path: validBackupPath },
         { sourcePath: validBackupPath, allowTriggers: "true" },
         { sourcePath: validBackupPath, allow_triggers: true },

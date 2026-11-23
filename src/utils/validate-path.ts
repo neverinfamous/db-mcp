@@ -22,6 +22,29 @@ export type PathValidationResult =
   | { valid: false; error: string; dbDir: string };
 
 /**
+ * Reject Win32 device namespace (`\\.\`, `\\?\`), UNC (`\\server\share`),
+ * and Alternate Data Stream (`file.db:stream`) syntax outside an optional
+ * leading Windows drive prefix (`C:`).
+ */
+export function getUnsafeWin32PathReason(
+  targetPath: string,
+): string | undefined {
+  if (/^(?:\\\\|\/\/)[.?](?:\\|\/)/.test(targetPath)) {
+    return "Security: Win32 device paths are not allowed.";
+  }
+  if (targetPath.startsWith("\\\\") || targetPath.startsWith("//")) {
+    return "Security: Win32 UNC paths are not allowed.";
+  }
+  const afterDrive = /^[A-Za-z]:/.test(targetPath)
+    ? targetPath.slice(2)
+    : targetPath;
+  if (afterDrive.includes(":")) {
+    return "Security: Alternate data streams and colons in path are not allowed.";
+  }
+  return undefined;
+}
+
+/**
  * Validate that a target filesystem path is within the same directory
  * as the primary database file.
  *
@@ -50,6 +73,15 @@ export function validateSameDirPath(
     return {
       valid: false,
       error: "Security: SQLite URIs and query parameters are not allowed.",
+      dbDir: dbPath === ":memory:" ? "" : dirname(resolve(dbPath)),
+    };
+  }
+
+  const unsafeWin32Reason = getUnsafeWin32PathReason(targetPath);
+  if (unsafeWin32Reason !== undefined) {
+    return {
+      valid: false,
+      error: unsafeWin32Reason,
       dbDir: dbPath === ":memory:" ? "" : dirname(resolve(dbPath)),
     };
   }

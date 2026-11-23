@@ -114,6 +114,22 @@ describe("security-utils", () => {
         IoPathError,
       );
     });
+
+    it("should reject Win32 ADS, device namespace, and UNC paths", () => {
+      for (const unsafePath of [
+        join("/app/data", "backup.db:stream.db"),
+        "C:\\app\\data\\backup.db:stream.db",
+        "\\\\.\\C:\\app\\data\\backup.db",
+        "\\\\?\\C:\\app\\data\\backup.db",
+        "//./backup.db",
+        "\\\\server\\share\\backup.db",
+        "//server/share/backup.db",
+      ]) {
+        expect(() => assertSafeIoPath(unsafePath, allowedRoots)).toThrow(
+          IoPathError,
+        );
+      }
+    });
   });
 
   describe("parseAllowedIoRoots", () => {

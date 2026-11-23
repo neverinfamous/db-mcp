@@ -33,8 +33,11 @@ import {
 import {
   preprocessRestoreInput,
   preprocessVerifyBackupInput,
+  rejectConflictingPathAliases,
+  RESTORE_PATH_ALIASES,
   RestoreAllowTriggersField,
   restorePathField,
+  VERIFY_PATH_ALIASES,
   verifyPathField,
 } from "./restore-verify-preprocess.js";
 
@@ -145,7 +148,10 @@ export const RestoreDirectPostPreprocessSchema = z
         "If true, allows triggers in the backup file to be restored. This is a security risk if the backup file is untrusted.",
       ),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPathAliases(data, ctx, "sourcePath", RESTORE_PATH_ALIASES);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_restore`. */
 export const RestoreValidationSchema = buildValidatedPreprocessSchema(
@@ -169,7 +175,10 @@ export const RestorePostPreprocessSchema = z
     backup: restorePathField.optional().describe("Alias for sourcePath"),
     allowTriggers: RestoreAllowTriggersField,
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPathAliases(data, ctx, "sourcePath", RESTORE_PATH_ALIASES);
+  });
 
 /** Code Mode handler validation schema for `sqlite_restore`. */
 export const RestoreCodeModeValidationSchema = buildValidatedPreprocessSchema(
@@ -216,7 +225,10 @@ export const VerifyBackupDirectPostPreprocessSchema = z
     source: verifyDirectPathField.optional().describe("Alias for backupPath"),
     backup: verifyDirectPathField.optional().describe("Alias for backupPath"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPathAliases(data, ctx, "backupPath", VERIFY_PATH_ALIASES);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_verify_backup`. */
 export const VerifyBackupValidationSchema = buildValidatedPreprocessSchema(
@@ -238,7 +250,10 @@ export const VerifyBackupPostPreprocessSchema = z
     source: verifyPathField.optional().describe("Alias for backupPath"),
     backup: verifyPathField.optional().describe("Alias for backupPath"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPathAliases(data, ctx, "backupPath", VERIFY_PATH_ALIASES);
+  });
 
 /** Code Mode handler validation schema for `sqlite_verify_backup`. */
 export const VerifyBackupCodeModeValidationSchema = buildValidatedPreprocessSchema(

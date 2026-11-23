@@ -12,6 +12,7 @@ import { DbMcpError } from "./errors/base.js";
 import { ErrorCategory } from "./errors/categories.js";
 import { ConfigurationError } from "./errors/classes.js";
 import { logger } from "./logger/index.js";
+import { getUnsafeWin32PathReason } from "./validate-path.js";
 
 /**
  * Thrown when a path validation fails the security boundaries.
@@ -51,6 +52,11 @@ export function assertSafeIoPath(
     throw new IoPathError(
       "Security: SQLite URIs and query parameters are not allowed.",
     );
+  }
+
+  const unsafeWin32Reason = getUnsafeWin32PathReason(targetPath);
+  if (unsafeWin32Reason !== undefined) {
+    throw new IoPathError(unsafeWin32Reason);
   }
 
   const normalized = targetPath.replace(/\\/g, "/");
