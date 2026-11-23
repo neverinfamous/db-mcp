@@ -214,10 +214,6 @@ export const DbStatCodeModeValidationSchema = buildValidatedPreprocessSchema(
   DbStatPostPreprocessSchema,
 );
 
-export const VacuumIntoSchema = z.object({
-  into: z.string().optional().describe("Optional file path to vacuum into"),
-}).strict();
-
 export const ListVirtualTablesSchema = z
   .object({
     pattern: OptionalAdminString.describe("Optional LIKE pattern to filter"),
@@ -349,7 +345,6 @@ export const ListVirtualTablesCodeModeValidationSchema =
   );
 
 export type DbStatInput = z.infer<typeof DbStatValidationSchema>;
-export type VacuumIntoInput = z.infer<typeof VacuumIntoSchema>;
 export type ListVirtualTablesInput = z.infer<
   typeof ListVirtualTablesValidationSchema
 >;

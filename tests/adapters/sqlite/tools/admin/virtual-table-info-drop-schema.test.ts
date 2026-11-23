@@ -328,10 +328,30 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
     expect(
       VirtualTableInfoCodeModeValidationSchema.parse([
         undefined,
-        "aux_db",
+        "main",
         { tableName: "fts_v" },
       ]),
-    ).toEqual({ tableName: "fts_v", schema: "aux_db" });
+    ).toEqual({ tableName: "fts_v", schema: "main" });
+    expect(
+      VirtualTableInfoCodeModeValidationSchema.parse([
+        { tableName: "fts_v" },
+        "temp",
+      ]),
+    ).toEqual({ tableName: "fts_v", schema: "temp" });
+    expect(
+      DropVirtualTableCodeModeValidationSchema.parse([
+        { tableName: "fts_v" },
+        true,
+      ]),
+    ).toEqual({ tableName: "fts_v", ifExists: true });
+    expect(
+      DropVirtualTableCodeModeValidationSchema.parse([
+        "main",
+        "fts_v",
+        "on",
+        { db: "main" },
+      ]),
+    ).toEqual({ schema: "main", tableName: "fts_v", ifExists: true });
     expect(
       VirtualTableInfoCodeModeValidationSchema.parse([
         { schema: "aux_db" },
@@ -534,6 +554,9 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
       }
     }
 
+    const sparsePositional: unknown[] = [];
+    sparsePositional[1] = "fts_v";
+
     const dropSpecificBadInputs: unknown[] = [
       { tableName: "fts_v", ifExists: "" },
       { tableName: "fts_v", ifExists: "   " },
@@ -543,6 +566,13 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
       { tableName: "fts_v", ignoreMissing: "" },
       { tableName: "fts_v", ifExists: "maybe" },
       { tableName: "fts_v", ifExists: 2 },
+      { tableName: "fts_v", ifExists: [undefined] },
+      { tableName: "fts_v", ifExists: [null] },
+      { tableName: "fts_v", ifExists: new Set([undefined]) },
+      { tableName: "fts_v", ifExists: new Set([null]) },
+      { tableName: "fts_v", if_exists: [undefined] },
+      { tableName: "fts_v", ignoreMissing: [null] },
+      { tableName: "fts_v", ignore_missing: [[]] },
       { tableName: "fts_v", ifExists: { nested: true } },
       { tableName: "fts_v", ignoreMissing: { nested: true } },
       ["main", "fts_v", "not_bool"],
@@ -560,6 +590,9 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
         }
       }
     }
+    expect(DropVirtualTableValidationSchema.safeParse(sparsePositional).success).toBe(false);
+    expect(DropVirtualTableCodeModeValidationSchema.safeParse(sparsePositional).success).toBe(false);
+    expect(VirtualTableInfoCodeModeValidationSchema.safeParse(sparsePositional).success).toBe(false);
 
     // Conflicting aliases fail in both Direct MCP and Code Mode (including snake_case and containers)
     for (const infoConflict of [
@@ -581,11 +614,23 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
     }
     for (const cmInfoConflict of [
       { tableName: "fts_v", table_name: "other_vt" },
+      { table_name: "other_vt", tableName: "fts_v" },
       { tableName: ["fts_v"], virtual_table: "other_vt" },
       { tableName: "fts_v", table_name: '""' },
+      { tableName: '""', table: "fts_v" },
+      { tableName: "''", table_name: "fts_v" },
+      { tableName: [], table: "fts_v" },
+      { tableName: {}, tbl: "fts_v" },
+      { tableName: "fts_v", schema: '""', db: "main" },
+      { tableName: "fts_v", db: "temp", schema: "main" },
       [{ tableName: "other_vt" }, "fts_v"],
+      [{ tableName: "fts_v" }, "aux_db"],
+      ["aux_db", { tableName: "fts_v" }],
+      [undefined, "aux_db", { tableName: "fts_v" }],
       ["fts_v", { tableName: "other_vt", schema: "main" }],
       ["main", { tableName: "fts_v", schema: "temp" }],
+      ["main", { tableName: "main", schema: "temp" }],
+      ["main", { schema: "temp" }],
     ]) {
       expect(
         VirtualTableInfoCodeModeValidationSchema.safeParse(cmInfoConflict).success,
@@ -602,10 +647,19 @@ describe("VirtualTableInfoSchema & DropVirtualTableSchema dual-schema integrity"
     }
     for (const cmDropConflict of [
       { tableName: "fts_v", ifExists: "yes", if_exists: 0n },
+      { tableName: "fts_v", if_exists: true, ifExists: false },
       { tableName: "fts_v", ifExists: false, ignore_missing: "on" },
       { tableName: "fts_v", ignoreMissing: false, ignore_missing: true },
+      { tableName: "fts_v", ignore_missing: true, ignoreMissing: false },
+      { tableName: "fts_v", ifExists: [], ignoreMissing: true },
+      { tableName: "fts_v", ifExists: {}, ignore_missing: false },
       ["fts_v", { tableName: "other_vt" }],
       ["fts_v", { table: "other_vt" }],
+      ["aux_db", { tableName: "fts_v" }],
+      ["main", { tableName: "fts_v", schema: "temp" }],
+      ["yes", { tableName: "fts_v", ifExists: false }],
+      ["main", "fts_v", "on", { ignoreMissing: false }],
+      [true, { tableName: "fts_v", ifExists: false }],
     ]) {
       expect(
         DropVirtualTableCodeModeValidationSchema.safeParse(cmDropConflict).success,
@@ -1198,12 +1252,116 @@ describe("sqlite_virtual_table_info & sqlite_drop_virtual_table MCP + Native/WAS
       { tableName: "cm_nonexistent_vt", table: "other_vt", ifExists: true },
       { tableName: "cm_nonexistent_vt", ifExists: false, ignoreMissing: true },
       { tableName: "cm_nonexistent_vt", ifExists: false, ignore_missing: true },
+      { tableName: "cm_nonexistent_vt", if_exists: true, ifExists: false },
+      { tableName: "cm_nonexistent_vt", ifExists: [undefined] },
+      { tableName: "cm_nonexistent_vt", ifExists: [null] },
+      { tableName: "cm_nonexistent_vt", ignoreMissing: new Set([undefined]) },
+      { tableName: '""', table: "cm_nonexistent_vt" },
+      { tableName: [], table: "cm_nonexistent_vt" },
+      { tableName: {}, tbl: "cm_nonexistent_vt" },
     ]) {
       const cmDropConflict = (await api.admin.dropVirtualTable(
         badCmDrop as never,
       )) as Record<string, unknown>;
       expect(cmDropConflict["success"]).toBe(false);
       expect(cmDropConflict["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Pass 2 Code Mode normalization guards: dirty/sparse/non-plain/Symbol/proto, swap gating, positional conflicts & excess args
+    const cmInfoAlias = (await api.admin.vtableInfo(
+      "main",
+      { tableName: 'weird " fts name' },
+    )) as Record<string, unknown>;
+    expect(cmInfoAlias["success"]).toBe(true);
+    expect(cmInfoAlias["name"]).toBe('main.weird " fts name');
+
+    const cmDropYes = (await api.admin.dropVtable(
+      "yes",
+      { tableName: "cm_nonexistent_vt" },
+    )) as Record<string, unknown>;
+    expect(cmDropYes["success"]).toBe(true);
+    expect(String(cmDropYes["message"])).toContain("did not exist");
+
+    const sparseBad: unknown[] = [];
+    sparseBad[1] = 'weird " fts name';
+    const protoInherited = Object.create({ tableName: 'weird " fts name' }) as Record<string, unknown>;
+    const symKeyed = { [Symbol("evil")]: 'weird " fts name' };
+    const hiddenCtorObj: Record<string, unknown> = { tableName: 'weird " fts name' };
+    Object.defineProperty(hiddenCtorObj, "constructor", {
+      value: "polluted",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    });
+
+    for (const hostileInfoArgs of [
+      [new CustomBox()],
+      [protoInherited],
+      [symKeyed],
+      [hiddenCtorObj],
+      [makeDirtyArray(['weird " fts name'])],
+      [makeDirtySet(['weird " fts name'])],
+      [makeDirtyMap([["tableName", 'weird " fts name']])],
+      [sparseBad],
+      [{ table_name: "other_vt", tableName: 'weird " fts name' }],
+      [{ tableName: '""', table: 'weird " fts name' }],
+      ["aux_db", { tableName: 'weird " fts name' }],
+      [{ tableName: 'weird " fts name' }, "aux_db"],
+      ["main", { tableName: 'weird " fts name', schema: "temp" }],
+      ['weird " fts name', "main", "extra"],
+    ]) {
+      const res = (await (
+        api.admin.virtualTableInfo as (...args: unknown[]) => Promise<Record<string, unknown>>
+      )(...hostileInfoArgs)) as Record<string, unknown>;
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    for (const hostileDropArgs of [
+      [new CustomBox()],
+      [protoInherited],
+      [symKeyed],
+      [hiddenCtorObj],
+      [makeDirtyArray(["cm_nonexistent_vt", true])],
+      [makeDirtySet(["cm_nonexistent_vt", true])],
+      [sparseBad],
+      [{ table_name: "other_vt", tableName: "cm_nonexistent_vt" }],
+      ["aux_db", { tableName: "cm_nonexistent_vt" }],
+      ["yes", { tableName: "cm_nonexistent_vt", ifExists: false }],
+      ["cm_nonexistent_vt", true, { ignoreMissing: false }],
+      ["cm_nonexistent_vt", [undefined]],
+      ["main", "cm_nonexistent_vt", true, "extra"],
+      ["cm_nonexistent_vt", true, false],
+    ]) {
+      const res = (await (
+        api.admin.dropVirtualTable as (...args: unknown[]) => Promise<Record<string, unknown>>
+      )(...hostileDropArgs)) as Record<string, unknown>;
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Native vs WASM Code Mode parity for vtableInfo / dropVtable
+    if (wasmAdapter !== undefined) {
+      const wasmApi = createSqliteApi(wasmAdapter.getToolDefinitions());
+      const wasmInfo = (await wasmApi.admin.vtableInfo(
+        "main",
+        { tableName: 'weird " fts name' },
+      )) as Record<string, unknown>;
+      expect(wasmInfo["success"]).toBe(true);
+      expect(wasmInfo["name"]).toBe('main.weird " fts name');
+
+      const wasmBad = (await wasmApi.admin.vtableInfo(
+        "aux_db",
+        { tableName: 'weird " fts name' } as never,
+      )) as Record<string, unknown>;
+      expect(wasmBad["success"]).toBe(false);
+      expect(wasmBad["code"]).toBe("VALIDATION_ERROR");
+
+      const wasmBadDrop = (await wasmApi.admin.dropVtable(
+        { tableName: "cm_nonexistent_vt", ifExists: [undefined] } as never,
+      )) as Record<string, unknown>;
+      expect(wasmBadDrop["success"]).toBe(false);
+      expect(wasmBadDrop["code"]).toBe("VALIDATION_ERROR");
     }
   });
 

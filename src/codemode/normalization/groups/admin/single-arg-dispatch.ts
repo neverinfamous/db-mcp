@@ -45,6 +45,12 @@ import {
   isAdminListVirtualTablesMethod,
   normalizeAdminListVirtualTablesSingleArg,
 } from "./virtual-tables-helpers.js";
+import {
+  isAdminDropVirtualTableMethod,
+  isAdminVirtualTableInfoMethod,
+  normalizeAdminDropVirtualTableSingleArg,
+  normalizeAdminVirtualTableInfoSingleArg,
+} from "./vtable-info-drop-helpers.js";
 
 /**
  * Dispatch dedicated admin methods that bypass generic single-arg container
@@ -123,6 +129,18 @@ export function tryNormalizeAdminSingleArg(
     return {
       handled: true,
       value: normalizeAdminListVirtualTablesSingleArg(arg),
+    };
+  }
+  if (isAdminVirtualTableInfoMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminVirtualTableInfoSingleArg(arg),
+    };
+  }
+  if (isAdminDropVirtualTableMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminDropVirtualTableSingleArg(arg),
     };
   }
   return { handled: false };
