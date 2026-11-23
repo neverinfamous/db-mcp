@@ -90,7 +90,7 @@ export function createAttachDatabaseTool(
                 "VALIDATION_ERROR",
                 {
                   suggestion:
-                    "You can only attach in-memory databases (filepath='') in WASM mode.",
+                    "You can only attach in-memory or temporary databases (filepath=':memory:' or filepath='') in WASM mode.",
                 },
               ),
             ),

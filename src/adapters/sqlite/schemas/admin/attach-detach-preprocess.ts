@@ -321,6 +321,57 @@ const unwrapAttachDetachContainer = (
   return isAttach ? { filepath: first, alias: second } : { alias: first };
 };
 
+/** Collapse equivalent Code Mode container/quoted/case-normalized aliases onto canonical keys. */
+const deduplicateCodeModeAttachAliases = (
+  val: unknown,
+  includeFilepath: boolean,
+): unknown => {
+  if (!isRecord(val)) {
+    return val;
+  }
+  if (includeFilepath && val["filepath"] !== undefined) {
+    const canonPath = preprocessAttachPathField(val["filepath"]);
+    if (
+      typeof canonPath === "string" &&
+      (canonPath === "" || canonPath.trim() !== "")
+    ) {
+      for (const k of ATTACH_PATH_ALIASES) {
+        if (!(k in val)) {
+          continue;
+        }
+        const aliasPath = preprocessAttachPathField(val[k]);
+        if (
+          typeof aliasPath === "string" &&
+          (canonPath === ""
+            ? aliasPath === ""
+            : aliasPath.trim() !== "" &&
+              aliasPath.trim() === canonPath.trim())
+        ) {
+          Reflect.deleteProperty(val, k);
+        }
+      }
+    }
+  }
+  if (val["alias"] !== undefined) {
+    const canonAlias = preprocessAttachedAliasField(val["alias"]);
+    if (typeof canonAlias === "string" && canonAlias.trim() !== "") {
+      for (const k of ATTACH_SCHEMA_ALIASES) {
+        if (!(k in val)) {
+          continue;
+        }
+        const aliasVal = preprocessAttachedAliasField(val[k]);
+        if (
+          typeof aliasVal === "string" &&
+          aliasVal.trim() === canonAlias.trim()
+        ) {
+          Reflect.deleteProperty(val, k);
+        }
+      }
+    }
+  }
+  return val;
+};
+
 /** Normalize containers, nullish fields, quotes, and aliases for `sqlite_attach_database`. */
 export const preprocessAttachDatabaseInput = (rawVal: unknown): unknown => {
   if (isDisallowedAdminPrimitive(rawVal)) {
@@ -341,7 +392,10 @@ export const preprocessAttachDatabaseInput = (rawVal: unknown): unknown => {
     [...ATTACH_PATH_ALIASES],
     "filepath",
   );
-  return stripNullAliasFields(resolved, [...ATTACH_SCHEMA_ALIASES], "alias");
+  return deduplicateCodeModeAttachAliases(
+    stripNullAliasFields(resolved, [...ATTACH_SCHEMA_ALIASES], "alias"),
+    true,
+  );
 };
 
 /** Normalize containers, nullish fields, quotes, and aliases for `sqlite_detach_database`. */
@@ -377,5 +431,5 @@ export const preprocessDetachDatabaseInput = (rawVal: unknown): unknown => {
       Reflect.deleteProperty(copy, k);
     }
   }
-  return copy;
+  return deduplicateCodeModeAttachAliases(copy, false);
 };

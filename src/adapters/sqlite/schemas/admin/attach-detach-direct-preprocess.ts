@@ -9,6 +9,7 @@
  */
 
 import { z } from "zod";
+import { isRecord } from "../../../../utils/type-guards.js";
 import { isDisallowedAdminPrimitive } from "./admin-input-guards.js";
 import { preprocessDirectPlainAliasRecord } from "./backup-analyze-direct-preprocess.js";
 import { INVALID_ADMIN_INPUT } from "./backup-analyze-preprocess.js";
@@ -80,6 +81,30 @@ export const attachDetachDirectAliasField = z
     "Alias must start with a letter or underscore and contain only alphanumeric characters",
   );
 
+/** Collapse matching trimmed alias keys onto the canonical key in Direct MCP objects. */
+function deduplicateTrimmedAttachAliases(
+  val: unknown,
+  groups: readonly { canonicalKey: string; aliasKeys: readonly string[] }[],
+): unknown {
+  if (!isRecord(val)) {
+    return val;
+  }
+  for (const { canonicalKey, aliasKeys } of groups) {
+    const canon = val[canonicalKey];
+    if (typeof canon !== "string" || canon.trim() === "") {
+      continue;
+    }
+    const trimmedCanon = canon.trim();
+    for (const k of aliasKeys) {
+      const aliasVal = val[k];
+      if (typeof aliasVal === "string" && aliasVal.trim() === trimmedCanon) {
+        Reflect.deleteProperty(val, k);
+      }
+    }
+  }
+  return val;
+}
+
 /**
  * Direct MCP preprocessor for `sqlite_attach_database`:
  * Accepts clean plain objects only, rejects `undefined`/`null`/containers/non-plain
@@ -94,10 +119,13 @@ export function preprocessAttachDirectInput(rawVal: unknown): unknown {
   if (rawVal === undefined) {
     return rawVal;
   }
-  return preprocessDirectPlainAliasRecord(
-    rawVal,
-    ATTACH_DIRECT_KEYS,
-    ATTACH_DIRECT_ALIAS_MAP,
+  return deduplicateTrimmedAttachAliases(
+    preprocessDirectPlainAliasRecord(
+      rawVal,
+      ATTACH_DIRECT_KEYS,
+      ATTACH_DIRECT_ALIAS_MAP,
+      ATTACH_DIRECT_GROUPS,
+    ),
     ATTACH_DIRECT_GROUPS,
   );
 }
@@ -115,10 +143,13 @@ export function preprocessDetachDirectInput(rawVal: unknown): unknown {
   if (rawVal === undefined) {
     return rawVal;
   }
-  return preprocessDirectPlainAliasRecord(
-    rawVal,
-    DETACH_DIRECT_KEYS,
-    ATTACH_DIRECT_SCHEMA_ALIAS_MAP,
+  return deduplicateTrimmedAttachAliases(
+    preprocessDirectPlainAliasRecord(
+      rawVal,
+      DETACH_DIRECT_KEYS,
+      ATTACH_DIRECT_SCHEMA_ALIAS_MAP,
+      DETACH_DIRECT_GROUPS,
+    ),
     DETACH_DIRECT_GROUPS,
   );
 }

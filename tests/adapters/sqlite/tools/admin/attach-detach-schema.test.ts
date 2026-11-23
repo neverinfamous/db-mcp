@@ -1313,4 +1313,188 @@ describe("Attach & Detach Dual-Schema Registration, Security & MCP Parity", () =
     };
     expect(dbList.databases.map((d) => d.name)).toEqual(["main"]);
   });
+
+  it("shields Symbol inputs on registration schemas and rejects conflicting aliases across Direct, Code Mode, and Native+WASM MCP", async () => {
+    for (const symRes of [
+      AttachDatabaseSchema.safeParse({ filepath: Symbol("bad_fp") }),
+      AttachDatabaseSchema.safeParse({ alias: Symbol("bad_alias") }),
+      DetachDatabaseSchema.safeParse({ alias: Symbol("bad_alias") }),
+    ]) {
+      expect(symRes.success).toBe(false);
+      if (!symRes.success) {
+        expect(
+          symRes.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
+    }
+
+    // Matching trimmed / Code Mode normalized aliases deduplicate cleanly
+    expect(
+      AttachDatabaseValidationSchema.parse({
+        filepath: "  :memory:  ",
+        filePath: ":memory:",
+        alias: "  mem_eq  ",
+        schema: "mem_eq",
+      }),
+    ).toEqual({ filepath: ":memory:", alias: "mem_eq" });
+    expect(
+      DetachDatabaseValidationSchema.parse({
+        alias: "  mem_eq  ",
+        database: "mem_eq",
+      }),
+    ).toEqual({ alias: "mem_eq" });
+    expect(
+      AttachDatabaseCodeModeValidationSchema.parse({
+        filepath: [":memory:"],
+        file_path: "':memory:'",
+        alias: new Set(["mem_eq"]),
+        db: "[mem_eq]",
+      }),
+    ).toEqual({ filepath: ":memory:", alias: "mem_eq" });
+    expect(
+      AttachDatabaseCodeModeValidationSchema.parse({
+        filepath: "",
+        filePath: "''",
+        alias: "tmp_eq",
+      }),
+    ).toEqual({ filepath: "", alias: "tmp_eq" });
+    expect(
+      DetachDatabaseCodeModeValidationSchema.parse({
+        alias: ["mem_eq"],
+        schema: "[mem_eq]",
+      }),
+    ).toEqual({ alias: "mem_eq" });
+
+    // Direct MCP rejects literal quote differences that Code Mode normalizes cleanly
+    expect(
+      AttachDatabaseValidationSchema.safeParse({
+        filepath: ":memory:",
+        filePath: "':memory:'",
+        alias: "q_diff",
+      }).success,
+    ).toBe(false);
+    expect(
+      AttachDatabaseCodeModeValidationSchema.safeParse({
+        filepath: ":memory:",
+        filePath: "':memory:'",
+        alias: "q_diff",
+      }).success,
+    ).toBe(true);
+
+    const conflictingAttachInputs: Record<string, unknown>[] = [
+      { filepath: ":memory:", filePath: "other.db", alias: "c1" },
+      { filePath: ":memory:", path: "other.db", alias: "c2" },
+      { filepath: "", filePath: ":memory:", alias: "c3" },
+      { filepath: ":memory:", alias: "c4", schema: "c5" },
+      { filepath: ":memory:", database: "c4", db: "c5" },
+    ];
+    const conflictingDetachInputs: Record<string, unknown>[] = [
+      { alias: "d1", schema: "d2" },
+      { database: "d1", target: "d2" },
+    ];
+
+    for (const bad of conflictingAttachInputs) {
+      expect(AttachDatabaseValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+      expect(
+        AttachDatabaseCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
+    }
+    for (const bad of conflictingDetachInputs) {
+      expect(DetachDatabaseValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+      expect(
+        DetachDatabaseCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
+    }
+    expect(
+      AttachDatabaseCodeModeValidationSchema.safeParse({
+        filepath: ":memory:",
+        file_path: "other.db",
+        alias: "c_snake",
+      }).success,
+    ).toBe(false);
+
+    // Wire MCP parity on both Native and WASM
+    const nativePair = await createMcpPair(nativeAdapter, "conflict-native");
+    const wasmPair = await createMcpPair(wasmAdapter, "conflict-wasm");
+    try {
+      for (const client of [nativePair.client, wasmPair.client]) {
+        for (const bad of conflictingAttachInputs) {
+          const res = parseMcpText(
+            await client.callTool({
+              name: "sqlite_attach_database",
+              arguments: bad,
+            }),
+          );
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+        }
+        for (const bad of conflictingDetachInputs) {
+          const res = parseMcpText(
+            await client.callTool({
+              name: "sqlite_detach_database",
+              arguments: bad,
+            }),
+          );
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+        }
+      }
+    } finally {
+      await nativePair.close();
+      await wasmPair.close();
+    }
+
+    // Code Mode positional + options conflict & matching parity on Native & WASM
+    for (const targetAdapter of [nativeAdapter, wasmAdapter]) {
+      const api = createSqliteApi(targetAdapter.getToolDefinitions());
+      const adminApi = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      const attachFn = adminApi["attachDatabase"] as (
+        ...args: unknown[]
+      ) => Promise<Record<string, unknown>>;
+      const detachFn = adminApi["detachDatabase"] as (
+        ...args: unknown[]
+      ) => Promise<Record<string, unknown>>;
+
+      const posConflicts: Array<Promise<Record<string, unknown>>> = [
+        attachFn(":memory:", "cm_c1", { alias: "cm_c2" }),
+        attachFn(":memory:", "cm_c1", { schema: "cm_c2" }),
+        attachFn(":memory:", "cm_c1", { filepath: "other.db" }),
+        attachFn(":memory:", "cm_c1", { filePath: "other.db" }),
+        attachFn(":memory:", { filepath: "other.db", alias: "cm_c1" }),
+        attachFn("cm_c1", { filepath: ":memory:", alias: "cm_c2" }),
+        attachFn({ filepath: ":memory:", alias: "cm_c1" }, "cm_c2"),
+        attachFn({ filepath: ":memory:", alias: "cm_c1" }, "other.db"),
+        detachFn("cm_c1", { alias: "cm_c2" }),
+        detachFn("cm_c1", { schema: "cm_c2" }),
+        detachFn({ alias: "cm_c1" }, "cm_c2"),
+      ];
+      for (const promise of posConflicts) {
+        const res = await promise;
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
+
+      const m1 = await attachFn(":memory:", "cm_match_1", {
+        filePath: "':memory:'",
+        schema: "[cm_match_1]",
+      });
+      expect(m1["success"]).toBe(true);
+      const m2 = await attachFn("cm_match_2", {
+        filepath: ":memory:",
+        alias: "[cm_match_2]",
+      });
+      expect(m2["success"]).toBe(true);
+      const d1 = await detachFn("cm_match_1", { alias: "[cm_match_1]" });
+      expect(d1["success"]).toBe(true);
+      const d2 = await detachFn({ alias: "[cm_match_2]" }, "cm_match_2");
+      expect(d2["success"]).toBe(true);
+    }
+  });
 });

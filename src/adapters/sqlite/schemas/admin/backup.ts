@@ -8,11 +8,14 @@ import {
   preprocessDetachDirectInput,
 } from "./attach-detach-direct-preprocess.js";
 import {
+  ATTACH_PATH_ALIASES,
+  ATTACH_SCHEMA_ALIASES,
   attachedAliasFieldSchema,
   attachPathFieldSchema,
   preprocessAttachDatabaseInput,
   preprocessDetachDatabaseInput,
 } from "./attach-detach-preprocess.js";
+import { rejectConflictingPragmaAliases } from "./pragma-preprocess.js";
 import {
   backupDirectPathField,
   preprocessBackupDirectInput,
@@ -269,6 +272,15 @@ const ATTACH_ALIAS_DESC =
 const DETACH_ALIAS_DESC =
   "Schema alias of the database to detach (cannot be 'main' or 'temp')";
 
+const ATTACH_CONFLICT_GROUPS = [
+  { canonicalKey: "filepath", aliasKeys: ATTACH_PATH_ALIASES, label: "filepath" },
+  { canonicalKey: "alias", aliasKeys: ATTACH_SCHEMA_ALIASES, label: "alias" },
+] as const;
+
+const DETACH_CONFLICT_GROUPS = [
+  { canonicalKey: "alias", aliasKeys: ATTACH_SCHEMA_ALIASES, label: "alias" },
+] as const;
+
 export const AttachDatabaseSchema = z
   .object({
     filepath: OptionalAdminString.describe(ATTACH_FILEPATH_DESC),
@@ -309,7 +321,10 @@ export const AttachDatabaseDirectPostPreprocessSchema = z
     name: attachDetachDirectAliasField.optional().describe("Alias for alias"),
     target: attachDetachDirectAliasField.optional().describe("Alias for alias"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, ATTACH_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_attach_database`. */
 export const AttachDatabaseValidationSchema = buildValidatedPreprocessSchema(
@@ -336,7 +351,10 @@ export const AttachDatabasePostPreprocessSchema = z
     name: attachedAliasFieldSchema.optional().describe("Alias for alias"),
     target: attachedAliasFieldSchema.optional().describe("Alias for alias"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, ATTACH_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_attach_database`. */
 export const AttachDatabaseCodeModeValidationSchema =
@@ -368,7 +386,10 @@ export const DetachDatabaseDirectPostPreprocessSchema = z
     name: attachDetachDirectAliasField.optional().describe("Alias for alias"),
     target: attachDetachDirectAliasField.optional().describe("Alias for alias"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, DETACH_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_detach_database`. */
 export const DetachDatabaseValidationSchema = buildValidatedPreprocessSchema(
@@ -386,7 +407,10 @@ export const DetachDatabasePostPreprocessSchema = z
     name: attachedAliasFieldSchema.optional().describe("Alias for alias"),
     target: attachedAliasFieldSchema.optional().describe("Alias for alias"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, DETACH_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_detach_database`. */
 export const DetachDatabaseCodeModeValidationSchema =

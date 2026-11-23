@@ -3,6 +3,7 @@
  */
 
 import { isRecord } from "../../utils/type-guards.js";
+import { assertNoDetachPositionalOptionsConflict } from "./groups/admin/csv-attach-helpers.js";
 
 const SINGLE_STRING_MULTI_ARG_METHODS = new Set([
   "walSize", "monitoring.walSize", "monitoring.wal",
@@ -185,6 +186,13 @@ export function normalizeStringParamMapping(
       }
       if (!hasAliasKey && typeof dArgs[1] === "string")
         result[paramMapping] = dArgs[1];
+      if (
+        hasAliasKey &&
+        typeof dArgs[1] === "string" &&
+        /^[a-zA-Z_]\w*$/.test(cleanStr(dArgs[1]))
+      ) {
+        assertNoDetachPositionalOptionsConflict(dArgs[1], arg0);
+      }
     } else if (typeof dArgs[0] === "string" && isRecord(dArgs[1])) {
       const hasAliasKey = aliasOptKeys.some((k) =>
         isNonBlankAliasVal((dArgs[1] as Record<string, unknown>)[k]),
@@ -202,6 +210,7 @@ export function normalizeStringParamMapping(
     }
     const lastDArg = dArgs[dArgs.length - 1];
     if (isRecord(lastDArg) && dArgs[0] !== lastDArg) {
+      assertNoDetachPositionalOptionsConflict(result[paramMapping], lastDArg);
       for (const [key, value] of Object.entries(lastDArg)) {
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
           letter.toUpperCase(),

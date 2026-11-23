@@ -1826,18 +1826,29 @@ describe("Admin Tools", () => {
       expect(res.code).toBe("DATABASE_NOT_FOUND");
       expect(res.details?.resourceName).toBe("ghost_db");
 
-      // Should preserve canonical resolved alias over ignored secondary schema alias in details.resourceName
-      const resWithIgnoredSchema = (await tools.get("sqlite_detach_database")?.({
+      // Conflicting secondary schema alias fails validation; matching/alias-only preserves resourceName
+      const resWithConflictingSchema = (await tools.get(
+        "sqlite_detach_database",
+      )?.({
         alias: "ghost_canonical",
         schema: "ignored_schema_name",
       })) as {
         success: boolean;
         code?: string;
+      };
+      expect(resWithConflictingSchema.success).toBe(false);
+      expect(resWithConflictingSchema.code).toBe("VALIDATION_ERROR");
+
+      const resWithSchemaAlias = (await tools.get("sqlite_detach_database")?.({
+        schema: "ghost_canonical",
+      })) as {
+        success: boolean;
+        code?: string;
         details?: { resourceName?: string };
       };
-      expect(resWithIgnoredSchema.success).toBe(false);
-      expect(resWithIgnoredSchema.code).toBe("DATABASE_NOT_FOUND");
-      expect(resWithIgnoredSchema.details?.resourceName).toBe("ghost_canonical");
+      expect(resWithSchemaAlias.success).toBe(false);
+      expect(resWithSchemaAlias.code).toBe("DATABASE_NOT_FOUND");
+      expect(resWithSchemaAlias.details?.resourceName).toBe("ghost_canonical");
     });
 
     it("should strip blank secondary aliases and gate quoted-empty canonical fallbacks + hybrid positional/object patterns behind Code Mode", async () => {
@@ -1850,18 +1861,32 @@ describe("Admin Tools", () => {
       expect(attBlankSec.success).toBe(true);
       expect(attBlankSec.alias).toBe("blank_sec_db");
 
-      const dupWithIgnoredSchema = (await tools.get("sqlite_attach_database")?.({
+      const dupWithConflictingSchema = (await tools.get(
+        "sqlite_attach_database",
+      )?.({
         filepath: ":memory:",
         alias: "blank_sec_db",
         schema: "wrong_ignored_schema",
       })) as {
         success: boolean;
         code?: string;
+      };
+      expect(dupWithConflictingSchema.success).toBe(false);
+      expect(dupWithConflictingSchema.code).toBe("VALIDATION_ERROR");
+
+      const dupWithMatchingSchema = (await tools.get(
+        "sqlite_attach_database",
+      )?.({
+        filepath: ":memory:",
+        schema: "blank_sec_db",
+      })) as {
+        success: boolean;
+        code?: string;
         details?: { resourceName?: string };
       };
-      expect(dupWithIgnoredSchema.success).toBe(false);
-      expect(dupWithIgnoredSchema.code).toBe("DATABASE_ALREADY_ATTACHED");
-      expect(dupWithIgnoredSchema.details?.resourceName).toBe("blank_sec_db");
+      expect(dupWithMatchingSchema.success).toBe(false);
+      expect(dupWithMatchingSchema.code).toBe("DATABASE_ALREADY_ATTACHED");
+      expect(dupWithMatchingSchema.details?.resourceName).toBe("blank_sec_db");
 
       const detBlankSec = (await tools.get("sqlite_detach_database")?.({
         alias: "blank_sec_db",

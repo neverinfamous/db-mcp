@@ -1,6 +1,7 @@
 import type { PositionalNormalizationState } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
+  assertNoAttachPositionalOptionsConflict,
   assertNoCsvPositionalOptionsConflict,
   unwrapCsvArgs,
 } from "./csv-attach-helpers.js";
@@ -339,11 +340,14 @@ export function normalizeAdminCsvAndAttach(
           "sourcePath",
           "source_path",
         ].some((k) => arg1[k] !== undefined && arg1[k] !== null);
-        if (!hasAliasKey && hasFilepathKey) {
+        if (hasFilepathKey) {
           effectiveParamMapping = ["alias", "filepath"];
+        } else if (!hasAliasKey) {
+          effectiveParamMapping = ["filepath", "alias"];
         }
       }
     }
+    assertNoAttachPositionalOptionsConflict(args, effectiveParamMapping);
   }
   if (
     (methodName === "vacuumInto" ||
