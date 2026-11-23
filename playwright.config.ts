@@ -69,7 +69,7 @@ export default defineConfig({
         "node dist/cli.js -q --transport http --port 3000 --sqlite ./data/e2e-test.db --config .test-output/empty-config.json --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit-wasm.db",
       url: "http://127.0.0.1:3000/health",
       reuseExistingServer: !process.env.CI,
-      timeout: 30000,
+      timeout: 60_000,
       stdout: "pipe",
       stderr: "pipe",
       env: {
@@ -87,7 +87,7 @@ export default defineConfig({
         "node dist/cli.js -q --transport http --port 3001 --sqlite-native ./data/e2e-native-test.db --csv --spatialite --config .test-output/empty-config.json --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit-native.db",
       url: "http://127.0.0.1:3001/health",
       reuseExistingServer: !process.env.CI,
-      timeout: 30000,
+      timeout: 60_000,
       stdout: "pipe",
       stderr: "pipe",
       env: {
