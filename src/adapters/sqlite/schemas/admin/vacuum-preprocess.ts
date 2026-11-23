@@ -5,11 +5,11 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
-import { resolveAliasesMoved } from "../../types.js";
 import {
   hasDirtyAdminValue,
   isDisallowedAdminPrimitive,
 } from "./admin-input-guards.js";
+import { moveCodeModeAliases } from "./backup-analyze-conflict-helpers.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,
@@ -85,7 +85,10 @@ const unwrapVacuumContainer = (rawVal: unknown): unknown => {
     if (hasExtraContainerProperties(rawVal, isUnknownArray(rawVal))) {
       return INVALID_ADMIN_INPUT;
     }
-    const listVal = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
+    const rawList = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
+    const listVal = rawList.some((x) => x !== null && x !== undefined)
+      ? rawList.filter((x) => x !== null && x !== undefined)
+      : rawList;
     if (listVal.length === 0) {
       return {};
     }
@@ -178,7 +181,7 @@ export const preprocessVacuumInput = (rawVal: unknown): unknown => {
     return clean;
   }
   const stripped = stripBlankAliasGroups(clean, [ADMIN_SCH_KEYS]);
-  const resolved = resolveAliasesMoved(stripped, VACUUM_SCHEMA_ALIASES);
+  const resolved = moveCodeModeAliases(stripped, VACUUM_SCHEMA_ALIASES);
   if (isRecord(resolved)) {
     deduplicateMatchingCodeModeStringAliases(resolved, "schema", ADMIN_SCH_KEYS);
   }

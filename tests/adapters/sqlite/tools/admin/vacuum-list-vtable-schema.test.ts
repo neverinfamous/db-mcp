@@ -291,6 +291,15 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
     expect(
       VacuumCodeModeValidationSchema.parse({ database: "main", schema: "" }),
     ).toEqual({ schema: "main", analyze: true });
+    expect(
+      VacuumCodeModeValidationSchema.parse([null, "main"]),
+    ).toEqual({ schema: "main", analyze: true });
+    expect(
+      VacuumCodeModeValidationSchema.parse([undefined, false]),
+    ).toEqual({ analyze: false });
+    expect(
+      VacuumCodeModeValidationSchema.parse([null, null]),
+    ).toEqual({ analyze: true });
 
     const codeModeOnlyInputs: unknown[] = [
       [],
@@ -326,6 +335,16 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       { database: "" },
       { schema: "a".repeat(101) },
       { schema: { nested: "main" } },
+      { schema: [undefined] },
+      { schema: '""', database: "main" },
+      { schema: "''", db: "main" },
+      { schema: [], database: "main" },
+      { schema: {}, database: "main" },
+      { schema: new Set(), database: "main" },
+      ["main", { schema: "temp" }],
+      ["main", { db: "temp" }],
+      ["main", { schema: "" }],
+      [false, { analyze: "" }],
       { unknownParam: true },
       ["main", false, "extra"],
       [new Date()],
@@ -499,6 +518,15 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
         filter: "test_%",
       }),
     ).toEqual({ pattern: "test_%" });
+    expect(
+      ListVirtualTablesCodeModeValidationSchema.parse([null, "test_%"]),
+    ).toEqual({ pattern: "test_%" });
+    expect(
+      ListVirtualTablesCodeModeValidationSchema.parse([
+        "main",
+        { pattern: "test_%" },
+      ]),
+    ).toEqual({ schema: "main", pattern: "test_%" });
 
     const badInputs: unknown[] = [
       null,
@@ -509,6 +537,20 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables dual-schema contract", () =
       { schema: "   " },
       { database: "" },
       { pattern: "test_%", schema: "" },
+      { pattern: [undefined] },
+      { schema: [undefined] },
+      { pattern: '""', filter: "test_%" },
+      { pattern: "''", table_name: "test_%" },
+      { pattern: [], filter: "test_%" },
+      { pattern: {}, filter: "test_%" },
+      { pattern: new Set(), filter: "test_%" },
+      { schema: '""', database: "main" },
+      { schema: [], database: "main" },
+      { schema: {}, database: "main" },
+      { schema: new Set(), database: "main" },
+      ["main", { schema: "temp" }],
+      ["main", { db: "temp" }],
+      ["test_%", { filter: "KNN2" }],
       { schema: "a".repeat(101) },
       { pattern: "x".repeat(1001) },
       { pattern: { nested: "test_%" } },
@@ -1273,6 +1315,198 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables MCP + Native/WASM/Code Mode
     } as never)) as Record<string, unknown>;
     expect(vtConflictApiRes["success"]).toBe(false);
     expect(vtConflictApiRes["code"]).toBe("VALIDATION_ERROR");
+
+    // Full Code Mode api.admin hardening parity across Native and WASM:
+    // dirty/sparse containers, non-plain objects, Symbol/forbidden own keys,
+    // snake_case collisions, quoted-empty/empty-container overrides, and
+    // positional+options conflicts all fail cleanly without leaking symbols.
+    if (wasmAdapter === undefined) {
+      throw new Error("Expected initialized wasmAdapter");
+    }
+    const nonEnumProto = (base: Record<string, unknown>) =>
+      Object.defineProperty({ ...base }, "__proto__", {
+        value: { polluted: true },
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+    const nonEnumCtor = (base: Record<string, unknown>) =>
+      Object.defineProperty({ ...base }, "constructor", {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+    const nonEnumPrototype = (base: Record<string, unknown>) =>
+      Object.defineProperty({ ...base }, "prototype", {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+    const nonEnumSym = (base: Record<string, unknown>) =>
+      Object.defineProperty({ ...base }, Symbol("hidden"), {
+        value: "polluted",
+        enumerable: false,
+      });
+    const sparseLen1: unknown[] = [];
+    sparseLen1.length = 1;
+    const sparseMultiVac: unknown[] = [];
+    sparseMultiVac[2] = "main";
+    const sparseMultiVt: unknown[] = [];
+    sparseMultiVt[2] = "test_%";
+
+    for (const currentAdapter of [nativeAdapter, wasmAdapter]) {
+      const cmApi = createSqliteApi(currentAdapter.getToolDefinitions());
+      const cmAdmin = cmApi.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      const vacFn = cmAdmin["vacuum"];
+      const vtFn = cmAdmin["listVirtualTables"];
+      const vtAliasFn = cmAdmin["listVtables"];
+      if (!vacFn || !vtFn || !vtAliasFn) {
+        throw new Error("Missing Code Mode vacuum or listVirtualTables API");
+      }
+
+      const badVacApiCases: unknown[][] = [
+        [new CustomBox()],
+        [Object.create({ schema: "main" })],
+        [new Error("boom")],
+        [new URL("https://example.com")],
+        [new Date()],
+        [/main/],
+        [new Uint8Array([1, 2])],
+        [makeDirtyArray(["main"])],
+        [makeDirtySet(["main"])],
+        [makeDirtyMap([["schema", "main"]])],
+        [sparseLen1],
+        [sparseMultiVac],
+        [{ schema: "main", [Symbol("s")]: 1 }],
+        [nonEnumProto({ schema: "main" })],
+        [nonEnumCtor({ schema: "main" })],
+        [nonEnumPrototype({ schema: "main" })],
+        [nonEnumSym({ schema: "main" })],
+        [makeOwnProtoObject({ schema: "main" })],
+        [new Map<unknown, unknown>([[123, "main"]])],
+        [new Map([["__proto__", "main"]])],
+        [new Map<unknown, unknown>([[Symbol("k"), "main"]])],
+        [{ schema: '""', database: "main" }],
+        [{ schema: [], database: "main" }],
+        [{ schema: {}, database: "main" }],
+        ["main", { schema: "temp" }],
+        ["main", { db: "temp" }],
+        [{ schema: "main" }, "temp"],
+        [false, { analyze: true }],
+        [{ analyze: false }, true],
+        [false, { analyze: "" }],
+        ["main", "temp"],
+        ["main", false, "extra"],
+        [{ schema: "main" }, { schema: "temp" }],
+        ["main", new CustomBox()],
+        ["main", Object.create({ analyze: false })],
+        ["main", { [Symbol("s")]: 1 }],
+        ["main", makeDirtyArray([false])],
+        [["main", { schema: "temp" }]],
+        [[false, { analyze: true }]],
+      ];
+      for (const badArgs of badVacApiCases) {
+        const res = await vacFn(...badArgs);
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+      }
+
+      const badVtApiCases: unknown[][] = [
+        [new CustomBox()],
+        [Object.create({ pattern: "test_%" })],
+        [new Error("boom")],
+        [new URL("https://example.com")],
+        [new Date()],
+        [/fts/],
+        [new Uint8Array([1, 2])],
+        [makeDirtyArray(["test_%"])],
+        [makeDirtySet(["test_%"])],
+        [makeDirtyMap([["pattern", "test_%"]])],
+        [sparseLen1],
+        [sparseMultiVt],
+        [{ pattern: "test_%", [Symbol("s")]: 1 }],
+        [nonEnumProto({ pattern: "test_%" })],
+        [nonEnumCtor({ pattern: "test_%" })],
+        [nonEnumPrototype({ pattern: "test_%" })],
+        [nonEnumSym({ pattern: "test_%" })],
+        [makeOwnProtoObject({ pattern: "test_%" })],
+        [new Map<unknown, unknown>([[123, "test_%"]])],
+        [new Map([["__proto__", "test_%"]])],
+        [new Map<unknown, unknown>([[Symbol("k"), "test_%"]])],
+        [{ pattern: '""', filter: "test_%" }],
+        [{ pattern: [], filter: "test_%" }],
+        [{ pattern: {}, filter: "test_%" }],
+        [{ schema: '""', database: "main" }],
+        [{ schema: [], database: "main" }],
+        [{ schema: {}, database: "main" }],
+        [{ tableName: "test_%", table_name: "KNN2" }],
+        [{ table_name: "KNN2", tableName: "test_%" }],
+        [{ virtualTable: "test_%", virtual_table: "KNN2" }],
+        [{ whereClause: "test_%", where_clause: "KNN2" }],
+        [{ tableName: '""', table_name: "test_%" }],
+        [{ tableName: "test_%", table_name: '""' }],
+        ["test_%", { pattern: "KNN2" }],
+        ["test_%", { filter: "KNN2" }],
+        ["test_%", { table_name: "KNN2" }],
+        ["test_%", { pattern: " test_% " }],
+        ["main", { schema: "temp" }],
+        ["main", { db: "temp" }],
+        ["test_%", "main", { schema: "temp" }],
+        ["test_%", "main", "extra"],
+        [{ pattern: "test_%" }, { pattern: "KNN2" }],
+        ["test_%", new CustomBox()],
+        ["test_%", Object.create({ schema: "main" })],
+        ["test_%", { [Symbol("s")]: 1 }],
+        ["test_%", makeDirtyArray(["main"])],
+        [["test_%", { pattern: "KNN2" }]],
+        [["main", { schema: "temp" }]],
+        [["main", "test_%", "extra"]],
+      ];
+      for (const badArgs of badVtApiCases) {
+        const res = await vtFn(...badArgs);
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
+
+        const aliasRes = await vtAliasFn(...badArgs);
+        expect(aliasRes["success"]).toBe(false);
+        expect(aliasRes["code"]).toBe("VALIDATION_ERROR");
+        expect(String(aliasRes["error"] ?? "")).not.toMatch(/received symbol/i);
+      }
+
+      // Code Mode invalid quoted-empty schema with pattern="main" must reject INVALID_IDENTIFIER
+      expect(await vtFn({ pattern: "main", schema: '""' })).toMatchObject({
+        success: false,
+        code: "INVALID_IDENTIFIER",
+      });
+
+      // Matching multi-arg, positional+options, and alias calls succeed across Native & WASM
+      expect(await vacFn("main", { schema: "main", analyze: "no" })).toMatchObject({
+        success: true,
+        message: "Database vacuumed",
+      });
+      expect(await vacFn(false, { analyze: "no" })).toMatchObject({
+        success: true,
+        message: "Database vacuumed",
+      });
+      expect(await vacFn(Object.create(null))).toMatchObject({
+        success: true,
+        message: "Database vacuumed and analyzed",
+      });
+      expect(
+        await vtFn("main", "test_%", { db: "main", table_name: "test_%" }),
+      ).toMatchObject({ success: true, count: 1 });
+      expect(await vtAliasFn("test_%", { filter: "test_%" })).toMatchObject({
+        success: true,
+        count: 1,
+      });
+    }
   });
 
   it("rejects non-plain prototypes, dirty/sparse containers, Symbol/__proto__/constructor/prototype, disallowed primitives, and cycles without leaking 'received symbol' across Direct, Code Mode, and Native+WASM handlers", async () => {

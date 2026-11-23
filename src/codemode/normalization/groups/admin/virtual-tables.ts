@@ -1,5 +1,9 @@
 import type { PositionalNormalizationState } from "../../types.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  isAdminListVirtualTablesMethod,
+  normalizeAdminListVirtualTablesArgs,
+} from "./virtual-tables-helpers.js";
 
 export const hasDefinedNonBlankKey = (
   obj: Record<string, unknown>,
@@ -49,6 +53,12 @@ export function normalizeAdminVirtualTables(
   _groupName: string | undefined,
   isListVirtualTables: boolean,
 ): Record<string, unknown> | undefined {
+  if (
+    isListVirtualTables ||
+    isAdminListVirtualTablesMethod(methodName, scopedKey)
+  ) {
+    return normalizeAdminListVirtualTablesArgs(state.args);
+  }
   let { args, effectiveParamMapping } = state;
   const isVirtualTableInfo =
     methodName === "virtualTableInfo" ||
@@ -61,67 +71,8 @@ export function normalizeAdminVirtualTables(
     scopedKey === "admin.dropVirtualTable" ||
     scopedKey === "admin.dropVtable";
 
-  if (isListVirtualTables || isVirtualTableInfo || isDropVirtualTable) {
+  if (isVirtualTableInfo || isDropVirtualTable) {
     args = preprocessVtableMultiArgs(args);
-  }
-  if (
-    isListVirtualTables &&
-    args.length >= 2 &&
-    typeof args[0] === "string"
-  ) {
-    const firstLower = args[0]
-      .trim()
-      .replace(/^["'`[]|["'`\]]$/g, "")
-      .trim()
-      .toLowerCase();
-    if (typeof args[1] === "string") {
-      const secondLower = args[1]
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-      if (
-        ((firstLower === "main" || firstLower === "temp") &&
-          secondLower !== "main" &&
-          secondLower !== "temp") ||
-        (!args[0].includes("%") &&
-          !args[0].includes("*") &&
-          (args[1].includes("%") || args[1].includes("*"))) ||
-        (!firstLower.includes(".") && secondLower.includes("."))
-      ) {
-        effectiveParamMapping = ["schema", "pattern"];
-      }
-    } else if (isRecord(args[1])) {
-      const hasSchemaKey = hasDefinedNonBlankKey(args[1], [
-        "schema",
-        "database",
-        "db",
-        "alias",
-      ]);
-      const hasPatternKey = hasDefinedNonBlankKey(args[1], [
-        "pattern",
-        "filter",
-        "like",
-        "query",
-        "search",
-        "name",
-        "tableName",
-        "table",
-        "tbl",
-        "vtable",
-        "virtualTable",
-        "virtual_table",
-        "target",
-        "where",
-        "whereClause",
-      ]);
-      if (
-        !hasSchemaKey &&
-        (firstLower === "main" || firstLower === "temp" || hasPatternKey)
-      ) {
-        effectiveParamMapping = ["schema", "pattern"];
-      }
-    }
   }
 
   if (

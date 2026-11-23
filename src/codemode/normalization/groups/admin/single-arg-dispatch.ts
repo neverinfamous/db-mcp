@@ -37,6 +37,14 @@ import {
   isAdminDbstatMethod,
   normalizeAdminDbstatSingleArg,
 } from "./dbstat-helpers.js";
+import {
+  isAdminVacuumMethod,
+  normalizeAdminVacuumSingleArg,
+} from "./vacuum-helpers.js";
+import {
+  isAdminListVirtualTablesMethod,
+  normalizeAdminListVirtualTablesSingleArg,
+} from "./virtual-tables-helpers.js";
 
 /**
  * Dispatch dedicated admin methods that bypass generic single-arg container
@@ -103,6 +111,18 @@ export function tryNormalizeAdminSingleArg(
     return {
       handled: true,
       value: normalizeAdminDbstatSingleArg(arg),
+    };
+  }
+  if (isAdminVacuumMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminVacuumSingleArg(arg),
+    };
+  }
+  if (isAdminListVirtualTablesMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminListVirtualTablesSingleArg(arg),
     };
   }
   return { handled: false };

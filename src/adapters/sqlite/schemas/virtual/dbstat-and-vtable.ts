@@ -26,7 +26,6 @@ import {
   preprocessDbStatInput,
   rejectConflictingDbStatIncludeKeys,
 } from "./dbstat-preprocess.js";
-import { unwrapSingleCollectionItem } from "./outputs-and-helpers.js";
 import {
   LIST_VTABLE_CONFLICT_GROUPS,
   listVtablePatternField,
@@ -218,16 +217,6 @@ export const DbStatCodeModeValidationSchema = buildValidatedPreprocessSchema(
 export const VacuumIntoSchema = z.object({
   into: z.string().optional().describe("Optional file path to vacuum into"),
 }).strict();
-
-export const listVtableSchemaField = z.preprocess(
-  unwrapSingleCollectionItem,
-  z
-    .string()
-    .trim()
-    .min(1, "Schema name cannot be empty")
-    .max(100, "Schema name exceeds maximum allowed length of 100 characters")
-    .optional(),
-);
 
 export const ListVirtualTablesSchema = z
   .object({

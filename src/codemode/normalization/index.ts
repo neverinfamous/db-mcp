@@ -52,10 +52,12 @@ export function normalizeParams(
     methodName === "listVirtualTables" ||
     methodName === "virtualTables" ||
     methodName === "vtables" ||
+    methodName === "listVtables" ||
     scopedKey === "admin.listVirtualTables" ||
     scopedKey === "admin.tables" ||
     scopedKey === "admin.virtualTables" ||
-    scopedKey === "admin.vtables";
+    scopedKey === "admin.vtables" ||
+    scopedKey === "admin.listVtables";
   const preserveFilter =
     isCreateIndex ||
     isListTables ||

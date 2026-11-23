@@ -252,6 +252,9 @@ export function createListVirtualTablesTool(
                   "Pattern contains invalid characters (null bytes).",
                 );
               }
+              if (normalizedSchema === "") {
+                validateAdminSchemaIdentifier(input.schema);
+              }
               if (effectivePattern !== undefined) {
                 validateAdminSchemaIdentifier(effectivePattern);
               }

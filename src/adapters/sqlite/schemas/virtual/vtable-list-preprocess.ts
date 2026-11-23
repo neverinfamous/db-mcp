@@ -5,11 +5,11 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
-import { resolveAliasesMoved } from "../../types.js";
 import {
   hasDirtyAdminValue,
   isDisallowedAdminPrimitive,
 } from "../admin/admin-input-guards.js";
+import { moveCodeModeAliases } from "../admin/backup-analyze-conflict-helpers.js";
 import {
   ADMIN_SCH_KEYS,
   copySafePlainRecord,
@@ -96,7 +96,7 @@ const LIST_VTABLE_ALIAS_MAP = {
 export const listVtablePatternField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, false),
   INVALID_ADMIN_INPUT,
-  z.string().max(1000, "Pattern is too long").optional(),
+  z.string().max(1000, "Pattern is too long"),
   "Invalid pattern: expected a string",
 ).optional();
 
@@ -107,8 +107,7 @@ export const listVtableValidatedSchemaField = buildValidatedPreprocessSchema(
     .string()
     .trim()
     .min(1, "Schema name cannot be empty")
-    .max(100, "Schema name exceeds maximum allowed length of 100 characters")
-    .optional(),
+    .max(100, "Schema name exceeds maximum allowed length of 100 characters"),
   "Invalid schema name: expected a non-empty string",
 ).optional();
 
@@ -131,7 +130,10 @@ const unwrapListVtableContainer = (rawVal: unknown): unknown => {
     if (hasExtraContainerProperties(rawVal, isUnknownArray(rawVal))) {
       return INVALID_ADMIN_INPUT;
     }
-    const listVal = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
+    const rawList = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
+    const listVal = rawList.some((x) => x !== null && x !== undefined)
+      ? rawList.filter((x) => x !== null && x !== undefined)
+      : rawList;
     if (listVal.length === 0) {
       return {};
     }
@@ -161,9 +163,31 @@ const unwrapListVtableContainer = (rawVal: unknown): unknown => {
         if (typeof safeSecond === "symbol") {
           return safeSecond;
         }
+        const canonFirst = unwrapAdminScalarItem(first);
+        const firstClean = cleanVtableStr(canonFirst);
+        const firstIsKnownSchema =
+          typeof canonFirst === "string" &&
+          !canonFirst.includes("%") &&
+          !canonFirst.includes("*") &&
+          (firstClean === "main" || firstClean === "temp");
+
+        if (firstIsKnownSchema) {
+          const secondSchema = safeSecond["schema"];
+          if (secondSchema !== undefined && secondSchema !== null) {
+            const canonSecondSchema = unwrapAdminScalarItem(secondSchema);
+            if (
+              typeof canonSecondSchema !== "string" ||
+              canonSecondSchema.trim() !== canonFirst.trim()
+            ) {
+              return INVALID_ADMIN_INPUT;
+            }
+            return { schema: first, ...safeSecond };
+          }
+          return { ...safeSecond, schema: first };
+        }
+
         const secondPat = safeSecond["pattern"];
         if (secondPat !== undefined && secondPat !== null) {
-          const canonFirst = unwrapAdminScalarItem(first);
           const canonSecond = unwrapAdminScalarItem(secondPat);
           if (
             typeof canonFirst !== "string" ||
@@ -258,7 +282,7 @@ export const preprocessListVirtualTablesInput = (rawVal: unknown): unknown => {
     LIST_VTABLE_PATTERN_KEYS,
     ADMIN_SCH_KEYS,
   ]);
-  const resolved = resolveAliasesMoved(pre, LIST_VTABLE_ALIAS_MAP);
+  const resolved = moveCodeModeAliases(pre, LIST_VTABLE_ALIAS_MAP);
   if (isRecord(resolved)) {
     deduplicateMatchingCodeModePatternAliases(resolved);
     deduplicateMatchingCodeModeStringAliases(resolved, "schema", ADMIN_SCH_KEYS);

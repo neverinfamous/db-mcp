@@ -11,6 +11,7 @@ import {
   isAdminRestoreMethod,
   normalizeAdminRestoreArgs,
 } from "./restore-verify-helpers.js";
+import { isAdminVacuumMethod, normalizeAdminVacuumArgs } from "./vacuum-helpers.js";
 
 export function normalizeAdminCheckAndWal(
   state: PositionalNormalizationState,
@@ -162,49 +163,10 @@ export function normalizeAdminRestore(
   scopedKey: string | undefined,
   _groupName?: string,
 ): Record<string, unknown> | undefined {
-  let { args, effectiveParamMapping } = state;
-  const isBoolLike = (v: unknown): boolean =>
-    typeof v === "boolean" ||
-    v === 1 ||
-    v === 0 ||
-    v === 1n ||
-    v === 0n ||
-    (typeof v === "string" &&
-      ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
-        v
-          .trim()
-          .replace(/^["'`]|["'`]$/g, "")
-          .trim()
-          .toLowerCase(),
-      ));
+  const { args, effectiveParamMapping } = state;
 
-  if (methodName === "vacuum" || scopedKey === "admin.vacuum") {
-    if (args.length >= 2) {
-      if (
-        (args[0] === undefined || args[0] === null) &&
-        (typeof args[1] === "string" ||
-          isBoolLike(args[1]) ||
-          typeof args[1] === "number" ||
-          typeof args[1] === "bigint")
-      ) {
-        args = [args[1], ...args.slice(2)];
-      } else if (
-        isRecord(args[0]) &&
-        (typeof args[1] === "string" ||
-          isBoolLike(args[1]) ||
-          typeof args[1] === "number" ||
-          typeof args[1] === "bigint")
-      ) {
-        args = [args[1], args[0], ...args.slice(2)];
-      }
-    }
-    if (
-      typeof args[0] === "number" ||
-      typeof args[0] === "bigint" ||
-      isBoolLike(args[0])
-    ) {
-      effectiveParamMapping = ["analyze", "schema"];
-    }
+  if (isAdminVacuumMethod(methodName, scopedKey)) {
+    return normalizeAdminVacuumArgs(args);
   }
 
   if (isAdminRestoreMethod(methodName, scopedKey)) {
