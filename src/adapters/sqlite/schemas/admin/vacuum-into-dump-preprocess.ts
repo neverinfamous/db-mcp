@@ -13,8 +13,12 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
-import { hasDirtyAdminValue } from "./admin-input-guards.js";
+import {
+  hasDirtyAdminValue,
+  isDisallowedAdminPrimitive,
+} from "./admin-input-guards.js";
 import {
   copySafePlainRecord,
   extractSafeMapRecord,
@@ -23,10 +27,16 @@ import {
   isNonBlankAdminVal,
   isSetValue,
   isUnknownArray,
-  stripNullAliasFields,
+  stripBlankAliasGroups,
   unwrapAdminPathQuotes,
+  unwrapAdminScalarItem,
   unwrapScalarFieldOrRejectObject,
 } from "./backup-analyze-preprocess.js";
+import { omitNullAndUndefinedKeys } from "./integrity-optimize-preprocess.js";
+import {
+  deduplicateMatchingCodeModeStringAliases,
+  type PragmaAliasConflictGroup,
+} from "./pragma-preprocess.js";
 
 export const VACUUM_INTO_PATH_ALIASES = [
   "output_path",
@@ -66,14 +76,43 @@ export const DUMP_PATH_ALIASES = [
 
 export const OUTPUT_SCHEMA_ALIASES = ["database", "alias", "db"] as const;
 
+export const VACUUM_INTO_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "outputPath",
+      aliasKeys: VACUUM_INTO_PATH_ALIASES,
+      label: "outputPath",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: OUTPUT_SCHEMA_ALIASES,
+      label: "schema",
+    },
+  ];
+
+export const DUMP_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
+  {
+    canonicalKey: "outputPath",
+    aliasKeys: DUMP_PATH_ALIASES,
+    label: "outputPath",
+  },
+  {
+    canonicalKey: "schema",
+    aliasKeys: OUTPUT_SCHEMA_ALIASES,
+    label: "schema",
+  },
+];
+
 /** Shared validated output file path field for `sqlite_vacuum_into` and `sqlite_dump`. */
-export const adminOutputPathField = z.preprocess(
+export const adminOutputPathField = buildValidatedPreprocessSchema(
   (val) => unwrapScalarFieldOrRejectObject(val, true),
+  INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Output path cannot be empty")
     .max(1024, "Path exceeds maximum allowed length of 1024 characters"),
+  "Invalid output path: expected a non-empty string",
 );
 
 type ContainerItem =
@@ -121,6 +160,72 @@ const isPathLike = (s: string, other?: string): boolean => {
   );
 };
 
+const trimCodeModeScalar = (
+  val: unknown,
+  unwrapQuotes: boolean,
+): string | undefined => {
+  const unwrapped = unwrapQuotes
+    ? unwrapAdminPathQuotes(val)
+    : unwrapAdminScalarItem(val);
+  return typeof unwrapped === "string" ? unwrapped.trim() : undefined;
+};
+
+const mergePositionalOptionValue = (
+  record: Record<string, unknown>,
+  canonicalKey: string,
+  groupKeys: readonly string[],
+  posValue: unknown,
+  unwrapQuotes: boolean,
+): Record<string, unknown> | symbol => {
+  const normPos = trimCodeModeScalar(posValue, unwrapQuotes);
+  for (const k of groupKeys) {
+    const existing = record[k];
+    if (existing === undefined || existing === null) {
+      continue;
+    }
+    const rawExisting = unwrapAdminScalarItem(existing);
+    if (typeof rawExisting === "string" && rawExisting.trim() === "") {
+      continue;
+    }
+    const normExisting = trimCodeModeScalar(existing, unwrapQuotes);
+    if (
+      normExisting === undefined ||
+      normPos === undefined ||
+      normExisting !== normPos
+    ) {
+      return INVALID_ADMIN_INPUT;
+    }
+  }
+  const next: Record<string, unknown> = { ...record };
+  Object.defineProperty(next, canonicalKey, {
+    value: posValue,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  return next;
+};
+
+const deduplicateMatchingCodeModePathAliases = (
+  obj: Record<string, unknown>,
+  pathAliases: readonly string[],
+): void => {
+  const canon = unwrapAdminPathQuotes(obj["outputPath"]);
+  if (typeof canon !== "string" || canon.trim() === "") {
+    return;
+  }
+  const trimmedCanon = canon.trim();
+  for (const k of pathAliases) {
+    if (!(k in obj)) {
+      continue;
+    }
+    const aliasVal = unwrapAdminPathQuotes(obj[k]);
+    if (typeof aliasVal === "string" && aliasVal.trim() === trimmedCanon) {
+      Reflect.deleteProperty(obj, k);
+    }
+  }
+};
+
 const unwrapListCandidate = (
   listVal: readonly unknown[],
   allPathKeys: readonly string[],
@@ -155,7 +260,23 @@ const unwrapListCandidate = (
       isSchemaLike(first.value) &&
       isPathLike(second.value, first.value)
     ) {
-      return { schema: first.value, outputPath: second.value, ...third.value };
+      const withSchema = mergePositionalOptionValue(
+        third.value,
+        "schema",
+        allSchemaKeys,
+        first.value,
+        false,
+      );
+      if (typeof withSchema === "symbol") {
+        return withSchema;
+      }
+      return mergePositionalOptionValue(
+        withSchema,
+        "outputPath",
+        allPathKeys,
+        second.value,
+        true,
+      );
     }
     return INVALID_ADMIN_INPUT;
   }
@@ -174,17 +295,26 @@ const unwrapListCandidate = (
 
   if (first.kind === "scalar" && second.kind === "record") {
     if (typeof first.value === "string") {
-      const hasSchema = allSchemaKeys.some((k) =>
-        isNonBlankAdminVal(second.value[k]),
-      );
       const hasPath = allPathKeys.some((k) =>
         isNonBlankAdminVal(second.value[k]),
       );
-      if (isSchemaLike(first.value) && !hasSchema && hasPath) {
-        return { schema: first.value, ...second.value };
+      if (isSchemaLike(first.value) && hasPath) {
+        return mergePositionalOptionValue(
+          second.value,
+          "schema",
+          allSchemaKeys,
+          first.value,
+          false,
+        );
       }
     }
-    return { outputPath: first.value, ...second.value };
+    return mergePositionalOptionValue(
+      second.value,
+      "outputPath",
+      allPathKeys,
+      first.value,
+      true,
+    );
   }
 
   if (first.kind === "record" && second.kind === "scalar") {
@@ -192,11 +322,26 @@ const unwrapListCandidate = (
       const hasSchema = allSchemaKeys.some((k) =>
         isNonBlankAdminVal(first.value[k]),
       );
-      return hasSchema || isPathLike(second.value)
-        ? { ...first.value, outputPath: second.value }
-        : { ...first.value, schema: second.value };
+      const hasPath = allPathKeys.some((k) =>
+        isNonBlankAdminVal(first.value[k]),
+      );
+      if (isPathLike(second.value) || (hasSchema && !hasPath)) {
+        return mergePositionalOptionValue(
+          first.value,
+          "outputPath",
+          allPathKeys,
+          second.value,
+          true,
+        );
+      }
     }
-    return { ...first.value, schema: second.value };
+    return mergePositionalOptionValue(
+      first.value,
+      "schema",
+      allSchemaKeys,
+      second.value,
+      false,
+    );
   }
 
   return INVALID_ADMIN_INPUT;
@@ -207,6 +352,9 @@ const preprocessOutputWithSchemaInput = (
   pathAliases: readonly string[],
   schemaAliases: readonly string[],
 ): unknown => {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }
@@ -239,15 +387,21 @@ const preprocessOutputWithSchemaInput = (
     return candidate;
   }
 
-  const normalized: Record<string, unknown> = { ...candidate };
+  const clean = omitNullAndUndefinedKeys(candidate, [
+    ...allPathKeys,
+    ...allSchemaKeys,
+  ]);
+  if (!isRecord(clean)) {
+    return clean;
+  }
+
+  const normalized: Record<string, unknown> = { ...clean };
   if (
-    (normalized["outputPath"] === null ||
-      normalized["outputPath"] === undefined) &&
-    pathAliases.some(
-      (k) => normalized[k] !== null && normalized[k] !== undefined,
-    )
+    normalized["outputPath"] !== undefined &&
+    !isNonBlankAdminVal(normalized["outputPath"]) &&
+    pathAliases.some((k) => isNonBlankAdminVal(normalized[k]))
   ) {
-    Reflect.deleteProperty(normalized, "outputPath");
+    normalized["outputPath"] = "";
   }
 
   if (
@@ -258,32 +412,19 @@ const preprocessOutputWithSchemaInput = (
     normalized["schema"] = "";
   }
 
+  const pre = stripBlankAliasGroups(normalized, [allPathKeys, allSchemaKeys]);
   const aliasMap: Record<string, string> = {
     ...Object.fromEntries(pathAliases.map((k) => [k, "outputPath"])),
     ...Object.fromEntries(schemaAliases.map((k) => [k, "schema"])),
   };
 
-  const resolved = stripNullAliasFields(
-    resolveAliasesMoved(normalized, aliasMap),
-    pathAliases,
-    "outputPath",
-  );
-  if (!isRecord(resolved)) {
-    return resolved;
+  const resolved = resolveAliasesMoved(pre, aliasMap);
+  if (isRecord(resolved)) {
+    deduplicateMatchingCodeModePathAliases(resolved, pathAliases);
+    deduplicateMatchingCodeModeStringAliases(resolved, "schema", allSchemaKeys);
   }
 
-  const stripped = stripNullAliasFields(resolved, schemaAliases, "schema");
-  if (!isRecord(stripped)) {
-    return stripped;
-  }
-
-  if (stripped["schema"] === null || stripped["schema"] === undefined) {
-    const cleaned = { ...stripped };
-    Reflect.deleteProperty(cleaned, "schema");
-    return cleaned;
-  }
-
-  return stripped;
+  return resolved;
 };
 
 /** Preprocess handler input for `sqlite_vacuum_into`. */

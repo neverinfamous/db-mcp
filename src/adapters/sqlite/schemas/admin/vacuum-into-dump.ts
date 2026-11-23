@@ -1,16 +1,25 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
+import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { analyzeDirectSchemaField } from "./backup-analyze-direct-preprocess.js";
-import { OptionalAdminString } from "./backup-analyze-preprocess.js";
 import {
+  INVALID_ADMIN_INPUT,
+  OptionalAdminString,
+} from "./backup-analyze-preprocess.js";
+import { rejectConflictingPragmaAliases } from "./pragma-preprocess.js";
+import {
+  DUMP_DIRECT_CONFLICT_GROUPS,
   outputDirectPathField,
   preprocessSqlDumpDirectInput,
   preprocessVacuumIntoDirectInput,
+  VACUUM_INTO_DIRECT_CONFLICT_GROUPS,
 } from "./vacuum-into-dump-direct-preprocess.js";
 import {
   adminOutputPathField,
+  DUMP_CONFLICT_GROUPS,
   preprocessSqlDumpInput,
   preprocessVacuumIntoInput,
+  VACUUM_INTO_CONFLICT_GROUPS,
 } from "./vacuum-into-dump-preprocess.js";
 import { vacuumSchemaField } from "./vacuum-preprocess.js";
 
@@ -60,11 +69,19 @@ export const VacuumIntoCopyDirectPostPreprocessSchema = z
     destination: outputDirectPathField.optional().describe("Alias for outputPath"),
     dest: outputDirectPathField.optional().describe("Alias for outputPath"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(
+      data,
+      ctx,
+      VACUUM_INTO_DIRECT_CONFLICT_GROUPS,
+    );
+  });
 
 /** Direct MCP handler validation schema for `sqlite_vacuum_into`. */
-export const VacuumIntoCopyValidationSchema = z.preprocess(
+export const VacuumIntoCopyValidationSchema = buildValidatedPreprocessSchema(
   preprocessVacuumIntoDirectInput,
+  INVALID_ADMIN_INPUT,
   VacuumIntoCopyDirectPostPreprocessSchema,
 );
 
@@ -75,22 +92,31 @@ export const VacuumIntoCopyPostPreprocessSchema = z
     alias: vacuumSchemaField.optional().describe("Alias for schema"),
     db: vacuumSchemaField.optional().describe("Alias for schema"),
     outputPath: adminOutputPathField.describe(VACUUM_INTO_PATH_DESC),
+    output_path: adminOutputPathField.optional().describe("Alias for outputPath"),
     targetPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    target_path: adminOutputPathField.optional().describe("Alias for outputPath"),
     backupPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    backup_path: adminOutputPathField.optional().describe("Alias for outputPath"),
     filePath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    file_path: adminOutputPathField.optional().describe("Alias for outputPath"),
     filepath: adminOutputPathField.optional().describe("Alias for outputPath"),
     path: adminOutputPathField.optional().describe("Alias for outputPath"),
     file: adminOutputPathField.optional().describe("Alias for outputPath"),
     destination: adminOutputPathField.optional().describe("Alias for outputPath"),
     dest: adminOutputPathField.optional().describe("Alias for outputPath"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, VACUUM_INTO_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_vacuum_into`. */
-export const VacuumIntoCopyCodeModeValidationSchema = z.preprocess(
-  preprocessVacuumIntoInput,
-  VacuumIntoCopyPostPreprocessSchema,
-);
+export const VacuumIntoCopyCodeModeValidationSchema =
+  buildValidatedPreprocessSchema(
+    preprocessVacuumIntoInput,
+    INVALID_ADMIN_INPUT,
+    VacuumIntoCopyPostPreprocessSchema,
+  );
 
 export const VacuumIntoCopyOutputSchema = z
   .object({
@@ -143,11 +169,15 @@ export const SqlDumpDirectPostPreprocessSchema = z
     destination: outputDirectPathField.optional().describe("Alias for outputPath"),
     dest: outputDirectPathField.optional().describe("Alias for outputPath"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, DUMP_DIRECT_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_dump`. */
-export const SqlDumpValidationSchema = z.preprocess(
+export const SqlDumpValidationSchema = buildValidatedPreprocessSchema(
   preprocessSqlDumpDirectInput,
+  INVALID_ADMIN_INPUT,
   SqlDumpDirectPostPreprocessSchema,
 );
 
@@ -158,23 +188,34 @@ export const SqlDumpPostPreprocessSchema = z
     alias: vacuumSchemaField.optional().describe("Alias for schema"),
     db: vacuumSchemaField.optional().describe("Alias for schema"),
     outputPath: adminOutputPathField.describe(DUMP_PATH_DESC),
+    output_path: adminOutputPathField.optional().describe("Alias for outputPath"),
     targetPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    target_path: adminOutputPathField.optional().describe("Alias for outputPath"),
     backupPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    backup_path: adminOutputPathField.optional().describe("Alias for outputPath"),
     dumpPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    dump_path: adminOutputPathField.optional().describe("Alias for outputPath"),
     sqlPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    sql_path: adminOutputPathField.optional().describe("Alias for outputPath"),
     exportPath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    export_path: adminOutputPathField.optional().describe("Alias for outputPath"),
     filePath: adminOutputPathField.optional().describe("Alias for outputPath"),
+    file_path: adminOutputPathField.optional().describe("Alias for outputPath"),
     filepath: adminOutputPathField.optional().describe("Alias for outputPath"),
     path: adminOutputPathField.optional().describe("Alias for outputPath"),
     file: adminOutputPathField.optional().describe("Alias for outputPath"),
     destination: adminOutputPathField.optional().describe("Alias for outputPath"),
     dest: adminOutputPathField.optional().describe("Alias for outputPath"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, DUMP_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_dump`. */
-export const SqlDumpCodeModeValidationSchema = z.preprocess(
+export const SqlDumpCodeModeValidationSchema = buildValidatedPreprocessSchema(
   preprocessSqlDumpInput,
+  INVALID_ADMIN_INPUT,
   SqlDumpPostPreprocessSchema,
 );
 

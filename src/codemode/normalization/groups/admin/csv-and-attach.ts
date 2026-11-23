@@ -3,6 +3,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import {
   assertNoAttachPositionalOptionsConflict,
   assertNoCsvPositionalOptionsConflict,
+  assertNoVacuumDumpPositionalOptionsConflict,
   unwrapCsvArgs,
 } from "./csv-attach-helpers.js";
 
@@ -397,9 +398,6 @@ export function normalizeAdminCsvAndAttach(
               .trim()
               .replace(/^(['"`])(.*)\1$/, "$2")
               .trim() !== "";
-          const hasSchemaKey = ["schema", "database", "db", "alias"].some(
-            (k) => isNonBlankStr(arg1[k]),
-          );
           const hasOutputPathKey = [
             "outputPath",
             "output_path",
@@ -421,12 +419,13 @@ export function normalizeAdminCsvAndAttach(
             "destination",
             "dest",
           ].some((k) => isNonBlankStr(arg1[k]));
-          if (!hasSchemaKey && hasOutputPathKey) {
+          if (hasOutputPathKey) {
             effectiveParamMapping = ["schema", "outputPath"];
           }
         }
       }
     }
+    assertNoVacuumDumpPositionalOptionsConflict(args, effectiveParamMapping);
   }
   state.args = args;
   state.effectiveParamMapping = effectiveParamMapping;

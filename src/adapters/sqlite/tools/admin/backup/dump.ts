@@ -5,7 +5,7 @@ import { getNativeDatabase } from "../../../native-db.js";
 import type { ToolDefinition, RequestContext } from "../../../../../types/index.js";
 import { adminFs } from "../../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
-import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import {
   SqlDumpCodeModeValidationSchema,
   SqlDumpSchema,
@@ -23,7 +23,11 @@ import {
   writeToStream,
   hasTrailingLineComment,
   collectDumpTableMetadata,
+  validateCleanSchemaIdentifier,
 } from "./restore-helpers.js";
+
+const INVALID_DUMP_SCHEMA_SUGGESTION =
+  "Specify a valid schema name (e.g., 'main', 'temp', or an attached database name).";
 
 /**
  * Dump database to SQL text file
@@ -113,8 +117,9 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         };
       }
 
-      if (fs.existsSync(resolvedPath)) {
-        if (fs.statSync(resolvedPath).isDirectory()) {
+      const targetStats = fs.statSync(resolvedPath, { throwIfNoEntry: false });
+      if (targetStats !== undefined) {
+        if (targetStats.isDirectory()) {
           return {
             ...formatHandlerError(
               new ValidationError(
@@ -137,29 +142,14 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
 
       let targetSchema = "main";
       if (input.schema !== undefined) {
-        const rawTrimmed = input.schema.trim();
-        const cleanSchema = unquoteIdentifier(rawTrimmed).trim();
-        if (cleanSchema === rawTrimmed && rawTrimmed.includes(".")) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                `Invalid schema identifier '${input.schema}': unquoted dot is not allowed.`,
-                "VALIDATION_ERROR",
-                { suggestion: "Specify a valid schema name (e.g., 'main', 'temp', or an attached database name)." },
-              ),
-            ),
-            path: input.outputPath,
-          };
-        }
+        let cleanSchema: string;
         try {
-          quoteSingleIdentifier(cleanSchema);
+          cleanSchema = validateCleanSchemaIdentifier(
+            input.schema,
+            INVALID_DUMP_SCHEMA_SUGGESTION,
+          );
         } catch (e: unknown) {
-          return {
-            ...formatHandlerError(
-              e instanceof ValidationError ? e : new ValidationError(e instanceof Error ? e.message : String(e), "VALIDATION_ERROR"),
-            ),
-            path: input.outputPath,
-          };
+          return { ...formatHandlerError(e), path: input.outputPath };
         }
         const lowerSchema = cleanSchema.toLowerCase();
         if (lowerSchema !== "main" && lowerSchema !== "temp") {

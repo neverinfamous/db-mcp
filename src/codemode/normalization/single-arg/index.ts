@@ -18,6 +18,7 @@ import {
 import { normalizeArrayParamMapping } from "../array-mapping/index.js";
 import { normalizeStringParamMapping } from "../single-param-mapping.js";
 import { normalizeTextSentiment } from "../groups/text/sentiment.js";
+import { normalizeVacuumDumpObjectArg } from "../groups/admin/csv-attach-helpers.js";
 import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
 import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
 
@@ -202,31 +203,42 @@ export function normalizeSingleArg(
     if (hasDirtyMigrationObjectKeys(groupName, arg)) {
       return arg;
     }
-    const normalized: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(arg)) {
-      const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
-        letter.toUpperCase(),
-      );
-      const existing = normalized[camelKey];
-      const existingIsBlank = isBlankOrQuotedBlankStr(existing);
-      const valueIsBlank = isBlankOrQuotedBlankStr(value);
-      if (
-        existing === undefined ||
-        ((existing === null || existingIsBlank) &&
-          value !== null &&
-          value !== undefined &&
-          !valueIsBlank) ||
-        (key === camelKey &&
-          value !== null &&
-          value !== undefined &&
-          (!valueIsBlank || existing === null || existingIsBlank))
-      ) {
-        Object.defineProperty(normalized, camelKey, {
-          value,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
+    const isVacuumDumpMethod =
+      methodName === "vacuumInto" ||
+      methodName === "compact" ||
+      methodName === "dump" ||
+      methodName === "sqlDump" ||
+      methodName === "exportSql" ||
+      methodName === "exportDump";
+    const normalized: Record<string, unknown> = isVacuumDumpMethod
+      ? normalizeVacuumDumpObjectArg(arg as Record<string, unknown>)
+      : {};
+    if (!isVacuumDumpMethod) {
+      for (const [key, value] of Object.entries(arg)) {
+        const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+          letter.toUpperCase(),
+        );
+        const existing = normalized[camelKey];
+        const existingIsBlank = isBlankOrQuotedBlankStr(existing);
+        const valueIsBlank = isBlankOrQuotedBlankStr(value);
+        if (
+          existing === undefined ||
+          ((existing === null || existingIsBlank) &&
+            value !== null &&
+            value !== undefined &&
+            !valueIsBlank) ||
+          (key === camelKey &&
+            value !== null &&
+            value !== undefined &&
+            (!valueIsBlank || existing === null || existingIsBlank))
+        ) {
+          Object.defineProperty(normalized, camelKey, {
+            value,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        }
       }
     }
     if (

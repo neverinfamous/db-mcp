@@ -15,6 +15,7 @@ import {
 import {
   hasDirtyAdminValue,
   hasForbiddenAdminOwnKeys,
+  isDisallowedAdminPrimitive,
 } from "./admin-input-guards.js";
 import {
   omitNullishDocumentedKeys,
@@ -25,6 +26,8 @@ import {
   copySafePlainRecord,
   INVALID_ADMIN_INPUT,
 } from "./backup-analyze-preprocess.js";
+import { deduplicateMatchingDirectStringAliases } from "./pragma-direct-preprocess.js";
+import type { PragmaAliasConflictGroup } from "./pragma-preprocess.js";
 
 const OUTPUT_SCHEMA_DIRECT_ALIAS_MAP: Record<string, string> = {
   database: "schema",
@@ -91,6 +94,34 @@ const DUMP_DIRECT_KEYS = [
   ...OUTPUT_SCHEMA_DIRECT_ALIASES,
 ] as const;
 
+export const VACUUM_INTO_DIRECT_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "outputPath",
+      aliasKeys: VACUUM_INTO_DIRECT_PATH_ALIASES,
+      label: "outputPath",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: OUTPUT_SCHEMA_DIRECT_ALIASES,
+      label: "schema",
+    },
+  ];
+
+export const DUMP_DIRECT_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "outputPath",
+      aliasKeys: DUMP_DIRECT_PATH_ALIASES,
+      label: "outputPath",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: OUTPUT_SCHEMA_DIRECT_ALIASES,
+      label: "schema",
+    },
+  ];
+
 /** Direct MCP output path field for `sqlite_vacuum_into` and `sqlite_dump` (literal string, no container/quote unwrapping). */
 export const outputDirectPathField = z
   .string()
@@ -104,6 +135,9 @@ function preprocessDirectOutputWithSchemaInput(
   pathAliases: readonly string[],
   aliasMap: Record<string, string>,
 ): unknown {
+  if (isDisallowedAdminPrimitive(rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   if (rawVal === null || rawVal === undefined || typeof rawVal !== "object") {
     return rawVal;
   }
@@ -129,6 +163,12 @@ function preprocessDirectOutputWithSchemaInput(
   const resolved = resolveDocumentedAliasesMoved(cleaned, aliasMap);
   stripBlankAliasesWhenCanonicalPopulated(resolved, "outputPath", pathAliases);
   stripBlankAliasesWhenCanonicalPopulated(
+    resolved,
+    "schema",
+    OUTPUT_SCHEMA_DIRECT_ALIASES,
+  );
+  deduplicateMatchingDirectStringAliases(resolved, "outputPath", pathAliases);
+  deduplicateMatchingDirectStringAliases(
     resolved,
     "schema",
     OUTPUT_SCHEMA_DIRECT_ALIASES,

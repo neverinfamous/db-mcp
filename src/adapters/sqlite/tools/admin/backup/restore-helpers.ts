@@ -10,6 +10,7 @@ import {
   assertSafeIoPath,
   quoteIdentifier,
   quoteSingleIdentifier,
+  unquoteIdentifier,
 } from "../../../../../utils/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 
@@ -430,5 +431,36 @@ export async function collectDumpTableMetadata(
   }
 
   return { pkColumnsByTable, allColumnsByTable, allColNamesLowerByTable };
+}
+
+/**
+ * Unquote and validate a user-supplied schema identifier for dump/vacuum tools.
+ */
+export function validateCleanSchemaIdentifier(
+  rawSchema: string,
+  suggestion: string,
+): string {
+  const rawTrimmed = rawSchema.trim();
+  const cleanSchema = unquoteIdentifier(rawTrimmed).trim();
+  if (cleanSchema === rawTrimmed && rawTrimmed.includes(".")) {
+    throw new ValidationError(
+      `Invalid schema identifier '${rawSchema}': unquoted dot is not allowed.`,
+      "VALIDATION_ERROR",
+      { suggestion },
+    );
+  }
+  try {
+    quoteSingleIdentifier(cleanSchema);
+  } catch (e: unknown) {
+    if (e instanceof ValidationError) {
+      throw e;
+    }
+    throw new ValidationError(
+      e instanceof Error ? e.message : String(e),
+      "VALIDATION_ERROR",
+      { suggestion },
+    );
+  }
+  return cleanSchema;
 }
 

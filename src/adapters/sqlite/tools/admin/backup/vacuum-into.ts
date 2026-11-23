@@ -14,8 +14,8 @@ import {
   validateSameDirPath,
   assertSafeIoPath,
   quoteSingleIdentifier,
-  unquoteIdentifier,
 } from "../../../../../utils/index.js";
+import { validateCleanSchemaIdentifier } from "./restore-helpers.js";
 import {
   VacuumIntoCopyCodeModeValidationSchema,
   VacuumIntoCopySchema,
@@ -228,39 +228,14 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
 
       let cleanSchema: string | undefined;
       if (input.schema !== undefined) {
-        const rawTrimmed = input.schema.trim();
-        cleanSchema = unquoteIdentifier(rawTrimmed).trim();
-        if (cleanSchema === rawTrimmed && rawTrimmed.includes(".")) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                `Invalid schema identifier '${input.schema}': unquoted dot is not allowed.`,
-                "VALIDATION_ERROR",
-                {
-                  suggestion:
-                    "Specify a valid schema name (e.g., 'main' or an attached database name).",
-                },
-              ),
-            ),
-            outputPath: input.outputPath,
-          };
-        }
         try {
-          quoteSingleIdentifier(cleanSchema);
+          cleanSchema = validateCleanSchemaIdentifier(
+            input.schema,
+            "Specify a valid schema name (e.g., 'main' or an attached database name).",
+          );
         } catch (e: unknown) {
           return {
-            ...formatHandlerError(
-              e instanceof ValidationError
-                ? e
-                : new ValidationError(
-                    e instanceof Error ? e.message : String(e),
-                    "VALIDATION_ERROR",
-                    {
-                      suggestion:
-                        "Specify a valid schema name (e.g., 'main' or an attached database name).",
-                    },
-                  ),
-            ),
+            ...formatHandlerError(e),
             outputPath: input.outputPath,
           };
         }

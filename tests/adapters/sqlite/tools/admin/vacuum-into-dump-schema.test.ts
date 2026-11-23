@@ -573,16 +573,17 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
     ];
 
     for (const bad of nonPlainTopLevel) {
-      expect(VacuumIntoCopyValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
-      expect(
-        VacuumIntoCopyCodeModeValidationSchema.safeParse(bad).success,
-      ).toBe(false);
-      expect(SqlDumpValidationSchema.safeParse(bad).success).toBe(false);
-      expect(SqlDumpCodeModeValidationSchema.safeParse(bad).success).toBe(
-        false,
-      );
+      for (const parsed of [
+        VacuumIntoCopyValidationSchema.safeParse(bad),
+        VacuumIntoCopyCodeModeValidationSchema.safeParse(bad),
+        SqlDumpValidationSchema.safeParse(bad),
+        SqlDumpCodeModeValidationSchema.safeParse(bad),
+      ]) {
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(parsed.error.message).not.toMatch(/received symbol/i);
+        }
+      }
 
       const vacRes = (await tools.get("sqlite_vacuum_into")?.(bad)) as Record<
         string,
@@ -590,6 +591,7 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
       >;
       expect(vacRes["success"]).toBe(false);
       expect(vacRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(vacRes["error"])).not.toMatch(/received symbol/i);
 
       const dumpRes = (await tools.get("sqlite_dump")?.(bad)) as Record<
         string,
@@ -597,6 +599,23 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
       >;
       expect(dumpRes["success"]).toBe(false);
       expect(dumpRes["code"]).toBe("VALIDATION_ERROR");
+      expect(String(dumpRes["error"])).not.toMatch(/received symbol/i);
+    }
+
+    for (const symParsed of [
+      VacuumIntoCopySchema.safeParse({ outputPath: Symbol("s") }),
+      VacuumIntoCopySchema.safeParse({ schema: Symbol("s") }),
+      SqlDumpSchema.safeParse({ outputPath: Symbol("s") }),
+      SqlDumpSchema.safeParse({ schema: Symbol("s") }),
+      VacuumIntoCopyCodeModeValidationSchema.safeParse({ outputPath: {} }),
+      VacuumIntoCopyCodeModeValidationSchema.safeParse({ outputPath: new Date() }),
+      SqlDumpCodeModeValidationSchema.safeParse({ outputPath: {} }),
+      SqlDumpCodeModeValidationSchema.safeParse({ outputPath: new Date() }),
+    ]) {
+      expect(symParsed.success).toBe(false);
+      if (!symParsed.success) {
+        expect(symParsed.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
     const dirtyArray = Object.assign([vacPath], { extra: "bad" });
@@ -980,11 +999,250 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
         wasmLimitation: true,
         path: wasmDumpPath,
       });
+
+      // WASM MCP parity for conflicting aliases + Code Mode positional/options conflicts
+      for (const [tool, conflictArgs] of [
+        ["sqlite_vacuum_into", { outputPath: wasmVacPath, targetPath: path.join(tmpDir, "wasm_vac_2.db") }],
+        ["sqlite_vacuum_into", { outputPath: wasmVacPath, schema: "main", db: "temp" }],
+        ["sqlite_dump", { outputPath: wasmDumpPath, dumpPath: path.join(tmpDir, "wasm_dump_2.sql") }],
+        ["sqlite_dump", { outputPath: wasmDumpPath, schema: "main", database: "temp" }],
+      ] as const) {
+        const res = await callToolJson(wasmClient, tool, conflictArgs);
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+        expect(res["wasmLimitation"]).toBeUndefined();
+      }
+      expect(
+        await wasmApi.admin.vacuumInto(wasmVacPath, { outputPath: path.join(tmpDir, "wasm_vac_2.db") }),
+      ).toMatchObject({ success: false, code: "VALIDATION_ERROR" });
+      expect(
+        await wasmApi.admin.dump("main", wasmDumpPath, { schema: "temp" }),
+      ).toMatchObject({ success: false, code: "VALIDATION_ERROR" });
     } finally {
       clearToolScopes();
       await wasmClient.close().catch(() => undefined);
       await wasmServer.close().catch(() => undefined);
       await wasmAdapter.disconnect().catch(() => undefined);
+    }
+  });
+
+  it("rejects conflicting path and schema aliases in Direct MCP and Code Mode while deduplicating matching aliases and supporting attached schemas", async () => {
+    const vacA = path.join(tmpDir, "conflict_a.db");
+    const vacB = path.join(tmpDir, "conflict_b.db");
+    const dumpA = path.join(tmpDir, "conflict_a.sql");
+    const dumpB = path.join(tmpDir, "conflict_b.sql");
+
+    // Matching trimmed Direct MCP aliases deduplicate cleanly
+    expect(
+      VacuumIntoCopyValidationSchema.parse({
+        outputPath: `  ${vacA}  `,
+        targetPath: vacA,
+        schema: "  main  ",
+        db: "main",
+      }),
+    ).toEqual({ outputPath: vacA, schema: "main" });
+    expect(
+      SqlDumpValidationSchema.parse({
+        outputPath: `  ${dumpA}  `,
+        dumpPath: dumpA,
+        schema: "  main  ",
+        database: "main",
+      }),
+    ).toEqual({ outputPath: dumpA, schema: "main" });
+
+    // Matching Code Mode normalized container/quoted/snake_case aliases deduplicate cleanly
+    expect(
+      VacuumIntoCopyCodeModeValidationSchema.parse({
+        outputPath: [`"${vacA}"`],
+        target_path: `  ${vacA}  `,
+        schema: new Set(["  main  "]),
+        db: "main",
+      }),
+    ).toEqual({ outputPath: vacA, schema: "main" });
+    expect(
+      SqlDumpCodeModeValidationSchema.parse({
+        outputPath: [`"${dumpA}"`],
+        dump_path: `  ${dumpA}  `,
+        schema: ["  main  "],
+        alias: "main",
+      }),
+    ).toEqual({ outputPath: dumpA, schema: "main" });
+
+    // Direct MCP rejects literal quote mismatch that Code Mode normalizes cleanly
+    expect(
+      VacuumIntoCopyValidationSchema.safeParse({
+        outputPath: vacA,
+        targetPath: `"${vacA}"`,
+      }).success,
+    ).toBe(false);
+    expect(
+      SqlDumpValidationSchema.safeParse({
+        outputPath: dumpA,
+        dumpPath: `"${dumpA}"`,
+      }).success,
+    ).toBe(false);
+
+    const directVacConflicts: Record<string, unknown>[] = [
+      { outputPath: vacA, targetPath: vacB },
+      { targetPath: vacA, backupPath: vacB },
+      { outputPath: vacA, targetPath: '""' },
+      { outputPath: vacA, schema: "main", db: "temp" },
+      { outputPath: vacA, database: "main", alias: "other" },
+      { outputPath: vacA, schema: "main", db: '""' },
+    ];
+    const directDumpConflicts: Record<string, unknown>[] = [
+      { outputPath: dumpA, dumpPath: dumpB },
+      { dumpPath: dumpA, sqlPath: dumpB },
+      { outputPath: dumpA, exportPath: '""' },
+      { outputPath: dumpA, schema: "main", db: "temp" },
+      { outputPath: dumpA, database: "main", alias: "other" },
+      { outputPath: dumpA, schema: "main", db: '""' },
+    ];
+
+    for (const bad of directVacConflicts) {
+      expect(VacuumIntoCopyValidationSchema.safeParse(bad).success).toBe(false);
+      expect(VacuumIntoCopyCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+      const wireRes = await callToolJson(client, "sqlite_vacuum_into", bad);
+      expect(wireRes["success"]).toBe(false);
+      expect(wireRes["code"]).toBe("VALIDATION_ERROR");
+      expect(fs.existsSync(vacA)).toBe(false);
+      expect(fs.existsSync(vacB)).toBe(false);
+    }
+    for (const bad of directDumpConflicts) {
+      expect(SqlDumpValidationSchema.safeParse(bad).success).toBe(false);
+      expect(SqlDumpCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+      const wireRes = await callToolJson(client, "sqlite_dump", bad);
+      expect(wireRes["success"]).toBe(false);
+      expect(wireRes["code"]).toBe("VALIDATION_ERROR");
+      expect(fs.existsSync(dumpA)).toBe(false);
+      expect(fs.existsSync(dumpB)).toBe(false);
+    }
+
+    // Code Mode schema-level snake_case and positional+options conflicts fail cleanly
+    for (const badCmVac of [
+      { outputPath: vacA, output_path: vacB },
+      { outputPath: vacA, target_path: vacB },
+      [vacA, { outputPath: vacB }],
+      ["main", vacA, { schema: "temp" }],
+      ["main", vacA, { outputPath: vacB }],
+      [{ outputPath: vacA }, vacB],
+      ["main", { outputPath: vacA, schema: "temp" }],
+      [{ outputPath: vacA, schema: "main" }, "temp"],
+    ]) {
+      expect(
+        VacuumIntoCopyCodeModeValidationSchema.safeParse(badCmVac).success,
+      ).toBe(false);
+    }
+    for (const badCmDump of [
+      { outputPath: dumpA, output_path: dumpB },
+      { outputPath: dumpA, dump_path: dumpB },
+      { outputPath: dumpA, sql_path: dumpB },
+      [dumpA, { dumpPath: dumpB }],
+      ["main", dumpA, { schema: "temp" }],
+      ["main", dumpA, { outputPath: dumpB }],
+      [{ dumpPath: dumpA }, dumpB],
+      ["main", { outputPath: dumpA, schema: "temp" }],
+      [{ outputPath: dumpA, schema: "main" }, "temp"],
+    ]) {
+      expect(SqlDumpCodeModeValidationSchema.safeParse(badCmDump).success).toBe(
+        false,
+      );
+    }
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-cm-conflicts",
+      scopes: ["read", "write", "admin"],
+    }).createSandboxBindings() as {
+      admin: {
+        vacuumInto: (...args: unknown[]) => Promise<Record<string, unknown>>;
+        dump: (...args: unknown[]) => Promise<Record<string, unknown>>;
+      };
+    };
+
+    for (const res of [
+      await api.admin.vacuumInto(vacA, { outputPath: vacB }),
+      await api.admin.vacuumInto(vacA, { output_path: vacB }),
+      await api.admin.vacuumInto(vacA, { targetPath: vacB }),
+      await api.admin.vacuumInto("main", vacA, { schema: "temp" }),
+      await api.admin.vacuumInto("main", vacA, { outputPath: vacB }),
+      await api.admin.vacuumInto({ outputPath: vacA }, vacB),
+      await api.admin.vacuumInto("main", { outputPath: vacA, schema: "temp" }),
+      await api.admin.vacuumInto({ outputPath: vacA, output_path: vacB }),
+      await api.admin.dump(dumpA, { outputPath: dumpB }),
+      await api.admin.dump(dumpA, { dump_path: dumpB }),
+      await api.admin.dump(dumpA, { sqlPath: dumpB }),
+      await api.admin.dump("main", dumpA, { schema: "temp" }),
+      await api.admin.dump("main", dumpA, { outputPath: dumpB }),
+      await api.admin.dump({ dumpPath: dumpA }, dumpB),
+      await api.admin.dump("main", { outputPath: dumpA, schema: "temp" }),
+      await api.admin.dump({ outputPath: dumpA, output_path: dumpB }),
+    ]) {
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+    }
+
+    // Matching Code Mode positional+options succeed cleanly
+    const vacMatch = path.join(tmpDir, "cm_match.db");
+    const dumpMatch = path.join(tmpDir, "cm_match.sql");
+    expect(
+      await api.admin.vacuumInto("main", vacMatch, {
+        outputPath: `"${vacMatch}"`,
+        schema: "  main  ",
+      }),
+    ).toMatchObject({ success: true, outputPath: vacMatch });
+    expect(fs.existsSync(vacMatch)).toBe(true);
+    expect(
+      await api.admin.dump("main", dumpMatch, {
+        dump_path: `"${dumpMatch}"`,
+        database: "main",
+      }),
+    ).toMatchObject({ success: true, path: dumpMatch });
+    expect(fs.existsSync(dumpMatch)).toBe(true);
+
+    // Attached database schema works for both sqlite_vacuum_into and sqlite_dump
+    const attachedDbPath = path.join(tmpDir, "attached_src.db");
+    const seedAttached = createTestAdapter();
+    await seedAttached.connect({ type: "sqlite", connectionString: attachedDbPath });
+    await seedAttached.executeWriteQuery(
+      "CREATE TABLE arch_items (id INTEGER PRIMARY KEY, tag TEXT NOT NULL)",
+    );
+    await seedAttached.executeWriteQuery(
+      "INSERT INTO arch_items (id, tag) VALUES (7, 'archived')",
+    );
+    await seedAttached.disconnect();
+
+    expect(
+      await callToolJson(client, "sqlite_attach_database", {
+        filepath: attachedDbPath,
+        alias: "arch",
+      }),
+    ).toMatchObject({ success: true });
+    try {
+      const vacArch = path.join(tmpDir, "vac_arch.db");
+      const dumpArch = path.join(tmpDir, "dump_arch.sql");
+      expect(
+        await callToolJson(client, "sqlite_vacuum_into", {
+          outputPath: vacArch,
+          schema: "arch",
+        }),
+      ).toMatchObject({ success: true, outputPath: vacArch });
+      expect(fs.existsSync(vacArch)).toBe(true);
+
+      expect(
+        await callToolJson(client, "sqlite_dump", {
+          outputPath: dumpArch,
+          schema: "arch",
+        }),
+      ).toMatchObject({ success: true, path: dumpArch });
+      const archSql = fs.readFileSync(dumpArch, "utf8");
+      expect(archSql).toContain("CREATE TABLE arch_items");
+      expect(archSql).toContain(
+        `INSERT INTO "arch_items" ("id", "tag") VALUES (7, 'archived');`,
+      );
+      expect(archSql).not.toContain(`INSERT INTO "items"`);
+    } finally {
+      await callToolJson(client, "sqlite_detach_database", { alias: "arch" });
     }
   });
 });
